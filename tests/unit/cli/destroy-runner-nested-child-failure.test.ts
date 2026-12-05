@@ -145,6 +145,8 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () =>
           lastMadeState ? { state: lastMadeState, etag: 'e' } : null

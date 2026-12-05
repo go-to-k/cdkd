@@ -357,6 +357,7 @@ const DESTROY_RUNNER_ORDER = [
   'delete-resource.ts',
   'protection-refusal-hint.ts',
   'state-and-receiver.ts',
+  'ledger-only-creates.ts',
 ] as const;
 /** The modules under `destroy-runner/`, the directory read recursively. */
 function destroyRunnerModules(): string[] {

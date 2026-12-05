@@ -91,6 +91,8 @@ function makeCtx(opts: {
   const stateBackend = {
     prefix: 'cdkd',
     getState: vi.fn().mockResolvedValue(null),
+    // go-to-k/cdkd#7710: no create-token ledger.
+    loadCreateTokenLedger: vi.fn(async () => null),
     deleteState,
     saveState: vi.fn(),
     listStacks: vi.fn().mockResolvedValue([]),

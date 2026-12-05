@@ -249,6 +249,7 @@ gates:
       - "src/cli/commands/deploy/helpers.ts"
       - "src/cli/commands/destroy-runner/delete-dag.ts"
       - "src/cli/commands/destroy-runner/delete-resource.ts"
+      - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/cli/commands/rollback/replay.ts"
       - "src/cli/commands/rollback/ledger-hold.ts"
       - "src/cli/commands/rollback/superseded-segments.ts"

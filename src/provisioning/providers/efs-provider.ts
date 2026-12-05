@@ -47,6 +47,7 @@ import {
 } from './efs/file-system.js';
 import {
   warnOfPreLedgerHolder,
+  fileSystemsByCreationToken,
   createFileSystem,
   sendCreateFileSystem,
   foreignHolderMessage,
@@ -309,6 +310,14 @@ export class EFSProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void> {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, _properties, context);
+  }
+
+  /** go-to-k/cdkd#7710: the file systems holding a ledger's create token. */
+  findByCreateToken(resourceType: string, token: string): Promise<string[]> {
+    if (resourceType !== 'AWS::EFS::FileSystem') {
+      return Promise.reject(new Error(`${resourceType} takes no create token`));
+    }
+    return fileSystemsByCreationToken.call(this, token);
   }
 
   warnOfPreLedgerHolder(logicalId: string, base: string, log: MaskedLogSinks): Promise<void> {

@@ -105,6 +105,8 @@ describe('runDestroyForStack keeps the dependencies of a resource whose delete f
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () => (lastMadeState ? { state: lastMadeState, etag: 'e' } : null)),
         listStacks: vi.fn().mockResolvedValue([]),

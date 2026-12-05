@@ -121,6 +121,8 @@ describe('runDestroyForStack: a journaled abandoned Cloud Control CREATE (#3252)
     return {
       stateBackend: {
         saveState: vi.fn().mockResolvedValue('"etag"'),
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn().mockResolvedValue({ state: state(), etag: 'e' }),
         loadRollbackJournal: vi.fn(async () => structuredClone(journal)),

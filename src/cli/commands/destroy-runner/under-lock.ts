@@ -9,6 +9,7 @@ import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-s
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { deleteStateAndReceiver } from './state-and-receiver.js';
+import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
@@ -729,7 +730,9 @@ export async function destroyStackUnderLock({
       result.errorCount > 0 ||
       result.interrupted ||
       result.blockedCount > 0 ||
-      result.skippedCount > result.journaledOrphanSkips;
+      result.skippedCount > result.journaledOrphanSkips ||
+      // go-to-k/cdkd#7710: or a create only the create-token ledger names is unsettled.
+      (await ledgerKeepsDestroyedRecord(resourceFrame, regionForState, journaledUnderLock));
     // Publish the per-stack "is there work left in this stack" answer to the
     // outer `finally` BEFORE the branch below acts on it, so the re-sync there
     // can never contradict a `deleteState` that has already happened.

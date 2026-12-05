@@ -138,6 +138,8 @@ describe('runDestroyForStack graceful SIGINT (issue #816)', () => {
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () =>
           lastMadeState ? { state: lastMadeState, etag: 'e' } : null
@@ -478,6 +480,8 @@ describe('runDestroyForStack non-interactive confirmation (issue #2259)', () => 
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () =>
           lastMadeState ? { state: lastMadeState, etag: 'e' } : null

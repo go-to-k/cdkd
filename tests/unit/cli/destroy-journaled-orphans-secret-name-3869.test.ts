@@ -141,6 +141,8 @@ describe('cdkd destroy masks a secret-derived name on journaled-orphan deletes a
     return {
       stateBackend: {
         saveState: vi.fn().mockResolvedValue('"etag"'),
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: vi.fn().mockResolvedValue(undefined),
         getState: vi.fn(async () =>
           lastMadeState ? { state: lastMadeState, etag: 'e' } : null

@@ -566,6 +566,8 @@ describe('runDestroyForStack acts on the KEY region (go-to-k/cdkd#3328)', () => 
       ...(divergentBodyRegion !== undefined && { divergentBodyRegion }),
       stateBackend: {
         getState: vi.fn(async () => (reread === undefined ? null : { state: reread, etag: 'e' })),
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
         saveState,
         listStacks: vi.fn().mockResolvedValue([]),

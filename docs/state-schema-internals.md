@@ -159,6 +159,20 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   create left it, and this create does not take it over. It may hold data, so
   inspect it before deleting it. FSx has no lookup by token, so an FSx file
   system left that way is not named.
+- Before `cdkd destroy` and `cdkd state destroy` delete the record, each `sent`
+  entry the record did not name -- a create a killed deploy sent and never
+  recorded -- is settled: an EFS file system is found by its `CreationToken`
+  and an origin access identity by its `CallerReference` (each identity's
+  config is read), and deleted; one the synthesized template keeps
+  (`DeletionPolicy: Retain` / `RetainExceptOnCreate`) is let go of. One that
+  cannot be settled -- an FSx file system, no synthesized template (always
+  under `cdkd state destroy`), a logical id the template lacks, a failed lookup
+  or delete -- keeps the record and the ledger: the destroy exits 2, and the
+  next `cdkd deploy` takes the resource back by its token
+  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). This needs
+  `elasticfilesystem:DescribeFileSystems` and
+  `cloudfront:ListCloudFrontOriginAccessIdentities` /
+  `GetCloudFrontOriginAccessIdentityConfig` only when such an entry exists.
 - `s3:DeleteObject` on the ledger key is required wherever deleting the stack
   record is: a denied delete stops the command before the record is touched,
   even when no ledger exists, because S3 checks the permission first.

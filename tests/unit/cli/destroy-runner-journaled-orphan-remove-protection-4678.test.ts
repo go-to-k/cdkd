@@ -145,6 +145,8 @@ describe('runDestroyForStack: --remove-protection reaches a journaled orphan (go
     return {
       stateBackend: {
         saveState: vi.fn().mockResolvedValue('"etag"'),
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: mockGetState,
         loadRollbackJournal: mockLoadJournal,

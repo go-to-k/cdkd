@@ -3,9 +3,9 @@
  * ledger against AWS, with `kill -9` between any two steps and `cdkd
  * rollback`'s replay: the invariants the TLA+ model
  * `specs/tla/journal/CdkdJournal.tla` checks on its abstraction, checked
- * against the REAL code. A random command sequence (the model's `Next`) runs
- * real `DeployEngine.deploy` (`--no-rollback`) and real `rollbackCommand`
- * processes over the REAL `S3StateBackend`, on an in-memory S3
+ * against the REAL code. A random command sequence (the model's `NextD`) runs
+ * real `DeployEngine.deploy` (`--no-rollback`), real `rollbackCommand` and real
+ * `runDestroyForStack` (`cdkd destroy`, go-to-k/cdkd#7710) processes over the REAL `S3StateBackend`, on an in-memory S3
  * (`_journal-s3.ts`) and a fake AWS whose creates honour the ledger's
  * idempotency token (EFS `CreationToken`: the same token hands the earlier
  * attempt's file system back).
@@ -134,6 +134,8 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 });
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-reresolution.js';
 
 function intEnv(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -179,7 +181,9 @@ type Cmd =
       /** The success path's journal DeleteObject fails (the model's DeleteMayFail). */
       deleteFails: boolean;
     }
-  | { kind: 'rollback'; crashAt: number };
+  | { kind: 'rollback'; crashAt: number }
+  /** `cdkd destroy` (go-to-k/cdkd#7710), with the synthesized template. */
+  | { kind: 'destroy'; crashAt: number };
 
 interface Live {
   logicalId: string;
@@ -195,7 +199,7 @@ interface Segment {
 }
 
 interface RunProc extends Proc {
-  kind: 'deploy' | 'rollback';
+  kind: Cmd['kind'];
   ep: number;
   steps: number;
   crashAt: number;
@@ -404,6 +408,11 @@ function providerFor(world: World, proc: RunProc, failOn?: string, failMode = 'p
       world.step(proc, `delete ${logicalId}=${physicalId}`);
       return after(undefined);
     },
+    // The EFS `DescribeFileSystems --creation-token` lookup (go-to-k/cdkd#7710).
+    findByCreateToken: async (_type: string, token: string) => {
+      if (proc.dead) return never();
+      return after([...world.aws].filter(([, l]) => l.token === token).map(([pid]) => pid));
+    },
   };
 }
 
@@ -544,6 +553,40 @@ async function rollback(world: World, proc: RunProc) {
   } as unknown as Parameters<typeof rollbackCommand>[1]);
 }
 
+/**
+ * `cdkd destroy` of the stack (go-to-k/cdkd#7710): the runner the command
+ * drives, with the stack's synthesized template. No record, nothing to do, as
+ * the command skips such a stack.
+ */
+async function destroy(world: World, proc: RunProc) {
+  current.provider = providerFor(world, proc);
+  const backend = backendFor(world, proc);
+  const loaded = await backend.getState(STACK, REGION);
+  if (loaded === null) {
+    world.trace.push(`${proc.id}:no record`);
+    return;
+  }
+  const declared = [...(world.base ? [BASE] : []), ...RES];
+  const template: CloudFormationTemplate = {
+    Resources: Object.fromEntries(declared.map((r) => [r, { Type: TYPE, Properties: {} }])),
+  };
+  await runDestroyForStack(STACK, loaded.state, {
+    stateBackend: backend,
+    lockManager: {
+      acquireLock: vi.fn(() => Promise.resolve(true)),
+      releaseLock: vi.fn(() => Promise.resolve()),
+    },
+    providerRegistry: { getProviderFor: () => ({ provider: current.provider, provisionedBy: 'sdk' }) },
+    baseAwsClients: {},
+    baseRegion: REGION,
+    stateBucket: 'b',
+    statePrefix: 'cdkd',
+    skipConfirmation: true,
+    stackDestroy: true,
+    noEchoReresolver: new TemplateNoEchoReresolver({ template, stackName: STACK, region: REGION }),
+  } as unknown as Parameters<typeof runDestroyForStack>[2]);
+}
+
 /** Turns past the last microtask of a killed process (its calls all hang). */
 async function drain(): Promise<void> {
   for (let i = 0; i < 3; i++) await new Promise<void>((r) => setImmediate(r));
@@ -572,7 +615,13 @@ async function runCommand(world: World, cmd: Cmd, index: number): Promise<string
   };
   world.trace.push(`${proc.id}:start${cmd.kind === 'deploy' ? ` ep${proc.ep}` : ''}`);
 
-  const work = (cmd.kind === 'deploy' ? deploy(world, proc, cmd) : rollback(world, proc)).then(
+  const work = (
+    cmd.kind === 'deploy'
+      ? deploy(world, proc, cmd)
+      : cmd.kind === 'rollback'
+        ? rollback(world, proc)
+        : destroy(world, proc)
+  ).then(
     () => 'ok' as const,
     (error: unknown) => {
       world.trace.push(`${proc.id}:error ${String((error as Error)?.message ?? error).slice(0, 120)}`);
@@ -614,6 +663,10 @@ const cmdArb: fc.Arbitrary<Cmd> = fc.oneof(
   {
     weight: 2,
     arbitrary: fc.record({ kind: fc.constant('rollback' as const), crashAt: crashArb }),
+  },
+  {
+    weight: 1,
+    arbitrary: fc.record({ kind: fc.constant('destroy' as const), crashAt: crashArb }),
   }
 );
 
@@ -701,4 +754,31 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
       }
     }
   }, 120_000);
+
+  // go-to-k/cdkd#7710: a deploy killed at any step -- after a create only the
+  // create-token ledger names, among others -- then `cdkd destroy`. Before the
+  // fix, the destroy deleted the record and with it the ledger, leaving that
+  // create live and untracked (NoUntrackedOrphan). Now it is found by its
+  // token and deleted first, so the destroy leaves nothing live.
+  it('a destroy after a killed deploy leaks nothing (every kill point, #7710)', async () => {
+    for (const base of [false, true]) {
+      for (let j = 1; j <= 10; j++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn: -1, crashAt: j, deleteFails: false },
+            { kind: 'destroy', crashAt: 0 },
+          ],
+          base
+        );
+        const at = `base ${base}, deploy killed at ${j}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+        // With no record the command skips the stack, and the ledger keeps
+        // naming what the killed deploy made for the next deploy to take back.
+        if (!world.trace.includes('d1:no record')) {
+          expect([...world.aws.keys()], `${at}\n${world.trace.join('\n')}`).toEqual([]);
+        }
+      }
+    }
+  }, 60_000);
 });

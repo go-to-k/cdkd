@@ -124,6 +124,8 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () => (current ? { state: current, etag: 'e' } : null)),
         listStacks: vi.fn().mockResolvedValue([]),

@@ -12,6 +12,11 @@ import { green } from '../../../utils/colors.js';
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { acquireStackLock } from '../stack-lock-guard.js';
+import {
+  idsNamedAtStart,
+  lazyProviderFor,
+  ledgerOnlyCreatesKeepRecord,
+} from './ledger-only-creates.js';
 import { CloudControlProvider } from '../../../provisioning/cloud-control-provider.js';
 import {
   pendingRequestCount,
@@ -414,6 +419,18 @@ export async function destroyEmptyStack({
           `the current state.`
       );
     }
+    // go-to-k/cdkd#7710: nor while a create only the ledger names stays unsettled.
+    const keptForLedger = await ledgerOnlyCreatesKeepRecord({
+      ctx,
+      stackName,
+      region: regionForState,
+      named: idsNamedAtStart(recheck?.state, recheckRead),
+      providerFor: lazyProviderFor(),
+      isInterrupted: () => emptyLock.interrupted,
+      logger,
+      result,
+    });
+    if (keptForLedger) return result;
     await ctx.stateBackend.deleteState(stackName, regionForState);
     result.stateDeleted = true;
     logger.info(`${green('✓')} State deleted`);

@@ -126,6 +126,8 @@ describe('runDestroyForStack: a custom resource reading a NoEcho parameter (go-t
     return {
       stateBackend: {
         saveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
         getState: vi.fn(async () =>
           lastMadeState ? { state: lastMadeState, etag: 'e' } : null

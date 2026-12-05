@@ -344,6 +344,15 @@ export class TemplateNoEchoReresolver {
     this.noEchoParameters = declared;
   }
 
+  /**
+   * The synthesized template this source holds: the stack's own, `usable`
+   * and of the record's region. go-to-k/cdkd#7710 reads the type and
+   * `DeletionPolicy` of a create only the create-token ledger names from it.
+   */
+  get template(): CloudFormationTemplate {
+    return this.options.template;
+  }
+
   /** A template a macro would rewrite is not what was deployed: never re-resolved from. */
   static usable(template: CloudFormationTemplate | undefined): template is CloudFormationTemplate {
     return (

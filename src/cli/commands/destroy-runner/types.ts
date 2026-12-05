@@ -250,6 +250,8 @@ export interface DestroyRunnerContext {
    * its child. Each delete whose record holds a NoEcho mask gets today's
    * values at those coordinates (`DeleteContext.noEchoDeleteValues`), so a
    * custom resource's handler receives them instead of being skipped.
+   * go-to-k/cdkd#7710 reads its `template` for the type and `DeletionPolicy`
+   * of a create only the create-token ledger names (`ledger-only-creates.ts`).
    * `cdkd state destroy` holds no template and leaves it unset.
    */
   noEchoReresolver?: TemplateNoEchoReresolver;

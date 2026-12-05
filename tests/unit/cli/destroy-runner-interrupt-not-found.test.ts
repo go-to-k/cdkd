@@ -106,6 +106,8 @@ function makeCtx(mockProviderDelete: ReturnType<typeof vi.fn>, current: StackSta
     ctx: {
       stateBackend: {
         saveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
         getState: vi.fn(async () => ({ state: current, etag: 'e' })),
         listStacks: vi.fn().mockResolvedValue([]),
