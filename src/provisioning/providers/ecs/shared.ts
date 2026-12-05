@@ -517,3 +517,51 @@ export function gatewayConnectorsGateKey(value: unknown): string {
     })
   );
 }
+
+/**
+ * Whether a declared `CapacityProviderStrategy` differs from the one the
+ * service holds, so `UpdateService` must carry `forceNewDeployment: true`
+ * (go-to-k/cdkd#7711). ECS refuses a changed strategy, and a switch from a
+ * launch type to a strategy, without it ("... you must force a new
+ * deployment"). Measured on the raw API (us-east-1, 2026-12-05): an
+ * identical strategy, and a reorder alone, are accepted without the force,
+ * and an omitted `Weight` / `Base` is 0 (`{Weight: 2}` equals
+ * `{Weight: 2, Base: 0}`), so items compare by provider with absent counts
+ * as 0. An absent desired strategy is a removal that sends nothing (the live
+ * one stays, #5004), so it never forces. An absent `live` (a launch-type
+ * service, or a record that never declared one) differs from any non-empty
+ * declared strategy. A shape this does not model compares by its serialization.
+ */
+export function capacityProviderStrategyChanged(desired: unknown, live: unknown): boolean {
+  if (desired == null) return false;
+  // A declared empty list against none (a launch-type service's readback
+  // omits the key) asks for nothing either.
+  if (live == null && Array.isArray(desired) && desired.length === 0) return false;
+  return capacityProviderStrategyKey(desired) !== capacityProviderStrategyKey(live);
+}
+
+function capacityProviderStrategyKey(value: unknown): string {
+  if (!Array.isArray(value)) return JSON.stringify(value ?? null);
+  return JSON.stringify(
+    value
+      .map((item: unknown) =>
+        isPlainCfnObject(item)
+          ? JSON.stringify([
+              item['CapacityProvider'] ?? null,
+              strategyCount(item['Weight']),
+              strategyCount(item['Base']),
+            ])
+          : (JSON.stringify(item) ?? 'undefined')
+      )
+      .sort()
+  );
+}
+
+/** A strategy item's `Weight` / `Base`: absent is 0, a numeric string its number. */
+function strategyCount(value: unknown): unknown {
+  if (value == null) return 0;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return value;
+}

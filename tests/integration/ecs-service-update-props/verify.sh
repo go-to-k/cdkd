@@ -110,6 +110,14 @@
 #                     and assert the default deploy FAILS with the
 #                     circuit-breaker verdict and both rollbacks leave it on
 #                     the phase-2d task definition.
+#   Phase 2f-2l:      #7711 — StrategySvc moves from the FARGATE launch type
+#                     to a capacity provider strategy, then changes a Weight
+#                     and drops a Base and a Weight; drift --revert and the
+#                     automatic rollback each restore a strategy. ECS refuses
+#                     every one of these unless UpdateService forces a new
+#                     deployment. 2k-2l: the record loses the strategy (kept
+#                     live) and a different one is declared; cdkd sends it
+#                     unforced and resends it forced on the refusal.
 #   Phase 3:          destroy; assert the state file is gone.
 #
 # Required env vars:
@@ -1055,6 +1063,201 @@ if [ "${ROLLED_TD}" != "${BREAKER_TD_BEFORE}" ]; then
 fi
 echo "    OK: service and state are back on the phase-2d task definition (circuit-breaker arm CLOSED)"
 
+# --- Phases 2f-2j: capacity provider strategy changes (go-to-k/cdkd#7711) --
+# ECS refuses a changed strategy, and a switch from a launch type to one,
+# unless the same UpdateService forces a new deployment ("... you must force a
+# new deployment"); CloudFormation applies both. StrategySvc (desiredCount 0)
+# starts on the FARGATE launch type (2f), switches to a strategy (2g), then
+# changes a Weight and drops a Base and a Weight in one deploy (2h). 2i drifts
+# the Weight out of band and reverts it with `cdkd drift --revert`; 2j makes
+# the automatic rollback revert a strategy change. Before the fix every one of
+# these failed on the ECS refusal above.
+strategy_of() {
+  aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${STRATEGY_SERVICE_NAME}" --region "${REGION}" \
+    --query 'services[0].capacityProviderStrategy' --output json \
+    | jq -c 'if . == null then null else (sort_by(.capacityProvider) | map([.capacityProvider, .weight, .base])) end'
+}
+strategy_launch_type() {
+  aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${STRATEGY_SERVICE_NAME}" --region "${REGION}" \
+    --query 'services[0].launchType' --output text
+}
+strategy_deployment_id() {
+  aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${STRATEGY_SERVICE_NAME}" --region "${REGION}" \
+    --query 'services[0].deployments[0].id' --output text
+}
+# Runs one deploy, capturing its output; a failure is the #7711 refusal or
+# something else, and the message says which.
+strategy_deploy() {
+  local label=$1 mode=$2 out_file rc out
+  out_file=$(mktemp)
+  CDKD_TEST_UPDATE="${mode}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --yes >"${out_file}" 2>&1 && rc=0 || rc=$?
+  out=$(cat "${out_file}")
+  rm -f "${out_file}"
+  if [ "${rc}" != "0" ]; then
+    if grep -qF 'force a new deployment' <<<"${out}"; then
+      echo "FAIL: ${label}: ECS refused the UpdateService for want of forceNewDeployment (#7711: cdkd did not force a new deployment for the strategy change)" >&2
+    else
+      echo "FAIL: ${label}: the deploy failed (rc=${rc}):" >&2
+    fi
+    printf '%s\n' "${out}" | tail -40 >&2
+    exit 1
+  fi
+}
+
+echo "==> Phase 2f: add StrategySvc on the FARGATE launch type (#7711)"
+strategy_deploy "phase 2f" "true,force-nonce,cb-rollback,breaker,cps"
+STRATEGY_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+STRATEGY_SERVICE_NAME=$(printf '%s' "${STRATEGY_STATE}" | jq -r '.outputs.StrategyServiceName // empty')
+if [ -z "${STRATEGY_SERVICE_NAME}" ]; then
+  echo "FAIL: StrategyServiceName missing from state outputs after phase 2f" >&2
+  exit 1
+fi
+STRATEGY_LOGICAL_ID=$(printf '%s' "${STRATEGY_STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::ECS::Service" and (.key | startswith("StrategySvc"))) | .key] | if length == 1 then .[0] else "" end')
+if [ -z "${STRATEGY_LOGICAL_ID}" ]; then
+  echo "FAIL: expected exactly one StrategySvc* AWS::ECS::Service record in state" >&2
+  exit 1
+fi
+if [ "$(strategy_launch_type)" != "FARGATE" ] || [ "$(strategy_of)" != "null" ]; then
+  echo "FAIL: StrategySvc starts with launchType='$(strategy_launch_type)' and strategy $(strategy_of), expected FARGATE and none" >&2
+  exit 1
+fi
+echo "    OK: StrategySvc is on the FARGATE launch type"
+
+echo "==> Phase 2g: switch StrategySvc from the launch type to a capacity provider strategy (#7711)"
+strategy_deploy "phase 2g (launch type -> strategy)" "true,force-nonce,cb-rollback,breaker,cps,cps-switch"
+GOT=$(strategy_of)
+if [ "${GOT}" != '[["FARGATE",2,1],["FARGATE_SPOT",1,0]]' ] || [ "$(strategy_launch_type)" != "None" ]; then
+  echo "FAIL: after the switch StrategySvc has launchType='$(strategy_launch_type)' and strategy ${GOT}, expected none and [[FARGATE,2,1],[FARGATE_SPOT,1,0]]" >&2
+  exit 1
+fi
+echo "    OK: the switch applied (${GOT})"
+
+echo "==> Phase 2h: change a Weight, drop a Base and drop a Weight (#7711)"
+strategy_deploy "phase 2h (strategy change)" "true,force-nonce,cb-rollback,breaker,cps,cps-switch,cps-change"
+GOT=$(strategy_of)
+# CloudFormation's answer for the same template (issue #7711): weight 3, and
+# the dropped Base and Weight read 0.
+if [ "${GOT}" != '[["FARGATE",3,0],["FARGATE_SPOT",0,0]]' ]; then
+  echo "FAIL: after the strategy change StrategySvc has ${GOT}, expected [[FARGATE,3,0],[FARGATE_SPOT,0,0]] (#7711)" >&2
+  exit 1
+fi
+echo "    OK: the strategy change applied (${GOT})"
+
+echo "==> Phase 2i: drift the Weight out of band, then cdkd drift --revert (#7711)"
+aws ecs update-service --cluster "${CLUSTER_NAME}" --service "${STRATEGY_SERVICE_NAME}" --region "${REGION}" \
+  --capacity-provider-strategy capacityProvider=FARGATE,weight=5 capacityProvider=FARGATE_SPOT \
+  --force-new-deployment >/dev/null
+GOT=$(strategy_of)
+if [ "${GOT}" != '[["FARGATE",5,0],["FARGATE_SPOT",0,0]]' ]; then
+  echo "FAIL: the out-of-band strategy change did not land (${GOT}); the revert below would be vacuous" >&2
+  exit 1
+fi
+DRIFT_REPORT=$(CDKD_TEST_UPDATE="true,force-nonce,cb-rollback,breaker,cps,cps-switch,cps-change" node "${LOCAL_DIST}" drift "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
+if ! jq -e --arg id "${STRATEGY_LOGICAL_ID}" --arg stack "${STACK}" \
+  '[.[] | select(.stack == $stack) | .drifted[].logicalId] | any(. == $id)' <<<"${DRIFT_REPORT}" >/dev/null; then
+  echo "FAIL: cdkd drift did not report ${STRATEGY_LOGICAL_ID} after the out-of-band strategy change:" >&2
+  printf '%s\n' "${DRIFT_REPORT}" | tail -40 >&2
+  exit 1
+fi
+REVERT_OUT_FILE=$(mktemp)
+CDKD_TEST_UPDATE="true,force-nonce,cb-rollback,breaker,cps,cps-switch,cps-change" node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${REVERT_OUT_FILE}" 2>&1 && REVERT_RC=0 || REVERT_RC=$?
+REVERT_OUT=$(cat "${REVERT_OUT_FILE}")
+rm -f "${REVERT_OUT_FILE}"
+GOT=$(strategy_of)
+if [ "${GOT}" != '[["FARGATE",3,0],["FARGATE_SPOT",0,0]]' ]; then
+  if grep -qF 'force a new deployment' <<<"${REVERT_OUT}"; then
+    echo "FAIL: drift --revert was refused for want of forceNewDeployment (#7711); StrategySvc still has ${GOT}" >&2
+  else
+    echo "FAIL: after drift --revert (rc=${REVERT_RC}) StrategySvc has ${GOT}, expected [[FARGATE,3,0],[FARGATE_SPOT,0,0]]" >&2
+  fi
+  printf '%s\n' "${REVERT_OUT}" | tail -40 >&2
+  exit 1
+fi
+if [ "${REVERT_RC}" != "0" ]; then
+  echo "FAIL: drift --revert restored the strategy but exited ${REVERT_RC}:" >&2
+  printf '%s\n' "${REVERT_OUT}" | tail -40 >&2
+  exit 1
+fi
+echo "    OK: drift --revert restored the strategy (${GOT})"
+
+echo "==> Phase 2j: a strategy change beside a failing resource is rolled back (#7711)"
+ROLLBACK_DEPLOY_BEFORE=$(strategy_deployment_id)
+ROLLBACK_OUT_FILE=$(mktemp)
+CDKD_TEST_UPDATE="true,force-nonce,cb-rollback,breaker,cps,cps-switch,cps-change,cps-rollback" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes >"${ROLLBACK_OUT_FILE}" 2>&1 && ROLLBACK_RC=0 || ROLLBACK_RC=$?
+ROLLBACK_OUT=$(cat "${ROLLBACK_OUT_FILE}")
+rm -f "${ROLLBACK_OUT_FILE}"
+if [ "${ROLLBACK_RC}" = "0" ]; then
+  echo "FAIL: the deploy with a queue SQS refuses exited 0" >&2
+  exit 1
+fi
+if grep -qF 'force a new deployment' <<<"${ROLLBACK_OUT}"; then
+  echo "FAIL: an UpdateService of StrategySvc was refused for want of forceNewDeployment (#7711), in the forward update or its rollback:" >&2
+  printf '%s\n' "${ROLLBACK_OUT}" | tail -40 >&2
+  exit 1
+fi
+if ! grep -qF 'DoomedQueue' <<<"${ROLLBACK_OUT}"; then
+  echo "FAIL: the deploy failed (rc=${ROLLBACK_RC}), but not on DoomedQueue:" >&2
+  printf '%s\n' "${ROLLBACK_OUT}" | tail -40 >&2
+  exit 1
+fi
+# A new deployment proves the forward change (weight 4) reached the service,
+# so the restored weight 3 below is the rollback's work.
+ROLLBACK_DEPLOY_AFTER=$(strategy_deployment_id)
+GOT=$(strategy_of)
+if [ "${ROLLBACK_DEPLOY_AFTER}" = "${ROLLBACK_DEPLOY_BEFORE}" ]; then
+  echo "FAIL: StrategySvc has no new deployment after the failed deploy (still ${ROLLBACK_DEPLOY_BEFORE}); the forward strategy change never applied, so the rollback check would be vacuous" >&2
+  exit 1
+fi
+if [ "${GOT}" != '[["FARGATE",3,0],["FARGATE_SPOT",0,0]]' ]; then
+  echo "FAIL: after the rollback StrategySvc has ${GOT}, expected the pre-deploy [[FARGATE,3,0],[FARGATE_SPOT,0,0]] (#7711)" >&2
+  printf '%s\n' "${ROLLBACK_OUT}" | tail -40 >&2
+  exit 1
+fi
+echo "    OK: the rollback restored the strategy (${GOT}) (#7711 arm CLOSED)"
+
+# --- Phases 2k-2l: a strategy declared on a record that holds none (#7711) --
+# 2k declares neither a strategy nor a launch type: the removal keeps the live
+# strategy (#5004), and the record no longer names one. 2l declares a
+# different strategy. From the record cdkd cannot tell what is live, so it
+# sends the strategy unforced; ECS refuses, and cdkd must resend it forced.
+echo "==> Phase 2k: drop the strategy (and the launch type) from StrategySvc (#7711)"
+DROP_MODE="true,force-nonce,cb-rollback,breaker,cps,cps-switch,cps-change,cps-drop"
+CDKD_TEST_UPDATE="${DROP_MODE}" node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DROP_DECLARED=$(jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.Resources[$id].Properties | if type == "object" then ([has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")) else "MISSING" end' "cdk.out/${STACK}.template.json")
+if [ "${DROP_DECLARED}" != "false,false" ]; then
+  echo "FAIL: #7711 premise: the phase-2k StrategySvc template still declares CapacityProviderStrategy,LaunchType = ${DROP_DECLARED}, expected false,false" >&2
+  exit 1
+fi
+strategy_deploy "phase 2k (strategy dropped)" "${DROP_MODE}"
+DROP_RECORD=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.resources[$id].properties | if type == "object" then ([has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")) else "MISSING" end')
+if [ "${DROP_RECORD}" != "false,false" ]; then
+  echo "FAIL: #7711 premise: after phase 2k the StrategySvc record names CapacityProviderStrategy,LaunchType = ${DROP_RECORD}, expected false,false" >&2
+  exit 1
+fi
+GOT=$(strategy_of)
+if [ "${GOT}" != '[["FARGATE",3,0],["FARGATE_SPOT",0,0]]' ]; then
+  echo "FAIL: after dropping the strategy from the template StrategySvc has ${GOT}, expected the kept [[FARGATE,3,0],[FARGATE_SPOT,0,0]] (#5004: CloudFormation keeps it)" >&2
+  exit 1
+fi
+echo "    OK: the record holds neither a strategy nor a launch type, and the live strategy was kept (${GOT})"
+
+echo "==> Phase 2l: declare a different strategy on that record (#7711 unforced send, forced resend)"
+strategy_deploy "phase 2l (strategy re-declared, Weight 6)" "${DROP_MODE},cps-readd"
+GOT=$(strategy_of)
+if [ "${GOT}" != '[["FARGATE",6,0],["FARGATE_SPOT",0,0]]' ]; then
+  echo "FAIL: after re-declaring the strategy StrategySvc has ${GOT}, expected [[FARGATE,6,0],[FARGATE_SPOT,0,0]] (#7711)" >&2
+  exit 1
+fi
+echo "    OK: the re-declared strategy applied (${GOT})"
+
 # --- Phase 3: destroy -------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -1066,4 +1269,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); dropped deployment Alarms detached (#7685); clean destroy)"
+echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); dropped deployment Alarms detached (#7685); capacity provider strategy switch / change / drift revert / rollback / re-declare on a record without one force a new deployment (#7711); clean destroy)"
