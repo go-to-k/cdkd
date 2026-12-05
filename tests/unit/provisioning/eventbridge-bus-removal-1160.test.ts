@@ -254,6 +254,21 @@ describe('EventBridgeBusProvider declared-empty DeadLetterConfig (issue #7773)',
     }
   });
 
+  it.each([['a string', 'not-a-struct'], ['an array', []], ['a non-string Arn', { Arn: 42 }]])(
+    'a malformed DeadLetterConfig (%s) is not read as a request to clear',
+    async (_label, malformed) => {
+      await provider.update(
+        'Bus',
+        NAME,
+        TYPE,
+        { Name: NAME, Description: 'new', DeadLetterConfig: malformed },
+        { Name: NAME, Description: 'old', DeadLetterConfig: { Arn: DLQ } }
+      );
+
+      expect(updateInputs()).toEqual([{ Name: NAME, Description: 'new' }]);
+    }
+  );
+
   it('create() with DeadLetterConfig: {} attaches no DLQ', async () => {
     mockSend.mockResolvedValue({ EventBusArn: `arn:aws:events:us-east-1:111122223333:event-bus/${NAME}` });
 

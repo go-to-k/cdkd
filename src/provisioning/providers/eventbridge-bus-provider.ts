@@ -92,6 +92,18 @@ function sanitizeDeadLetterConfig(value: unknown): { Arn: string } | undefined {
 }
 
 /**
+ * `true` for a `DeadLetterConfig` declared with its `Arn` left out or empty
+ * (`{}`, `{ Arn: '' }`): the template asks for no DLQ (issue #7773). Any other
+ * shape the sanitiser drops (a string, an array, a non-string `Arn`) is
+ * malformed, not a request to clear, so it stays a no-op.
+ */
+function declaresNoDeadLetterQueue(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const arn = (value as Record<string, unknown>)['Arn'];
+  return arn === undefined || arn === null || arn === '';
+}
+
+/**
  * The `PutPermission` `Policy` document for a declared EventBus `Policy`
  * (issue #5044). The template may carry the document as an object or as a JSON
  * string; the API takes a string. `undefined` when no document is declared.
@@ -488,6 +500,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
           // `drift --revert`, whose previous bag is the live readback: there an
           // empty Arn is the readback placeholder, never sent (see the sanitiser).
           !isDriftRevert(context) &&
+          declaresNoDeadLetterQueue(properties['DeadLetterConfig']) &&
           sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
         ) {
           updateParams.DeadLetterConfig = { Arn: '' };
