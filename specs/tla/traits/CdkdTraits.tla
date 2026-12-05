@@ -37,7 +37,7 @@
      fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:103 sortRollbackCreates), best-effort continue
-              (replay-completed.ts:811); each delete retried by
+              (replay-completed.ts:813); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:308,
               replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
@@ -75,7 +75,7 @@
                       arm opens with the failed forward's own delete-first
                       replacement (`fwdRep`: a new copy, C updated onto it or
                       not reached); after the re-create the replay re-points
-                      C (`rp`, replay-completed.ts:412 `sweepReaders`, the
+                      C (`rp`, replay-completed.ts:414 `sweepReaders`, the
                       substitution revision-readers.ts `noteReversalMove` /
                       `readersToRepoint`), and a reversal that fails while
                       the forward's copy is still live re-points C onto that
