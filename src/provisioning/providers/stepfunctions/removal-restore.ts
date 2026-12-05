@@ -141,7 +141,10 @@ function restoredLevelLessLogging(
   declared: unknown,
   restoredObservedProperties: Readonly<Record<string, unknown>> | undefined
 ): LoggingConfiguration | undefined {
+  // Only a declared level-less block: one declaring Level replays as declared,
+  // and an absent or `{}` block declares nothing (the restore arm owns it).
   if (mapLoggingConfiguration(declared) !== undefined) return undefined;
+  if (mapDeclaredLoggingConfiguration(declared) === undefined) return undefined;
   const observed = restoredObservedProperties?.['LoggingConfiguration'];
   if (observed === undefined || isRedactedRecordedValue(observed)) return undefined;
   return restorableLogging(observed);

@@ -278,6 +278,29 @@ describe('Step Functions removed LoggingConfiguration.Level resets to OFF (go-to
       );
     });
 
+    it.each([
+      ['no LoggingConfiguration', {}],
+      ['the {} placeholder', { LoggingConfiguration: {} }],
+    ])(
+      'a refused snapshot for a record with %s drops it with the one keep warning',
+      async (_label, declared) => {
+        refuseFirst();
+        await provider.update(
+          'SM',
+          ARN,
+          TYPE,
+          { ...BASE, ...declared },
+          { ...BASE, LoggingConfiguration: WITH_LEVEL },
+          { replayingState: true, restoredObservedProperties: { LoggingConfiguration: WITH_LEVEL } }
+        );
+        const inputs = updateInputs();
+        expect(inputs).toHaveLength(2);
+        expect(inputs[1]!['loggingConfiguration']).toBeUndefined();
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('AWS refused the pre-deploy LoggingConfiguration'));
+      }
+    );
+
     it('a declared level-less block sent as declared is never dropped on a refusal', async () => {
       mockSend.mockImplementation(async (cmd: unknown) => {
         if (cmd instanceof UpdateStateMachineCommand) {
