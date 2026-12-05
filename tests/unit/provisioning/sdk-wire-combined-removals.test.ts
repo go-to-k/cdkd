@@ -145,12 +145,19 @@ const casedTypes = (): Set<string> => {
     /^sdk-wire-(cases.*\.ts|coverage.*\.test\.ts)$/.test(f)
   );
   for (const file of sources) {
-    // A property on a line of its own, indented by spaces alone: a comment
-    // line, which starts `//` or `*`, never matches.
-    for (const m of readFileSync(join(dir, file), 'utf8').matchAll(
-      /^ *resourceType: '(AWS::\w+::\w+)',$/gm
+    const code = readFileSync(join(dir, file), 'utf8');
+    // A file-level `const NAME = 'AWS::…';`, for `resourceType: NAME,`.
+    const consts = new Map(
+      [...code.matchAll(/^const (\w+) = '(AWS::\w+::\w+)';$/gm)].map((m) => [m[1]!, m[2]!])
+    );
+    // A property on a line of its own, indented by spaces alone (a comment
+    // line, which starts `//` or `*`, never matches), spelling the type or a
+    // const; or the EC2 suite's `tc('AWS::…', …)` helper.
+    for (const m of code.matchAll(
+      /^ *resourceType: (?:'(AWS::\w+::\w+)'|(\w+)),$|\btc\(\s*'(AWS::\w+::\w+)'/gm
     )) {
-      types.add(m[1]!);
+      const type = m[1] ?? (m[2] === undefined ? m[3] : consts.get(m[2]));
+      if (type !== undefined) types.add(type);
     }
   }
   return types;
@@ -218,8 +225,12 @@ describe('the combined-removal ledger', () => {
     // stay forever.
     const cased = casedTypes();
     expect(cased.has('AWS::SNS::Subscription')).toBe(true);
+    // Through a const (sdk-wire-cases-15.ts) and the EC2 suite's `tc` helper.
+    expect(cased.has('AWS::FSx::FileSystem')).toBe(true);
+    expect(cased.has('AWS::EC2::NetworkAcl')).toBe(true);
+    expect(cased.has('AWS::EC2::SubnetNetworkAclAssociation')).toBe(true);
     // Named only by a read-refuse test, which runs no wire case.
-    expect(cased.has('AWS::EC2::SubnetNetworkAclAssociation')).toBe(false);
+    expect(cased.has('AWS::CloudFormation::CustomResource')).toBe(false);
     for (const type of Object.keys(COMBINED_REMOVALS)) expect(cased.has(type), type).toBe(true);
   });
 
