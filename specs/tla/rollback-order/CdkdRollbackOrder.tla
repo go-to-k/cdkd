@@ -134,7 +134,10 @@
          order, except a re-create of a deleted old copy whose old record
          depends on an op replaced here, which runs inside it, right after
          those ops' steps (plan/failed-ops.ts `failedOpsAfterCompleted`,
-         replay-completed.ts `lateFailedOps`, #7725).
+         replay-completed.ts `lateFailedOps`, #7725).  A skip-mismatch op
+         (a record no scenario kind here produces) orders its readers after
+         its step too (replay-order.ts, #7746): the replay may re-read it as
+         restored and rebuild its move (CdkdSegments.tla).
      A2  No standalone inline policy (#4821 walls), no regenerated secret
          (#6591), no moved revision (#7292), no Retain, no orphan flag, no
          nested stack, no interrupt: their reorders are identities here.

@@ -104,6 +104,17 @@
                       delete-first producer that the completed-op replay
                       re-creates) needs two replaced resources and is
                       checked by the property test, not here.
+              rbLost  #7747: C's record names a copy of P an earlier run
+                      lost (`fwdLost`: P absent and unrecorded, C on its
+                      lost id); a deploy creates P again (`cr`), moves C onto
+                      it (`upd`) and fails; its rollback reverts C onto the
+                      lost id (`rvLost`, refused for good by AWS) while the
+                      created P is kept for C (#7736).  SettleLost (TRUE on
+                      main, replay-completed-settle.ts
+                      `settleLostProducerRevert`) settles that revert as
+                      unrecoverable instead; FALSE = main before #7747, the
+                      `R-7747-prefix` witness: the run ends failing on it, and
+                      every re-run repeats the same refusal.  RerunConverges
               The rollback's create-first route deletes the new copy
                       only after its create collided
                       (replay-reverse-replacement/recreate.ts:346 -> :664),
@@ -152,7 +163,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
-          RepointRecreated
+          RepointRecreated, SettleLost
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -178,7 +189,7 @@ Init ==
   /\ pend \in BOOLEAN /\ inuse \in BOOLEAN /\ fFails \in BOOLEAN
   /\ refuse \in BOOLEAN
   /\ refuseRead \in IF RefuseRead THEN BOOLEAN ELSE {FALSE}
-  /\ arm \in {"deploy", "rbRev", "rbFail"}
+  /\ arm \in {"deploy", "rbRev", "rbFail", "rbLost"}
   /\ conf \in BOOLEAN /\ cw = (IF conf THEN Bound ELSE 0) /\ catt = 0
   /\ envT = 0 /\ hardFails = {} /\ p2bad = FALSE /\ ended = "none"
   /\ gen = 0 /\ cref = 0
@@ -219,10 +230,11 @@ AwsOutcome(o) ==
 \* pre-flight op ("preR") trait 6, whose reads still see the old copy, which
 \* it counts as the stack's own (so the old copy never refuses it).
 Outcome(o) ==
-  IF o.k \in {"fwdRep", "fwdFail"} THEN "ok"
+  IF o.k \in {"fwdRep", "fwdFail", "fwdLost"} THEN "ok"
+  ELSE IF o.k = "rvLost" THEN IF SettleLost THEN "ok" ELSE "perm"
   ELSE IF o.k = "pre" THEN IF refuse THEN "refused" ELSE "ok"
   ELSE IF o.k = "preR" THEN IF refuseRead THEN "refused" ELSE "ok"
-  ELSE IF o.k = "cr" /\ phase = "replace" /\ arm # "rbFail" /\ (refuse \/ refuseRead)
+  ELSE IF o.k = "cr" /\ phase = "replace" /\ arm \notin {"rbFail", "rbLost"} /\ (refuse \/ refuseRead)
     THEN "refused"
   ELSE IF o.k \in {"del", "delOld"} /\ Exists(o.r) /\ cw > 0 THEN "conflict"  \* trait 7
   ELSE AwsOutcome(o)
@@ -277,6 +289,15 @@ Apply(o) ==
     [] o.k = "fwdFail" -> /\ aws' = [aws EXCEPT !["P"] = "none"]
                           /\ tm' = [tm EXCEPT !["P"] = 0]
                           /\ UNCHANGED <<pc, st, created, gen, cref>>
+    \* #7747: an earlier run lost P (absent, unrecorded); C still names that
+    \* copy's id (`cref` is a generation no live copy has).
+    [] o.k = "fwdLost" -> /\ aws' = [aws EXCEPT !["P"] = "none"]
+                          /\ tm' = [tm EXCEPT !["P"] = 0]
+                          /\ st' = [st EXCEPT !["P"] = FALSE]
+                          /\ UNCHANGED <<pc, created, gen, cref>>
+    \* The rollback's revert of C onto the lost copy, settled (SettleLost):
+    \* C stays on the created P, which is kept, recorded.
+    [] o.k = "rvLost" -> UNCHANGED <<aws, tm, pc, st, created, gen, cref>>
 
 Rev(s) == [i \in 1..Len(s) |-> s[Len(s) - i + 1]]
 DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
@@ -284,7 +305,9 @@ DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
 \* The destroy-then-create arm's ops.  The rollback reversal ends at the
 \* re-create: the rollback's other ops do not touch P.
 ReplaceOps ==
-  IF arm = "rbFail"
+  IF arm = "rbLost"
+    THEN << Op("fwdLost","P"), Op("cr","P"), Op("upd","C"), Op("rvLost","C") >>
+  ELSE IF arm = "rbFail"
     THEN << Op("fwdFail","P"), Op("cr","P") >>
          \o (IF RepointRecreated THEN << Op("rp","C") >> ELSE << >>)
   ELSE
@@ -368,7 +391,7 @@ TypeOK ==
   /\ phase \in {"fwd", "rb", "destroy", "replace", "done"}
   /\ aws \in [Res -> {"none", "pending", "active", "deleting"}]
   /\ att \in 0..10 /\ catt \in 0..10 /\ conf \in BOOLEAN
-  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev", "rbFail"}
+  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev", "rbFail", "rbLost"}
   /\ gen \in 0..4 /\ cref \in 0..4
 
 \* P1: at the end, everything existing in AWS is recorded.
@@ -399,6 +422,13 @@ ReaderOnLiveCopy ==
   (phase = "done" /\ (ended # "replace" \/ arm \in {"rbRev", "rbFail"})
    /\ st["C"] /\ Exists("C") /\ st["P"] /\ Exists("P"))
     => cref = gen
+\* RerunConverges (#7747): a rollback whose reader can never be reverted
+\* (its old record names a lost copy) ends with nothing a re-run would
+\* repeat, and keeps what that reader uses: P live and recorded, C on it.
+RerunConverges ==
+  (phase = "done" /\ ended = "replace" /\ arm = "rbLost")
+    => /\ \A h \in hardFails : h.op.k # "rvLost"
+       /\ Exists("P") /\ st["P"] /\ cref = gen
 \* P4: every path ends.
 P4 == <>(phase = "done")
 =============================================================================
