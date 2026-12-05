@@ -62,12 +62,25 @@ export async function applySseAndDeletionProtectionUpdates(
     ) {
       liveTable = await this.waitForTableSseSettled(physicalId, maskSecrets);
     }
-    const sseUpdate = sseSpecificationToSend(
+    const mappedUpdate = sseSpecificationToSend(
       properties['SSESpecification'],
       previousProperties['SSESpecification'],
       liveTable?.SSEDescription,
       liveTable !== undefined
     );
+    // go-to-k/cdkd#7753: a key sent without SSEType is refused by DynamoDB
+    // ("SSEType KMS is required if KMSMasterKeyId is specified"), so it goes
+    // out with `KMS`, the one type a key has. The template path refused a
+    // CHANGED untyped key before any call (`update-preflight.ts`), so this
+    // reaches a rollback replay or a `drift --revert` (which then land AWS on
+    // the key the record names, not silently on the old one) and an untyped
+    // key the edit kept (AWS already on it).
+    const sseUpdate =
+      mappedUpdate?.Enabled === true &&
+      mappedUpdate.KMSMasterKeyId !== undefined &&
+      mappedUpdate.SSEType === undefined
+        ? { ...mappedUpdate, SSEType: 'KMS' as const }
+        : mappedUpdate;
     if (sseUpdate !== undefined) {
       markUnsettled('SSESpecification');
       await this.dynamoDBClient.send(

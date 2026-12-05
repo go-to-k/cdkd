@@ -116,6 +116,33 @@ if [ "${SSE_TYPE}" != "KMS" ]; then
 fi
 echo "    SSE ENABLED with SSEType=KMS (AWS-managed encryption reached AWS)"
 
+# --- Phase 1b: a new KMS key without SSEType is refused (go-to-k/cdkd#7753)
+echo "==> Phase 1b: SSESpecification names a KMSMasterKeyId without SSEType"
+SYNTH_DIR="$(mktemp -d)"
+CDKD_TEST_UPDATE=untyped-key CDK_OUTDIR="${SYNTH_DIR}" node bin/app.ts >/dev/null
+SYNTH_SSE="$(find "${SYNTH_DIR}" -name '*.template.json' -print0 | xargs -0 jq -cS '[.Resources[] | select(.Type == "AWS::DynamoDB::Table") | .Properties.SSESpecification][0]')"
+rm -rf "${SYNTH_DIR}"
+if [ "${SYNTH_SSE}" != '{"KMSMasterKeyId":"alias/aws/dynamodb","SSEEnabled":true}' ]; then
+  echo "FAIL: #7753 — the untyped-key mode did not synth an untyped key (got ${SYNTH_SSE})" >&2
+  exit 1
+fi
+UNTYPED_LOG="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=untyped-key node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${UNTYPED_LOG}" 2>&1
+UNTYPED_RC=$?
+set -e
+if [ "${UNTYPED_RC}" -eq 0 ] \
+  || ! grep -q "names a new KMSMasterKeyId without SSEType" "${UNTYPED_LOG}" \
+  || ! grep -q "Nothing was applied to the table" "${UNTYPED_LOG}"; then
+  tail -30 "${UNTYPED_LOG}" | sed 's/^/  /'
+  rm -f "${UNTYPED_LOG}"
+  echo "FAIL: #7753 — the untyped key change was not refused on the template path (rc=${UNTYPED_RC})" >&2
+  exit 1
+fi
+rm -f "${UNTYPED_LOG}"
+echo "    untyped KMSMasterKeyId refused before any call"
+
 # --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
