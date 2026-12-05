@@ -19,6 +19,14 @@
  * logical id the record names is left alone, so a killed FSx replacement's new
  * file system is the residual this cannot close (its entry, and so the
  * resource, goes with the ledger).
+ *
+ * A holder this stack EVER recorded is not a killed create either: a rotation
+ * that failed when a resource was kept (`UpdateReplacePolicy: Retain`, a
+ * rollback keeping it) leaves the kept copy's token in the ledger. So before a
+ * holder is deleted, the stack's history -- its earlier `state.json` versions
+ * and its deployment events (`loadEverRecordedPhysicalIds`) -- must
+ * positively not name it; a holder it names, or a history that cannot be read,
+ * keeps the record. Read only once a holder is found.
  */
 import {
   ADOPTING_CREATE_BASE,
@@ -40,6 +48,9 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, plainOrDescribed, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeleteResourceFrame } from './delete-resource.js';
+import { loadEverRecordedPhysicalIds } from '../../../deployment/kept-in-history.js';
+import { DeploymentEventsReader } from '../../../state/deployment-events-store.js';
+import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { DestroyLogger, DestroyRunnerContext, DestroyRunnerResult } from './types.js';
 
 /** A provider that finds the resources holding a ledger's create token. */
@@ -67,6 +78,8 @@ export interface LedgerOnlyCreatesFrame {
   /** The stack region's provider for a type (the destroy's registry). */
   providerFor: (resourceType: string) => ResourceProvider | Promise<ResourceProvider>;
   isInterrupted: () => boolean;
+  /** See {@link stackHistory}. Rejects when the history cannot be read. */
+  recordedBefore: () => Promise<ReadonlySet<string>>;
   logger: Pick<DestroyLogger, 'info' | 'warn' | 'debug'>;
   result: Pick<DestroyRunnerResult, 'deletedCount' | 'skippedCount'>;
 }
@@ -123,6 +136,34 @@ export function namedAtStart(
 }
 
 /**
+ * The physical ids this stack's history names, read on first use and once
+ * (`loadEverRecordedPhysicalIds`): the earlier `state.json` versions and the
+ * deployment events, through the readers `kept-in-history.ts` uses.
+ */
+export function stackHistory(
+  stateBackend: S3StateBackend,
+  stackName: string,
+  region: string
+): () => Promise<ReadonlySet<string>> {
+  let read: Promise<ReadonlySet<string>> | undefined;
+  return () => {
+    if (read === undefined) {
+      const reader = new DeploymentEventsReader(stateBackend);
+      read = loadEverRecordedPhysicalIds(
+        {
+          earlierStateResources: (s, r) => stateBackend.earlierStateResources(s, r),
+          listRuns: (s, r) => reader.listRuns(s, r),
+          readRunEvents: (s, r, id) => reader.readRunEvents(s, r, id),
+        },
+        stackName,
+        region
+      );
+    }
+    return read;
+  };
+}
+
+/**
  * A provider lookup for the empty-record path, which runs before the destroy
  * builds its registry: built on first use, inside the stack's AWS scope the
  * runner entered, so each provider captures the stack's region.
@@ -168,6 +209,7 @@ export async function ledgerKeepsDestroyedRecord(
     providerFor: (resourceType) =>
       destroyProviderRegistry.getProviderFor({ resourceType, provisionedBy: 'sdk' }).provider,
     isInterrupted: () => lock.interrupted,
+    recordedBefore: stackHistory(ctx.stateBackend, stackName, region),
     logger,
     result,
   });
@@ -325,6 +367,21 @@ async function settle(
         continue;
       }
       if (frame.isInterrupted()) return unsettledBecause('the destroy was interrupted first');
+      // Fail closed: a history that cannot be read cannot tell a killed
+      // create from a resource this stack kept.
+      let recordedBefore: ReadonlySet<string>;
+      try {
+        recordedBefore = await frame.recordedBefore();
+      } catch (error) {
+        return unsettledBecause(
+          safeMsg`the stack's history could not be read (${describeAwsFailure(error).summary}), so whether ${displayPhysicalId(resourceType, physicalId)}, which holds its create token, was recorded before is unknown`
+        );
+      }
+      if (recordedBefore.has(physicalId)) {
+        return unsettledBecause(
+          safeMsg`${displayPhysicalId(resourceType, physicalId)} holds its create token, but this stack recorded it before, so it may have been kept on purpose; it was not deleted`
+        );
+      }
       const deleteContext: DeleteContext = {
         expectedRegion: frame.region,
         ...(ctx.removeProtection === true && { removeProtection: true }),

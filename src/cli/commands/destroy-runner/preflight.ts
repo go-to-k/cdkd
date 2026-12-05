@@ -14,6 +14,7 @@ import type { LockRecoveryContext } from '../../../state/lock-contention-message
 import { acquireStackLock } from '../stack-lock-guard.js';
 import {
   namedAtStart,
+  stackHistory,
   lazyProviderFor,
   ledgerOnlyCreatesKeepRecord,
 } from './ledger-only-creates.js';
@@ -427,6 +428,7 @@ export async function destroyEmptyStack({
       named: namedAtStart(recheck?.state, recheckRead),
       providerFor: lazyProviderFor(),
       isInterrupted: () => emptyLock.interrupted,
+      recordedBefore: stackHistory(ctx.stateBackend, stackName, regionForState),
       logger,
       result,
     });

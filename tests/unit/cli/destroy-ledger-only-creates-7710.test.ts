@@ -12,6 +12,8 @@ import {
 } from '../../../src/cli/commands/destroy-runner/ledger-only-creates.js';
 import type { CreateTokenLedgerDoc } from '../../../src/state/create-token-ledger.js';
 import { ADOPTING_CREATE_BASE } from '../../../src/provisioning/providers/create-token-ledger.js';
+import { loadEverRecordedPhysicalIds } from '../../../src/deployment/kept-in-history.js';
+import type { DeploymentEvent } from '../../../src/types/deployment-events.js';
 
 const EFS = 'AWS::EFS::FileSystem';
 const OAI = 'AWS::CloudFront::CloudFrontOriginAccessIdentity';
@@ -49,6 +51,8 @@ function frame(opts: {
   interrupted?: boolean;
   /** The ledger's write fails (a let-go that cannot persist). */
   saveFails?: boolean;
+  /** The physical ids the stack's history names (default none), or unreadable. */
+  history?: string[] | 'unreadable';
 }) {
   let stored = opts.doc;
   const stateBackend = {
@@ -80,6 +84,10 @@ function frame(opts: {
     named: namedAtStart({ resources: (opts.named ?? {}) as never }, { segments: [] }),
     providerFor: (type) => (opts.providers?.[type] ?? provider()) as never,
     isInterrupted: () => opts.interrupted === true,
+    recordedBefore: vi.fn(async () => {
+      if (opts.history === 'unreadable') throw new Error('AccessDenied');
+      return new Set(opts.history ?? []);
+    }),
     logger: { info, debug, warn: vi.fn((m: string) => warns.push(m)) },
     result: result as never,
   };
@@ -319,6 +327,47 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(t.warns[0]).toContain('X (an FSx file system');
   });
 
+  it('history: a holder this stack recorded before is kept, nothing deleted', async () => {
+    const efs = provider({ 'tok-Fs': ['fs-kept'] });
+    const t = frame({
+      doc: ledger(['Fs']),
+      resources: { Fs: { Type: EFS } },
+      providers: { [EFS]: efs },
+      history: ['fs-kept'],
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+    expect(efs.delete).not.toHaveBeenCalled();
+    expect(t.warns[0]).toContain('this stack recorded it before');
+  });
+
+  it('history that cannot be read fails closed: kept, nothing deleted', async () => {
+    const efs = provider({ 'tok-Fs': ['fs-1'] });
+    const t = frame({
+      doc: ledger(['Fs']),
+      resources: { Fs: { Type: EFS } },
+      providers: { [EFS]: efs },
+      history: 'unreadable',
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+    expect(efs.delete).not.toHaveBeenCalled();
+    expect(t.warns[0]).toContain("the stack's history could not be read");
+  });
+
+  it('history is read only once a holder is found, and a clean one lets the delete run', async () => {
+    const none = frame({ doc: ledger(['Fs']), resources: { Fs: { Type: EFS } } });
+    await ledgerOnlyCreatesKeepRecord(none.f);
+    expect(none.f.recordedBefore).not.toHaveBeenCalled();
+    const efs = provider({ 'tok-Fs': ['fs-1'] });
+    const t = frame({
+      doc: ledger(['Fs']),
+      resources: { Fs: { Type: EFS } },
+      providers: { [EFS]: efs },
+      history: ['fs-other'],
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+    expect(efs.delete).toHaveBeenCalledWith('Fs', 'fs-1', EFS, undefined, expect.anything());
+  });
+
   it('no ledger: nothing to settle', async () => {
     const t = frame({ doc: null });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
@@ -338,5 +387,65 @@ describe('namedAtStart', () => {
     expect([...named.logicalIds].sort()).toEqual(['J', 'O', 'R', 'S']);
     expect([...named.physicalIds].sort()).toEqual(['p-j', 'p-o', 'p-r', 'p-s']);
     expect(named.recorded.get('R')).toEqual({ resourceType: EFS, deletionPolicy: 'Retain' });
+  });
+});
+
+describe('loadEverRecordedPhysicalIds (go-to-k/cdkd#7710)', () => {
+  const ev = (e: Partial<DeploymentEvent>): DeploymentEvent =>
+    ({ stackName: 'MyStack', timestamp: '2026-01-01T00:00:00Z', ...e }) as DeploymentEvent;
+  const sources = (over: Partial<Parameters<typeof loadEverRecordedPhysicalIds>[0]> = {}) => ({
+    earlierStateResources: vi.fn(async () => []),
+    listRuns: vi.fn(async () => [{ runId: 'r1' }]),
+    readRunEvents: vi.fn(async () => [] as DeploymentEvent[]),
+    ...over,
+  });
+
+  it('names a physical id an earlier record version held', async () => {
+    const ids = await loadEverRecordedPhysicalIds(
+      sources({
+        earlierStateResources: vi.fn(async () => [
+          { resources: { Fs: { physicalId: 'fs-kept', resourceType: EFS } } },
+        ]) as never,
+      }),
+      'MyStack',
+      'us-east-1'
+    );
+    expect(ids.has('fs-kept')).toBe(true);
+  });
+
+  it("names a physical id only a RESOURCE_SUCCEEDED row recorded (this stack's rows only)", async () => {
+    const ids = await loadEverRecordedPhysicalIds(
+      sources({
+        readRunEvents: vi.fn(async () => [
+          ev({ eventType: 'RESOURCE_SUCCEEDED', operation: 'CREATE', physicalId: 'fs-ev' }),
+          ev({ stackName: 'Other', eventType: 'RESOURCE_SUCCEEDED', physicalId: 'fs-other' }),
+          ev({ eventType: 'RESOURCE_FAILED', physicalId: 'fs-failed' }),
+        ]),
+      }),
+      'MyStack',
+      'us-east-1'
+    );
+    expect([...ids]).toEqual(['fs-ev']);
+  });
+
+  it('throws when a source cannot be read (the caller fails closed)', async () => {
+    await expect(
+      loadEverRecordedPhysicalIds(
+        sources({
+          earlierStateResources: vi.fn(async () => {
+            throw new Error('AccessDenied: s3:ListBucketVersions');
+          }),
+        }),
+        'MyStack',
+        'us-east-1'
+      )
+    ).rejects.toThrow('ListBucketVersions');
+    await expect(
+      loadEverRecordedPhysicalIds(
+        sources({ readRunEvents: vi.fn(async () => Promise.reject(new Error('SlowDown'))) }),
+        'MyStack',
+        'us-east-1'
+      )
+    ).rejects.toThrow('SlowDown');
   });
 });

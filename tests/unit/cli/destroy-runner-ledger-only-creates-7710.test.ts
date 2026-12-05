@@ -103,6 +103,11 @@ function harness(current: StackState, ledger: CreateTokenLedgerDoc) {
     }),
     listStacks: vi.fn(async () => []),
     loadCreateTokenLedger: vi.fn(async () => structuredClone(ledger)),
+    // go-to-k/cdkd#7710: the stack's history (earlier records, event runs) names nothing.
+    earlierStateResources: vi.fn(async () => []),
+    listRawKeys: vi.fn(async () => []),
+    getRawObject: vi.fn(async () => null),
+    prefix: 'cdkd',
     saveCreateTokenLedger: vi.fn(async () => undefined),
   };
   const ctx = {
