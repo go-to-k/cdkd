@@ -135,10 +135,10 @@ teardown): work inside it, or re-install one calling the original
 ### 5-d. Measurement audits
 
 **When the audit is a MEASUREMENT, the sample's shape is the finding** — run it
-on a KNOWN-dirty case before trusting a zero; deploy each type CDK-DEFAULT, no
-optional names (#6676: a named DataSync task hid `Name: ""`). Watch for newest-N
-not the RANGE, one global needle where each subject spells its own, and
-`--query 'length(...)'` (per PAGE).
+on a KNOWN-dirty case first; deploy CDK-DEFAULT, no optional names (#6676: a
+named task hid `Name: ""`). Beware newest-N not the RANGE, one
+global needle per subject, and `--query 'length(...)'` (per PAGE). A #7683
+one-member struct's v2 is `{}`, not dropped (#7770).
 
 ### 5-e. Mutation probes
 
