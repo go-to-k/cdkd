@@ -21,7 +21,7 @@ paths:
   listed — so it never replaces the full suite before merge.
 - **Do not use `--sinceLastRun` (`--since-last-run`)**: a test file without a
   recorded run always runs, so in a fresh worktree it is a local full-suite run
-  (~3,080 files), and rx ships no record to its VM. Nor
+  (~3,080 files), and a remote run carries no record either. Nor
   `experimental.recordDependencies` with `--changed`: the record counts a
   module a `vi.mock` factory replaces, so a `logger.ts` edit reaches 2,667
   files instead of 805 and an `aws-clients.ts` edit 2,507 instead of 1,342.
@@ -58,6 +58,18 @@ paths:
 - A test needing an EARLIER test's state is wrong: set it in its own
   `beforeEach`. MEASURE consumption before pinning `toHaveBeenCalledTimes(N)`:
   the pin catches a call-COUNT change, never a SURPLUS primer.
+
+## Property tests, MBT and trace validation
+
+- Naming: `<subject>-pbt.test.ts` is a fast-check property test,
+  `<model>-mbt.test.ts` replays TLC traces, `*-trace.test.ts` records traces for TLC; a `_`-prefixed
+  file is a shared harness. How to write each, and the harnesses' rules:
+  [specs/tla/VERIFICATION.md](../../specs/tla/VERIFICATION.md).
+- A fake throws what the real code receives: a `ProvisioningError` wrapping the
+  AWS error, a Cloud Control error with `ccErrorCode`, never a bare `Error`
+  for an AWS refusal.
+- A fix in a model-covered area is probed by reverting it: its property test
+  and its MBT traces must both fail.
 
 ## Mutation probes
 

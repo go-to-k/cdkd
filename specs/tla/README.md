@@ -3,7 +3,9 @@
 Seven models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
 map (every action cites the `file:line` it models), its "Cited files" list and
-its modelling assumptions; this page is the index.
+its modelling assumptions; this page is the index. How to work on the property
+tests, MBT and trace validation (files, harnesses, adding a test, running
+locally) is in [VERIFICATION.md](VERIFICATION.md).
 
 | Model | Covers | Found |
 | --- | --- | --- |
@@ -170,7 +172,7 @@ such a change.
    - `tests/unit/state/journal-trace.test.ts`: 120 deterministic runs (seeds
      7704, 7710 and 7524, 40 command sequences each, kill -9 at random steps)
      over resources A and B;
-   - `tests/unit/deployment/mbt-journal.test.ts`: every MBT replay's run.
+   - `tests/unit/deployment/journal-mbt.test.ts`: every MBT replay's run.
 
    With `CDKD_TLA_TRACE_DIR` they write `<dir>/journal/` and
    `<dir>/journal-mbt/`.
@@ -276,7 +278,7 @@ live refuses the record's own delete. A deploy that fails with several
 intents written and none created fails every one of those ops (`alsoFail`):
 the executor drains each in-flight op before it rejects.
 
-- `mbt-journal.test.ts`, on the journal crash-consistency harness
+- `journal-mbt.test.ts`, on the journal crash-consistency harness
   (`tests/unit/state/_journal-harness.ts`).
   - The trace splits into deploy, rollback and destroy commands. A deploy
     changes the model's `todo` and runs every op at once (an op the model
@@ -300,7 +302,7 @@ the executor drains each in-flight op before it rejects.
     trace. A witness never takes it.
   - `RbAct:absent` and `RbAct:mismatch` are the two skips (the record holds
     no copy, or another one): neither sends anything.
-- `mbt-segments.test.ts`, on the traits harness.
+- `segments-mbt.test.ts`, on the traits harness.
   - The Init is the (F) history: two kept segments replacing R0, with R1
     reading it. Each run is one `cdkd rollback`.
   - The code's effects in a run (R0's delete and re-create, R1's update, the
@@ -308,7 +310,7 @@ the executor drains each in-flight op before it rejects.
     SIGINT right after the last of them.
   - After each run, the number of segments left, whether R1 names R0's
     recorded copy, and whether that copy is live must equal the model's.
-- `mbt-traits.test.ts`, on the traits harness. The model's single
+- `traits-mbt.test.ts`, on the traits harness. The model's single
   `HeldFromSweep` folds the two parts of `heldFromSweep`
   (plan/failed-ops.ts) into one: the deferred late ops, and each failed
   delete-first replacement whose record still names the deleted copy.
@@ -333,7 +335,7 @@ realized by a trace that took its path, witnesses included, except the named
 ones. Labels no provider call stands for are never counted: the Init, a free
 AWS tick, and a pre-flight that passes.
 
-- `mbt-dag.test.ts`, on the save-chain harness
+- `dag-mbt.test.ts`, on the save-chain harness
   (`_save-chain-harness.ts`), for the DAG model's save-chain tail only
   (#7700). It replays the `dag/S10-prefix` witness and a coverage sample of
   `dag/S10`.
@@ -381,8 +383,25 @@ AWS tick, and a pre-flight that passes.
   every label and label pair.
 
 **When one technique misses, the next step.** Each of these happened while
-building the layers above, and the step in brackets is what closed it.
+building the layers above, and the step in brackets is what closed it. How to
+take each step is in [VERIFICATION.md](VERIFICATION.md).
 
+- Which model a rollback bug belongs to:
+  - `rollback-order` abstracts the order of one replay's ops over resources
+    with edges;
+  - `segments` abstracts several kept journal segments and the ids each
+    replay restores;
+  - `journal` abstracts state.json, the journal and the ledger under kills,
+    with no replacement.
+
+  Reproduce a reported bug first as a unit test, and as an integ fixture
+  when the AWS behavior matters. Use the harness of the model's PBT, or, for
+  `rollback-order` (no shared harness), the plan builder in
+  `rollback-replay-order-pbt.test.ts`.
+- TLC finds a shape in a model with no MBT (`rollback-order`,
+  `observed-restore`, `create-settle`). If its vocabulary maps, add the model
+  to `run.sh mbt`. Otherwise pin the counterexample as a deterministic unit
+  test, and say so in the PR.
 - A new model invariant gets a property-test twin, citing `CdkdX.tla:<line>`.
 - A property test finds a bug outside a model's abstraction. Fix the code
   AND extend the model, with a `-prefix` config that violates on the pre-fix

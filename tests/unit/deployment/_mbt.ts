@@ -123,7 +123,7 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits' | 'dag', Recor
 };
 
 /**
- * Every label the traits mapper knows (mbt-traits.test.ts): the Init per arm,
+ * Every label the traits mapper knows (traits-mbt.test.ts): the Init per arm,
  * a free AWS tick, the end of an empty op list, and each op of each phase with
  * its outcome (a pre-fix witness's `fail-transient`, `fail-conflict` and
  * `fail-lost` included: the fixed code makes none of them, and the

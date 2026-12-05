@@ -3,7 +3,7 @@
  * copy back under a NEW physical id (an AWS-generated one) moves every reader
  * of it onto that id, through the moves map #7292's revision readers use. The
  * replay itself is driven end to end, on both rollback drivers, by
- * `deploy-traits-properties.test.ts`; these pin the two pure halves: which
+ * `deploy-traits-pbt.test.ts`; these pin the two pure halves: which
  * values a reversal moved (`noteReversalMove`) and which readers move, are
  * named, or are left alone (`readersToRepoint`).
  */

@@ -3,9 +3,9 @@
  * AWS with the measured timing traits (`FakeAws`), the `World` that checks the
  * model's invariants, and the real `DeployEngine.deploy`, `cdkd rollback` and
  * `runDestroyForStack` runners over the in-memory S3. Shared by the property
- * test (`deploy-traits-properties.test.ts`, which documents the traits and
- * invariants) and the model-based tests (`mbt-traits.test.ts`,
- * `mbt-segments.test.ts`). The importing test file mocks the modules it drives
+ * test (`deploy-traits-pbt.test.ts`, which documents the traits and
+ * invariants) and the model-based tests (`traits-mbt.test.ts`,
+ * `segments-mbt.test.ts`). The importing test file mocks the modules it drives
  * (see the property test's `vi.mock` calls); they read `_traits-hooks.ts`.
  */
 import { vi } from 'vite-plus/test';

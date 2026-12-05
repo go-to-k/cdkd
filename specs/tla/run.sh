@@ -146,12 +146,12 @@ trace() {
   local need
   for need in TraceData.tla journal/TraceData.tla journal-mbt/TraceData.tla; do
     if [ ! -f "$dir/$need" ]; then
-      echo "trace validation FAILED: $dir/$need is missing (lock-trace, journal-trace and mbt-journal record them)" >&2
+      echo "trace validation FAILED: $dir/$need is missing (lock-trace, journal-trace and journal-mbt record them)" >&2
       return 1
     fi
   done
   # The journal's traces: journal-trace.test.ts (kill -9 at random steps) and
-  # mbt-journal.test.ts (the MBT replays).
+  # journal-mbt.test.ts (the MBT replays).
   local sub
   for sub in journal journal-mbt; do
     cp "$HERE/journal/CdkdJournal.tla" "$HERE/journal/CdkdJournalTrace.tla" "$HERE/journal/CdkdJournalTrace.cfg" "$dir/$sub/"
