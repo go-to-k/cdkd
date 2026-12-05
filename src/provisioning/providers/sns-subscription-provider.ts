@@ -13,10 +13,8 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
-  isRetryableTransientError,
   markNonRetryable,
   markRedactedCause,
-  retryClassificationText,
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
@@ -30,6 +28,7 @@ import {
   wireAttributeValue,
 } from './sns-subscription/attribute-plan.js';
 import { confirmTopicMembership } from './sns-subscription/topic-membership.js';
+import { warnIfPolicyLeftCleared } from './sns-subscription/cleared-policy-warning.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import type {
   CreateContext,
@@ -482,23 +481,13 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     return planned.kind === 'replace' ? { replace: planned.reason } : planned.calls;
   }
 
-  /**
-   * `failure`, after warning that the plan left the subscription's
-   * `FilterPolicy` cleared (`policyCleared`, go-to-k/cdkd#7715). Not for a
-   * failure the engine retries (its classifier, on the error it sees): a retry
-   * that succeeds sets the policy. Worded for both outcomes: a rollback
-   * restores the old policy, a re-run sets the new one.
-   */
+  /** `failure`, after `warnIfPolicyLeftCleared` (go-to-k/cdkd#7715). */
   private attributeCallFailure(
     failure: ProvisioningError,
     logicalId: string,
     policyCleared: boolean
   ): ProvisioningError {
-    if (policyCleared && !isRetryableTransientError(failure, retryClassificationText(failure))) {
-      this.logger.warn(
-        safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared and the new one was not set, so it filters nothing until the subscription is updated again (a rollback restores the previous policy, a re-run sets the new one)`
-      );
-    }
+    warnIfPolicyLeftCleared((m) => this.logger.warn(m), failure, logicalId, policyCleared);
     return failure;
   }
 

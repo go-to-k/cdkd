@@ -844,6 +844,10 @@ describe('secret-mask recognition — the findings, asserted directly', () => {
  */
 const NOT_A_MESSAGE_FACTORY: ReadonlyMap<string, string> = new Map([
   [
+    'attributeCallFailure',
+    'returns the EXISTING, already-masked ProvisioningError it is handed after a fixed-text warning (#7715); its argument is that error, never a message',
+  ],
+  [
     'markRevertOwnedRefusal',
     "records an EXISTING error object as worded for a drift revert (#7362); its argument is that error, never a message",
   ],
