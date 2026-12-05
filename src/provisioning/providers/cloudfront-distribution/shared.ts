@@ -131,3 +131,146 @@ export const CACHE_BEHAVIOR_QUANTITY_FIELDS = [
  * beside `{ Quantity, Items }` (issue #5393).
  */
 export const TRUSTED_SIGNER_FIELDS = ['TrustedSigners', 'TrustedKeyGroups'] as const;
+
+/**
+ * The order of every list in a distribution's `DistributionConfig`, keyed by
+ * the registry schema's spelling (`[]` marks an element).
+ * `cloudfront-distribution-list-order-7761.test.ts` fails on a list the schema has
+ * and this table does not classify, so a new list is decided, not left
+ * positional by default.
+ *
+ * CloudFront keys most of its lists by a member it refuses to repeat (a
+ * header name, an error code, an event type, an origin id) or holds a set, and
+ * returns many of them in an order of its own (go-to-k/cdkd#7761, eight
+ * `GetDistributionConfig` reads of one distribution, us-east-1, 2026-12-05):
+ * `OriginCustomHeaders` and `GeoRestriction.Locations` in a varying order;
+ * `AllowedMethods` / `CachedMethods`, `OriginSSLProtocols`,
+ * `ForwardedValues.Headers` / `QueryStringCacheKeys` and
+ * `CustomErrorResponses` in a fixed order other than the one sent. A
+ * positional compare then reports phantom drift `--revert` cannot settle.
+ * Comparing a set as a set hides no change: an element added, removed or
+ * changed still differs.
+ *
+ * `ordered` is a list CloudFront ACTS on in order, which stays positional:
+ * `CacheBehaviors` (path patterns match in list order) and an origin group's
+ * `Members` (the first is the primary).
+ */
+export const DISTRIBUTION_LIST_ORDER: Readonly<
+  Record<string, { readonly order: 'unordered' | 'ordered'; readonly why: string }>
+> = {
+  'DistributionConfig.Aliases': { order: 'unordered', why: 'a set of CNAMEs' },
+  'DistributionConfig.CNAMEs': { order: 'unordered', why: 'a set of CNAMEs (legacy)' },
+  'DistributionConfig.CacheBehaviors': {
+    order: 'ordered',
+    why: 'path patterns are evaluated in list order',
+  },
+  'DistributionConfig.CacheBehaviors[].AllowedMethods': {
+    order: 'unordered',
+    why: 'a set of methods',
+  },
+  'DistributionConfig.CacheBehaviors[].CachedMethods': {
+    order: 'unordered',
+    why: 'a set of methods',
+  },
+  'DistributionConfig.CacheBehaviors[].ForwardedValues.Cookies.WhitelistedNames': {
+    order: 'unordered',
+    why: 'a set of cookie names',
+  },
+  'DistributionConfig.CacheBehaviors[].ForwardedValues.Headers': {
+    order: 'unordered',
+    why: 'a set of header names',
+  },
+  'DistributionConfig.CacheBehaviors[].ForwardedValues.QueryStringCacheKeys': {
+    order: 'unordered',
+    why: 'a set of query string names',
+  },
+  'DistributionConfig.CacheBehaviors[].FunctionAssociations': {
+    order: 'unordered',
+    why: 'keyed by EventType, one per event',
+  },
+  'DistributionConfig.CacheBehaviors[].LambdaFunctionAssociations': {
+    order: 'unordered',
+    why: 'keyed by EventType, one per event',
+  },
+  'DistributionConfig.CacheBehaviors[].TrustedKeyGroups': {
+    order: 'unordered',
+    why: 'a set of key group ids',
+  },
+  'DistributionConfig.CacheBehaviors[].TrustedSigners': {
+    order: 'unordered',
+    why: 'a set of account ids',
+  },
+  'DistributionConfig.CustomErrorResponses': {
+    order: 'unordered',
+    why: 'keyed by ErrorCode, one per code',
+  },
+  'DistributionConfig.CustomOrigin.OriginSSLProtocols': {
+    order: 'unordered',
+    why: 'a set of protocols (legacy)',
+  },
+  'DistributionConfig.DefaultCacheBehavior.AllowedMethods': {
+    order: 'unordered',
+    why: 'a set of methods',
+  },
+  'DistributionConfig.DefaultCacheBehavior.CachedMethods': {
+    order: 'unordered',
+    why: 'a set of methods',
+  },
+  'DistributionConfig.DefaultCacheBehavior.ForwardedValues.Cookies.WhitelistedNames': {
+    order: 'unordered',
+    why: 'a set of cookie names',
+  },
+  'DistributionConfig.DefaultCacheBehavior.ForwardedValues.Headers': {
+    order: 'unordered',
+    why: 'a set of header names',
+  },
+  'DistributionConfig.DefaultCacheBehavior.ForwardedValues.QueryStringCacheKeys': {
+    order: 'unordered',
+    why: 'a set of query string names',
+  },
+  'DistributionConfig.DefaultCacheBehavior.FunctionAssociations': {
+    order: 'unordered',
+    why: 'keyed by EventType, one per event',
+  },
+  'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations': {
+    order: 'unordered',
+    why: 'keyed by EventType, one per event',
+  },
+  'DistributionConfig.DefaultCacheBehavior.TrustedKeyGroups': {
+    order: 'unordered',
+    why: 'a set of key group ids',
+  },
+  'DistributionConfig.DefaultCacheBehavior.TrustedSigners': {
+    order: 'unordered',
+    why: 'a set of account ids',
+  },
+  'DistributionConfig.OriginGroups.Items': { order: 'unordered', why: 'keyed by Id' },
+  'DistributionConfig.OriginGroups.Items[].FailoverCriteria.StatusCodes.Items': {
+    order: 'unordered',
+    why: 'a set of status codes',
+  },
+  'DistributionConfig.OriginGroups.Items[].Members.Items': {
+    order: 'ordered',
+    why: 'the first member is the primary origin',
+  },
+  'DistributionConfig.Origins': {
+    order: 'unordered',
+    why: 'keyed by Id (schema insertionOrder: false)',
+  },
+  'DistributionConfig.Origins[].CustomOriginConfig.OriginSSLProtocols': {
+    order: 'unordered',
+    why: 'a set of protocols',
+  },
+  'DistributionConfig.Origins[].OriginCustomHeaders': {
+    order: 'unordered',
+    why: 'keyed by HeaderName; read in a varying order (#7761)',
+  },
+  'DistributionConfig.Restrictions.GeoRestriction.Locations': {
+    order: 'unordered',
+    why: 'a set of country codes; read in a varying order (#7761)',
+  },
+  'DistributionConfig.TenantConfig.ParameterDefinitions': {
+    order: 'unordered',
+    why: 'keyed by Name',
+  },
+};

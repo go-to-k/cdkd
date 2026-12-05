@@ -9,11 +9,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
-import {
-  canonicalPolicy,
-  policiesEqual,
-  unorderedPolicyDriftKeys,
-} from '../../../src/analyzer/drift-unordered-policy-normalize.js';
+import { isPolicyDocument } from '../../../src/analyzer/drift-unordered-policy-normalize.js';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -88,23 +84,20 @@ describe('string policy list order (#7264)', () => {
     expect(drift('{not json', doc(stmt()))).toHaveLength(1);
     expect(drift(doc(stmt()), 'garbage')).toHaveLength(1);
     expect(drift('{a', '{b')).toHaveLength(1);
-    expect(policiesEqual('{a', '{b')).toBe(false);
   });
 
   it('compares a JSON string that is no policy document as a string', () => {
     const a = JSON.stringify({ Action: ['b', 'a'] });
     const b = JSON.stringify({ Action: ['a', 'b'] });
     expect(drift(a, b)).toHaveLength(1);
-    expect(canonicalPolicy(a)).toBeUndefined();
+    expect(isPolicyDocument(JSON.parse(a))).toBe(false);
   });
 
-  it('compares the reorder strictly for an undeclared type, and with no type', () => {
+  it('reads the reorder clean on every type, and with no type (#7761: by shape)', () => {
     const a = doc(stmt());
     const b = doc(stmt({ Action: ['logs:PutLogEvents', 'logs:CreateLogStream'] }));
-    expect(drift(a, b, 'AWS::Logs::Destination')).toHaveLength(1);
-    expect(
-      calculateResourceDrift({ PolicyDocument: a }, { PolicyDocument: b }, {})
-    ).toHaveLength(1);
+    expect(drift(a, b, 'AWS::Logs::Destination')).toEqual([]);
+    expect(calculateResourceDrift({ PolicyDocument: a }, { PolicyDocument: b }, {})).toEqual([]);
     expect(drift(a, b)).toEqual([]);
   });
 
@@ -131,13 +124,12 @@ describe('string policy list order (#7264)', () => {
   it('keeps an own __proto__ key compared', () => {
     const a = '{"Statement":[{"Effect":"Allow","Action":"x","__proto__":{"a":1}}]}';
     const b = '{"Statement":[{"Effect":"Allow","Action":"x","__proto__":{"a":2}}]}';
-    expect(policiesEqual(a, b)).toBe(false);
-    expect(policiesEqual(a, a)).toBe(true);
+    expect(drift(a, b)).toHaveLength(1);
+    expect(drift(a, a)).toEqual([]);
   });
 
   it('compares a string against an object as before', () => {
     const parsed = JSON.parse(doc(stmt())) as unknown;
-    expect(policiesEqual(parsed, doc(stmt()))).toBe(false);
     expect(drift(parsed, doc(stmt()))).toHaveLength(1);
   });
 
@@ -183,13 +175,6 @@ describe('string policy list order (#7264)', () => {
     expect(drift(doc(stmt(), 'a'), doc(stmt(), 'b'))).toHaveLength(1);
   });
 
-  it('declares only the measured types', () => {
-    expect(unorderedPolicyDriftKeys(TYPE)).toEqual(['PolicyDocument']);
-    expect(unorderedPolicyDriftKeys('AWS::Logs::LogGroup')).toEqual(['ResourcePolicyDocument']);
-    expect(unorderedPolicyDriftKeys('AWS::S3::BucketPolicy')).toEqual([]);
-    expect(unorderedPolicyDriftKeys('toString')).toEqual([]);
-    expect(unorderedPolicyDriftKeys(undefined)).toEqual([]);
-  });
 });
 
 /**
@@ -384,22 +369,25 @@ describe('object-form policy list order (#7264)', () => {
 
   it('folds an undefined member as JSON does, and keeps an own __proto__ key compared', () => {
     expect(
-      policiesEqual(policy(stmt({ Condition: undefined })), JSON.parse(JSON.stringify(policy(stmt()))))
-    ).toBe(true);
+      groupDrift(policy(stmt({ Condition: undefined })), JSON.parse(JSON.stringify(policy(flipped))))
+    ).toEqual([]);
     const a = JSON.parse('{"Statement":[{"Effect":"Allow","__proto__":{"a":1}}]}') as unknown;
     const b = JSON.parse('{"Statement":[{"Effect":"Allow","__proto__":{"a":2}}]}') as unknown;
-    expect(policiesEqual(a, b)).toBe(false);
-    expect(policiesEqual(a, a)).toBe(true);
+    expect(groupDrift(a, b)).not.toEqual([]);
+    expect(groupDrift(a, a)).toEqual([]);
   });
 
   it('compares an object with no Statement, or a non-plain value, as before', () => {
-    expect(canonicalPolicy({ Action: ['b', 'a'] })).toBeUndefined();
-    expect(canonicalPolicy(new Date(0))).toBeUndefined();
-    expect(canonicalPolicy(['x'])).toBeUndefined();
+    expect(isPolicyDocument({ Action: ['b', 'a'] })).toBe(false);
+    expect(isPolicyDocument(new Date(0))).toBe(false);
+    expect(isPolicyDocument(['x'])).toBe(false);
+    expect(
+      groupDrift({ Statement: { Action: ['b', 'a'] } }, { Statement: { Action: ['a', 'b'] } })
+    ).not.toEqual([]);
   });
 
-  it('keeps the reorder strict for an undeclared type', () => {
-    expect(groupDrift(policy(stmt()), policy(flipped), 'AWS::S3::BucketPolicy')).not.toEqual([]);
+  it('reads the reorder clean on any type (#7761: by shape)', () => {
+    expect(groupDrift(policy(stmt()), policy(flipped), 'AWS::S3::BucketPolicy')).toEqual([]);
   });
 
   it('every unordered position: each permutation clean, a changed set drift', () => {
@@ -434,11 +422,11 @@ describe('object-form policy list order (#7264)', () => {
     );
   });
 
-  it('leaves an undeclared key of a declared type strict', () => {
+  it('reads a reorder clean under any key (#7761: by shape)', () => {
     const bag = (document: unknown) => ({ ResourcePolicyDocument: policy(stmt()), Other: document });
     expect(
       calculateResourceDrift(bag(policy(stmt())), bag(policy(flipped)), { resourceType: GROUP })
-    ).toHaveLength(1);
+    ).toEqual([]);
   });
 
   it('cdkd drift reads the log group reorder clean and reports an added principal', async () => {
