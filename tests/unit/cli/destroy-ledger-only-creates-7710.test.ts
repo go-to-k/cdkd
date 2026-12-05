@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   namedAtStart,
   ledgerOnlyCreatesKeepRecord,
+  stackHistory,
   type LedgerOnlyCreatesFrame,
 } from '../../../src/cli/commands/destroy-runner/ledger-only-creates.js';
 import type { CreateTokenLedgerDoc } from '../../../src/state/create-token-ledger.js';
@@ -413,7 +414,7 @@ describe('loadEverRecordedPhysicalIds (go-to-k/cdkd#7710)', () => {
     expect(ids.has('fs-kept')).toBe(true);
   });
 
-  it("names a physical id only a RESOURCE_SUCCEEDED row recorded (this stack's rows only)", async () => {
+  it("names a physical id any of this stack's rows carries, whatever its type; never another stack's", async () => {
     const ids = await loadEverRecordedPhysicalIds(
       sources({
         readRunEvents: vi.fn(async () => [
@@ -425,7 +426,34 @@ describe('loadEverRecordedPhysicalIds (go-to-k/cdkd#7710)', () => {
       'MyStack',
       'us-east-1'
     );
-    expect([...ids]).toEqual(['fs-ev']);
+    expect([...ids].sort()).toEqual(['fs-ev', 'fs-failed']);
+  });
+
+  it("names a replacement's surviving old copy, recorded only by a RESOURCE_SKIPPED row", async () => {
+    const ids = await loadEverRecordedPhysicalIds(
+      sources({
+        readRunEvents: vi.fn(async () => [
+          ev({ eventType: 'RESOURCE_SKIPPED', operation: 'DELETE', physicalId: 'fs-survivor' }),
+        ]),
+      }),
+      'MyStack',
+      'us-east-1'
+    );
+    expect([...ids]).toEqual(['fs-survivor']);
+  });
+
+  it("a nested child reads its top-level stack's runs, and only its own rows count", async () => {
+    const src = sources({
+      readRunEvents: vi.fn(async () => [
+        ev({ stackName: 'Parent~Child', eventType: 'RESOURCE_SUCCEEDED', physicalId: 'fs-child' }),
+        ev({ stackName: 'Parent', eventType: 'RESOURCE_SUCCEEDED', physicalId: 'fs-parent' }),
+      ]),
+    });
+    const ids = await loadEverRecordedPhysicalIds(src, 'Parent~Child', 'us-east-1');
+    expect([...ids]).toEqual(['fs-child']);
+    expect(src.listRuns).toHaveBeenCalledWith('Parent', 'us-east-1');
+    expect(src.readRunEvents).toHaveBeenCalledWith('Parent', 'us-east-1', 'r1');
+    expect(src.earlierStateResources).toHaveBeenCalledWith('Parent~Child', 'us-east-1');
   });
 
   it('throws when a source cannot be read (the caller fails closed)', async () => {
@@ -447,5 +475,26 @@ describe('loadEverRecordedPhysicalIds (go-to-k/cdkd#7710)', () => {
         'us-east-1'
       )
     ).rejects.toThrow('SlowDown');
+  });
+});
+
+describe('stackHistory (go-to-k/cdkd#7710)', () => {
+  it('reads the history once however many token holders the settle finds', async () => {
+    const backend = {
+      prefix: 'cdkd',
+      earlierStateResources: vi.fn(async () => []),
+      listRawKeys: vi.fn(async () => []),
+      getRawObject: vi.fn(async () => null),
+    };
+    const efs = provider({ 'tok-A': ['fs-a'], 'tok-B': ['fs-b'] });
+    const t = frame({
+      doc: ledger(['A', 'B']),
+      resources: { A: { Type: EFS }, B: { Type: EFS } },
+      providers: { [EFS]: efs },
+    });
+    t.f.recordedBefore = stackHistory(backend as never, 'MyStack', 'us-east-1');
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+    expect(efs.delete).toHaveBeenCalledTimes(2);
+    expect(backend.earlierStateResources).toHaveBeenCalledTimes(1);
   });
 });

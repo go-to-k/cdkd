@@ -166,8 +166,9 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   the record and the journal did not name at the destroy's start is deleted --
   so a killed replacement's new resource, under a logical id the record names
   with the old one, is found too. A holder the stack's history names -- an
-  earlier `state.json` version, or a success, retained or rollback-success row
-  of its newest 20 event runs -- is never deleted: a rotation that failed when
+  earlier `state.json` version, or any row of its newest 20 event runs that
+  carries a physical id (a replacement's surviving old copy is recorded by a
+  `RESOURCE_SKIPPED` row) -- is never deleted: a rotation that failed when
   a resource was kept leaves the kept copy's token in the ledger. Such a
   holder, or a history that cannot be read, keeps the record as below. An entry whose logical id the record did not
   name and whose `DeletionPolicy` keeps it (`Retain` / `RetainExceptOnCreate`)
@@ -183,8 +184,11 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   `cloudfront:ListCloudFrontOriginAccessIdentities` /
   `GetCloudFrontOriginAccessIdentityConfig` only when such an entry exists, and
   `s3:ListBucketVersions` / `s3:GetObjectVersion` on the state bucket only when
-  a token holder is found (without them the record is kept). On an unversioned
-  bucket the earlier records are not there, so only the event history speaks.
+  a token holder is found (without them the record is kept). Residuals of that
+  history: on an unversioned bucket the earlier records are not there, so only
+  the event history speaks, and `cdkd events prune` (`all` / `keep N`) empties
+  it; a stack migrated from the legacy region-less key has no earlier versions
+  under the new key (its event history still covers it).
 - `s3:DeleteObject` on the ledger key is required wherever deleting the stack
   record is: a denied delete stops the command before the record is touched,
   even when no ledger exists, because S3 checks the permission first.

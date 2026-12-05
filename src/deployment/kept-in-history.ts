@@ -279,7 +279,8 @@ export async function loadRollbackRetainedCopies(
 /**
  * go-to-k/cdkd#7710: every physical id this stack's history names -- any row
  * of its earlier records (the same newest noncurrent `state.json` versions),
- * and any success, retained or rollback-success row of its newest 20 runs.
+ * and any event row of its newest 20 runs that carries one (a nested child's
+ * rows, under its own `Parent~Child` name, in its top-level stack's runs).
  * A create a killed deploy sent was never recorded, so a holder of its token
  * named here is something else (a resource kept while its ledger rotation
  * failed), and `cdkd destroy` must not delete it. STRICT, unlike the readers
@@ -311,13 +312,11 @@ export async function loadEverRecordedPhysicalIds(
       if (e.stackName !== stackName || typeof e.physicalId !== 'string' || e.physicalId === '') {
         continue;
       }
-      if (
-        e.eventType === 'RESOURCE_SUCCEEDED' ||
-        e.eventType === 'RESOURCE_RETAINED' ||
-        e.eventType === 'ROLLBACK_RESOURCE_SUCCEEDED'
-      ) {
-        ids.add(e.physicalId);
-      }
+      // Every row, whatever its type: a replacement's surviving old copy is
+      // recorded only by a RESOURCE_SKIPPED row (deferred-deletes.ts), and a
+      // killed create leaves no row after its send, so more rows only make
+      // the destroy more cautious.
+      ids.add(e.physicalId);
     }
   }
   return ids;
