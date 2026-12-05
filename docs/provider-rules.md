@@ -1638,9 +1638,26 @@ carries its CloudFormation A/B (the #5004 method above). A reset that
 changes the wire with no row fails the wire suite naming the type and
 property; measure it, and where CloudFormation keeps the value, send nothing
 instead. Rows marked `UNMEASURED` predate the check and only shrink. Outside
-it: the rollback revert arms (`replayingState`), nested members, a removal
-that throws, and a default an `update()` sending one call every time also
-fills in when the property was never declared (the wire does not change).
+it: the rollback revert arms (`replayingState`), nested members (their own
+ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
+an `update()` sending one call every time also fills in when the property
+was never declared (the wire does not change).
+
+A reset must survive a SIBLING's removal in the same update too (#7677: SNS
+skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed
+beside it). The harness removes each such property together with every
+other optional, updatable top-level property. It fails when the combined
+removal lacks a request member the solo removal sends, minus the other
+property's own values and what its removal sends anyway. The pairs it
+accepts are rows of `tests/unit/provisioning/sdk-wire-combined-removals.ts`,
+each pinning the members it skips, so a later change skipping another member
+fails. A row that skips the reset cites the issue or PR carrying the
+measurement or decision; an assumption that AWS may refuse the reset is not
+one. A `by design:` row instead explains a pair whose skipped members are not
+the reset at all: the sibling's own call, or an option of a call the
+sibling's removal no longer makes. Out of its sight: a reset whose value
+derives from the sibling's, or one serialized into the same member as the
+sibling (one JSON document carrying both), is taken for the sibling's own.
 
 `drift --revert` injects nothing: its previous side is an AWS readback, not a
 template, so `UpdateContext.removedProperties` is empty there. A local
