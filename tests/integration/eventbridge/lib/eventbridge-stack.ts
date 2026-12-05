@@ -67,6 +67,12 @@ export class EventBridgeStack extends cdk.Stack {
             deadLetterQueue: busDlq,
           }),
     });
+    // DLQ-EMPTY phase (issue #7773): the bus keeps `DeadLetterConfig` as `{}`,
+    // its Arn removed. CloudFormation clears the DLQ (measured A/B); before the
+    // fix cdkd sent nothing and the old DLQ stayed.
+    if (process.env.CDKD_TEST_DLQ_EMPTY === 'true') {
+      (bus.node.defaultChild as events.CfnEventBus).deadLetterConfig = {};
+    }
 
     // Create Lambda function with inline code as the rule target
     const fn = new lambda.Function(this, 'ScheduledHandler', {

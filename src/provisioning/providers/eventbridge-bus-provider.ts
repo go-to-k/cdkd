@@ -56,6 +56,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { withRemovalDefaults } from '../update-removal.js';
+import { isDriftRevert } from '../revert-no-replace.js';
 import {
   declaredMemberDocument,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -78,8 +79,9 @@ import {
  * "remove the DLQ", so this Class 2 sanitiser drops the placeholder before
  * it reaches the API: empty-string / null / undefined `Arn` returns
  * `undefined` (caller treats this as "do not send the DeadLetterConfig
- * field"); a real ARN passes through unchanged. A template REMOVAL sends
- * that clear on purpose instead (`applyUpdate`, issue #1160).
+ * field"); a real ARN passes through unchanged. A template REMOVAL (issue
+ * #1160) or a template `DeadLetterConfig: {}` after a real ARN (issue #7773)
+ * sends that clear on purpose instead (`applyUpdate`).
  */
 function sanitizeDeadLetterConfig(value: unknown): { Arn: string } | undefined {
   if (value === null || value === undefined) return undefined;
@@ -87,6 +89,18 @@ function sanitizeDeadLetterConfig(value: unknown): { Arn: string } | undefined {
   const arn = (value as Record<string, unknown>)['Arn'];
   if (typeof arn !== 'string' || arn.length === 0) return undefined;
   return { Arn: arn };
+}
+
+/**
+ * `true` for a `DeadLetterConfig` declared with its `Arn` left out or empty
+ * (`{}`, `{ Arn: '' }`): the template asks for no DLQ (issue #7773). Any other
+ * shape the sanitiser drops (a string, an array, a non-string `Arn`) is
+ * malformed, not a request to clear, so it stays a no-op.
+ */
+function declaresNoDeadLetterQueue(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const arn = (value as Record<string, unknown>)['Arn'];
+  return arn === undefined || arn === null || arn === '';
 }
 
 /**
@@ -480,6 +494,16 @@ export class EventBridgeBusProvider implements ResourceProvider {
         const dlcUpdate = sanitizeDeadLetterConfig(properties['DeadLetterConfig']);
         if (dlcUpdate) {
           updateParams.DeadLetterConfig = dlcUpdate;
+        } else if (
+          // Issue #7773: a DeadLetterConfig DECLARED with no usable Arn (`{}`)
+          // after a real ARN clears the DLQ, as CloudFormation does. Not on
+          // `drift --revert`, whose previous bag is the live readback: there an
+          // empty Arn is the readback placeholder, never sent (see the sanitiser).
+          !isDriftRevert(context) &&
+          declaresNoDeadLetterQueue(properties['DeadLetterConfig']) &&
+          sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
+        ) {
+          updateParams.DeadLetterConfig = { Arn: '' };
         }
       } else if (
         // Issue #1160: a DeadLetterConfig the previous template declared and

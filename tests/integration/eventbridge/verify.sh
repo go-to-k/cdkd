@@ -68,7 +68,7 @@ cleanup() {
   # A leftover Phase 1.9 rule would keep the bus, so it goes first.
   aws events delete-rule --name "${FOREIGN_RULE}" --event-bus-name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -x "${LOCAL_DIST}" ]; then
-    env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+    env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
@@ -107,7 +107,7 @@ cleanup
 
 # --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
-env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -183,7 +183,7 @@ echo "    OK: Ref on AWS::Events::Rule == '${BUS_NAME}|${RULE_NAME}' (rule name,
 # hit the default bus, reported "does not exist", silently no-oped, and
 # left the rule orphaned on AWS.
 echo "==> Phase 1.5: update (drop the custom-bus rule, keep the bus, change its Description)"
-env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -226,6 +226,69 @@ fi
 assert_source_key "update"
 SOURCE_KEY_SHA_UPD=$(source_key_sha)
 
+# --- Phase 1.6: DeadLetterConfig kept as {} clears the DLQ (issue #7773) ---
+# The template keeps `DeadLetterConfig` with its Arn removed. CloudFormation
+# clears the DLQ (measured A/B, us-east-1: describe-event-bus has no
+# DeadLetterConfig afterwards); before the fix cdkd sent nothing and the old
+# DLQ stayed. Synth first: the arm is vacuous if `{}` never reaches the template.
+echo "==> Phase 1.6: DeadLetterConfig declared as {} (issue #7773)"
+# The DLQ must still be live before this phase, or its absence afterwards
+# proves nothing.
+if ! PRE_EMPTY_BUS=$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"); then
+  echo "FAIL: custom bus '${BUS_NAME}' could not be described before the DLQ-empty phase (its error above)" >&2
+  exit 1
+fi
+PRE_EMPTY_DLQ=$(echo "${PRE_EMPTY_BUS}" | jq -r '.DeadLetterConfig.Arn // empty')
+if [ "${PRE_EMPTY_DLQ}" != "${BUS_DLQ_ARN}" ]; then
+  echo "FAIL: EventBus DeadLetterConfig.Arn is '${PRE_EMPTY_DLQ}' before the DLQ-empty phase, expected ${BUS_DLQ_ARN} (the issue #7773 arm would be vacuous)" >&2
+  exit 1
+fi
+DLQ_EMPTY_OUT=$(mktemp -d)
+env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true CDKD_TEST_DLQ_EMPTY=true CDK_OUTDIR="${DLQ_EMPTY_OUT}" \
+  node bin/app.ts >/dev/null
+DLQ_EMPTY_DECL=$(jq -c '[.Resources[] | select(.Type == "AWS::Events::EventBus") | .Properties.DeadLetterConfig]' \
+  "${DLQ_EMPTY_OUT}/${STACK}.template.json")
+rm -rf "${DLQ_EMPTY_OUT}"
+if [ "${DLQ_EMPTY_DECL}" != "[{}]" ]; then
+  echo "FAIL: the DLQ-empty phase synthesizes DeadLetterConfig as '${DLQ_EMPTY_DECL}', expected '[{}]' (the arm would not test issue #7773)" >&2
+  exit 1
+fi
+env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true CDKD_TEST_DLQ_EMPTY=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+if ! EMPTY_BUS=$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"); then
+  echo "FAIL: custom bus '${BUS_NAME}' disappeared during the DLQ-empty phase (describe-event-bus failed, its error above)" >&2
+  exit 1
+fi
+EMPTY_DLQ=$(echo "${EMPTY_BUS}" | jq -r '.DeadLetterConfig.Arn // empty')
+EMPTY_KEY=$(echo "${EMPTY_BUS}" | jq -r '.KmsKeyIdentifier // empty')
+EMPTY_CREATED=$(echo "${EMPTY_BUS}" | jq -r '.CreationTime // empty')
+if [ -n "${EMPTY_DLQ}" ]; then
+  echo "FAIL: EventBus kept DeadLetterConfig.Arn='${EMPTY_DLQ}' after the template declared DeadLetterConfig: {}; CloudFormation clears it (issue #7773)" >&2
+  echo "      raw describe-event-bus: ${EMPTY_BUS}" >&2
+  exit 1
+fi
+if [ "${EMPTY_KEY}" != "${BUS_KEY_ARN}" ] || [ "${EMPTY_CREATED}" != "${PRE_CREATED}" ]; then
+  echo "FAIL: the DLQ-empty phase changed more than the DLQ: KmsKeyIdentifier='${EMPTY_KEY}' (expected ${BUS_KEY_ARN}), CreationTime='${EMPTY_CREATED}' (expected ${PRE_CREATED})" >&2
+  exit 1
+fi
+echo "    OK: DeadLetterConfig {} cleared the DLQ in place, the key kept (issue #7773)"
+
+# --- Phase 1.65: restore the DLQ, so Phase 1.75's removal has one to clear ---
+echo "==> Phase 1.65: re-attach the DLQ"
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+RESTORED_DLQ=$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" \
+  --query 'DeadLetterConfig.Arn' --output text)
+if [ "${RESTORED_DLQ}" != "${BUS_DLQ_ARN}" ]; then
+  echo "FAIL: EventBus DeadLetterConfig.Arn is '${RESTORED_DLQ}' after re-declaring the queue, expected ${BUS_DLQ_ARN}" >&2
+  exit 1
+fi
+echo "    OK: DLQ re-attached"
+
 # --- Phase 1.75: REMOVAL drops the bus's optional properties (issue #1160) ---
 # The template no longer declares Description, KmsKeyIdentifier, LogConfig or
 # DeadLetterConfig. CloudFormation clears each one (measured A/B: no
@@ -233,7 +296,7 @@ SOURCE_KEY_SHA_UPD=$(source_key_sha)
 # UpdateEventBus keeps any field it is not given, so before the fix all four
 # stayed live.
 echo "==> Phase 1.75: removal (drop Description, KmsKeyIdentifier, LogConfig, DeadLetterConfig)"
-CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_DLQ_EMPTY CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -284,7 +347,7 @@ echo "==> Phase 1.9: destroy refuses while a rule from outside the stack is on t
 aws events put-rule --name "${FOREIGN_RULE}" --event-bus-name "${BUS_NAME}" \
   --event-pattern '{"source":["cdkd.foreign"]}' --region "${REGION}" >/dev/null
 set +e
-REFUSED_OUT=$(env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \
+REFUSED_OUT=$(env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
 REFUSED_RC=$?
 set -e
@@ -318,7 +381,7 @@ echo "    OK: destroy refused (rc=${REFUSED_RC}), bus, rule and record intact; r
 
 # --- Phase 2: destroy -------------------------------------------------
 echo "==> Phase 2: destroy"
-env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes

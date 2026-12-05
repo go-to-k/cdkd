@@ -7,7 +7,7 @@
  * leaves (`OFF` / `NONE`).
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import { UpdateEventBusCommand } from '@aws-sdk/client-eventbridge';
+import { CreateEventBusCommand, UpdateEventBusCommand } from '@aws-sdk/client-eventbridge';
 
 const mockSend = vi.fn();
 
@@ -161,5 +161,123 @@ describe('EventBridgeBusProvider removal (issue #1160)', () => {
     const inputs = updateInputs();
     expect(inputs).toHaveLength(1);
     expect(inputs[0]).toEqual({ Name: NAME, Description: 'old description' });
+  });
+});
+
+/**
+ * Issue #7773: a DeadLetterConfig KEPT in the template with its Arn removed
+ * (`DeadLetterConfig: {}`) clears the DLQ, as CloudFormation does (measured
+ * A/B, us-east-1: CFn's readback had no DeadLetterConfig afterwards, while
+ * cdkd sent nothing and the old DLQ stayed).
+ */
+describe('EventBridgeBusProvider declared-empty DeadLetterConfig (issue #7773)', () => {
+  let provider: EventBridgeBusProvider;
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    mockSend.mockResolvedValue({});
+    provider = new EventBridgeBusProvider();
+  });
+
+  const EMPTY_SHAPES: Array<[string, Record<string, unknown>]> = [
+    ['{}', {}],
+    ["{ Arn: '' }", { Arn: '' }],
+  ];
+
+  describe.each(EMPTY_SHAPES)('DeadLetterConfig: %s after a real ARN', (_label, empty) => {
+    it('clears the DLQ on a direct call', async () => {
+      await provider.update('Bus', NAME, TYPE, { Name: NAME, DeadLetterConfig: empty }, {
+        Name: NAME,
+        DeadLetterConfig: { Arn: DLQ },
+      });
+
+      expect(updateInputs()).toEqual([{ Name: NAME, DeadLetterConfig: { Arn: '' } }]);
+    });
+
+    it('clears the DLQ through the deploy caller (prepareRemovalForUpdate)', async () => {
+      const previous = { Name: NAME, DeadLetterConfig: { Arn: DLQ } };
+      const prep = prepareRemovalForUpdate(
+        provider,
+        TYPE,
+        { Name: NAME, DeadLetterConfig: empty },
+        previous
+      );
+
+      await provider.update('Bus', NAME, TYPE, prep.properties, previous, { ...prep.context });
+
+      // The key is declared, so it is not a removal: the new arm clears it.
+      expect(prep.context.removedProperties).toEqual(new Set());
+      expect(updateInputs()).toEqual([{ Name: NAME, DeadLetterConfig: { Arn: '' } }]);
+    });
+
+    it('clears the DLQ on a rollback replay of a recorded template', async () => {
+      // Rolling back to a record that declared no DLQ restores that record.
+      await provider.update(
+        'Bus',
+        NAME,
+        TYPE,
+        { Name: NAME, DeadLetterConfig: empty },
+        { Name: NAME, DeadLetterConfig: { Arn: DLQ } },
+        { removedProperties: new Set(), replayingState: true }
+      );
+
+      expect(updateInputs()).toEqual([{ Name: NAME, DeadLetterConfig: { Arn: '' } }]);
+    });
+
+    it('never clears on drift --revert, whose previous bag is the live readback', async () => {
+      await provider.update(
+        'Bus',
+        NAME,
+        TYPE,
+        { Name: NAME, Description: 'baseline', DeadLetterConfig: empty },
+        { Name: NAME, Description: 'drifted', DeadLetterConfig: { Arn: DLQ } },
+        { removedProperties: new Set(), desiredFromAwsReadback: true }
+      );
+
+      expect(updateInputs()).toEqual([{ Name: NAME, Description: 'baseline' }]);
+    });
+  });
+
+  it('sends no DeadLetterConfig when the previous value set no DLQ either', async () => {
+    for (const previous of [{}, { Arn: '' }]) {
+      mockSend.mockReset();
+      mockSend.mockResolvedValue({});
+      await provider.update(
+        'Bus',
+        NAME,
+        TYPE,
+        { Name: NAME, Description: 'new', DeadLetterConfig: {} },
+        { Name: NAME, Description: 'old', DeadLetterConfig: previous }
+      );
+
+      expect(updateInputs()).toEqual([{ Name: NAME, Description: 'new' }]);
+    }
+  });
+
+  it.each([['a string', 'not-a-struct'], ['an array', []], ['a non-string Arn', { Arn: 42 }]])(
+    'a malformed DeadLetterConfig (%s) is not read as a request to clear',
+    async (_label, malformed) => {
+      await provider.update(
+        'Bus',
+        NAME,
+        TYPE,
+        { Name: NAME, Description: 'new', DeadLetterConfig: malformed },
+        { Name: NAME, Description: 'old', DeadLetterConfig: { Arn: DLQ } }
+      );
+
+      expect(updateInputs()).toEqual([{ Name: NAME, Description: 'new' }]);
+    }
+  );
+
+  it('create() with DeadLetterConfig: {} attaches no DLQ', async () => {
+    mockSend.mockResolvedValue({ EventBusArn: `arn:aws:events:us-east-1:111122223333:event-bus/${NAME}` });
+
+    await provider.create('Bus', TYPE, { Name: NAME, DeadLetterConfig: {} });
+
+    const createCall = mockSend.mock.calls.find(
+      (c) => c[0] instanceof CreateEventBusCommand
+    );
+    expect(createCall).toBeDefined();
+    expect((createCall![0] as { input: Record<string, unknown> }).input['DeadLetterConfig']).toBeUndefined();
   });
 });
