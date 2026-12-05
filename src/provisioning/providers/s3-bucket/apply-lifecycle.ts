@@ -450,8 +450,9 @@ export async function applyBucketEncryption(
  * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
  *
  * `onUnusable` is the state-replay downgrade: without it an empty
- * `BlockedEncryptionTypes` THROWS (the template-path refusal); with it the
- * block is warned about and left out, which is what a pre-fix binary sent.
+ * `BlockedEncryptionTypes` THROWS (the template-path refusal — `update()`'s
+ * no-write probe passes none); with it the block is warned about and left
+ * out, which is what a pre-fix binary sent.
  */
 export function parseBucketEncryption(
   encryptionConfig: {
