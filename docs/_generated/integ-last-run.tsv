@@ -168,7 +168,7 @@ drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph cle
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-events-connection-basic	2026-11-29T11:24:24Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-revert-firehose	2026-12-03T04:28:14Z	PASS	386	verify.sh	rc ok, Phase 9c no-destination refusal arm pass at 40b9f1c5a (#7538 batch 10), orph clean
+drift-revert-firehose	2026-12-05T08:15:27Z	PASS	757	verify.sh	PR #7738 sha 6a272291c (#7734); rc=0, orph clean
 drift-revert-nested-write-only	2026-11-29T14:32:58Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-readback-placeholders	2026-11-29T10:53:38Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-vpc	2026-12-03T10:18:48Z	PASS	411	verify.sh	rc ok, orph clean, #7635 @ebaa119fd

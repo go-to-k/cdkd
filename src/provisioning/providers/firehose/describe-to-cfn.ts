@@ -181,16 +181,33 @@ export function canonicalizeDisabledExtendedS3Blocks(
 }
 
 /**
+ * The CloudFormation destination keys whose readback goes through
+ * {@link mapNonS3DestinationToCfn}.
+ */
+export const PASS_THROUGH_DESTINATION_KEYS = [
+  'ElasticsearchDestinationConfiguration',
+  'AmazonopensearchserviceDestinationConfiguration',
+  'AmazonOpenSearchServerlessDestinationConfiguration',
+  'SplunkDestinationConfiguration',
+] as const;
+
+/**
  * Map a non-S3 destination description (Elasticsearch /
  * Amazonopensearchservice / AmazonOpenSearchServerless / Splunk) to
  * its CFn `*Configuration` shape.
  *
  * AWS reuses field names between Description and Configuration for
  * these destinations, so a `pickDefinedDeep` pass-through produces a
- * CFn-compatible shape. The exception is `VpcConfigurationDescription`
- * which carries an AWS-managed read-only `VpcId` not present in the
- * CFn `VpcConfiguration` input shape — strip it so the comparator
- * doesn't fire false drift on the read-only field.
+ * CFn-compatible shape, except for two members each description renames
+ * (the SDK models, compared member by member):
+ *
+ * - `S3DestinationDescription` is CloudFormation's `S3Configuration`, mapped
+ *   through {@link mapS3DescriptionToCfn} as Redshift's and Iceberg's are
+ *   (go-to-k/cdkd#7734: left as it was, drift against the template's
+ *   properties reported `S3Configuration` removed).
+ * - `VpcConfigurationDescription` carries an AWS-managed read-only `VpcId`
+ *   not present in the CFn `VpcConfiguration` input shape — strip it so the
+ *   comparator doesn't fire false drift on the read-only field.
  *
  * Always-emit pattern: every nested complex sub-shape AWS reports
  * (BufferingHints / RetryOptions / ProcessingConfiguration /
@@ -212,7 +229,42 @@ export function mapNonS3DestinationToCfn(desc: Record<string, unknown>): Record<
     delete cleaned['VpcConfigurationDescription'];
     if (Object.keys(vpc).length > 0) cleaned['VpcConfiguration'] = vpc;
   }
-  return cleaned;
+  return moveS3DescriptionToCfn(cleaned);
+}
+
+/**
+ * `dest` with its `S3DestinationDescription` moved to `S3Configuration`
+ * through {@link mapS3DescriptionToCfn}, or `dest` itself when it has none.
+ */
+function moveS3DescriptionToCfn(dest: Record<string, unknown>): Record<string, unknown> {
+  if (!Object.hasOwn(dest, 'S3DestinationDescription')) return dest;
+  const { S3DestinationDescription: s3, ...rest } = dest;
+  return isPlainRecord(s3) ? { ...rest, S3Configuration: mapS3DescriptionToCfn(s3) } : rest;
+}
+
+/**
+ * go-to-k/cdkd#7734: an `observedProperties` baseline captured before
+ * {@link mapNonS3DestinationToCfn} renamed `S3DestinationDescription` holds
+ * the S3 configuration under that key, which no current readback and no
+ * template writes. Move it to `S3Configuration`, mapped as the readback now
+ * maps it, so a change made since is still drift and an unchanged one is
+ * not. Applied to the drift BASELINE (`canonicalizeDriftPair`), so
+ * `drift --revert` also sends `S3Configuration` back. Returns the input by
+ * identity when no destination holds the old key.
+ */
+export function moveLegacyS3DescriptionInBaseline(
+  baseline: Record<string, unknown>
+): Record<string, unknown> {
+  let out: Record<string, unknown> | undefined;
+  for (const key of PASS_THROUGH_DESTINATION_KEYS) {
+    const dest = baseline[key];
+    if (!isPlainRecord(dest)) continue;
+    const moved = moveS3DescriptionToCfn(dest);
+    if (moved === dest) continue;
+    out ??= { ...baseline };
+    out[key] = moved;
+  }
+  return out ?? baseline;
 }
 
 /**
@@ -426,6 +478,7 @@ export function mapHttpEndpointDescriptionToCfn(
     'RoleARN',
     'RetryOptions',
     'SecretsManagerConfiguration',
+    'S3BackupMode',
   ]) {
     const v = pickDefinedDeep(desc[k]);
     if (v !== undefined) out[k] = v;
@@ -433,6 +486,66 @@ export function mapHttpEndpointDescriptionToCfn(
   if (desc['EndpointConfiguration']) {
     const endpoint = pickDefinedDeep(desc['EndpointConfiguration']);
     if (endpoint !== undefined) out['EndpointConfiguration'] = endpoint;
+  }
+  // go-to-k/cdkd#7734: the required S3 backup, under CloudFormation's key.
+  if (isPlainRecord(desc['S3DestinationDescription'])) {
+    out['S3Configuration'] = mapS3DescriptionToCfn(desc['S3DestinationDescription']);
+  }
+  return out;
+}
+
+/**
+ * go-to-k/cdkd#7734: before the fix, the HttpEndpoint readback dropped the S3
+ * backup (`S3Configuration`, which CloudFormation requires, and
+ * `S3BackupMode`), so a baseline captured then lacks both. Drift walks an
+ * observed baseline by the key union, and the current readback writes both,
+ * so without this every such stream reported them added. A destination with
+ * no `S3Configuration` is that legacy shape, and both members are completed:
+ * every leaf the template (`properties`) declares takes the template's value,
+ * so an out-of-band change to it since is still drift and `drift --revert`
+ * sends the declared value back; only the leaves the template leaves to AWS's
+ * defaults (the `EncryptionConfiguration` / `CloudWatchLoggingOptions`
+ * placeholders, an undeclared buffering hint) come from the readback, which
+ * the old capture never read. Returns the baseline by identity when nothing
+ * applies.
+ */
+export function completeLegacyHttpEndpointBaseline(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> = {}
+): Record<string, unknown> {
+  const key = 'HttpEndpointDestinationConfiguration';
+  const recorded = baseline[key];
+  const live = aws[key];
+  if (!isPlainRecord(recorded) || !isPlainRecord(live)) return baseline;
+  if (Object.hasOwn(recorded, 'S3Configuration') || !Object.hasOwn(live, 'S3Configuration')) {
+    return baseline;
+  }
+  const declared = isPlainRecord(properties[key]) ? properties[key] : {};
+  const completed: Record<string, unknown> = {
+    ...recorded,
+    S3Configuration: overlayDeclared(live['S3Configuration'], declared['S3Configuration']),
+  };
+  if (!Object.hasOwn(recorded, 'S3BackupMode')) {
+    const mode = Object.hasOwn(declared, 'S3BackupMode')
+      ? declared['S3BackupMode']
+      : live['S3BackupMode'];
+    if (mode !== undefined) completed['S3BackupMode'] = mode;
+  }
+  return { ...baseline, [key]: completed };
+}
+
+/**
+ * `live` with every leaf `declared` holds replaced by the declared value,
+ * descending through objects both sides hold; an array or scalar the template
+ * declares is taken whole.
+ */
+function overlayDeclared(live: unknown, declared: unknown): unknown {
+  if (declared === undefined) return live;
+  if (!isPlainRecord(declared) || !isPlainRecord(live)) return declared;
+  const out: Record<string, unknown> = { ...live };
+  for (const [member, value] of Object.entries(declared)) {
+    out[member] = overlayDeclared(live[member], value);
   }
   return out;
 }

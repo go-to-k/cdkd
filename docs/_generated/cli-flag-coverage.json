@@ -727,6 +727,7 @@
     {
       "flag": "--no-capture-observed-state",
       "integs": [
+        "drift-revert-firehose",
         "loggroup-never-expire-guard",
         "s3-object-lock",
         "secrets-array-nested"

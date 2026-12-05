@@ -88,7 +88,11 @@ import {
   getDriftUnknownPaths,
   importImpl,
 } from './firehose/read-state.js';
-import { canonicalizeDisabledExtendedS3Blocks } from './firehose/describe-to-cfn.js';
+import {
+  canonicalizeDisabledExtendedS3Blocks,
+  completeLegacyHttpEndpointBaseline,
+  moveLegacyS3DescriptionInBaseline,
+} from './firehose/describe-to-cfn.js';
 
 /**
  * SDK Provider for AWS Kinesis Firehose resources
@@ -489,6 +493,29 @@ export class FirehoseProvider implements ResourceProvider {
     properties: Record<string, unknown>
   ): Record<string, unknown> {
     return canonicalizeDisabledExtendedS3Blocks(properties);
+  }
+
+  /**
+   * A baseline from before go-to-k/cdkd#7734 holds a non-S3 destination's
+   * S3 configuration as `S3DestinationDescription`; it is moved to
+   * `S3Configuration` ({@link moveLegacyS3DescriptionInBaseline}). An
+   * HttpEndpoint baseline from then has none, and is completed from the
+   * readback ({@link completeLegacyHttpEndpointBaseline}).
+   */
+  canonicalizeDriftPair(
+    _resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties: Record<string, unknown> = {}
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return Promise.resolve({
+      baseline: completeLegacyHttpEndpointBaseline(
+        moveLegacyS3DescriptionInBaseline(baseline),
+        aws,
+        properties
+      ),
+      aws,
+    });
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
