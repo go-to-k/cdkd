@@ -130,10 +130,20 @@
               `restoredObservedProperties` = the restored record's snapshot
               (replay-revert.ts:680, replay-failed.ts:805):
           - restored record declares P: send it (unless equal to the previous
-            side; path-restore.ts:54-56);
+            side; path-restore.ts:54-56).  A Step Functions logging block that
+            declares no Level (#7712) declares OFF (Default) and sends it on a
+            forward write, but its revert sends the restored snapshot when
+            usable (restoredLevelLessLogging, removal-restore.ts:107-112,
+            :140-150): a binary before #7712 sent nothing for that block, so
+            such a record's live level is the kept old one, which the snapshot
+            reads.  LevelLessPrefersSnapshot = TRUE; FALSE is the PR's first
+            shape, the declared OFF.  AWS refusing that snapshot (a log group
+            a later deploy removed; the model has no referent) resends the
+            declared OFF and warns (removal-restore.ts:271-280), outside the
+            model;
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
-            (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
+            (retention-restore.ts:36, stepfunctions/removal-restore.ts:118,
             lambda-event-invoke-config-restore.ts:180,
             path-restore.ts:58, private-dns-restore.ts:42,
             appconfig-environment-restore.ts:47,
@@ -144,7 +154,7 @@
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
             retention-restore.ts:37, cluster-rollback-restore.ts:54,
-            removal-restore.ts:87-91, lambda-event-invoke-config-restore.ts:182
+            removal-restore.ts:119-123, lambda-event-invoke-config-restore.ts:182
             -- a full Put, where a field the snapshot lacks is AWS's unset
             default; onto a moved function the whole snapshot, :208 --,
             kms-restore.ts:33-35, where an absent key is the
@@ -161,7 +171,7 @@
             a DynamoDB global table's BillingMode); no usable snapshot: send
             nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
-            cluster-rollback-restore.ts:58, removal-restore.ts:92,
+            cluster-rollback-restore.ts:58, removal-restore.ts:124,
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
             path-restore.ts:68, private-dns-restore.ts:47,
             appconfig-environment-restore.ts:56,
@@ -169,11 +179,17 @@
             service-removal-keep.ts:202-207, billing-removal.ts:94).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
-            (removal-restore.ts:187-200,
+            (removal-restore.ts:281-288,
             lambda-event-invoke-config-provider.ts:536-551, a disabled or
             pending-deletion key, pipes/removal-restore.ts:176): the same
             send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
+          LegacyLevelLess = TRUE adds the record a binary before #7712 left
+          for a level-less block: it declares Default yet AWS holds any value,
+          its snapshot reads that value, and nothing marks it drifted.  Those
+          configs model the Step Functions provider, whose every update sends
+          the declared config (FwdSends), so the next update turns the kept
+          level off.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:104-111); P stays
           unsettled only if declared and not shown (replay-revert.ts:748).
@@ -234,6 +250,16 @@
    stack's next failure back to the failed template, which omits P, and sends
    nothing either, so v stays there too; cdkd adds the warning.
 
+   FIXED IN ITS PR (#7712; LL.cfg holds, LL-prefix.cfg is the witness with
+   LevelLessPrefersSnapshot = FALSE): with LegacyLevelLess, the record a
+   pre-#7712 binary left declares a level-less block (Default) while AWS kept
+   level v.  A later deploy fails with the automatic rollback; a revert
+   sending the declared OFF turns v off although the failed deploy was the
+   one to change it -- RollbackRestoresPreDeploy.  Sending the restored
+   snapshot puts v back.  Over a record the fixed binary wrote, the snapshot
+   reads the declared value unless drifted, so the preference changes
+   nothing there.
+
    ASSUMPTION CONFIG (not a finding): L.cfg, Lag = TRUE.  A readback taken
    right after a write may still show the old value.  Counterexample: an
    unsettled P (a deadline left the attempted w applied, the record keeps v's
@@ -266,7 +292,8 @@
 EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,
-          BlindRollbackReset, BlindUnsettledReset, LiveReadOnAbsent
+          BlindRollbackReset, BlindUnsettledReset, LiveReadOnAbsent,
+          LegacyLevelLess, LevelLessPrefersSnapshot
 
 None == "none"
 Decl == IF DeclareDefault THEN Vals ELSE Vals \ {Default}
@@ -298,11 +325,20 @@ FwdTarget(t, r, L) ==
 \* The previous side the provider compares the target with: the record's
 \* value, or (P unsettled) what AWS holds now (update-in-place.ts:323).
 FwdOld(r, L) == IF r.uns THEN L ELSE EffOld(r.decl, L)
-FwdSends(t, r, L) == LET x == FwdTarget(t, r, L)[1] IN x # None /\ x # FwdOld(r, L)
+\* LegacyLevelLess configs model the Step Functions provider, whose update
+\* sends every declared config with the definition (update.ts:83-109), so a
+\* declared value is sent even when the record already holds it.
+FwdSends(t, r, L) ==
+  LET x == FwdTarget(t, r, L)[1] IN x # None /\ (LegacyLevelLess \/ x # FwdOld(r, L))
 
 \* ------------------------------------------------- the rollback revert
 RevTarget(prev, failedDecl, u) ==
-  IF prev.decl # None THEN <<prev.decl, FALSE>>
+  \* removal-restore.ts:107-112: a level-less logging block (Default) prefers
+  \* the restored snapshot when usable.
+  IF prev.decl # None
+  THEN IF LevelLessPrefersSnapshot /\ prev.decl = Default /\ prev.obs # None
+       THEN <<prev.obs, FALSE>>
+       ELSE <<prev.decl, FALSE>>
   ELSE IF failedDecl = None /\ ~u THEN <<None, FALSE>>  \* the failed deploy changed nothing
   ELSE IF BlindRollbackReset THEN <<Default, FALSE>>
   ELSE IF prev.obs # None THEN <<prev.obs, FALSE>>     \* restoredObservedProperties
@@ -327,9 +363,13 @@ Captured(r, l) == r.decl # None /\ r.decl # l
 
 \* ------------------------------------------------- spec
 Init ==
-  /\ \E t \in Tmpl :
-       /\ live = IF t = None THEN Default ELSE t
-       /\ rec = Rec(t, live, FALSE)
+  /\ \/ \E t \in Tmpl :
+          /\ live = IF t = None THEN Default ELSE t
+          /\ rec = Rec(t, live, FALSE)
+     \* LegacyLevelLess: a pre-#7712 binary's level-less block kept the old level.
+     \/ /\ LegacyLevelLess /\ Default \in Decl
+        /\ live \in Vals
+        /\ rec = Rec(Default, live, FALSE)
   /\ phase = "idle"
   /\ seg = NoSeg
   /\ n = 0
