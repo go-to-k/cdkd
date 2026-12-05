@@ -96,6 +96,44 @@ describe('a failed delete-first replacement whose old copy was already re-create
     expect(classifyFailedOp(op, state, [op])).toBe('skip-failed-mismatch');
   });
 
+  it("a same-type record that is not the old copy re-created (a later deploy's) is a warned skip, no move", async () => {
+    const op = olderOp();
+    const later = record('rtbassoc-D', { SubnetId: 'subnet-1', RouteTableId: 'rtb-later' });
+    expect(classifyFailedOp(op, { R0: later }, [op])).toBe('skip-failed-mismatch');
+    const warn = silentLogger.warn as ReturnType<typeof vi.fn>;
+    warn.mockClear();
+    const update = vi.fn();
+    const create = vi.fn();
+    const moves = new Map();
+    const state: Record<string, ResourceState> = { R0: later };
+    const outcome = await replayFailedOperations([op], state, 'S', ctxWith({ update, create }), {
+      revisionMoves: moves,
+    });
+    expect(outcome.failures).toBe(0);
+    expect(update).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(state['R0']).toBe(later);
+    expect(moves.size).toBe(0);
+    const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toMatch(/Skipping failed UPDATE of R0 .* it recorded rtbassoc-A, which is not the resource state tracks/);
+  });
+
+  it('the old copy re-created with its dependencies moved is read as done and its move rebuilt', () => {
+    const op = olderOp({
+      previousState: {
+        ...record('rtbassoc-A', { SubnetId: 'subnet-1', RouteTableId: 'rtb-old-0001' }),
+        dependencies: ['Rtb'],
+      },
+    } as Partial<FailedOperation>);
+    const recreated = {
+      ...record('rtbassoc-C', { SubnetId: 'subnet-1', RouteTableId: 'rtb-new-0002' }),
+      dependencies: ['Rtb'],
+    };
+    expect(classifyFailedOp(op, { R0: recreated }, [op])).toBe('skip-failed-mismatch');
+    const moves = new Map([['Rtb', new Map([['rtb-old-0001', 'rtb-new-0002']])]]);
+    expect(classifyFailedOp(op, { R0: recreated }, [op], moves)).toBe('skip-failed-noop');
+  });
+
   it('the replay leaves the re-created copy and its record as they are', async () => {
     const update = vi.fn();
     const create = vi.fn();
@@ -116,14 +154,20 @@ describe('a failed delete-first replacement whose old copy was already re-create
     // that moved to `C`.
     const update = vi.fn().mockResolvedValue({ physicalId: 'rtbassoc-C', wasReplaced: false });
     const op = olderOp({ oldDeletedBeforeCreate: undefined });
+    op.previousState!.attributes = { Id: 'rtbassoc-A' };
     const state: Record<string, ResourceState> = {
-      R0: record('rtbassoc-C', { SubnetId: 'subnet-1', RouteTableId: 'rtb-new' }),
+      R0: {
+        ...record('rtbassoc-C', { SubnetId: 'subnet-1', RouteTableId: 'rtb-new' }),
+        attributes: { Id: 'rtbassoc-C' },
+      },
     };
     const outcome = await replayFailedOperations([op], state, 'S', ctxWith({ update }));
     expect(outcome.failures).toBe(0);
     expect(update).toHaveBeenCalledOnce();
     expect(update.mock.calls[0]![1]).toBe('rtbassoc-C');
     expect(state['R0']!.physicalId).toBe('rtbassoc-C');
+    // The updated copy's attributes, never the deleted copy's.
+    expect(state['R0']!.attributes).toEqual({ Id: 'rtbassoc-C' });
     expect(state['R0']!.properties).toEqual({ SubnetId: 'subnet-1', RouteTableId: 'rtb-old' });
   });
 });

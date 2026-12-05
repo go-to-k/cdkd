@@ -139,7 +139,7 @@ export async function replayFailedOperationsUnbound(
     // it unchecked; the delete arm then runs the holder and identity checks.
     // No read for any other op, nor in the automatic rollback, which runs
     // neither check.
-    const classified = classifyFailedOp(op, stateResources, failedOps);
+    const classified = classifyFailedOp(op, stateResources, failedOps, options.revisionMoves);
     const action =
       ctx.foreignHolder === undefined
         ? classified
@@ -1013,7 +1013,9 @@ export async function replayFailedOperationsUnbound(
  * holds, and recording it leaves the live copy named by nothing.
  */
 export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
+  // The attributes too: the old copy's (an ARN on its deleted id) describe
+  // nothing AWS holds; the updated copy's are what the revert left.
   return prev.physicalId === current.physicalId
     ? prev
-    : { ...prev, physicalId: current.physicalId };
+    : { ...prev, physicalId: current.physicalId, attributes: current.attributes ?? {} };
 }

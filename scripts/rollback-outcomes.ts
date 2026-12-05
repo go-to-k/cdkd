@@ -344,7 +344,8 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   },
   'skip-failed-mismatch': {
     pipeline: 'failed',
-    forward: 'failed CREATE whose recorded physical id the record no longer names',
+    forward:
+      'failed CREATE whose recorded physical id the record no longer names, or failed delete-first replacement UPDATE whose record names another copy than the old one re-created (go-to-k/cdkd#7726)',
     replay: 'sends nothing (nothing deleted); records the skip',
     callers: {
       auto: { decision: 'keep-failed', recordMatchesAws: false },

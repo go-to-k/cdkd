@@ -12,7 +12,8 @@ import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
-import { isReplacementOp, isTypeChangeOp } from './classify.js';
+import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
+import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
 import { seedsDeleteFirstGuard } from './delete-first.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
 
@@ -34,7 +35,9 @@ export function classifyFailedOp(
   op: FailedOperation,
   stateResources: Record<string, ResourceState>,
   /** The segment's other failed ops (go-to-k/cdkd#4604's replacement orphan). */
-  siblings: readonly FailedOperation[] = []
+  siblings: readonly FailedOperation[] = [],
+  /** go-to-k/cdkd#7726: the replay's moves, which a re-create was sent. */
+  moves?: RevisionMoves
 ): FailedOpActionKind {
   if (op.changeType === 'DELETE') {
     // The delete FAILED, so the resource is still in place and state still
@@ -127,15 +130,14 @@ export function classifyFailedOp(
   if (recreatesDeletedOld(op)) {
     if (current.physicalId === op.physicalId) return 'recreate-failed-replaced-deleted';
     // go-to-k/cdkd#7726: the record moved off the old copy this op deleted.
-    // Something already re-created it (a newer segment's replay of the same
-    // failed replacement, a re-run), so there is nothing left to restore, and
-    // never a force-revert: a plain rollback selected this op as a re-create
+    // Never a force-revert: a plain rollback selected this op as a re-create
     // (`failedOpsToReplay`), and `revert-failed-update` would update the live
-    // copy in place and record the deleted id over it. A record of another
-    // type is not that copy: warned, as the other mismatches.
-    return current.resourceType === op.previousState.resourceType
-      ? 'skip-failed-noop'
-      : 'skip-failed-mismatch';
+    // copy in place and record the deleted id over it. A record that is the
+    // old copy re-created (a newer segment's replay of the same failed
+    // replacement, a re-run) -- same type, its old properties as the re-create
+    // sent them -- leaves nothing to restore. Any other (a later deploy's
+    // copy) is not this op's: warned, and no reader is moved onto it.
+    return isRecreatedOldCopy(op, current, moves) ? 'skip-failed-noop' : 'skip-failed-mismatch';
   }
   // go-to-k/cdkd#4604: a replacement whose create made its new resource and
   // failed. The new resource is the sibling orphan entry's; this op applied
@@ -159,6 +161,26 @@ export function classifyFailedOp(
   // another type's resource.
   if (isTypeChangeOp(op)) return 'skip-failed-type-change';
   return 'revert-failed-update';
+}
+
+/**
+ * go-to-k/cdkd#7726: whether `record` is `op`'s deleted old copy re-created by
+ * a rollback: the old type, and its old properties as a re-create sends them
+ * (as journaled, or with the moved ids of its dependencies). The evidence the
+ * completed-op classifier reads for an auto-named re-created copy.
+ */
+function isRecreatedOldCopy(
+  op: FailedOperation,
+  record: ResourceState,
+  moves: RevisionMoves | undefined
+): boolean {
+  const prev = op.previousState!;
+  if (record.resourceType !== prev.resourceType) return false;
+  if (deepEqual(record.properties, prev.properties)) return true;
+  return (
+    moves !== undefined &&
+    deepEqual(record.properties, withMovedDependencyValues(prev, prev.properties, moves))
+  );
 }
 
 /**
