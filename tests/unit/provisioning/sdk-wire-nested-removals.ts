@@ -33,7 +33,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1006;
+export const MAX_NESTED_UNMEASURED = 985;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -94,7 +94,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::ApiGateway::RestApi': {
     'Body': UNMEASURED_NESTED,
     'Body.info': UNMEASURED_NESTED,
-    'EndpointConfiguration': UNMEASURED_NESTED,
+    'EndpointConfiguration': '#7683',
     'Parameters': UNMEASURED_NESTED,
     'Policy': UNMEASURED_NESTED,
     'Policy.Statement.*': UNMEASURED_NESTED,
@@ -129,8 +129,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'RequestParameters.route.request.querystring.b': UNMEASURED_NESTED,
   },
   'AWS::ApiGatewayV2::Stage': {
-    'AccessLogSettings': UNMEASURED_NESTED,
-    'DefaultRouteSettings': UNMEASURED_NESTED,
+    'AccessLogSettings': '#7683',
+    'DefaultRouteSettings': '#7683',
     'RouteSettings': UNMEASURED_NESTED,
     'RouteSettings.GET /a': UNMEASURED_NESTED,
     'RouteSettings.GET /b': UNMEASURED_NESTED,
@@ -555,9 +555,10 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'PolicyDocument.Statement.*': UNMEASURED_NESTED,
   },
   'AWS::ECR::Repository': {
-    'ImageScanningConfiguration': UNMEASURED_NESTED,
+    'ImageScanningConfiguration': '#7683',
     'ImageTagMutabilityExclusionFilters.*': UNMEASURED_NESTED,
-    'LifecyclePolicy': UNMEASURED_NESTED,
+    // CloudFormation refuses a `LifecyclePolicy` without its text; cdkd reads it as "no policy" and deletes it on purpose (#7506).
+    'LifecyclePolicy': '#7683',
     'RepositoryPolicyText': UNMEASURED_NESTED,
     'RepositoryPolicyText.Statement.*': UNMEASURED_NESTED,
     'RepositoryPolicyText.Statement.*.Principal': UNMEASURED_NESTED,
@@ -625,8 +626,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'FileSystemPolicy': UNMEASURED_NESTED,
     'FileSystemPolicy.Statement.*': UNMEASURED_NESTED,
     'FileSystemPolicy.Statement.*.Principal': UNMEASURED_NESTED,
-    'FileSystemProtection': UNMEASURED_NESTED,
-    'LifecyclePolicies.*': UNMEASURED_NESTED,
+    'FileSystemProtection': '#7683',
+    'LifecyclePolicies.*': '#7683',
   },
   'AWS::EMR::Cluster': {
     'AutoTerminationPolicy': UNMEASURED_NESTED,
@@ -696,7 +697,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::Events::EventBus': {
     'DeadLetterConfig': UNMEASURED_NESTED,
-    'LogConfig': UNMEASURED_NESTED,
+    'LogConfig': '#7683',
     'Policy': UNMEASURED_NESTED,
     'Policy.Statement.*': UNMEASURED_NESTED,
     'Policy.Statement.*.Principal': UNMEASURED_NESTED,
@@ -708,7 +709,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Targets.*.BatchParameters': UNMEASURED_NESTED,
     'Targets.*.BatchParameters.ArrayProperties': UNMEASURED_NESTED,
     'Targets.*.BatchParameters.RetryStrategy': UNMEASURED_NESTED,
-    'Targets.*.DeadLetterConfig': UNMEASURED_NESTED,
+    'Targets.*.DeadLetterConfig': '#7683',
     'Targets.*.EcsParameters': UNMEASURED_NESTED,
     'Targets.*.EcsParameters.CapacityProviderStrategy.*': UNMEASURED_NESTED,
     'Targets.*.EcsParameters.NetworkConfiguration': UNMEASURED_NESTED,
@@ -792,12 +793,12 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DatabaseInput.TargetDatabase': UNMEASURED_NESTED,
   },
   'AWS::Glue::Job': {
-    'Command': UNMEASURED_NESTED,
+    'Command': '#7683',
     'Connections': UNMEASURED_NESTED,
     'DefaultArguments': UNMEASURED_NESTED,
-    'ExecutionProperty': UNMEASURED_NESTED,
+    'ExecutionProperty': '#7683',
     'NonOverridableArguments': UNMEASURED_NESTED,
-    'NotificationProperty': UNMEASURED_NESTED,
+    'NotificationProperty': '#7683',
     'SourceControlDetails': UNMEASURED_NESTED,
   },
   'AWS::Glue::Table': {
@@ -823,8 +824,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::Glue::Trigger': {
     'Actions.*': UNMEASURED_NESTED,
     'Actions.*.Arguments': UNMEASURED_NESTED,
-    'Actions.*.NotificationProperty': UNMEASURED_NESTED,
-    'EventBatchingCondition': UNMEASURED_NESTED,
+    'Actions.*.NotificationProperty': '#7683',
+    'EventBatchingCondition': '#7683',
     'Predicate': UNMEASURED_NESTED,
     'Predicate.Conditions.*': UNMEASURED_NESTED,
   },
@@ -1004,7 +1005,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'SplunkDestinationConfiguration.SecretsManagerConfiguration': '#7683',
   },
   'AWS::Lambda::EventInvokeConfig': {
-    'DestinationConfig': UNMEASURED_NESTED,
+    'DestinationConfig': '#7683',
     'DestinationConfig.OnFailure': UNMEASURED_NESTED,
     'DestinationConfig.OnSuccess': UNMEASURED_NESTED,
   },
@@ -1211,11 +1212,11 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'LifecycleConfiguration.Rules.*': '#7683',
     'LifecycleConfiguration.Rules.*.AbortIncompleteMultipartUpload': UNMEASURED_NESTED,
     'LifecycleConfiguration.Rules.*.NoncurrentVersionExpiration': '#7683',
-    'LifecycleConfiguration.Rules.*.NoncurrentVersionTransition': UNMEASURED_NESTED,
+    'LifecycleConfiguration.Rules.*.NoncurrentVersionTransition': '#7683',
     'LifecycleConfiguration.Rules.*.NoncurrentVersionTransitions.*': '#7683',
     'LifecycleConfiguration.Rules.*.TagFilters.*': UNMEASURED_NESTED,
     'LifecycleConfiguration.Rules.*.Transition': UNMEASURED_NESTED,
-    'LifecycleConfiguration.Rules.*.Transitions.*': UNMEASURED_NESTED,
+    'LifecycleConfiguration.Rules.*.Transitions.*': '#7683',
     'LoggingConfiguration': '#7683',
     'LoggingConfiguration.TargetObjectKeyFormat': UNMEASURED_NESTED,
     'LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix': UNMEASURED_NESTED,
@@ -1325,7 +1326,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::Scheduler::Schedule': {
     'FlexibleTimeWindow': '#7683',
     'Target': '#7683',
-    'Target.DeadLetterConfig': UNMEASURED_NESTED,
+    'Target.DeadLetterConfig': '#7683',
     'Target.EcsParameters': UNMEASURED_NESTED,
     'Target.EcsParameters.CapacityProviderStrategy.*': UNMEASURED_NESTED,
     'Target.EcsParameters.NetworkConfiguration': UNMEASURED_NESTED,
@@ -1341,10 +1342,10 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Target.RetryPolicy': '#7683',
     'Target.SageMakerPipelineParameters': UNMEASURED_NESTED,
     'Target.SageMakerPipelineParameters.PipelineParameterList.*': UNMEASURED_NESTED,
-    'Target.SqsParameters': UNMEASURED_NESTED,
+    'Target.SqsParameters': '#7683',
   },
   'AWS::SecretsManager::Secret': {
-    'GenerateSecretString': UNMEASURED_NESTED,
+    'GenerateSecretString': '#7683',
     'ReplicaRegions.*': UNMEASURED_NESTED,
   },
   'AWS::ServiceDiscovery::PrivateDnsNamespace': {
@@ -1360,7 +1361,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::ServiceDiscovery::Service': {
     'DnsConfig': UNMEASURED_NESTED,
     'DnsConfig.DnsRecords.*': UNMEASURED_NESTED,
-    'HealthCheckConfig': UNMEASURED_NESTED,
+    'HealthCheckConfig': '#7683',
     'ServiceAttributes': UNMEASURED_NESTED,
   },
   'AWS::StepFunctions::StateMachine': {
