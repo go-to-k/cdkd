@@ -239,6 +239,15 @@ function movableToken(value: unknown): value is string {
   );
 }
 
+/**
+ * go-to-k/cdkd#7747: whether `text` names `value` as a whole token, and
+ * `value` is distinctive enough to be an id ({@link movableToken}): a short or
+ * common literal (`default`, a bare number) never matches.
+ */
+export function namesMovableToken(text: string, value: string): boolean {
+  return movableToken(value) && occurrences(text, value).length > 0;
+}
+
 /** The outcome of {@link noteReversalMove}, for the replay to act on. */
 export type ReversalMove = 'none' | 'moved' | 'unmatchable';
 

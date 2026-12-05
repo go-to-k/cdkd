@@ -14,6 +14,12 @@
  * bag, and the display helpers render it for a channel outside any bag (an
  * engine line naming an id no bag holds yet, `cdkd state`'s stdout). Never
  * what is persisted or exported: the id is the record's identity.
+ *
+ * Persisted holders of such an id, in plaintext by design: the state record,
+ * the rollback journal's ops, and (go-to-k/cdkd#7746) a journal segment's
+ * `restoredMoves` (`from` / `to` physical ids). Nothing prints the last one
+ * today; a renderer of the journal that does must route each id through
+ * {@link displayPhysicalId} with the logical id's type.
  */
 
 import { isSecretValuedLeaf, isSensitiveAttributeName } from '../utils/stringify.js';

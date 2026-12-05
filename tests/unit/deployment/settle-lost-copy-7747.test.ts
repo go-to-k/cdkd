@@ -84,6 +84,22 @@ describe('refusedForGood on the errors providers really throw (#7747)', () => {
     expect(refusedForGood(wrapped, ['sg-0123456789abcdef0'])).toBe(false);
   });
 
+  // The lost id must be a distinctive whole token of AWS's text: a short or
+  // common literal the old properties held ('default', a number) is not.
+  it.each([
+    ['a common word', 'default', 'Invalid parameter: default is not a valid value'],
+    ['a bare number', '1234567', 'Value 1234567 at MemorySize is out of range'],
+    ['a short literal', 'sg-1', 'The security group sg-1 is not valid'],
+    ['a prefix of a longer token', 'sg-0123456789abcdef', "The security group 'sg-0123456789abcdef0' is not valid"],
+  ])('an invalid request naming %s is not', (_what, id, message) => {
+    expect(refusedForGood(named('InvalidParameterValueException', message), [id])).toBe(false);
+  });
+
+  it('an invalid request naming the lost id inside AWS text still is', () => {
+    const err = named('InvalidParameterValueException', "Invalid security group ID: 'sg-0123456789abcdef0', it may have been deleted.");
+    expect(refusedForGood(err, ['sg-0123456789abcdef0'])).toBe(true);
+  });
+
   it('a retryable text is not settled even when it names the lost id', () => {
     const err = named('InvalidParameterValueException', 'Role arn:aws:iam::1:role/lost-role cannot be assumed by Lambda.');
     expect(refusedForGood(err, ['arn:aws:iam::1:role/lost-role'])).toBe(false);

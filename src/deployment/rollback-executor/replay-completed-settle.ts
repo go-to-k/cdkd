@@ -9,6 +9,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
 import { recordedSecrecyOf } from '../secret-redaction/recorded-secrecy.js';
+import { namesMovableToken } from './revision-readers.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
 import { classifyRollbackOp, deepEqual, isReplacementOp } from './plan.js';
 import {
@@ -172,7 +173,7 @@ export function refusedForGood(error: unknown, lostIds: readonly string[] = []):
   const text = links.map(messageOf).join('\n');
   return (
     links.some((l) => ccCodeOf(l) === 'InvalidRequest' || INVALID_NAME.test(nameOf(l))) &&
-    lostIds.some((id) => id !== '' && text.includes(id))
+    lostIds.some((id) => namesMovableToken(text, id))
   );
 }
 /** The retry classifier's texts, less AWS's usual not-found wording. */
