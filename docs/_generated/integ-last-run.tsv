@@ -21,7 +21,7 @@ apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha
 apigw-stage-props	2026-12-02T13:26:52Z	PASS	410	verify.sh	rc ok, orph clean; #7602 kept-resolve mask, 0 surviving state versions
 apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
-apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
+apigw-vpclink-integration-target	2026-12-05T03:53:22Z	PASS	305	verify.sh	ap-southeast-1, link rename in place, rc ok, orph clean
 app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph clean; #7208 full sweep
 appconfig	2026-12-03T15:38:23Z	PASS	246	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
