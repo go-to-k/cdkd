@@ -1435,11 +1435,10 @@ const chainArb: fc.Arbitrary<Scenario> = fc
             ];
     return {
       n,
-      // Narrowed: in the `superseded` chain no extra reader reads R1. Such a
-      // reader's older-segment revert is sent R1's original id, which the
-      // newer segment's replay replaced by a live copy (its R1 op skips as a
-      // later attempt's, so no move to it is known): an open shape, reported
-      // with this widening, not yet fixed.
+      // No extra reader of R1 in the `superseded` chain, for now: its
+      // older-segment revert is sent R1's original id and never converges, a
+      // known bug pinned below as `it.fails` ("(F) ..."); restore
+      // `readsOf[k]` there with its fix.
       deps: [
         [],
         [0],
@@ -2132,6 +2131,70 @@ describe('traits property: minimised shapes', () => {
     // R4 references R3's deleted copy before and after deploy 4.
     expect(world.danglingRefs().size).toBeGreaterThan(0);
     expect(world.violations).toEqual([]);
+  });
+
+  // (F) KNOWN BUG, not fixed yet. Two segments replace R0 (delete-first)
+  // while R1 reads it: deploy 1's automatic rollback refuses R0's old copy and
+  // keeps its segment (R0 on the new copy B), then a `--no-rollback` deploy 2
+  // replaces B by D and fails. `cdkd rollback` reverses the newer segment
+  // first: R0 is re-created from B's record under a new id B', and R1 moves to
+  // it. The older segment's R0 op (A -> B) then finds the record on B', which
+  // is neither its old nor its new id, and skips it as a later attempt's
+  // (plan/classify.ts:425-436 `skip-mismatch`), although the move B -> B' sits
+  // in the replay's moves map. A skip is no step that restores R0's old record
+  // (plan/replay-order.ts:156), so R1's revert is not ordered after it and is
+  // sent R0's original id A, which the forward deleted: AWS refuses it, and
+  // every re-run repeats the same refusal ("Rollback completed with 1 failed
+  // operation(s)"); the journal never pops.
+  it.fails('(F) an older segment reverses its replacement from the copy a newer segment re-created, and its reader converges', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'generic'],
+      traits: [none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false]),
+        { ...plain([true, false]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
+        { ...plain([true, false]), fail: true, noRollback: true, overKeptSegments: true },
+        { kind: 'rollback' },
+        { kind: 'rollback', heal: true },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r4:ok/);
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+  });
+
+  // (G) KNOWN BUG, not fixed yet: #7736's keep never converges when the
+  // reader's revert can never succeed. Its old record names a copy an earlier
+  // outage run lost (R3's original), so its revert is refused for good
+  // (`missingProducer`), and the kept CREATE waits for it
+  // (replay-orphan-delete.ts:247, "re-running `cdkd rollback` reverts that
+  // resource first, then deletes it"). Every re-run prints the same two
+  // failures, exits with "Rollback completed with 2 failed operation(s).
+  // Journal preserved", and leaves the journal as it was; only a `cdkd deploy`
+  // (which settles the journal) gets out, and nothing says so.
+  it.fails('(G) a rollback whose reader can never revert ends rather than asking for re-runs forever', async () => {
+    const sc: Scenario = {
+      n: 5,
+      deps: [[], [], [], [2], [3]],
+      kinds: ['generic', 'generic', 'deleteFirst', 'deleteFirst', 'generic'],
+      traits: [none, none, none, none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false, false, false, false]),
+        { ...plain([false, false, true, true, false]), fail: true, noRollback: true },
+        { kind: 'rollback', outage: true },
+        { kind: 'rollback', heal: true },
+        { ...plain([false, false, false, false, false]), fail: true, noRollback: true, overKeptSegments: true },
+        { kind: 'rollback' },
+        { kind: 'rollback', heal: true },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    // The re-run either converges or ends with a terminal, named remedy.
+    expect(world.trace.at(-1)).toMatch(/^r6:ok/);
   });
 
   // (B) go-to-k/cdkd#7726. Two segments, each with the SAME failed delete-first replacement of
