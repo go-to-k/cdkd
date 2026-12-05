@@ -1,0 +1,82 @@
+/**
+ * Model-based testing: the TLC traces of `tests/fixtures/tla-mbt/<model>.json`
+ * (written by `specs/tla/run.sh mbt <model>`, specs/tla/README.md "Model-based
+ * testing") and the vocabulary each model's mapper knows. A label no mapper
+ * entry names fails the replay (and the fixture test) instead of being
+ * skipped.
+ */
+import { readFileSync } from 'node:fs';
+
+export type TlaValue = number | string | boolean | TlaValue[] | { [key: string]: TlaValue };
+export type TlaState = Record<string, TlaValue>;
+export interface TraceStep {
+  action: string;
+  label: string;
+  state: TlaState;
+}
+export interface Trace {
+  kind: 'witness' | 'coverage';
+  config: string;
+  violates?: string;
+  covers?: string[];
+  steps: TraceStep[];
+}
+export interface TraceFile {
+  model: string;
+  generatedBy: string;
+  targets: { labels: string[]; pairs: string[] };
+  traces: Trace[];
+}
+
+export function loadTraces(model: 'journal' | 'segments' | 'traits'): TraceFile {
+  const url = new URL(`../../fixtures/tla-mbt/${model}.json`, import.meta.url);
+  return JSON.parse(readFileSync(url, 'utf8')) as TraceFile;
+}
+
+/** A trace's name in test titles: its config and index, and its labels. */
+export function traceTitle(t: Trace, k: number): string {
+  return `${t.kind} ${t.config}#${k}${t.violates ? ` (${t.violates})` : ''}`;
+}
+
+/**
+ * Per model, every label its mapper knows: `effect` labels map to a step of
+ * the harness (an S3 write or an AWS call, the anchor a crash point is placed
+ * after); `abstract` ones have no step of their own (the reason is the value).
+ */
+export const VOCABULARY: Record<'journal' | 'segments' | 'traits', Record<string, string>> = {
+  journal: {
+    Init: 'abstract: an empty stack, no record, no journal, no ledger',
+    DeployStart: 'starts a `DeployEngine.deploy` (--no-rollback): its read of the journal writes nothing',
+    LedgerPut: 'effect: the create-tokens.json PUT before a create',
+    'Create:new': 'effect: the fake AWS create',
+    'Create:handedBack': 'effect: the fake AWS create the ledger token hands the earlier copy back to',
+    Update: 'effect: the fake AWS update',
+    SaveState: 'effect: the per-resource state.json PUT',
+    Fail: 'abstract: picks the op that fails (failOn / failMode); the failure itself writes nothing',
+    FailSave: 'effect: the pre-rollback state.json PUT',
+    FailJournal: 'effect: the rollback-journal.json PUT of the new segment',
+    FinalSave: 'effect: the success state.json PUT',
+    Settle: 'effect: the rollback-journal.json DELETE (the ledger forget follows in the same settle)',
+    SettleDelFail: 'abstract: the journal DELETE refused (deleteFails); a refused write lands nothing',
+    RbStart: 'starts `cdkd rollback`: loading the journal writes nothing',
+    'RbAct:acted': 'effect: the fake AWS delete (CREATE op) or update (UPDATE op) of the replay',
+    'RbAct:skipped': 'abstract: an op the record moved past is skipped, nothing sent',
+    RbSave: 'effect: the per-op state.json PUT',
+    RbLetGo: 'effect: the create-tokens.json PUT letting a taken-back create go',
+    RbPop: 'effect: the rollback-journal.json write that pops the segment',
+    Crash: 'kill -9 right after the step of the last effect before it',
+    DsStart: 'starts `runDestroyForStack`: its snapshot of the record writes nothing',
+    DsDel: 'effect: the fake AWS delete of a recorded or journaled resource',
+    DsToken: 'effect: the fake AWS delete of a create only the ledger names',
+    DsDeleteState: 'effect: the state.json DELETE (the ledger and journal go with it)',
+    DsKeep: 'abstract: the destroy ends keeping the record; nothing more is written',
+  },
+  segments: {
+    Init: 'two kept segments of delete-first replacements of P with C reading P (the (F) history)',
+    StepP: "the replay of P's op of the newest segment (its effects: the reversal's delete and re-create)",
+    StepC: "the replay of C's op, then the pop when it is the segment's last",
+    Interrupt: 'Ctrl-C (SIGINT) after the run completed the steps before it',
+    Rerun: 'a new `cdkd rollback` run',
+  },
+  traits: {},
+};

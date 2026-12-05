@@ -6,6 +6,8 @@
 #   specs/tla/run.sh bugs           every bug-reproducing / assumption config (must still FAIL)
 #   specs/tla/run.sh one lock/A     one config, output as-is
 #   specs/tla/run.sh trace <dir>    check the lock traces in <dir>/TraceData.tla
+#   specs/tla/run.sh mbt <model|all> [check]
+#                                   write (or check) tests/fixtures/tla-mbt/<model>.json
 #
 # Java: $TLA_JAVA, else a working `java` on PATH, else Docker (eclipse-temurin:21-jre).
 set -euo pipefail
@@ -92,12 +94,12 @@ tlc() {
   meta="$(mktemp -d "${TMPDIR:-/tmp}/tlc-meta.XXXXXX")"
   local rc=0
   if [ -n "$java" ]; then
-    (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers 2 \
+    (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers "${TLC_WORKERS:-2}" \
       -metadir "$meta" "$@" -config "$cfg" "$mod") || rc=$?
   else
     docker run --rm -v "$dir":/w -v "$JAR":/tools/tla2tools.jar:ro -w /w \
       eclipse-temurin:21-jre java -XX:+UseParallelGC -cp /tools/tla2tools.jar \
-      tlc2.TLC -workers 2 -metadir /tmp/tlc-meta "$@" -config "$cfg" "$mod" || rc=$?
+      tlc2.TLC -workers "${TLC_WORKERS:-2}" -metadir /tmp/tlc-meta "$@" -config "$cfg" "$mod" || rc=$?
   fi
   rm -rf "$meta"
   return "$rc"
@@ -152,11 +154,83 @@ trace() {
   fi
 }
 
+# Model-based testing (README.md, "Model-based testing"): the models whose
+# traces the MBT tests replay on the real code, and the CI config whose state
+# graph each one's coverage sample is drawn from. Its witnesses are every
+# `-prefix` config of the model in BUG_CONFIGS.
+MBT_MODELS="journal segments traits"
+mbt_coverage_config() {
+  case "$1" in
+    journal) echo P5 ;;      # NextD: deploys, rollbacks, destroys, kills, a failing delete
+    segments) echo S-7746 ;;
+    traits) echo R-7632 ;;   # R with the read-side refusal enabled: every trait
+    *) echo "no MBT for model: $1" >&2; return 1 ;;
+  esac
+}
+FIXTURES="$HERE/../../tests/fixtures/tla-mbt"
+
+# mbt_raw <model> <dir>: TLC's witness traces and coverage graph into <dir>.
+mbt_raw() {
+  local model=$1 raw=$2 mod entry cfg inv out
+  mod="$(module_for "$model")"
+  for entry in $BUG_CONFIGS; do
+    cfg=${entry%%:*} inv=${entry#*:}
+    case "$cfg" in "$model"/*-prefix) ;; *) continue ;; esac
+    # One worker: the BFS counterexample is then the same on every run.
+    out="$(TLC_WORKERS=1 tlc "$HERE/$model" "${cfg#*/}.cfg" "$mod" -deadlock -tool -fp 0 2>&1)" || true
+    if ! printf '%s\n' "$out" | grep -qx "Invariant $inv is violated."; then
+      printf '%s\n' "$out" >&2
+      echo "mbt: $cfg did not violate $inv" >&2
+      return 1
+    fi
+    printf '%s\n' "$out" > "$raw/${cfg#*/}.witness.out"
+  done
+  cfg="$(mbt_coverage_config "$model")"
+  local dump=".mbt-$cfg.dot"
+  if ! out="$(tlc "$HERE/$model" "$cfg.cfg" "$mod" -deadlock -fp 0 -dump dot,actionlabels "$dump" 2>&1)" ||
+    ! printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
+    printf '%s\n' "$out" >&2
+    rm -f "$HERE/$model/$dump" "$HERE/$model/.mbt-${cfg}_liveness.dot"
+    return 1
+  fi
+  mv "$HERE/$model/$dump" "$raw/$cfg.graph.dot"
+  rm -f "$HERE/$model/.mbt-${cfg}_liveness.dot"
+}
+
+# mbt <model|all> [check]: regenerate tests/fixtures/tla-mbt/<model>.json, or
+# with `check`, fail when the committed file differs from a regenerated one.
+mbt() {
+  local which=${1:?usage: run.sh mbt <model|all> [check]} mode=${2:-write} models model raw failed=0
+  if [ "$which" = all ]; then models=$MBT_MODELS; else models=$which; fi
+  mkdir -p "$FIXTURES"
+  for model in $models; do
+    mbt_coverage_config "$model" >/dev/null
+    raw="$(mktemp -d "${TMPDIR:-/tmp}/tla-mbt.XXXXXX")"
+    mbt_raw "$model" "$raw"
+    node --experimental-strip-types "$HERE/../../scripts/tla-mbt.ts" "$model" "$raw" > "$raw/out.json"
+    if [ "$mode" = check ]; then
+      if ! cmp -s "$raw/out.json" "$FIXTURES/$model.json"; then
+        echo "mbt: tests/fixtures/tla-mbt/$model.json is stale; run specs/tla/run.sh mbt $model" >&2
+        diff "$FIXTURES/$model.json" "$raw/out.json" | head -40 >&2 || true
+        failed=1
+      else
+        echo "ok    mbt $model"
+      fi
+    else
+      mv "$raw/out.json" "$FIXTURES/$model.json"
+      echo "wrote tests/fixtures/tla-mbt/$model.json"
+    fi
+    rm -rf "$raw"
+  done
+  return "$failed"
+}
+
 case "${1:-}" in
   fetch) fetch ;;
+  mbt) mbt "${2:-}" "${3:-}" ;;
   ci) expect_all hold $CI_CONFIGS ;;
   bugs) expect_all violate $BUG_CONFIGS ;;
   one) run_cfg "${2:?usage: run.sh one <model>/<config>}" ;;
   trace) trace "${2:-}" ;;
-  *) sed -n '2,9p' "$0" >&2; exit 64 ;;
+  *) sed -n '2,11p' "$0" >&2; exit 64 ;;
 esac
