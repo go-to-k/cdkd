@@ -197,22 +197,18 @@ const OPS = new Set(['Create:new', 'Create:handedBack', 'Update']);
 const SAVES = new Set(['SaveState', 'FailSave', 'FinalSave']);
 
 /**
- * The one divergence a sampled trace may show, named: the model's rollback
- * and destroy act on their ops (and a destroy on ledger-only creates) in any
- * order and may stop between any two; the code's plan fixes one order. Every
- * other way the code cannot take a model step is filtered out where the
- * traces are drawn (`scripts/tla-mbt.ts` FILTERS, `targets.rules`), and a
- * witness must always take its path.
+ * The one divergence a sampled trace may show, named: a rollback or destroy
+ * that makes exactly the model's AWS calls (as a multiset), in another order
+ * (the model acts on its ops in any order, the code's plan fixes one). Such a
+ * command is replayed with its effects matched in any order, and its state is
+ * still compared. Any other divergence fails the trace. The model behaviors
+ * the code or its harness cannot take are filtered out where the traces are
+ * drawn (`scripts/tla-mbt.ts` FILTERS, `targets.rules`). A witness must take
+ * its path in order.
  */
 const ACT_ORDER = 'act-order';
-/** The targets only an ACT_ORDER-divergent sampled trace holds. */
-const ACT_ORDER_TARGETS = [
-  'DsDel > DsDel',
-  'DsToken > Crash',
-  'DsToken > DsDel',
-  'DsToken > DsKeep',
-  'DsToken > DsToken',
-];
+/** The label pairs only an ACT_ORDER command takes (not counted: not in the model's order). */
+const ACT_ORDER_TARGETS = ['DsDel > DsDel', 'DsToken > DsToken'];
 
 /** The trace as harness commands. */
 export function planJournal(trace: Trace): Planned[] {
@@ -325,12 +321,26 @@ const awsEffect = (step: string): string | undefined => /^(create|update|delete)
 const realized = { labels: new Set<string>(), pairs: new Set<string>() };
 const gaps = new Map<string, number>();
 
-/** Kill once the code landed every effect the model made before the crash, in the model's order. */
-function killAfter(anchors: Anchor[], world: World): (step: string) => boolean {
-  let next = 0;
-  return (step) => {
-    if (next < anchors.length && anchors[next]!.match(step, world)) next++;
-    return next === anchors.length;
+/** The AWS call an anchor stands for (`delete A`), if any. */
+function awsOf(a: Anchor): string | undefined {
+  for (const verb of ['create', 'update', 'delete']) {
+    for (const r of RES) {
+      const call = `${verb} ${r}=fs-0`;
+      if (a.match(call) || a.also?.(call)) return `${verb} ${r}`;
+    }
+  }
+  return undefined;
+}
+
+/** Matches landed steps to anchors: in the model's order, or (`unordered`) as a multiset. */
+function matcher(anchors: Anchor[], world: World, unordered: boolean) {
+  const pending = anchors.map((_, k) => k);
+  return {
+    land: (step: string): void => {
+      const at = unordered ? pending.findIndex((k) => anchors[k]!.match(step, world)) : pending.length > 0 && anchors[pending[0]!]!.match(step, world) ? 0 : -1;
+      if (at >= 0) pending.splice(at, 1);
+    },
+    pending: (): number[] => pending,
   };
 }
 
@@ -341,58 +351,63 @@ function killAfter(anchors: Anchor[], world: World): (step: string) => boolean {
  * live AWS) that differs from the model's after a command. A witness's
  * last command is the pre-fix bug's: checked up to its violating step.
  */
-async function replay(trace: Trace): Promise<{ world: World; gap?: string }> {
+/**
+ * The trace on a fresh world. Throws when the code does not take the
+ * trace's path: an effect the model made that the code never lands, an AWS
+ * call the model did not make, or a state (rec, st, journal length, ledger,
+ * live AWS) that differs from the model's after a command. `unordered`: the
+ * rollback and destroy commands of a sampled trace replayed again with their
+ * effects matched as a multiset, after the code acted in another order
+ * (ACT_ORDER: the same AWS calls, only the order differs). A witness is
+ * always matched in order, and its last command up to its violating step.
+ */
+async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ world: World; actOrder: number[] }> {
   const world = new World(9000 + replays++, false, RES);
   const plan = planJournal(trace);
   const labels: string[] = [trace.steps[0]!.label];
+  /** Indexes into `labels` whose pair with the label before is not in the model's order. */
+  const unorderedAt = new Set<number>();
   for (const [i, planned] of plan.entries()) {
     const bug = trace.kind === 'witness' && planned.last;
     const steps = bug ? planned.steps.slice(0, -1) : planned.steps;
     const anchors = steps.flatMap((s) => (s.anchor ? [s.anchor] : []));
+    const loose = unordered.has(i);
     if (planned.crashed && anchors.length === 0) {
       world.trace.push(`${planned.cmd.kind} killed before its first write: not run`);
     } else {
       const landed: string[] = [];
-      // Matched as the steps land, in the model's order (the state each left).
-      const matched: number[] = [];
-      let next = 0;
-      const kill = planned.crashed ? killAfter(anchors, world) : () => false;
+      const seen = matcher(anchors, world, loose);
       const outcome = await runCommand(
         world,
         {
           ...planned.cmd,
           killWhen: (s) => {
             landed.push(s);
-            if (next < anchors.length && anchors[next]!.match(s, world)) matched.push(landed.length - 1), next++;
-            return kill(s);
+            seen.land(s);
+            return planned.crashed && seen.pending().length === 0;
           },
         },
         i
       );
       const where = `${planned.cmd.kind} #${i} (${planned.steps.map((s) => s.label).join(' ')})`;
-      {
-        const diverged = ((): string | undefined => {
-          if (planned.crashed && outcome !== 'killed') return `the code never reached the crash point`;
-          if (next < anchors.length) return `${anchors[next]!.label} never landed in the model's order`;
-          if (bug) return undefined; // the fixed code leaves the bug's path here
-          const used = new Set(matched);
-          anchors.forEach((a, k) => {
-            if (!a.also) return;
-            const j = landed.findIndex((l, n) => n < matched[k]! && !used.has(n) && a.also!(l));
-            if (j >= 0) used.add(j);
-          });
-          const extra = landed.flatMap((l, n) => (used.has(n) ? [] : [awsEffect(l)])).filter((e) => e !== undefined);
-          return extra.length > 0 ? `AWS calls the model did not make: ${extra.join(', ')}` : undefined;
-        })();
-        if (diverged !== undefined) {
-          if (trace.kind === 'coverage' && planned.cmd.kind !== 'deploy') {
-            gaps.set(ACT_ORDER, (gaps.get(ACT_ORDER) ?? 0) + 1);
-            // What the commands before it realized still counts.
-            countRealized(labels);
-            return { world, gap: ACT_ORDER };
-          }
-          throw new Error(`mbt journal: ${where}: ${diverged}; its steps: ${landed.join(' | ')}`);
+      const calls = landed.map(awsEffect).filter((e): e is string => e !== undefined).sort();
+      const modelCalls = anchors.map(awsOf).filter((e): e is string => e !== undefined).sort();
+      const diverged = ((): string | undefined => {
+        if (planned.crashed && outcome !== 'killed') return `the code never reached the crash point`;
+        if (seen.pending().length > 0) return `${anchors[seen.pending()[0]!]!.label} never landed${loose ? '' : " in the model's order"}`;
+        if (bug) return undefined; // the fixed code leaves the bug's path here
+        return JSON.stringify(calls) !== JSON.stringify(modelCalls)
+          ? `AWS calls ${calls.join(', ')} where the model made ${modelCalls.join(', ')}`
+          : undefined;
+      })();
+      if (diverged !== undefined) {
+        // Only a sampled rollback or destroy may act in another order; it is
+        // replayed with its effects matched as a multiset, and must then
+        // make exactly the model's AWS calls.
+        if (!loose && trace.kind === 'coverage' && planned.cmd.kind !== 'deploy') {
+          return replay(trace, new Set([...unordered, i]));
         }
+        throw new Error(`mbt journal: ${where}: ${diverged}; its steps: ${landed.join(' | ')}`);
       }
     }
     if (bug) {
@@ -414,16 +429,18 @@ async function replay(trace: Trace): Promise<{ world: World; gap?: string }> {
       }
       expect(code, `after ${planned.cmd.kind} #${i}: code ${JSON.stringify(code)} model ${JSON.stringify(model)}\n${world.trace.join('\n')}`).toEqual(model);
     }
+    const from = labels.length;
     labels.push(...planned.steps.map((s) => s.label));
+    if (loose) for (let k = from + 1; k < labels.length; k++) unorderedAt.add(k);
   }
-  countRealized(labels);
-  return { world };
+  countRealized(labels, unorderedAt);
+  return { world, actOrder: [...unordered] };
 }
 
-function countRealized(labels: readonly string[]): void {
+function countRealized(labels: readonly string[], unorderedAt: ReadonlySet<number>): void {
   labels.forEach((l, k) => {
     realized.labels.add(l);
-    if (k > 0) realized.pairs.add(`${labels[k - 1]} > ${l}`);
+    if (k > 0 && !unorderedAt.has(k)) realized.pairs.add(`${labels[k - 1]} > ${l}`);
   });
 }
 let replays = 0;
@@ -437,9 +454,10 @@ describe('MBT: specs/tla/journal/CdkdJournal.tla traces on the real code', () =>
   });
 
   it.each(file.traces.map((t, k) => [traceTitle(t, k), t] as const))('%s', async (_title, trace) => {
-    const { world, gap } = await replay(trace);
-    // A witness is a regression: it must take its path (never a named divergence).
-    if (trace.kind === 'witness') expect(gap).toBeUndefined();
+    const { world, actOrder } = await replay(trace);
+    // A witness is a regression: it takes its path in the model's order.
+    if (trace.kind === 'witness') expect(actOrder).toEqual([]);
+    if (actOrder.length > 0) gaps.set(ACT_ORDER, (gaps.get(ACT_ORDER) ?? 0) + actOrder.length);
     expect(world.s3.unexpected).toEqual([]);
     expect(world.violations, world.trace.join('\n')).toEqual([]);
   });
@@ -457,6 +475,6 @@ describe('MBT: specs/tla/journal/CdkdJournal.tla traces on the real code', () =>
       expect(file.targets.rules[rule], rule).toBeDefined();
     }
     // Sampled behaviors whose rollback or destroy the code acts in another order.
-    expect(Object.fromEntries(gaps)).toEqual({ [ACT_ORDER]: 5 });
+    expect(Object.fromEntries(gaps)).toEqual({ [ACT_ORDER]: 2 });
   });
 });

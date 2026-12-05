@@ -379,8 +379,9 @@ function modelCalls(trace: Trace, k: number, mapped: Mapped): Array<[string, str
     return [[res, 'delete:ok'], ...held, [res, 'create:ok'], [c, 'delete:ok'], [c, 'create:retry']];
   }
   if (op === 'rvLost') {
-    // C's revert, refused for good (settled: ok in the model) or for now.
-    return [[res, outcome === 'ok' ? 'update:fail' : 'update:fail']];
+    // C's revert is refused either way: for good (the model's `ok` is the
+    // settle that follows) or for now (`fail-perm`): one refused call.
+    return [[res, 'update:fail']];
   }
   // The fake AWS's sibling conflict is the evaluator's alone (#7653).
   if (outcome === 'conflict-retry' && r !== 'F') return [];

@@ -190,11 +190,20 @@ and on a state that differs from the model's. A label with no harness step of
 its own is mapped explicitly, with the reason (`VOCABULARY` in
 `tests/unit/deployment/_mbt.ts`).
 
-Some model behaviors the harness cannot take: the model lets a per-resource
-save race the next op, while in the harness it always lands first. The
-generator filters those out where it draws the coverage sample (`FILTERS` in
-`scripts/tla-mbt.ts`). Each target that only such a behavior reaches is written
-to `targets.unrealizable` with its rule, and the rule's reason is in
+Some model behaviors the replay cannot take, and the generator filters
+them out where it draws the coverage sample (`FILTERS` in
+`scripts/tla-mbt.ts`). Most are HARNESS limitations that the real code does not
+have.
+`saveStateAfterResource` is a trailing, non-awaited save, and with concurrency
+of 2 or more the real code interleaves ops, ledger writes and saves as the
+model does. The harness instead replays a deploy one op at a time in the
+model's order, and each save lands before the next op. Realizing those
+interleavings needs a hook that holds a process's state.json PUT until the
+model's SaveState, and a scheduler that releases each op's ledger write and
+provider call at the model's step. One rule is the code's own fixed order: a
+destroy settles ledger-only creates after its record's rows. Each target that
+only filtered behaviors reach is written to `targets.unrealizable` with its
+rule, and each rule's reason (harness limitation or code order) is in
 `targets.rules`.
 
 - `mbt-journal.test.ts`, on the journal crash-consistency harness
@@ -211,9 +220,14 @@ to `targets.unrealizable` with its rule, and the rule's reason is in
   - After each command, the record, each resource's physical id, the journal
     length, the ledger and the live AWS set must equal the model's. There is
     one tolerance: a destroy may let go of the intent of a create it deleted.
-  - One divergence is named and counted: the model's rollback and destroy act
-    on their ops in any order, while the code's plan fixes one
-    (`act-order`). A witness never takes it.
+  - One divergence is named and counted (`act-order`): a sampled rollback or
+    destroy that makes exactly the model's AWS calls (as a multiset), only in
+    another order. The model acts on its ops in any order, while the code's
+    plan fixes one. That command is replayed with its effects matched in any
+    order, and its state is still compared; any other divergence fails the
+    trace. A witness never takes it.
+  - `RbAct:absent` and `RbAct:mismatch` are the two skips (the record holds
+    no copy, or another one): neither sends anything.
 - `mbt-segments.test.ts`, on the traits harness.
   - The Init is the (F) history: two kept segments replacing R0, with R1
     reading it. Each run is one `cdkd rollback`.
@@ -222,7 +236,10 @@ to `targets.unrealizable` with its rule, and the rule's reason is in
     SIGINT right after the last of them.
   - After each run, the number of segments left, whether R1 names R0's
     recorded copy, and whether that copy is live must equal the model's.
-- `mbt-traits.test.ts`, on the traits harness.
+- `mbt-traits.test.ts`, on the traits harness. The model's single
+  `HeldFromSweep` folds the two parts of `heldFromSweep`
+  (plan/failed-ops.ts) into one: the deferred late ops, and each failed
+  delete-first replacement whose record still names the deleted copy.
   - The Init (AWS traits, arm, F failing) and the path pick one scenario.
     Every arm is mapped, including rbFail (a create that fails after the
     delete, `mode: 'create'`) and rbLost refused for now (`staleOld`).

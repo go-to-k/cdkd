@@ -188,7 +188,11 @@ const LABELLERS: Record<string, Labeller> = {
       // Acted (a delete or revert sent) or skipped (record moved on).
       // Acted: the op is pending its save (`rbPend`), even when AWS already
       // lost the resource; skipped: the op left `rbOps` with nothing sent.
-      return JSON.stringify(after['rbPend']) !== JSON.stringify(before['rbPend']) ? 'RbAct:acted' : 'RbAct:skipped';
+      if (JSON.stringify(after['rbPend']) !== JSON.stringify(before['rbPend'])) return 'RbAct:acted';
+      // Skipped: the record holds no copy (already done) or another one (a mismatch).
+      const op = listOf(before['rbOps']).find((o) => !listOf(after['rbOps']).some((x) => JSON.stringify(x) === JSON.stringify(o)));
+      const r = String(mapOf(op)['r']);
+      return mapOf(before['st'])[r] === 0 ? 'RbAct:absent' : 'RbAct:mismatch';
     }
     if (action === 'Create') {
       return after['nextPid'] === before['nextPid'] ? 'Create:handedBack' : 'Create:new';
@@ -200,7 +204,9 @@ const LABELLERS: Record<string, Labeller> = {
 
 // --------------------------------------------------------------- filters
 /**
- * Model steps the code's harness cannot take, per model: a coverage trace is
+ * Model steps the replay cannot take, per model -- most a HARNESS limitation
+ * the real code does not have, one the code's own fixed order (each reason
+ * says which): a coverage trace is
  * drawn only from behaviors that avoid them, and a target only such behaviors
  * reach is listed as unrealizable with the rule's reason. A small automaton
  * (`auto`, a string) carries what a rule needs from earlier steps.
@@ -223,11 +229,13 @@ const FILTERS: Record<string, StepFilter> = {
   journal: {
     reasons: {
       'save-after-each-op':
-        "a deploy's next op (or ledger write) before the per-resource save of the previous one lands: in the harness that save lands first (execute.ts saveStateAfterResource)",
+        "HARNESS LIMITATION, the real code can take it: a deploy's next op (or ledger write) before the previous op's per-resource save lands. saveStateAfterResource is a trailing, non-awaited save (execute.ts), and with concurrency >= 2 other ops interleave; the harness replays a deploy's ops one at a time in the model's order (`order` forces concurrency 1), and each save lands before the next op. Realizing it needs a hook that holds a process's state.json PUT until the model's SaveState, and a scheduler that releases each op's ledger write and provider call at the model's step under concurrency > 1",
       'ledger-write-ahead':
-        "a ledger intent followed by another resource's op: the code writes a resource's intent right before its own create (create-token-ledger.ts)",
+        "HARNESS LIMITATION, the real code can take it: a ledger intent followed by another resource's op before its own create. With concurrency >= 2 the code writes several ops' intents before their creates; the harness runs one op at a time (`order`), so each intent is followed by its own create. Realizing it needs the same scheduler as save-after-each-op",
       'destroy-keeps-emptied-record':
-        'a destroy that keeps the record with nothing live left to refuse: the harness has no failure to give it, so the code deletes the record',
+        'HARNESS LIMITATION: a destroy that keeps the record with nothing live left to refuse; the fake AWS has no failure to give it there (a refused state DELETE would), so the code deletes the record',
+      'destroy-tokens-last':
+        "a destroy that settles a ledger-only create while a resource its record or journal names is still live: the code's destroy deletes those first, then settles ledger-only creates (ledger-only-creates.ts) -- the code's fixed order, not a harness limitation",
     },
     step: (auto, label, before, after) => {
       const op = label === 'LedgerPut' || label.startsWith('Create') || label === 'Update';
@@ -243,6 +251,10 @@ const FILTERS: Record<string, StepFilter> = {
         return { auto: '' };
       }
       if (label === 'Update' && auto !== '') return { reject: 'ledger-write-ahead' };
+      if (label === 'DsToken') {
+        const named = new Set(listOf(before['dsNamed']).map(String));
+        if (listOf(before['aws']).some((p) => named.has(String(p)))) return { reject: 'destroy-tokens-last' };
+      }
       if (label === 'DsKeep') {
         // Nothing live the destroy could fail on.
         if (listOf(before['aws']).length === 0) return { reject: 'destroy-keeps-emptied-record' };
