@@ -340,7 +340,8 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
     // `cps-change` changes a Weight, drops a Base and drops a Weight in one
     // deploy. `cps-rollback` changes the Weight again beside a queue SQS
     // refuses (created after the service), so the automatic rollback has to
-    // revert the strategy. Every token contains `cps`, so the service stays
+    // revert the strategy. 2k and 2l follow (see `dropped` below). Every
+    // token contains `cps`, so the service stays
     // declared (the #1543 monotonic-token rule). Added after phase 2e, so no
     // earlier phase's by-type state lookup sees a second service.
     if (updateMode.includes('cps')) {
@@ -354,9 +355,18 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
         memoryLimitMiB: 512,
         command: ['echo', 'hello'],
       });
+      // `cps-drop` (2k) declares neither a strategy nor a launch type, so the
+      // record holds neither while the strategy stays live (#5004), and
+      // `cps-readd` (2l) declares a different one: cdkd cannot tell what is
+      // live, sends it unforced, and must resend it forced on ECS's refusal.
+      const dropped = updateMode.includes('cps-drop') && !updateMode.includes('cps-readd');
       const strategies: ecs.CapacityProviderStrategy[] | undefined = updateMode.includes(
-        'cps-rollback'
+        'cps-readd'
       )
+        ? [{ capacityProvider: 'FARGATE', weight: 6 }, { capacityProvider: 'FARGATE_SPOT' }]
+        : dropped
+          ? undefined
+          : updateMode.includes('cps-rollback')
         ? [{ capacityProvider: 'FARGATE', weight: 4 }, { capacityProvider: 'FARGATE_SPOT' }]
         : updateMode.includes('cps-change')
           ? [{ capacityProvider: 'FARGATE', weight: 3 }, { capacityProvider: 'FARGATE_SPOT' }]
@@ -374,6 +384,13 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
         vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
         ...(strategies && { capacityProviderStrategies: strategies }),
       });
+      if (dropped) {
+        // The L2 emits LaunchType FARGATE whenever no strategy is given.
+        (strategyService.node.defaultChild as ecs.CfnService).addPropertyDeletionOverride(
+          'LaunchType'
+        );
+      }
+      // allow-mode-gated-drop: the queue only exists to fail the 2j deploy; it is never created, and the later phases must not declare it.
       if (updateMode.includes('cps-rollback')) {
         // SQS refuses a retention under 60 s; the dependency makes the
         // strategy update land first.

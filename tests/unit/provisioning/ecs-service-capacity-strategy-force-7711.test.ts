@@ -48,7 +48,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
-import { UpdateServiceCommand } from '@aws-sdk/client-ecs';
+import { DescribeServicesCommand, UpdateServiceCommand } from '@aws-sdk/client-ecs';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import { capacityProviderStrategyChanged } from '../../../src/provisioning/providers/ecs/shared.js';
 
@@ -201,16 +201,22 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
       expect(input.forceNewDeployment).toBe(true);
     });
 
-    it('an unchanged known strategy is not resent on a refusal (the refusal surfaces)', async () => {
+    it('an unchanged known strategy is resent forced when ECS says the live one drifted', async () => {
+      refuseUnforced();
+      await provider.update(
+        'Svc',
+        SERVICE_ARN,
+        TYPE,
+        base({ DesiredCount: 2, CapacityProviderStrategy: STRATEGY }),
+        base({ CapacityProviderStrategy: STRATEGY })
+      );
+      expect(updateInputs().map((i) => i.forceNewDeployment)).toEqual([undefined, true]);
+    });
+
+    it('a refusal of an update that sends no strategy is not resent', async () => {
       mockSend.mockRejectedValue(forceRefusal());
       await expect(
-        provider.update(
-          'Svc',
-          SERVICE_ARN,
-          TYPE,
-          base({ DesiredCount: 2, CapacityProviderStrategy: STRATEGY }),
-          base({ CapacityProviderStrategy: STRATEGY })
-        )
+        provider.update('Svc', SERVICE_ARN, TYPE, base({ DesiredCount: 2 }), base())
       ).rejects.toThrow(/must force a new deployment/);
       expect(updateInputs()).toHaveLength(1);
     });
@@ -379,18 +385,57 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
       expect(input.forceNewDeployment).toBeUndefined();
     });
 
-    it('reverting a launch type -> strategy switch warns that the strategy stays, and sends no strategy', async () => {
-      const input = await update(
-        base({ LaunchType: 'FARGATE' }),
-        base({ CapacityProviderStrategy: STRATEGY }),
-        { replayingState: true }
-      );
+    /** DescribeServices answers with `service`, or throws `error`; UpdateService succeeds. */
+    const describeAnswers = (answer: { service?: Record<string, unknown>; error?: Error }) =>
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof DescribeServicesCommand) {
+          if (answer.error) throw answer.error;
+          return { services: answer.service ? [answer.service] : [], failures: [] };
+        }
+        return updateResponse;
+      });
+    const reverseSwitch = () =>
+      update(base({ LaunchType: 'FARGATE' }), base({ CapacityProviderStrategy: STRATEGY }), {
+        replayingState: true,
+      });
+    const describeCalls = () =>
+      mockSend.mock.calls.filter((c) => c[0] instanceof DescribeServicesCommand);
+
+    it('reverting a launch type -> strategy switch that stuck warns that the strategy stays, and sends no strategy', async () => {
+      describeAnswers({ service: { serviceArn: SERVICE_ARN, capacityProviderStrategy: [] } });
+      const input = await reverseSwitch();
       expect(input.capacityProviderStrategy).toBeUndefined();
       expect(input.forceNewDeployment).toBeUndefined();
+      expect(describeCalls()).toHaveLength(1);
+      expect(describeCalls()[0]![0].input).toEqual({ cluster: 'my-cluster', services: [SERVICE_ARN] });
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining(
           'UpdateService cannot set a launch type, so the service keeps the strategy'
         )
+      );
+    });
+
+    it('does not warn when the service still has its launch type (the switch never reached ECS, #6808)', async () => {
+      describeAnswers({ service: { serviceArn: SERVICE_ARN, launchType: 'FARGATE' } });
+      await reverseSwitch();
+      expect(describeCalls()).toHaveLength(1);
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('cannot set a launch type'));
+    });
+
+    it('warns conditionally when the service cannot be read', async () => {
+      describeAnswers({ error: new Error('Rate exceeded') });
+      await reverseSwitch();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('may have moved it from launch type')
+      );
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('so the service keeps'));
+    });
+
+    it('warns conditionally when DescribeServices does not list the service', async () => {
+      describeAnswers({});
+      await reverseSwitch();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('may have moved it from launch type')
       );
     });
 
@@ -401,6 +446,7 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
         { replayingState: true }
       );
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('cannot set a launch type'));
+      expect(describeCalls()).toHaveLength(0);
     });
 
     it('does not warn when the attempted side still names the launch type', async () => {

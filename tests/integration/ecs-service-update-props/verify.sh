@@ -110,12 +110,14 @@
 #                     and assert the default deploy FAILS with the
 #                     circuit-breaker verdict and both rollbacks leave it on
 #                     the phase-2d task definition.
-#   Phase 2f-2j:      #7711 — StrategySvc moves from the FARGATE launch type
+#   Phase 2f-2l:      #7711 — StrategySvc moves from the FARGATE launch type
 #                     to a capacity provider strategy, then changes a Weight
 #                     and drops a Base and a Weight; drift --revert and the
 #                     automatic rollback each restore a strategy. ECS refuses
 #                     every one of these unless UpdateService forces a new
-#                     deployment.
+#                     deployment. 2k-2l: the record loses the strategy (kept
+#                     live) and a different one is declared; cdkd sends it
+#                     unforced and resends it forced on the refusal.
 #   Phase 3:          destroy; assert the state file is gone.
 #
 # Required env vars:
@@ -1221,6 +1223,41 @@ if [ "${GOT}" != '[["FARGATE",3,0],["FARGATE_SPOT",0,0]]' ]; then
 fi
 echo "    OK: the rollback restored the strategy (${GOT}) (#7711 arm CLOSED)"
 
+# --- Phases 2k-2l: a strategy declared on a record that holds none (#7711) --
+# 2k declares neither a strategy nor a launch type: the removal keeps the live
+# strategy (#5004), and the record no longer names one. 2l declares a
+# different strategy. From the record cdkd cannot tell what is live, so it
+# sends the strategy unforced; ECS refuses, and cdkd must resend it forced.
+echo "==> Phase 2k: drop the strategy (and the launch type) from StrategySvc (#7711)"
+DROP_MODE="true,force-nonce,cb-rollback,breaker,cps,cps-switch,cps-change,cps-drop"
+CDKD_TEST_UPDATE="${DROP_MODE}" node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DROP_DECLARED=$(jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.Resources[$id].Properties | [has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")
+if [ "${DROP_DECLARED}" != "false,false" ]; then
+  echo "FAIL: #7711 premise: the phase-2k StrategySvc template still declares CapacityProviderStrategy,LaunchType = ${DROP_DECLARED}, expected false,false" >&2
+  exit 1
+fi
+strategy_deploy "phase 2k (strategy dropped)" "${DROP_MODE}"
+DROP_RECORD=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.resources[$id].properties | [has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")')
+if [ "${DROP_RECORD}" != "false,false" ]; then
+  echo "FAIL: #7711 premise: after phase 2k the StrategySvc record names CapacityProviderStrategy,LaunchType = ${DROP_RECORD}, expected false,false" >&2
+  exit 1
+fi
+GOT=$(strategy_of)
+if [ "${GOT}" != '[["FARGATE",3,0],["FARGATE_SPOT",0,0]]' ]; then
+  echo "FAIL: after dropping the strategy from the template StrategySvc has ${GOT}, expected the kept [[FARGATE,3,0],[FARGATE_SPOT,0,0]] (#5004: CloudFormation keeps it)" >&2
+  exit 1
+fi
+echo "    OK: the record holds neither a strategy nor a launch type, and the live strategy was kept (${GOT})"
+
+echo "==> Phase 2l: declare a different strategy on that record (#7711 unforced send, forced resend)"
+strategy_deploy "phase 2l (strategy re-declared, Weight 6)" "${DROP_MODE},cps-readd"
+GOT=$(strategy_of)
+if [ "${GOT}" != '[["FARGATE",6,0],["FARGATE_SPOT",0,0]]' ]; then
+  echo "FAIL: after re-declaring the strategy StrategySvc has ${GOT}, expected [[FARGATE,6,0],[FARGATE_SPOT,0,0]] (#7711)" >&2
+  exit 1
+fi
+echo "    OK: the re-declared strategy applied (${GOT})"
+
 # --- Phase 3: destroy -------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -1232,4 +1269,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); dropped deployment Alarms detached (#7685); capacity provider strategy switch / change / drift revert / rollback force a new deployment (#7711); clean destroy)"
+echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); dropped deployment Alarms detached (#7685); capacity provider strategy switch / change / drift revert / rollback / re-declare on a record without one force a new deployment (#7711); clean destroy)"

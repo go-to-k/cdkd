@@ -1,6 +1,7 @@
 import type { ECSProvider } from '../ecs-provider.js';
 import { cdkdRemedy, deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
+  DescribeServicesCommand,
   UpdateServiceCommand,
   type PropagateTags,
   type AvailabilityZoneRebalancing,
@@ -599,12 +600,16 @@ export async function updateService(
   const liveSideUncertain =
     !desiredFromAwsReadback &&
     (replayingState || (previousStrategy == null && previousLaunchType == null));
-  const strategyForceOnRefusal =
-    liveSideUncertain && properties['CapacityProviderStrategy'] != null;
+  // The one forced resend is allowed whenever a strategy is sent: even a
+  // certain previous side can trail an out-of-band change to the live one,
+  // which ECS then refuses for an unforced call.
+  const strategyForceOnRefusal = properties['CapacityProviderStrategy'] != null;
   // The reverse of a switch cannot be sent: UpdateService has no launch type
-  // member and ECS keeps the strategy. A rollback revert of a deploy that
-  // moved the service off its launch type therefore leaves the strategy live;
-  // it says so rather than failing the rollback.
+  // member and ECS keeps the strategy. A rollback revert whose attempted side
+  // moved the service off its launch type reads the service first: a failed
+  // op's UpdateService may never have reached ECS (#6808), and then the
+  // service still has its launch type and nothing needs saying. It warns
+  // rather than failing the rollback.
   if (
     replayingState &&
     properties['LaunchType'] != null &&
@@ -612,12 +617,27 @@ export async function updateService(
     Array.isArray(previousStrategy) &&
     previousStrategy.length > 0
   ) {
-    log.warn(
-      `ECS service ${logicalId}: the rolled-back deploy moved it from launch type ` +
-        `${log.value(properties['LaunchType'])} to a capacity provider strategy, and ` +
-        'UpdateService cannot set a launch type, so the service keeps the strategy. Destroy + ' +
-        'redeploy the stack to restore the launch type.'
+    const live = await readLiveLaunchType(
+      client,
+      properties['Cluster'] as string | undefined,
+      physicalId
     );
+    if (live.known === false) {
+      log.warn(
+        `ECS service ${logicalId}: the rolled-back deploy may have moved it from launch type ` +
+          `${log.value(properties['LaunchType'])} to a capacity provider strategy, and the ` +
+          'service could not be read to tell. UpdateService cannot set a launch type, so if ' +
+          '`aws ecs describe-services` shows no launchType, destroy + redeploy the stack to ' +
+          'restore it.'
+      );
+    } else if (live.launchType == null) {
+      log.warn(
+        `ECS service ${logicalId}: the rolled-back deploy moved it from launch type ` +
+          `${log.value(properties['LaunchType'])} to a capacity provider strategy, and ` +
+          'UpdateService cannot set a launch type, so the service keeps the strategy. Destroy + ' +
+          'redeploy the stack to restore the launch type.'
+      );
+    }
   }
   const forceNewDeploymentInput =
     this.resolveForceNewDeployment(properties, previousProperties, log) ??
@@ -795,4 +815,24 @@ function isForceNewDeploymentRefusal(error: unknown): boolean {
     error.name === 'InvalidParameterException' &&
     error.message.includes('must force a new deployment')
   );
+}
+
+/**
+ * The service's live launch type, for the rollback warning above: `known:
+ * false` when DescribeServices fails or does not list the service.
+ */
+async function readLiveLaunchType(
+  client: ReturnType<ECSProvider['getClient']>,
+  cluster: string | undefined,
+  service: string
+): Promise<{ known: true; launchType: string | undefined } | { known: false }> {
+  try {
+    const response = await client.send(
+      new DescribeServicesCommand({ cluster, services: [service] })
+    );
+    const found = response.services?.[0];
+    return found ? { known: true, launchType: found.launchType } : { known: false };
+  } catch {
+    return { known: false };
+  }
 }

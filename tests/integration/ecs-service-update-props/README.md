@@ -123,7 +123,7 @@ needs expensive/out-of-scope infrastructure this fixture deliberately avoids:
    non-zero with the circuit-breaker verdict (sentinel: the steady-state head
    on the same line) and the stopped-task command, then that the service and
    its state record are back on the phase-2d task definition.
-7. **Phases 2f-2j (capacity provider strategy, #7711)**: `...,breaker,cps`
+7. **Phases 2f-2l (capacity provider strategy, #7711)**: `...,breaker,cps`
    enables the FARGATE capacity providers and adds `StrategySvc` on the
    FARGATE launch type; `cps-switch` moves it to a strategy; `cps-change`
    changes a Weight and drops a Base and a Weight (assert `[FARGATE 3/0,
@@ -131,7 +131,11 @@ needs expensive/out-of-scope infrastructure this fixture deliberately avoids:
    out of band and `cdkd drift --revert` must restore it; finally
    `cps-rollback` changes it beside a queue SQS refuses, and the automatic
    rollback must restore it. ECS refuses each of these unless UpdateService
-   forces a new deployment.
+   forces a new deployment. Then `cps-drop` (2k) declares neither a strategy
+   nor a launch type, so the record holds neither while the strategy stays
+   live, and `cps-readd` (2l) declares Weight 6: cdkd cannot tell what is live
+   from the record, sends it unforced, and must resend it forced when ECS
+   refuses.
 8. **Phase 3 (destroy)**: destroy and assert the state file is gone.
 
 ## Run
