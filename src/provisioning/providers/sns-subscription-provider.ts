@@ -365,8 +365,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       } catch (error) {
         if (policyCleared) {
           this.logger.warn(
-            `SNS subscription ${logicalId}: its FilterPolicy was cleared before this failure, so it ` +
-              `filters nothing until a re-run sets the new policy`
+            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this failure, so it filters nothing until a re-run sets the new policy`
           );
         }
         throw this.wrapMaskedAwsCallError(
