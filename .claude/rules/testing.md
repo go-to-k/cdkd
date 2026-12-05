@@ -21,7 +21,7 @@ paths:
   listed — so it never replaces the full suite before merge.
 - **Do not use `--sinceLastRun` (`--since-last-run`)**: a test file without a
   recorded run always runs, so in a fresh worktree it is a local full-suite run
-  (~3,080 files), and rx ships no record to its VM. Nor
+  (~3,080 files), and a remote run carries no record either. Nor
   `experimental.recordDependencies` with `--changed`: the record counts a
   module a `vi.mock` factory replaces, so a `logger.ts` edit reaches 2,667
   files instead of 805 and an `aws-clients.ts` edit 2,507 instead of 1,342.

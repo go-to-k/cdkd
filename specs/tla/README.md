@@ -386,6 +386,20 @@ AWS tick, and a pre-flight that passes.
 building the layers above, and the step in brackets is what closed it. How to
 take each step is in [VERIFICATION.md](VERIFICATION.md).
 
+- Which model a rollback bug belongs to:
+  - `rollback-order` abstracts the order of one replay's ops over resources
+    with edges;
+  - `segments` abstracts several kept journal segments and the ids each
+    replay restores;
+  - `journal` abstracts state.json, the journal and the ledger under kills,
+    with no replacement.
+
+  Reproduce a reported bug first as a unit test on the harness, and as an
+  integ fixture when the AWS behavior matters.
+- TLC finds a shape in a model with no MBT (`rollback-order`,
+  `observed-restore`, `create-settle`). If its vocabulary maps, add the model
+  to `run.sh mbt`. Otherwise pin the counterexample as a deterministic unit
+  test, and say so in the PR.
 - A new model invariant gets a property-test twin, citing `CdkdX.tla:<line>`.
 - A property test finds a bug outside a model's abstraction. Fix the code
   AND extend the model, with a `-prefix` config that violates on the pre-fix

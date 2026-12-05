@@ -23,6 +23,14 @@ not a property-based test.)
 | `dag/` | `tests/unit/deployment/deploy-engine-save-chain-pbt.test.ts`, `dag-executor-pbt.test.ts` | `tests/unit/deployment/_save-chain-harness.ts` (`_save-chain-hooks.ts`) | `dag-mbt.test.ts` (S10 / S10w only) | — |
 | `rollback-order/` | `tests/unit/deployment/rollback-replay-order-pbt.test.ts` | (in the test) | — | — |
 
+Notes on the map:
+- `journal-mbt.test.ts` also feeds trace validation: it records each replay's
+  run (`journal-mbt/`).
+- The segments model has no `-pbt` file of its own. Its property cases are the
+  (F) cases in `deploy-traits-pbt.test.ts`.
+- These are neither PBT nor MBT: `property-coverage*.test.ts` (CFn property
+  coverage) and `tla-mbt-fixtures.test.ts` (a parse check of the MBT fixtures).
+
 MBT shared code: `tests/unit/deployment/_mbt.ts` (`loadTraces`, `VOCABULARY`,
 `TRAITS_LABEL`). Fixtures: `tests/fixtures/tla-mbt/<model>.json`, written by
 `scripts/tla-mbt.ts` through `specs/tla/run.sh mbt`. The fixture check is
@@ -66,14 +74,27 @@ provider, the scheduler), and each test file's factory loads it:
 `vi.mock(path, async () => { const { hooks } = await import('./_x-hooks.js'); ... })`.
 A new test on a harness copies the property test's `vi.mock` block.
 
-**Adding a resource kind or an effect.**
-1. Add it to the fake: a `Kind` and `TYPE_OF` entry, or a provider method in
-   `providerFor`.
-2. Make the effect a landed step: call `world.step(proc, what)` (journal) or
+**Adding a resource kind or an AWS effect.**
+1. If the model covers the area, change the model first. A new S3 call or AWS
+   effect is new vocabulary: a new or changed action in `CdkdX.tla`, with its
+   configs re-run (`run.sh one`), the README Configs table, and the `tla-sync`
+   review.
+2. Add it to the fake:
+   - traits harness: a `Kind` and `TYPE_OF` entry;
+   - journal harness: a provider method in `providerFor`.
+3. Make the effect a landed step: call `world.step(proc, what)` (journal) or
    `onEffect` / `opLog` (traits).
-3. If MBT maps it, add its anchor or label (see MBT below).
-4. If trace validation records it, add it to `JournalEvent`, `World.record`
-   and the Trace spec.
+4. Map it for MBT:
+   - give the new label its `anchorOf` case in `journal-mbt.test.ts` (or its
+     `modelCalls` case in `traits-mbt.test.ts`);
+   - give it a `VOCABULARY` entry;
+   - refine its label in `LABELLERS` (`scripts/tla-mbt.ts`) when one action
+     hides different code effects, such as `RbAct:acted` and
+     `RbAct:absent`;
+   - then `run.sh mbt <model>` and the MBT test.
+5. Record it for trace validation: add it to `JournalEvent` and
+   `World.record`, map it in `CdkdJournalTrace.tla`, then record traces and
+   run `run.sh trace`.
 
 **Fakes throw what the real code receives**: a `ProvisioningError` wrapping
 the AWS error (`awsSdkError(message, name)`), a Cloud Control error with
@@ -103,6 +124,22 @@ AWS errors also gets an integ fixture on real AWS.
 - **Replay a failure**: fast-check prints `{ seed, path, endOnFailure: true }`.
   Paste it into that `fc.assert`'s parameters; the counterexample is already
   shrunk. Then pin it as a fixed `it(...)` case.
+- **Which `fc.assert` failed**: the failure names the `it(...)` title. A file
+  with several asserts has one per `it`. Replay with the printed seed and path
+  at the default run count: changing `CDKD_PBT_RUNS` or the seed changes the
+  path.
+- **A new invariant**:
+  - Put the check in the harness's `World` when every test on that harness
+    should keep it, such as NoUntrackedOrphan after each step. Put it in the
+    `-pbt` test when only that property states it.
+  - Cite it in the header.
+  - Add it to the model's `INVARIANT` list in the configs that should hold it
+    (usually the CI config and its witness), and update the README Configs
+    table.
+  - MBT picks it up through the harness when it lives in `World`. A test-only
+    check must be added to the `*-mbt.test.ts` assertions too.
+  - The Trace spec needs no change for an invariant: it checks behaviors, not
+    invariants. A new action or variable does need a change there.
 - **Mutation probe**: with the fix reverted (byte-exact, then restored), the
   property test and the fix's MBT traces must fail. A survivor is a gap
   (README, "When one technique misses").
@@ -117,6 +154,10 @@ AWS errors also gets an integ fixture on real AWS.
 
   In `scripts/tla-mbt.ts`, add a labeller (`LABELLERS`) and, if needed,
   filters (`FILTERS`, or `filterFor` per config).
+- **Anchor**: the harness step that IS a model step's effect. For example,
+  `LedgerPut` is the create-tokens.json PUT that adds the resource's intent
+  (`anchorOf` in `journal-mbt.test.ts`). A replay must land each step's
+  anchor in the model's order.
 - **Labels**: every label has an entry in `VOCABULARY` (`_mbt.ts`; for traits,
   `TRAITS_LABEL`). An effect entry names the harness step it is; an abstract
   entry says why it has none. The mapper and the fixture test fail on an
@@ -128,6 +169,14 @@ AWS errors also gets an integ fixture on real AWS.
     only with an issue that tracks lifting it (#7759 lifted the journal's).
   - **model config**: an artifact of one config's constants (e.g. S10's
     `Window = FALSE`). Another config must cover the real behavior (S10w).
+- **A target the harness cannot realize**:
+  - A `FILTERS` rule applies when the model behavior itself is excluded: code
+    order, a model config, or a tracked harness limitation. It removes
+    behaviors from the sample, and the targets only they reach become
+    `targets.unrealizable` automatically.
+  - `UNREALIZABLE` (in the test) applies when the trace is drawn but one
+    label's effect has no harness counterpart. The trace still runs, and that
+    label is not counted.
 - **Floors are the model's targets**: every label and label pair the model
   offers is realized by a trace that took its path, witnesses included. The
   exceptions are named, never counted:
@@ -170,6 +219,27 @@ To add a model (the journal is the worked example):
    widen the trace spec to make a divergence pass.
 
 ## Running locally
+
+**What a change triggers.**
+
+| Change | Gate or CI | Run locally |
+|---|---|---|
+| a file a model cites (`.markgate.yml` `tla-sync.include`) | `tla-sync` review before merge | the model's `-pbt`, `-mbt` and trace tests (below); `run.sh one` for touched configs |
+| `src/deployment/deploy-engine/**`, the destroy runner and the other `integ-destroy.include` paths | `integ-destroy` (a real-AWS integ run) before merge | the area's tests |
+| `specs/tla/**` (a model or a config) | `tla-models` CI job | `run.sh one`, `run.sh mbt <model>` |
+| any PR | CI's jobs. The only required status is the aggregate `ci-ok` job (`ci.yml`) | the changed tests |
+
+| src area | Verification files |
+|---|---|
+| `src/deployment/deploy-engine/execute*`, `deploy-flow*`, `src/state/**` (journal, ledger, record) | `journal-crash-consistency-pbt`, `journal-mbt`, `journal-trace`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
+| `src/deployment/dag-executor.ts` | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
+| `src/deployment/rollback-executor/**`, `src/cli/commands/rollback/**` | `deploy-traits-pbt`, `traits-mbt`, `segments-mbt`, `rollback-replay-order-pbt`, `journal-mbt` |
+| `src/state/lock-manager*` | `lock-trace` (then `run.sh trace`) |
+| a provider's create / delete retry or refusal | `deploy-traits-pbt`, `traits-mbt` |
+
+The full unit suite runs in CI. Locally, run the changed files
+(`vp test list --changed`, see `.claude/rules/testing.md`) plus the
+verification files above, one file at a time.
 
 Safe on a laptop:
 
