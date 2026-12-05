@@ -186,7 +186,7 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
     });
 
     it('a state-replay create warns and sends the rule without the block', async () => {
-      await provider.create(
+      const result = await provider.create(
         'B',
         RESOURCE_TYPE,
         { BucketName: BUCKET, BucketEncryption: encryptionWith(structuredClone(blocked)) },
@@ -197,10 +197,17 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
       expect(rule.BlockedEncryptionTypes).toBeUndefined();
       expect(rule.ApplyServerSideEncryptionByDefault?.SSEAlgorithm).toBe('AES256');
       expect(childLogger.warn).toHaveBeenCalledWith(expect.stringMatching(SAYS));
+      // A new bucket has no previous block: the record drops the key rather
+      // than keep the `{}` that would hide the live block from drift.
+      expect(result.effectiveProperties?.['BucketEncryption']).toEqual({
+        ServerSideEncryptionConfiguration: [
+          { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
+        ],
+      });
     });
 
     it('a state-replay update warns and sends the rule without the block', async () => {
-      await provider.update(
+      const result = await provider.update(
         'B',
         BUCKET,
         RESOURCE_TYPE,
@@ -213,11 +220,15 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
         undefined
       );
       expect(childLogger.warn).toHaveBeenCalledWith(expect.stringMatching(SAYS));
+      // S3 kept the previous block, so that is what the record says.
+      expect(result.effectiveProperties?.['BucketEncryption']).toEqual(
+        encryptionWith({ EncryptionType: ['SSE-C'] })
+      );
     });
   });
 
   it('a listed type is still sent (negative control)', async () => {
-    await provider.update(
+    const result = await provider.update(
       'B',
       BUCKET,
       RESOURCE_TYPE,
@@ -228,5 +239,6 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
     expect(put!.input.ServerSideEncryptionConfiguration!.Rules![0]!.BlockedEncryptionTypes).toEqual(
       { EncryptionType: ['SSE-C'] }
     );
+    expect(result.effectiveProperties?.['BucketEncryption']).toBeUndefined();
   });
 });

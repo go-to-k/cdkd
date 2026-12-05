@@ -10,6 +10,7 @@ import { replayWarn } from '../../config-shape.js';
 import { parseVersioning, sendVersioning } from './apply-core.js';
 import {
   type ParsedBucketEncryption,
+  effectiveBucketEncryption,
   parseBucketEncryption,
   sendBucketEncryption,
 } from './apply-lifecycle.js';
@@ -169,6 +170,10 @@ export async function applyConfiguration(
 
   if (plan.encryption !== undefined) {
     await sendBucketEncryption.call(this, bucketName, plan.encryption);
+    // A replayed create left an empty BlockedEncryptionTypes out (#7775): a
+    // new bucket has no previous block, so the key is dropped from the record.
+    const kept = effectiveBucketEncryption(properties['BucketEncryption'], undefined);
+    if (kept !== undefined) overrides.set('BucketEncryption', kept);
   }
   return overrides;
 }

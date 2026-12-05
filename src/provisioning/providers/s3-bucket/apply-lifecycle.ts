@@ -496,7 +496,7 @@ export function parseBucketEncryption(
       if (!onUnusable) {
         throw new Error(`${message}; list the type to block, or remove the block`);
       }
-      onUnusable(`${message}. Leaving it out; S3 keeps the bucket's current block`);
+      onUnusable(`${message}. Not sending it; state records the block the bucket keeps instead`);
       blocked = undefined;
     }
     return {
@@ -514,6 +514,51 @@ export function parseBucketEncryption(
     };
   });
   return { ServerSideEncryptionConfiguration: { Rules: rules } };
+}
+
+/**
+ * The `BucketEncryption` value to RECORD after {@link parseBucketEncryption}'s
+ * replay downgrade left an empty `BlockedEncryptionTypes` out, or `undefined`
+ * when no rule declares one (issue #7775). Recording the desired `{}` would
+ * hide the live block from `cdkd drift` for good
+ * (`.claude/rules/provider-replay-and-refusals.md`). Each such rule records
+ * instead what S3 kept: the previous record's block for the same rule, or no
+ * key at all when there is none (a new bucket, or a previous rule without
+ * one).
+ */
+export function effectiveBucketEncryption(
+  desired: unknown,
+  previous: unknown
+): Record<string, unknown> | undefined {
+  const rulesOf = (config: unknown): unknown[] | undefined => {
+    const rules = (config as Record<string, unknown> | null | undefined)?.[
+      'ServerSideEncryptionConfiguration'
+    ];
+    return Array.isArray(rules) ? rules : undefined;
+  };
+  const desiredRules = rulesOf(desired);
+  if (!desiredRules) return undefined;
+  const isNarrowed = (rule: unknown): boolean => {
+    const blocked = (rule as Record<string, unknown> | null | undefined)?.[
+      'BlockedEncryptionTypes'
+    ];
+    return blocked != null && isEmptyBlockedEncryptionTypes(blocked);
+  };
+  if (!desiredRules.some(isNarrowed)) return undefined;
+  const previousRules = rulesOf(previous);
+  return {
+    ...(desired as Record<string, unknown>),
+    ServerSideEncryptionConfiguration: desiredRules.map((rule, index) => {
+      if (!isNarrowed(rule)) return rule;
+      const { BlockedEncryptionTypes: _dropped, ...rest } = rule as Record<string, unknown>;
+      const kept = (previousRules?.[index] as Record<string, unknown> | undefined)?.[
+        'BlockedEncryptionTypes'
+      ];
+      return kept != null && !isEmptyBlockedEncryptionTypes(kept)
+        ? { ...rest, BlockedEncryptionTypes: kept }
+        : rest;
+    }),
+  };
 }
 
 /** `BlockedEncryptionTypes` naming no type: `EncryptionType` absent or `[]`. */

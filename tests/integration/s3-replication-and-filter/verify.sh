@@ -344,6 +344,16 @@ if ! grep -qF "BlockedEncryptionTypes must contain at least one EncryptionType" 
   exit 1
 fi
 echo "    BlockedEncryptionTypes: {} refused (rc=${REFUSE_RC}, issue #7775)"
+# The refusal runs before any write, so the log bucket's record keeps no
+# BucketEncryption (the pre-fix binary recorded the refused `{}` block).
+LOG_ENC_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -c '.resources.LogBucket.properties.BucketEncryption // "absent"')"
+if [ "${LOG_ENC_STATE}" != '"absent"' ]; then
+  echo "FAIL: the refused deploy recorded LogBucket BucketEncryption=${LOG_ENC_STATE}" >&2
+  exit 1
+fi
+echo "    refused deploy left the log bucket's record without BucketEncryption"
+assert_drift_clean "after the refused phase-2b deploy"
 
 # --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy"
