@@ -227,6 +227,33 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
       expect(updateInputs()).toHaveLength(1);
     });
 
+    it('a call already forced by the ForceNewDeployment trigger is not resent', async () => {
+      mockSend.mockRejectedValue(forceRefusal());
+      await expect(
+        provider.update(
+          'Svc',
+          SERVICE_ARN,
+          TYPE,
+          base({
+            CapacityProviderStrategy: STRATEGY,
+            ForceNewDeployment: { EnableForceNewDeployment: true },
+          }),
+          base()
+        )
+      ).rejects.toThrow(/must force a new deployment/);
+      expect(updateInputs().map((i) => i.forceNewDeployment)).toEqual([true]);
+    });
+
+    it('the refusal text under another error name is not resent', async () => {
+      mockSend.mockRejectedValue(
+        Object.assign(forceRefusal(), { name: 'ClientException' })
+      );
+      await expect(
+        provider.update('Svc', SERVICE_ARN, TYPE, base({ CapacityProviderStrategy: STRATEGY }), base())
+      ).rejects.toThrow(/must force a new deployment/);
+      expect(updateInputs()).toHaveLength(1);
+    });
+
     it('a resend that is refused again fails the update', async () => {
       mockSend.mockRejectedValue(forceRefusal());
       await expect(
@@ -292,6 +319,13 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
         { desiredFromAwsReadback: true }
       );
       expect(input.forceNewDeployment).toBeUndefined();
+    });
+
+    it('a readback with neither a strategy nor a launch type is still the live side (forced up front)', async () => {
+      const input = await update(base({ CapacityProviderStrategy: STRATEGY }), base(), {
+        desiredFromAwsReadback: true,
+      });
+      expect(input.forceNewDeployment).toBe(true);
     });
 
     it('restoring a strategy onto a service moved to a launch type out of band forces', async () => {
