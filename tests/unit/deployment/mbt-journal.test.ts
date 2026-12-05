@@ -264,9 +264,11 @@ export function planJournal(trace: Trace): Planned[] {
       if (step.label === 'LedgerPut') reservedOnly.push(res!);
       if (OPS.has(step.label)) reservedOnly = reservedOnly.filter((x) => x !== res);
       if (step.label === 'Fail') {
-        // The op that fails: the one whose intent the model wrote and did not
-        // create (at most one: another in flight would drain), else the first left.
+        // The ops that fail: those whose intent the model wrote and did not
+        // create (in flight: the executor drains them, each failing), else the first left.
         const r = reservedOnly.at(-1) ?? asList(before['todo']).map(resName).sort()[0]!;
+        const others = reservedOnly.filter((x) => x !== r);
+        if (others.length > 0) deploy.alsoFail = others;
         if (!started.includes(r)) started.push(r);
         deploy.failOn = RES.indexOf(r);
         const creating = asMap(before['mem'])[r.toLowerCase()] === 0;
@@ -353,6 +355,7 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
   const out: { stuck?: string } = {};
   const cmd = planned.cmd as Extract<Cmd, { kind: 'deploy' }>;
   const failing = cmd.failOn >= 0 ? RES[cmd.failOn] : undefined;
+  const failingAll = [...(failing ? [failing] : []), ...(cmd.alsoFail ?? [])];
   const fileOf = (key?: string): string => String(key).split('/').pop() ?? '';
   const sentOf = (body?: string): string[] => Object.keys((body ? JSON.parse(body) : {}).sent ?? {}).sort();
   const ledgerNow = (): string[] => Object.keys(world.json<{ sent: Record<string, unknown> }>(world.keys.ledger)?.sent ?? {}).sort();
@@ -411,11 +414,14 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
     return !['state.json', 'rollback-journal.json', 'create-tokens.json'].includes(file);
   };
   /** Whether the failing op's start or call was released (it then throws). */
-  let failReleased = false;
+  const failReleasedOf = new Set<string>();
+  const failReleased = (): boolean => failingAll.length > 0 && failingAll.every((r) => failReleasedOf.has(r));
   const release = (k: number): void => {
     const [p] = pending.splice(k, 1);
     progress++;
-    if (p!.call.res === failing && (p!.call.kind === 'entry' ? cmd.failMode === 'early' : p!.call.kind === 'aws')) failReleased = true;
+    const c = p!.call;
+    if (c.res === failing && (c.kind === 'entry' ? cmd.failMode === 'early' : c.kind === 'aws')) failReleasedOf.add(String(c.res));
+    if (c.res !== failing && failingAll.includes(String(c.res)) && c.kind === 'aws') failReleasedOf.add(String(c.res));
     p!.release();
   };
   const tryRun = (): void => {
@@ -448,9 +454,13 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
       if (step.label === 'Crash') break; // the kill lands with the step before it
       if (step.label === 'Fail') {
         // The failing op's held start or call: released, it throws.
-        const f = pending.findIndex((p) => p.call.res === failing && (p.call.kind === 'entry' || p.call.kind === 'aws'));
-        if (f >= 0) release(f);
-        if (!failReleased) break;
+        // Each failing op's held start or call: released, it throws.
+        const f = pending.findIndex((p) => failingAll.includes(String(p.call.res)) && !failReleasedOf.has(String(p.call.res)) && (p.call.kind === 'entry' || p.call.kind === 'aws'));
+        if (f >= 0) {
+          release(f);
+          continue;
+        }
+        if (!failReleased()) break;
         cursor++;
         continue;
       }
@@ -471,6 +481,18 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
         ? pending.findIndex((p) => p.call.kind === 'put' && fileOf(p.call.key) === 'state.json')
         : -1;
       if (stale >= 0) {
+        // An earlier trailing save, checked: it keeps every record state.json
+        // holds now, and names only records the model's run made (its mem).
+        const body = stOf(pending[stale]!.call.body);
+        const now = stOf(world.s3.body(world.keys.state));
+        const mem = Object.fromEntries(RES.map((r) => [r, Number(asMap(step.state['mem'])[r.toLowerCase()] ?? 0)]));
+        const bad = RES.filter((r) => (now[r] !== 0 && body[r] !== now[r]) || (body[r] !== 0 && body[r] !== mem[r]));
+        if (bad.length > 0) {
+          out.stuck = `a trailing save at ${step.label} that drops or invents records of ${bad.join(', ')} (save ${JSON.stringify(body)}, state.json ${JSON.stringify(now)}, model mem ${JSON.stringify(mem)})`;
+          proc!.dead = true;
+          proc!.onDeath();
+          return;
+        }
         release(stale);
         continue;
       }
@@ -669,7 +691,7 @@ describe('MBT: specs/tla/journal/CdkdJournal.tla traces on the real code', () =>
     // (A target the filter names may still be realized by a witness.)
     expect(missing.filter((t) => !(t in file.targets.unrealizable) && !ACT_ORDER_TARGETS.includes(t))).toEqual([]);
     expect(ACT_ORDER_TARGETS.filter((t) => !missing.includes(t))).toEqual([]);
-    for (const rule of new Set(Object.values(file.targets.unrealizable).flatMap((v) => v.split(/, | \+ /)))) {
+    for (const rule of new Set(Object.values(file.targets.unrealizable).flatMap((v) => v.split('; ').flatMap((part) => part.replace(/^[\w-]+\/[\w-]+: /, '').split(/, | \+ /))))) {
       expect(file.targets.rules[rule], rule).toBeDefined();
     }
     // Sampled behaviors whose rollback or destroy the code acts in another order.

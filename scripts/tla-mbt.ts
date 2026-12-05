@@ -280,31 +280,10 @@ const mapOf = (v: TlaValue | undefined): Record<string, TlaValue> =>
   v !== undefined && typeof v === 'object' && !Array.isArray(v) ? v : {};
 
 const FILTERS: Record<string, StepFilter> = {
-  dag: {
-    reasons: {
-      'same-turn':
-        "CODE ORDER: a dispatch or a save start the code makes in the turn that enabled it (the executor's dispatch loop and the save chain's `then` run with no I/O between), taken after another step (a signal, a create's return): DagExecutor.dispatch and saveStateAfterResource (A1)",
-      'call-completes-at-once':
-        "CODE ORDER: a create whose call returned (CallOK) then waits while other steps run before it completes or fails; with no post-create await (Window = FALSE) the code records and completes it in the same turn (A1: no I/O between)",
-    },
-    // `auto`: the node whose create call just returned, until it completes or fails.
-    step: (auto, label, before, after) => {
-      if (sameTurnPending(before) && !['Dispatch', 'SaveStart', 'Skip'].includes(label)) return { reject: 'same-turn' };
-      if (auto !== '') {
-        const n = label === 'Complete' ? dagNode(before, after, 'st') : label.startsWith('Fail') ? dagNode(before, after, 'st') : '';
-        if (n !== auto) return { reject: 'call-completes-at-once' };
-        return { auto: '' };
-      }
-      if (label === 'CallOK') return { auto: dagNode(before, after, 'ph') };
-      return { auto: '' };
-    },
-  },
   journal: {
     reasons: {
       'destroy-tokens-last':
         "CODE ORDER: a destroy that settles a ledger-only create while a resource its record or journal names is still live: the code's destroy deletes those first, then settles ledger-only creates (ledger-only-creates.ts)",
-      'in-flight-drains':
-        "CODE ORDER: a deploy that fails while another op has written its ledger intent but not created: that op is in flight, and the DAG executor drains every in-flight node before it rejects (dag-executor.ts:22-24, :340-347), so its create lands before the failure save",
     },
     // `auto`: the ops of the running deploy that wrote an intent and have not created yet.
     step: (auto, label, before, after) => {
@@ -317,8 +296,6 @@ const FILTERS: Record<string, StepFilter> = {
         const made = Object.keys(mapOf(after['mem'])).find((r) => mapOf(before['mem'])[r] === 0 && mapOf(after['mem'])[r] !== 0);
         return { auto: open.filter((r) => r !== made).join(',') };
       }
-      // The op that fails is the one whose intent is written (if any): a second would drain.
-      if (label === 'Fail' && open.length > 1) return { reject: 'in-flight-drains' };
       if (label === 'DsToken') {
         const named = new Set(listOf(before['dsNamed']).map(String));
         if (listOf(before['aws']).some((p) => named.has(String(p)))) return { reject: 'destroy-tokens-last' };
@@ -327,6 +304,42 @@ const FILTERS: Record<string, StepFilter> = {
     },
   },
 };
+
+/** The dag filters, per coverage config: `Window` differs between them. */
+const SAME_TURN =
+  "CODE ORDER: a dispatch or a save start the code makes in the turn that enabled it (the executor's dispatch loop and the save chain's `then` run with no I/O between), taken after another step (a signal, a create's return): DagExecutor.dispatch and saveStateAfterResource (A1)";
+function dagFilter(window: boolean): StepFilter {
+  return {
+    reasons: window
+      ? {
+          'same-turn': SAME_TURN,
+          'record-at-once':
+            "CODE ORDER: a create whose call returned (CallOK) is recorded in newResources (Record) in the same turn: no await between the provider's return and the record (create.ts:348-444)",
+        }
+      : {
+          'same-turn': SAME_TURN,
+          'call-completes-at-once':
+            'MODEL CONFIG (S10, Window = FALSE): a create whose call returned completes in the same turn only when nothing between its record and completedOperations.push awaits I/O; the code does await there (create.ts:448 establishNoEchoEchoFidelity, :458 buildObservedCaptureSiblings), which the Window = TRUE sample (S10w) replays',
+        },
+    // `auto`: the node whose create call just returned, until its next step.
+    step: (auto, label, before, after) => {
+      if (sameTurnPending(before) && !['Dispatch', 'SaveStart', 'Skip'].includes(label)) return { reject: 'same-turn' };
+      if (auto !== '') {
+        const next = window ? (label === 'Record' ? dagNode(before, after, 'ph') : '') : label === 'Complete' || label.startsWith('Fail') ? dagNode(before, after, 'st') : '';
+        if (next !== auto) return { reject: window ? 'record-at-once' : 'call-completes-at-once' };
+        return { auto: '' };
+      }
+      if (label === 'CallOK') return { auto: dagNode(before, after, 'ph') };
+      return { auto: '' };
+    },
+  };
+}
+
+/** The filter of a coverage config (`dag/S10w`), else of its model. */
+function filterFor(model: string, config: string): StepFilter | undefined {
+  if (model === 'dag') return dagFilter(config.endsWith('w'));
+  return FILTERS[model];
+}
 
 /** The behaviors of `g` that `filter` admits (rules in `relax` admitted too), as a graph. */
 function filtered(g: Graph, filter: StepFilter | undefined, label: Labeller, relax: ReadonlySet<string>): Graph {
@@ -494,7 +507,7 @@ function coverage(
   full: Graph
 ): { traces: Trace[]; labels: string[]; pairs: string[]; unrealizable: Record<string, string> } {
   const label = LABELLERS[model]!;
-  const filter = FILTERS[model];
+  const filter = filterFor(model, config);
   const offered = candidatesOf(model, full);
   const g = filtered(full, filter, label, new Set());
   const best = candidatesOf(model, g);
@@ -573,13 +586,30 @@ function main(): void {
     traces.push({ kind: 'witness', config: `${model}/${f.replace(/\.witness\.out$/, '')}`, violates, steps: labelled(model, steps) });
   }
   const dots = files.filter((f) => f.endsWith('.graph.dot'));
-  if (dots.length !== 1) throw new Error(`expected one coverage graph in ${raw}, found ${dots.length}`);
-  const cov = coverage(model, `${model}/${dots[0]!.replace(/\.graph\.dot$/, '')}`, parseDot(readFileSync(join(raw, dots[0]!), 'utf8')));
+  if (dots.length === 0) throw new Error(`no coverage graph in ${raw}`);
+  // One sample per coverage config; the targets are their union, and a target
+  // is unrealizable only when no config's admitted behaviors reach it.
+  const labels = new Set<string>();
+  const pairs = new Set<string>();
+  const unrealizable: Record<string, string> = {};
+  const realizable = new Set<string>();
+  const rules: Record<string, string> = {};
+  for (const dot of dots) {
+    const config = `${model}/${dot.replace(/\.graph\.dot$/, '')}`;
+    const cov = coverage(model, config, parseDot(readFileSync(join(raw, dot), 'utf8')));
+    traces.push(...cov.traces);
+    for (const l of cov.labels) labels.add(l);
+    for (const p of cov.pairs) pairs.add(p);
+    for (const t of [...cov.labels, ...cov.pairs]) if (!(t in cov.unrealizable)) realizable.add(t);
+    for (const [t, why] of Object.entries(cov.unrealizable)) unrealizable[t] = unrealizable[t] ? `${unrealizable[t]}; ${config}: ${why}` : `${config}: ${why}`;
+    Object.assign(rules, filterFor(model, config)?.reasons ?? {});
+  }
+  for (const t of realizable) delete unrealizable[t];
   const file: TraceFile = {
     model,
     generatedBy: `specs/tla/run.sh mbt ${model}`,
-    targets: { labels: cov.labels, pairs: cov.pairs, unrealizable: cov.unrealizable, rules: FILTERS[model]?.reasons ?? {} },
-    traces: [...traces, ...cov.traces],
+    targets: { labels: [...labels].sort(), pairs: [...pairs].sort(), unrealizable, rules },
+    traces,
   };
   process.stdout.write(serialize(file));
 }

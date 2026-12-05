@@ -45,6 +45,8 @@ export type Cmd =
       change: boolean[];
       /** Index into RES of the op that fails, or -1. */
       failOn: number;
+      /** MBT: more ops that fail as `plain` does (after their intent), in flight beside `failOn`. */
+      alsoFail?: string[];
       /**
        * How the failing create fails: `early`, refused before it reserves its
        * token (a pre-flight refusal, or a non-token resource), so it leaves no
@@ -265,7 +267,8 @@ function providerFor(
   proc: RunProc,
   failOn?: string,
   failMode = 'plain',
-  failDeleteOf: readonly string[] = []
+  failDeleteOf: readonly string[] = [],
+  alsoFail: readonly string[] = []
 ) {
   const after = <T>(value: T): Promise<T> =>
     Promise.resolve().then(() => (proc.dead ? never() : value));
@@ -281,7 +284,7 @@ function providerFor(
       if (proc.dead) return never();
       if (proc.hold) await proc.hold({ kind: 'aws', verb: 'create', res: logicalId });
       if (proc.dead) return never();
-      if (logicalId === failOn && failMode !== 'partial') {
+      if ((logicalId === failOn && failMode !== 'partial') || alsoFail.includes(logicalId)) {
         throw new Error(`injected create failure of ${logicalId}`);
       }
       const holder = [...world.aws].find(([, l]) => l.token === reserved.value);
@@ -389,7 +392,7 @@ const lockManager = () => ({
 async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'deploy' }>) {
   const gen = proc.ep;
   const failOn = cmd.failOn >= 0 ? world.res[cmd.failOn] : undefined;
-  const provider = providerFor(world, proc, failOn, cmd.failMode);
+  const provider = providerFor(world, proc, failOn, cmd.failMode, [], cmd.alsoFail ?? []);
   const backend = backendFor(world, proc);
   const save = backend.saveState.bind(backend);
   backend.saveState = ((...args: Parameters<S3StateBackend['saveState']>) => {

@@ -20,7 +20,7 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 # Configs whose invariants hold on main. CI runs these.
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
 journal/P2 journal/P2d journal/P4 journal/P24x journal/P5
-dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/D1 dag/D2 dag/L1 dag/L2
+dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/S10w dag/D1 dag/D2 dag/L1 dag/L2
 traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747
 rollback-order/O3 rollback-order/O3n rollback-order/O4
 rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5"
@@ -166,7 +166,7 @@ mbt_coverage_config() {
     journal) echo P5 ;;      # NextD: deploys, rollbacks, destroys, kills, a failing delete
     segments) echo S-7746 ;;
     traits) echo R-7632 ;;   # R with the read-side refusal enabled: every trait
-    dag) echo S10 ;;         # the success path's tail: re-save, takeOver, final save, force-quit
+    dag) echo S10 S10w ;;    # the success path's tail, without and with the post-create window
     *) echo "no MBT for model: $1" >&2; return 1 ;;
   esac
 }
@@ -191,18 +191,19 @@ mbt_raw() {
     fi
     printf '%s\n' "$out" > "$raw/${cfg#*/}.witness.out"
   done
-  cfg="$(mbt_coverage_config "$model")"
-  local dump=".mbt-$cfg.dot"
   local dl=-deadlock
   [ "$model" = dag ] && dl=""
-  if ! out="$(tlc "$HERE/$model" "$cfg.cfg" "$mod" $dl -fp 0 -dump dot,actionlabels "$dump" 2>&1)" ||
-    ! printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
-    printf '%s\n' "$out" >&2
-    rm -f "$HERE/$model/$dump" "$HERE/$model/.mbt-${cfg}_liveness.dot"
-    return 1
-  fi
-  mv "$HERE/$model/$dump" "$raw/$cfg.graph.dot"
-  rm -f "$HERE/$model/.mbt-${cfg}_liveness.dot"
+  for cfg in $(mbt_coverage_config "$model"); do
+    local dump=".mbt-$cfg.dot"
+    if ! out="$(tlc "$HERE/$model" "$cfg.cfg" "$mod" $dl -fp 0 -dump dot,actionlabels "$dump" 2>&1)" ||
+      ! printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
+      printf '%s\n' "$out" >&2
+      rm -f "$HERE/$model/$dump" "$HERE/$model/.mbt-${cfg}_liveness.dot"
+      return 1
+    fi
+    mv "$HERE/$model/$dump" "$raw/$cfg.graph.dot"
+    rm -f "$HERE/$model/.mbt-${cfg}_liveness.dot"
+  done
 }
 
 # mbt <model|all> [check]: regenerate tests/fixtures/tla-mbt/<model>.json, or

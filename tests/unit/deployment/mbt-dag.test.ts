@@ -20,7 +20,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type fc from 'fast-check';
-import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
+import { registeredForceQuitFlushCount, startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import { buildEngine, lid, snapshot, TYPE, STACK, type CreateOutcome, type Observed, type Scenario } from './_save-chain-harness.js';
 import { ctl } from './_save-chain-hooks.js';
@@ -96,7 +96,10 @@ export function scenarioOf(trace: Trace): Scenario {
     if (k === 0) return;
     const before = trace.steps[k - 1]!.state;
     if (step.label.startsWith('Fail:')) {
-      create[nodeOf(before, step.state, 'st')] = step.label === 'Fail:none' ? 'failNoId' : 'failWithId';
+      const n = nodeOf(before, step.state, 'st');
+      // After its record (Window = TRUE), the create returned: the window fails.
+      const recorded = Object.values(NODE).includes(n) && asMap(before['ph'])[Object.keys(NODE)[n]!] === 'recorded';
+      create[n] = recorded ? 'ok' : step.label === 'Fail:none' ? 'failNoId' : 'failWithId';
     }
     if (step.label.startsWith('SaveEnd:') || step.label.startsWith('FinalSave:')) {
       if (step.label.endsWith(':fail')) failingSaves.push(saves);
@@ -109,7 +112,7 @@ export function scenarioOf(trace: Trace): Scenario {
 /** The scheduler the trace drives: each scheduled point waits for its release. */
 function traceScheduler() {
   /** Each label's waiting points, oldest first (two may share one: the engine's and the flush's journal writes). */
-  const queues = new Map<string, Array<() => void>>();
+  const queues = new Map<string, Array<{ go: () => void; fail: () => void }>>();
   return {
     pending: {
       has: (label: string): boolean => (queues.get(label)?.length ?? 0) > 0,
@@ -118,13 +121,22 @@ function traceScheduler() {
     schedule: <T>(p: Promise<T>, label?: string): Promise<T> =>
       new Promise<T>((resolve, reject) => {
         const key = String(label);
-        queues.set(key, [...(queues.get(key) ?? []), () => void p.then(resolve, reject)]);
+        queues.set(key, [
+          ...(queues.get(key) ?? []),
+          { go: () => void p.then(resolve, reject), fail: () => reject(new Error(`injected failure at ${key}`)) },
+        ]);
       }),
     waitFor: <T>(p: Promise<T>): Promise<T> => p,
     release(label: string): boolean {
-      const go = queues.get(label)?.shift();
-      if (go === undefined) return false;
-      go();
+      const point = queues.get(label)?.shift();
+      if (point === undefined) return false;
+      point.go();
+      return true;
+    },
+    reject(label: string): boolean {
+      const point = queues.get(label)?.shift();
+      if (point === undefined) return false;
+      point.fail();
       return true;
     },
   };
@@ -143,8 +155,13 @@ async function replay(trace: Trace): Promise<void> {
   const sc = scenarioOf(trace);
   const s = traceScheduler();
   void startForceQuitFlushes().done;
+  // No run of an earlier trace is left registered (each settles before the next).
+  expect(registeredForceQuitFlushCount()).toBe(0);
   ctl.s = s;
-  ctl.windows = new Set();
+  // S10w (Window = TRUE): every create awaits between its record and its
+  // completion (create.ts:448), the harness's held window.
+  const window = trace.config.endsWith('S10w');
+  ctl.windows = new Set(window ? [lid(0), lid(1), lid(2)] : []);
   const o: Observed = { returned: new Set(), deleted: new Set(), saves: [], segments: [], hardSaveFailures: 0, saveCalls: 0 };
   const template: CloudFormationTemplate = {
     Resources: Object.fromEntries(Array.from({ length: sc.n }, (_, i) => [lid(i), { Type: TYPE, Properties: {} }])),
@@ -167,6 +184,11 @@ async function replay(trace: Trace): Promise<void> {
       where.at = `step ${k} ${step.label} (trace ${trace.steps.slice(1, k + 1).map((x) => x.label).join(' ')})`;
       await settle();
       const need = ((): string | undefined => {
+        if (window && step.label === 'Complete') return `window ${lid(nodeOf(before, step.state, 'st'))}`;
+        if (window && step.label === 'Fail:called' && asMap(before['ph'])[Object.keys(NODE).find((n) => asMap(step.state['st'])[n] !== asMap(before['st'])[n])!] === 'recorded') {
+          // A failure after the record: the window's await rejects.
+          return `fail window ${lid(nodeOf(before, step.state, 'st'))}`;
+        }
         if (step.label === 'CallOK' || step.label === 'Fail:made' || step.label === 'Fail:none') {
           const field = step.label === 'CallOK' ? 'ph' : 'st';
           return `create ${lid(nodeOf(before, step.state, field))}`;
@@ -203,7 +225,9 @@ async function replay(trace: Trace): Promise<void> {
           if (s.release('journal write') || s.release('journal amend')) released++;
         }
         if (released === 0) throw new Error(`mbt dag: step ${k} ${step.label}: the code never wrote the journal (pending: ${s.pending.keys().join(', ')})`);
-      } else if (need !== undefined && !s.release(need)) {
+      } else if (need?.startsWith('fail ') && !s.reject(need.slice(5))) {
+        throw new Error(`mbt dag: step ${k} ${step.label}: the code never reached '${need.slice(5)}' (pending: ${s.pending.keys().join(', ')})`);
+      } else if (need !== undefined && !need.startsWith('fail ') && !s.release(need)) {
         throw new Error(`mbt dag: step ${k} ${step.label}: the code never reached '${need}' (pending: ${s.pending.keys().join(', ')})`);
       }
       if (step.label === 'EngineFinish' || step.label === 'ResaveDone:journal') {
@@ -273,7 +297,10 @@ async function replay(trace: Trace): Promise<void> {
       for (const label of keys) s.release(label);
       await settle(2);
     }
-    if (s.pending.keys().length > 0) throw new Error(`mbt dag: the run never settled (pending ${s.pending.keys().join(', ')})`);
+    const settled = await Promise.race([deploying.then(() => true), settle(2).then(() => false)]);
+    if (s.pending.keys().length > 0 || !settled) {
+      throw new Error(`mbt dag: the run never settled (deploy ${settled ? 'settled' : 'pending'}; points ${s.pending.keys().join(', ') || 'none'})`);
+    }
     for (const l of process.listeners('SIGINT')) if (!listeners.includes(l)) process.removeListener('SIGINT', l);
     ctl.s = undefined;
   }

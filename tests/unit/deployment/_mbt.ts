@@ -90,8 +90,11 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits' | 'dag', Recor
     Dispatch: 'abstract: the executor starts a node (its create call is the next scheduled point)',
     Skip: 'abstract: a node whose dependency failed is never started',
     CallOK: 'effect: the scheduled point of the create call returning its id',
-    Complete: 'abstract: with no post-create await (Window = FALSE) the node completes in the turn its call returned',
-    'Fail:called': 'abstract: the create call already returned (failWithId): it threw then',
+    Complete:
+      'S10: abstract (with no post-create await, the node completes in the turn its call returned); S10w: the scheduled point of the post-create window (create.ts:448) ending',
+    Record: 'abstract: the create is recorded in newResources in the turn its call returned (create.ts:348-444)',
+    'Fail:called':
+      'S10: abstract (the create call already returned with failWithId: it threw then); S10w after its record: the window rejects',
     'Fail:made': 'effect: the create call returning, failing with the id it made (failWithId)',
     'Fail:none': 'effect: the create call returning, failing with nothing made (failNoId)',
     SaveStart: 'abstract: a save starts (its scheduled point is its landing)',

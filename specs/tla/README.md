@@ -56,6 +56,7 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S9` | `FlushRechecks = TRUE` (main: once its segment is written, the flush checks again and adds what settled meanwhile) | NoLostLearnedResource | holds (CI) — #7528 fixed |
 | `dag/S9-prefix` | as S9 with `FlushRechecks = FALSE` (main before #7539) | NoLostLearnedResource | **violated: #7528**, pre-fix witness |
 | `dag/S10` | `SuccessTail = TRUE` (the success path's end step by step: a re-save, the flush's takeOver, a final save that may fail, a force-quit between any two), `GuardStateBehind = TRUE` (main) | NoLostLearnedResource, SaveMonotone | holds (CI) — #7700 fixed |
+| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts:448, :458): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
 | `dag/S10-prefix` | as S10 with `GuardStateBehind = FALSE` (main before #7700: takeOver at once, so a failed final save or a force-quit after it left a record a failed per-resource save dropped recorded nowhere) | NoLostLearnedResource | **violated: #7700**, pre-fix witness |
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `traits/R` | every trait combination; `RepointReaders = TRUE` (main: the replay re-points readers, #7723); `RbDelBudget = 3` (main: `deleteWithRollbackRetry`); `PreFlight = TRUE` (main: `refuseCreateBeforeDelete` before every destroy-then-create delete); `PreFlightReads = TRUE` (main: `refuseCreateAfterReadsBeforeDelete` after it); `RetryConflict = TRUE` (main: the provider re-sends a delete refused for a sibling's in-flight delete); a call-free refusal only (`RefuseRead = FALSE`) | P1, P2, P3rb, P3destroy, P4, RefusedReplacementKeepsOld, ReaderOnLiveCopy | holds (CI) — #7532, #7619 / #7627, #7653, #7723 fixed |
@@ -194,9 +195,6 @@ Some model behaviors the code cannot take, because of its own fixed order,
 are filtered out where the generator draws the coverage sample (`FILTERS` in
 `scripts/tla-mbt.ts`):
 
-- `in-flight-drains`: a deploy that fails while another op has written its
-  ledger intent but not created. The DAG executor drains every in-flight
-  node before it rejects (dag-executor.ts).
 - `destroy-tokens-last`: a destroy settles ledger-only creates after its
   record's rows.
 
@@ -208,7 +206,9 @@ journal and ledger write, and each provider call, at the model's step. So a
 save can land after the next op, and an intent can be written ahead of
 another op's create, as the real code's trailing, non-awaited
 `saveStateAfterResource` and its concurrency allow. A `DsKeep` with nothing
-live refuses the record's own delete.
+live refuses the record's own delete. A deploy that fails with several
+intents written and none created fails every one of those ops (`alsoFail`):
+the executor drains each in-flight op before it rejects.
 
 - `mbt-journal.test.ts`, on the journal crash-consistency harness
   (`tests/unit/state/_journal-harness.ts`).
@@ -283,13 +283,22 @@ AWS tick, and a pre-flight that passes.
   - At the model's exit, NoLostLearnedResource must hold. A final save the
     model fails ends its run, so the code's later saves meet the same
     refusal.
-  - Code-order filters remove model interleavings the code cannot take:
-    - `same-turn`: a dispatch or save start the code makes in the turn that
-      enabled it;
-    - `call-completes-at-once`: with no post-create await, a returned create
-      completes in the same turn.
-  - Removing the `stateBehind` re-save (execute.ts) fails the witness and five
-    coverage traces.
+  - The sample is drawn from `dag/S10` (`Window = FALSE`) and `dag/S10w`
+    (`Window = TRUE`). In S10w, every create's post-create window is the
+    harness's held `establishNoEchoEchoFidelity` (create.ts:448). A step that
+    completes the create releases that window, and a failure after its record
+    rejects it.
+  - Filters:
+    - `same-turn` (code order): a dispatch or save start the code makes in the
+      turn that enabled it.
+    - `record-at-once` (code order, S10w): a returned create is recorded in
+      the same turn (create.ts:348-444).
+    - `call-completes-at-once` (MODEL CONFIG, S10 only): completing in the
+      call's turn is S10's `Window = FALSE`. The code's awaits there are
+      S10w's.
+  - Removing the `stateBehind` re-save (execute.ts) fails the witness and
+    coverage traces. So does reverting #7525's record read in the flush,
+    which fails S10w traces.
 
 **What each technique covers.**
 
