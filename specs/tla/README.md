@@ -394,8 +394,10 @@ take each step is in [VERIFICATION.md](VERIFICATION.md).
   - `journal` abstracts state.json, the journal and the ledger under kills,
     with no replacement.
 
-  Reproduce a reported bug first as a unit test on the harness, and as an
-  integ fixture when the AWS behavior matters.
+  Reproduce a reported bug first as a unit test, and as an integ fixture
+  when the AWS behavior matters. Use the harness of the model's PBT, or, for
+  `rollback-order` (no shared harness), the plan builder in
+  `rollback-replay-order-pbt.test.ts`.
 - TLC finds a shape in a model with no MBT (`rollback-order`,
   `observed-restore`, `create-settle`). If its vocabulary maps, add the model
   to `run.sh mbt`. Otherwise pin the counterexample as a deterministic unit

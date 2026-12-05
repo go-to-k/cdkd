@@ -18,7 +18,7 @@ not a property-based test.)
 |---|---|---|---|---|
 | `lock/` | — | `tests/unit/state/_conditional-s3.ts` | — | `tests/unit/state/lock-trace.test.ts` |
 | `journal/` | `tests/unit/state/journal-crash-consistency-pbt.test.ts` | `tests/unit/state/_journal-harness.ts` (`_journal-hooks.ts`, `_journal-s3.ts`, `_journal-trace-data.ts`) | `tests/unit/deployment/journal-mbt.test.ts` | `tests/unit/state/journal-trace.test.ts` (+ the MBT replays) |
-| `segments/` | (in the traits property test: the (F) cases) | `_traits-harness.ts` | `segments-mbt.test.ts` | — (see README) |
+| `segments/` | (in the traits property test: the (F) case) | `_traits-harness.ts` | `segments-mbt.test.ts` | — (see README) |
 | `traits/` | `tests/unit/deployment/deploy-traits-pbt.test.ts` | `tests/unit/deployment/_traits-harness.ts` (`_traits-hooks.ts`) | `traits-mbt.test.ts` | — |
 | `dag/` | `tests/unit/deployment/deploy-engine-save-chain-pbt.test.ts`, `dag-executor-pbt.test.ts` | `tests/unit/deployment/_save-chain-harness.ts` (`_save-chain-hooks.ts`) | `dag-mbt.test.ts` (S10 / S10w only) | — |
 | `rollback-order/` | `tests/unit/deployment/rollback-replay-order-pbt.test.ts` | (in the test) | — | — |
@@ -27,7 +27,7 @@ Notes on the map:
 - `journal-mbt.test.ts` also feeds trace validation: it records each replay's
   run (`journal-mbt/`).
 - The segments model has no `-pbt` file of its own. Its property cases are the
-  (F) cases in `deploy-traits-pbt.test.ts`.
+  (F) case in `deploy-traits-pbt.test.ts`.
 - These are neither PBT nor MBT: `property-coverage*.test.ts` (CFn property
   coverage) and `tla-mbt-fixtures.test.ts` (a parse check of the MBT fixtures).
 
@@ -124,8 +124,8 @@ AWS errors also gets an integ fixture on real AWS.
 - **Replay a failure**: fast-check prints `{ seed, path, endOnFailure: true }`.
   Paste it into that `fc.assert`'s parameters; the counterexample is already
   shrunk. Then pin it as a fixed `it(...)` case.
-- **Which `fc.assert` failed**: the failure names the `it(...)` title. A file
-  with several asserts has one per `it`. Replay with the printed seed and path
+- **Which `fc.assert` failed**: identify the failing `it` by its title; the
+  `fc.assert` inside it is the one to replay. Replay with the printed seed and path
   at the default run count: changing `CDKD_PBT_RUNS` or the seed changes the
   path.
 - **A new invariant**:
@@ -133,9 +133,10 @@ AWS errors also gets an integ fixture on real AWS.
     should keep it, such as NoUntrackedOrphan after each step. Put it in the
     `-pbt` test when only that property states it.
   - Cite it in the header.
-  - Add it to the model's `INVARIANT` list in the configs that should hold it
-    (usually the CI config and its witness), and update the README Configs
-    table.
+  - Add it to the `INVARIANTS` of the CI configs that hold it. A `-prefix`
+    witness lists only the invariant it violates
+    (`journal/P5-prefix.cfg`), so a new witness gets its own `-prefix`
+    config listing only the new invariant. Update the README Configs table.
   - MBT picks it up through the harness when it lives in `World`. A test-only
     check must be added to the `*-mbt.test.ts` assertions too.
   - The Trace spec needs no change for an invariant: it checks behaviors, not
@@ -225,14 +226,14 @@ To add a model (the journal is the worked example):
 | Change | Gate or CI | Run locally |
 |---|---|---|
 | a file a model cites (`.markgate.yml` `tla-sync.include`) | `tla-sync` review before merge | the model's `-pbt`, `-mbt` and trace tests (below); `run.sh one` for touched configs |
-| `src/deployment/deploy-engine/**`, the destroy runner and the other `integ-destroy.include` paths | `integ-destroy` (a real-AWS integ run) before merge | the area's tests |
+| `src/deployment/deploy-engine/**`, `src/cli/commands/destroy-runner.ts` and `destroy-runner/**`, and the other `integ-destroy.include` paths | `integ-destroy` (a real-AWS integ run) before merge. Choose its fixtures with the `pick-integ` skill and run them with `run-integ` | the area's tests |
 | `specs/tla/**` (a model or a config) | `tla-models` CI job | `run.sh one`, `run.sh mbt <model>` |
 | any PR | CI's jobs. The only required status is the aggregate `ci-ok` job (`ci.yml`) | the changed tests |
 
 | src area | Verification files |
 |---|---|
 | `src/deployment/deploy-engine/execute*`, `deploy-flow*`, `src/state/**` (journal, ledger, record) | `journal-crash-consistency-pbt`, `journal-mbt`, `journal-trace`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
-| `src/deployment/dag-executor.ts` | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
+| `src/deployment/dag-executor.ts`, `src/deployment/deploy-engine/create.ts` and `execute/provision-node.ts` (`dag-mbt`'s S10w replays the post-create window, create.ts:448, :458) | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
 | `src/deployment/rollback-executor/**`, `src/cli/commands/rollback/**` | `deploy-traits-pbt`, `traits-mbt`, `segments-mbt`, `rollback-replay-order-pbt`, `journal-mbt` |
 | `src/state/lock-manager*` | `lock-trace` (then `run.sh trace`) |
 | a provider's create / delete retry or refusal | `deploy-traits-pbt`, `traits-mbt` |
