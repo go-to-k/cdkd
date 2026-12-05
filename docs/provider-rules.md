@@ -1651,7 +1651,9 @@ the solo removal sends, minus the other property's own values and what its
 removal sends anyway; the pairs it accepts are listed in
 `tests/unit/provisioning/sdk-wire-combined-removals.ts`. Skipping a reset on
 a sibling's removal needs a measurement, never an assumption that AWS may
-refuse it.
+refuse it; a row reading `by design:` instead explains a flagged pair whose
+skipped members are not the reset at all (the sibling's own call, or an
+option of a call the sibling's removal no longer makes).
 
 `drift --revert` injects nothing: its previous side is an AWS readback, not a
 template, so `UpdateContext.removedProperties` is empty there. A local

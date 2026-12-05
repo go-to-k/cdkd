@@ -39,7 +39,9 @@
  * removal re-creates the resource (`wasReplaced`: the new one never held B).
  * A reset that A's removal sends ANYWAY (the same members and values) counts
  * as sent, and so does one whose members change with A's values (they are
- * taken for A's own).
+ * taken for A's own), or whose list position moves when A's values change
+ * (a reset after an entry A's variation drops: compared by index, it is
+ * taken for A's own too).
  */
 
 /** The legacy marker: a flagged pair with no measurement cited yet. */
@@ -203,9 +205,10 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedEvidence>>
     'Name+Parameters': `${BY_DESIGN}the skipped patch re-asserts the removed Name after the import; Parameters is sent`,
   },
   'AWS::ECR::Repository': {
-    // An absent ImageTagMutability sends no PutImageTagMutability, as
-    // CloudFormation does: removing both keeps the live mode and filters.
-    'ImageTagMutability+ImageTagMutabilityExclusionFilters': '#7538',
+    // Not measured directly: #7541 infers it from CloudFormation's handler
+    // gate (`if (model.getImageTagMutability() != null)`) plus the measured
+    // refusal of an exclusion mode sent without its filters.
+    'ImageTagMutability+ImageTagMutabilityExclusionFilters': `${BY_DESIGN}an absent ImageTagMutability sends no PutImageTagMutability, the only call carrying the filters, as CloudFormation's update handler gates it (#7541)`,
   },
   'AWS::EFS::FileSystem': {
     'FileSystemPolicy+BypassPolicyLockoutSafetyCheck': `${BY_DESIGN}the flag rides only PutFileSystemPolicy, and the removed policy is deleted instead`,
