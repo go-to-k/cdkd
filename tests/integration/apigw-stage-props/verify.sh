@@ -15,7 +15,8 @@
 #      TracingEnabled and Description removed: CloudFormation keeps all four
 #      (#7538), so assert each is still live. Companion change: CanarySetting
 #      kept with PercentTraffic 10 -> 25 and the StageVariableOverrides key
-#      dropped (per-key remove). Drift is clean over the kept values.
+#      dropped (per-key remove); its DeploymentId and UseStageCache are
+#      dropped too and stay live (#7776). Drift is clean over the kept values.
 #   2c. REMOVAL (CDKD_TEST_REMOVAL=true too): CanarySetting removed as a
 #      whole, kept live as CloudFormation keeps it (#7538); the companion
 #      change moves the `flag` stage variable. Drift is clean.
@@ -208,7 +209,13 @@ if [ "${CANARY_OVERRIDE}" != "canary" ]; then
   echo "FAIL: canarySettings.stageVariableOverrides.flag expected 'canary', got '${CANARY_OVERRIDE}'" >&2
   exit 1
 fi
-echo "    canarySettings delivered (percentTraffic=10, override flag=canary)"
+CANARY_CACHE="$(printf '%s' "${STAGE_JSON}" | jq -r '.canarySettings.useStageCache // empty')"
+CANARY_DEP="$(printf '%s' "${STAGE_JSON}" | jq -r '.canarySettings.deploymentId // empty')"
+if [ "${CANARY_CACHE}" != "true" ] || [ -z "${CANARY_DEP}" ]; then
+  echo "FAIL: issue #7776 baseline — canarySettings useStageCache '${CANARY_CACHE}' deploymentId '${CANARY_DEP}', expected true and a deployment" >&2
+  exit 1
+fi
+echo "    canarySettings delivered (percentTraffic=10, override flag=canary, useStageCache=true, deploymentId=${CANARY_DEP})"
 
 CERT_ID_LIVE="$(printf '%s' "${STAGE_JSON}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.clientCertificateId||"")})')"
 if [ -z "${CERT_ID_LIVE}" ]; then
@@ -317,8 +324,11 @@ echo "    drift clean after deploy"
 
 # --- Phase 2: removals CloudFormation keeps (#7538), live -------------------
 echo "==> Phase 2: re-deploy removing AccessLogSetting + ClientCertificateId + TracingEnabled + Description, canary 10 -> 25, override key dropped"
+# go-to-k/cdkd#7776: before the fix this deploy failed, cdkd sending the
+# dropped canary DeploymentId as an empty id API Gateway refuses.
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL: issue #7776 — the phase-2 deploy dropping the kept canary's DeploymentId and UseStageCache failed (CloudFormation keeps both and succeeds)" >&2; exit 1; }
 
 STAGE_JSON_P2="$(aws apigateway get-stage --region "${REGION}" \
   --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
@@ -369,6 +379,17 @@ if [ -n "${CANARY_OVERRIDE_P2}" ]; then
   exit 1
 fi
 echo "    canary updated in place (percentTraffic=25, override key removed)"
+# go-to-k/cdkd#7776: phase 2 dropped DeploymentId and UseStageCache from the
+# kept block. Before the fix cdkd sent `replace /canarySettings/useStageCache
+# false` and an empty deploymentId, which API Gateway refuses (the deploy
+# above failed); CloudFormation keeps both.
+CANARY_CACHE_P2="$(printf '%s' "${STAGE_JSON_P2}" | jq -r '.canarySettings.useStageCache // empty')"
+CANARY_DEP_P2="$(printf '%s' "${STAGE_JSON_P2}" | jq -r '.canarySettings.deploymentId // empty')"
+if [ "${CANARY_CACHE_P2}" != "true" ] || [ "${CANARY_DEP_P2}" != "${CANARY_DEP}" ]; then
+  echo "FAIL: issue #7776 — canary members dropped while the block stays were changed: useStageCache '${CANARY_CACHE_P2}' (expected true), deploymentId '${CANARY_DEP_P2}' (expected ${CANARY_DEP}; CloudFormation keeps both)" >&2
+  exit 1
+fi
+echo "    canary DeploymentId + UseStageCache kept after their removal (issue #7776)"
 
 UNNAMED_REC_P2="$(unnamed_stage_record)" || exit 1
 read -r UNNAMED_STAGE_P2 _ _ <<<"${UNNAMED_REC_P2}"
