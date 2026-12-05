@@ -30,7 +30,10 @@ import type { Construct } from 'constructs';
  *   (go-to-k/cdkd#7538, real A/B), so cdkd sends nothing for them. The
  *   companion change: CanarySetting kept with PercentTraffic 10 -> 25 and
  *   the StageVariableOverrides key dropped (per-key
- *   `remove /canarySettings/stageVariableOverrides/flag`).
+ *   `remove /canarySettings/stageVariableOverrides/flag`). The block also
+ *   drops DeploymentId and UseStageCache (true); CloudFormation keeps both
+ *   (go-to-k/cdkd#7776), where cdkd used to send `false` and an empty
+ *   deployment id that API Gateway refuses.
  * - Phase 2c (CDKD_TEST_REMOVAL=true, with CDKD_TEST_UPDATE): CanarySetting
  *   REMOVED as a whole, which CloudFormation keeps too (#7538); the
  *   companion change moves the `flag` stage variable main -> removal.
@@ -154,11 +157,17 @@ export class ApigwStagePropsStack extends cdk.Stack {
       ...(isRemoval
         ? {}
         : {
+            // go-to-k/cdkd#7776: phase 2 drops DeploymentId and UseStageCache
+            // while the block stays; CloudFormation keeps both live values.
             canarySetting: {
               percentTraffic: isUpdate ? 25 : 10,
-              deploymentId: deployment.ref,
-              useStageCache: false,
-              ...(isUpdate ? {} : { stageVariableOverrides: { flag: 'canary' } }),
+              ...(isUpdate
+                ? {}
+                : {
+                    deploymentId: deployment.ref,
+                    useStageCache: true,
+                    stageVariableOverrides: { flag: 'canary' },
+                  }),
             },
           }),
       ...(isUpdate
