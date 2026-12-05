@@ -74,9 +74,14 @@ checks.
   `/pick-integ` picks the fixture(s).
 - **Non-deletion source change** → still live-test the fixed path end to end
   (deploy → the redeploy that reproduced it → destroy). A lane barred from
-  real-AWS RUNS still WRITES the arm; the parent runs it. A REMOVAL arm synths
-  its removal phase and `jq`s the key ABSENT first: an L2 re-emits its default
-  (#7545). "No fixture can reach
+  real-AWS RUNS still WRITES the arm; the parent runs it. After editing a
+  fixture's `lib/**`, run `npm install` then `npx tsc --noEmit -p .` in it
+  (without the install, npx takes the root tsc and floods unrelated errors):
+  `node bin/app.ts` strips types unchecked, so a prop the pinned aws-cdk-lib
+  lacks vanishes from the template (#4779, #7781: a new schema key needs
+  `addPropertyOverride`). Then synth the arm's phase and `jq` its key PRESENT;
+  a REMOVAL arm synths its removal phase and `jq`s the key ABSENT first: an
+  L2 re-emits its default (#7545). "No fixture can reach
   it" needs `grep -rl '<type's last segment>' tests/integration/*/lib` empty
   first (an L2 need not spell the full type; a resource it creates
   IMPLICITLY needs a synthed template grepped) — an existing fixture takes the new arm
