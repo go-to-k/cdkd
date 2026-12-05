@@ -123,6 +123,8 @@ describe('cdkd destroy of a parent whose nested child left only a journaled orph
           : null;
       }),
       saveState: mockSaveState,
+      // go-to-k/cdkd#7710: no create-token ledger.
+      loadCreateTokenLedger: vi.fn(async () => null),
       deleteState: mockDeleteState,
       loadRollbackJournal: vi.fn(async (name: string) => (name === CHILD ? childJournal : null)),
       dropRollbackJournalFailedOperations: vi.fn(async () => 0),

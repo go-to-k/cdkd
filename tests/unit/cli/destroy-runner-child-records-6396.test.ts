@@ -107,6 +107,8 @@ function makeCtx(records: Record<string, StackState>, elsewhere: string[] = []) 
     saveState: vi.fn(),
     listStacks,
     loadRollbackJournal: vi.fn(async () => null),
+    // go-to-k/cdkd#7710: no create-token ledger.
+    loadCreateTokenLedger: vi.fn(async () => null),
   };
   const ctx = {
     stateBackend: backend as unknown as S3StateBackend,

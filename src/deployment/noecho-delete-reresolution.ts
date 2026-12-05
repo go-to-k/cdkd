@@ -344,6 +344,18 @@ export class TemplateNoEchoReresolver {
     this.noEchoParameters = declared;
   }
 
+  /**
+   * The synthesized template this source holds -- `usable` and of the
+   * record's region -- when it is `stackName`'s own, else `undefined`.
+   * go-to-k/cdkd#7710 reads the type and `DeletionPolicy` of a create only the
+   * create-token ledger names from it; a destroy context passed down to
+   * another stack's record (a child record's retire carries its parent's)
+   * must not lend that stack's template, whose same logical id may differ.
+   */
+  templateOf(stackName: string): CloudFormationTemplate | undefined {
+    return stackName === this.options.stackName ? this.options.template : undefined;
+  }
+
   /** A template a macro would rewrite is not what was deployed: never re-resolved from. */
   static usable(template: CloudFormationTemplate | undefined): template is CloudFormationTemplate {
     return (

@@ -146,6 +146,8 @@ describe('runDestroyForStack: proven failed-CREATE orphans in the journal (go-to
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: mockGetState,
         loadRollbackJournal: mockLoadJournal,

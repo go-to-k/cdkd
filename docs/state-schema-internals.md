@@ -159,6 +159,36 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   create left it, and this create does not take it over. It may hold data, so
   inspect it before deleting it. FSx has no lookup by token, so an FSx file
   system left that way is not named.
+- Before `cdkd destroy` and `cdkd state destroy` delete the record, each create
+  a killed deploy sent and never recorded is settled. Every EFS and origin
+  access identity `sent` entry is looked up by its token (`CreationToken`; the
+  `CallerReference` in each identity's config), and a holder whose physical id
+  the record and the journal did not name at the destroy's start is deleted --
+  so a killed replacement's new resource, under a logical id the record names
+  with the old one, is found too. A holder the stack's history names -- an
+  earlier `state.json` version, or any row of its newest 20 event runs that
+  carries a physical id (a replacement's surviving old copy is recorded by a
+  `RESOURCE_SKIPPED` row) -- is never deleted: a rotation that failed when
+  a resource was kept leaves the kept copy's token in the ledger. Such a
+  holder, or a history that cannot be read, keeps the record as below. An entry whose logical id the record did not
+  name and whose `DeletionPolicy` keeps it (`Retain` / `RetainExceptOnCreate`)
+  is let go of, unlooked-up. One that cannot be settled -- an FSx file system,
+  no synthesized template and no record row giving its type (`cdkd state
+  destroy`), a logical id the template lacks, a failed lookup or delete --
+  keeps the record and the ledger: the destroy exits 2, and the next
+  `cdkd deploy` takes the resource back by its token
+  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). FSx has no lookup by
+  token, so an FSx entry whose logical id the record names is left alone: a
+  killed FSx replacement's new file system goes unrecorded with the ledger (a
+  known residual). This needs `elasticfilesystem:DescribeFileSystems` and
+  `cloudfront:ListCloudFrontOriginAccessIdentities` /
+  `GetCloudFrontOriginAccessIdentityConfig` only when such an entry exists, and
+  `s3:ListBucketVersions` / `s3:GetObjectVersion` on the state bucket only when
+  a token holder is found (without them the record is kept). Residuals of that
+  history: on an unversioned bucket the earlier records are not there, so only
+  the event history speaks, and `cdkd events prune` (`all` / `keep N`) empties
+  it; a stack migrated from the legacy region-less key has no earlier versions
+  under the new key (its event history still covers it).
 - `s3:DeleteObject` on the ledger key is required wherever deleting the stack
   record is: a denied delete stops the command before the record is touched,
   even when no ledger exists, because S3 checks the permission first.

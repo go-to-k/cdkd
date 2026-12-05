@@ -275,3 +275,49 @@ export async function loadRollbackRetainedCopies(
     stackName
   );
 }
+
+/**
+ * go-to-k/cdkd#7710: every physical id this stack's history names -- any row
+ * of its earlier records (the same newest noncurrent `state.json` versions),
+ * and any event row of its newest 20 runs that carries one (a nested child's
+ * rows, under its own `Parent~Child` name, in its top-level stack's runs).
+ * A create a killed deploy sent was never recorded, so a holder of its token
+ * named here is something else (a resource kept while its ledger rotation
+ * failed), and `cdkd destroy` must not delete it. STRICT, unlike the readers
+ * above: any read failure throws, and the caller fails closed. Only the
+ * destroy's ledger settle reads it, and only once a token holder is found.
+ */
+export async function loadEverRecordedPhysicalIds(
+  sources: KeptInHistorySources,
+  stackName: string,
+  region: string
+): Promise<Set<string>> {
+  const runsOf = stackName.split('~')[0]!;
+  const [records, listed] = await Promise.all([
+    sources.earlierStateResources(stackName, region),
+    sources.listRuns(runsOf, region),
+  ]);
+  const runs = await Promise.all(
+    listed.slice(0, 20).map((r) => sources.readRunEvents(runsOf, region, r.runId))
+  );
+  const ids = new Set<string>();
+  for (const record of records) {
+    for (const raw of Object.values(record.resources)) {
+      const physicalId = (raw as { physicalId?: unknown } | null)?.physicalId;
+      if (typeof physicalId === 'string' && physicalId !== '') ids.add(physicalId);
+    }
+  }
+  for (const events of runs) {
+    for (const e of events ?? []) {
+      if (e.stackName !== stackName || typeof e.physicalId !== 'string' || e.physicalId === '') {
+        continue;
+      }
+      // Every row, whatever its type: a replacement's surviving old copy is
+      // recorded only by a RESOURCE_SKIPPED row (deferred-deletes.ts), and a
+      // killed create leaves no row after its send, so more rows only make
+      // the destroy more cautious.
+      ids.add(e.physicalId);
+    }
+  }
+  return ids;
+}

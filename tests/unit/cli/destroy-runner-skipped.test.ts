@@ -104,6 +104,8 @@ describe('runDestroyForStack skipped-delete accounting (issue #1752)', () => {
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () =>
           lastMadeState ? { state: lastMadeState, etag: 'e' } : null

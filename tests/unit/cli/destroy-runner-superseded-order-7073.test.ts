@@ -93,6 +93,8 @@ describe('runDestroyForStack deletes superseded rows in dependency order (#7073)
     return runDestroyForStack('TestStack', state, {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () => ({ state, etag: 'e' })),
         listStacks: vi.fn().mockResolvedValue([]),

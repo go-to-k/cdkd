@@ -24,6 +24,7 @@
      src/state/s3-state-backend/state-record.ts
      src/cli/commands/rollback/replay.ts
      src/cli/commands/rollback/ledger-hold.ts
+     src/cli/commands/destroy-runner/ledger-only-creates.ts
      src/cli/commands/rollback/superseded-segments.ts
      src/types/state/superseded-journal-segments.ts
 
@@ -56,8 +57,17 @@
                    the last pop of a first deploy's journal: replay.ts:915 -> ledger-hold.ts:94 deleteState
                    (ledger first, state-record.ts:612), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
+     Ds*           `cdkd destroy` (#7710), only under NextD (configs P5 / P5-prefix):
+                   DsDel deletes a resource the record or the journal names (with its
+                   incremental save); DsToken finds a create only the ledger names by its
+                   token and deletes it (ledger-only-creates.ts:362, :391), guarded by
+                   DestroyGuard; DsDeleteState is deleteState (ledger first,
+                   state-record.ts:612) once ledger-only-creates.ts:242 settled every such
+                   create; DsKeep ends a destroy that keeps the record.
 
-   Abstractions: a resource's properties are one number (the deploy epoch that last
+   Abstractions: a token change -- a replacement re-created under a new create token
+   with the logical id unchanged -- is not modelled: one logical id holds one token.
+   A resource's properties are one number (the deploy epoch that last
    wrote it, 0 = never).  Replacement UPDATEs, nested stacks, failedOperations,
    the automatic (in-process) rollback and output failures are NOT modelled; only
    --no-rollback failures write segments.  A deploy chooses a non-empty subset of
@@ -92,6 +102,12 @@ MaxPid == MaxDeploys * Cardinality(Res)
 Pids == 1..MaxPid
 NoOp == [r |-> "none", kind |-> "none", pid |-> 0, prev |-> 0]
 
+\* #7710 fix: a destroy settles each create only the ledger names before it
+\* deletes the record (and the ledger). An operator, not a constant, so the
+\* configs without destroys need no new assignment; P5-prefix replaces it.
+DestroyGuard == TRUE
+NoDestroyGuard == FALSE
+
 VARIABLES aws, props, pidRes, st, jr, ledger,
           pc, ep, todo, mem, done, unsaved,
           nextPid, deploysLeft, crashesLeft, rbLeft,
@@ -101,12 +117,14 @@ VARIABLES aws, props, pidRes, st, jr, ledger,
           atStart,  \* the segments the running deploy read at its start
           rec,      \* state.json exists
           isInit,   \* the running deploy found no state.json (execute.ts initialDeploy)
-          rbLetGo   \* the creates the running rollback took back and has yet to let go
+          rbLetGo,  \* the creates the running rollback took back and has yet to let go
                     \* of in the ledger (#7704)
+          dsNamed   \* the running destroy's snapshot, at its start, of the physical ids
+                    \* the record and the journal name (#7710; the code's namedAtStart)
 
 vars == <<aws, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
           nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
-          lastSuccess, staleAct, popped, dupPop, sup, atStart, rec, isInit, rbLetGo>>
+          lastSuccess, staleAct, popped, dupPop, sup, atStart, rec, isInit, rbLetGo, dsNamed>>
 
 Init ==
   /\ aws = {} /\ props = [p \in Pids |-> 0] /\ pidRes = [p \in Pids |-> "none"]
@@ -117,7 +135,7 @@ Init ==
   /\ rbLeft = MaxRollbacks /\ rbSeg = 0 /\ rbOps = {} /\ rbPend = NoOp
   /\ lastSuccess = 0 /\ staleAct = FALSE /\ popped = {} /\ dupPop = FALSE
   /\ sup = {} /\ atStart = {}
-  /\ rec = FALSE /\ isInit = FALSE /\ rbLetGo = {}
+  /\ rec = FALSE /\ isInit = FALSE /\ rbLetGo = {} /\ dsNamed = {}
 
 Ghost == <<lastSuccess, staleAct, popped, dupPop>>
 
@@ -130,13 +148,13 @@ DeployStart ==
   /\ mem' = st /\ done' = {} /\ unsaved' = FALSE /\ pc' = "run"
   /\ atStart' = {jr[k].ep : k \in 1..Len(jr)}   \* journal-at-start.ts:126
   /\ isInit' = ~rec
-  /\ UNCHANGED <<rec, rbLetGo, aws, props, pidRes, st, jr, ledger, nextPid, crashesLeft, rbLeft,
+  /\ UNCHANGED <<dsNamed, rec, rbLetGo, aws, props, pidRes, st, jr, ledger, nextPid, crashesLeft, rbLeft,
                  rbSeg, rbOps, rbPend, Ghost, sup>>
 
 LedgerPut(r) ==   \* write-ahead intent, create-token-ledger.ts:24-34
   /\ pc = "run" /\ WriteAhead /\ r \in todo /\ mem[r] = 0 /\ r \notin ledger
   /\ ledger' = ledger \cup {r}
-  /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 Untracked(r) == {p \in aws : pidRes[p] = r /\ \A s \in Res : st[s] /= p}
@@ -150,14 +168,14 @@ Create(r) ==
           /\ mem' = [mem EXCEPT ![r] = p]
           /\ done' = done \cup {[r |-> r, kind |-> "C", pid |-> p, prev |-> 0]}
           /\ props' = [props EXCEPT ![p] = ep]
-          /\ UNCHANGED <<rec, isInit, rbLetGo, aws, pidRes, nextPid>>
+          /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, pidRes, nextPid>>
      ELSE LET p == nextPid + 1 IN
           /\ nextPid' = p /\ aws' = aws \cup {p}
           /\ props' = [props EXCEPT ![p] = ep] /\ pidRes' = [pidRes EXCEPT ![p] = r]
           /\ mem' = [mem EXCEPT ![r] = p]
           /\ done' = done \cup {[r |-> r, kind |-> "C", pid |-> p, prev |-> 0]}
   /\ todo' = todo \ {r} /\ unsaved' = TRUE
-  /\ UNCHANGED <<rec, isInit, rbLetGo, st, jr, ledger, pc, ep, deploysLeft, crashesLeft, rbLeft,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, st, jr, ledger, pc, ep, deploysLeft, crashesLeft, rbLeft,
                  rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 Update(r) ==
@@ -166,31 +184,31 @@ Update(r) ==
      /\ done' = done \cup {[r |-> r, kind |-> "U", pid |-> p, prev |-> props[p]]}
      /\ props' = [props EXCEPT ![p] = ep]
   /\ todo' = todo \ {r} /\ unsaved' = TRUE
-  /\ UNCHANGED <<rec, isInit, rbLetGo, aws, pidRes, st, jr, ledger, pc, ep, mem, nextPid, deploysLeft,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, pidRes, st, jr, ledger, pc, ep, mem, nextPid, deploysLeft,
                  crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 SaveState ==      \* execute.ts:244-264
   /\ pc = "run" /\ unsaved
   /\ st' = mem /\ unsaved' = FALSE /\ rec' = TRUE
-  /\ UNCHANGED <<isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
+  /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 Fail ==           \* execute.ts:492
   /\ pc = "run" /\ todo /= {}
   /\ pc' = "failSave"
-  /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 FailSave ==       \* execute.ts:520-557
   /\ pc = "failSave"
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "failJournal" /\ rec' = TRUE
-  /\ UNCHANGED <<isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
+  /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 FailJournal ==    \* rollback-after-failure.ts:176 -> rollback-journal.ts:54
   /\ pc = "failJournal"
   /\ jr' = Append(jr, [ep |-> ep, ops |-> done, initial |-> isInit]) /\ pc' = "idle"
-  /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 FinalSave ==      \* deploy-flow.ts:840; stamp: deploy-flow.ts:818
@@ -198,20 +216,20 @@ FinalSave ==      \* deploy-flow.ts:840; stamp: deploy-flow.ts:818
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "settle" /\ lastSuccess' = ep
   /\ sup' = IF StampSuperseded THEN atStart ELSE sup
   /\ rec' = TRUE
-  /\ UNCHANGED <<isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
+  /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
                  staleAct, popped, dupPop, atStart>>
 
 Settle ==         \* success-settle.ts:56 forgets only recorded ids; :105 -> settle.ts:192
   /\ pc = "settle"
   /\ jr' = <<>> /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
-  /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 SettleDelFail ==  \* settle.ts:282-302: journal survives; supersede ids not read by replay
   /\ pc = "settle" /\ DeleteMayFail
   /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
-  /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ep, todo, mem, done, unsaved, nextPid,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 \* ---------------- cdkd rollback ----------------
@@ -223,7 +241,7 @@ RbStart ==        \* replay.ts:212, 664
   /\ pc = "idle" /\ rbLeft > 0 /\ jr /= <<>>
   /\ rbLeft' = rbLeft - 1 /\ pc' = "rb"
   /\ rbSeg' = jr[Len(jr)].ep /\ rbOps' = LoadOps(jr[Len(jr)]) /\ rbPend' = NoOp
-  /\ UNCHANGED <<rbLetGo, rec, isInit, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
+  /\ UNCHANGED <<dsNamed, rbLetGo, rec, isInit, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, Ghost, sup, atStart>>
 
 RbAct(op) ==      \* classify.ts:330-352 (CREATE), :425-437 (in-place UPDATE)
@@ -235,8 +253,8 @@ RbAct(op) ==      \* classify.ts:330-352 (CREATE), :425-437 (in-place UPDATE)
           /\ rbPend' = op /\ rbOps' = rbOps
           /\ staleAct' = (staleAct \/ rbSeg < lastSuccess)
      ELSE /\ rbOps' = rbOps \ {op}       \* skip-already-done / skip-mismatch
-          /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, rbPend, staleAct>>
-  /\ UNCHANGED <<rec, isInit, rbLetGo, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
+          /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, rbPend, staleAct>>
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, lastSuccess, popped, dupPop, sup, atStart>>
 
 RbSave ==         \* replay.ts:598-624
@@ -245,7 +263,7 @@ RbSave ==         \* replay.ts:598-624
   /\ rbOps' = rbOps \ {rbPend} /\ rbPend' = NoOp
   \* #7704: a taken-back create's ledger entry goes after this save
   /\ rbLetGo' = IF LedgerGuard /\ rbPend.kind = "C" THEN {rbPend.r} ELSE {}
-  /\ UNCHANGED <<rec, isInit, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
+  /\ UNCHANGED <<dsNamed, rec, isInit, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
 RbPop ==          \* replay.ts:889 -> rollback-journal.ts:257
@@ -265,10 +283,10 @@ RbPop ==          \* replay.ts:889 -> rollback-journal.ts:257
                 /\ \A r \in Res : st[r] = 0
                 /\ (LedgerGuard => ledger = {})
              THEN rec' = FALSE /\ ledger' = {} /\ sup' = {}
-             ELSE UNCHANGED <<rec, ledger, sup>>
+             ELSE UNCHANGED <<dsNamed, rec, ledger, sup>>
      ELSE /\ pc' = "rb" /\ rbSeg' = jr[Len(jr) - 1].ep /\ rbOps' = LoadOps(jr[Len(jr) - 1])
-          /\ UNCHANGED <<rec, ledger, sup>>
-  /\ UNCHANGED <<isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
+          /\ UNCHANGED <<dsNamed, rec, ledger, sup>>
+  /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbPend, lastSuccess, staleAct, atStart>>
 
 RbLetGo ==        \* replay.ts:590 -> ledger-hold.ts:31 letGoTakenBackCreates -> CreateTokenLedger.letGo
@@ -277,8 +295,55 @@ RbLetGo ==        \* replay.ts:590 -> ledger-hold.ts:31 letGoTakenBackCreates ->
                   \* a left entry only keeps the record, so the model is the stricter
   /\ pc = "rb" /\ rbLetGo /= {}
   /\ ledger' = ledger \ rbLetGo /\ rbLetGo' = {}
-  /\ UNCHANGED <<rec, isInit, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved, nextPid,
+  /\ UNCHANGED <<dsNamed, rec, isInit, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
+
+\* ---------------- cdkd destroy (#7710) ----------------
+\* Only in NextD. The destroy's lock is held; its journaled orphans and record
+\* rows are deleted in any order, each with its incremental save.
+InJournal(p) == \E i \in 1..Len(jr) : \E op \in jr[i].ops : op.pid = p
+RecOrJournal(p) == (\E r \in Res : st[r] = p) \/ InJournal(p)
+\* What a token lookup of a ledger entry finds and settles: a live resource of
+\* that logical id whose physical id the destroy's start snapshot does not name
+\* (namedAtStart: the record's rows and the journal's ops), whatever logical id
+\* the record names.
+LedgerOnly(r) == IF r \in ledger
+                 THEN {p \in aws : pidRes[p] = r /\ p \notin dsNamed}
+                 ELSE {}
+
+DsStart ==
+  /\ pc = "idle" /\ rec
+  /\ pc' = "ds"
+  /\ dsNamed' = {st[r] : r \in Res} \cup {p \in Pids : InJournal(p)}
+  /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
+
+DsDel(p) ==
+  /\ pc = "ds" /\ p \in aws /\ RecOrJournal(p)
+  /\ aws' = aws \ {p}
+  /\ st' = [r \in Res |-> IF st[r] = p THEN 0 ELSE st[r]]
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
+
+DsToken(r) ==     \* ledger-only-creates.ts:362 find by token, :391 delete
+  /\ pc = "ds" /\ DestroyGuard /\ LedgerOnly(r) /= {}
+  /\ aws' = aws \ LedgerOnly(r)
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
+
+DsDeleteState ==  \* state-record.ts:612, the ledger first; one step with the record and journal
+  /\ pc = "ds"
+  /\ \A p \in aws : ~RecOrJournal(p)
+  /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts:242
+  /\ rec' = FALSE /\ ledger' = {} /\ jr' = <<>> /\ sup' = {} /\ st' = [r \in Res |-> 0]
+  /\ pc' = "idle"
+  /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, atStart>>
+
+DsKeep ==         \* a failure, a skip or an unsettled create keeps the record
+  /\ pc = "ds" /\ pc' = "idle"
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 \* ---------------- kill -9 ----------------
 Crash ==
@@ -286,7 +351,7 @@ Crash ==
   /\ crashesLeft' = crashesLeft - 1 /\ pc' = "idle"
   /\ todo' = {} /\ done' = {} /\ unsaved' = FALSE /\ rbOps' = {} /\ rbPend' = NoOp
   /\ rbSeg' = 0 /\ rbLetGo' = {}
-  /\ UNCHANGED <<rec, isInit, aws, props, pidRes, st, jr, ledger, ep, mem, nextPid, deploysLeft,
+  /\ UNCHANGED <<dsNamed, rec, isInit, aws, props, pidRes, st, jr, ledger, ep, mem, nextPid, deploysLeft,
                  rbLeft, Ghost, sup, atStart>>
 
 Next ==
@@ -297,10 +362,15 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* ---------------- properties ----------------
-TypeOK == pc \in {"idle", "run", "failSave", "failJournal", "settle", "rb"}
+\* #7710: Next with `cdkd destroy` (configs P5, P5-prefix).
+NextD ==
+  \/ Next \/ DsStart \/ DsDeleteState \/ DsKeep
+  \/ \E p \in Pids : DsDel(p)
+  \/ \E r \in Res : DsToken(r)
 
-InJournal(p) == \E i \in 1..Len(jr) : \E op \in jr[i].ops : op.pid = p
+\* ---------------- properties ----------------
+TypeOK == pc \in {"idle", "run", "failSave", "failJournal", "settle", "rb", "ds"}
+
 \* P1: every live resource cdkd created is named by state, the journal or the ledger.
 NoUntrackedOrphan ==
   \A p \in aws : (\E r \in Res : st[r] = p) \/ InJournal(p) \/ pidRes[p] \in ledger

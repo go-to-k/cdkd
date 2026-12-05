@@ -119,6 +119,8 @@ describe('runDestroyForStack compares a superseded entry holder first (#6668)', 
     return {
       stateBackend: {
         saveState: mockSaveState,
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () => ({ state: current, etag: 'e' })),
         listStacks: vi.fn().mockResolvedValue([]),

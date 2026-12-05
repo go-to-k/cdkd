@@ -79,6 +79,8 @@ describe("runDestroyForStack deletes a custom resource's superseded old id first
     return runDestroyForStack('TestStack', state, {
       stateBackend: {
         saveState: vi.fn().mockResolvedValue('"etag"'),
+        // go-to-k/cdkd#7710: no create-token ledger.
+        loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () => ({ state, etag: 'e' })),
         listStacks: vi.fn().mockResolvedValue([]),

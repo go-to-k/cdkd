@@ -3,6 +3,8 @@ import {
   CreateCloudFrontOriginAccessIdentityCommand,
   DeleteCloudFrontOriginAccessIdentityCommand,
   GetCloudFrontOriginAccessIdentityCommand,
+  GetCloudFrontOriginAccessIdentityConfigCommand,
+  ListCloudFrontOriginAccessIdentitiesCommand,
   UpdateCloudFrontOriginAccessIdentityCommand,
   NoSuchCloudFrontOriginAccessIdentity,
 } from '@aws-sdk/client-cloudfront';
@@ -344,6 +346,43 @@ export class CloudFrontOAIProvider implements ResourceProvider {
           )
       );
     }
+  }
+
+  /**
+   * go-to-k/cdkd#7710: the ids of the identities whose `CallerReference` is a
+   * ledger's create token. The listing's summaries carry no `CallerReference`,
+   * so each identity's config is read. Throws when a page or a config read
+   * fails (one deleted meanwhile is skipped): the caller then cannot tell the
+   * token is unheld.
+   */
+  async findByCreateToken(resourceType: string, token: string): Promise<string[]> {
+    if (resourceType !== 'AWS::CloudFront::CloudFrontOriginAccessIdentity') {
+      throw new Error(`${resourceType} takes no create token`);
+    }
+    const ids: string[] = [];
+    let marker: string | undefined;
+    do {
+      const page = await this.cloudFrontClient.send(
+        new ListCloudFrontOriginAccessIdentitiesCommand({ ...(marker && { Marker: marker }) })
+      );
+      const list = page.CloudFrontOriginAccessIdentityList;
+      for (const { Id } of list?.Items ?? []) {
+        if (Id === undefined) throw new Error('the listing answered an identity with no Id');
+        try {
+          const { CloudFrontOriginAccessIdentityConfig: config } = await this.cloudFrontClient.send(
+            new GetCloudFrontOriginAccessIdentityConfigCommand({ Id })
+          );
+          if (config?.CallerReference === token) ids.push(Id);
+        } catch (error) {
+          if (!(error instanceof NoSuchCloudFrontOriginAccessIdentity)) throw error;
+        }
+      }
+      marker = list?.IsTruncated === true ? list.NextMarker : undefined;
+      if (list?.IsTruncated === true && marker === undefined) {
+        throw new Error('the listing was truncated with no NextMarker');
+      }
+    } while (marker !== undefined);
+    return ids;
   }
 
   /**

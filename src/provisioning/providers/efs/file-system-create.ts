@@ -68,6 +68,33 @@ export async function warnOfPreLedgerHolder(
   }
 }
 
+/**
+ * go-to-k/cdkd#7710: the ids of the file systems holding the creation token
+ * `token`, skipping one on its way out. Throws when the lookup fails, or when
+ * a holder carries no id: the caller then cannot tell the token is unheld.
+ */
+export async function fileSystemsByCreationToken(
+  this: EFSProvider,
+  resourceType: string,
+  token: string
+): Promise<string[]> {
+  if (resourceType !== 'AWS::EFS::FileSystem') {
+    throw new Error(`${resourceType} takes no create token`);
+  }
+  const response = await this.getClient().send(
+    new DescribeFileSystemsCommand({ CreationToken: token })
+  );
+  const ids: string[] = [];
+  for (const holder of response.FileSystems ?? []) {
+    if (holder.LifeCycleState === 'deleting' || holder.LifeCycleState === 'deleted') continue;
+    if (holder.FileSystemId === undefined) {
+      throw new Error('DescribeFileSystems answered a file system with no FileSystemId');
+    }
+    ids.push(holder.FileSystemId);
+  }
+  return ids;
+}
+
 export async function createFileSystem(
   this: EFSProvider,
   logicalId: string,
