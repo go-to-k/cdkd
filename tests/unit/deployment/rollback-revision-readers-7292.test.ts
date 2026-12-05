@@ -199,7 +199,7 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     (props?.['PolicyDocument'] as { Statement: Array<{ Resource: unknown }> } | undefined)
       ?.Statement[0]?.Resource;
   const revisionWarnings = (): string[] =>
-    warnings.filter((w) => w.includes('a new revision ARN or address'));
+    warnings.filter((w) => w.includes('a new physical id, revision ARN or address'));
 
   it('reverts the job definition first and moves every reader to the revision it recorded', async () => {
     const s = state();

@@ -9,6 +9,7 @@ import {
 import { deepEqual, isReplacementOp } from './plan/classify.js';
 import {
   mentionsMask,
+  mentionsMaskedIdSegment,
   recordedSecrecyOf,
   type RecordedSecrecySource,
 } from '../secret-redaction/recorded-secrecy.js';
@@ -218,6 +219,194 @@ export function noteRevisionMove(
     if (fwd !== undefined && fwd !== from && fwd !== to) pairs.set(fwd, to);
   }
   if (pairs.size > 0) moves.set(op.logicalId, pairs);
+}
+
+/**
+ * go-to-k/cdkd#7723: a physical id or ARN distinctive enough to be matched as
+ * a whole token in a reader's record: long enough, never a bare number, and
+ * held in the clear. A short plain word (an API stage `prod`) could be any
+ * reader's unrelated value, so it moves nothing and its readers are named.
+ */
+const DISTINCTIVE = /[0-9:/._-]/;
+function movableToken(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 6 &&
+    DISTINCTIVE.test(value) &&
+    !BARE_NUMBER.test(value) &&
+    !mentionsMask(value) &&
+    !mentionsMaskedIdSegment(value)
+  );
+}
+
+/** The outcome of {@link noteReversalMove}, for the replay to act on. */
+export type ReversalMove = 'none' | 'moved' | 'unmatchable';
+
+/**
+ * go-to-k/cdkd#7723: after a reversal of a replacement (`op`) completed, the
+ * values its re-created (or re-adopted) copy moved its readers' references
+ * off: the old record's physical id and the failed deploy's new copy's
+ * (`forward`, the record before the reversal), each to the id the record
+ * holds now, and likewise each ARN attribute. Nothing when the id came back
+ * unchanged (a name-based id, #5064 / #5096). `unmatchable` when it changed
+ * but a value is not distinctive enough to substitute safely
+ * ({@link movableToken}): the replay names the readers instead of guessing.
+ * The class of #7292 (a revert's moved revision): one moves map serves both.
+ */
+export function noteReversalMove(
+  moves: RevisionMoves,
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  forward: ResourceState | undefined
+): ReversalMove {
+  if (!isReplacementOp(op) || op.previousState === undefined) return 'none';
+  const after = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  const oldId = op.previousState.physicalId;
+  if (after === undefined || typeof after.physicalId !== 'string') return 'none';
+  // The record still names the failed deploy's copy: this op's reversal has
+  // not settled it (a rename an in-place update queues for the cleanup pass,
+  // #6120), so nothing moved yet.
+  if (forward !== undefined && after.physicalId === forward.physicalId) return 'none';
+  // Back under the old id (a re-adopted old copy, a name-based re-create):
+  // only a reader left on the failed deploy's copy has anything to move.
+  if (
+    after.physicalId === oldId &&
+    (forward === undefined || forward.physicalId === after.physicalId)
+  ) {
+    return 'none';
+  }
+  const pairs = new Map<string, string>();
+  let unmatchable = false;
+  const add = (from: unknown, to: unknown): void => {
+    if (from === undefined || from === to) return;
+    if (!movableToken(from) || !movableToken(to)) {
+      unmatchable = true;
+      return;
+    }
+    pairs.set(from, to);
+  };
+  add(oldId, after.physicalId);
+  if (forward !== undefined && forward.physicalId !== after.physicalId) {
+    add(forward.physicalId, after.physicalId);
+  }
+  // ARN attributes (`Fn::GetAtt X.Arn`) moved with the id; any other
+  // attribute is no token to match.
+  const attrsOf = (r: RecordedSecrecySource | undefined): Record<string, unknown> =>
+    r?.attributes !== null && typeof r?.attributes === 'object'
+      ? (r.attributes as Record<string, unknown>)
+      : {};
+  const nowAttrs = attrsOf(after);
+  for (const source of [op.previousState, forward]) {
+    for (const [key, value] of Object.entries(attrsOf(source))) {
+      if (typeof value !== 'string' || !value.startsWith('arn:')) continue;
+      const now = nowAttrs[key];
+      if (value === now) continue;
+      if (
+        typeof now !== 'string' ||
+        recordedSecrecyOf(source, { field: 'attributes', key }) !== 'clear' ||
+        recordedSecrecyOf(after, { field: 'attributes', key }) !== 'clear'
+      ) {
+        unmatchable = true;
+        continue;
+      }
+      add(value, now);
+    }
+  }
+  if (pairs.size > 0) {
+    const merged = new Map(moves.get(op.logicalId) ?? []);
+    for (const [from, to] of pairs) merged.set(from, to);
+    moves.set(op.logicalId, merged);
+  }
+  return unmatchable ? 'unmatchable' : pairs.size > 0 ? 'moved' : 'none';
+}
+
+/** A reader {@link readersToRepoint} found with no op of its own in the replay. */
+export interface ReaderRepoint {
+  logicalId: string;
+  /** Its record with the moved values replaced: what the re-point sends and records. */
+  record: ResourceState;
+}
+
+/**
+ * go-to-k/cdkd#7723: the records that still reference a value a reversal in
+ * `upstreams` moved, and that can be moved now: a reader the failed deploy
+ * never reached, left on the deleted old copy; one whose op ran without
+ * writing its configuration (a re-adopted old copy, a failed revert left on
+ * the failed deploy's copy). A record whose own op is still to run
+ * (`pending`) is skipped: its revert is sent the moved values
+ * (`withRevisionReaderProperties`), or it is checked again once its op ran;
+ * one whose op failed or was skipped (`leftForRerun`) is left for the re-run
+ * that reverts it, as the replay reports it.
+ * So is one that depends on a record whose op is still to run: a reversal
+ * that op runs may move another of its references, and an update now would
+ * name a copy AWS no longer holds. Each comes back with every moved value of
+ * its dependencies replaced, for the replay to send as an in-place update; a
+ * create-only reference is kept (it cannot move in place), and the reader is
+ * named by {@link readersLeftOnOldRevision} after the replay.
+ *
+ * Fail-closed: a record that holds a moved value without listing the
+ * reversal among its dependencies (or lists none, or whose properties are no
+ * object) is `ambiguous`, and a nested stack's record `nested` (its update
+ * would re-deploy the child stack, whose own readers the next deploy
+ * re-resolves): both only named, never updated on a guess.
+ */
+export function readersToRepoint(
+  stateResources: Record<string, ResourceState>,
+  upstreams: ReadonlySet<string>,
+  moves: RevisionMoves,
+  pending: ReadonlySet<string>,
+  orphanLogicalIds: ReadonlySet<string>,
+  /** Records whose own op failed or was skipped: left for the re-run that reverts them. */
+  leftForRerun: ReadonlySet<string> = new Set()
+): { repoint: ReaderRepoint[]; ambiguous: string[]; nested: string[] } {
+  const out = { repoint: [] as ReaderRepoint[], ambiguous: [] as string[], nested: [] as string[] };
+  const reversals = [...upstreams]
+    .map((id) => [id, [...(moves.get(id)?.keys() ?? [])]] as const)
+    .filter(([, olds]) => olds.length > 0);
+  if (reversals.length === 0) return out;
+  for (const [logicalId, record] of Object.entries(stateResources)) {
+    if (pending.has(logicalId) || leftForRerun.has(logicalId) || orphanLogicalIds.has(logicalId)) {
+      continue;
+    }
+    if (record === null || typeof record !== 'object') continue;
+    const props: unknown = record.properties;
+    const held = reversals.filter(
+      ([, olds]) => holdsValue(props, olds) || holdsValue(record.observedProperties, olds)
+    );
+    if (held.length === 0) continue;
+    if (
+      props === null ||
+      typeof props !== 'object' ||
+      Array.isArray(props) ||
+      held.some(([upstream]) => !dependsOn(record, upstream))
+    ) {
+      out.ambiguous.push(logicalId);
+      continue;
+    }
+    if ((record.dependencies as unknown[]).some((dep) => pending.has(dep as string))) continue;
+    if (record.resourceType === 'AWS::CloudFormation::Stack') {
+      out.nested.push(logicalId);
+      continue;
+    }
+    const pairs = movesFor(record, moves);
+    const properties = keepCreateOnly(record.resourceType, record.properties, pairs);
+    if (properties === record.properties) continue;
+    const observed = keepCreateOnly(record.resourceType, record.observedProperties, pairs);
+    out.repoint.push({
+      logicalId,
+      record: {
+        ...record,
+        properties,
+        ...(observed !== undefined && { observedProperties: observed }),
+      },
+    });
+  }
+  out.repoint.sort((a, b) => a.logicalId.localeCompare(b.logicalId));
+  out.ambiguous.sort();
+  out.nested.sort();
+  return out;
 }
 
 /**
