@@ -1,0 +1,1162 @@
+/**
+ * Property test of cdkd's create, automatic rollback, destroy-then-create /
+ * create-then-delete replacement and destroy under AWS timing traits: the
+ * invariants the TLA+ model `specs/tla/traits/CdkdTraits.tla` checks on one
+ * producer / consumer pair, checked against the REAL code over random graphs
+ * of up to 5 resources. A random command sequence runs real
+ * `DeployEngine.deploy` processes (automatic rollback on) and real
+ * `runDestroyForStack` (`cdkd destroy`) over the REAL `S3StateBackend`, on an
+ * in-memory S3 (`../state/_journal-s3.ts`) and a fake AWS whose resources
+ * reference their producers' physical ids (`Ref`) and carry the model's traits
+ * (CdkdTraits.tla:83-106), each one's window drawn per resource:
+ *
+ * - prop: a consumer's create / update is refused while its producer's
+ *   principal propagates (IAM's `cannot be assumed`), trait 1;
+ * - asyncDel: a deleted resource stays DELETING, holding its name (a re-create
+ *   is refused with SQS's `wait 60 seconds`) and its references, trait 2;
+ * - pend: a producer is Pending after its create; a consumer is refused with
+ *   Lambda's `currently in the following state: Pending`, trait 3;
+ * - inuse: a producer's delete is refused (`DependencyViolation`) while a
+ *   consumer references it: transient while that consumer is only DELETING,
+ *   permanent while it is live, trait 4;
+ * - refuse / refuseRead: a replacement's create refuses its template, before
+ *   any call (`refuseCreate`) or after a read (`refuseCreateAfterReads`), trait
+ *   5 / 6; armed for the new copy (the deploy arms) or the old copy (the
+ *   rollback's reversal);
+ * - conf: an `AWS::BedrockAgentCore::Evaluator` delete is refused with
+ *   `ConflictException: Concurrent Modification of Evaluator` while a
+ *   sibling evaluator's accepted delete is in flight, through the REAL
+ *   `AgentCoreEvaluatorProvider.delete` and its re-send (#7653), trait 7.
+ *
+ * The error shapes are AWS's, so cdkd's own classifiers decide each retry
+ * (the first case below pins how they classify each shape).
+ *
+ * Time is the model's (CdkdTraits.tla:108-110): it advances only by the
+ * retry sleeps cdkd takes (`withRetry`'s, the destroy loop's and the
+ * superseded copy's in-use loop's, recorded, not slept) and by environment
+ * ticks fast-check's scheduler interleaves with every AWS call. A SHORT window
+ * (<= 12 s) clears within every retry budget, as the model's `Bound`; a LONG
+ * one never does, so a budget runs out (a quarter of the runs allow one).
+ *
+ * Model invariant -> what is checked here, after every command:
+ * - P1 (CdkdTraits.tla:300) and, beyond the model, NoUntracked: every
+ *   resource live in AWS (pending / active) is named by state.json or by a
+ *   rollback-journal segment, by its physical id.
+ * - P2 (CdkdTraits.tla:303), on the outcome: a command whose only AWS
+ *   refusals are SHORT-window traits ends as if they never fired -- a deploy
+ *   with nothing failing succeeds; a deploy whose sibling fails is rolled back
+ *   to exactly the copies recorded before it (nothing it made is live, every
+ *   earlier record is live and recorded); a destroy succeeds and leaves
+ *   nothing live.
+ * - P3rb (CdkdTraits.tla:305): after a rolled-back deploy (under the Bound),
+ *   no recorded resource references a producer that has no record and no
+ *   live copy. Read by logical id, as the model's `st`; a reader left on a
+ *   deleted physical id of a producer recorded under a new one is collected
+ *   as `staleReaders`, the gap the two `it.fails` cases below pin.
+ * - P3destroy (CdkdTraits.tla:308): a destroy that reports success leaves
+ *   nothing live.
+ * - RefusedReplacementKeepsOld (CdkdTraits.tla:316): once a replacement's
+ *   create refused its template, the resource still has a live copy, and it
+ *   is the recorded one -- unless it had none live when the deploy started,
+ *   or its create had already failed for an AWS reason after the delete (the
+ *   accepted risk of destroy-then-create, CdkdTraits.tla:313-315).
+ * - P4 (CdkdTraits.tla:319): every command ends within the per-run timeout.
+ *
+ * Beyond the model (one pair, one path per run): up to 5 resources with
+ * random edges, concurrent creates and deletes in a random order, several
+ * commands per run (a replacement after a rolled-back create, a destroy after
+ * a failed one), both replacement orders (create-first, and delete-first for
+ * a `DELETE_FIRST_REPLACEMENT_TYPES` type), the rollback's reversal of a
+ * delete-first replacement, and the consumers' in-place update onto the new
+ * copy. The mutation probes this was checked against: `deleteWithRollbackRetry`
+ * as one call (#7532), no `refuseCreateBeforeDelete` (#7619 / #7627), no
+ * `refuseCreateAfterReadsBeforeDelete` (#7632), no evaluator re-send (#7653):
+ * each fails this property.
+ *
+ * Failures print fast-check's `{ seed, path, endOnFailure: true }`. To replay
+ * one, paste that object into the `fc.assert` parameters (there is no env knob
+ * for `path`); the counterexample is already shrunk. CI runs the fixed SEED
+ * below; set CDKD_PBT_SEED to explore another seed and CDKD_PBT_RUNS to raise
+ * the run count.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import fc from 'fast-check';
+import {
+  ConflictException,
+  DeleteEvaluatorCommand,
+  ResourceNotFoundException,
+} from '@aws-sdk/client-bedrock-agentcore-control';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import {
+  isRetryableTransientError,
+  retryClassificationText,
+} from '../../../src/deployment/retryable-errors.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { AgentCoreEvaluatorProvider } from '../../../src/provisioning/providers/agentcore-evaluator-provider.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ResourceChange, StackState } from '../../../src/types/state.js';
+import { JournalS3, type Proc } from '../state/_journal-s3.js';
+import { awsSdkError } from '../_aws-sdk-error.js';
+
+const logger = vi.hoisted(() => {
+  const l: Record<string, unknown> = {};
+  Object.assign(l, {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => l,
+  });
+  return l;
+});
+vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => logger }));
+
+vi.mock('../../../src/utils/aws-region-resolver.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/utils/aws-region-resolver.js')>()),
+  resolveBucketRegion: vi.fn(async () => 'us-east-1'),
+}));
+
+/** The fake AWS the running command talks to, and its clock. */
+const fakeRef = vi.hoisted(() => ({
+  aws: undefined as
+    | undefined
+    | {
+        sleep: (ms: number) => void;
+        evaluatorClient: { send: (command: unknown) => Promise<unknown> };
+      },
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
+  const inert = await (
+    await import('./_inert-cloudformation-client.js')
+  ).withInertCloudFormationClient(importOriginal);
+  return {
+    ...inert,
+    // The evaluator provider reads its SDK client here; every other client is inert.
+    getAwsClients: (...args: Parameters<typeof inert.getAwsClients>) =>
+      new Proxy(inert.getAwsClients(...args), {
+        get: (target, key) =>
+          key === 'bedrockAgentCoreControl'
+            ? {
+                send: (command: unknown) => fakeRef.aws!.evaluatorClient.send(command),
+                config: { region: () => Promise.resolve('us-east-1') },
+              }
+            : (Reflect.get(target, key) as unknown),
+      }),
+    AwsClients: vi.fn(() => ({ destroy: vi.fn() })),
+    setAwsClients: vi.fn(),
+    runWithStackAwsClients: (_c: unknown, fn: () => unknown) => fn(),
+  };
+});
+
+/**
+ * Every `withRetry` wait is recorded on the fake AWS clock, not slept: the
+ * classification and the budgets are the subject (as rollback-delete-retry-7532).
+ */
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return {
+    ...actual,
+    withRetry: (operation: () => Promise<unknown>, logicalId: string, opts: Record<string, unknown> = {}) =>
+      actual.withRetry(operation, logicalId, {
+        ...opts,
+        sleep: async (ms: number) => {
+          fakeRef.aws?.sleep(ms);
+          await Promise.resolve();
+        },
+      }),
+  };
+});
+
+/** `Ref` to a recorded resource's physical id; everything else as written. */
+vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => {
+  const resolveRefs = (value: unknown, resources: Record<string, { physicalId: string }>): unknown => {
+    if (Array.isArray(value)) return value.map((v) => resolveRefs(v, resources));
+    if (value !== null && typeof value === 'object') {
+      const ref = (value as { Ref?: unknown }).Ref;
+      if (typeof ref === 'string' && Object.keys(value).length === 1) {
+        const record = resources[ref];
+        if (record === undefined) throw new Error(`test resolver: ${ref} is not recorded`);
+        return record.physicalId;
+      }
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveRefs(v, resources)]));
+    }
+    return value;
+  };
+  return {
+    IntrinsicFunctionResolver: vi.fn(() => ({
+      getPhysicalIdFallbackCount: vi.fn(() => 0),
+      resetPhysicalIdFallbackCount: vi.fn(),
+      resolve: vi.fn((value: unknown, context: { resources?: Record<string, { physicalId: string }> }) =>
+        Promise.resolve(resolveRefs(value, context?.resources ?? {}))
+      ),
+      resolveParameters: vi.fn(() => ({})),
+      evaluateConditions: vi.fn(() => Promise.resolve({})),
+    })),
+  };
+});
+
+vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
+  CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
+}));
+vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
+  startRunRecorder: () => ({ record: vi.fn(), finalize: vi.fn(() => Promise.resolve()) }),
+}));
+
+import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-reresolution.js';
+
+function intEnv(name: string, fallback: number, min = Number.MIN_SAFE_INTEGER): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(`${name} must be an integer of at least ${min}, got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+const SEED = intEnv('CDKD_PBT_SEED', 7653);
+const NUM_RUNS = intEnv('CDKD_PBT_RUNS', 300, 1);
+/** Per run; a command that never ends fails the property (P4) instead of the test. */
+const RUN_TIMEOUT_MS = 10_000;
+/** Room for fast-check to shrink a counterexample. */
+const SHRINK_BUDGET_MS = 300_000;
+
+const STACK = 'TraitsStack';
+const REGION = 'us-east-1';
+
+/** A type no code path special-cases: replaced create-first. */
+const GENERIC = 'AWS::AppSync::Resolver';
+/** A `DELETE_FIRST_REPLACEMENT_TYPES` type: replaced destroy-then-create. */
+const DELETE_FIRST = 'AWS::EC2::SubnetRouteTableAssociation';
+/** Deleted through the REAL provider: the concurrent-delete refusal (#7653). */
+const EVALUATOR = 'AWS::BedrockAgentCore::Evaluator';
+type Kind = 'generic' | 'deleteFirst' | 'evaluator';
+const TYPE_OF: Record<Kind, string> = { generic: GENERIC, deleteFirst: DELETE_FIRST, evaluator: EVALUATOR };
+
+/** A window that never clears in a run: a retry budget runs out. */
+const LONG = 1_000_000_000;
+/** The longest SHORT window: under every retry budget (the smallest, the rollback delete's, sleeps 21 s). */
+const SHORT_MAX = 12_000;
+
+interface Traits {
+  /** Consumers refused for this long after this producer's create (trait 1). */
+  prop: number;
+  /** Pending for this long after create (trait 3). */
+  pend: number;
+  /** DELETING for this long after its delete returns (trait 2). */
+  asyncDel: number;
+  /** Its delete is refused while a consumer references it (trait 4). */
+  inuse: boolean;
+  /** An evaluator's delete is refused this long after a sibling evaluator's delete was accepted (trait 7). */
+  conf: number;
+}
+
+interface Scenario {
+  n: number;
+  /** deps[i]: indices j < i that resource i references (`Ref`). */
+  deps: number[][];
+  kinds: Kind[];
+  traits: Traits[];
+  cmds: Cmd[];
+  concurrency: number;
+}
+
+type Cmd =
+  | {
+      kind: 'deploy';
+      /** Resources whose replacement key changes (replaced when recorded). */
+      replace: boolean[];
+      /** A new sibling whose create fails, so the deploy rolls back. */
+      fail: boolean;
+      /** Its dependencies (indices), so it can fail at any point. */
+      failDeps: number[];
+      /** A refusal armed for this command (trait 5 / 6). */
+      refuse: { target: number; copy: 'new' | 'old'; mode: 'sync' | 'read' } | null;
+      /** Environment ticks the scheduler interleaves (ms each). */
+      envTicks: number[];
+    }
+  | { kind: 'destroy'; envTicks: number[] };
+
+const lid = (i: number): string => `R${i}`;
+const FAIL = 'Failing';
+
+interface Live {
+  physicalId: string;
+  logicalId: string;
+  type: string;
+  key: string;
+  refs: string[];
+  pendingUntil: number;
+  deletingUntil: number | undefined;
+  propUntil: number;
+}
+
+/** What the fake AWS refused during one command. */
+interface Fired {
+  refusals: string[];
+  refusedReplacement: boolean;
+  /**
+   * The refused resource's create had already failed for an AWS reason in
+   * this command (a name hold past its budget, after the destroy-then-create
+   * delete): the accepted risk of destroy-then-create (CdkdTraits.tla:313-315),
+   * so the refusal had no copy left to keep.
+   */
+  lostBeforeRefusal: boolean;
+}
+
+/** The fake AWS: every resource with its traits, on the model's clock. */
+class FakeAws {
+  clock = 0;
+  nextId = 0;
+  readonly live = new Map<string, Live>();
+  /** physicalId -> logicalId, for every copy ever made. */
+  readonly owner = new Map<string, string>();
+  /** When each evaluator's latest delete was accepted (in flight for the refused one's window). */
+  readonly evaluatorDeleteStart = new Map<string, number>();
+  armed: Extract<Cmd, { kind: 'deploy' }>['refuse'] = null;
+  /** The refused copy's key, while `armed`. */
+  armedKey: string | undefined;
+  fired: Fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false };
+  sched: fc.Scheduler | undefined;
+  readonly evaluator: AgentCoreEvaluatorProvider;
+  readonly evaluatorClient = { send: (command: unknown) => this.sendEvaluator(command) };
+
+  constructor(readonly sc: Scenario) {
+    fakeRef.aws = this;
+    this.evaluator = new AgentCoreEvaluatorProvider();
+  }
+
+  sleep(ms: number): void {
+    this.clock += ms;
+  }
+
+  private traitsOf(logicalId: string): Traits | undefined {
+    const i = Number(logicalId.slice(1));
+    return logicalId.startsWith('R') ? this.sc.traits[i] : undefined;
+  }
+
+  /** The copy's status now; a DELETING copy past its window is gone. */
+  status(l: Live): 'pending' | 'active' | 'deleting' | 'gone' {
+    if (l.deletingUntil !== undefined) {
+      if (this.clock >= l.deletingUntil) {
+        this.live.delete(l.physicalId);
+        return 'gone';
+      }
+      return 'deleting';
+    }
+    return this.clock < l.pendingUntil ? 'pending' : 'active';
+  }
+
+  /** Copies that exist (the model's Exists: pending or active). */
+  existing(): Live[] {
+    return [...this.live.values()].filter((l) => ['pending', 'active'].includes(this.status(l)));
+  }
+
+  async step(label: string): Promise<void> {
+    if (this.sched !== undefined) await this.sched.schedule(Promise.resolve(), label);
+  }
+
+  private refuse(trait: string, error: Error): never {
+    this.fired.refusals.push(trait);
+    throw error;
+  }
+
+  /** A consumer's create / update against the producers it references. */
+  private checkRefs(logicalId: string, refs: string[]): void {
+    for (const pid of refs) {
+      const producer = this.live.get(pid);
+      const st = producer === undefined ? 'gone' : this.status(producer);
+      if (st === 'gone' || st === 'deleting') {
+        this.refuse(
+          'missingProducer',
+          awsSdkError(`Invalid request: the referenced resource ${pid} was not found`, 'InvalidRequestException')
+        );
+      }
+      if (st === 'pending') {
+        this.refuse(
+          'pend',
+          awsSdkError(
+            'The operation cannot be performed at this time. The function is currently in the following state: Pending',
+            'ResourceConflictException'
+          )
+        );
+      }
+      if (this.clock < producer!.propUntil) {
+        this.refuse(
+          'prop',
+          awsSdkError(
+            `The role defined for ${logicalId} cannot be assumed by Lambda.`,
+            'InvalidParameterValueException'
+          )
+        );
+      }
+    }
+  }
+
+  private refusalFor(logicalId: string, props: Record<string, unknown>, mode: 'sync' | 'read'): void {
+    if (this.armed === null || this.armed.mode !== mode) return;
+    if (logicalId !== lid(this.armed.target) || props['Key'] !== this.armedKey) return;
+    this.fired.refusedReplacement = true;
+    if (this.failedCreate.has(logicalId)) this.fired.lostBeforeRefusal = true;
+    this.refuse(
+      mode === 'sync' ? 'refuse' : 'refuseRead',
+      markNonRetryable(
+        new ProvisioningError(
+          `${logicalId}: the template declares a shape CloudFormation refuses (${mode}). Nothing was created`,
+          this.typeOf(logicalId),
+          logicalId,
+          undefined
+        )
+      )
+    );
+  }
+
+  typeOf(logicalId: string): string {
+    if (logicalId === FAIL) return GENERIC;
+    return TYPE_OF[this.sc.kinds[Number(logicalId.slice(1))]!];
+  }
+
+  // The provider surface.
+
+  refuseCreate(logicalId: string, _type: string, props: Record<string, unknown>): void {
+    this.refusalFor(logicalId, props, 'sync');
+  }
+
+  async refuseCreateAfterReads(logicalId: string, _type: string, props: Record<string, unknown>): Promise<void> {
+    await this.step(`read ${logicalId}`);
+    this.refusalFor(logicalId, props, 'read');
+  }
+
+  async create(logicalId: string, type: string, props: Record<string, unknown>) {
+    await this.step(`create ${logicalId}`);
+    try {
+      const made = this.createNow(logicalId, type, props);
+      this.failedCreate.delete(logicalId);
+      return made;
+    } catch (error) {
+      if (!this.fired.refusedReplacement) this.failedCreate.add(logicalId);
+      throw error;
+    }
+  }
+
+  /** Creates that failed for an AWS reason in this command, by logical id. */
+  failedCreate = new Set<string>();
+
+  private createNow(logicalId: string, type: string, props: Record<string, unknown>) {
+    // The provider mirrors its refusals inside create (provider.ts contract).
+    this.refusalFor(logicalId, props, 'sync');
+    this.refusalFor(logicalId, props, 'read');
+    if (logicalId === FAIL) {
+      this.refuse(
+        'fail',
+        awsSdkError('1 validation error detected: Value at injected failure', 'ValidationException')
+      );
+    }
+    const holder = [...this.live.values()].find(
+      (l) => l.logicalId === logicalId && this.status(l) === 'deleting'
+    );
+    if (holder !== undefined) {
+      this.refuse(
+        'nameHold',
+        awsSdkError(
+          'You must wait 60 seconds after deleting a queue before you can create another with the same name.',
+          'QueueDeletedRecently'
+        )
+      );
+    }
+    const refs = (props['Refs'] as string[] | undefined) ?? [];
+    this.checkRefs(logicalId, refs);
+    const traits = this.traitsOf(logicalId);
+    const n = ++this.nextId;
+    const physicalId =
+      type === EVALUATOR
+        ? `arn:aws:bedrock-agentcore:${REGION}:123456789012:evaluator/${logicalId}-${n}`
+        : `${logicalId}-${n}`;
+    this.live.set(physicalId, {
+      physicalId,
+      logicalId,
+      type,
+      key: String(props['Key']),
+      refs,
+      pendingUntil: this.clock + (traits?.pend ?? 0),
+      deletingUntil: undefined,
+      propUntil: this.clock + (traits?.prop ?? 0),
+    });
+    this.owner.set(physicalId, logicalId);
+    return { physicalId, attributes: {} };
+  }
+
+  async update(logicalId: string, physicalId: string, _type: string, props: Record<string, unknown>) {
+    await this.step(`update ${logicalId}`);
+    const l = this.live.get(physicalId);
+    if (l === undefined || !['pending', 'active'].includes(this.status(l))) {
+      throw awsSdkError(`Resource ${physicalId} was not found`, 'ResourceNotFoundException');
+    }
+    const refs = (props['Refs'] as string[] | undefined) ?? [];
+    this.checkRefs(logicalId, refs);
+    l.refs = refs;
+    return { physicalId, wasReplaced: false, attributes: {} };
+  }
+
+  async delete(logicalId: string, physicalId: string): Promise<void> {
+    await this.step(`delete ${logicalId}`);
+    this.deleteNow(logicalId, physicalId);
+  }
+
+  /** One delete call: refused (trait 4), or applied (DELETING under trait 2). */
+  private deleteNow(logicalId: string, physicalId: string): void {
+    const l = this.live.get(physicalId);
+    if (l === undefined) return;
+    const st = this.status(l);
+    if (st === 'gone' || st === 'deleting') return;
+    const traits = this.traitsOf(logicalId);
+    if (traits?.inuse) {
+      const users = [...this.live.values()].filter(
+        (u) => u.refs.includes(physicalId) && this.status(u) !== 'gone'
+      );
+      if (users.length > 0) {
+        const liveUser = users.some((u) => this.status(u) !== 'deleting');
+        this.refuse(
+          liveUser ? 'inuseLive' : 'inuse',
+          awsSdkError(`DependencyViolation: resource ${physicalId} has a dependent object`, 'DependencyViolation')
+        );
+      }
+    }
+    if (traits !== undefined && traits.asyncDel > 0) {
+      l.deletingUntil = this.clock + traits.asyncDel;
+    } else {
+      this.live.delete(physicalId);
+    }
+  }
+
+  /** The evaluator's SDK client: `DeleteEvaluator` against this AWS (#7653). */
+  private async sendEvaluator(command: unknown): Promise<unknown> {
+    if (!(command instanceof DeleteEvaluatorCommand)) {
+      throw new Error(`fake AWS: unexpected evaluator call ${String((command as object)?.constructor?.name)}`);
+    }
+    const id = command.input.evaluatorId!;
+    const l = [...this.live.values()].find((x) => x.physicalId.endsWith(`:evaluator/${id}`));
+    const logicalId = id.replace(/-\d+$/, '');
+    await this.step(`DeleteEvaluator ${logicalId}`);
+    if (l === undefined || ['gone', 'deleting'].includes(this.status(l))) {
+      throw new ResourceNotFoundException({ $metadata: { httpStatusCode: 404 }, message: 'Evaluator not found' });
+    }
+    const window = this.traitsOf(logicalId)?.conf ?? 0;
+    const sibling = [...this.evaluatorDeleteStart].some(
+      ([other, at]) => other !== logicalId && this.clock < at + window
+    );
+    if (window > 0 && sibling) {
+      this.refuse(
+        'conf',
+        new ConflictException({
+          $metadata: { httpStatusCode: 409 },
+          message: 'Concurrent Modification of Evaluator, please wait and try again',
+        })
+      );
+    }
+    this.deleteNow(logicalId, l.physicalId);
+    // An accepted delete is in flight for the window; a refused one is not.
+    this.evaluatorDeleteStart.set(logicalId, this.clock);
+    return {};
+  }
+
+  /** The provider the registry hands out for `type`. */
+  providerFor(type: string): Record<string, unknown> {
+    return {
+      refuseCreate: this.refuseCreate.bind(this),
+      refuseCreateAfterReads: this.refuseCreateAfterReads.bind(this),
+      create: this.create.bind(this),
+      update: this.update.bind(this),
+      delete:
+        type === EVALUATOR
+          ? (...args: Parameters<AgentCoreEvaluatorProvider['delete']>) => this.evaluator.delete(...args)
+          : this.delete.bind(this),
+    };
+  }
+}
+
+/** Every `physicalId` string anywhere inside `value`. */
+function physicalIds(value: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) for (const v of value) physicalIds(v, out);
+  else if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      if (k === 'physicalId' && typeof v === 'string') out.add(v);
+      else physicalIds(v, out);
+    }
+  }
+  return out;
+}
+
+class World {
+  readonly s3: JournalS3;
+  readonly aws: FakeAws;
+  readonly violations: string[] = [];
+  readonly trace: string[] = [];
+  /** Each resource's current replacement key in the template. */
+  readonly keys: number[];
+  nextProc = 0;
+  readonly stateKey = `cdkd/${STACK}/${REGION}/state.json`;
+  readonly journalKey = `cdkd/${STACK}/${REGION}/rollback-journal.json`;
+
+  constructor(
+    readonly id: number,
+    readonly sc: Scenario
+  ) {
+    this.s3 = new JournalS3(() => undefined);
+    this.aws = new FakeAws(sc);
+    this.keys = Array.from({ length: sc.n }, () => 0);
+  }
+
+  json<T>(key: string): T | undefined {
+    const body = this.s3.body(key);
+    return body === undefined ? undefined : (JSON.parse(body) as T);
+  }
+
+  state(): StackState | undefined {
+    return this.json<StackState>(this.stateKey);
+  }
+
+  violate(what: string): void {
+    this.violations.push(`${what}\n  trace: ${this.trace.join(' | ')}`);
+  }
+
+  /** The recorded copy of each logical id. */
+  recorded(): Map<string, string> {
+    return new Map(Object.entries(this.state()?.resources ?? {}).map(([k, r]) => [k, r.physicalId]));
+  }
+
+  template(withFail: Extract<Cmd, { kind: 'deploy' }> | undefined): CloudFormationTemplate {
+    const resources: CloudFormationTemplate['Resources'] = {};
+    for (let i = 0; i < this.sc.n; i++) {
+      resources[lid(i)] = {
+        Type: TYPE_OF[this.sc.kinds[i]!],
+        Properties: { Key: `k${this.keys[i]}`, Refs: this.sc.deps[i]!.map((j) => ({ Ref: lid(j) })) },
+      };
+    }
+    if (withFail?.fail) {
+      resources[FAIL] = {
+        Type: GENERIC,
+        Properties: { Key: 'k0', Refs: withFail.failDeps.map((j) => ({ Ref: lid(j) })) },
+      };
+    }
+    return { Resources: resources };
+  }
+
+  /** P1 + NoUntracked: every live copy is named by state.json or the journal. */
+  checkNoUntracked(when: string): void {
+    const named = physicalIds(this.state());
+    physicalIds(this.json(this.journalKey), named);
+    for (const l of this.aws.existing()) {
+      if (!named.has(l.physicalId)) {
+        this.violate(`P1/NoUntracked (${when}): ${l.physicalId} (${l.logicalId}) is live but untracked`);
+      }
+    }
+  }
+
+  /**
+   * P3rb: no recorded resource references a producer with no record and no
+   * live copy. Read by logical id, as the model's `st` is: a producer whose
+   * logical id is recorded under ANOTHER physical id than the one a reader
+   * holds is `staleReaders` (the known gap below), not a P3rb violation.
+   */
+  checkNoDanglingRecord(when: string): void {
+    const resources = this.state()?.resources ?? {};
+    for (const [logicalId, record] of Object.entries(resources)) {
+      for (const pid of (record.properties?.['Refs'] as string[] | undefined) ?? []) {
+        const producer = this.aws.live.get(pid);
+        const alive = producer !== undefined && ['pending', 'active'].includes(this.aws.status(producer));
+        if (alive) continue;
+        const owner = this.aws.owner.get(pid)!;
+        const ownerRecord = resources[owner];
+        const ownerAlive = [...this.aws.live.values()].some(
+          (l) => l.physicalId === ownerRecord?.physicalId && ['pending', 'active'].includes(this.aws.status(l))
+        );
+        if (ownerRecord !== undefined && ownerAlive) {
+          this.staleReaders.push(`${when}: ${logicalId} references ${pid}, gone; ${owner} is now ${ownerRecord.physicalId}`);
+          continue;
+        }
+        this.violate(`P3rb (${when}): ${logicalId} is recorded referencing ${pid} (${owner}), which is neither recorded nor live`);
+      }
+    }
+  }
+
+  /** Readers left on a deleted copy of a producer recorded under a new id. */
+  readonly staleReaders: string[] = [];
+}
+
+const lockManager = () => ({
+  acquireLockWithRetry: vi.fn(() => Promise.resolve(true)),
+  releaseLock: vi.fn(() => Promise.resolve()),
+  acquireLock: vi.fn(() => Promise.resolve(true)),
+});
+
+function procFor(world: World, kind: string): Proc {
+  return { id: `${kind[0]}${world.nextProc++}`, dead: false, deletesFailed: 0 };
+}
+
+function backendFor(world: World, proc: Proc): S3StateBackend {
+  // One bucket NAME per process, as the journal harness: `readOwnStateWrite`
+  // remembers what a process landed in a module-level map keyed by bucket.
+  return new S3StateBackend(world.s3.clientFor(proc), {
+    bucket: `traits-${world.id}-${proc.id}`,
+    prefix: 'cdkd',
+  });
+}
+
+function registryFor(world: World) {
+  const providers = new Map<string, Record<string, unknown>>();
+  const providerOf = (type: string) => {
+    if (!providers.has(type)) providers.set(type, world.aws.providerFor(type));
+    return providers.get(type)!;
+  };
+  return {
+    getProvider: vi.fn((type: string) => providerOf(type)),
+    getProviderFor: vi.fn((input: { resourceType: string }) => ({
+      provider: providerOf(input.resourceType),
+      provisionedBy: 'sdk',
+    })),
+    getRegisteredTypes: vi.fn(() => [GENERIC, DELETE_FIRST, EVALUATOR]),
+    getCloudControlProvider: vi.fn(() => providerOf(GENERIC)),
+    validateResourceTypes: vi.fn(),
+    validateResourceProperties: vi.fn(),
+    ccRouteUnavailableReason: vi.fn(() => undefined),
+    setCustomResourceResponseBucket: vi.fn(),
+  };
+}
+
+function diffFor(world: World, template: CloudFormationTemplate) {
+  return {
+    calculateDiff: vi.fn((currentState: StackState) => {
+      const changes = new Map<string, ResourceChange>();
+      const replaced = new Set<string>();
+      for (const [logicalId, res] of Object.entries(template.Resources)) {
+        const record = currentState.resources[logicalId];
+        if (record !== undefined && record.properties['Key'] !== res.Properties!['Key']) replaced.add(logicalId);
+      }
+      for (const [logicalId, res] of Object.entries(template.Resources)) {
+        const record = currentState.resources[logicalId];
+        const desired = res.Properties!;
+        const refsReplaced = ((desired['Refs'] as Array<{ Ref: string }>) ?? []).some((r) => replaced.has(r.Ref));
+        const change =
+          record === undefined
+            ? { changeType: 'CREATE', desiredProperties: desired, propertyChanges: [] }
+            : replaced.has(logicalId)
+              ? {
+                  changeType: 'UPDATE',
+                  currentProperties: record.properties,
+                  desiredProperties: desired,
+                  propertyChanges: [
+                    {
+                      path: 'Key',
+                      oldValue: record.properties['Key'],
+                      newValue: desired['Key'],
+                      requiresReplacement: true,
+                    },
+                  ],
+                }
+              : refsReplaced
+                ? {
+                    changeType: 'UPDATE',
+                    currentProperties: record.properties,
+                    desiredProperties: desired,
+                    propertyChanges: [
+                      { path: 'Refs', oldValue: record.properties['Refs'], newValue: desired['Refs'], requiresReplacement: false },
+                    ],
+                  }
+                : {
+                    changeType: 'NO_CHANGE',
+                    currentProperties: record.properties,
+                    desiredProperties: record.properties,
+                    propertyChanges: [],
+                  };
+        changes.set(logicalId, { logicalId, resourceType: res.Type, ...change } as unknown as ResourceChange);
+      }
+      return Promise.resolve(changes);
+    }),
+    hasChanges: vi.fn(() => true),
+    filterByType: vi.fn((all: Map<string, ResourceChange>, type: string) =>
+      [...all.values()].filter((c) => c.changeType === type)
+    ),
+  };
+}
+
+/** Whether every window in the scenario is SHORT (the model's Bound). */
+function allShort(sc: Scenario): boolean {
+  return sc.traits.every((t) => t.prop < LONG && t.pend < LONG && t.asyncDel < LONG && t.conf < LONG);
+}
+
+async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc.Scheduler, index: number) {
+  const before = world.recorded();
+  const liveAtStart = new Set(
+    world.aws
+      .existing()
+      .filter((l) => before.get(l.logicalId) === l.physicalId)
+      .map((l) => l.logicalId)
+  );
+  for (let i = 0; i < world.sc.n; i++) if (cmd.replace[i] && before.has(lid(i))) world.keys[i]++;
+  const template = world.template(cmd);
+  const replacedNow = new Set(
+    Array.from({ length: world.sc.n }, (_, i) => i).filter((i) => cmd.replace[i] && before.has(lid(i)))
+  );
+  // A refusal of the NEW copy needs a replacement; of the OLD one, a rollback
+  // of it: armed on one of this deploy's replacements (`target` picks which).
+  // The old copy is re-created only where it was deleted first.
+  const replacedList = [...replacedNow]
+    .filter((i) => cmd.refuse?.copy !== 'old' || world.sc.kinds[i] === 'deleteFirst')
+    .sort((a, b) => a - b);
+  world.aws.armed =
+    cmd.refuse !== null && replacedList.length > 0
+      ? { ...cmd.refuse, target: replacedList[cmd.refuse.target % replacedList.length]! }
+      : null;
+  world.aws.armedKey =
+    world.aws.armed === null
+      ? undefined
+      : `k${world.keys[world.aws.armed.target] - (world.aws.armed.copy === 'old' ? 1 : 0)}`;
+  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false };
+  const proc = procFor(world, 'deploy');
+  const engine = new DeployEngine(
+    backendFor(world, proc),
+    lockManager() as never,
+    new DagBuilder(),
+    diffFor(world, template) as never,
+    registryFor(world) as never,
+    { concurrency: world.sc.concurrency, noRollback: false },
+    REGION
+  );
+  for (const ms of cmd.envTicks) {
+    void s.schedule(Promise.resolve(), `env tick ${ms}`).then(() => world.aws.sleep(ms));
+  }
+  let error: unknown;
+  const ok = await s.waitFor(
+    engine.deploy(STACK, template).then(
+      () => true,
+      (e: unknown) => {
+        error = e;
+        return false;
+      }
+    )
+  );
+  world.trace.push(
+    `d${index}:${ok ? 'ok' : `error ${String((error as Error)?.message ?? error).slice(0, 160)}`} refusals=[${world.aws.fired.refusals.join(',')}]`
+  );
+  const after = world.recorded();
+  const when = `deploy ${index}`;
+  world.checkNoUntracked(when);
+  const fired = world.aws.fired;
+
+  // P3rb, on the model's scope: a deploy that failed was rolled back, under
+  // the model's Bound (every window SHORT). Past it, a dependent whose
+  // rollback delete ran out of budget is left recorded while the replay goes
+  // on to delete its producer (best-effort, replay-completed.ts), as `cdkd
+  // destroy` does by design (delete-dag.ts): the model's P3rb holds only
+  // because no delete there outlasts its budget.
+  if (!ok && allShort(world.sc)) world.checkNoDanglingRecord(when);
+
+  // RefusedReplacementKeepsOld.
+  // Only a copy live and recorded when the deploy started can be kept: an
+  // earlier command may have lost it already (the same accepted risk).
+  if (fired.refusedReplacement && !fired.lostBeforeRefusal && liveAtStart.has(lid(world.aws.armed!.target))) {
+    const target = lid(world.aws.armed!.target);
+    const recordedId = after.get(target);
+    const copy = recordedId === undefined ? undefined : world.aws.live.get(recordedId);
+    if (copy === undefined || !['pending', 'active'].includes(world.aws.status(copy))) {
+      world.violate(
+        `RefusedReplacementKeepsOld (${when}): ${target}'s replacement refused its template, and ${target} has no live recorded copy (record: ${recordedId ?? 'none'})`
+      );
+    }
+  }
+
+  // P2 on the outcome: only SHORT-window refusals, nothing permanent.
+  const permanent = fired.refusals.some((r) => ['refuse', 'refuseRead', 'inuseLive', 'missingProducer'].includes(r));
+  if (allShort(world.sc) && !permanent) {
+    if (!cmd.fail) {
+      if (!ok) world.violate(`P2 (${when}): a deploy with only transient refusals failed`);
+    } else {
+      const made = world.aws.existing().filter((l) => before.get(l.logicalId) !== l.physicalId && l.logicalId !== FAIL);
+      const restored = [...before].every(([logicalId]) => {
+        const id = after.get(logicalId);
+        const copy = id === undefined ? undefined : world.aws.live.get(id);
+        return copy !== undefined && ['pending', 'active'].includes(world.aws.status(copy));
+      });
+      const extra = [...after.keys()].filter((k) => !before.has(k));
+      if (ok) world.violate(`${when}: a deploy whose sibling failed reported success`);
+      else if (!restored || extra.length > 0 || made.some((l) => !before.has(l.logicalId))) {
+        world.violate(
+          `P2 (${when}): the rollback did not restore the records before the deploy: before=[${[...before]}] after=[${[...after]}] live=[${world.aws.existing().map((l) => l.physicalId)}]`
+        );
+      }
+    }
+  }
+  world.aws.armed = null;
+  world.aws.armedKey = undefined;
+}
+
+async function destroy(world: World, s: fc.Scheduler, index: number, cmd: Extract<Cmd, { kind: 'destroy' }>) {
+  const proc = procFor(world, 'destroy');
+  const backend = backendFor(world, proc);
+  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false };
+  const loaded = await s.waitFor(backend.getState(STACK, REGION));
+  if (loaded === null) {
+    world.trace.push(`x${index}:no record`);
+    return;
+  }
+  const template = world.template(undefined);
+  for (const ms of cmd.envTicks) {
+    void s.schedule(Promise.resolve(), `env tick ${ms}`).then(() => world.aws.sleep(ms));
+  }
+  let error: unknown;
+  const ok = await s.waitFor(
+    runDestroyForStack(STACK, loaded.state, {
+      stateBackend: backend,
+      lockManager: lockManager(),
+      providerRegistry: registryFor(world),
+      baseAwsClients: {},
+      baseRegion: REGION,
+      stateBucket: 'b',
+      statePrefix: 'cdkd',
+      skipConfirmation: true,
+      stackDestroy: true,
+      noEchoReresolver: new TemplateNoEchoReresolver({ template, stackName: STACK, region: REGION }),
+    } as unknown as Parameters<typeof runDestroyForStack>[2]).then(
+      // What `cdkd destroy` reads for its exit code (destroy/command.ts).
+      (result) => {
+        if (result.errorCount > 0 || result.skippedCount > 0 || result.interrupted) {
+          error = new Error(`errorCount ${result.errorCount}, skippedCount ${result.skippedCount}`);
+          return false;
+        }
+        return true;
+      },
+      (e: unknown) => {
+        error = e;
+        return false;
+      }
+    )
+  );
+  const fired = world.aws.fired;
+  world.trace.push(
+    `x${index}:${ok ? 'ok' : `error ${String((error as Error)?.message ?? error).slice(0, 160)}`} refusals=[${fired.refusals.join(',')}]`
+  );
+  const when = `destroy ${index}`;
+  world.checkNoUntracked(when);
+  // P3destroy.
+  if (ok && world.aws.existing().length > 0) {
+    world.violate(
+      `P3destroy (${when}): the destroy reported success, and ${world.aws.existing().map((l) => l.physicalId).join(', ')} is live`
+    );
+  }
+  // P2 on the outcome.
+  const permanent = fired.refusals.some((r) => ['inuseLive'].includes(r));
+  if (allShort(world.sc) && !permanent && !ok) {
+    world.violate(`P2 (${when}): a destroy with only transient refusals failed`);
+  }
+}
+
+const shortWindow = fc.integer({ min: 500, max: SHORT_MAX });
+const windowArb = fc.oneof(
+  { weight: 4, arbitrary: fc.constant(0) },
+  { weight: 4, arbitrary: shortWindow },
+  { weight: 1, arbitrary: fc.constant(LONG) }
+);
+const traitsArb: fc.Arbitrary<Traits> = fc.record({
+  prop: windowArb,
+  pend: windowArb,
+  asyncDel: windowArb,
+  inuse: fc.boolean(),
+  conf: windowArb,
+});
+const ticksArb = fc.array(fc.integer({ min: 100, max: 4000 }), { maxLength: 3 });
+
+const scenarioArb: fc.Arbitrary<Scenario> = fc.integer({ min: 2, max: 5 }).chain((n) => {
+  const idx = Array.from({ length: n }, (_, i) => i);
+  const deployArb: fc.Arbitrary<Cmd> = fc
+    .record({
+      kind: fc.constant('deploy' as const),
+      replace: fc.array(fc.boolean(), { minLength: n, maxLength: n }),
+      fail: fc.boolean(),
+      failDeps: fc.subarray(idx),
+      refuse: fc.option(
+        fc.record({
+          target: fc.integer({ min: 0, max: n - 1 }),
+          copy: fc.constantFrom<'new' | 'old'>('new', 'old'),
+          mode: fc.constantFrom<'sync' | 'read'>('sync', 'read'),
+        }),
+        { freq: 2 }
+      ),
+      envTicks: ticksArb,
+    })
+    // The old copy is re-created only by a rollback: such a deploy fails.
+    .map((cmd) => (cmd.refuse?.copy === 'old' ? { ...cmd, fail: true } : cmd));
+  const destroyArb: fc.Arbitrary<Cmd> = fc.record({ kind: fc.constant('destroy' as const), envTicks: ticksArb });
+  return fc.record({
+    n: fc.constant(n),
+    deps: fc.tuple(...idx.map((i) => fc.subarray(Array.from({ length: i }, (_, j) => j)))),
+    kinds: fc.array(fc.constantFrom<Kind>('generic', 'deleteFirst', 'evaluator'), { minLength: n, maxLength: n }),
+    // Under the model's Bound (no LONG window) 3 runs in 4.
+    traits: fc
+      .tuple(fc.array(traitsArb, { minLength: n, maxLength: n }), fc.boolean(), fc.boolean())
+      .map(([traits, a, b]) =>
+        a || b
+          ? traits.map((t) => ({
+              prop: Math.min(t.prop, SHORT_MAX),
+              pend: Math.min(t.pend, SHORT_MAX),
+              asyncDel: Math.min(t.asyncDel, SHORT_MAX),
+              inuse: t.inuse,
+              conf: Math.min(t.conf, SHORT_MAX),
+            }))
+          : traits
+      ),
+    cmds: fc.tuple(
+      deployArb,
+      fc.array(fc.oneof({ weight: 3, arbitrary: deployArb }, { weight: 2, arbitrary: destroyArb }), {
+        maxLength: 3,
+      })
+    ).map(([first, rest]) => [first, ...rest]),
+    concurrency: fc.integer({ min: 1, max: 3 }),
+  });
+});
+
+let worlds = 0;
+
+/**
+ * The retry waits cdkd takes outside `withRetry`, recorded on the clock, not
+ * slept: `cdkd destroy`'s delete loop (`setTimeout(5000 * 2 ** attempt)`,
+ * delete-resource.ts) and the superseded copy's in-use loop
+ * (`supersededInUseRetry`, 10 s, superseded-resources.ts). Every other timer
+ * (deadlines, polls) is real.
+ */
+const RETRY_WAITS_MS = new Set([5_000, 10_000, 20_000]);
+
+async function runWorld(sc: Scenario, s: fc.Scheduler): Promise<World> {
+  const world = new World(++worlds, sc);
+  world.aws.sched = s;
+  const realSetTimeout = globalThis.setTimeout;
+  const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+    if (ms !== undefined && RETRY_WAITS_MS.has(ms)) {
+      world.aws.sleep(ms);
+      void Promise.resolve().then(fn);
+      return realSetTimeout(() => undefined, 0);
+    }
+    return realSetTimeout(fn, ms);
+  }) as typeof setTimeout);
+  try {
+    return await runCommands(world, sc, s);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+async function runCommands(world: World, sc: Scenario, s: fc.Scheduler): Promise<World> {
+  for (const [i, cmd] of sc.cmds.entries()) {
+    world.aws.failedCreate = new Set();
+    if (cmd.kind === 'deploy') await deploy(world, cmd, s, i);
+    else await destroy(world, s, i, cmd);
+  }
+  return world;
+}
+
+describe('cdkd under AWS timing traits (specs/tla/traits/CdkdTraits.tla)', () => {
+  it('the error shapes the fake AWS throws are classified as the traits need', () => {
+    const transient = (e: Error) => isRetryableTransientError(e, retryClassificationText(e));
+    expect(
+      transient(
+        awsSdkError('The role defined for R1 cannot be assumed by Lambda.', 'InvalidParameterValueException')
+      )
+    ).toBe(true);
+    expect(
+      transient(
+        awsSdkError(
+          'The operation cannot be performed at this time. The function is currently in the following state: Pending',
+          'ResourceConflictException'
+        )
+      )
+    ).toBe(true);
+    expect(transient(awsSdkError('DependencyViolation: resource x has a dependent object', 'DependencyViolation'))).toBe(
+      true
+    );
+    // Permanent: a missing producer, the injected sibling failure.
+    expect(
+      transient(awsSdkError('Invalid request: the referenced resource x was not found', 'InvalidRequestException'))
+    ).toBe(false);
+    expect(transient(awsSdkError('1 validation error detected: Value at injected failure', 'ValidationException'))).toBe(
+      false
+    );
+    // No engine classifier matches the evaluator's refusal: only the provider retries it (#7653).
+    const conflict = new ConflictException({
+      $metadata: { httpStatusCode: 409 },
+      message: 'Concurrent Modification of Evaluator, please wait and try again',
+    });
+    expect(transient(conflict)).toBe(false);
+  });
+
+  it(
+    'creates, rollbacks, replacements and destroys keep P1, P2, P3rb, P3destroy and RefusedReplacementKeepsOld',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(scenarioArb, fc.scheduler(), async (sc, s) => {
+          const world = await runWorld(sc, s);
+          expect(world.s3.unexpected).toEqual([]);
+          expect(world.violations).toEqual([]);
+        }),
+        { seed: SEED, numRuns: NUM_RUNS, timeout: RUN_TIMEOUT_MS }
+      );
+    },
+    SHRINK_BUDGET_MS
+  );
+
+  // FOUND by this property (staleReaders), on unmodified code, at every seed
+  // tried. A delete-first replacement (a DELETE_FIRST_REPLACEMENT_TYPES type,
+  // or `--replace` after a name collision) deletes the old copy, creates the
+  // new one, and a later failure rolls it back: the reversal deletes the new
+  // copy and re-creates the old one (replay-reverse-replacement/recreate.ts),
+  // which AWS hands a NEW physical id wherever the id is AWS-generated (an
+  // association id, `sg-`, `lt-`). The readers are not moved onto it:
+  // - a reader the forward never reached keeps the id the forward deleted;
+  // - a reader the forward updated onto the new copy is reverted to its
+  //   previous record, which names the deleted id: AWS refuses that update
+  //   (the revert fails), the reader stays on the new copy, and the reversal
+  //   deletes that copy from under it.
+  // Either way the stack ends with a recorded, live reader holding a deleted
+  // physical id, until a later deploy's diff re-resolves the Ref. #5122 fixed
+  // the ORDER (re-create before the readers' reverts), which suffices only
+  // where the re-created copy keeps the old id (a name-based one).
+  // CdkdTraits.tla misses it: its `st` is per logical id, and its rbRev arm
+  // ends at the re-create (CdkdTraits.tla:61-73), so a reader holding a dead
+  // physical id is invisible to P3rb (CdkdTraits.tla:305).
+  const immediate = {
+    schedule: <T>(p: Promise<T>) => p,
+    waitFor: <T>(p: Promise<T>) => p,
+  } as unknown as fc.Scheduler;
+  const none: Traits = { prop: 0, pend: 0, asyncDel: 0, inuse: false, conf: 0 };
+  const staleReaderCase = (concurrency: number, failDeps: number[]): Scenario => ({
+    n: 2,
+    // R1 references R0, a delete-first type.
+    deps: [[], [0]],
+    kinds: ['deleteFirst', 'generic'],
+    traits: [none, none],
+    concurrency,
+    cmds: [
+      { kind: 'deploy', replace: [false, false], fail: false, failDeps: [], refuse: null, envTicks: [] },
+      // R0 replaced delete-first; a new sibling fails, so the deploy rolls back.
+      { kind: 'deploy', replace: [true, false], fail: true, failDeps, refuse: null, envTicks: [] },
+    ],
+  });
+
+  it.fails('a reversed delete-first replacement leaves an unreached reader on the deleted id', async () => {
+    // The sibling fails before R1's update runs.
+    const world = await runWorld(staleReaderCase(2, []), immediate);
+    expect(world.violations).toEqual([]);
+    expect(world.staleReaders).toEqual([]);
+  });
+
+  it.fails('a reversed delete-first replacement reverts an updated reader onto the deleted id', async () => {
+    // The sibling fails after R1's update onto the new copy.
+    const world = await runWorld(staleReaderCase(1, [0]), immediate);
+    expect(world.violations).toEqual([]);
+    expect(world.staleReaders).toEqual([]);
+  });
+});
