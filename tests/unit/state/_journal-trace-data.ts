@@ -14,6 +14,10 @@ export function tla(v: unknown): string {
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   if (typeof v === 'number') return String(v);
   if (Array.isArray(v)) return `{${v.map(tla).join(', ')}}`;
+  // A sequence (`{ seq: [...] }`): the journal's segments, in order.
+  if (v !== null && typeof v === 'object' && Array.isArray((v as { seq?: unknown }).seq)) {
+    return `<<${((v as { seq: unknown[] }).seq).map(tla).join(', ')}>>`;
+  }
   return `[${Object.entries(v as Record<string, unknown>).map(([k, x]) => `${k} |-> ${tla(x)}`).join(', ')}]`;
 }
 export const traceDataModule = (traces: JournalEvent[][]): string =>

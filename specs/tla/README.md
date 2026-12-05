@@ -145,20 +145,27 @@ trace check rejected exactly this behavior (the PR that added it showed a
 removed retry being rejected), so a later change to the retry reds it again.
 
 **Journal model.** The same method checks that every run of the journal
-crash-consistency harness is a behavior of CdkdJournal. This catches the code
-doing something the model does not describe, such as a new S3 write or a new
-order of writes and AWS calls, which an invariant-based property test passes.
+crash-consistency harness is a behavior of CdkdJournal. It catches the code
+writing state.json, the journal or the ledger, or calling AWS, in a way or an
+order the model does not describe. An invariant-based property test passes
+such a change.
 
 1. The harness (`_journal-harness.ts`) records each effect at the S3 and
    provider boundary in the model's vocabulary (`JournalEvent`):
    - a command's start (with the deploy's changed set);
    - a write of state.json (the records it holds, or its delete), of the
-     journal (its segment count) or of the ledger (the ids it names);
+     journal (each segment's completed ops: logical id, CREATE / UPDATE, pid),
+     or of the ledger (the ids it names);
    - a provider create, update or delete (logical id, fs-N as pid N);
    - a refused journal delete, a kill, a command's end.
 
-   The success save carries `final`. Other objects (stack-instance, retained)
-   are not in the model and are not recorded.
+   The success save carries `final`.
+
+   **Not recorded**, so a new write to them passes:
+   - the objects the model does not have, namely `stack-instance.json`,
+     `retained.json` and the event store;
+   - a segment's `failedOperations` and its other fields;
+   - ledger ids outside A and B. The runs declare no other resource.
 2. Two runs record traces:
    - `tests/unit/state/journal-trace.test.ts`: 120 deterministic runs (seeds
      7704, 7710 and 7524, 40 command sequences each, kill -9 at random steps)
@@ -179,8 +186,11 @@ order of writes and AWS calls, which an invariant-based property test passes.
      and the other then leaves the abstraction unchanged: the success settle's
      ledger forget and journal delete, and the destroy's ledger, state and
      journal deletes.
+     When a kill or a refused delete leaves the journal after the forget, the
+     settle is SettleDelFail, and the journal stays for the next rollback.
 
-`specs/tla/run.sh trace <dir>` checks each directory present. CI runs both
+`specs/tla/run.sh trace <dir>` fails when any of the three trace sets (lock,
+journal, journal-mbt) is missing, and otherwise checks each one. CI runs both
 tests and the check in `tla-models`, adding about 10 s.
 
 The first run corrected the model, not the code. CdkdJournal's `SaveState`
@@ -191,6 +201,7 @@ next save. `SaveState` now writes the ops completed up to some op `k` (each
 op carries its completion index `n`). The configs' verdicts are unchanged.
 
 Mutations it catches (each restored):
+- a segment that drops its UPDATE ops (caught at that journal write);
 - an extra state.json save before any op;
 - the failure journal write moved before the failure save;
 - a skipped ledger let-go after a rollback took a create back.
@@ -360,8 +371,9 @@ AWS tick, and a pre-flight that passes.
 - TLC proves an invariant on the abstraction, over every interleaving within
   its bounds.
 - Trace validation (the lock and journal models, above) checks that the
-  code's recorded behaviors are behaviors of the model. It catches a write or
-  an order the model does not describe, even when no invariant breaks.
+  code's recorded behaviors are behaviors of the model. It catches a recorded
+  write or an order the model does not describe, even when no invariant
+  breaks; writes to unrecorded objects (above) pass it.
 - The property tests drive the real code with random scenarios, beyond any
   model's abstraction, but reach a rare interleaving only by chance.
 - MBT drives the real code along the interleavings TLC found or sampled: the

@@ -62,21 +62,28 @@ Init == J!Init /\ tr \in DOMAIN Traces /\ i = 1
 \* What the code's objects hold after an action, as the model has them.
 StateIs(e) == rec' = e.rec /\ (e.rec => st' = e.st)
 LedgerIs(e) == ledger' = e.ledger
-JournalIs(e) == Len(jr') = e.n
+\* The journal: its segments, each by its completed ops (logical id, C / U, pid).
+OpsOf(seg) == {[r |-> d.r, kind |-> d.kind, pid |-> d.pid] : d \in seg.ops}
+SegsAre(j, e) == Len(j) = e.n /\ \A k \in 1..e.n : OpsOf(j[k]) = e.segs[k]
+JournalIs(e) == SegsAre(jr', e)
 
 \* A write that leaves the model's abstraction of its object unchanged.
 Same(e) ==
   CASE e.k = "state"  -> rec = e.rec /\ (e.rec => st = e.st)
     [] e.k = "ledger" -> ledger = e.ledger
-    [] e.k = "journal" -> Len(jr) = e.n
+    [] e.k = "journal" -> SegsAre(jr, e)
     [] OTHER -> FALSE
 
 \* The deploy's failure save: its last state.json write before the journal
 \* write that records the failure (FailJournal), within the same command.
 CmdEnd(k) == Log[k].k \in {"start", "kill", "end"}
 \* The settle's journal delete is refused later in this command (it forgets the ledger first).
-DelFailLater(k) ==
-  \E j \in (k + 1)..Len(Log) : Log[j].k = "delfail" /\ \A m \in (k + 1)..(j - 1) : ~CmdEnd(m)
+\* The settle's journal delete lands later in this command (or there is no journal).
+JournalGoesLater(k) ==
+  \/ jr = <<>>
+  \/ \E j \in (k + 1)..Len(Log) :
+       /\ Log[j].k = "journal" /\ Log[j].cmd = "deploy" /\ Log[j].n = 0
+       /\ \A m \in (k + 1)..(j - 1) : ~CmdEnd(m)
 IsFailSave(k) ==
   \E j \in (k + 1)..Len(Log) :
     /\ Log[j].k = "journal" /\ Log[j].cmd = "deploy" /\ Log[j].n > Len(jr)
@@ -90,8 +97,10 @@ Act(e) ==
          \/ \E r \in Res : J!LedgerPut(r) /\ LedgerIs(e)
          \/ J!RbLetGo /\ LedgerIs(e)
          \* The success settle's forget (success-settle.ts), when it comes first.
-         \/ e.cmd = "deploy" /\ ~DelFailLater(i) /\ J!Settle /\ LedgerIs(e)
-         \/ e.cmd = "deploy" /\ DelFailLater(i) /\ J!SettleDelFail /\ LedgerIs(e)
+         \* When the journal is not deleted after the forget within this command
+         \* (a refused delete, or a kill first), the settle leaves it: SettleDelFail.
+         \/ e.cmd = "deploy" /\ JournalGoesLater(i) /\ J!Settle /\ LedgerIs(e)
+         \/ e.cmd = "deploy" /\ ~JournalGoesLater(i) /\ J!SettleDelFail /\ LedgerIs(e)
          \* The destroy's record delete starts with the ledger's (state-record.ts deleteState).
          \/ e.cmd = "destroy" /\ J!DsDeleteState /\ LedgerIs(e)
     [] e.k = "aws" /\ e.op = "create" ->

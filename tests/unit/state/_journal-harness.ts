@@ -123,7 +123,8 @@ export type JournalEvent =
   | { k: 'start'; cmd: Cmd['kind']; todo: string[] }
   /** `final`: the success save (the deploy's `deferCleanup` save, deploy-flow.ts), the first one only. */
   | { k: 'state'; cmd: Cmd['kind']; rec: boolean; st: Record<string, number>; final: boolean }
-  | { k: 'journal'; cmd: Cmd['kind']; n: number }
+  /** `segs`: each segment's completed ops (logical id, C / U, pid), oldest first. */
+  | { k: 'journal'; cmd: Cmd['kind']; n: number; segs: { seq: Array<Array<{ r: string; kind: string; pid: number }>> } }
   | { k: 'ledger'; cmd: Cmd['kind']; ledger: string[] }
   | { k: 'aws'; cmd: Cmd['kind']; op: 'create' | 'update' | 'delete'; r: string; pid: number }
   | { k: 'delfail'; cmd: Cmd['kind'] }
@@ -159,7 +160,16 @@ export class World {
           st: Object.fromEntries(this.res.map((r) => [r, state?.resources[r] ? pid(state.resources[r]!.physicalId) : 0])),
         });
       } else if (file === 'rollback-journal.json') {
-        this.events.push({ k: 'journal', cmd, n: this.segments().length });
+        const segs = this.segments().map((seg) =>
+          (seg.operations ?? [])
+            .filter((op) => this.res.includes(String(op['logicalId'])))
+            .map((op) => ({
+              r: String(op['logicalId']),
+              kind: op['changeType'] === 'CREATE' ? 'C' : 'U',
+              pid: pid(op['physicalId']),
+            }))
+        );
+        this.events.push({ k: 'journal', cmd, n: segs.length, segs: { seq: segs } });
       } else if (file === 'create-tokens.json') {
         const sent = this.json<{ sent: Record<string, unknown> }>(this.keys.ledger)?.sent ?? {};
         this.events.push({ k: 'ledger', cmd, ledger: Object.keys(sent).filter((r) => this.res.includes(r)).sort() });

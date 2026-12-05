@@ -142,11 +142,18 @@ expect_all() {
 trace() {
   local dir=${1:?usage: run.sh trace <dir holding TraceData.tla>}
   dir="$(cd "$dir" && pwd)"
-  # The journal's traces, when the runs recorded them: journal-trace.test.ts
-  # (kill -9 at random steps) and mbt-journal.test.ts (the MBT replays).
+  # Every expected trace must be there: a missing one is a failure, never a pass.
+  local need
+  for need in TraceData.tla journal/TraceData.tla journal-mbt/TraceData.tla; do
+    if [ ! -f "$dir/$need" ]; then
+      echo "trace validation FAILED: $dir/$need is missing (lock-trace, journal-trace and mbt-journal record them)" >&2
+      return 1
+    fi
+  done
+  # The journal's traces: journal-trace.test.ts (kill -9 at random steps) and
+  # mbt-journal.test.ts (the MBT replays).
   local sub
   for sub in journal journal-mbt; do
-    [ -f "$dir/$sub/TraceData.tla" ] || continue
     cp "$HERE/journal/CdkdJournal.tla" "$HERE/journal/CdkdJournalTrace.tla" "$HERE/journal/CdkdJournalTrace.cfg" "$dir/$sub/"
     local jout jrc=0
     jout="$(tlc "$dir/$sub" CdkdJournalTrace.cfg CdkdJournalTrace.tla 2>&1)" || jrc=$?
@@ -156,7 +163,6 @@ trace() {
       return 1
     fi
   done
-  [ -f "$dir/TraceData.tla" ] || return 0
   cp "$HERE/lock/CdkdLock.tla" "$HERE/lock/CdkdLockTrace.tla" "$HERE/lock/CdkdLockTrace.cfg" "$dir/"
   local out rc=0
   # Deadlock checking stays ON: a trace event no CdkdLock action explains

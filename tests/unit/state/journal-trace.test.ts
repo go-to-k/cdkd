@@ -119,6 +119,23 @@ describe('journal trace validation runs (specs/tla/journal/CdkdJournalTrace.tla)
         traces.push(world.events!);
       }
     }
+    // A failed deploy's journal, then a deploy that succeeds killed at each
+    // step of its tail (its ledger forget comes before its journal delete),
+    // then a rollback: the settle the kill cuts short keeps the journal.
+    for (let j = 1; j <= 16; j++) {
+      const world = await runWorld(
+        [
+          { kind: 'deploy', change: [true, true], failOn: 1, failMode: 'plain', crashAt: 0, deleteFails: false },
+          { kind: 'deploy', change: [true, true], failOn: -1, crashAt: j, deleteFails: false },
+          { kind: 'rollback', crashAt: 0 },
+        ],
+        false,
+        RES,
+        true
+      );
+      expect(world.violations).toEqual([]);
+      traces.push(world.events!);
+    }
     writeJournalTraces('journal', traces);
     // The runs reach what the trace spec must explain (a floor, so a harness
     // change that stops reaching one fails here, not by leaving TLC easy traces).

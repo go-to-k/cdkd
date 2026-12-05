@@ -433,6 +433,7 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
       // A run the model stops (a crash, or the trace's end) stops here: nothing more lands.
       if (planned.crashed && !awaiting && (cursor >= steps.length || steps[cursor]!.label === 'Crash')) {
         world.trace.push(`${planned.cmd.kind}:KILL at the model's crash`);
+        world.events?.push({ k: 'kill', cmd: planned.cmd.kind });
         proc!.dead = true;
         proc!.onDeath();
         return;
@@ -588,7 +589,8 @@ async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ wo
     const steps = bug ? planned.steps.slice(0, -1) : planned.steps;
     const anchors = steps.flatMap((s) => (s.anchor ? [s.anchor] : []));
     const loose = unordered.has(i);
-    if (planned.crashed && anchors.length === 0) {
+    // (A deploy runs under its hold, which kills it at the Crash before anything lands.)
+    if (planned.crashed && anchors.length === 0 && planned.cmd.kind !== 'deploy') {
       world.trace.push(`${planned.cmd.kind} killed before its first write: not run`);
     } else {
       const landed: string[] = [];
@@ -685,6 +687,8 @@ describe('MBT: specs/tla/journal/CdkdJournal.tla traces on the real code', () =>
 
   it.each(file.traces.map((t, k) => [traceTitle(t, k), t] as const))('%s', async (_title, trace) => {
     const { world, actOrder } = await replay(trace);
+    // A replayed trace is never vacuous for trace validation.
+    expect(world.events!.length, 'events recorded').toBeGreaterThan(0);
     recorded.push(world.events!);
     // A witness is a regression: it takes its path in the model's order.
     if (trace.kind === 'witness') expect(actOrder).toEqual([]);
