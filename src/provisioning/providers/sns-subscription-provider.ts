@@ -365,27 +365,18 @@ export class SNSSubscriptionProvider implements ResourceProvider {
             plan.slice(index + 1).some(([later, v]) => later === 'FilterPolicy' && v !== '');
         }
       } catch (error) {
-        const failure = this.wrapMaskedAwsCallError(
-          mask,
-          error,
-          `Failed to update SNS subscription ${logicalId} (attribute ${name})`,
-          resourceType,
+        throw this.attributeCallFailure(
+          this.wrapMaskedAwsCallError(
+            mask,
+            error,
+            `Failed to update SNS subscription ${logicalId} (attribute ${name})`,
+            resourceType,
+            logicalId,
+            physicalId
+          ),
           logicalId,
-          physicalId
+          policyCleared
         );
-        // Not for a failure the engine retries (its classifier, on the error
-        // it sees): a retry that succeeds leaves the policy set. Worded for
-        // both outcomes: a rollback restores the old policy, a re-run sets
-        // the new one.
-        if (
-          policyCleared &&
-          !isRetryableTransientError(failure, retryClassificationText(failure))
-        ) {
-          this.logger.warn(
-            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared and the new one was not set, so it filters nothing until the subscription is updated again (a rollback restores the previous policy, a re-run sets the new one)`
-          );
-        }
-        throw failure;
       }
     }
     const changed = plan.map(([name]) => name).join(', ') || 'no attribute differed';
@@ -489,6 +480,26 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
     }
     return planned.kind === 'replace' ? { replace: planned.reason } : planned.calls;
+  }
+
+  /**
+   * `failure`, after warning that the plan left the subscription's
+   * `FilterPolicy` cleared (`policyCleared`, go-to-k/cdkd#7715). Not for a
+   * failure the engine retries (its classifier, on the error it sees): a retry
+   * that succeeds sets the policy. Worded for both outcomes: a rollback
+   * restores the old policy, a re-run sets the new one.
+   */
+  private attributeCallFailure(
+    failure: ProvisioningError,
+    logicalId: string,
+    policyCleared: boolean
+  ): ProvisioningError {
+    if (policyCleared && !isRetryableTransientError(failure, retryClassificationText(failure))) {
+      this.logger.warn(
+        safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared and the new one was not set, so it filters nothing until the subscription is updated again (a rollback restores the previous policy, a re-run sets the new one)`
+      );
+    }
+    return failure;
   }
 
   /**
