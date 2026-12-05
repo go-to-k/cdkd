@@ -7,7 +7,11 @@ import type { UpdateContext, SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { onDemandCeilingRefusal, zeroCapacityIndexRefusal } from './capacity.js';
 import { deletionProtectionRefusal, gsiUnsendableChangeRefusal } from './indexes.js';
-import { pointInTimeRecoveryRefusal, sseSpecificationRefusal } from './table-helpers.js';
+import {
+  mapSSESpecification,
+  pointInTimeRecoveryRefusal,
+  sseSpecificationRefusal,
+} from './table-helpers.js';
 
 /**
  * The template-path refusals `update()` runs before its first AWS call.
@@ -191,6 +195,40 @@ export function refuseUnsendableUpdate(
   const sseRefusal = sseChanged
     ? sseSpecificationRefusal(properties['SSESpecification'], logicalId)
     : undefined;
+  // go-to-k/cdkd#7753: a CHANGED key declared without SSEType. CloudFormation
+  // sends `{ Enabled: true }` alone for it and silently keeps the old key
+  // (CloudTrail, 2026-12-05), recording a key AWS does not use; cdkd refuses
+  // it on the template path instead, naming the spelling that applies the
+  // key. A state-borne bag sends the key with `KMS` (`update-settings.ts`).
+  if (
+    sseRefusal === undefined &&
+    sseChanged &&
+    context?.replayingState !== true &&
+    context?.desiredFromAwsReadback !== true
+  ) {
+    const desiredSse = mapSSESpecification(properties['SSESpecification']);
+    const previousSse = mapSSESpecification(previousProperties['SSESpecification']);
+    if (
+      desiredSse?.Enabled === true &&
+      desiredSse.KMSMasterKeyId !== undefined &&
+      desiredSse.SSEType === undefined &&
+      !sameKmsKeySpelling(desiredSse.KMSMasterKeyId, previousSse?.KMSMasterKeyId)
+    ) {
+      throw new ProvisioningError(
+        maskSecrets(
+          `AWS::DynamoDB::Table ${logicalId} SSESpecification names a new KMSMasterKeyId ` +
+            `without SSEType. CloudFormation applies that by keeping the table on its ` +
+            `current key; cdkd refuses it instead. Declare SSEType: KMS beside ` +
+            `KMSMasterKeyId to move the table to the key (an alias and the key it names ` +
+            `count as different keys here). Nothing was applied to the ` +
+            `table; fix the template value`
+        ),
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
+  }
   if (
     sseRefusal !== undefined &&
     context?.replayingState !== true &&
@@ -387,4 +425,20 @@ export function refuseIndexCeilingsUnderProvisioned(
       }
     }
   }
+}
+
+/**
+ * Whether two `KMSMasterKeyId` spellings name the same key without a KMS call
+ * (go-to-k/cdkd#7753): equal, or a key ARN and its own bare key id. An alias is
+ * compared as written, since resolving it needs KMS.
+ */
+function sameKmsKeySpelling(a: string, b: string | undefined): boolean {
+  if (b === undefined) return false;
+  if (a === b) return true;
+  // Only an ARN against a bare key id: two ARNs differ in region or account
+  // when they differ at all (an `mrk-` replica, another account's key).
+  const isArn = (spelling: string): boolean => spelling.includes(':key/');
+  if (isArn(a) === isArn(b)) return false;
+  const [arn, id] = isArn(a) ? [a, b] : [b, a];
+  return !id.startsWith('alias/') && arn.slice(arn.lastIndexOf(':key/') + 5) === id;
 }

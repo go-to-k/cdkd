@@ -474,10 +474,22 @@ export async function create(
     if (sseCreateRefusal !== undefined) {
       warn(`${sseCreateRefusal}, so the table is created on the AWS owned key`);
     }
-    const sse =
+    const mappedSse =
       sseCreateRefusal === undefined
         ? mapSSESpecification(properties['SSESpecification'])
         : undefined;
+    // go-to-k/cdkd#7753: a state REPLAY of a record naming a key without
+    // SSEType (one a CloudFormation migration can carry) creates the table on
+    // that key with `KMS`, the one type a key has; DynamoDB refuses the key
+    // alone. A template-path create keeps AWS's refusal, as CloudFormation
+    // fails that create.
+    const sse =
+      context?.replayingState === true &&
+      mappedSse?.Enabled === true &&
+      mappedSse.KMSMasterKeyId !== undefined &&
+      mappedSse.SSEType === undefined
+        ? { ...mappedSse, SSEType: 'KMS' as const }
+        : mappedSse;
     if (sse && Object.keys(sse).length > 0) {
       createParams.SSESpecification = sse;
     }
