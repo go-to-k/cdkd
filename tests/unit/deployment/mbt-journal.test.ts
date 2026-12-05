@@ -301,8 +301,11 @@ async function replay(trace: Trace, relaxed = new Set<number>()): Promise<{ worl
       realize(s.label, ordered);
     }
   }
-  for (const l of labels) exercised.labels.add(l);
-  for (const p of pairs) exercised.pairs.add(p);
+  // Code-side coverage, of the sampled behaviors (a pre-fix witness's steps are the bug's).
+  if (trace.kind === 'coverage') {
+    for (const l of labels) exercised.labels.add(l);
+    for (const p of pairs) exercised.pairs.add(p);
+  }
   return { world, relaxed };
 }
 let replays = 0;

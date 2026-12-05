@@ -78,5 +78,21 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits', Record<string
     Interrupt: 'Ctrl-C (SIGINT) after the run completed the steps before it',
     Rerun: 'a new `cdkd rollback` run',
   },
+  // The traits model's labels are generated (`Step:<phase>:<op>:<resource>:<outcome>`): see TRAITS_LABEL.
   traits: {},
 };
+
+/**
+ * Every label the traits mapper knows (mbt-traits.test.ts): the Init per arm,
+ * a free AWS tick, the end of an empty op list, and each op of each phase with
+ * its outcome (a pre-fix witness's `fail-transient`, `fail-conflict` and
+ * `fail-lost` included: the fixed code makes none of them, and the
+ * invariant is what is checked).
+ */
+export const TRAITS_LABEL =
+  /^(Init:(deploy|rbRev|rbFail|rbLost)|EnvTick|Finish|Step:(fwd|rb|destroy|replace):(cr|del|delOld|upd|rp|pre|preR|fwdRep|fwdFail|fwdLost|rvLost):[PCF]:(ok|retry|conflict-retry|fail-(perm|refused|transient|conflict|lost)))$/;
+
+/** Whether `label` is one the model's mapper knows. */
+export function knownLabel(model: 'journal' | 'segments' | 'traits', label: string): boolean {
+  return model === 'traits' ? TRAITS_LABEL.test(label) : Object.hasOwn(VOCABULARY[model], label);
+}

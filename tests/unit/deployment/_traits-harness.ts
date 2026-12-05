@@ -209,8 +209,12 @@ export class FakeAws {
     if (this.sched !== undefined) await this.sched.schedule(Promise.resolve(), label);
   }
 
+  /** Every refusal fired, across commands (the MBT tests' code-side coverage). */
+  everRefused: string[] = [];
+
   private refuse(trait: string, error: Error): never {
     this.fired.refusals.push(trait);
+    this.everRefused.push(trait);
     throw error;
   }
 
@@ -289,6 +293,7 @@ export class FakeAws {
     try {
       const made = this.createNow(logicalId, type, props);
       this.failedCreate.delete(logicalId);
+      this.onEffect?.(`create ${logicalId}`);
       return made;
     } catch (error) {
       if (!this.fired.refusedReplacement) this.failedCreate.add(logicalId);
@@ -302,6 +307,8 @@ export class FakeAws {
   updates: string[] = [];
   /** Called after each applied update (a test's Ctrl-C). */
   onUpdate: ((logicalId: string) => void) | undefined;
+  /** Called after each applied create, update and delete call (`create R0`; the MBT tests' Ctrl-C). */
+  onEffect: ((what: string) => void) | undefined;
 
   /** Creates that failed for an AWS reason in this command, by logical id. */
   failedCreate = new Set<string>();
@@ -361,12 +368,14 @@ export class FakeAws {
     l.refs = refs;
     this.updates.push(logicalId);
     this.onUpdate?.(logicalId);
+    this.onEffect?.(`update ${logicalId}`);
     return { physicalId, wasReplaced: false, attributes: {} };
   }
 
   async delete(logicalId: string, physicalId: string): Promise<void> {
     await this.step(`delete ${logicalId}`);
     this.deleteNow(logicalId, physicalId);
+    this.onEffect?.(`delete ${logicalId}`);
   }
 
   /** One delete call: refused (trait 4), or applied (DELETING under trait 2). */
@@ -420,6 +429,7 @@ export class FakeAws {
       );
     }
     this.deleteNow(logicalId, l.physicalId);
+    this.onEffect?.(`delete ${logicalId}`);
     // An accepted delete is in flight for the window; a refused one is not.
     this.firstEvaluatorDelete ??= { logicalId, at: this.clock };
     return {};
@@ -1274,12 +1284,13 @@ export function countReach(): void {
  */
 export const RETRY_WAITS_MS = new Set([5_000, 10_000, 20_000]);
 
-export async function runWorld(sc: Scenario, s: fc.Scheduler): Promise<World> {
+export async function runWorld(sc: Scenario, s: fc.Scheduler, onWorld?: (world: World) => void): Promise<World> {
   for (const level of ['debug', 'info', 'warn'] as const) {
     (logger[level] as ReturnType<typeof vi.fn>).mockClear();
   }
   const world = newWorld(sc);
   world.aws.sched = s;
+  onWorld?.(world);
   const realSetTimeout = globalThis.setTimeout;
   const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
     if (ms !== undefined && RETRY_WAITS_MS.has(ms)) {

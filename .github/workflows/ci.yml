@@ -610,6 +610,11 @@ jobs:
       - name: model-check the configs whose invariants hold on main
         run: specs/tla/run.sh ci
 
+      # The model-based tests replay these TLC traces on the real code
+      # (tests/unit/deployment/mbt-*.test.ts); a model change must regenerate them.
+      - name: the committed MBT traces are current
+        run: specs/tla/run.sh mbt all check
+
       - name: record lock traces from the real code
         env:
           CDKD_TLA_TRACE_DIR: ${{ runner.temp }}/tla-traces

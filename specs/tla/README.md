@@ -22,6 +22,8 @@ specs/tla/run.sh ci            # every config whose invariants hold on main (CI 
 specs/tla/run.sh bugs          # every bug-reproducing / assumption config: each must still FAIL
 specs/tla/run.sh one lock/A    # one config, TLC output as-is
 specs/tla/run.sh trace <dir>   # TLC over recorded lock traces (see below)
+specs/tla/run.sh mbt journal   # regenerate tests/fixtures/tla-mbt/journal.json (see below)
+specs/tla/run.sh mbt all check # fail when a committed MBT trace file is stale (CI runs this)
 ```
 
 `run.sh` downloads `tla2tools.jar` v1.7.4 into `specs/tla/.tools/` and
@@ -143,6 +145,83 @@ Extending to the journal and DAG models: the same shape applies — record the
 S3 calls on `rollback-journal.json` / `create-tokens.json` and the provider
 calls at their boundaries, and write a `*Trace.tla` mapping each event to the
 model's action.
+
+## Model-based testing (journal, segments, traits)
+
+TLC enumerates interleavings that a random property test reaches only by
+luck: an interrupt between two particular steps, a kill before a pop, a
+re-run after either. Three times the traits and journal property tests missed
+such a shape (#7704's hole, #7746's newer-segment copy, its interrupt and
+re-run) that a model config then showed. Model-based testing (MBT) turns the
+models' traces into FIXED tests that drive the real code through the same
+harnesses the property tests use.
+
+**Generating.** `specs/tla/run.sh mbt <model>` (`journal`, `segments`,
+`traits`, or `all`) writes `tests/fixtures/tla-mbt/<model>.json` from two TLC
+outputs, through `scripts/tla-mbt.ts`:
+
+- every `-prefix` witness config of the model in `BUG_CONFIGS`: its
+  counterexample (TLC `-tool`, one worker, so BFS gives the same shortest
+  trace every run) becomes a regression trace that the CURRENT code must pass;
+- the state graph of one CI config (`-dump dot,actionlabels`: journal/P5,
+  segments/S-7746, traits/R-7632). Every step label, and every pair of
+  consecutive labels, is a coverage target. The shortest path from an initial
+  state that ends in each target is a candidate, and a greedy set cover keeps
+  the fewest candidates that cover every target. States are renumbered by
+  their text, so the output depends on the graph alone.
+
+TLC 1.7.4 (the pinned version) has no `-dumpTrace json`. The script parses
+TLC's printed values: a record or a function over model values becomes an
+object, a sequence an array, a set a sorted array. A label is the action name,
+refined where one action hides what a step did: the journal's `RbAct` (acted
+or skipped) and `Create` (new, or handed back by its ledger token), and the
+traits model's single `Step` (`Step:<phase>:<op>:<resource>:<outcome>`, plus
+the Init's arm). The traces are committed. CI's `tla-models` job runs
+`run.sh mbt all check`, and a model change that moves them fails there until
+they are regenerated. The unit suite only checks that each file parses and
+names known labels (`tests/unit/scripts/tla-mbt-fixtures.test.ts`).
+
+**Mapping to the code.** Each model's mapper fails a trace with a label it
+does not know. An abstract label (one with no harness step of its own) is
+mapped explicitly, with the reason: the `VOCABULARY` in
+`tests/unit/deployment/_mbt.ts`, and `UNMAPPED` in the traits test.
+
+- `mbt-journal.test.ts`, on the journal crash-consistency harness
+  (`tests/unit/state/_journal-harness.ts`). The trace splits into deploy,
+  rollback and destroy commands. A deploy changes the model's `todo` and runs
+  its ops one at a time in the model's order, with the op that `Fail` picks
+  failing. A `Crash` kills the process right after the harness step of the
+  model's last effect before it. Each effect label has an anchor (an S3 write
+  or a fake AWS call), matched in the model's order, or in any order when the
+  code never takes the model's order: the model lets a per-resource save race
+  the next op.
+- `mbt-segments.test.ts`, on the traits harness. The Init is the (F) history
+  (two kept segments replacing R0, with R1 reading it). Each run is one
+  `cdkd rollback`, and an `Interrupt` fires SIGINT right after the code's
+  effect of the step before it: R0's re-create, R1's update, or the journal
+  pop.
+- `mbt-traits.test.ts`, on the traits harness. This model's nondeterminism is
+  its Init (AWS traits, arm, F failing) and the path after the forward
+  deploy, so a trace maps to ONE scenario, and the code's retries follow from
+  the fake AWS's traits. Two arms are not mapped; `UNMAPPED` gives the reason
+  for each.
+
+Each test asserts its harness's invariants, the same ones its property test
+asserts, and each asserts a floor on the labels and label pairs the code
+realized: an effect counts once its harness step landed, and only traces from
+the coverage sample count.
+
+**What each technique covers.**
+
+- TLC proves an invariant on the abstraction, over every interleaving within
+  its bounds.
+- Trace validation (the lock model, above) checks that the code's recorded
+  behaviors are behaviors of the model.
+- The property tests drive the real code with random scenarios, beyond any
+  model's abstraction, but reach a rare interleaving only by chance.
+- MBT drives the real code along the interleavings TLC found or sampled: the
+  pre-fix counterexamples as regressions, and a deterministic sample of
+  every label and label pair.
 
 ## Keeping models and code in sync
 
