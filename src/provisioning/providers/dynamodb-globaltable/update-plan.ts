@@ -40,6 +40,7 @@ import {
   liveBillingModeOf,
   staysProvisioned,
 } from './billing-removal.js';
+import { droppedReplicaReadCapacityRefusal } from './update-replicas.js';
 import { toSdkGlobalSecondaryIndexes } from './gsi.js';
 import {
   toSdkReplicaGlobalSecondaryIndexes,
@@ -135,6 +136,29 @@ export async function updatePhasePlan(
     throw new ProvisioningError(
       maskSecrets(
         `AWS::DynamoDB::GlobalTable ${logicalId}: ${liveCapacityRemoval}. Nothing was applied ` +
+          `to the table; fix the template value`
+      ),
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
+  // go-to-k/cdkd#7749: a replica's read capacity removed from a table that
+  // stays PROVISIONED (CloudFormation fails it; nothing can unset it). Asked
+  // here, with the live mode, so a bag relying on CloudFormation's PROVISIONED
+  // default is caught too. Before the first write.
+  const replicaReadRemoval = statePath
+    ? undefined
+    : droppedReplicaReadCapacityRefusal(
+        properties,
+        previousProperties,
+        currentRegion,
+        liveModeForGuards
+      );
+  if (replicaReadRemoval !== undefined) {
+    throw new ProvisioningError(
+      maskSecrets(
+        `AWS::DynamoDB::GlobalTable ${logicalId}: ${replicaReadRemoval}. Nothing was applied ` +
           `to the table; fix the template value`
       ),
       resourceType,

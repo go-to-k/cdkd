@@ -561,6 +561,10 @@ const SEED = `SeedCapacity is the initial capacity of a PAY_PER_REQUEST -> PROVI
 const LSI_VARY = `the varied LocalSecondaryIndexes entry is refused like its removal (${S}:3566-3578), so the vary sees no wire`;
 const SSE_KEY_PASS = `the table's customer managed key goes through the replica-key pass on a table with cross-region replicas (measured, ${S}:4664-4676), which sends nothing while the declared key is the live one; SSEEnabled / SSEType with that key only re-spell the same encryption (an absent SSEEnabled is true, an absent SSEType with SSEEnabled is KMS, ${S}:9506-9520)`;
 
+const REPLICA_READ_REMOVED: Throw = {
+  why: `a replica of a PROVISIONED table must keep its read capacity (the block removed, or emptied of ReadCapacityUnits / ReadCapacityAutoScalingSettings): CloudFormation fails the removal ("You must specify ReadCapacityUnits or ReadCapacityAutoScalingSettings for each global table replica", measured on the deploy-region and a cross-region replica, go-to-k/cdkd#7749), so it is refused before any call`,
+  says: /ReadProvisionedThroughputSettings no longer declares a read capacity, but every replica of a PROVISIONED table must declare its read capacity/,
+};
 const WRITE_SETTINGS_REMOVED: Throw = {
   why: `a table that stays PROVISIONED needs its write auto-scaling: CloudFormation refuses the removal ("You must specify write AutoScale settings", CloudFormation A/B, go-to-k/cdkd#7538), so it is refused before any call (billing-removal.ts)`,
   says: /cannot be removed from a table that stays PROVISIONED/,
@@ -570,6 +574,7 @@ const PROVISIONED_THROWS: Record<string, Throw> = {
   ...pick(PROVISIONED_BAG, [
     [REMOVE, /^WriteProvisionedThroughputSettings(\.WriteCapacityAutoScalingSettings)?$/, WRITE_SETTINGS_REMOVED],
     [UPD, /^LocalSecondaryIndexes(\..*)?$/, LSI_REFUSED],
+    [REMOVE, /^Replicas\.\d+\.ReadProvisionedThroughputSettings(\.(ReadCapacityUnits|ReadCapacityAutoScalingSettings))?$/, REPLICA_READ_REMOVED],
     [/^(create|update-remove)$/, /^Replicas\.0\.KinesisStreamSpecification\.StreamArn$/, {
       why: `a replica Kinesis destination without its StreamArn is refused before any call (${RS}:105)`,
       says: /KinesisStreamSpecification\.StreamArn is required/,
@@ -715,6 +720,7 @@ const LOCAL_REPLICA_READ_THROWS: Record<string, Throw> = {
   ...keyThrows(LOCAL_REPLICA_READ_BAG),
   ...pick(LOCAL_REPLICA_READ_BAG, [
     [REMOVE, /^WriteProvisionedThroughputSettings(\.WriteCapacityAutoScalingSettings)?$/, WRITE_SETTINGS_REMOVED],
+    [REMOVE, /^Replicas\.0\.ReadProvisionedThroughputSettings(\.ReadCapacityUnits)?$/, REPLICA_READ_REMOVED],
   ]),
 };
 const LOCAL_REPLICA_READ_SILENT: Record<string, string> = {
@@ -722,7 +728,7 @@ const LOCAL_REPLICA_READ_SILENT: Record<string, string> = {
   ...pick(LOCAL_REPLICA_READ_BAG, [
     [/^(create|create-vary|update-vary)$/, /SeedCapacity$/, SEED],
     [REMOVE, /^BillingMode$/, BILLING_KEPT],
-    [REMOVE, /^Replicas(\.0(\.ReadProvisionedThroughputSettings(\.ReadCapacityUnits)?|\.Region)?)?$/, LOCAL_READ_REMOVED],
+    [REMOVE, /^Replicas(\.0(\.Region)?)?$/, LOCAL_READ_REMOVED],
   ]),
 };
 
