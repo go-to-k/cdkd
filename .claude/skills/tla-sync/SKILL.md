@@ -37,6 +37,12 @@ paths its harness drives; this review covers the rest.
    - **Invariants still intended?** If the change alters what the code
      promises (a refusal becomes a warning, a fence moves), the invariant must
      follow, and a config's CI / bug classification in `run.sh` with it.
+   - **Property tests and MBT follow?** Apply `specs/tla/README.md` → "When
+     one technique misses, the next step". A new invariant gets a property
+     twin. A bug fix outside a model's abstraction extends the model with a
+     `-prefix` witness. A model change regenerates `run.sh mbt` and maps any
+     new label. A mutation of the fix must fail both the property test and
+     MBT.
 4. **Verdict**: PASS only when every file is reflected or genuinely
    irrelevant to its model's abstraction (say why, one line each). Otherwise
    FAIL with the list; fix and re-run from step 1.
