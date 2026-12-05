@@ -148,6 +148,19 @@ export async function replayRollbackUnbound(
      * outputs that follow it. Absent, this replay keeps its own.
      */
     revisionMoves?: RevisionMoves;
+    /**
+     * go-to-k/cdkd#7725: the logical ids a failed-op re-create of a deleted
+     * old copy moved (noted in `revisionMoves`): their readers are re-pointed
+     * by this replay's sweep, as a reversal's (#7723). With no op to replay,
+     * the sweep alone runs.
+     */
+    reversalUpstreams?: readonly string[];
+    /**
+     * go-to-k/cdkd#7725: records the sweep never updates in place: a failed
+     * delete-first replacement's record, still naming the old copy it
+     * deleted, whose own re-create is pending or runs after this replay.
+     */
+    heldReaders?: ReadonlySet<string>;
   } = {}
 ): Promise<RollbackReplayResult> {
   const orphanLogicalIds = options.orphanLogicalIds ?? new Set<string>();
@@ -179,7 +192,9 @@ export async function replayRollbackUnbound(
       interrupted: result.interrupted || options.isInterrupted?.() === true,
     });
 
-  if (operations.length === 0) {
+  // go-to-k/cdkd#7725: a sweep alone, for a failed-op re-create's readers.
+  const sweepOnly = operations.length === 0 && (options.reversalUpstreams?.length ?? 0) > 0;
+  if (operations.length === 0 && !sweepOnly) {
     ctx.logger.info('No completed operations to roll back.');
     await runCleanups();
     // go-to-k/cdkd#4408: a failed-only segment's removals (see below).
@@ -187,8 +202,10 @@ export async function replayRollbackUnbound(
     return result;
   }
 
-  ctx.logger.info(`Rolling back ${operations.length} completed operation(s)...`);
-  ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
+  if (!sweepOnly) {
+    ctx.logger.info(`Rolling back ${operations.length} completed operation(s)...`);
+    ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
+  }
 
   // ONE resolver for the whole replay, mirroring `replayFailedOperations`.
   // It re-resolves the redacted `{{resolve:secretsmanager:...}}` expressions the
@@ -365,7 +382,7 @@ export async function replayRollbackUnbound(
   // or re-checked once its op ran.
   const pendingOps = new Set(operations.map((o) => o.logicalId));
   // The reversals that moved their readers off a copy AWS no longer holds.
-  const reversalUpstreams = new Set<string>();
+  const reversalUpstreams = new Set<string>(options.reversalUpstreams ?? []);
   /**
    * go-to-k/cdkd#7723: a reversal that brought the old copy back under a NEW
    * physical id (an AWS-generated one) moves every reader off the ids AWS no
@@ -416,7 +433,10 @@ export async function replayRollbackUnbound(
     // A reader whose own revert failed or was skipped is left for the re-run
     // that reverts it (reported with the failure, named after the replay):
     // moving its failed deploy's configuration would record neither version.
-    const leftForRerun = new Set([...failedOps].map((failed) => failed.logicalId));
+    const leftForRerun = new Set([
+      ...[...failedOps].map((failed) => failed.logicalId),
+      ...(options.heldReaders ?? []),
+    ]);
     const { repoint, ambiguous, nested } = readersToRepoint(
       stateResources,
       reversalUpstreams,
@@ -593,8 +613,10 @@ export async function replayRollbackUnbound(
     result.revisionMoves = revisionMoves;
   }
 
-  ctx.logger.info('Rollback completed. Some resources may remain if deletion failed.');
-  ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
+  if (!sweepOnly) {
+    ctx.logger.info('Rollback completed. Some resources may remain if deletion failed.');
+    ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
+  }
   if (regenerated.size > 0) result.regeneratedSecrets = regenerated;
   return result;
 }

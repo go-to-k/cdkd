@@ -9,7 +9,9 @@
    create makes after an AWS read).  #7723 (found by the traits property
    test, `deploy-traits-properties`, which this model's per-logical-id `st`
    missed): the rollback's reversal re-creates P under a NEW physical id,
-   and C's record still named the copy AWS deleted.
+   and C's record still named the copy AWS deleted.  #7725 (the same
+   property): so did the failed-op replay's re-create of a deleted old copy
+   (the `rbFail` arm).
 
    Cited files (each short citation below resolves to one of these; the
    tla-sync gate in .markgate.yml covers every one):
@@ -22,6 +24,7 @@
      src/provisioning/refuse-create.ts
      src/deployment/rollback-executor/plan.ts
      src/deployment/rollback-executor/replay-completed.ts
+     src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
      src/deployment/rollback-executor/replay-orphan-delete.ts
      src/deployment/rollback-executor/replay-retry.ts
      src/deployment/rollback-executor/revision-readers.ts
@@ -37,7 +40,7 @@
      fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:103 sortRollbackCreates), best-effort continue
-              (replay-completed.ts:813); each delete retried by
+              (replay-completed.ts:833); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:308,
               replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
@@ -75,13 +78,31 @@
                       arm opens with the failed forward's own delete-first
                       replacement (`fwdRep`: a new copy, C updated onto it or
                       not reached); after the re-create the replay re-points
-                      C (`rp`, replay-completed.ts:414 `sweepReaders`, the
+                      C (`rp`, replay-completed.ts:429 `sweepReaders`, the
                       substitution revision-readers.ts `noteReversalMove` /
                       `readersToRepoint`), and a reversal that fails while
                       the forward's copy is still live re-points C onto that
-                      copy (replay-completed.ts:349).          RepointReaders
+                      copy (replay-completed.ts:366).          RepointReaders
                       (TRUE on main; FALSE = main before #7723, the
                       `R-7723-prefix` witness).
+              rbFail  the rollback of a failed delete-first replacement:
+                      the forward deleted P's old copy and its new copy's
+                      create failed (`fwdFail`: no new copy, the record
+                      still names the deleted id, C never reached).  The
+                      failed-op replay re-creates P from the journaled
+                      record under a new id
+                      (replay-failed-replaced-deleted.ts:249), notes the move
+                      (:335 `noteRecreatedOldMove`), and the reader sweep
+                      re-points C (`rp`, replay-completed.ts:429, seeded by
+                      `reversalUpstreams`).                 RepointRecreated
+                      (TRUE on main; FALSE = main before #7725, the
+                      `R-7725-prefix` witness).  No refusal fires: that
+                      re-create runs no pre-flight, and the old copy is
+                      already gone (the accepted risk of destroy-then-create).
+                      The other half of #7725 (a re-create naming a second
+                      delete-first producer that the completed-op replay
+                      re-creates) needs two replaced resources and is
+                      checked by the property test, not here.
               The rollback's create-first route deletes the new copy
                       only after its create collided
                       (replay-reverse-replacement/recreate.ts:346 -> :664),
@@ -129,7 +150,8 @@ EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
-          RefuseRead, RetryConflict, ConflictBudget, RepointReaders
+          RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
+          RepointRecreated
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -155,7 +177,7 @@ Init ==
   /\ pend \in BOOLEAN /\ inuse \in BOOLEAN /\ fFails \in BOOLEAN
   /\ refuse \in BOOLEAN
   /\ refuseRead \in IF RefuseRead THEN BOOLEAN ELSE {FALSE}
-  /\ arm \in {"deploy", "rbRev"}
+  /\ arm \in {"deploy", "rbRev", "rbFail"}
   /\ conf \in BOOLEAN /\ cw = (IF conf THEN Bound ELSE 0) /\ catt = 0
   /\ envT = 0 /\ hardFails = {} /\ p2bad = FALSE /\ ended = "none"
   /\ gen = 0 /\ cref = 0
@@ -196,10 +218,11 @@ AwsOutcome(o) ==
 \* pre-flight op ("preR") trait 6, whose reads still see the old copy, which
 \* it counts as the stack's own (so the old copy never refuses it).
 Outcome(o) ==
-  IF o.k = "fwdRep" THEN "ok"
+  IF o.k \in {"fwdRep", "fwdFail"} THEN "ok"
   ELSE IF o.k = "pre" THEN IF refuse THEN "refused" ELSE "ok"
   ELSE IF o.k = "preR" THEN IF refuseRead THEN "refused" ELSE "ok"
-  ELSE IF o.k = "cr" /\ phase = "replace" /\ (refuse \/ refuseRead) THEN "refused"
+  ELSE IF o.k = "cr" /\ phase = "replace" /\ arm # "rbFail" /\ (refuse \/ refuseRead)
+    THEN "refused"
   ELSE IF o.k \in {"del", "delOld"} /\ Exists(o.r) /\ cw > 0 THEN "conflict"  \* trait 7
   ELSE AwsOutcome(o)
 
@@ -247,6 +270,12 @@ Apply(o) ==
     [] o.k = "fwdRep" -> /\ UNCHANGED <<aws, tm, pc, st, created>>
                          /\ gen' = gen + 1
                          /\ cref' \in {cref, gen + 1}
+    \* The failed forward's delete-first replacement of P whose new copy's
+    \* create failed (#7725): the old copy is gone, the record still names it
+    \* (st unchanged), no new id was minted, C was never reached.
+    [] o.k = "fwdFail" -> /\ aws' = [aws EXCEPT !["P"] = "none"]
+                          /\ tm' = [tm EXCEPT !["P"] = 0]
+                          /\ UNCHANGED <<pc, st, created, gen, cref>>
 
 Rev(s) == [i \in 1..Len(s) |-> s[Len(s) - i + 1]]
 DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
@@ -254,6 +283,10 @@ DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
 \* The destroy-then-create arm's ops.  The rollback reversal ends at the
 \* re-create: the rollback's other ops do not touch P.
 ReplaceOps ==
+  IF arm = "rbFail"
+    THEN << Op("fwdFail","P"), Op("cr","P") >>
+         \o (IF RepointRecreated THEN << Op("rp","C") >> ELSE << >>)
+  ELSE
   (IF arm = "rbRev" THEN << Op("fwdRep","P") >> ELSE << >>)
   \o (IF PreFlight THEN << Op("pre","P") >> ELSE << >>)
   \o (IF PreFlightReads THEN << Op("preR","P") >> ELSE << >>)
@@ -334,7 +367,7 @@ TypeOK ==
   /\ phase \in {"fwd", "rb", "destroy", "replace", "done"}
   /\ aws \in [Res -> {"none", "pending", "active", "deleting"}]
   /\ att \in 0..10 /\ catt \in 0..10 /\ conf \in BOOLEAN
-  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev"}
+  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev", "rbFail"}
   /\ gen \in 0..4 /\ cref \in 0..4
 
 \* P1: at the end, everything existing in AWS is recorded.
@@ -356,12 +389,13 @@ P3destroy == (phase = "done" /\ ended = "destroy"
 \* not a refusal.
 RefusedReplacementKeepsOld ==
   (\E h \in hardFails : h.cause = "refused") => (Exists("P") /\ st["P"])
-\* ReaderOnLiveCopy (#7723): at the end, a live C whose record stands names
-\* P's live, recorded copy, never a physical id AWS deleted.  Read on every
-\* path but the deploy arm's failure, which the rbRev arm's rollback reverses
-\* (that failed deploy is where the rbRev arm starts: `fwdRep`).
+\* ReaderOnLiveCopy (#7723, #7725): at the end, a live C whose record stands
+\* names P's live, recorded copy, never a physical id AWS deleted.  Read on
+\* every path but the deploy arm's failure, which the rbRev / rbFail arms'
+\* rollback reverses (that failed deploy is where they start: `fwdRep`,
+\* `fwdFail`).
 ReaderOnLiveCopy ==
-  (phase = "done" /\ (ended # "replace" \/ arm = "rbRev")
+  (phase = "done" /\ (ended # "replace" \/ arm \in {"rbRev", "rbFail"})
    /\ st["C"] /\ Exists("C") /\ st["P"] /\ Exists("P"))
     => cref = gen
 \* P4: every path ends.

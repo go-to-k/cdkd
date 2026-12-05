@@ -44,6 +44,7 @@ import { createWithRollbackRetry, recordedPropertiesAfterReplayCreate } from './
 import { redactRollbackRecord, type ReplayResolvers } from './replay-secrets.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import type {
+  CompletedOperation,
   FailedOperation,
   FailedOpActionKind,
   FailedOpReplayResult,
@@ -53,6 +54,11 @@ import { isReplacementOrphan } from './plan.js';
 import { deletesNewCopy, newCopyVerdict, type NewCopyVerdict } from './plan/new-copy.js';
 import type { ReplayFailedOperationsOptions } from './replay-failed-checks.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../provisioning/lambda-pending-functions.js';
+import {
+  noteReversalMove,
+  withMovedDependencyValues,
+  type RevisionMoves,
+} from './revision-readers.js';
 
 /** What both arms read from `replayFailedOperations`' iteration. */
 export interface ReplacedDeletedScope {
@@ -65,7 +71,10 @@ export interface ReplacedDeletedScope {
   mask: MaskerFn;
   secrets: RecordedSecretValues;
   resolver: ReplayResolvers;
-  options: Pick<ReplayFailedOperationsOptions, 'forDestroy' | 'isInterrupted' | 'afterOp'>;
+  options: Pick<
+    ReplayFailedOperationsOptions,
+    'forDestroy' | 'isInterrupted' | 'afterOp' | 'revisionMoves'
+  >;
   /**
    * go-to-k/cdkd#7340: what became of the new copy the replacement left (its
    * journaled orphan), which may hold the old resource's name. `none`: no
@@ -177,7 +186,9 @@ export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?:
 export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Promise<void> {
   const { op, stateResources, ctx, mask, secrets } = s;
   const { logger } = ctx;
-  const prev = op.previousState!;
+  // go-to-k/cdkd#7725: sent (and recorded) with the ids this rollback restored
+  // for its dependencies, never the ones the forward deleted.
+  const prev = withMovedDependencies(op.previousState!, s.options.revisionMoves);
   if (
     !requireRestorableBaseline(prev.properties, logger, {
       logicalId: op.logicalId,
@@ -319,6 +330,9 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
   logger.info(
     safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} re-created as ${mask(String(displayPhysicalId(oldType, createResult.physicalId)))}`
   );
+  // go-to-k/cdkd#7725: its readers move onto the re-created id, before the
+  // save that follows, as the completed-op reversal's (#7723).
+  noteRecreatedOldMove(s);
   await s.options.afterOp?.(op.logicalId);
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
@@ -328,4 +342,66 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
     resourceType: oldType,
     ...(provisionedBy && { provisionedBy }),
   });
+}
+
+/** `record` with the moved values of its dependencies replaced (go-to-k/cdkd#7725). */
+function withMovedDependencies(
+  record: ResourceState,
+  moves: RevisionMoves | undefined
+): ResourceState {
+  if (moves === undefined) return record;
+  const properties = withMovedDependencyValues(record, record.properties, moves);
+  return properties === record.properties ? record : { ...record, properties };
+}
+
+/**
+ * go-to-k/cdkd#7725: note the move a re-created old copy made, from the id
+ * the forward deleted (`op.physicalId`) to the one its record names now, in
+ * the driver's moves map, and name it among the replay's `movedUpstreams`, so
+ * the reader sweep (#7723) re-points every reader left on the deleted id. Run
+ * after the re-create, and on a re-run that finds the record already moved
+ * (the moves live only in memory). Nothing when the id came back unchanged (a
+ * name-based id). An id too short to match safely names its readers instead.
+ */
+export function noteRecreatedOldMove(
+  s: Pick<ReplacedDeletedScope, 'op' | 'stateResources' | 'ctx' | 'result' | 'stackName'> & {
+    options: Pick<ReplayFailedOperationsOptions, 'revisionMoves'>;
+  }
+): void {
+  const { op, stateResources } = s;
+  const moves = s.options.revisionMoves;
+  const prev = op.previousState;
+  if (moves === undefined || prev === undefined) return;
+  const after = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  if (typeof after?.physicalId !== 'string' || after.physicalId === op.physicalId) return;
+  const reversal: CompletedOperation = {
+    logicalId: op.logicalId,
+    changeType: 'UPDATE',
+    resourceType: prev.resourceType,
+    physicalId: after.physicalId,
+    previousState: prev,
+  };
+  const moved = noteReversalMove(moves, reversal, stateResources, undefined);
+  if (moved === 'unmatchable') {
+    const readers = Object.entries(stateResources)
+      .filter(
+        ([id, record]) =>
+          id !== op.logicalId &&
+          Array.isArray(record?.dependencies) &&
+          record.dependencies.includes(op.logicalId)
+      )
+      .map(([id]) => id)
+      .sort();
+    if (readers.length > 0) {
+      s.ctx.logger.warn(
+        safeMsg`Rollback re-created ${shownLogicalId(op.logicalId)} under a new physical id that cannot be matched safely in its readers' records, so ${readers.map(shownLogicalId).join(', ')} may still reference the copy it replaced. Run ${proseQuoted(cdkdRemedy('cdkd deploy', s.stackName))} to move them to the current one.`
+      );
+    }
+  }
+  if (moved !== 'none' && moves.has(op.logicalId)) {
+    const upstreams = (s.result.movedUpstreams ??= []);
+    if (!upstreams.includes(op.logicalId)) upstreams.push(op.logicalId);
+  }
 }

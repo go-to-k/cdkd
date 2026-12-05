@@ -33,6 +33,7 @@ import {
   failedOpOwnRecord,
   recordUnderIdIsNotOwn,
   recheckMismatchedFailedCreate,
+  recreatesDeletedOld,
 } from './plan.js';
 import {
   createOpMasker,
@@ -73,7 +74,11 @@ import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
-import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
+import {
+  NewCopyTracker,
+  noteRecreatedOldMove,
+  replayReplacedDeleted,
+} from './replay-failed-replaced-deleted.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 
 /**
@@ -179,6 +184,10 @@ export async function replayFailedOperationsUnbound(
             `  Rollback: failed ${safe(op.changeType)} of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
               `left nothing to revert, skipping`
           );
+          // go-to-k/cdkd#7725: an old copy an earlier run (or a newer
+          // segment) already re-created: the move lives only in memory, so it
+          // is rebuilt for the reader sweep and the reverts that follow.
+          if (recreatesDeletedOld(op)) noteRecreatedOldMove({ ...skipScope, op, options });
           break;
         }
 

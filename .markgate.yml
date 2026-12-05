@@ -284,6 +284,7 @@ gates:
       - "src/deployment/rollback-executor/plan/replay-order.ts"
       - "src/deployment/rollback-executor/replay-completed.ts"
       - "src/deployment/rollback-executor/replay-failed.ts"
+      - "src/deployment/rollback-executor/replay-failed-replaced-deleted.ts"
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"
       - "src/deployment/rollback-executor/replay-orphan-delete.ts"
       - "src/deployment/rollback-executor/replay-retry.ts"

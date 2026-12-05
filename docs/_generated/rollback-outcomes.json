@@ -662,6 +662,10 @@
       "meaning": "proven-orphan deletes that left part of what they wrote: handled, counted in warnings"
     },
     {
+      "field": "movedUpstreams",
+      "meaning": "failed-op re-creates of a deleted old copy that moved its id: the reader sweep re-points their readers; `cdkd rollback` keeps each such op on a kept segment so a re-run rebuilds the move"
+    },
+    {
       "field": "orphaned",
       "meaning": "resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans`"
     },

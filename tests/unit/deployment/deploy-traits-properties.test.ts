@@ -73,12 +73,10 @@
  * once AWS accepts again (`heal`). The deploy may run over older segments a
  * failed automatic rollback kept (`overKeptSegments`, go-to-k/cdkd#7726),
  * which the rollback replays too. The re-run must converge
- * (go-to-k/cdkd#7723): it never sends AWS an id a rollback replaced by a live
- * copy, and leaves no reader the first run left. Out of scope: the failed-op
- * replay's re-create of a failed delete-first replacement, which takes no
- * reader moves (its CREATE naming a deleted producer is not read as a
- * violation). That is a real bug, pinned by the `it.fails` cases at the end
- * of this file; widen the generator when it is fixed.
+ * (go-to-k/cdkd#7723, #7725): it never sends AWS an id a rollback replaced by
+ * a live copy (in an update, or in the failed-op replay's re-create of a
+ * failed delete-first replacement's old copy), and leaves no reader on a
+ * deleted copy, whichever command left it.
  *
  * Beyond the model (one pair, one path per run): up to 5 resources with
  * random edges, concurrent creates and deletes in a random order, several
@@ -357,11 +355,9 @@ interface Fired {
    */
   lostBeforeRefusal: boolean;
   /**
-   * The deleted physical ids an UPDATE named (`missingProducer`). Not a
-   * create's: the failed-op replay's re-create of a failed delete-first
-   * replacement's old copy still names its producer's id from before an
-   * earlier run re-created that producer (a known residual of #7723: the
-   * failed-op replay takes no reader moves).
+   * The deleted physical ids a create or an update named (`missingProducer`):
+   * a re-create of a failed delete-first replacement's old copy is sent the
+   * ids the rollback restored too (go-to-k/cdkd#7725).
    */
   missing: Array<{ pid: string; reader: string }>;
 }
@@ -435,7 +431,7 @@ class FakeAws {
       const producer = this.live.get(pid);
       const st = producer === undefined ? 'gone' : this.status(producer);
       if (st === 'gone' || st === 'deleting') {
-        if (by === 'update') this.fired.missing.push({ pid, reader: logicalId });
+        this.fired.missing.push({ pid, reader: logicalId });
         this.refuse(
           'missingProducer',
           awsSdkError(`Invalid request: the referenced resource ${pid} was not found`, 'InvalidRequestException')
@@ -794,8 +790,9 @@ class World {
 
   /**
    * Whether a reader left on a deleted copy is excused. A re-run of `cdkd
-   * rollback` (`rerun`) must converge: a reader the previous rollback run
-   * left is not excused there, only one an earlier deploy left.
+   * rollback` (`rerun`) must converge: no reader is excused there, whoever
+   * left it (go-to-k/cdkd#7725: the failed-op re-create moves its readers
+   * too), unless one of its producers is lost outright.
    */
   excused(logicalId: string, rerun: boolean): boolean {
     const by = this.leftBy.get(logicalId);
@@ -811,7 +808,7 @@ class World {
         return id === undefined || !live.has(id);
       });
     if (lostProducer && by !== undefined) return true;
-    return rerun ? by === 'other' : by !== undefined;
+    return !rerun && by !== undefined;
   }
 
   private existing(): Live[] {
@@ -1552,11 +1549,11 @@ describe('cdkd under AWS timing traits (specs/tla/traits/CdkdTraits.tla)', () =>
 });
 
 /**
- * Known bugs the property surfaced and narrows out of its generator (see the
- * header's "Out of scope"). Each case states the CORRECT outcome and fails
- * today; flip it to `it` with the fix.
+ * Shapes the property surfaced, each minimised to its smallest command
+ * sequence and pinned on both its correct outcome. The generator covers them
+ * since their fixes (go-to-k/cdkd#7725, #7726).
  */
-describe('traits property: known failures', () => {
+describe('traits property: minimised shapes', () => {
   const immediate = {
     schedule: <T>(p: Promise<T>) => p,
     waitFor: <T>(p: Promise<T>) => p,
@@ -1573,20 +1570,16 @@ describe('traits property: known failures', () => {
   const liveRefs = (world: World, logicalId: string): string[] | undefined =>
     world.aws.live.get(world.recorded().get(logicalId)!)?.refs;
 
-  // (A) The failed-op replay's re-create of a failed delete-first
-  // replacement's old copy takes no reader moves. R0 and R1 are delete-first,
-  // R1 reads R0; one deploy replaces both: R0's old copy is deleted and a new
-  // one made (a completed op), R1's old copy is deleted and its new one's
-  // create is refused (R1's name is held: a failed op flagged
-  // `oldDeletedBeforeCreate`). `cdkd rollback` replays the failed ops BEFORE
-  // the completed ones (src/cli/commands/rollback/replay.ts:764 vs :826, where
-  // only the latter gets `revisionMoves`), and the re-create sends
-  // `op.previousState.properties` as journaled
-  // (src/deployment/rollback-executor/replay-failed-replaced-deleted.ts:201-202,
-  // no `substituteRevisions`): R1's old copy is re-created naming R0's deleted
-  // old copy, which AWS refuses. R0's reversal then re-creates R0 under a new
-  // id; every re-run sends the same deleted id again, so R1 is never restored.
-  it.fails('(A) a re-created old copy names its producer as the rollback restored it, not the id the forward deleted', async () => {
+  // (A) go-to-k/cdkd#7725, the failed-op replay's re-create of a failed
+  // delete-first replacement's old copy. R0 and R1 are delete-first, R1 reads
+  // R0; one deploy replaces both: R0's old copy is deleted and a new one made
+  // (a completed op), R1's old copy is deleted and its new one's create is
+  // refused (R1's name is held: a failed op flagged `oldDeletedBeforeCreate`).
+  // Before the fix `cdkd rollback` re-created R1 before R0's reversal, sending
+  // R0's deleted id as journaled, which AWS refused on every re-run. Now that
+  // re-create runs after the completed ops (`failedOpsAfterCompleted`) and is
+  // sent the id R0's reversal recorded (`withMovedDependencyValues`).
+  it('(A) a re-created old copy names its producer as the rollback restored it, not the id the forward deleted', async () => {
     const sc: Scenario = {
       n: 2,
       deps: [[], [0]],
@@ -1605,13 +1598,11 @@ describe('traits property: known failures', () => {
     expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
   });
 
-  // (A, second half) Its re-created copy gets a new physical id, and no reader
-  // is moved onto it: `recreateFailedReplacedDeleted` records the new id
-  // (replay-failed-replaced-deleted.ts:276-281) but notes no move
-  // (`noteReversalMove`, revision-readers.ts:256, is only called from the
-  // completed-op replay). R1 is left on R0's deleted copy while `cdkd rollback`
-  // reports success and drops the journal.
-  it.fails('(A) readers of a re-created old copy are moved onto its new id', async () => {
+  // (A, second half) Its re-created copy gets a new physical id. Before the
+  // fix no reader moved onto it, and R1 was left on R0's deleted copy while
+  // `cdkd rollback` reported success. The re-create now notes its move
+  // (`noteRecreatedOldMove`) and the reader sweep re-points R1.
+  it('(A) readers of a re-created old copy are moved onto its new id', async () => {
     const sc: Scenario = {
       n: 2,
       deps: [[], [0]],
@@ -1630,21 +1621,83 @@ describe('traits property: known failures', () => {
     expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
   });
 
-  // (B) Two segments, each with the SAME failed delete-first replacement of
+  // (A) on a re-run: the first `cdkd rollback` re-creates R0's old copy, but
+  // R1's re-point is refused (the re-created copy's principal never
+  // propagates). The re-run finds R0 already re-created: the move lives only
+  // in memory, so it is rebuilt there (the handled op is kept on the kept
+  // segment), and R1 is moved.
+  it('cli: (A) a re-run moves the reader a refused re-point left on the deleted copy', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'generic'],
+      traits: [{ ...none, asyncDel: LONG }, none],
+      concurrency: 1,
+      cmds: [plain([false, false]), { ...plain([true, false]), noRollback: true }],
+    };
+    const world = new World(++worlds, sc);
+    world.aws.sched = immediate;
+    await runCommands(world, sc, immediate);
+    sc.traits[0] = { ...none, prop: LONG };
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback', heal: true }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:error/);
+    expect(world.recorded().get('R0')).not.toBe('R0-000001');
+    expect(liveRefs(world, 'R1')).toEqual(['R0-000001']);
+    sc.traits[0] = none;
+    world.aws.sleep(LONG);
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:ok refusals=\[\]$/);
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
+  });
+
+  // (A) on the automatic rollback: a name held past the deploy's create
+  // budget (`asyncDel` below), freed within the rollback re-create's retries,
+  // so the deploy fails after the delete and its own rollback re-creates the
+  // old copy.
+  const PAST_FORWARD_BUDGET = 1_000_000;
+  it('auto: (A) a re-created old copy names its producer as the rollback restored it', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'deleteFirst'],
+      traits: [none, { ...none, asyncDel: PAST_FORWARD_BUDGET }],
+      concurrency: 1,
+      cmds: [plain([false, false]), plain([true, true])],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^d1:error/);
+    expect(world.trace.join('\n')).not.toMatch(/missingProducer/);
+    expect(world.recorded().get('R0')).not.toBe('R0-000001');
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
+  });
+
+  it('auto: (A) readers of a re-created old copy are moved onto its new id', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'generic'],
+      traits: [{ ...none, asyncDel: PAST_FORWARD_BUDGET }, none],
+      concurrency: 1,
+      cmds: [plain([false, false]), plain([true, false])],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^d1:error/);
+    expect(world.recorded().get('R0')).not.toBe('R0-000001');
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
+  });
+
+  // (B) go-to-k/cdkd#7726. Two segments, each with the SAME failed delete-first replacement of
   // R0 (its name held past every budget): the automatic rollback of deploy 1
   // fails and keeps its segment, then a `--no-rollback` deploy 2 fails the
   // same way on top (CdkdJournal.tla DeployStart: the journal is advisory).
   // Once AWS frees the name, `cdkd rollback` replays the newest segment and
-  // re-creates R0 under a new id. The older segment's op was selected for a
-  // PLAIN rollback as a re-create (src/cli/commands/rollback/render.ts:458-462,
-  // `recreatesDeletedOld`), but the record moved, so the classifier
-  // (src/deployment/rollback-executor/plan/failed-ops.ts:125) falls through to
-  // `revert-failed-update` (:149), a `--revert-failed`-only force-revert: it
-  // updates the re-created copy in place (replay-failed.ts:781-786) and
-  // records `op.previousState` (replay-failed.ts:825), whose physical id is
-  // the deleted one (an in-place result keeps the restored id,
-  // replay-retry.ts:586). The rollback reports success and drops the journal;
-  // state names the deleted copy, and the live one is named nowhere (P1).
+  // re-creates R0 under a new id. Before the fix the older segment's op fell
+  // through to the `--revert-failed`-only force-revert, which recorded the
+  // deleted id over the live copy (P1). It is now skipped as already
+  // re-created (`classifyFailedOp`).
   it("(B) an older segment's failed replacement of a resource a newer segment re-created leaves it tracked", async () => {
     const sc: Scenario = {
       n: 1,

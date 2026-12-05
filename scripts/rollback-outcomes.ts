@@ -42,6 +42,8 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
   rolledBackCreates: "CREATEs taken back: the caller retires each logical id's name generation",
   regeneratedSecrets: 'secrets whose revert regenerated their value: later failed-op reverts read the new value',
   revisionMoves: "revision types whose revert registered a new revision: the save moves the stack's recorded outputs",
+  movedUpstreams:
+    'failed-op re-creates of a deleted old copy that moved its id: the reader sweep re-points their readers; `cdkd rollback` keeps each such op on a kept segment so a re-run rebuilds the move',
   remainingFailedOps:
     'failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment',
   leftInPlace: 'proven-orphan deletes that left part of what they wrote: handled, counted in warnings',

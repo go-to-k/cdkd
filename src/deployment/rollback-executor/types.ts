@@ -650,6 +650,13 @@ export interface FailedOpReplayResult extends RollbackReplayResult {
    * remedy, so a caller adds no `--revert-failed` advice for them.
    */
   deletedOutsideOps?: FailedOperation[];
+  /**
+   * go-to-k/cdkd#7725: the logical ids whose deleted old copy this replay
+   * re-created under a new physical id (or found re-created, on a re-run),
+   * each noted in the driver's `revisionMoves`: the reader sweep re-points
+   * their readers (`replayRollback`'s `reversalUpstreams`).
+   */
+  movedUpstreams?: string[];
 }
 
 /** Outcome of replaying a list of ops (one journal segment). */

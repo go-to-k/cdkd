@@ -1,6 +1,7 @@
 import type { ResourceState } from '../../../types/state.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import {
+  type CompletedOperation,
   type RollbackExecutorContext,
   type FailedOperation,
   type FailedOpActionKind,
@@ -11,7 +12,8 @@ import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
-import { isTypeChangeOp } from './classify.js';
+import { isReplacementOp, isTypeChangeOp } from './classify.js';
+import { seedsDeleteFirstGuard } from './delete-first.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
 
 /**
@@ -179,6 +181,74 @@ export function recreatesDeletedOld(op: FailedOperation): boolean {
     op.oldDeletedBeforeCreate === true &&
     op.previousState !== undefined
   );
+}
+
+/**
+ * go-to-k/cdkd#7725: whether `op` re-creates a deleted old copy whose old
+ * record depends on a resource a completed op of the same segment replaced:
+ * that reversal may re-create the producer under a new physical id, so this
+ * re-create runs after the completed-op replay and is sent the id it
+ * recorded (`revisionMoves`), never the one the forward deleted. Every other
+ * failed op keeps its place, before the completed ops.
+ */
+export function recreateAwaitsCompletedReversal(
+  op: FailedOperation,
+  completedOps: readonly CompletedOperation[]
+): boolean {
+  if (!recreatesDeletedOld(op)) return false;
+  const deps = op.previousState!.dependencies;
+  if (!Array.isArray(deps) || deps.length === 0) return false;
+  return completedOps.some(
+    (c) => c.logicalId !== op.logicalId && deps.includes(c.logicalId) && isReplacementOp(c)
+  );
+}
+
+/**
+ * go-to-k/cdkd#7725: the failed ops that run after the completed-op replay:
+ * each re-create {@link recreateAwaitsCompletedReversal} defers, with the
+ * replacement orphans (its new copy) whose delete it waits for, in journal
+ * order, so the re-create still meets its new copy's verdict
+ * (`NewCopyTracker`).
+ */
+export function failedOpsAfterCompleted(
+  failedOps: readonly FailedOperation[],
+  completedOps: readonly CompletedOperation[]
+): FailedOperation[] {
+  const recreates = failedOps.filter((op) => recreateAwaitsCompletedReversal(op, completedOps));
+  if (recreates.length === 0) return [];
+  return failedOps.filter(
+    (op) =>
+      recreates.includes(op) ||
+      (isReplacementOrphan(op) &&
+        recreates.some(
+          (r) => r.logicalId === op.logicalId && r.physicalId === op.replacedPhysicalId
+        ))
+  );
+}
+
+/**
+ * go-to-k/cdkd#7725: the records the completed-op replay's reader sweep
+ * leaves alone: each deferred op's (it runs after), and each failed
+ * delete-first replacement's whose record still names the old copy it
+ * deleted (an in-place update there addresses nothing; its re-create is
+ * pending or was never selected). Read after the first failed-op pass.
+ */
+export function heldFromSweep(
+  deferred: readonly FailedOperation[],
+  segmentFailedOps: readonly FailedOperation[],
+  stateResources: Record<string, ResourceState>
+): Set<string> {
+  return new Set([
+    ...deferred.map((op) => op.logicalId),
+    ...segmentFailedOps
+      .filter(
+        (op) =>
+          seedsDeleteFirstGuard(op) &&
+          Object.hasOwn(stateResources, op.logicalId) &&
+          stateResources[op.logicalId]?.physicalId === op.physicalId
+      )
+      .map((op) => op.logicalId),
+  ]);
 }
 
 /**

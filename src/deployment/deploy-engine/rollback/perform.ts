@@ -7,7 +7,13 @@ import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
 } from '../../rollback-executor/regenerated-secrets.js';
-import { recreatesDeletedOld, seedsDeleteFirstGuard } from '../../rollback-executor/plan.js';
+import {
+  failedOpsAfterCompleted,
+  heldFromSweep,
+  recreatesDeletedOld,
+  seedsDeleteFirstGuard,
+} from '../../rollback-executor/plan.js';
+import type { RevisionMoves } from '../../rollback-executor/revision-readers.js';
 import { snapshotSurvivorIdentities } from '../../rollback-executor/replaced-survivor.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
 import type {
@@ -22,6 +28,7 @@ import { type SettledNestedRows, withNestedRevertRun } from '../../nested-child-
 import {
   type CompletedOperation,
   type FailedOperation,
+  type FailedOpReplayResult,
   demoteSupersededOrphans,
   isJournaledOrphan,
   replacementNeverSwapped,
@@ -194,27 +201,97 @@ export async function performRollback(
   const runId = deps.options.eventRecorder?.runId;
   // go-to-k/cdkd#6621: who holds each bucket survivor, before any revert writes.
   await snapshotSurvivorIdentities(ctx, completedOperations);
+  // go-to-k/cdkd#7725: one moves map for every replay below (#7292 / #7723).
+  const revisionMoves: RevisionMoves = new Map();
+  // go-to-k/cdkd#7725: a re-create of a deleted old copy whose producer a
+  // completed op's reversal may re-create runs after that replay, as in
+  // `cdkd rollback` (with its new copy's orphan).
+  const lateOps = failedOpsAfterCompleted(orphanOps, completedOperations);
+  const firstOps = orphanOps.filter((op) => !lateOps.includes(op));
   const { result, failed, unsettled, run } = await withNestedRevertRun(runId, async (scope) => {
+    /**
+     * go-to-k/cdkd#7725: the deferred re-creates, after the completed-op
+     * replay noted its moves, then a sweep of their own readers.
+     */
+    const replayLateRecreates = async (ops: FailedOperation[]): Promise<FailedOpReplayResult> => {
+      const late = await withPrintingSecrets(
+        replayPrintingBag(
+          deps,
+          ops.map((op) => ({ ...op, properties: op.attemptedProperties })),
+          stateResources
+        ),
+        () =>
+          replayFailedOperations(ops, stateResources, stackName, ctx, {
+            emitEnvelope: false,
+            inlinePolicyWriters,
+            revisionMoves,
+            isInterrupted: () => deps.userInterrupted(),
+          })
+      );
+      if ((late.movedUpstreams ?? []).length > 0 && !late.interrupted) {
+        const swept = await replayRollback([], stateResources, stackName, ctx, {
+          inlinePolicyWriters,
+          isInterrupted: () => deps.userInterrupted(),
+          revisionMoves,
+          reversalUpstreams: late.movedUpstreams ?? [],
+          heldReaders: heldFromSweep([], failedOperations, stateResources),
+        });
+        late.failures += swept.failures;
+        late.warnings += swept.warnings;
+        late.interrupted ||= swept.interrupted;
+      }
+      return late;
+    };
+    /** Both failed-op passes as one result; a late op never reached stays pending. */
+    const mergeFailed = (
+      first: FailedOpReplayResult | undefined,
+      late: FailedOpReplayResult | undefined
+    ): FailedOpReplayResult | undefined => {
+      if (lateOps.length === 0) return first;
+      const lateResult = late ?? {
+        failures: 0,
+        warnings: 0,
+        skipped: 0,
+        interrupted: true,
+        orphaned: [],
+        rolledBackCreates: [],
+        remainingFailedOps: lateOps,
+        leftInPlace: 0,
+      };
+      if (first === undefined) return lateResult;
+      return {
+        ...first,
+        failures: first.failures + lateResult.failures,
+        warnings: first.warnings + lateResult.warnings,
+        skipped: first.skipped + lateResult.skipped,
+        interrupted: first.interrupted || lateResult.interrupted,
+        orphaned: [...first.orphaned, ...lateResult.orphaned],
+        rolledBackCreates: [...first.rolledBackCreates, ...lateResult.rolledBackCreates],
+        remainingFailedOps: [...first.remainingFailedOps, ...lateResult.remainingFailedOps],
+        leftInPlace: first.leftInPlace + lateResult.leftInPlace,
+      };
+    };
     // The failed op is the newest work of the failed deploy, so it goes first
     // — as in `cdkd rollback`: it may depend on what the completed CREATEs
     // made, never the reverse.
-    const failedResult =
-      orphanOps.length > 0
+    const failedFirst =
+      firstOps.length > 0
         ? // go-to-k/cdkd#3869: the orphans' deletes run under a PRINTING bag,
           // so a provider's delete lines mask a name derived from a secret,
           // and the context's events mask a name an orphan READ from a record.
           await withPrintingSecrets(
             replayPrintingBag(
               deps,
-              orphanOps.map((op) => ({ ...op, properties: op.attemptedProperties })),
+              firstOps.map((op) => ({ ...op, properties: op.attemptedProperties })),
               stateResources
             ),
             () =>
-              replayFailedOperations(orphanOps, stateResources, stackName, ctx, {
+              replayFailedOperations(firstOps, stateResources, stackName, ctx, {
                 // `replayRollback` emits no envelope over zero ops (a failed-only
                 // attempt), so this replay owns it then.
                 emitEnvelope: completedOperations.length === 0,
                 inlinePolicyWriters,
+                revisionMoves,
               })
           )
         : undefined;
@@ -267,9 +344,18 @@ export async function performRollback(
           // that started this rollback holds the engine's other flag. It
           // also ends a name-release wait or a re-create retry here.
           isInterrupted: () => deps.userInterrupted(),
+          revisionMoves,
+          // go-to-k/cdkd#7725: the readers of an old copy a failed-op
+          // re-create brought back move with this sweep.
+          reversalUpstreams: failedFirst?.movedUpstreams ?? [],
+          heldReaders: heldFromSweep(lateOps, failedOperations, stateResources),
           ...cleanup,
         })
     );
+    const failedLate =
+      lateOps.length > 0 && !completedResult.interrupted
+        ? await replayLateRecreates(lateOps)
+        : undefined;
     const unsettledDeferred =
       deferred.size === 0
         ? undefined
@@ -291,7 +377,7 @@ export async function performRollback(
             }
           );
     return {
-      failed: failedResult,
+      failed: mergeFailed(failedFirst, failedLate),
       unsettled:
         unsettledDeferred === undefined
           ? unsettledFirst
@@ -319,12 +405,16 @@ export async function performRollback(
     // which the executor does not count; the scope does.
     warnings: result.warnings + run.warnings + (failed?.warnings ?? 0) + unsettled.warnings,
     skipped: result.skipped + (failed?.skipped ?? 0),
-    interrupted: result.interrupted || unsettled.interrupted,
+    interrupted:
+      result.interrupted ||
+      unsettled.interrupted ||
+      // go-to-k/cdkd#7725: a Ctrl-C in the deferred re-creates or their sweep.
+      (lateOps.length > 0 && failed?.interrupted === true),
     orphaned: [...(failed?.orphaned ?? []), ...result.orphaned],
     rolledBackCreates: [...(failed?.rolledBackCreates ?? []), ...result.rolledBackCreates],
     superseded: supersededHost.supersededResources ?? [],
     settledNested: run.settled,
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
-    ...(result.revisionMoves !== undefined && { revisionMoves: result.revisionMoves }),
+    ...(revisionMoves.size > 0 && { revisionMoves }),
   };
 }

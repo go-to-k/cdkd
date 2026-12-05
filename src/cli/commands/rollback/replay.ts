@@ -62,6 +62,7 @@ import {
 } from '../../../deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../deployment/inline-policy-claims.js';
 import { makeForeignHolderScan } from '../../../deployment/rollback-executor/journaled-orphans.js';
+import { heldFromSweep } from '../../../deployment/rollback-executor/plan.js';
 import { snapshotSegmentSurvivors } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
@@ -723,6 +724,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 // summed failure count keeps the segment from popping.
                 let failedOpFailures = 0;
                 let failedOpWarnings = 0;
+                // go-to-k/cdkd#7725: what the failed-op re-creates moved.
+                let movedByFailedOps: string[] = [];
                 // go-to-k/cdkd#4523: an imported id's failed op is left alone
                 // too, and stays in the journal (below).
                 const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
@@ -733,7 +736,9 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 // orphans alone; the rest are kept by the strip below while
                 // the segment stays, and leave with it once it pops.
                 // go-to-k/cdkd#6597: a failed reader of a regenerated secret
-                // waits for the completed ops (journaled until then).
+                // waits for the completed ops (journaled until then), as does
+                // (go-to-k/cdkd#7725) a re-create of a deleted old copy whose
+                // producer a completed op's reversal may re-create.
                 const { now: failedToReplay, deferred: deferredReaders } = splitDeferredReaders(
                   failedOpsToReplay(failedOps.replay, options.revertFailed === true),
                   stateResources,
@@ -785,9 +790,14 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                           onOrphan: (record) => mintedOrphans.push(record),
                           onRolledBackCreate: (create) => rolledBackCreates.push(create),
                           inlinePolicyWriters,
+                          // go-to-k/cdkd#7725: a re-create sends the ids
+                          // earlier segments' reversals restored, and notes
+                          // its own move for the reader sweep.
+                          revisionMoves,
                         })
                     )
                   );
+                  movedByFailedOps = failedResult.movedUpstreams ?? [];
                   failedOpFailures = failedResult.failures;
                   failedOpWarnings = failedResult.warnings;
                   // Read only on the failures exit, never the interrupt one,
@@ -835,6 +845,12 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                       inlinePolicyWriters,
                       failedOperations: failedForGuard,
                       revisionMoves,
+                      // go-to-k/cdkd#7725: the readers of an old copy a
+                      // failed-op re-create brought back move with this sweep;
+                      // a deferred op's record, or one still naming a copy
+                      // its replacement deleted, is left alone.
+                      reversalUpstreams: movedByFailedOps,
+                      heldReaders: heldFromSweep(deferredReaders, failedForGuard, stateResources),
                       ...cleanup,
                     })
                 );
@@ -850,10 +866,30 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                       onOrphan: (record) => mintedOrphans.push(record),
                       onRolledBackCreate: (create) => rolledBackCreates.push(create),
                       inlinePolicyWriters,
-                    }
+                      revisionMoves,
+                    },
+                    completedOps.length > 0
                   );
                   failedOpFailures += deferredResult.failures;
                   failedOpWarnings += deferredResult.warnings;
+                  // go-to-k/cdkd#7725: the readers of an old copy a deferred
+                  // re-create brought back, moved by a sweep of their own.
+                  if (deferredResult.movedUpstreams.length > 0 && !deferredResult.interrupted) {
+                    const swept = await replayRollback([], stateResources, stackName, ctx, {
+                      orphanLogicalIds,
+                      afterOp: saveState,
+                      isInterrupted: () => interrupted,
+                      onOrphan: (record) => mintedOrphans.push(record),
+                      onRolledBackCreate: (create) => rolledBackCreates.push(create),
+                      inlinePolicyWriters,
+                      revisionMoves,
+                      reversalUpstreams: deferredResult.movedUpstreams,
+                      heldReaders: heldFromSweep([], failedForGuard, stateResources),
+                    });
+                    failedOpFailures += swept.failures;
+                    failedOpWarnings += swept.warnings;
+                    deferredResult.interrupted = swept.interrupted;
+                  }
                   if (deferredResult.interrupted) {
                     return {
                       failures: replayResult.failures + failedOpFailures,
