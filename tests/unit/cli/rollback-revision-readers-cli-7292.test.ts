@@ -213,7 +213,7 @@ describe('cdkd rollback of a job definition revision (#7292)', () => {
       .map((c) => String(c[0]))
       .filter((l) => l.includes('moved export'));
     expect(exportLines).toEqual([
-      'S: the rollback moved export ExportJd to the current revision or address; stacks importing it keep the previous one until they are redeployed.',
+      'S: the rollback moved export ExportJd to the current physical id, revision or address; stacks importing it keep the previous one until they are redeployed.',
     ]);
   });
 });

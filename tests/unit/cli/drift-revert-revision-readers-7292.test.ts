@@ -242,7 +242,7 @@ describe('cdkd drift --revert of a job definition names the readers it leaves (#
     );
     expect(warned).toContain('cdkd deploy');
     expect(warned).toContain(
-      'TestStack: the revert moved export JobDefinitionArn to the current revision or address'
+      'TestStack: the revert moved export JobDefinitionArn to the current physical id, revision or address'
     );
   });
 

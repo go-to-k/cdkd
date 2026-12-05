@@ -199,7 +199,7 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     (props?.['PolicyDocument'] as { Statement: Array<{ Resource: unknown }> } | undefined)
       ?.Statement[0]?.Resource;
   const revisionWarnings = (): string[] =>
-    warnings.filter((w) => w.includes('a new revision ARN or address'));
+    warnings.filter((w) => w.includes('a new physical id, revision ARN or address'));
 
   it('reverts the job definition first and moves every reader to the revision it recorded', async () => {
     const s = state();
@@ -487,7 +487,7 @@ describe('revision helpers (#7292)', () => {
     // A second save of the same rollback warns no more.
     movedOutputs(state, local, 'S', log, 'rollback');
     expect(lines).toEqual([
-      'S: the rollback moved export ExportsArn to the current revision or address; stacks importing it keep the previous one until they are redeployed.',
+      'S: the rollback moved export ExportsArn to the current physical id, revision or address; stacks importing it keep the previous one until they are redeployed.',
     ]);
     expect(lines.join('\n')).not.toContain('job-definition');
     // A legacy record that lists no exports warns about none.

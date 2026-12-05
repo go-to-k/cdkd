@@ -20,6 +20,14 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/deployment/rollback-executor/revision-readers.ts#movableToken#mentionsMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#7723: a hit REFUSES a recorded physical id or ARN as a token to substitute in readers (the move is `unmatchable` and its readers are only named); it never unmasks or prints anything",
+  },
+  "src/deployment/rollback-executor/revision-readers.ts#movableToken#mentionsMaskedIdSegment(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#7723: a hit REFUSES a physical id shown as a masked segment as a token to substitute (the move is `unmatchable`); refusing more is the safe side",
+  },
   "src/provisioning/providers/appsync/create-update.ts#usable#holdsMaskLeaf(value)": {
     count: 1,
     why: "go-to-k/cdkd#7538: a hit REFUSES a recorded auth block as the copy a state-borne update would send (AppSync then refuses the call); it never unmasks or prints anything",

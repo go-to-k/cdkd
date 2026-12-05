@@ -285,13 +285,15 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       "rollback-revert-observed-refresh-6526.test.ts`'s to pin.",
   },
   'src/deployment/rollback-executor/revision-readers.ts': {
-    sites: 1,
+    sites: 2,
     why:
-      '`withRevisionReaderProperties` (go-to-k/cdkd#7292): an in-memory copy of a ' +
-      "journaled op's STORED `previousState.observedProperties` (a state bag, redacted " +
-      'when it was written), with only a moved revision ARN or public address leaf ' +
-      'rewritten. No pair is built from a masked or `{{resolve:` value, so no mask or ' +
-      'reference is replaced, and the replay records it through `redactRollbackRecord`.',
+      '`withRevisionReaderProperties` (go-to-k/cdkd#7292) and `readersToRepoint` ' +
+      "(go-to-k/cdkd#7723): an in-memory copy of a journaled op's STORED " +
+      '`previousState.observedProperties`, or of an unreached reader\'s CURRENT record ' +
+      "bag (both state bags, redacted when they were written), with only a moved " +
+      'revision ARN, public address or physical id leaf rewritten. No pair is built ' +
+      'from a masked or `{{resolve:` value (an unmatchable id moves nothing), so no mask ' +
+      'or reference is replaced, and the replay records both through `redactRollbackRecord`.',
   },
   'src/deployment/deploy-engine/noecho.ts': {
     sites: 1,
@@ -412,7 +414,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
     // go-to-k/cdkd#7538's observed-key drop after a detach added one: 28 across 21.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(29);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(30);
     expect(Object.keys(EXPECTED)).toHaveLength(21);
   });
 
