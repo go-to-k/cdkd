@@ -10,6 +10,7 @@ import {
 import { getLogger } from '../../utils/logger.js';
 import { describeAwsFailure, safeStringify } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -367,7 +368,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         // automatic rollback restores the old one, or nothing runs again.
         if (policyCleared) {
           this.logger.warn(
-            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again (\`cdkd rollback --revert-failed\` restores the previous policy, a re-run sets the new one)`
+            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again (${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')} restores the previous policy, a re-run sets the new one)`
           );
         }
         throw this.wrapMaskedAwsCallError(
