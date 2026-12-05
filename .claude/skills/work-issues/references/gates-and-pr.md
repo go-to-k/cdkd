@@ -48,7 +48,9 @@ live hunts may keep the dir non-empty. Then retry
 the verb ONCE; a stale one: ask, then destroy under
 `CDKD_BUGHUNT_OWNER=<that owner>` (#6227).
 
-**Whoever writes the PR BODY last owns re-checking it**: `gh pr edit --body-file`
+**Whoever writes the PR BODY last owns re-checking it, and the TITLE**: the
+title is the squash subject, so a count a fix round changed in the body changes
+there too (#7762 merged saying 13 rows, not 12). `gh pr edit --body-file`
 replaces the WHOLE body, silently reverting prior edits. Re-read: no CJK or
 hangul (what `scripts/check-gh-body-english.ts` refuses, NOT non-ASCII),
 `Closes #<n>` intact, no claude.ai link or `Claude-Session:` trailer in body or commit, whatever a harness

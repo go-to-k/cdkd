@@ -135,7 +135,9 @@ GREEN pre-fix run BLOCKS the merge: rework the arm so the symptom reaches AWS
 deterministic by shrinking that wait with a per-type `--resource-timeout
 '<Type>=<n>m'` on the fixture's command (per-type only: a global value shrinks
 the competing resource's budget too), plus a verdict that the shrink took
-effect (#5975). A NEEDLE (hint, retry regex,
+effect (#5975). An AWS-side window no flag shrinks goes to the maintainer via
+`AskUserQuestion` with the GREEN counts; a unit-test proof only on their answer
+(#7731: 0/3 per shape). A NEEDLE (hint, retry regex,
 fixture refusal grep) is copied from cdkd's red output on EACH route, never
 reasoned nor the `aws` CLI's (#5680); a refusal the
 log tail lacks is the failed resource's `error.message` / `awsErrorCode` in
@@ -169,7 +171,9 @@ restored by hand. The pre-fix run can mint resources the fixture's sweep cannot
 name: scan the account by stack prefix and resource family too. Probe each HALF
 of a multi-part fix separately (per-resource checks collect FAILs and exit
 after the last, #6169; a DEPLOY failure stops the run: drop that phase to prove
-the next; where the kept half WAITS for the dropped call's effect, the RED is
+the next; a FAIL that exits hides the later arms: a throwaway copy that prints
+and continues, then each arm on a clean stack, as a pre-fix arm's residue skews
+the next (#7751); where the kept half WAITS for the dropped call's effect, the RED is
 that wait's timeout, before any assertion — budget it, #5657), and add a
 NEGATIVE CONTROL. Where the fix SKIPS
 something, give the fixture a second, ORDINARY difference — a phase redeploying
