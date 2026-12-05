@@ -553,7 +553,7 @@ export function failedActionLabel(
       // only places the recorded resource is ever named.
       return (
         `  - skip     ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) ` +
-        `— failed CREATE recorded ${displacedPhysicalIdShown(op, getLogger()) ?? 'a physical id'}, ` +
+        `— failed ${safe(op.changeType)} recorded ${displacedPhysicalIdShown(op, getLogger()) ?? 'a physical id'}, ` +
         `which is not the resource state tracks under this id; not reverted, needs manual attention`
       );
     case 'skip-failed-absent':

@@ -10,6 +10,7 @@
      src/deployment/rollback-executor/plan.ts
      src/deployment/rollback-executor/plan/replay-order.ts
      src/deployment/rollback-executor/plan/classify.ts
+     src/deployment/rollback-executor/plan/failed-ops.ts
      src/deployment/rollback-executor/replay-completed.ts
      src/deployment/rollback-executor/replay-reverse-replacement.ts
      src/deployment/rollback-executor/replay-revert.ts
@@ -29,15 +30,17 @@
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:116 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:223, replay-revert.ts:78)
+                  (replay-reverse-replacement.ts:223, replay-revert.ts:79;
+                  every revert here succeeds, so the #7724 guard that keeps
+                  the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
-                  one -- a "renamed" reversal (plan.ts:141), which the replay
-                  may split into two steps (replay-completed.ts:520)
+                  one -- a "renamed" reversal (plan.ts:144), which the replay
+                  may split into two steps (replay-completed.ts:649)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
-       "create"   CREATE; the rollback deletes it (plan.ts:219)
+       "create"   CREATE; the rollback deletes it (plan.ts:222)
      edge[<<r, d>>] (d < r), the edge KINDS:
        "ref"     Ref / Fn::GetAtt in the old and the new template: recorded
                  in the record's `dependencies`, carries d's physical id (r at
@@ -127,7 +130,11 @@
 
    Assumptions:
      A1  The failed op applied nothing (`markRefusedBeforeApplying`); its own
-         replay (replay-failed.ts) is not modelled.
+         replay (replay-failed.ts) is not modelled.  It runs before this
+         order, except a re-create of a deleted old copy whose old record
+         depends on an op replaced here, which runs inside it, right after
+         those ops' steps (plan/failed-ops.ts `failedOpsAfterCompleted`,
+         replay-completed.ts `lateFailedOps`, #7725).
      A2  No standalone inline policy (#4821 walls), no regenerated secret
          (#6591), no moved revision (#7292), no Retain, no orphan flag, no
          nested stack, no interrupt: their reorders are identities here.
@@ -211,7 +218,7 @@ FwdDeps(r) == Nearest(r, FwdDepsF, Changed)
 CurDeps(r) == IF r \in SetOf(done) THEN NewDeps(r)
               ELSE IF kind[r] = "create" THEN {} ELSE OldDeps(r)
 PrevDeps(r) == OldDeps(r)                         \* op.previousState.dependencies
-RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:186
+RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:189
 \* opReach (op-reach@f51e8739d:25): an op's deps are its old and current records', a
 \* non-op's its current record's.
 OpReach(S, r) ==
@@ -349,7 +356,7 @@ RunActs(r) ==
     [] kind[r] = "cfGone"  -> <<Act("recreateOld", r), Act("delNew", r)>>
     [] kind[r] = "df"      -> <<Act("dfReverse", r)>>
 
-\* recreateAhead (replay-completed.ts:523-570): a renamed reversal re-created
+\* recreateAhead (replay-completed.ts:649-673): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
 \* #7377, reaches) an op still to revert ahead of its slot that is not renamed.
 Eligible(t, st, so) ==
@@ -365,7 +372,7 @@ RA(refs, st, as, so) ==
        THEN LET inner == RA(SeqAsc(RevRefs(t)), st \cup {t}, as, so) IN
             RA(Tail(refs), inner[1], Append(inner[2], Act("recreateOld", t)), so)
        ELSE RA(Tail(refs), st, as, so)
-\* replay-completed.ts:571-596: each slot; a hoisted op's slot deletes its new copy.
+\* replay-completed.ts:610-686: each slot; a hoisted op's slot deletes its new copy.
 RECURSIVE Exec(_, _, _, _)
 Exec(k, st, as, so) ==
   IF k > Len(so) THEN as
@@ -390,9 +397,9 @@ PlanBefore7556 ==
   Exec(1, {}, <<>>, StepOne) \o [i \in 1..Len(cs) |-> Act("delete", cs[i])]
 
 \* ------------------------------------------- the one replay order (#7556)
-\* replay-order.ts:85 orderReplaySteps over plan.ts:94 replaySteps's base order;
+\* replay-order.ts:85 orderReplaySteps over plan.ts:97 replaySteps's base order;
 \* edges replay-order.ts:231 (1), :259 (3), :281 (4); RKahn replay-order.ts:341;
-\* executed by replay-completed.ts:485.
+\* executed by replay-completed.ts:610.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>

@@ -52,16 +52,17 @@ import {
 } from '../../../deployment/secret-name-needles.js';
 import {
   replayRollback,
-  replayFailedOperations,
   demoteSupersededOrphans,
   isJournaledOrphan,
   producerRegionsFromState,
   movedOutputs,
+  type FailedOpReplayResult,
   type RevisionMoves,
   type RollbackExecutorContext,
 } from '../../../deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../deployment/inline-policy-claims.js';
 import { makeForeignHolderScan } from '../../../deployment/rollback-executor/journaled-orphans.js';
+import { heldFromSweep } from '../../../deployment/rollback-executor/plan.js';
 import { snapshotSegmentSurvivors } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
@@ -112,7 +113,8 @@ import {
 } from '../../../state/state-save-conflict.js';
 import {
   remainingAfterFailedReplay,
-  replayDeferredReaders,
+  firstFailedOpPass,
+  laterFailedOpPasses,
   splitDeferredReaders,
   stripFailedOpsJournal,
   type FailedOpsJournal,
@@ -723,6 +725,10 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 // summed failure count keeps the segment from popping.
                 let failedOpFailures = 0;
                 let failedOpWarnings = 0;
+                // go-to-k/cdkd#7725: what the failed-op re-creates moved.
+                let movedByFailedOps: string[] = [];
+                // go-to-k/cdkd#7725 review: the orphans' verdicts, for a late re-create.
+                let firstPassNewCopyOf: FailedOpReplayResult['newCopyOf'];
                 // go-to-k/cdkd#4523: an imported id's failed op is left alone
                 // too, and stays in the journal (below).
                 const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
@@ -733,8 +739,14 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 // orphans alone; the rest are kept by the strip below while
                 // the segment stays, and leave with it once it pops.
                 // go-to-k/cdkd#6597: a failed reader of a regenerated secret
-                // waits for the completed ops (journaled until then).
-                const { now: failedToReplay, deferred: deferredReaders } = splitDeferredReaders(
+                // waits for the completed ops (journaled until then), as does
+                // (go-to-k/cdkd#7725) a re-create of a deleted old copy whose
+                // producer a completed op's reversal may re-create.
+                const {
+                  now: failedToReplay,
+                  deferred: deferredReaders,
+                  late: lateRecreates,
+                } = splitDeferredReaders(
                   failedOpsToReplay(failedOps.replay, options.revertFailed === true),
                   stateResources,
                   completedOps
@@ -748,46 +760,37 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                   stackName,
                   region,
                 };
+                // What every failed-op pass of this segment shares.
+                const failedOpScope = {
+                  stateResources,
+                  stackName,
+                  ctx,
+                  printing: failedOpsPrinting,
+                  journal,
+                };
+                const failedOpOptions = {
+                  afterOp: saveState,
+                  isInterrupted: () => interrupted,
+                  ...cleanup,
+                  // As the sibling replay below: `afterOp` saves per op, so a
+                  // record appended only after a pass returns is absent from
+                  // every intermediate save (issue #2934).
+                  onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
+                  onRolledBackCreate: (create: RolledBackCreate) => rolledBackCreates.push(create),
+                  inlinePolicyWriters,
+                  // go-to-k/cdkd#7725: a re-create sends the ids the reversals
+                  // restored, and notes its own move for the reader sweep.
+                  revisionMoves,
+                };
                 if (failedToReplay.length > 0) {
-                  // go-to-k/cdkd#3869: the failed ops replay under a PRINTING
-                  // bag judged from their journal entries, as `cdkd
-                  // destroy`'s orphans do: a provider's delete lines and the
-                  // events mask a name derived from a secret, and one an
-                  // orphan READ from a record.
-                  // Nested inside the batch bag: this segment's ops judged
-                  // against the state as it stands NOW, so a name a newer
-                  // segment's completed-op revert restored is caught too.
-                  const failedResult = await withPrintingSecrets(failedOpsPrinting, () =>
-                    withPrintingSecrets(
-                      journaledOrphanPrintingBag(failedToReplay, stateResources),
-                      () =>
-                        replayFailedOperations(failedToReplay, stateResources, stackName, ctx, {
-                          afterOp: saveState,
-                          isInterrupted: () => interrupted,
-                          // Failed-only segment: replayRollback below returns
-                          // early without the STARTED/FINISHED envelope, so the
-                          // failed-op replay owns it (events symmetry). For a
-                          // MIXED segment the failed-op ROLLBACK_RESOURCE_*
-                          // events land just before replayRollback's
-                          // ROLLBACK_STARTED — accepted cosmetic ordering (the
-                          // events stream is informational; the reader derives
-                          // nothing from envelope position).
-                          // The REPLAYED list, not `segment.operations`: an
-                          // all-imported segment hands replayRollback nothing,
-                          // and it then emits no envelope (cosmetic ordering
-                          // only, unpinned on purpose).
-                          emitEnvelope: completedOps.length === 0,
-                          ...cleanup,
-                          // Same reason as the sibling replay below: `afterOp`
-                          // saves per op, so a record appended only after this
-                          // returns is absent from every intermediate save
-                          // (issue #2934).
-                          onOrphan: (record) => mintedOrphans.push(record),
-                          onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                          inlinePolicyWriters,
-                        })
-                    )
+                  const failedResult = await firstFailedOpPass(
+                    failedToReplay,
+                    failedOpScope,
+                    failedOpOptions,
+                    completedOps.length === 0
                   );
+                  movedByFailedOps = failedResult.movedUpstreams ?? [];
+                  firstPassNewCopyOf = failedResult.newCopyOf;
                   failedOpFailures = failedResult.failures;
                   failedOpWarnings = failedResult.warnings;
                   // Read only on the failures exit, never the interrupt one,
@@ -820,47 +823,53 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 // go-to-k/cdkd#3869: under a PRINTING bag judged from the journal
                 // entries and the records they replaced, or a provider's delete
                 // of a created resource named from a secret prints its name.
+                // The failed-op passes after the first: the late re-creates
+                // (inside the completed replay) and the deferred readers.
+                const passes = laterFailedOpPasses(
+                  failedOpScope,
+                  { ...failedOpOptions, newCopyOf: firstPassNewCopyOf },
+                  completedOps.length > 0,
+                  (counts) => {
+                    failedOpFailures += counts.failures;
+                    failedOpWarnings += counts.warnings;
+                  }
+                );
                 const replayResult = await withPrintingSecrets(
                   journaledOrphanPrintingBag(completedReplayEntries(completedOps), stateResources),
                   () =>
                     replayRollback(completedOps, stateResources, stackName, ctx, {
+                      // Its orphans pushed from INSIDE the replay, as above.
+                      ...failedOpOptions,
                       orphanLogicalIds,
-                      afterOp: saveState,
-                      isInterrupted: () => interrupted,
-                      // Pushed from INSIDE the replay (issue #2934): `afterOp`
-                      // saves per op, and a record appended on return would be
-                      // missing from each intermediate save a crash can keep.
-                      onOrphan: (record) => mintedOrphans.push(record),
-                      onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                      inlinePolicyWriters,
                       failedOperations: failedForGuard,
-                      revisionMoves,
-                      ...cleanup,
+                      // go-to-k/cdkd#7725: the readers of an old copy a
+                      // failed-op re-create brought back move with this sweep;
+                      // a deferred op's record, or one still naming a copy
+                      // its replacement deleted, is left alone.
+                      reversalUpstreams: movedByFailedOps,
+                      heldReaders: heldFromSweep(
+                        [...deferredReaders, ...lateRecreates],
+                        failedForGuard,
+                        stateResources
+                      ),
+                      // go-to-k/cdkd#7725 review: a re-create whose producer
+                      // this replay reverses runs right after that reversal,
+                      // and the sweep moves its readers.
+                      ...(lateRecreates.length > 0 && {
+                        lateFailedOps: { ops: lateRecreates, run: passes.late },
+                      }),
                     })
                 );
-                if (deferredReaders.length > 0 && !replayResult.interrupted) {
-                  const deferredResult = await replayDeferredReaders(
-                    deferredReaders,
-                    replayResult,
-                    { stateResources, stackName, ctx, printing: failedOpsPrinting, journal },
-                    {
-                      afterOp: saveState,
-                      isInterrupted: () => interrupted,
-                      ...cleanup,
-                      onOrphan: (record) => mintedOrphans.push(record),
-                      onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                      inlinePolicyWriters,
-                    }
-                  );
-                  failedOpFailures += deferredResult.failures;
-                  failedOpWarnings += deferredResult.warnings;
-                  if (deferredResult.interrupted) {
-                    return {
-                      failures: replayResult.failures + failedOpFailures,
-                      warnings: replayResult.warnings + failedOpWarnings,
-                      interrupted: true,
-                    };
-                  }
+                if (
+                  deferredReaders.length > 0 &&
+                  !replayResult.interrupted &&
+                  (await passes.deferred(deferredReaders, replayResult))
+                ) {
+                  return {
+                    failures: replayResult.failures + failedOpFailures,
+                    warnings: replayResult.warnings + failedOpWarnings,
+                    interrupted: true,
+                  };
                 }
                 return {
                   failures: replayResult.failures + failedOpFailures,

@@ -1,6 +1,7 @@
 import type { ResourceState } from '../../../types/state.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import {
+  type CompletedOperation,
   type RollbackExecutorContext,
   type FailedOperation,
   type FailedOpActionKind,
@@ -11,7 +12,9 @@ import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
-import { isTypeChangeOp } from './classify.js';
+import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
+import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
+import { seedsDeleteFirstGuard } from './delete-first.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
 
 /**
@@ -32,7 +35,9 @@ export function classifyFailedOp(
   op: FailedOperation,
   stateResources: Record<string, ResourceState>,
   /** The segment's other failed ops (go-to-k/cdkd#4604's replacement orphan). */
-  siblings: readonly FailedOperation[] = []
+  siblings: readonly FailedOperation[] = [],
+  /** go-to-k/cdkd#7726: the replay's moves, which a re-create was sent. */
+  moves?: RevisionMoves
 ): FailedOpActionKind {
   if (op.changeType === 'DELETE') {
     // The delete FAILED, so the resource is still in place and state still
@@ -122,8 +127,17 @@ export function classifyFailedOp(
   // go-to-k/cdkd#6958 / #7340: the old resource the replacement deleted first
   // is re-created, as CloudFormation's UPDATE_ROLLBACK does, while the record
   // still names it; its replacement's orphan, if any, is deleted first.
-  if (recreatesDeletedOld(op) && current.physicalId === op.physicalId) {
-    return 'recreate-failed-replaced-deleted';
+  if (recreatesDeletedOld(op)) {
+    if (current.physicalId === op.physicalId) return 'recreate-failed-replaced-deleted';
+    // go-to-k/cdkd#7726: the record moved off the old copy this op deleted.
+    // Never a force-revert: a plain rollback selected this op as a re-create
+    // (`failedOpsToReplay`), and `revert-failed-update` would update the live
+    // copy in place and record the deleted id over it. A record that is the
+    // old copy re-created (a newer segment's replay of the same failed
+    // replacement, a re-run) -- same type, its old properties as the re-create
+    // sent them -- leaves nothing to restore. Any other (a later deploy's
+    // copy) is not this op's: warned, and no reader is moved onto it.
+    return isRecreatedOldCopy(op, current, moves) ? 'skip-failed-noop' : 'skip-failed-mismatch';
   }
   // go-to-k/cdkd#4604: a replacement whose create made its new resource and
   // failed. The new resource is the sibling orphan entry's; this op applied
@@ -150,6 +164,26 @@ export function classifyFailedOp(
 }
 
 /**
+ * go-to-k/cdkd#7726: whether `record` is `op`'s deleted old copy re-created by
+ * a rollback: the old type, and its old properties as a re-create sends them
+ * (as journaled, or with the moved ids of its dependencies). The evidence the
+ * completed-op classifier reads for an auto-named re-created copy.
+ */
+function isRecreatedOldCopy(
+  op: FailedOperation,
+  record: ResourceState,
+  moves: RevisionMoves | undefined
+): boolean {
+  const prev = op.previousState!;
+  if (record.resourceType !== prev.resourceType) return false;
+  if (deepEqual(record.properties, prev.properties)) return true;
+  return (
+    moves !== undefined &&
+    deepEqual(record.properties, withMovedDependencyValues(prev, prev.properties, moves))
+  );
+}
+
+/**
  * go-to-k/cdkd#6958: a failed UPDATE whose replacement deleted the old
  * resource before the new one's create failed. Its rollback re-creates the
  * old resource (a destroy's replay still skips it), as CloudFormation's
@@ -169,6 +203,70 @@ export function recreatesDeletedOld(op: FailedOperation): boolean {
     op.oldDeletedBeforeCreate === true &&
     op.previousState !== undefined
   );
+}
+
+/**
+ * go-to-k/cdkd#7725: whether `op` re-creates a deleted old copy whose old
+ * record depends on a resource a completed op of the same segment replaced,
+ * and whose reversal may give it a new id (a re-create; never a re-adopt of a
+ * retained old copy, which keeps its id). That re-create runs inside the
+ * completed-op replay, once those reversals ran (`lateFailedOps`), and is
+ * sent the ids they recorded (`revisionMoves`), never the ones the forward
+ * deleted. Every other failed op keeps its place, before the completed ops.
+ */
+export function recreateAwaitsCompletedReversal(
+  op: FailedOperation,
+  completedOps: readonly CompletedOperation[]
+): boolean {
+  if (!recreatesDeletedOld(op)) return false;
+  const deps = op.previousState!.dependencies;
+  if (!Array.isArray(deps) || deps.length === 0) return false;
+  return completedOps.some(
+    (c) =>
+      c.logicalId !== op.logicalId &&
+      deps.includes(c.logicalId) &&
+      isReplacementOp(c) &&
+      c.oldResourceRetained !== true
+  );
+}
+
+/**
+ * go-to-k/cdkd#7725: the failed ops that run inside the completed-op replay
+ * ({@link recreateAwaitsCompletedReversal}), in journal order. Their new
+ * copies' orphans stay in the first pass: deleted before the completed
+ * replay deletes the producer copy they were created against. The re-create
+ * reads that orphan's verdict from the first pass (`newCopyOf`).
+ */
+export function failedOpsAfterCompleted(
+  failedOps: readonly FailedOperation[],
+  completedOps: readonly CompletedOperation[]
+): FailedOperation[] {
+  return failedOps.filter((op) => recreateAwaitsCompletedReversal(op, completedOps));
+}
+
+/**
+ * go-to-k/cdkd#7725: the records the completed-op replay's reader sweep
+ * leaves alone: each deferred op's (it runs after), and each failed
+ * delete-first replacement's whose record still names the old copy it
+ * deleted (an in-place update there addresses nothing; its re-create is
+ * pending or was never selected). Read after the first failed-op pass.
+ */
+export function heldFromSweep(
+  deferred: readonly FailedOperation[],
+  segmentFailedOps: readonly FailedOperation[],
+  stateResources: Record<string, ResourceState>
+): Set<string> {
+  return new Set([
+    ...deferred.map((op) => op.logicalId),
+    ...segmentFailedOps
+      .filter(
+        (op) =>
+          seedsDeleteFirstGuard(op) &&
+          Object.hasOwn(stateResources, op.logicalId) &&
+          stateResources[op.logicalId]?.physicalId === op.physicalId
+      )
+      .map((op) => op.logicalId),
+  ]);
 }
 
 /**

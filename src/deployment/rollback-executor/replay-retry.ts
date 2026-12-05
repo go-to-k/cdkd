@@ -689,3 +689,18 @@ export async function preflightWithRollbackRetry(
     }),
   });
 }
+
+/**
+ * go-to-k/cdkd#7726: the record a force-revert writes. The revert updated
+ * `current.physicalId` in place, so that is the id it records, never the
+ * journaled `previousState`'s when the two differ: once a rollback re-created
+ * the copy that op deleted, `prev.physicalId` names a resource AWS no longer
+ * holds, and recording it leaves the live copy named by nothing.
+ */
+export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
+  // The attributes too: the old copy's (an ARN on its deleted id) describe
+  // nothing AWS holds; the updated copy's are what the revert left.
+  return prev.physicalId === current.physicalId
+    ? prev
+    : { ...prev, physicalId: current.physicalId, attributes: current.attributes ?? {} };
+}

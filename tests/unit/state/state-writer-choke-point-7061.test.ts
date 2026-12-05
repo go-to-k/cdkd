@@ -213,8 +213,8 @@ const SITES: Record<string, Site> = {
   ['src/cli/commands/rollback/replay.ts#saveState#next()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/cli/commands/rollback/replay.ts#runRollbackReplay#<ref>']: {
     kind: 'carry',
-    why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp',
-    count: 4,
+    why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725)',
+    count: 2,
   },
   ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/deployment/nested-child-state-saver.ts#save#nextState()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },

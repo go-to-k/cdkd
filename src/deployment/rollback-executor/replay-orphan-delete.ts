@@ -9,7 +9,13 @@ import {
   rollbackCannotAddress,
   skipUnaddressableReplay,
   keptForAnotherHolder,
+  shownLogicalId,
+  rerunRollbackPhrase,
 } from './messages.js';
+import { CdkdError } from '../../utils/error-handler.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { markNonRetryable } from '../retryable-errors.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
@@ -227,6 +233,48 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
   // go-to-k/cdkd#4705: the automatic rollback keeps a created resource another
   // record holds (the create may have adopted it).
   if (await keptForAnotherHolder(s, logger, op, op.physicalId)) return;
+  // go-to-k/cdkd#7736, the CREATE twin of #7724's re-adopt guard: a resource
+  // whose revert failed in this replay still uses the created one, so deleting
+  // it would leave that resource on a copy AWS no longer holds. Nothing is
+  // sent: state and the journal keep it (the op fails, so its segment stays),
+  // and the re-run that reverts those resources deletes it then.
+  const readers = s.readersOnNewCopy?.();
+  const holders = readers?.blocking ?? [];
+  if (holders.length > 0) {
+    const one = holders.length === 1;
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`Not deleting created ${shownLogicalId(op.logicalId)} yet: ` +
+          safeMsg`${holders.map(shownLogicalId).join(', ')} did not revert and still ${one ? 'uses' : 'use'} it ` +
+          safeMsg`(${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}). ` +
+          `State and the rollback journal keep it; re-running ` +
+          `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'that resource' : 'them'} first, then deletes it.`,
+        'ROLLBACK_NEW_COPY_IN_USE'
+      )
+    );
+  }
+  // go-to-k/cdkd#7724 review: a resource skipped as a later attempt's record
+  // still uses it, and no re-run reverts that one: kept, recorded, warned.
+  const settled = readers?.settled ?? [];
+  if (settled.length > 0) {
+    logger.warn(
+      safeMsg`  Rollback: keeping created ${shownLogicalId(op.logicalId)} (${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}): ` +
+        safeMsg`${settled.map(shownLogicalId).join(', ')}, left as a later attempt's, still ${settled.length === 1 ? 'uses' : 'use'} it. It stays in state; ` +
+        safeMsg`the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} decides what it keeps.`
+    );
+    s.result.warnings++;
+    ctx.recordEvent?.({
+      eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
+      stackName,
+      operation: 'CREATE',
+      logicalId: op.logicalId,
+      resourceType: op.resourceType,
+      ...(deleteProvisionedBy && { provisionedBy: deleteProvisionedBy }),
+      reason:
+        'Kept: a resource a later attempt recorded still uses it, so the rollback did not delete it.',
+    });
+    return;
+  }
   s.createRollbackRoute = deleteProvisionedBy;
   const snapshotPolicy = action === 'delete-with-final-snapshot';
   const takeFinalSnapshot = snapshotPolicy && ctx.skipFinalSnapshot !== true;

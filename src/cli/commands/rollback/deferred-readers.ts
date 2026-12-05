@@ -19,7 +19,10 @@ import {
   type RollbackExecutorContext,
   type RollbackReplayResult,
 } from '../../../deployment/rollback-executor.js';
-import { seedsDeleteFirstGuard } from '../../../deployment/rollback-executor/plan.js';
+import {
+  failedOpsAfterCompleted,
+  seedsDeleteFirstGuard,
+} from '../../../deployment/rollback-executor/plan.js';
 import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
@@ -84,33 +87,59 @@ export function remainingAfterFailedReplay(
     // go-to-k/cdkd#4690: a handled delete-first replacement stays while this
     // segment's completed ops remain, so a re-run's delete-first guard still
     // sees the resource it removed; it leaves with the segment once it pops.
+    // go-to-k/cdkd#7725: and one whose re-create moved its old copy's id, so a
+    // re-run (the segment kept for a failed re-point) rebuilds that move.
     // On a `--revert-failed` re-run, the `replacementOrphaned` shape
     // re-classifies as the same skip and repeats its warning; the bare shape
     // (no orphan) re-attempts its forced revert against the deleted old id,
     // which normally fails not-found and keeps it pending.
-    ...(completedOps.length > 0
-      ? failedToReplay.filter(
-          (op) => seedsDeleteFirstGuard(op) && !failedResult.remainingFailedOps.includes(op)
-        )
-      : []),
+    ...failedToReplay.filter((op) => keptAfterHandled(op, failedResult, completedOps.length > 0)),
   ];
 }
 
-/** The failed ops to replay now, and the readers deferred past the completed ops. */
+/**
+ * A handled failed op that stays in the journal until its segment pops
+ * (go-to-k/cdkd#4690 / #7725): see {@link remainingAfterFailedReplay}.
+ */
+function keptAfterHandled(
+  op: FailedOperation,
+  result: FailedOpReplayResult,
+  completedOpsRemain: boolean
+): boolean {
+  return (
+    seedsDeleteFirstGuard(op) &&
+    !result.remainingFailedOps.includes(op) &&
+    (completedOpsRemain || (result.movedUpstreams ?? []).includes(op.logicalId))
+  );
+}
+
+/**
+ * The failed ops to replay now; the readers of a regenerated secret deferred
+ * past the completed ops (go-to-k/cdkd#6597); and the re-creates of a deleted
+ * old copy whose old record depends on a resource a completed op replaced,
+ * which run inside the completed replay (go-to-k/cdkd#7725,
+ * `failedOpsAfterCompleted`). In journal order.
+ */
 export function splitDeferredReaders(
   failedToReplay: readonly FailedOperation[],
   stateResources: Record<string, ResourceState>,
   completedOps: readonly CompletedOperation[]
-): { now: FailedOperation[]; deferred: FailedOperation[] } {
+): { now: FailedOperation[]; deferred: FailedOperation[]; late: FailedOperation[] } {
+  const late = failedOpsAfterCompleted(failedToReplay, completedOps);
   const deferred = failedToReplay.filter(
     (op) =>
+      !late.includes(op) &&
       op.changeType === 'UPDATE' &&
       // A delete-first replacement keeps its place and its #4690 journal entry.
       !seedsDeleteFirstGuard(op) &&
       readsRegeneratingSecret(op.logicalId, stateResources, completedOps) &&
       !attemptUsesCompletedCreate(op.attemptedProperties, completedOps)
   );
-  return { now: failedToReplay.filter((op) => !deferred.includes(op)), deferred };
+  return {
+    now: failedToReplay.filter((op) => !deferred.includes(op) && !late.includes(op)),
+    deferred,
+    late,
+  };
 }
 
 /**
@@ -119,7 +148,8 @@ export function splitDeferredReaders(
  */
 export async function replayDeferredReaders(
   deferred: readonly FailedOperation[],
-  completed: RollbackReplayResult,
+  /** The completed replay's result, or `{}` when it is still running (a late re-create). */
+  completed: Pick<RollbackReplayResult, 'regeneratedSecrets'>,
   scope: {
     stateResources: Record<string, ResourceState>;
     stackName: string;
@@ -127,8 +157,15 @@ export async function replayDeferredReaders(
     printing: Parameters<typeof withPrintingSecrets>[0];
     journal: FailedOpsJournal;
   },
-  options: NonNullable<Parameters<typeof replayFailedOperations>[4]>
-): Promise<{ failures: number; warnings: number; interrupted: boolean }> {
+  options: NonNullable<Parameters<typeof replayFailedOperations>[4]>,
+  /** Whether the segment's completed ops remain (go-to-k/cdkd#4690's keep rule). */
+  completedOpsRemain = false
+): Promise<{
+  failures: number;
+  warnings: number;
+  interrupted: boolean;
+  movedUpstreams: string[];
+}> {
   // Nested as the first pass nests it (go-to-k/cdkd#3869): judged NOW,
   // after the completed replay put the old records back.
   const result = await withPrintingSecrets(scope.printing, () =>
@@ -142,10 +179,82 @@ export async function replayDeferredReaders(
       })
     )
   );
-  const handled = deferred.filter((op) => !result.remainingFailedOps.includes(op));
+  const handled = deferred.filter(
+    (op) =>
+      !result.remainingFailedOps.includes(op) && !keptAfterHandled(op, result, completedOpsRemain)
+  );
   await stripFailedOpsJournal(
     scope.journal,
     (scope.journal.segment.failedOperations ?? []).filter((op) => !handled.includes(op))
   );
-  return { failures: result.failures, warnings: result.warnings, interrupted: result.interrupted };
+  return {
+    failures: result.failures,
+    warnings: result.warnings,
+    interrupted: result.interrupted,
+    movedUpstreams: result.movedUpstreams ?? [],
+  };
+}
+
+/**
+ * The failed-op passes `cdkd rollback` runs after its first one, over one
+ * scope and option set: `late`, the re-creates the completed replay runs as
+ * soon as their producers' reversals ran (go-to-k/cdkd#7725, its
+ * `lateFailedOps.run`); `deferred`, the regenerated-secret readers after it
+ * (go-to-k/cdkd#6597), which reports whether it was interrupted. Each hands
+ * its counts to `tally`.
+ */
+export function laterFailedOpPasses(
+  scope: Parameters<typeof replayDeferredReaders>[2],
+  options: Parameters<typeof replayDeferredReaders>[3],
+  completedOpsRemain: boolean,
+  tally: (counts: { failures: number; warnings: number }) => void
+): {
+  late: (ops: FailedOperation[]) => Promise<{ interrupted: boolean; movedUpstreams: string[] }>;
+  deferred: (ops: FailedOperation[], completed: RollbackReplayResult) => Promise<boolean>;
+} {
+  return {
+    late: async (ops) => {
+      const late = await replayDeferredReaders(ops, {}, scope, options, completedOpsRemain);
+      tally(late);
+      return late;
+    },
+    deferred: async (ops, completed) => {
+      const { newCopyOf: _late, ...rest } = options;
+      const result = await replayDeferredReaders(ops, completed, scope, rest, completedOpsRemain);
+      tally(result);
+      return result.interrupted;
+    },
+  };
+}
+
+/**
+ * `cdkd rollback`'s first failed-op pass, under a PRINTING bag judged from
+ * the ops' journal entries, as `cdkd destroy`'s orphans do (go-to-k/cdkd#3869):
+ * a provider's delete lines and the events mask a name derived from a secret,
+ * and one an orphan READ from a record. Nested inside the batch bag: judged
+ * against the state as it stands NOW, so a name a newer segment's
+ * completed-op revert restored is caught too.
+ *
+ * `emitEnvelope` for a failed-only segment: `replayRollback` then returns
+ * early without the STARTED / FINISHED envelope, so this pass owns it (events
+ * symmetry). For a MIXED segment its ROLLBACK_RESOURCE_* events land just
+ * before replayRollback's ROLLBACK_STARTED, an accepted cosmetic ordering (the
+ * events stream is informational). The REPLAYED list decides, not the
+ * segment's operations: an all-imported segment hands replayRollback nothing,
+ * and it then emits no envelope (cosmetic, unpinned on purpose).
+ */
+export async function firstFailedOpPass(
+  ops: readonly FailedOperation[],
+  scope: Parameters<typeof replayDeferredReaders>[2],
+  options: Parameters<typeof replayDeferredReaders>[3],
+  emitEnvelope: boolean
+): Promise<FailedOpReplayResult> {
+  return await withPrintingSecrets(scope.printing, () =>
+    withPrintingSecrets(journaledOrphanPrintingBag([...ops], scope.stateResources), () =>
+      replayFailedOperations([...ops], scope.stateResources, scope.stackName, scope.ctx, {
+        ...options,
+        emitEnvelope,
+      })
+    )
+  );
 }

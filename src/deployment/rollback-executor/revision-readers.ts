@@ -451,6 +451,21 @@ function movesFor(
 }
 
 /**
+ * go-to-k/cdkd#7725: the properties a re-create of `record` (a deleted old
+ * copy, from a failed delete-first replacement's journaled record) sends:
+ * every value a reversal of one of its dependencies moved, replaced by the id
+ * the rollback restored. A create, so a create-only reference moves too.
+ */
+export function withMovedDependencyValues<T>(
+  record: { dependencies?: unknown },
+  bag: T,
+  moves: RevisionMoves
+): T {
+  if (moves.size === 0) return bag;
+  return substituteRevisions(bag, movesFor(record, moves));
+}
+
+/**
  * go-to-k/cdkd#7673: `bag` substituted, but for every top-level key where the
  * substitution would change a create-only path of `resourceType`. An
  * in-place revert cannot move such a value (an event source mapping's

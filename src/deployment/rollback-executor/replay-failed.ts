@@ -72,8 +72,9 @@ import {
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry } from './replay-retry.js';
+import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
+import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 
 /**
@@ -134,7 +135,7 @@ export async function replayFailedOperationsUnbound(
     // it unchecked; the delete arm then runs the holder and identity checks.
     // No read for any other op, nor in the automatic rollback, which runs
     // neither check.
-    const classified = classifyFailedOp(op, stateResources, failedOps);
+    const classified = classifyFailedOp(op, stateResources, failedOps, options.revisionMoves);
     const action =
       ctx.foreignHolder === undefined
         ? classified
@@ -174,31 +175,13 @@ export async function replayFailedOperationsUnbound(
     try {
       addRecordNames(opMasker, op, stateResources[op.logicalId]);
       switch (action) {
-        case 'skip-failed-noop': {
-          logger.info(
-            `  Rollback: failed ${safe(op.changeType)} of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
-              `left nothing to revert, skipping`
-          );
+        case 'skip-failed-noop':
+          skipFailedNoop(skipScope, op, options);
           break;
-        }
 
-        case 'skip-failed-mismatch': {
-          // go-to-k/cdkd#4552: the failed CREATE may have provisioned the
-          // resource it recorded, which state no longer tracks. Nothing is
-          // deleted (state names another resource here); the recorded one is
-          // named, masked, since once the op leaves the journal this line is
-          // the only place it appears. The event, like every skip event,
-          // carries no physical id.
-          logger.warn(
-            safeMsg`  Rollback: Skipping failed CREATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it recorded ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}, which is not the resource state tracks under this id; manual attention may be required`
-          );
-          recordRollbackSkip(
-            skipScope,
-            op,
-            'The failed CREATE recorded a physical id other than the one state now tracks under this logical id, so the rollback left it as it is; manual attention may be required.'
-          );
+        case 'skip-failed-mismatch':
+          skipFailedMismatch(skipScope, op);
           break;
-        }
 
         case 'skip-failed-replaced-deleted':
         case 'recreate-failed-replaced-deleted': {
@@ -208,7 +191,7 @@ export async function replayFailedOperationsUnbound(
             secrets,
             resolver,
             options,
-            newCopy: newCopies.of(op),
+            newCopy: options.newCopyOf?.(op) ?? newCopies.of(op),
             keepPending: () => pending.add(op),
           });
           break;
@@ -822,7 +805,11 @@ export async function replayFailedOperationsUnbound(
               withNameGenerationReached(
                 // go-to-k/cdkd#6526, the `revert` arm's twin.
                 await withRefreshedObservedBaseline(
-                  recordAfterRollbackUpdate(prev, revertFailedResult, warnIdentity),
+                  recordAfterRollbackUpdate(
+                    restoredOnUpdatedId(prev, current),
+                    revertFailedResult,
+                    warnIdentity
+                  ),
                   {
                     provider,
                     op,
@@ -989,5 +976,7 @@ export async function replayFailedOperationsUnbound(
   }
   if (emitEnvelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   result.remainingFailedOps = failedOps.filter((op) => pending.has(op));
+  // go-to-k/cdkd#7725 review: a later pass's re-create reads its orphan's verdict here.
+  result.newCopyOf = (op) => newCopies.of(op);
   return result;
 }

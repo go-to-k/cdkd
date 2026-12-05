@@ -58,6 +58,26 @@ export interface ReplayOpScope {
    * its `update()` moved off; the replay runs the queue after its last op.
    */
   readonly movedIdCleanups?: MovedIdCleanupQueue | undefined;
+  /**
+   * go-to-k/cdkd#7724: the logical ids of the resources whose revert failed
+   * or was skipped in this replay and that still use this op's new copy (or,
+   * go-to-k/cdkd#7736, the resource a rolled-back CREATE made). A re-adopt of
+   * the old copy, or the CREATE's delete, leaves it to a re-run while any does.
+   */
+  readonly readersOnNewCopy?: (() => NewCopyReaders) | undefined;
+}
+
+/** What {@link ReplayOpScope.readersOnNewCopy} reports (go-to-k/cdkd#7724 / #7736). */
+export interface NewCopyReaders {
+  /** Resources whose revert failed (a re-run reverts them) that still use the copy. */
+  readonly blocking: readonly string[];
+  /**
+   * Resources skipped as a later attempt's record that still use it: no re-run
+   * reverts them, so the copy is kept as a warned, settled keep instead.
+   */
+  readonly settled: readonly string[];
+  /** The driver's superseded-resource writer, when it has one. */
+  readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
 }
 
 /**

@@ -12,6 +12,8 @@ import type {
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import type { RevisionMoves } from './revision-readers.js';
+import type { NewCopyVerdict } from './plan/new-copy.js';
 import { type RollbackExecutorContext, type FailedOperation } from './types.js';
 import {
   askForeignHolder,
@@ -198,4 +200,18 @@ export interface ReplayFailedOperationsOptions {
    * its recorded pin.
    */
   regeneratedSecrets?: ReadonlySet<string> | undefined;
+  /**
+   * go-to-k/cdkd#7725: the driver's moves map (#7292 / #7723), shared with
+   * the completed-op replay. A re-create of a failed delete-first
+   * replacement's deleted old copy sends the moved ids its dependencies'
+   * reversals recorded, and notes its own move (the old copy's id to the
+   * re-created one's) for the reader sweep.
+   */
+  revisionMoves?: RevisionMoves;
+  /**
+   * go-to-k/cdkd#7725 review: the verdict for a re-create's new copy from the
+   * pass that replayed its orphan (`FailedOpReplayResult.newCopyOf`), for a
+   * re-create replayed in a later pass.
+   */
+  newCopyOf?: ((op: FailedOperation) => NewCopyVerdict) | undefined;
 }

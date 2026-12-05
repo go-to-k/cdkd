@@ -46,6 +46,7 @@ import {
   describedPhysicalIdPointer,
 } from './messages.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { canRecordSuperseded } from '../superseded-resources.js';
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
 import {
   deleteWithRollbackRetry,
@@ -232,7 +233,52 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
   let survivorReason: string | undefined;
   // go-to-k/cdkd#4628: the record's id may be unaddressable here.
   const survivorId = retainedSurvivorId(current, op);
-  if (rollbackRetainsNewResource(current)) {
+  // go-to-k/cdkd#7724: a resource whose revert failed in this replay still
+  // uses the new copy, so deleting it would leave that resource on a copy AWS
+  // no longer holds. Nothing is sent and nothing re-pointed: state and the
+  // journal keep the new copy (the op fails, so its segment stays), and the
+  // re-run that reverts those resources deletes it then. One a later attempt
+  // owns (a settled skip, which no re-run reverts) keeps it too, without a
+  // failure: recorded as superseded (the next deploy deletes it once nothing
+  // uses it) while state goes back to the old copy; with no superseded
+  // record to write, the op fails as above.
+  const readers = rollbackRetainsNewResource(current) ? undefined : s.readersOnNewCopy?.();
+  const settled = readers?.settled ?? [];
+  const keepAsSuperseded =
+    readers !== undefined &&
+    readers.blocking.length === 0 &&
+    settled.length > 0 &&
+    readers.recordSuperseded !== undefined &&
+    canRecordSuperseded(current, {});
+  const holders =
+    readers === undefined ? [] : [...readers.blocking, ...(keepAsSuperseded ? [] : settled)];
+  if (holders.length > 0) {
+    const one = holders.length === 1;
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
+          safeMsg`${holders.map(shownLogicalId).join(', ')} did not revert and still ${one ? 'uses' : 'use'} its new resource ` +
+          safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), which the re-adopt would delete. ` +
+          `State and the rollback journal keep the new resource; re-running ` +
+          `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`,
+        'ROLLBACK_NEW_COPY_IN_USE'
+      )
+    );
+  }
+  if (keepAsSuperseded) {
+    readers.recordSuperseded!({
+      logicalId: op.logicalId,
+      supersededAt: Date.now(),
+      state: current,
+    });
+    logger.warn(
+      safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
+        safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
+        safeMsg`${settled.map(shownLogicalId).join(', ')}, left as a later attempt's, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
+        safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
+    );
+    result.warnings++;
+  } else if (rollbackRetainsNewResource(current)) {
     // On the classifier's route (`reverse-replacement-readopt`) this is
     // the always-case (review of issue #2598): `oldResourceRetained` is
     // set only when the TEMPLATE being applied declared
