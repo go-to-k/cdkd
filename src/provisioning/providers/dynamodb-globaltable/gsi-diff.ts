@@ -629,3 +629,57 @@ export function lsiListOrEmpty(value: unknown): unknown {
   if (value === undefined || value === null) return [];
   return value;
 }
+
+/**
+ * A GSI `Projection` in the form an immutability comparison reads: the CFn
+ * schema declares `NonKeyAttributes` `insertionOrder: false`, so a reorder is
+ * no change, and an empty list declares no attribute (go-to-k/cdkd#7743).
+ */
+function comparableProjection(projection: unknown): unknown {
+  const record = asRecord(projection);
+  const nonKey = record?.['NonKeyAttributes'];
+  if (record === undefined || !Array.isArray(nonKey)) return projection;
+  const rest: Record<string, unknown> = { ...record };
+  delete rest['NonKeyAttributes'];
+  if (nonKey.length > 0) rest['NonKeyAttributes'] = nonKey.map((v) => JSON.stringify(v)).sort();
+  return rest;
+}
+
+/**
+ * Whether a same-named index changes its `KeySchema` or `Projection`, which
+ * DynamoDB cannot modify on an existing index (go-to-k/cdkd#7743). Takes the
+ * CFn or the SDK shape: both name the two members the same.
+ */
+export function gsiImmutableMembersChanged(previous: unknown, desired: unknown): boolean {
+  const prev = asRecord(previous);
+  const next = asRecord(desired);
+  if (prev === undefined || next === undefined) return false;
+  return (
+    !deepEqual(prev['KeySchema'], next['KeySchema']) ||
+    !deepEqual(comparableProjection(prev['Projection']), comparableProjection(next['Projection']))
+  );
+}
+
+/**
+ * The names of the indexes declared on both sides whose `KeySchema` or
+ * `Projection` changed (go-to-k/cdkd#7743). CloudFormation fails such an
+ * update ("Cannot update a GSI's KeySchema or Projection"); cdkd used to warn,
+ * send nothing and report success. A side that is not an array (an unusable
+ * block, refused or downgraded elsewhere) names nothing, as does an entry
+ * whose `IndexName` is no string.
+ */
+export function gsiImmutableChangeNames(previous: unknown, desired: unknown): string[] {
+  if (!Array.isArray(previous) || !Array.isArray(desired)) return [];
+  const previousByName = new Map<string, unknown>();
+  for (const entry of previous) {
+    const name = asRecord(entry)?.['IndexName'];
+    if (typeof name === 'string') previousByName.set(name, entry);
+  }
+  const names: string[] = [];
+  for (const entry of desired) {
+    const name = asRecord(entry)?.['IndexName'];
+    if (typeof name !== 'string' || !previousByName.has(name)) continue;
+    if (gsiImmutableMembersChanged(previousByName.get(name), entry)) names.push(name);
+  }
+  return names;
+}

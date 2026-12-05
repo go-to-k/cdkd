@@ -20,6 +20,7 @@ import {
   isKmsKeyArn,
   tableClassToSend,
   toSdkTableSseSpecification,
+  toSdkTableSseUpdate,
   extractLocalTableClass,
   capacityRemovalRefusal,
 } from './replica-shape.js';
@@ -742,13 +743,26 @@ export async function updatePhasePlan(
     tableClassUpdate = declaredTableClass as UpdateTableCommandInput['TableClass'];
   }
   const newLocalKmsKey = readReplicaKmsMasterKeyId(localReplicaEntry(properties, currentRegion));
+  const previousLocalKmsKey = readReplicaKmsMasterKeyId(
+    localReplicaEntry(previousProperties, currentRegion)
+  );
   if (
     properties['SSESpecification'] !== undefined &&
     (!deepEqual(properties['SSESpecification'], previousProperties['SSESpecification']) ||
-      newLocalKmsKey !==
-        readReplicaKmsMasterKeyId(localReplicaEntry(previousProperties, currentRegion)))
+      newLocalKmsKey !== previousLocalKmsKey) &&
+    // go-to-k/cdkd#7744: an edit whose encryption is unchanged makes no call,
+    // as CloudFormation keeps the key: `SSEType` dropped beside a kept key
+    // still means KMS. Sent, it fails ("SSEType KMS is required if
+    // KMSMasterKeyId is specified").
+    !(
+      previousProperties['SSESpecification'] !== undefined &&
+      deepEqual(
+        toSdkTableSseUpdate(properties['SSESpecification'], newLocalKmsKey),
+        toSdkTableSseUpdate(previousProperties['SSESpecification'], previousLocalKmsKey)
+      )
+    )
   ) {
-    sseUpdate = toSdkTableSseSpecification(properties['SSESpecification'], newLocalKmsKey);
+    sseUpdate = toSdkTableSseUpdate(properties['SSESpecification'], newLocalKmsKey);
     sseFromTemplate = true;
   } else if (
     properties['SSESpecification'] === undefined &&
@@ -778,7 +792,7 @@ export async function updatePhasePlan(
     // before go-to-k/cdkd#5355 sits on the AWS managed key under a record
     // naming the declared one. Compared only for a key ARN, which is what
     // AWS reports back (CDK's `customerManagedKey` renders the ARN).
-    sseUpdate = toSdkTableSseSpecification(properties['SSESpecification'], newLocalKmsKey);
+    sseUpdate = toSdkTableSseUpdate(properties['SSESpecification'], newLocalKmsKey);
   }
   if (
     properties['StreamSpecification'] !== undefined &&

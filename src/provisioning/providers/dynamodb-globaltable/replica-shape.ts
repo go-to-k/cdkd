@@ -864,3 +864,22 @@ export function capacityRemovalRefusal(
   }
   return writeSettingsRemovalRefusal(properties, previousProperties, live);
 }
+
+/**
+ * The SDK `SSESpecification` an UPDATE sends, which is also what a change test
+ * compares (go-to-k/cdkd#7744): an omitted `SSEType` beside an enabled key is
+ * `KMS`, the one type DynamoDB has for a key. CloudFormation's update sends
+ * exactly that (CloudTrail, a key change with `SSEType` dropped, 2026-12-05),
+ * and DynamoDB refuses the key without it. A CREATE keeps
+ * {@link toSdkTableSseSpecification}: CloudFormation fails a create without
+ * `SSEType` (measured), and so does cdkd.
+ */
+export function toSdkTableSseUpdate(
+  block: unknown,
+  kmsMasterKeyId: string | undefined
+): { Enabled: boolean; SSEType?: 'KMS'; KMSMasterKeyId?: string } {
+  const sdk = toSdkTableSseSpecification(block, kmsMasterKeyId);
+  return sdk.Enabled && sdk.KMSMasterKeyId !== undefined && sdk.SSEType === undefined
+    ? { ...sdk, SSEType: 'KMS' }
+    : sdk;
+}

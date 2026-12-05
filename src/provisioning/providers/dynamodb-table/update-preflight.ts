@@ -2,6 +2,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { requireConfigString } from '../../config-shape.js';
 import { streamMemberRefusals } from '../../dynamodb-stream-members.js';
+import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { UpdateContext, SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { onDemandCeilingRefusal, zeroCapacityIndexRefusal } from './capacity.js';
@@ -226,6 +227,24 @@ export function refuseUnsendableUpdate(
       properties['TimeToLiveSpecification'],
       previousProperties['TimeToLiveSpecification']
     );
+    // go-to-k/cdkd#7743: an enable with no name sent nothing and recorded
+    // success, where CloudFormation fails it. A state-borne bag cannot be
+    // edited, and nothing is sendable for it: `applyTimeToLive` skips it.
+    const ttlRefusal = ttlEnableWithoutNameRefusal(
+      properties['TimeToLiveSpecification'],
+      `AWS::DynamoDB::Table ${logicalId} TimeToLiveSpecification`
+    );
+    if (ttlRefusal !== undefined) {
+      if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
+        throw new ProvisioningError(
+          `${maskSecrets(ttlRefusal)}. Nothing was applied to the table; fix the template value`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
+      this.logger.warn(maskSecrets(`${ttlRefusal}. TimeToLive was left as it is.`));
+    }
   }
   if (
     JSON.stringify(properties['GlobalSecondaryIndexes']) !==

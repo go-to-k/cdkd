@@ -33,7 +33,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1052;
+export const MAX_NESTED_UNMEASURED = 1050;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -467,8 +467,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::DynamoDB::GlobalTable': {
     'AttributeDefinitions.*': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*': '#7683',
-    'GlobalSecondaryIndexes.*.KeySchema.*': UNMEASURED_NESTED,
-    'GlobalSecondaryIndexes.*.Projection': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.ReadOnDemandThroughputSettings': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.WarmThroughput': '#7683',

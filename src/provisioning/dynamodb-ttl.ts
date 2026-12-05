@@ -39,6 +39,25 @@ export function readTtlSpec(spec: unknown): {
 }
 
 /**
+ * The refusal sentence for a `TimeToLiveSpecification` that enables TTL with
+ * no `AttributeName`, or `undefined` (go-to-k/cdkd#7743). `UpdateTimeToLive`
+ * cannot enable TTL without a name, so {@link planTimeToLive} sends nothing
+ * for it, and CloudFormation fails the same template ("You must specify an
+ * attribute name when enabling time to live"). `path` names the property.
+ */
+export function ttlEnableWithoutNameRefusal(spec: unknown, path: string): string | undefined {
+  if (spec === undefined || spec === null) return undefined;
+  const desired = readTtlSpec(spec);
+  if (!desired.enabled || desired.attributeName !== undefined) return undefined;
+  return (
+    `${path} enables TimeToLive without an AttributeName, which DynamoDB cannot apply ` +
+    `(CloudFormation fails it: "You must specify an attribute name when enabling time ` +
+    `to live"). Keep AttributeName naming the TTL attribute, or set Enabled: false to ` +
+    `disable TTL`
+  );
+}
+
+/**
  * The `UpdateTimeToLive` call a TTL change needs:
  *
  * - `enable` / `disable` carry the attribute name to send;
@@ -100,6 +119,16 @@ export function planTimeToLive(
  */
 export function isTtlAlreadyDisabled(awsDetail: string): boolean {
   return /TimeToLive is already disabled/i.test(awsDetail);
+}
+
+/**
+ * AWS's refusal of an enable whose goal already holds ("TimeToLive is already
+ * enabled", measured 2026-12-05 for the SAME attribute; a different one is
+ * "TimeToLive is active on a different AttributeName"). A record that lost the
+ * enabled name (go-to-k/cdkd#7743) plans the enable again.
+ */
+export function isTtlAlreadyEnabled(awsDetail: string): boolean {
+  return /TimeToLive is already enabled/i.test(awsDetail);
 }
 
 /**

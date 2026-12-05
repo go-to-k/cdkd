@@ -1,6 +1,7 @@
 import type { AttributeDefinition, KeySchemaElement } from '@aws-sdk/client-dynamodb';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import { generatedNameFor } from '../../resource-name.js';
 import {
   configBooleanRefusal,
@@ -326,6 +327,27 @@ export function createPreflight(
       );
     }
     onReplay(`${sseEnabledRefusal}. Encryption is enabled, the block's default.`);
+  }
+  // go-to-k/cdkd#7743: `Enabled: true` with no `AttributeName` created the
+  // table without TTL and reported success, where CloudFormation fails the
+  // create. A replay of a state record warns: nothing is sendable for it.
+  const ttlRefusal = ttlEnableWithoutNameRefusal(
+    properties['TimeToLiveSpecification'],
+    'AWS::DynamoDB::GlobalTable TimeToLiveSpecification'
+  );
+  if (ttlRefusal !== undefined) {
+    const onReplay = replayWarn(log, context).onUnusable;
+    if (!onReplay) {
+      throw new ProvisioningError(
+        log.mask(
+          `AWS::DynamoDB::GlobalTable ${logicalId}: ${ttlRefusal}. Nothing was created; ` +
+            `fix the template value`
+        ),
+        resourceType,
+        logicalId
+      );
+    }
+    onReplay(`${ttlRefusal}. The table is created without TimeToLive.`);
   }
   // go-to-k/cdkd#5365: the per-replica settings the wiring sends, read by the
   // write plan's own readers, refused before anything is created; the

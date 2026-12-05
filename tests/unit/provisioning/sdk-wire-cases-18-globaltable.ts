@@ -548,7 +548,15 @@ const BILLING_KEPT = `a removed BillingMode keeps the live mode, as CloudFormati
 const STREAM_FORCED = `a table with more than one replica needs a NEW_AND_OLD_IMAGES stream, so create() enables it without the block and update() cannot turn it off (go-to-k/cdkd#1723, ${S}:999-1030)`;
 const STREAM_VIEW_DEFAULT = `an absent StreamViewType is NEW_AND_OLD_IMAGES (${S}:952-993), the declared value`;
 const GSI_READ_SHADOWED = `the index-level read throughput is only the fallback of the deploy-region replica's own GlobalSecondaryIndexes entry, which this bag declares and which wins (${S}:10612-10618, 10770-10772, 10856); CFn precedence unmeasured`;
-const GSI_SHAPE_WARNED = `a changed index KeySchema / Projection is warned about ("recreate the index") with no call (${S}:5632-5644); CFn unmeasured`;
+const GSI_SHAPE_WARNED = `the varied index KeySchema / Projection is refused before any call like its removal (CloudFormation fails it, go-to-k/cdkd#7743), so the vary sees no wire`;
+const GSI_SHAPE_REFUSED: Throw = {
+  why: `a same-named index whose KeySchema or Projection changed is refused before any call, as CloudFormation fails it ("Cannot update a GSI's KeySchema or Projection", go-to-k/cdkd#7743)`,
+  says: /KeySchema or Projection changed, which DynamoDB cannot modify on an existing index/,
+};
+const TTL_NAME_REFUSED: Throw = {
+  why: `TTL enabled with no AttributeName is refused before any call, as CloudFormation fails it ("You must specify an attribute name when enabling time to live", measured, go-to-k/cdkd#7743)`,
+  says: /enables TimeToLive without an AttributeName/,
+};
 const SEED = `SeedCapacity is the initial capacity of a PAY_PER_REQUEST -> PROVISIONED switch only; a create starts at MinCapacity, as CloudFormation does (live-measured, go-to-k/cdkd#1427 / #1435, ${S}:10528-10557), and RegisterScalableTarget has no seed member`;
 const LSI_VARY = `the varied LocalSecondaryIndexes entry is refused like its removal (${S}:3566-3578), so the vary sees no wire`;
 const SSE_KEY_PASS = `the table's customer managed key goes through the replica-key pass on a table with cross-region replicas (measured, ${S}:4664-4676), which sends nothing while the declared key is the live one; SSEEnabled / SSEType with that key only re-spell the same encryption (an absent SSEEnabled is true, an absent SSEType with SSEEnabled is KMS, ${S}:9506-9520)`;
@@ -568,6 +576,8 @@ const PROVISIONED_THROWS: Record<string, Throw> = {
     }],
     [/^(create|update-add|update-remove)$/, /^Replicas\.0\.Tags\.\d+\.(Key|Value)$/, REPLICA_TAGS_REFUSED],
     [/^update-add$/, /^Replicas\.0\.Region$/, NO_KEY_FOR_REPLICA],
+    [UPD, /^GlobalSecondaryIndexes\.0\.(KeySchema|Projection)(\..*)?$/, GSI_SHAPE_REFUSED],
+    [/^(create|update-remove)$/, /^TimeToLiveSpecification\.AttributeName$/, TTL_NAME_REFUSED],
   ]),
 };
 const PROVISIONED_SILENT: Record<string, string> = {
@@ -584,7 +594,6 @@ const PROVISIONED_SILENT: Record<string, string> = {
     [REMOVE, /^StreamSpecification$/, STREAM_FORCED],
     [/^create$/, /^StreamSpecification\.StreamViewType$/, STREAM_VIEW_DEFAULT],
     [/^create$/, /^TimeToLiveSpecification\.Enabled$/, `Enabled is required by the CloudFormation schema; an absent one reads as true (dynamodb-ttl.ts:30-36), so the reduced create sends the same enable`],
-    [REMOVE, /^TimeToLiveSpecification\.AttributeName$/, `a TTL declared enabled with no AttributeName has nothing UpdateTimeToLive can name (dynamodb-ttl.ts:72-76); CFn unmeasured`],
     [VARY_ON_UPDATE, /^GlobalSecondaryIndexes\.0\.(KeySchema|Projection)\./, GSI_SHAPE_WARNED],
   ]),
 };
@@ -604,6 +613,7 @@ const ON_DEMAND_THROWS: Record<string, Throw> = {
       why: `a replica stream tag without its Key or Value is refused before any call (${RS}, readStreamTags; go-to-k/cdkd#5489)`,
       says: /ReplicaStreamSpecification\.Tags must be a list of tags/,
     }],
+    [UPD, /^GlobalSecondaryIndexes\.0\.(KeySchema|Projection)(\..*)?$/, GSI_SHAPE_REFUSED],
   ]),
 };
 const ON_DEMAND_SILENT: Record<string, string> = {

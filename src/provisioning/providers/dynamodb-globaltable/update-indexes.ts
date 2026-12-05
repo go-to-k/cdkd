@@ -14,9 +14,11 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   isTtlAlreadyDisabled,
+  isTtlAlreadyEnabled,
   isTtlRateLimited,
   planTimeToLive,
   sendTtlWaitingOutRateLimit,
+  ttlEnableWithoutNameRefusal,
 } from '../../dynamodb-ttl.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
@@ -35,6 +37,7 @@ import {
   buildLiveRecoveryGsiBaseline,
   diffGlobalSecondaryIndexes,
   deepEqual,
+  gsiImmutableMembersChanged,
 } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
@@ -385,30 +388,24 @@ export async function updatePhaseIndexes(
     const previousOnDemand = previousSdkByName.get(gsi.IndexName)?.OnDemandThroughput;
     const declared = rawOnDemandDeclarations.get(gsi.IndexName);
     const onDemand: OnDemandThroughput = { ...gsi.OnDemandThroughput };
-    const unresolvedMembers: string[] = [];
+    // A declared member that did not coerce is not a removal: nothing is
+    // sent for it (issue #1444 A reports it in the translation).
     if (!billingFlipped && previousOnDemand) {
       if (
         previousOnDemand.MaxReadRequestUnits !== undefined &&
-        onDemand.MaxReadRequestUnits === undefined
+        onDemand.MaxReadRequestUnits === undefined &&
+        !declared?.readDeclared
       ) {
-        if (declared?.readDeclared) unresolvedMembers.push('MaxReadRequestUnits');
-        else onDemand.MaxReadRequestUnits = ON_DEMAND_LIMIT_RESET;
+        onDemand.MaxReadRequestUnits = ON_DEMAND_LIMIT_RESET;
       }
       if (
         previousOnDemand.MaxWriteRequestUnits !== undefined &&
-        onDemand.MaxWriteRequestUnits === undefined
+        onDemand.MaxWriteRequestUnits === undefined &&
+        !declared?.writeDeclared
       ) {
-        if (declared?.writeDeclared) unresolvedMembers.push('MaxWriteRequestUnits');
-        else onDemand.MaxWriteRequestUnits = ON_DEMAND_LIMIT_RESET;
+        onDemand.MaxWriteRequestUnits = ON_DEMAND_LIMIT_RESET;
       }
     }
-    // `unresolvedMembers` is no longer REPORTED from here (issue #1444 A
-    // moved the diagnostic into the translation, where the value is
-    // actually lost and where it also fires for a first-time set and
-    // across a billing flip — two cases this gate never runs for). It is
-    // still TRACKED, because it suppresses the immutable-field warning
-    // below: telling the user to recreate the index is wrong and alarming
-    // advice for what is really an unresolved intrinsic.
     if (Object.keys(onDemand).length > 0) update.OnDemandThroughput = onDemand;
     // Provisioned capacity on a flip is step 4's job, so only a real
     // same-billing-mode edit sends it from here.
@@ -436,7 +433,6 @@ export async function updatePhaseIndexes(
     // needless AWS-side risk, and the extra UpdateTable would also cost a
     // wait-for-ACTIVE.
     const previousSdk = previousSdkByName.get(gsi.IndexName);
-    let warmDecreaseRefused = false;
     if (
       gsi.WarmThroughput !== undefined &&
       !deepEqual(gsi.WarmThroughput, previousSdk?.WarmThroughput)
@@ -453,46 +449,35 @@ export async function updatePhaseIndexes(
         maskSecrets
       );
       if (warmToSend) update.WarmThroughput = warmToSend;
-      else warmDecreaseRefused = true;
     }
-    // A GSI whose only change is KeySchema / Projection produces no
-    // throughput fields; AWS rejects an `Update` action with nothing
-    // but an IndexName, so skip and let the (immutable) change surface
-    // as a no-op rather than a confusing ValidationException.
+    // go-to-k/cdkd#7743: a KeySchema / Projection change is refused before any
+    // call on the template path (`update.ts`), as CloudFormation fails it. A
+    // rollback replay or a drift revert reaches here with a bag the user
+    // cannot edit, and AWS may already hold what it declares (a record an
+    // older cdkd wrote after skipping the change), so it warns and leaves the
+    // index alone; an index AWS already holds as declared draws no warning. Asked of the members themselves, so a billing flip, an
+    // unresolved intrinsic or a declined warm-throughput decrease (which also
+    // empty the Update) no longer draws it.
+    const liveIndex = liveIndexDescription(
+      describeResp.Table?.GlobalSecondaryIndexes,
+      gsi.IndexName
+    );
+    if (
+      gsiImmutableMembersChanged(previousSdk, gsi) &&
+      (liveIndex === undefined || gsiImmutableMembersChanged(liveIndex, gsi))
+    ) {
+      warn(
+        // The index NAME is a resolved property value, masked raw so it
+        // reaches the WHOLE-VALUE arm at any length (issue #1997).
+        `GSI '${maskSecrets(gsi.IndexName ?? '')}' on ${physicalId} changed in a way ` +
+          `DynamoDB's ` +
+          `UpdateTable cannot express (KeySchema / Projection are immutable on an ` +
+          `existing index); left as it is. Recreate the index under a new name to apply the change.`
+      );
+    }
+    // AWS rejects an `Update` action with nothing but an IndexName, so an
+    // index with no member to send is skipped.
     if (!update.ProvisionedThroughput && !update.OnDemandThroughput && !update.WarmThroughput) {
-      // `unresolvedMembers` already explained the emptiness above. Falling
-      // through would ALSO print "recreate the index under a new name",
-      // which is wrong advice for an unresolved intrinsic and contradicts
-      // the warning just emitted — the user would get two messages, one of
-      // them misleading.
-      //
-      // `warmDecreaseRefused` is the same shape one issue later (#1857): a
-      // GSI whose ONLY change is a WarmThroughput decrease empties this
-      // update because cdkd DECLINED to send the member, and it has just
-      // said so in a message that names the property and the remedy.
-      // Adding "KeySchema / Projection are immutable, recreate the index"
-      // on top would be flatly wrong — nothing immutable changed, and
-      // recreating the index would not raise a warm throughput AWS itself
-      // grew.
-      if (
-        !billingFlipped &&
-        unresolvedMembers.length === 0 &&
-        !warmDecreaseRefused &&
-        !(
-          capacityAlreadyLive &&
-          deepEqual(previousSdk?.KeySchema, gsi.KeySchema) &&
-          deepEqual(previousSdk?.Projection, gsi.Projection)
-        )
-      ) {
-        warn(
-          // The index NAME is a resolved property value, masked raw so it
-          // reaches the WHOLE-VALUE arm at any length (issue #1997).
-          `GSI '${maskSecrets(gsi.IndexName ?? '')}' on ${physicalId} changed in a way ` +
-            `DynamoDB's ` +
-            `UpdateTable cannot express (KeySchema / Projection are immutable on an ` +
-            `existing index). Recreate the index under a new name to apply the change.`
-        );
-      }
       continue;
     }
     const gsiUpdate: GlobalSecondaryIndexUpdate = { Update: update };
@@ -688,6 +673,14 @@ export async function updatePhaseIndexes(
           this.logger.debug(maskSecrets(`TimeToLive already disabled on ${physicalId}`));
           return;
         }
+        // go-to-k/cdkd#7743: an enable whose goal already holds. AWS names a
+        // DIFFERENT live attribute in its own refusal ("active on a different
+        // AttributeName"), so this one means the same attribute (measured):
+        // a record an older cdkd wrote without the name it left enabled.
+        if (cmd.input.TimeToLiveSpecification?.Enabled === true && isTtlAlreadyEnabled(msg)) {
+          this.logger.debug(maskSecrets(`TimeToLive already enabled on ${physicalId}`));
+          return;
+        }
         if (isTtlRateLimited(msg)) {
           throw this.wrapMaskedError(
             log,
@@ -716,6 +709,15 @@ export async function updatePhaseIndexes(
       previousProperties['TimeToLiveSpecification'],
       'update'
     );
+    // On the template path `update.ts` refused an enable with no name before
+    // any call (go-to-k/cdkd#7743); a replay or a revert cannot edit its bag.
+    const unsendableEnable = ttlEnableWithoutNameRefusal(
+      properties['TimeToLiveSpecification'],
+      'AWS::DynamoDB::GlobalTable TimeToLiveSpecification'
+    );
+    if (unsendableEnable !== undefined) {
+      warn(`${logicalId}: ${unsendableEnable}. TimeToLive was left as it is.`);
+    }
     let ttlTarget: { enabled: boolean; attributeName: string } | undefined;
     if (ttlPlan.kind === 'enable' || ttlPlan.kind === 'disable') {
       ttlTarget = { enabled: ttlPlan.kind === 'enable', attributeName: ttlPlan.attributeName };
