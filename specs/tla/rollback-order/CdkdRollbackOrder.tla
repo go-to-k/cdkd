@@ -25,7 +25,7 @@
    may depend only on lower-numbered ones, so every graph is acyclic.
      kind[r]   what the deploy does to r:
        "none"     unchanged
-       "inplace"  in-place UPDATE; reverted in place (classify.ts:530)
+       "inplace"  in-place UPDATE; reverted in place (classify.ts:562)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:116 'deferred'); reversed by
@@ -36,7 +36,7 @@
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:144), which the replay
-                  may split into two steps (replay-completed.ts:681)
+                  may split into two steps (replay-completed.ts:674)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -143,7 +143,7 @@
          nested stack, no interrupt: their reorders are identities here.
      A3  A failed deploy journals no DELETE op: template removals run only in
          the post-success cleanup pass (execute.ts:282), and a journaled one
-         classifies 'unrecoverable-delete' (classify.ts:345).
+         classifies 'unrecoverable-delete' (classify.ts:372).
      A4  `revertReferences` is walked in ascending id order (the code walks
          the old record's dependency list order).
      A5  A delete-first reversal's delete of the new resource is never refused
@@ -359,7 +359,7 @@ RunActs(r) ==
     [] kind[r] = "cfGone"  -> <<Act("recreateOld", r), Act("delNew", r)>>
     [] kind[r] = "df"      -> <<Act("dfReverse", r)>>
 
-\* recreateAhead (replay-completed.ts:681-705): a renamed reversal re-created
+\* recreateAhead (replay-completed.ts:674-698): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
 \* #7377, reaches) an op still to revert ahead of its slot that is not renamed.
 Eligible(t, st, so) ==
@@ -375,7 +375,7 @@ RA(refs, st, as, so) ==
        THEN LET inner == RA(SeqAsc(RevRefs(t)), st \cup {t}, as, so) IN
             RA(Tail(refs), inner[1], Append(inner[2], Act("recreateOld", t)), so)
        ELSE RA(Tail(refs), st, as, so)
-\* replay-completed.ts:642-718: each slot; a hoisted op's slot deletes its new copy.
+\* replay-completed.ts:635-711: each slot; a hoisted op's slot deletes its new copy.
 RECURSIVE Exec(_, _, _, _)
 Exec(k, st, as, so) ==
   IF k > Len(so) THEN as
@@ -401,8 +401,8 @@ PlanBefore7556 ==
 
 \* ------------------------------------------- the one replay order (#7556)
 \* replay-order.ts:85 orderReplaySteps over plan.ts:97 replaySteps's base order;
-\* edges replay-order.ts:239 (1), :267 (3), :289 (4); RKahn replay-order.ts:349;
-\* executed by replay-completed.ts:642.
+\* edges replay-order.ts:242 (1), :270 (3), :292 (4); RKahn replay-order.ts:352;
+\* executed by replay-completed.ts:635.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>

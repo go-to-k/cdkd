@@ -23,6 +23,7 @@
      src/state/s3-state-backend/rollback-journal.ts
      src/state/s3-state-backend/state-record.ts
      src/cli/commands/rollback/replay.ts
+     src/cli/commands/rollback/deferred-readers.ts
      src/cli/commands/rollback/ledger-hold.ts
      src/cli/commands/destroy-runner/ledger-only-creates.ts
      src/cli/commands/rollback/superseded-segments.ts
@@ -42,18 +43,18 @@
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:840  success save; deploy-flow.ts:818 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
-     Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:192
-                   deleteRollbackJournalBestEffort -> rollback-journal.ts:415
+     Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:193
+                   deleteRollbackJournalBestEffort -> rollback-journal.ts:441
                    + forgetRecordedCreateTokens (success-settle.ts:56)
-     SettleDelFail rollback/settle.ts:282-302: DeleteObject failed -> markRollbackJournalSuperseded
+     SettleDelFail rollback/settle.ts:283-303: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:459,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
-     RbStart       cli/commands/rollback/replay.ts:214 load journal; :369 set aside a
-                   superseded segment's completed ops; :666 newest-first loop
-     RbAct         rollback-executor/plan/classify.ts:330-352 (CREATE: delete iff state record
-                   has the op's physical id), :354-437 (in-place UPDATE: revert iff same id)
-     RbSave        replay.ts:600-626 per-op state save
-     RbPop         replay.ts:898 -> rollback-journal.ts:257 popRollbackJournalSegment;
+     RbStart       cli/commands/rollback/replay.ts:216 load journal; :371 set aside a
+                   superseded segment's completed ops; :668 newest-first loop
+     RbAct         rollback-executor/plan/classify.ts:376-398 (CREATE: delete iff state record
+                   has the op's physical id), :400-499 (in-place UPDATE: revert iff same id)
+     RbSave        replay.ts:602-628 per-op state save
+     RbPop         replay.ts:898 -> deferred-readers.ts:272 popCarryingMoves -> rollback-journal.ts:257 popRollbackJournalSegment;
                    the last pop of a first deploy's journal: replay.ts:924 -> ledger-hold.ts:94 deleteState
                    (ledger first, state-record.ts:612), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
@@ -220,13 +221,13 @@ FinalSave ==      \* deploy-flow.ts:840; stamp: deploy-flow.ts:818
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
                  staleAct, popped, dupPop, atStart>>
 
-Settle ==         \* success-settle.ts:56 forgets only recorded ids; :105 -> settle.ts:192
+Settle ==         \* success-settle.ts:56 forgets only recorded ids; :105 -> settle.ts:193
   /\ pc = "settle"
   /\ jr' = <<>> /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-SettleDelFail ==  \* settle.ts:282-302: journal survives; supersede ids not read by replay
+SettleDelFail ==  \* settle.ts:283-303: journal survives; supersede ids not read by replay
   /\ pc = "settle" /\ DeleteMayFail
   /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ep, todo, mem, done, unsaved, nextPid,
@@ -234,17 +235,17 @@ SettleDelFail ==  \* settle.ts:282-302: journal survives; supersede ids not read
 
 \* ---------------- cdkd rollback ----------------
 \* A segment the record names as superseded keeps none of its completed ops
-\* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:369).
+\* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:371).
 LoadOps(seg) == IF StampSuperseded /\ seg.ep \in sup THEN {} ELSE seg.ops
 
-RbStart ==        \* replay.ts:214, 666
+RbStart ==        \* replay.ts:216, 666
   /\ pc = "idle" /\ rbLeft > 0 /\ jr /= <<>>
   /\ rbLeft' = rbLeft - 1 /\ pc' = "rb"
   /\ rbSeg' = jr[Len(jr)].ep /\ rbOps' = LoadOps(jr[Len(jr)]) /\ rbPend' = NoOp
   /\ UNCHANGED <<dsNamed, rbLetGo, rec, isInit, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, Ghost, sup, atStart>>
 
-RbAct(op) ==      \* classify.ts:330-352 (CREATE), :425-437 (in-place UPDATE)
+RbAct(op) ==      \* classify.ts:376-398 (CREATE), :471-499 (in-place UPDATE)
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ op \in rbOps
   /\ IF st[op.r] = op.pid
      THEN /\ IF op.kind = "C" THEN aws' = aws \ {op.pid} ELSE aws' = aws
@@ -257,7 +258,7 @@ RbAct(op) ==      \* classify.ts:330-352 (CREATE), :425-437 (in-place UPDATE)
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, lastSuccess, popped, dupPop, sup, atStart>>
 
-RbSave ==         \* replay.ts:600-626
+RbSave ==         \* replay.ts:602-628
   /\ pc = "rb" /\ rbPend /= NoOp
   /\ IF rbPend.kind = "C" THEN st' = [st EXCEPT ![rbPend.r] = 0] ELSE st' = st
   /\ rbOps' = rbOps \ {rbPend} /\ rbPend' = NoOp
@@ -266,7 +267,7 @@ RbSave ==         \* replay.ts:600-626
   /\ UNCHANGED <<dsNamed, rec, isInit, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
-RbPop ==          \* replay.ts:898 -> rollback-journal.ts:257
+RbPop ==          \* replay.ts:898 -> deferred-readers.ts:272 -> rollback-journal.ts:257
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ rbOps = {}
   /\ LET seg == jr[Len(jr)] IN
      /\ dupPop' = (dupPop \/ seg.ep \in popped)
@@ -289,7 +290,7 @@ RbPop ==          \* replay.ts:898 -> rollback-journal.ts:257
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbPend, lastSuccess, staleAct, atStart>>
 
-RbLetGo ==        \* replay.ts:592 -> ledger-hold.ts:31 letGoTakenBackCreates -> CreateTokenLedger.letGo
+RbLetGo ==        \* replay.ts:594 -> ledger-hold.ts:31 letGoTakenBackCreates -> CreateTokenLedger.letGo
                   \* (providers/create-token-ledger.ts:290); a failed let-go is retried
                   \* after the next save in the code, while here the next RbAct waits:
                   \* a left entry only keeps the record, so the model is the stricter

@@ -124,11 +124,11 @@
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:588).
-     Revert   (replay-revert.ts:673, replay-failed.ts:764): desired = the
+     Revert   (replay-revert.ts:676, replay-failed.ts:764): desired = the
               restored record (journal previousState), previous side = the
               failed record or the attempted bag (replay-failed.ts:693),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:726, replay-failed.ts:788):
+              (replay-revert.ts:729, replay-failed.ts:788):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -195,7 +195,7 @@
           unsettled only if declared and not shown (replay-revert.ts:797).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
-              does not replay a failed op (rollback/replay.ts:750 passes the
+              does not replay a failed op (rollback/replay.ts:753 passes the
               failed ops only under --revert-failed), so it is enabled only
               after failNoRb.
      Oob      an out-of-band change of the live value (drift).
