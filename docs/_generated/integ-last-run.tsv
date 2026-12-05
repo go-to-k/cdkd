@@ -576,7 +576,7 @@ sg-rule-description-update	2026-12-02T08:10:29Z	PASS	160	verify.sh	rc ok, orph c
 shared-stackname-multi-region	2026-11-29T12:43:19Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-event-source	2026-11-29T12:58:40Z	PASS	69	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-inline-subscription	2026-12-03T13:10:28Z	PASS	61	verify.sh	rc ok, orph clean (#7640 b3)
-sns-pending-subscription	2026-11-29T13:01:06Z	PASS	42	verify.sh	rc ok, orph clean; #7208 full sweep
+sns-pending-subscription	2026-12-05T01:50:47Z	PASS	76	verify.sh	rc ok, orph clean; Phase 1b pending subscription attributes updated in place (#7715); pre-fix probe RED at Phase 1b
 sns-sqs-event	2026-11-29T10:34:40Z	PASS	370	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-sqs-policy-rename	2026-11-30T15:36:39Z	PASS	145	verify.sh	us-east-1; #7394 PR #7417
 sns-subscription-filter	2026-11-30T06:58:07Z	PASS	421	verify.sh	rc ok, orph clean (#7360 revert remedy wording)
