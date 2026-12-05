@@ -1645,15 +1645,19 @@ was never declared (the wire does not change).
 
 A reset must survive a SIBLING's removal in the same update too (#7677: SNS
 skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed
-beside it). The harness removes each such property together with every other
-optional, updatable top-level property and fails when the combined removal lacks a request member
-the solo removal sends, minus the other property's own values and what its
-removal sends anyway; the pairs it accepts are listed in
-`tests/unit/provisioning/sdk-wire-combined-removals.ts`. Skipping a reset on
-a sibling's removal needs a measurement, never an assumption that AWS may
-refuse it; a row reading `by design:` instead explains a flagged pair whose
-skipped members are not the reset at all (the sibling's own call, or an
-option of a call the sibling's removal no longer makes).
+beside it). The harness removes each such property together with every
+other optional, updatable top-level property. It fails when the combined
+removal lacks a request member the solo removal sends, minus the other
+property's own values and what its removal sends anyway. The pairs it
+accepts are rows of `tests/unit/provisioning/sdk-wire-combined-removals.ts`,
+each pinning the members it skips, so a later change skipping another member
+fails. A row that skips the reset cites the issue or PR carrying the
+measurement or decision; an assumption that AWS may refuse the reset is not
+one. A `by design:` row instead explains a pair whose skipped members are not
+the reset at all: the sibling's own call, or an option of a call the
+sibling's removal no longer makes. Out of its sight: a reset whose value
+derives from the sibling's, or one serialized into the same member as the
+sibling (one JSON document carrying both), is taken for the sibling's own.
 
 `drift --revert` injects nothing: its previous side is an AWS readback, not a
 template, so `UpdateContext.removedProperties` is empty there. A local

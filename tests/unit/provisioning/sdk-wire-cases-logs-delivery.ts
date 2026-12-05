@@ -44,12 +44,15 @@ const GROUP_ARN = `arn:aws:logs:us-east-1:${ACCOUNT}:log-group:/aws/vendedlogs/b
 /**
  * The harness arms a create with an empty bag and an update with the previous
  * one: the create's name probe answers not-found, an update's read the live
- * resource's ARN.
+ * resource's ARN, which the put (an upsert) answers too.
  */
-function armNamed(getCommand: string, field: string, arn: string) {
+function armNamed(getCommand: string, putCommand: string, field: string, arn: string) {
   return (_physicalId: string, bag: Record<string, unknown>): void => {
     const creating = Object.keys(bag).length === 0;
     setOutputOverrides({
+      // The put answers the same ARN the read does, as AWS does: an update
+      // reads it from whichever call it made (#7683).
+      [putCommand]: () => ({ [field]: { name: 'n', arn } }),
       [getCommand]: () => {
         if (creating) {
           throw Object.assign(new Error('not found'), {
@@ -70,7 +73,7 @@ export const CASES_LOGS_DELIVERY: TypeCase[] = [
     provider: () => new LogsDeliverySourceProvider(),
     physicalId: 'src',
     createOnly: createOnlyOf('AWS::Logs::DeliverySource'),
-    arm: armNamed('GetDeliverySourceCommand', 'deliverySource', SOURCE_ARN),
+    arm: armNamed('GetDeliverySourceCommand', 'PutDeliverySourceCommand', 'deliverySource', SOURCE_ARN),
     exempt: {},
     targets: tagTargets(SOURCE_ARN),
     bags: [
@@ -100,7 +103,12 @@ export const CASES_LOGS_DELIVERY: TypeCase[] = [
     provider: () => new LogsDeliveryDestinationProvider(),
     physicalId: 'dst',
     createOnly: createOnlyOf('AWS::Logs::DeliveryDestination'),
-    arm: armNamed('GetDeliveryDestinationCommand', 'deliveryDestination', DEST_ARN),
+    arm: armNamed(
+      'GetDeliveryDestinationCommand',
+      'PutDeliveryDestinationCommand',
+      'deliveryDestination',
+      DEST_ARN
+    ),
     exempt: {},
     nestedExempt: {
       'DeliveryDestinationPolicy.DeliveryDestinationName':

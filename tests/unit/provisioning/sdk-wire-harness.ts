@@ -22,10 +22,11 @@ import {
   unrecordedNestedRemovalMessage,
 } from './sdk-wire-nested-removals.js';
 import {
-  COMBINED_REMOVALS,
   COMBINED_REMOVAL_LEDGER_FILE,
   combinedRemovalKey,
   skippedResetUnits,
+  staleCombinedRemovals,
+  unpinnedCombinedRemovals,
   unrecordedCombinedRemovalMessage,
 } from './sdk-wire-combined-removals.js';
 
@@ -1604,7 +1605,7 @@ export function describeWireCases(cases: TypeCase[]): void {
     const repeatedSeen = new Set<string>();
     const resetsSeen = new Set<string>();
     const nestedSeen = new Set<string>();
-    const combinedSeen = new Set<string>();
+    const combinedSeen = new Map<string, Set<string>>();
     const unwiredSeen = new Set<string>();
     let bagsProbed = 0;
     it('its bags carry every handledProperties entry not exempted', () => {
@@ -1767,15 +1768,16 @@ export function describeWireCases(cases: TypeCase[]): void {
         unrecordedNestedRemovalMessage(t.resourceType, unrecordedNested)
       ).toEqual([]);
       // A combined removal must not skip a reset the solo removal targets,
-      // unless measured (#7683, the shape of #7677).
-      const combinedLedger = COMBINED_REMOVALS[t.resourceType] ?? {};
-      for (const key of Object.keys(rest.combinedRemovals)) combinedSeen.add(key);
-      const unrecordedCombined = Object.fromEntries(
-        Object.entries(rest.combinedRemovals).filter(([key]) => !Object.hasOwn(combinedLedger, key))
-      );
+      // beyond the members its row pins (#7683, the shape of #7677).
+      for (const [key, units] of Object.entries(rest.combinedRemovals)) {
+        const seen = combinedSeen.get(key) ?? new Set<string>();
+        for (const unit of units) seen.add(unit);
+        combinedSeen.set(key, seen);
+      }
+      const unpinned = unpinnedCombinedRemovals(t.resourceType, rest.combinedRemovals);
       expect(
-        Object.keys(unrecordedCombined),
-        unrecordedCombinedRemovalMessage(t.resourceType, unrecordedCombined)
+        Object.keys(unpinned),
+        unrecordedCombinedRemovalMessage(t.resourceType, unpinned)
       ).toEqual([]);
       // A varied value must land in its own member (or an accepted rename):
       // probe label -> the members it landed in instead.
@@ -1874,15 +1876,16 @@ export function describeWireCases(cases: TypeCase[]): void {
       ).toEqual([]);
     });
 
-    // After the bag probes: a pair no bag flags any more is stale.
-    it('lists in the combined-removal ledger only pairs a bag still flags', (ctx) => {
+    // After the bag probes: a pair no bag flags any more, or a pinned member
+    // no bag skips any more, is stale.
+    it('lists in the combined-removal ledger only pairs and members a bag still skips', (ctx) => {
       if (bagsProbed < t.bags.length) ctx.skip();
-      const rows = Object.keys(COMBINED_REMOVALS[t.resourceType] ?? {});
       expect(
-        rows.filter((key) => !combinedSeen.has(key)),
-        `${t.resourceType}: removing these together no longer skips the reset; delete their rows ` +
-          `from ${COMBINED_REMOVAL_LEDGER_FILE} and lower MAX_COMBINED_UNMEASURED for each unmeasured one`
-      ).toEqual([]);
+        staleCombinedRemovals(t.resourceType, combinedSeen),
+        `${t.resourceType}: removing these together no longer skips these members; delete them (or ` +
+          `the row) from ${COMBINED_REMOVAL_LEDGER_FILE}, lowering MAX_COMBINED_UNMEASURED for each ` +
+          'unmeasured row deleted'
+      ).toEqual({});
     });
 
     // After the bag probes: an unwired row whose create refuses nothing any

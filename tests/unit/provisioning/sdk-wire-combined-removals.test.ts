@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   BY_DESIGN,
@@ -6,6 +9,8 @@ import {
   UNMEASURED_COMBINED,
   combinedRemovalKey,
   skippedResetUnits,
+  staleCombinedRemovals,
+  unpinnedCombinedRemovals,
 } from './sdk-wire-combined-removals.js';
 
 // go-to-k/cdkd#7683: the combined-removal discriminator and its ledger.
@@ -128,6 +133,21 @@ describe('skippedResetUnits', () => {
   });
 });
 
+// Every resource type a wire suite probes, read from the case sources: the
+// suites' case lists live in several test files, some of them under vi.mock.
+const casedTypes = (): Set<string> => {
+  const dir = fileURLToPath(new URL('.', import.meta.url));
+  const types = new Set<string>();
+  for (const file of readdirSync(dir).filter((f) => /^sdk-wire-.*\.ts$/.test(f))) {
+    for (const m of readFileSync(join(dir, file), 'utf8').matchAll(
+      /resourceType: '(AWS::\w+::\w+)'/g
+    )) {
+      types.add(m[1]!);
+    }
+  }
+  return types;
+};
+
 describe('the combined-removal ledger', () => {
   it('keys each row `<A>+<B>` and cites an issue, a by-design reason or the legacy marker', () => {
     expect(combinedRemovalKey('FilterPolicy', 'FilterPolicyScope')).toBe(
@@ -135,19 +155,56 @@ describe('the combined-removal ledger', () => {
     );
     for (const [type, rows] of Object.entries(COMBINED_REMOVALS)) {
       expect(type).toMatch(/^AWS::\w+::\w+$/);
-      for (const [key, evidence] of Object.entries(rows)) {
+      for (const [key, row] of Object.entries(rows)) {
         expect(key, `${type} ${key}`).toMatch(/^\w+\+\w+$/);
-        expect(evidence, `${type} ${key}`).toMatch(
+        expect(row.evidence, `${type} ${key}`).toMatch(
           new RegExp(`^(#[1-9]\\d*|${UNMEASURED_COMBINED}|${BY_DESIGN}\\S.{20,})$`)
         );
+        // Every row pins what it skips, each member once.
+        expect(row.skips.length, `${type} ${key}`).toBeGreaterThan(0);
+        expect(new Set(row.skips).size, `${type} ${key}`).toBe(row.skips.length);
       }
     }
+  });
+
+  it("accepts a row's pinned members only: another member skipped beside them fails", () => {
+    const type = 'AWS::ApiGateway::RestApi';
+    const key = 'Name+FailOnWarnings';
+    const pinned = COMBINED_REMOVALS[type]![key]!.skips;
+    expect(unpinnedCombinedRemovals(type, { [key]: [...pinned] })).toEqual({});
+    const extra = 'PutRestApiCommand ["failOnWarnings"] false';
+    expect(unpinnedCombinedRemovals(type, { [key]: [...pinned, extra] })).toEqual({
+      [key]: [extra],
+    });
+    // A pair with no row: every member it skips.
+    expect(unpinnedCombinedRemovals(type, { 'Name+Mode2': [extra] })).toEqual({
+      'Name+Mode2': [extra],
+    });
+  });
+
+  it('reports a row nobody flags, and a pinned member nobody skips, as stale', () => {
+    const type = 'AWS::EFS::FileSystem';
+    const key = 'FileSystemPolicy+BypassPolicyLockoutSafetyCheck';
+    const pinned = COMBINED_REMOVALS[type]![key]!.skips;
+    expect(staleCombinedRemovals(type, new Map([[key, new Set(pinned)]]))).toEqual({});
+    expect(staleCombinedRemovals(type, new Map())).toEqual({ [key]: [...pinned] });
+    expect(staleCombinedRemovals(type, new Map([[key, new Set<string>()]]))).toEqual({
+      [key]: [...pinned],
+    });
+  });
+
+  it('lists only resource types a wire suite probes', () => {
+    // A row under a misspelt or unprobed type is never checked, so it would
+    // stay forever.
+    const cased = casedTypes();
+    expect(cased.has('AWS::SNS::Subscription')).toBe(true);
+    for (const type of Object.keys(COMBINED_REMOVALS)) expect(cased.has(type), type).toBe(true);
   });
 
   it('holds exactly MAX_COMBINED_UNMEASURED legacy rows: a new one cites its measurement', () => {
     const unmeasured = Object.values(COMBINED_REMOVALS)
       .flatMap((rows) => Object.values(rows))
-      .filter((evidence) => evidence === UNMEASURED_COMBINED).length;
+      .filter((row) => row.evidence === UNMEASURED_COMBINED).length;
     expect(
       unmeasured,
       `${unmeasured} rows of sdk-wire-combined-removals.ts are unmeasured where ` +
