@@ -2,8 +2,8 @@
  * The save-chain property harness (specs/tla/dag/CdkdDag.tla): the real
  * `DeployEngine.deploy` over a fake backend whose creates, `state.json`
  * saves and journal writes each wait on a scheduler release. Shared by the
- * property test (`deploy-engine-save-chain-properties.test.ts`, which
- * documents the invariants) and the model-based test (`mbt-dag.test.ts`).
+ * property test (`deploy-engine-save-chain-pbt.test.ts`, which
+ * documents the invariants) and the model-based test (`dag-mbt.test.ts`).
  * The importing test file mocks the modules it drives; the noecho mock reads
  * `_save-chain-hooks.ts`.
  */

@@ -5,8 +5,8 @@
  * in-memory S3 (`_journal-s3.ts`), a fake AWS honouring the create-token
  * ledger, `kill -9` at a step, and the model's invariants checked as the
  * steps land. Shared by the property test
- * (`journal-crash-consistency-properties.test.ts`) and the model-based test
- * (`tests/unit/deployment/mbt-journal.test.ts`).
+ * (`journal-crash-consistency-pbt.test.ts`) and the model-based test
+ * (`tests/unit/deployment/journal-mbt.test.ts`).
  *
  * The importing test file mocks the modules the harness drives (see the
  * property test's `vi.mock` calls); the mocked provider registry and state

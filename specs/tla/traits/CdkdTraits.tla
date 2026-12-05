@@ -7,7 +7,7 @@
    then the replacement's create refused the template: nothing should have
    changed, the old resource was gone) and #7632 (the same, for a refusal the
    create makes after an AWS read).  #7723 (found by the traits property
-   test, `deploy-traits-properties`, which this model's per-logical-id `st`
+   test, `deploy-traits-pbt`, which this model's per-logical-id `st`
    missed): the rollback's reversal re-creates P under a NEW physical id,
    and C's record still named the copy AWS deleted.  #7725 (the same
    property): so did the failed-op replay's re-create of a deleted old copy

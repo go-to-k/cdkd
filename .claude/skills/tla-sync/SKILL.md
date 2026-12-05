@@ -44,7 +44,7 @@ against the code paths their harnesses drive; this review covers the rest.
      one technique misses, the next step". A new invariant gets a property
      twin. A bug fix outside a model's abstraction extends the model with a
      `-prefix` witness. A model change regenerates `run.sh mbt <model>` and
-     maps any new label (`VOCABULARY`), then runs the model's `mbt-*.test.ts`.
+     maps any new label (`VOCABULARY`), then runs the model's `<model>-mbt.test.ts`.
      A mutation of the fix must fail both the property test and MBT. How:
      `specs/tla/VERIFICATION.md`.
 4. **Verdict**: PASS only when every file is reflected or genuinely

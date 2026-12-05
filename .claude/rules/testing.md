@@ -61,8 +61,8 @@ paths:
 
 ## Property tests, MBT and trace validation
 
-- Naming: `*-properties.test.ts` is a fast-check property test, `mbt-*.test.ts`
-  replays TLC traces, `*-trace.test.ts` records traces for TLC; a `_`-prefixed
+- Naming: `<subject>-pbt.test.ts` is a fast-check property test,
+  `<model>-mbt.test.ts` replays TLC traces, `*-trace.test.ts` records traces for TLC; a `_`-prefixed
   file is a shared harness. How to write each, and the harnesses' rules:
   [specs/tla/VERIFICATION.md](../../specs/tla/VERIFICATION.md).
 - A fake throws what the real code receives: a `ProvisioningError` wrapping the

@@ -8,21 +8,20 @@ the how-to.
 
 ## File map
 
-Naming: `*-properties.test.ts` is a property test (fast-check),
-`mbt-*.test.ts` is an MBT test, and `*-trace.test.ts` records traces for
-trace validation. A leading `_` marks a shared helper, never a test. (Several
-older unit tests are named `*-properties.test.ts` because they test CFn
-resource *properties*, such as `read-only-properties.test.ts`; they use no
-fast-check and are not PBT.)
+Naming, subject first: `<subject>-pbt.test.ts` is a property test
+(fast-check), `<model>-mbt.test.ts` is an MBT test, and `*-trace.test.ts`
+records traces for trace validation. A leading `_` marks a shared helper,
+never a test. (A `*-properties.test.ts` file tests CFn resource *properties*,
+not a property-based test.)
 
 | Model (`specs/tla/`) | Property test | Harness (+ hooks) | MBT test | Trace test |
 |---|---|---|---|---|
 | `lock/` | — | `tests/unit/state/_conditional-s3.ts` | — | `tests/unit/state/lock-trace.test.ts` |
-| `journal/` | `tests/unit/state/journal-crash-consistency-properties.test.ts` | `tests/unit/state/_journal-harness.ts` (`_journal-hooks.ts`, `_journal-s3.ts`, `_journal-trace-data.ts`) | `tests/unit/deployment/mbt-journal.test.ts` | `tests/unit/state/journal-trace.test.ts` (+ the MBT replays) |
-| `segments/` | (in the traits property test: the (F) cases) | `_traits-harness.ts` | `mbt-segments.test.ts` | — (see README) |
-| `traits/` | `tests/unit/deployment/deploy-traits-properties.test.ts` | `tests/unit/deployment/_traits-harness.ts` (`_traits-hooks.ts`) | `mbt-traits.test.ts` | — |
-| `dag/` | `tests/unit/deployment/deploy-engine-save-chain-properties.test.ts`, `dag-executor-properties.test.ts` | `tests/unit/deployment/_save-chain-harness.ts` (`_save-chain-hooks.ts`) | `mbt-dag.test.ts` (S10 / S10w only) | — |
-| `rollback-order/` | `tests/unit/deployment/rollback-replay-order-properties.test.ts` | (in the test) | — | — |
+| `journal/` | `tests/unit/state/journal-crash-consistency-pbt.test.ts` | `tests/unit/state/_journal-harness.ts` (`_journal-hooks.ts`, `_journal-s3.ts`, `_journal-trace-data.ts`) | `tests/unit/deployment/journal-mbt.test.ts` | `tests/unit/state/journal-trace.test.ts` (+ the MBT replays) |
+| `segments/` | (in the traits property test: the (F) cases) | `_traits-harness.ts` | `segments-mbt.test.ts` | — (see README) |
+| `traits/` | `tests/unit/deployment/deploy-traits-pbt.test.ts` | `tests/unit/deployment/_traits-harness.ts` (`_traits-hooks.ts`) | `traits-mbt.test.ts` | — |
+| `dag/` | `tests/unit/deployment/deploy-engine-save-chain-pbt.test.ts`, `dag-executor-pbt.test.ts` | `tests/unit/deployment/_save-chain-harness.ts` (`_save-chain-hooks.ts`) | `dag-mbt.test.ts` (S10 / S10w only) | — |
+| `rollback-order/` | `tests/unit/deployment/rollback-replay-order-pbt.test.ts` | (in the test) | — | — |
 
 MBT shared code: `tests/unit/deployment/_mbt.ts` (`loadTraces`, `VOCABULARY`,
 `TRAITS_LABEL`). Fixtures: `tests/fixtures/tla-mbt/<model>.json`, written by
@@ -88,7 +87,7 @@ AWS errors also gets an integ fixture on real AWS.
   `NoUntrackedOrphan (CdkdJournal.tla:<line>) -> what is checked here`.
 - **Seeds and runs**: `CDKD_PBT_SEED` (the default is a fixed seed in the
   file; CI runs that one) and `CDKD_PBT_RUNS` (an absolute count).
-  `rollback-replay-order-properties.test.ts` uses `CDKD_PBT_RUNS_FACTOR`, a
+  `rollback-replay-order-pbt.test.ts` uses `CDKD_PBT_RUNS_FACTOR`, a
   multiplier on each block's count.
   - Explore other seeds locally, one run at a time with `--maxWorkers=2`.
   - More than 10 repetitions go to a remote runner, not the laptop.
@@ -180,7 +179,7 @@ Safe on a laptop:
 | `specs/tla/run.sh mbt <model>` | 15-30 s per model |
 | A property test file (`vp test run <file> --maxWorkers=2`) | 3-10 s at the default runs |
 | An MBT test file | 1-6 s |
-| `CDKD_TLA_TRACE_DIR=<dir>` on lock-trace, journal-trace and mbt-journal, then `run.sh trace <dir>` | about 10 s |
+| `CDKD_TLA_TRACE_DIR=<dir>` on lock-trace, journal-trace and journal-mbt, then `run.sh trace <dir>` | about 10 s |
 
 Not on a laptop:
 - `run.sh ci` and `run.sh bugs` (every config);
