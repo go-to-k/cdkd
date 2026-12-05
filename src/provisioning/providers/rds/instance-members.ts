@@ -1,4 +1,3 @@
-import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   type CloudwatchLogsExportConfiguration,
@@ -11,6 +10,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { UpdateContext } from '../../../types/resource.js';
+import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 
 /** A template number (CFn numbers may arrive as strings), or `undefined` when absent. */
 export function numberOrUndefined(value: unknown): number | undefined {
