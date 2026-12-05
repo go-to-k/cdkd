@@ -118,7 +118,7 @@ cross-stack-cfn-fallback	2026-11-29T12:37:40Z	PASS	116	verify.sh	rc ok, orph cle
 cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-export-in-use	2026-11-29T10:18:47Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-references	2026-12-01T19:30:56Z	PASS	45	standard	rc ok, orph clean, #7528 @5f4dcc7ea
-cross-stack-replace-consumer-rollback	2026-12-02T02:44:27Z	PASS	206	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
+cross-stack-replace-consumer-rollback	2026-12-05T04:58:19Z	PASS	175	verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
 cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-getatt-data	2026-11-29T10:34:07Z	PASS	305	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
@@ -193,7 +193,7 @@ dynamodb-streams	2026-11-30T18:47:33Z	PASS	450	verify.sh	rc ok, orph clean
 dynamodb-table-policy-baseline	2026-11-29T11:17:21Z	PASS	163	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-tableclass-switch	2026-11-29T11:25:22Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-ttl-attr-change	2026-11-29T08:58:39Z	PASS	1901	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-association-replace	2026-12-03T10:42:06Z	PASS	306	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
+ec2-association-replace	2026-12-05T04:58:19Z	PASS	296	verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance	2026-11-29T17:44:20Z	PASS	897	verify.sh	rc ok, orph clean (#7298)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -321,7 +321,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph clean (#7634)
 kms-encryption	2026-12-02T12:55:06Z	PASS	146	verify.sh	#7604 sha 71c18ae51 plain KMS key delete path; rc ok, orph clean
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-05T01:35:45Z	PASS	116	verify.sh	rc ok, orph clean (#7710 destroy ledger)
+lambda	2026-12-05T04:58:19Z	PASS	126	verify.sh	rc ok, destroy 0 errors, orph clean, us-east-1 (#7723 @45f168841)
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -422,7 +422,7 @@ nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
 nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-rollback	2026-12-01T16:27:26Z	PASS	95	verify.sh	rc ok, orph clean (#7523, own bucket)
+nested-stack-rollback	2026-12-05T04:58:19Z	PASS	101	verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
 nested-stack-secret	2026-11-30T13:43:43Z	PASS	391	verify.sh	rc ok, orph clean (#7388)
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -484,7 +484,7 @@ remove-protection-compensation	2026-11-29T10:53:01Z	PASS	223	verify.sh	rc ok, or
 remove-protection-journaled-orphan	2026-12-01T18:37:47Z	PASS	712	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7532)
 rename-refactor	2026-11-29T12:33:51Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
-replace-delete-first-failed-rollback	2026-12-02T02:44:27Z	PASS	225	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
+replace-delete-first-failed-rollback	2026-12-05T04:58:19Z	PASS	190	verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
 replace-predelete-snapshot-failed-rollback	2026-11-29T11:39:12Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-resource-flag	2026-11-29T12:41:26Z	PASS	83	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-snapshot-failed-rollback	2026-11-29T09:09:34Z	PASS	1601	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -627,8 +627,3 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-11-28T18:09:29Z	PASS	1439	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 wide-web-functions	2026-11-28T18:09:29Z	PASS	408	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
-replace-delete-first-failed-rollback 190	2026-12-05T04:58:19Z	PASS		verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
-ec2-association-replace 296	2026-12-05T04:58:19Z	PASS		verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
-cross-stack-replace-consumer-rollback 175	2026-12-05T04:58:19Z	PASS		verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
-nested-stack-rollback 101	2026-12-05T04:58:19Z	PASS		verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
-lambda 126	2026-12-05T04:58:19Z	PASS		verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
