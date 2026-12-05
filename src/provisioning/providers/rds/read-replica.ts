@@ -13,6 +13,7 @@ import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js
 import { isKnownAwsRegionId } from '../../../utils/ecr-uri.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { RDSProvider } from '../rds-provider.js';
+import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 
 /**
  * go-to-k/cdkd#5640: `SourceDBInstanceIdentifier` on `AWS::RDS::DBInstance`,
@@ -464,8 +465,8 @@ export function replicaCreateInput(
     ...(p['MultiAZ'] != null && { MultiAZ: p['MultiAZ'] as boolean }),
     ...(p['NetworkType'] != null && { NetworkType: p['NetworkType'] as string }),
     ...(p['OptionGroupName'] != null && { OptionGroupName: p['OptionGroupName'] as string }),
-    ...(p['PerformanceInsightsKMSKeyId'] != null && {
-      PerformanceInsightsKMSKeyId: p['PerformanceInsightsKMSKeyId'] as string,
+    ...(declaredPerformanceInsightsKmsKeyId(p) !== undefined && {
+      PerformanceInsightsKMSKeyId: declaredPerformanceInsightsKmsKeyId(p),
     }),
     ...(p['PerformanceInsightsRetentionPeriod'] != null && {
       PerformanceInsightsRetentionPeriod: Number(p['PerformanceInsightsRetentionPeriod']),
@@ -591,8 +592,8 @@ export function replicaModifyAfterCreateInput(
     ...(p['PerformanceInsightsRetentionPeriod'] != null && {
       PerformanceInsightsRetentionPeriod: Number(p['PerformanceInsightsRetentionPeriod']),
     }),
-    ...(p['PerformanceInsightsKMSKeyId'] != null && {
-      PerformanceInsightsKMSKeyId: p['PerformanceInsightsKMSKeyId'] as string,
+    ...(declaredPerformanceInsightsKmsKeyId(p) !== undefined && {
+      PerformanceInsightsKMSKeyId: declaredPerformanceInsightsKmsKeyId(p),
     }),
     ...(p['PreferredBackupWindow'] != null && {
       PreferredBackupWindow: p['PreferredBackupWindow'] as string,

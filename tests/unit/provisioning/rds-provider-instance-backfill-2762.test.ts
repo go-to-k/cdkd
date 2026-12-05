@@ -149,6 +149,18 @@ describe('RDSProvider DBInstance backfill (go-to-k/cdkd#2762)', () => {
       expect(input).toMatchObject({ EnablePerformanceInsights: true, PerformanceInsightsKMSKeyId: KMS });
     });
 
+    it('an empty Performance Insights key is no key (go-to-k/cdkd#7713)', async () => {
+      armLive({});
+      await provider.create('Db', 'AWS::RDS::DBInstance', {
+        ...BASE,
+        EnablePerformanceInsights: true,
+        PerformanceInsightsKMSKeyId: '',
+      });
+      const [input] = sent('CreateDBInstanceCommand');
+      expect(input).toMatchObject({ EnablePerformanceInsights: true });
+      expect(input).not.toHaveProperty('PerformanceInsightsKMSKeyId');
+    });
+
     it('sends the Performance Insights key only with Performance Insights enabled, as CloudFormation does; the retention always', async () => {
       armLive({});
       await provider.create('Db', 'AWS::RDS::DBInstance', {

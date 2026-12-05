@@ -56,6 +56,7 @@ import {
 import { restoreWaitMs } from './cluster-restore.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 
 // ─── DBInstance ───────────────────────────────────────────────────
 
@@ -296,8 +297,8 @@ export async function createDBInstance(
         // retention period always does.
         ...(String(properties['EnablePerformanceInsights']) === 'true' && {
           EnablePerformanceInsights: true,
-          ...(properties['PerformanceInsightsKMSKeyId'] != null && {
-            PerformanceInsightsKMSKeyId: properties['PerformanceInsightsKMSKeyId'] as string,
+          ...(declaredPerformanceInsightsKmsKeyId(properties) !== undefined && {
+            PerformanceInsightsKMSKeyId: declaredPerformanceInsightsKmsKeyId(properties),
           }),
         }),
         ...(properties['PerformanceInsightsRetentionPeriod'] != null && {

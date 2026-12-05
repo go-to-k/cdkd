@@ -1,3 +1,4 @@
+import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   type CloudwatchLogsExportConfiguration,
@@ -252,10 +253,7 @@ export async function instanceModifyBackfillMembers(
   const enableDesired = properties['EnablePerformanceInsights'] as boolean | undefined;
   // go-to-k/cdkd#7713: an empty key is a removal, which sends no key (RDS
   // keeps the one it holds), as the replacement rule judges it.
-  const keyDesired =
-    properties['PerformanceInsightsKMSKeyId'] === ''
-      ? undefined
-      : (properties['PerformanceInsightsKMSKeyId'] as string | undefined);
+  const keyDesired = declaredPerformanceInsightsKmsKeyId(properties);
   if (enableChanged || keyChanged) {
     members.EnablePerformanceInsights = enableDesired;
     if (keyChanged || String(enableDesired) === 'true') {
