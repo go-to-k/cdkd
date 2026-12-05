@@ -314,10 +314,7 @@ export class EFSProvider implements ResourceProvider {
 
   /** go-to-k/cdkd#7710: the file systems holding a ledger's create token. */
   findByCreateToken(resourceType: string, token: string): Promise<string[]> {
-    if (resourceType !== 'AWS::EFS::FileSystem') {
-      return Promise.reject(new Error(`${resourceType} takes no create token`));
-    }
-    return fileSystemsByCreationToken.call(this, token);
+    return fileSystemsByCreationToken.call(this, resourceType, token);
   }
 
   warnOfPreLedgerHolder(logicalId: string, base: string, log: MaskedLogSinks): Promise<void> {

@@ -10,6 +10,15 @@
  * when its `DeletionPolicy` keeps it. One that cannot be settled keeps the
  * record and the ledger, as `cdkd rollback` does (`rollback/ledger-hold.ts`),
  * and the next `cdkd deploy` takes the resource back by its token.
+ *
+ * A create the record's logical id also names is one too: a replacement's
+ * re-create under a new token, killed before saving, leaves the record naming
+ * the OLD resource. So every entry of a type found by its token (EFS, OAI) is
+ * looked up, and a holder is settled unless the record or the journal named
+ * its PHYSICAL id at the start. FSx has no such lookup: an FSx entry whose
+ * logical id the record names is left alone, so a killed FSx replacement's new
+ * file system is the residual this cannot close (its entry, and so the
+ * resource, goes with the ledger).
  */
 import {
   ADOPTING_CREATE_BASE,
@@ -53,35 +62,64 @@ export interface LedgerOnlyCreatesFrame {
   };
   stackName: string;
   region: string;
-  /** See {@link idsNamedAtStart}. */
-  named: ReadonlySet<string>;
+  /** See {@link namedAtStart}. */
+  named: NamedAtStart;
   /** The stack region's provider for a type (the destroy's registry). */
   providerFor: (resourceType: string) => ResourceProvider | Promise<ResourceProvider>;
   isInterrupted: () => boolean;
   logger: Pick<DestroyLogger, 'info' | 'warn' | 'debug'>;
-  result: Pick<DestroyRunnerResult, 'deletedCount' | 'retainedCount' | 'skippedCount'>;
+  result: Pick<DestroyRunnerResult, 'deletedCount' | 'skippedCount'>;
+}
+
+/** What the record and the journal named when this destroy started. */
+export interface NamedAtStart {
+  logicalIds: ReadonlySet<string>;
+  physicalIds: ReadonlySet<string>;
+  /** By logical id: the recorded type and `DeletionPolicy`, when no template is at hand. */
+  recorded: ReadonlyMap<string, { resourceType: string; deletionPolicy?: unknown }>;
 }
 
 /**
- * The logical ids the record named when this destroy started -- its rows,
- * rollback-orphan records and superseded rows -- and those the destroy's
- * journaled orphans name. The destroy deleted or kept each of them through
- * that record, so a ledger entry of one names nothing left to find.
+ * The ids the record named when this destroy started -- its rows,
+ * rollback-orphan records and superseded rows -- and those its journaled
+ * orphans name. The destroy deleted or kept each of those resources through
+ * that record, so a token holder with one of these physical ids is not a
+ * create only the ledger names.
  */
-export function idsNamedAtStart(
+export function namedAtStart(
   state: Pick<StackState, 'resources' | 'orphans' | 'supersededResources'> | undefined,
-  journaled: { segments: ReadonlyArray<{ ops: ReadonlyArray<{ logicalId: string }> }> }
-): Set<string> {
-  const named = new Set(Object.keys(state?.resources ?? {}));
-  for (const row of [
+  journaled: {
+    segments: ReadonlyArray<{
+      ops: ReadonlyArray<{
+        logicalId: string;
+        resourceType?: string;
+        physicalId?: string | undefined;
+      }>;
+    }>;
+  }
+): NamedAtStart {
+  const logicalIds = new Set<string>();
+  const physicalIds = new Set<string>();
+  const recorded = new Map<string, { resourceType: string; deletionPolicy?: unknown }>();
+  const add = (logicalId: unknown, row: unknown): void => {
+    if (typeof logicalId !== 'string') return;
+    logicalIds.add(logicalId);
+    const r = row as { physicalId?: unknown; resourceType?: unknown; deletionPolicy?: unknown };
+    if (typeof r?.physicalId === 'string') physicalIds.add(r.physicalId);
+    if (typeof r?.resourceType === 'string' && !recorded.has(logicalId)) {
+      recorded.set(logicalId, { resourceType: r.resourceType, deletionPolicy: r.deletionPolicy });
+    }
+  };
+  for (const [logicalId, row] of Object.entries(state?.resources ?? {})) add(logicalId, row);
+  for (const entry of [
     ...(Array.isArray(state?.orphans) ? state.orphans : []),
     ...(Array.isArray(state?.supersededResources) ? state.supersededResources : []),
   ] as unknown[]) {
-    const id = (row as { logicalId?: unknown } | null)?.logicalId;
-    if (typeof id === 'string') named.add(id);
+    const e = entry as { logicalId?: unknown; state?: unknown } | null;
+    add(e?.logicalId, e?.state);
   }
-  for (const segment of journaled.segments) for (const op of segment.ops) named.add(op.logicalId);
-  return named;
+  for (const segment of journaled.segments) for (const op of segment.ops) add(op.logicalId, op);
+  return { logicalIds, physicalIds, recorded };
 }
 
 /**
@@ -106,39 +144,61 @@ export function lazyProviderFor(): (resourceType: string) => Promise<ResourcePro
  * deletes left nothing else to keep the record for: the stack region's
  * registry, the stack lock's interrupt.
  */
-export function ledgerKeepsDestroyedRecord(
+export async function ledgerKeepsDestroyedRecord(
   frame: Pick<
     DeleteResourceFrame,
-    'ctx' | 'state' | 'stackName' | 'logger' | 'result' | 'lock' | 'destroyProviderRegistry'
+    | 'ctx'
+    | 'state'
+    | 'stackName'
+    | 'logger'
+    | 'result'
+    | 'lock'
+    | 'destroyProviderRegistry'
+    | 'skippedStateTargets'
   >,
   region: string,
-  journaled: Parameters<typeof idsNamedAtStart>[1]
+  journaled: Parameters<typeof namedAtStart>[1]
 ): Promise<boolean> {
   const { ctx, state, stackName, logger, result, lock, destroyProviderRegistry } = frame;
-  return ledgerOnlyCreatesKeepRecord({
+  const kept = await ledgerOnlyCreatesKeepRecord({
     ctx,
     stackName,
     region,
-    named: idsNamedAtStart(state, journaled),
+    named: namedAtStart(state, journaled),
     providerFor: (resourceType) =>
       destroyProviderRegistry.getProviderFor({ resourceType, provisionedBy: 'sdk' }).provider,
     isInterrupted: () => lock.interrupted,
     logger,
     result,
   });
+  if (kept) {
+    // The summary's skip hints name this record. A Ctrl-C during the settle
+    // kept it, so the runner's gated re-sync in its outer `finally`
+    // (`result.interrupted ||= lock.interrupted && statePreserved`) reports
+    // the interrupt; no second write here.
+    frame.skippedStateTargets.add(stackName);
+  }
+  return kept;
 }
 
-/** One create left to settle: why it was not, or `undefined` once it was. */
-type Settled = string | undefined;
+/**
+ * One `sent` entry's outcome: `drop` -- settled, its entry may go; `hold` --
+ * left alone (its holder is the record's resource, or it cannot be looked up
+ * and the record names its logical id), its entry stays; or why it could not
+ * be settled.
+ */
+type Settled = 'drop' | 'hold' | { why: string };
+
+const unsettledBecause = (why: string): Settled => ({ why });
 
 /**
- * Settle each create the ledger names and the record did not; `true` when one
- * could not be settled, so the record and the ledger are kept (warned, and
+ * Settle each create the ledger names that the record does not; `true` when
+ * one could not be settled, so the record and the ledger are kept (warned, and
  * counted in `skippedCount`, so the stack is reported not fully destroyed).
  * A ledger that cannot be read keeps them too. Runs under the stack lock.
  */
 export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame): Promise<boolean> {
-  const { ctx, stackName, region, named, logger } = frame;
+  const { ctx, stackName, region, logger } = frame;
   const ledger = ledgerForStack(ctx.stateBackend, stackName, region);
   let sent: Record<string, SentCreateToken>;
   try {
@@ -153,25 +213,26 @@ export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame)
   }
   // A name-adopting create's intent is not one: its resource holds the
   // deterministic name, which the next create of it meets (go-to-k/cdkd#4705).
-  const candidates = Object.entries(sent).filter(
-    ([id, entry]) => !named.has(id) && !entry.base.startsWith(ADOPTING_CREATE_BASE)
+  // It is never dropped here either.
+  const entries = Object.entries(sent).filter(
+    ([, entry]) => !entry.base.startsWith(ADOPTING_CREATE_BASE)
   );
-  if (candidates.length === 0) return false;
   const unsettled = new Map<string, string>();
-  for (const [logicalId, entry] of candidates) {
-    const why: Settled = frame.isInterrupted()
-      ? 'the destroy was interrupted first'
+  const drop: string[] = [];
+  for (const [logicalId, entry] of entries) {
+    const outcome: Settled = frame.isInterrupted()
+      ? unsettledBecause('the destroy was interrupted first')
       : await settle(frame, logicalId, entry.token);
-    if (why !== undefined) unsettled.set(logicalId, why);
+    if (outcome === 'drop') drop.push(logicalId);
+    else if (outcome !== 'hold') unsettled.set(logicalId, outcome.why);
   }
   if (unsettled.size === 0) return false;
-  // The record and the ledger stay: every other entry goes (each names a
-  // resource this destroy deleted or kept), so the deploy the warning names
-  // takes back only these. A failed write leaves those entries; that deploy
-  // may then hand a kept resource back to the stack, which a later destroy
-  // keeps again.
-  const settled = Object.keys(sent).filter((id) => !unsettled.has(id));
-  if (settled.length > 0 && !(await ledger.letGo(settled))) {
+  // The record and the ledger stay: the entries settled here go, so the
+  // deploy the warning names takes back only the unsettled ones. An entry
+  // whose holder is the record's own resource stays with the kept record. A
+  // failed write leaves the settled entries; that deploy may then hand a
+  // let-go resource back to the stack, which a later destroy settles again.
+  if (drop.length > 0 && !(await ledger.letGo(drop))) {
     logger.debug('Could not let go of the settled create-token ledger entries');
   }
   const list = [...unsettled].map(([id, why]) => `${plainOrDescribed(id, 'logical id')} (${why})`);
@@ -195,44 +256,75 @@ async function settle(
   logicalId: string,
   token: string
 ): Promise<Settled> {
-  const { ctx, logger, result } = frame;
+  const { ctx, logger, result, named } = frame;
+  const recordNamesId = named.logicalIds.has(logicalId);
+  const recorded = named.recorded.get(logicalId);
   const template: CloudFormationTemplate | undefined = ctx.noEchoReresolver?.templateOf(
     frame.stackName
   );
-  if (template === undefined) return 'no synthesized template of this stack is at hand';
-  const declared: unknown = template.Resources?.[logicalId];
-  const resourceType = (declared as { Type?: unknown } | null | undefined)?.Type;
-  if (typeof resourceType !== 'string') return 'the synthesized template does not declare it';
-  if (!LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) {
-    return safeMsg`the template declares it as ${resourceType}, which takes no create token`;
+  const declared: unknown = template?.Resources?.[logicalId];
+  const declaredType = (declared as { Type?: unknown } | null | undefined)?.Type;
+  // The template's, else (no template, or the id left it) the record's.
+  const fromTemplate = typeof declaredType === 'string';
+  const resourceType = fromTemplate ? (declaredType as string) : recorded?.resourceType;
+  if (resourceType === undefined) {
+    if (recordNamesId) return 'hold';
+    return unsettledBecause(
+      template === undefined
+        ? 'no synthesized template of this stack is at hand'
+        : 'the synthesized template does not declare it'
+    );
   }
-  const policy = (declared as { DeletionPolicy?: unknown }).DeletionPolicy;
+  if (!LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) {
+    if (recordNamesId) return 'hold';
+    return unsettledBecause(
+      safeMsg`the template declares it as ${resourceType}, which takes no create token`
+    );
+  }
+  const policy = fromTemplate
+    ? (declared as { DeletionPolicy?: unknown }).DeletionPolicy
+    : recorded?.deletionPolicy;
   // A value cdkd does not know (a typo, a non-string) fails closed: it might
   // have meant Retain.
   if (policy !== undefined && !KNOWN_DELETION_POLICIES.has(policy as string)) {
-    return safeMsg`the template's DeletionPolicy for it (${String(policy)}) is not one cdkd knows`;
+    return unsettledBecause(
+      safeMsg`the template's DeletionPolicy for it (${typeof policy === 'string' ? policy : JSON.stringify(policy)}) is not one cdkd knows`
+    );
   }
   // `RetainExceptOnCreate` keeps it too: destroy treats it as `Retain`
   // (`shouldRetainResource`, delete-resource.ts), as CloudFormation's
   // DeleteStack does -- the "on create" exception is a failed create's
-  // rollback, and this is a stack deletion.
+  // rollback, and this is a stack deletion. Not looked up, so nothing is
+  // counted: whatever holds the token stays in AWS. An entry the record's
+  // logical id names may be its own kept resource's, so it stays.
   if (shouldRetainResource(typeof policy === 'string' ? (policy as 'Retain') : undefined)) {
+    if (recordNamesId) return 'hold';
     logger.info(
-      safeMsg`  ⊘ ${logicalId} (${resourceType}), which only the create-token ledger named, retained — DeletionPolicy: ${String(policy)}`
+      safeMsg`  ⊘ ${logicalId} (${resourceType}), which only the create-token ledger named, let go — DeletionPolicy: ${String(policy)}; kept in AWS if it exists`
     );
-    result.retainedCount++;
-    return undefined;
+    return 'drop';
   }
   if (resourceType === 'AWS::FSx::FileSystem') {
-    return 'an FSx file system cannot be found by the client request token it was created with';
+    // No lookup by token: the residual in the module doc.
+    if (recordNamesId) return 'hold';
+    return unsettledBecause(
+      'an FSx file system cannot be found by the client request token it was created with'
+    );
   }
-  let ids: string[];
+  let holdsRecorded = false;
   try {
     const provider = await frame.providerFor(resourceType);
-    if (!findsByToken(provider)) return 'its provider cannot find it by its create token';
-    ids = await provider.findByCreateToken(resourceType, token);
+    if (!findsByToken(provider)) {
+      return unsettledBecause('its provider cannot find it by its create token');
+    }
+    const ids = await provider.findByCreateToken(resourceType, token);
     for (const physicalId of ids) {
-      if (frame.isInterrupted()) return 'the destroy was interrupted first';
+      // The record's (or the journal's) own resource: deleted or kept through it.
+      if (named.physicalIds.has(physicalId)) {
+        holdsRecorded = true;
+        continue;
+      }
+      if (frame.isInterrupted()) return unsettledBecause('the destroy was interrupted first');
       const deleteContext: DeleteContext = {
         expectedRegion: frame.region,
         ...(ctx.removeProtection === true && { removeProtection: true }),
@@ -241,21 +333,27 @@ async function settle(
       try {
         await provider.delete(logicalId, physicalId, resourceType, undefined, deleteContext);
       } catch (error) {
-        return safeMsg`the delete of ${displayPhysicalId(resourceType, physicalId)} failed: ${describeAwsFailure(error).summary}`;
+        return unsettledBecause(
+          safeMsg`the delete of ${displayPhysicalId(resourceType, physicalId)} failed: ${describeAwsFailure(error).summary}`
+        );
       }
       result.deletedCount++;
       logger.info(
         safeMsg`  ✓ Deleted ${logicalId} (${resourceType} ${displayPhysicalId(resourceType, physicalId)}), which only the create-token ledger named`
       );
     }
+    if (ids.length === 0) {
+      logger.debug(
+        safeMsg`No ${resourceType} holds ${logicalId}'s create token; nothing to delete`
+      );
+    }
   } catch (error) {
     // Never "not found": a lookup that failed cannot tell the token is unheld.
-    return safeMsg`the lookup by its create token failed: ${describeAwsFailure(error).summary}`;
+    return unsettledBecause(
+      safeMsg`the lookup by its create token failed: ${describeAwsFailure(error).summary}`
+    );
   }
-  if (ids.length === 0) {
-    logger.debug(safeMsg`No ${resourceType} holds ${logicalId}'s create token; nothing to delete`);
-  }
-  return undefined;
+  return holdsRecorded ? 'hold' : 'drop';
 }
 
 function keep(

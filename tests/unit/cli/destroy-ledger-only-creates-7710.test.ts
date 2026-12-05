@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
-  idsNamedAtStart,
+  namedAtStart,
   ledgerOnlyCreatesKeepRecord,
   type LedgerOnlyCreatesFrame,
 } from '../../../src/cli/commands/destroy-runner/ledger-only-creates.js';
@@ -43,8 +43,12 @@ function frame(opts: {
   noTemplate?: boolean;
   /** The stack the context's template belongs to (default: the destroyed one). */
   templateStack?: string;
-  named?: string[];
+  /** The record's rows at the start of the destroy. */
+  named?: Record<string, { physicalId: string; resourceType: string; deletionPolicy?: string }>;
   providers?: Record<string, ReturnType<typeof provider>>;
+  interrupted?: boolean;
+  /** The ledger's write fails (a let-go that cannot persist). */
+  saveFails?: boolean;
 }) {
   let stored = opts.doc;
   const stateBackend = {
@@ -53,11 +57,14 @@ function frame(opts: {
       return stored === null ? null : structuredClone(stored);
     }),
     saveCreateTokenLedger: vi.fn(async (_s: string, _r: string, doc: CreateTokenLedgerDoc) => {
+      if (opts.saveFails === true) throw new Error('SlowDown');
       stored = structuredClone(doc);
     }),
   };
   const warns: string[] = [];
-  const result = { deletedCount: 0, retainedCount: 0, skippedCount: 0 };
+  const result = { deletedCount: 0, skippedCount: 0 };
+  const debug = vi.fn();
+  const info = vi.fn();
   const f: LedgerOnlyCreatesFrame = {
     ctx: {
       stateBackend,
@@ -70,13 +77,13 @@ function frame(opts: {
     },
     stackName: 'MyStack',
     region: 'us-east-1',
-    named: new Set(opts.named ?? []),
+    named: namedAtStart({ resources: (opts.named ?? {}) as never }, { segments: [] }),
     providerFor: (type) => (opts.providers?.[type] ?? provider()) as never,
-    isInterrupted: () => false,
-    logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn((m: string) => warns.push(m)) },
+    isInterrupted: () => opts.interrupted === true,
+    logger: { info, debug, warn: vi.fn((m: string) => warns.push(m)) },
     result: result as never,
   };
-  return { f, warns, result, stateBackend, stored: () => stored as CreateTokenLedgerDoc };
+  return { f, warns, result, stateBackend, debug, info, stored: () => stored as CreateTokenLedgerDoc };
 }
 
 describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
@@ -112,7 +119,7 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(oai.delete).toHaveBeenCalledWith('Id', 'E1', OAI, undefined, expect.anything());
   });
 
-  it('Retain and RetainExceptOnCreate: neither looked up nor deleted, let go of', async () => {
+  it('Retain and RetainExceptOnCreate: neither looked up nor deleted nor counted, let go of', async () => {
     const efs = provider({ 'tok-A': ['fs-a'], 'tok-B': ['fs-b'] });
     const t = frame({
       // FSx keeps the ledger, so the let-go is visible in what is stored.
@@ -127,7 +134,8 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
     expect(efs.findByCreateToken).not.toHaveBeenCalled();
     expect(efs.delete).not.toHaveBeenCalled();
-    expect(t.result.retainedCount).toBe(2);
+    expect(t.result.deletedCount).toBe(0);
+    expect(t.info.mock.calls.map((c) => String(c[0])).join('\n')).toContain('let go');
     expect(Object.keys(t.stored().sent)).toEqual(['X']);
     expect(t.stored().nonce).not.toBe('n0');
   });
@@ -210,17 +218,105 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     ]);
   });
 
-  it('candidates exclude ids the record named, and name-adopting intents', async () => {
-    const efs = provider({ 'tok-Named': ['fs-named'] });
+  it("a holder the record names by PHYSICAL id is the record's own: not deleted, its entry kept", async () => {
+    const efs = provider({ 'tok-Named': ['fs-old'] });
     const t = frame({
-      doc: ledger(['Named'], { Adopt: { base: `${ADOPTING_CREATE_BASE}AWS::S3::Bucket`, token: 'b' } }),
+      doc: ledger(['Named']),
       resources: { Named: { Type: EFS } },
-      named: ['Named'],
+      named: { Named: { physicalId: 'fs-old', resourceType: EFS } },
+      providers: { [EFS]: efs },
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+    expect(efs.findByCreateToken).toHaveBeenCalledWith(EFS, 'tok-Named');
+    expect(efs.delete).not.toHaveBeenCalled();
+  });
+
+  it('a killed replacement: the record names the OLD file system, the token finds a new one -> deleted', async () => {
+    const efs = provider({ 'tok-Fs': ['fs-new'] });
+    const t = frame({
+      doc: ledger(['Fs']),
+      resources: { Fs: { Type: EFS } },
+      named: { Fs: { physicalId: 'fs-old', resourceType: EFS } },
+      providers: { [EFS]: efs },
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+    expect(efs.delete).toHaveBeenCalledWith('Fs', 'fs-new', EFS, undefined, expect.anything());
+    expect(t.result.deletedCount).toBe(1);
+  });
+
+  it('a killed replacement under cdkd state destroy (no template): the record supplies the type', async () => {
+    const efs = provider({ 'tok-Fs': ['fs-new'] });
+    const t = frame({
+      doc: ledger(['Fs']),
+      noTemplate: true,
+      named: { Fs: { physicalId: 'fs-old', resourceType: EFS } },
+      providers: { [EFS]: efs },
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+    expect(efs.delete).toHaveBeenCalledWith('Fs', 'fs-new', EFS, undefined, expect.anything());
+  });
+
+  it('a killed replacement under Retain: not looked up, nothing deleted', async () => {
+    const efs = provider({ 'tok-Fs': ['fs-new'] });
+    const t = frame({
+      doc: ledger(['Fs']),
+      resources: { Fs: { Type: EFS, DeletionPolicy: 'Retain' } },
+      named: { Fs: { physicalId: 'fs-old', resourceType: EFS, deletionPolicy: 'Retain' } },
       providers: { [EFS]: efs },
     });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
     expect(efs.findByCreateToken).not.toHaveBeenCalled();
-    expect(t.stateBackend.saveCreateTokenLedger).not.toHaveBeenCalled();
+    expect(efs.delete).not.toHaveBeenCalled();
+  });
+
+  it("a FSx entry the record's logical id names is left alone (no lookup by token)", async () => {
+    const t = frame({
+      doc: ledger(['Fsx']),
+      resources: { Fsx: { Type: FSX } },
+      named: { Fsx: { physicalId: 'fs-0123', resourceType: FSX } },
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+  });
+
+  it("the keep path lets go only of settled entries: not the record's own holder, nor a name-adopting intent", async () => {
+    const efs = provider({ 'tok-Named': ['fs-old'] });
+    const t = frame({
+      doc: ledger(['Named', 'Gone', 'X'], {
+        Adopt: { base: `${ADOPTING_CREATE_BASE}AWS::S3::Bucket`, token: 'b' },
+      }),
+      resources: { Named: { Type: EFS }, Gone: { Type: EFS }, X: { Type: FSX } },
+      named: { Named: { physicalId: 'fs-old', resourceType: EFS } },
+      providers: { [EFS]: efs },
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+    expect(efs.delete).not.toHaveBeenCalled();
+    expect(Object.keys(t.stored().sent).sort()).toEqual(['Adopt', 'Named', 'X']);
+  });
+
+  it('a Ctrl-C before the settle keeps the record, naming the interrupt', async () => {
+    const efs = provider({ 'tok-Fs': ['fs-1'] });
+    const t = frame({
+      doc: ledger(['Fs']),
+      resources: { Fs: { Type: EFS } },
+      providers: { [EFS]: efs },
+      interrupted: true,
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+    expect(efs.findByCreateToken).not.toHaveBeenCalled();
+    expect(t.warns[0]).toContain('Fs (the destroy was interrupted first)');
+  });
+
+  it('a let-go that cannot be written still keeps the record and warns', async () => {
+    const t = frame({
+      doc: ledger(['Gone', 'X']),
+      resources: { Gone: { Type: EFS }, X: { Type: FSX } },
+      saveFails: true,
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+    expect(t.stateBackend.saveCreateTokenLedger).toHaveBeenCalled();
+    expect(t.debug).toHaveBeenCalledWith('Could not let go of the settled create-token ledger entries');
+    expect(Object.keys(t.stored().sent).sort()).toEqual(['Gone', 'X']);
+    expect(t.warns[0]).toContain('X (an FSx file system');
   });
 
   it('no ledger: nothing to settle', async () => {
@@ -229,16 +325,18 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
   });
 });
 
-describe('idsNamedAtStart', () => {
-  it('rows, orphan records, superseded rows and journaled orphans', () => {
-    const named = idsNamedAtStart(
+describe('namedAtStart', () => {
+  it('rows, orphan records, superseded rows and journaled orphans: logical and physical ids', () => {
+    const named = namedAtStart(
       {
-        resources: { R: {} as never },
-        orphans: [{ logicalId: 'O' }] as never,
-        supersededResources: [{ logicalId: 'S' }] as never,
+        resources: { R: { physicalId: 'p-r', resourceType: EFS, deletionPolicy: 'Retain' } as never },
+        orphans: [{ logicalId: 'O', state: { physicalId: 'p-o', resourceType: EFS } }] as never,
+        supersededResources: [{ logicalId: 'S', state: { physicalId: 'p-s', resourceType: OAI } }] as never,
       },
-      { segments: [{ ops: [{ logicalId: 'J' }] }] }
+      { segments: [{ ops: [{ logicalId: 'J', resourceType: EFS, physicalId: 'p-j' }] }] }
     );
-    expect([...named].sort()).toEqual(['J', 'O', 'R', 'S']);
+    expect([...named.logicalIds].sort()).toEqual(['J', 'O', 'R', 'S']);
+    expect([...named.physicalIds].sort()).toEqual(['p-j', 'p-o', 'p-r', 'p-s']);
+    expect(named.recorded.get('R')).toEqual({ resourceType: EFS, deletionPolicy: 'Retain' });
   });
 });

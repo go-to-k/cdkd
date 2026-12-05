@@ -91,6 +91,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['updateMountTarget', 'mount-target', 'updateMountTarget', 5],
   ['delete', 'core', 'deleteImpl', 5],
   ['warnOfPreLedgerHolder', 'file-system-create', 'warnOfPreLedgerHolder', 3],
+  ['findByCreateToken', 'file-system-create', 'fileSystemsByCreationToken', 2],
   ['createFileSystem', 'file-system-create', 'createFileSystem', 4],
   ['sendCreateFileSystem', 'file-system-create', 'sendCreateFileSystem', 4],
   ['foreignHolderMessage', 'file-system-create', 'foreignHolderMessage', 4],

@@ -172,12 +172,47 @@ describe('runDestroyForStack and the creates only the ledger names (go-to-k/cdkd
     expect(result.skippedCount).toBe(1);
   });
 
-  it('main path: the record\'s own ledger entry is no candidate', async () => {
+  it("main path: a token holder the record names by physical id is the record's own", async () => {
     const current = state({ Fs: { ...bucket, resourceType: EFS, physicalId: 'fs-rec' } });
     const h = harness(current, ledgerOf(['Fs']));
+    h.efs.findByCreateToken.mockResolvedValue(['fs-rec']);
     const result = await runDestroyForStack('S', current, h.ctx);
-    expect(h.efs.findByCreateToken).not.toHaveBeenCalled();
     expect(h.order.filter((o) => o !== 'saveState')).toEqual(['delete fs-rec', 'deleteState']);
     expect(result.stateDeleted).toBe(true);
+  });
+
+  it('main path: a killed replacement -- the token finds a file system the record does not name', async () => {
+    const current = state({ Fs: { ...bucket, resourceType: EFS, physicalId: 'fs-old' } });
+    const h = harness(current, ledgerOf(['Fs']));
+    const result = await runDestroyForStack('S', current, h.ctx);
+    expect(h.order.filter((o) => o !== 'saveState')).toEqual([
+      'delete fs-old',
+      'delete fs-1',
+      'deleteState',
+    ]);
+    expect(result.stateDeleted).toBe(true);
+  });
+
+  it('main path: a kept record names itself in the skip hints', async () => {
+    const current = state({ Bucket: bucket });
+    const h = harness(current, ledgerOf(['Fsx']));
+    await runDestroyForStack('S', current, h.ctx);
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('cdkd state show S');
+  });
+
+  it('main path: a Ctrl-C during the settle keeps the record and reports the interrupt', async () => {
+    const current = state({ Bucket: bucket });
+    const h = harness(current, ledgerOf(['Fs']));
+    h.efs.findByCreateToken.mockImplementation(async () => {
+      // The destroy's own SIGINT handler (the stack lock's), as a first Ctrl-C.
+      const handler = process.listeners('SIGINT').at(-1) as (signal: string) => void;
+      handler('SIGINT');
+      return ['fs-1'];
+    });
+    const result = await runDestroyForStack('S', current, h.ctx);
+    expect(h.efs.delete).not.toHaveBeenCalled();
+    expect(h.stateBackend.deleteState).not.toHaveBeenCalled();
+    expect(result.interrupted).toBe(true);
+    expect(result.stateDeleted).toBe(false);
   });
 });

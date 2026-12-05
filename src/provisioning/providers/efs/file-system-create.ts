@@ -75,8 +75,12 @@ export async function warnOfPreLedgerHolder(
  */
 export async function fileSystemsByCreationToken(
   this: EFSProvider,
+  resourceType: string,
   token: string
 ): Promise<string[]> {
+  if (resourceType !== 'AWS::EFS::FileSystem') {
+    throw new Error(`${resourceType} takes no create token`);
+  }
   const response = await this.getClient().send(
     new DescribeFileSystemsCommand({ CreationToken: token })
   );

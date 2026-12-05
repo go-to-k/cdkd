@@ -13,7 +13,7 @@ import { recordRetainedForReadoption } from '../../../deployment/retained-readop
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { acquireStackLock } from '../stack-lock-guard.js';
 import {
-  idsNamedAtStart,
+  namedAtStart,
   lazyProviderFor,
   ledgerOnlyCreatesKeepRecord,
 } from './ledger-only-creates.js';
@@ -424,7 +424,7 @@ export async function destroyEmptyStack({
       ctx,
       stackName,
       region: regionForState,
-      named: idsNamedAtStart(recheck?.state, recheckRead),
+      named: namedAtStart(recheck?.state, recheckRead),
       providerFor: lazyProviderFor(),
       isInterrupted: () => emptyLock.interrupted,
       logger,
