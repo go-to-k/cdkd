@@ -213,7 +213,10 @@ aws sqs get-queue-attributes --queue-url "${Q2}" --attribute-names Policy --quer
 set +e
 rb2_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --force </dev/null 2>&1)
+rb2_rc=$?
 set -e
+[ "${rb2_rc}" = 0 ] || echo "${rb2_out}" >&2
+expect_eq "the second cdkd rollback's exit code" "${rb2_rc}" "0"
 grep -qF "Nothing to roll back" <<<"${rb2_out}" \
   || { echo "${rb2_out}" >&2; echo "[verify] FAIL: a second cdkd rollback found work left" >&2; exit 1; }
 echo "[verify] phase 4 ok"
