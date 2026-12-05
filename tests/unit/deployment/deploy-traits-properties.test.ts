@@ -1689,6 +1689,36 @@ describe('traits property: minimised shapes', () => {
     expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
   });
 
+  // (C) Found once the generator ran `--no-rollback` over kept segments
+  // (go-to-k/cdkd#7726). R0 and R1 are delete-first, R1 reads R0. Deploy 1
+  // replaces both and fails; its automatic rollback re-creates R1 but R0's
+  // reversal is refused, so R1 stays on R0's forward copy and the segment is
+  // kept. Deploy 2 (`--no-rollback`) replaces R1 again and fails. `cdkd
+  // rollback` reverses R1 from the newer segment; the older segment's R1 op
+  // is then skipped (its record is the newer replay's), and R0's reversal
+  // re-creates R0 under a new id. The sweep held R1 for a re-run that never
+  // comes (the skip pops the segment), leaving it on the deleted copy.
+  it('(C) a reader skipped as replaced by a later attempt is still moved by the sweep', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'deleteFirst'],
+      traits: [none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false]),
+        { ...plain([true, true]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
+        { ...plain([false, false]), fail: true, noRollback: true, overKeptSegments: true },
+        { kind: 'rollback' },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r3:/);
+    expect(world.staleReaders).toEqual([]);
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
+  });
+
   // (B) go-to-k/cdkd#7726. Two segments, each with the SAME failed delete-first replacement of
   // R0 (its name held past every budget): the automatic rollback of deploy 1
   // fails and keeps its segment, then a `--no-rollback` deploy 2 fails the

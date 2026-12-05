@@ -34,7 +34,7 @@
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:141), which the replay
-                  may split into two steps (replay-completed.ts:538)
+                  may split into two steps (replay-completed.ts:547)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -396,7 +396,7 @@ PlanBefore7556 ==
 \* ------------------------------------------- the one replay order (#7556)
 \* replay-order.ts:85 orderReplaySteps over plan.ts:94 replaySteps's base order;
 \* edges replay-order.ts:231 (1), :259 (3), :281 (4); RKahn replay-order.ts:341;
-\* executed by replay-completed.ts:503.
+\* executed by replay-completed.ts:512.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>

@@ -267,6 +267,8 @@ export async function replayRollbackUnbound(
   // The ops whose revert failed or was skipped: a pending new copy one of
   // them names is still in use by it.
   const failedOps = new Set<CompletedOperation>();
+  // Those skipped because a later attempt owns their record (`skip-mismatch`).
+  const supersededSkips = new Set<CompletedOperation>();
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     [...failedOps].some(
       (failed) =>
@@ -359,6 +361,13 @@ export async function replayRollbackUnbound(
     );
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
+      // A record a later attempt replaced (a newer segment's replay, a later
+      // deploy) is not this op's: no re-run reverts it from here, so its
+      // readers' sweep does not wait for one (go-to-k/cdkd#7726's two
+      // segments).
+      if (action === 'skip-mismatch' && result.failures === failuresBefore) {
+        supersededSkips.add(op);
+      }
       // go-to-k/cdkd#7723: a delete-first reversal that failed before its
       // re-create leaves the failed deploy's copy recorded and live, and the
       // old one is gone (the forward deleted it): its readers stay on that
@@ -434,7 +443,7 @@ export async function replayRollbackUnbound(
     // that reverts it (reported with the failure, named after the replay):
     // moving its failed deploy's configuration would record neither version.
     const leftForRerun = new Set([
-      ...[...failedOps].map((failed) => failed.logicalId),
+      ...[...failedOps].filter((f) => !supersededSkips.has(f)).map((failed) => failed.logicalId),
       ...(options.heldReaders ?? []),
     ]);
     const { repoint, ambiguous, nested } = readersToRepoint(

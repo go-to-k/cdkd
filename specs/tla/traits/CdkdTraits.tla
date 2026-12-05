@@ -40,7 +40,7 @@
      fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:103 sortRollbackCreates), best-effort continue
-              (replay-completed.ts:833); each delete retried by
+              (replay-completed.ts:842); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:308,
               replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
@@ -78,11 +78,11 @@
                       arm opens with the failed forward's own delete-first
                       replacement (`fwdRep`: a new copy, C updated onto it or
                       not reached); after the re-create the replay re-points
-                      C (`rp`, replay-completed.ts:429 `sweepReaders`, the
+                      C (`rp`, replay-completed.ts:438 `sweepReaders`, the
                       substitution revision-readers.ts `noteReversalMove` /
                       `readersToRepoint`), and a reversal that fails while
                       the forward's copy is still live re-points C onto that
-                      copy (replay-completed.ts:366).          RepointReaders
+                      copy (replay-completed.ts:375).          RepointReaders
                       (TRUE on main; FALSE = main before #7723, the
                       `R-7723-prefix` witness).
               rbFail  the rollback of a failed delete-first replacement:
@@ -93,7 +93,7 @@
                       record under a new id
                       (replay-failed-replaced-deleted.ts:249), notes the move
                       (:335 `noteRecreatedOldMove`), and the reader sweep
-                      re-points C (`rp`, replay-completed.ts:429, seeded by
+                      re-points C (`rp`, replay-completed.ts:438, seeded by
                       `reversalUpstreams`).                 RepointRecreated
                       (TRUE on main; FALSE = main before #7725, the
                       `R-7725-prefix` witness).  No refusal fires: that
