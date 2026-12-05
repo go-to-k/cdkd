@@ -24,7 +24,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type fc from 'fast-check';
-import { runWorld, type Cmd, type Kind, type Scenario, type Traits, type World } from './_traits-harness.js';
+import { LONG, runWorld, type Cmd, type Kind, type Scenario, type Traits, type World } from './_traits-harness.js';
 import { logger } from './_traits-hooks.js';
 import { knownLabel, loadTraces, traceTitle, type Trace } from './_mbt.js';
 
@@ -246,6 +246,29 @@ export function mapTraits(trace: Trace): Mapped {
       },
     };
   }
+  if (replace && arm === 'rbLate') {
+    // #7725's other half, the (A) shape: R0 and R1 delete-first, R1 reads R0;
+    // one `--no-rollback` deploy replaces both, and R1's new create is refused
+    // while its old name is held (a LONG async delete), so R1 is absent with
+    // its record on the deleted copy. Once the name is free, `cdkd rollback`
+    // reverses R0 and re-creates R1 after it, never sweeping R1 first.
+    return {
+      scenario: {
+        n: 3,
+        deps: [[], [0], []],
+        kinds: ['deleteFirst', 'deleteFirst', 'generic'],
+        traits: [pTraits, { ...cTraits, asyncDel: LONG }, none],
+        concurrency: 1,
+        cmds: [plain([false, false, false]), { ...plain([true, true, false]), noRollback: true }, { kind: 'rollback', heal: true }],
+      },
+      path: 'replace:rbLate',
+      names: { P: 'R0', C: 'R1', F: 'R2' },
+      checks: (world) => {
+        expect(world.trace.at(-1)).toMatch(/^r2:ok/);
+        expect(world.aws.live.get(world.recorded().get('R1')!)?.refs).toEqual([world.recorded().get('R0')]);
+      },
+    };
+  }
   const fFails = B(init['fFails']);
   const conf = B(init['conf']);
   const deletes = phases.has('rb') || phases.has('destroy');
@@ -322,11 +345,12 @@ const MODEL_OUTCOME: Record<string, string> = {
   'fail-perm': 'fail',
   'fail-refused': 'refused',
 };
-const MODEL_OP: Record<string, string> = { cr: 'create', del: 'delete', delOld: 'delete', upd: 'update', rp: 'update', pre: 'pre', preR: 'preR' };
+const MODEL_OP: Record<string, string> = { cr: 'create', crLate: 'create', del: 'delete', delOld: 'delete', upd: 'update', rp: 'update', pre: 'pre', preR: 'preR' };
 
 /** A pre-fix witness's steps the fixed code cannot take, from this step on (with the reason). */
 const WITNESS_CUT: Record<string, { from: string; why: string }> = {
   'traits/R-7619-prefix': { from: 'Step:replace:', why: 'PreFlight = FALSE: the delete the fixed pre-flight refuses first' },
+  'traits/R-7725b-prefix': { from: 'Step:replace:rp:', why: 'HeldFromSweep = FALSE: the sweep update the fixed hold never sends' },
   'traits/R-7632-prefix': { from: 'Step:replace:', why: 'PreFlightReads = FALSE: the delete the fixed read-side pre-flight refuses first' },
 };
 
@@ -347,6 +371,13 @@ function modelCalls(trace: Trace, k: number, mapped: Mapped): Array<[string, str
   }
   if (op === 'fwdFail') return [[res, 'delete:ok'], [res, 'create:fail']];
   if (op === 'fwdLost') return [];
+  if (op === 'fwdLate') {
+    // The failed forward: P replaced; C's old copy deleted, its new create refused (name held).
+    // (Under P's async delete, P's re-create waits out its own old name first.)
+    const c = mapped.names['C']!;
+    const held: Array<[string, string]> = B(trace.steps[0]!.state['asyncP']) ? [[res, 'create:retry']] : [];
+    return [[res, 'delete:ok'], ...held, [res, 'create:ok'], [c, 'delete:ok'], [c, 'create:retry']];
+  }
   if (op === 'rvLost') {
     // C's revert, refused for good (settled: ok in the model) or for now.
     return [[res, outcome === 'ok' ? 'update:fail' : 'update:fail']];

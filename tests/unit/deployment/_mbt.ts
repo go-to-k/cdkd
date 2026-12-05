@@ -96,7 +96,7 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits', Record<string
  * invariant is what is checked).
  */
 export const TRAITS_LABEL =
-  /^(Init:(deploy|rbRev|rbFail|rbLost)|EnvTick|Finish|Step:(fwd|rb|destroy|replace):(cr|del|delOld|upd|rp|pre|preR|fwdRep|fwdFail|fwdLost|rvLost):[PCF]:(ok|retry|conflict-retry|fail-(perm|refused|transient|conflict|lost)))$/;
+  /^(Init:(deploy|rbRev|rbFail|rbLost|rbLate)|EnvTick|Finish|Step:(fwd|rb|destroy|replace):(cr|crLate|del|delOld|upd|rp|pre|preR|fwdRep|fwdFail|fwdLost|fwdLate|rvLost):[PCF]:(ok|retry|conflict-retry|fail-(perm|refused|transient|conflict|lost)))$/;
 
 /** Whether `label` is one the model's mapper knows. */
 export function knownLabel(model: 'journal' | 'segments' | 'traits', label: string): boolean {
