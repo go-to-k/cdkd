@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **152** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1611**
-- Named on the readback path: **1461**
+- Handled properties classified: **1612**
+- Named on the readback path: **1462**
 - Declared unreadable by `getDriftUnknownPaths`: **126**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
@@ -103,7 +103,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::DynamoDB::GlobalTable` | `DynamoDBGlobalTableProvider` | AttributeDefinitions, BillingMode, DeletionProtectionEnabled, GlobalSecondaryIndexes, KeySchema, LocalSecondaryIndexes, ReadOnDemandThroughputSettings, ReadProvisionedThroughputSettings, Replicas, SSESpecification, StreamSpecification, TableClass, TableName, TimeToLiveSpecification, VectorIndexes, WarmThroughput, WriteOnDemandThroughputSettings, WriteProvisionedThroughputSettings | TableType |
 | `AWS::DynamoDB::Table` | `DynamoDBTableProvider` | AttributeDefinitions, BillingMode, ContributorInsightsSpecification, DeletionProtectionEnabled, GlobalSecondaryIndexes, KeySchema, KinesisStreamSpecification, LocalSecondaryIndexes, OnDemandThroughput, PointInTimeRecoverySpecification, ProvisionedThroughput, ResourcePolicy, SSESpecification, StreamSpecification, TableClass, TableName, Tags, TimeToLiveSpecification, VectorIndexes, WarmThroughput |  |
 | `AWS::EC2::EIP` | `EC2Provider` | Domain, InstanceId, NetworkBorderGroup, PublicIpv4Pool, Tags |  |
-| `AWS::EC2::Instance` | `EC2Provider` | Affinity, AvailabilityZone, BlockDeviceMappings, CpuOptions, CreditSpecification, DisableApiTermination, EbsOptimized, EnclaveOptions, HibernationOptions, HostId, HostResourceGroupArn, IamInstanceProfile, ImageId, InstanceInitiatedShutdownBehavior, InstanceType, KernelId, KeyName, MetadataOptions, Monitoring, PlacementGroupName, PrivateDnsNameOptions, PrivateIpAddress, RamdiskId, SecurityGroupIds, SecurityGroups, SourceDestCheck, SsmAssociations, SubnetId, Tags, Tenancy, UserData, Volumes | AdditionalInfo, Ipv6AddressCount, Ipv6Addresses, LaunchTemplate, LicenseSpecifications, NetworkInterfaces, PropagateTagsToVolumeOnCreation |
+| `AWS::EC2::Instance` | `EC2Provider` | Affinity, AvailabilityZone, AvailabilityZoneId, BlockDeviceMappings, CpuOptions, CreditSpecification, DisableApiTermination, EbsOptimized, EnclaveOptions, HibernationOptions, HostId, HostResourceGroupArn, IamInstanceProfile, ImageId, InstanceInitiatedShutdownBehavior, InstanceType, KernelId, KeyName, MetadataOptions, Monitoring, PlacementGroupName, PrivateDnsNameOptions, PrivateIpAddress, RamdiskId, SecurityGroupIds, SecurityGroups, SourceDestCheck, SsmAssociations, SubnetId, Tags, Tenancy, UserData, Volumes | AdditionalInfo, Ipv6AddressCount, Ipv6Addresses, LaunchTemplate, LicenseSpecifications, NetworkInterfaces, PropagateTagsToVolumeOnCreation |
 | `AWS::EC2::InternetGateway` | `EC2Provider` | Tags |  |
 | `AWS::EC2::NatGateway` | `EC2Provider` | AllocationId, AvailabilityMode, AvailabilityZoneAddresses, ConnectivityType, PrivateIpAddress, SecondaryAllocationIds, SecondaryPrivateIpAddressCount, SecondaryPrivateIpAddresses, SubnetId, Tags, VpcId |  |
 | `AWS::EC2::NetworkAcl` | `EC2Provider` | Tags, VpcId |  |

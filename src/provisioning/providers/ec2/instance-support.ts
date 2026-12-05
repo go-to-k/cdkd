@@ -326,6 +326,8 @@ export const INSTANCE_CREATE_ONLY_SENT = [
   // 4-vCPU instance type and HostResourceGroupArn a Dedicated Host.
   'EnclaveOptions',
   'HostResourceGroupArn',
+  // go-to-k/cdkd#7768: create-only in the schema, beside AvailabilityZone.
+  'AvailabilityZoneId',
 ];
 
 /**
@@ -351,6 +353,21 @@ export function instanceIdMemberRefusal(
     configStringRefusal(properties, key, '', resourceType) ??
     (properties[key] === '' ? `${resourceType}.${key} must not be empty` : undefined)
   );
+}
+
+/**
+ * go-to-k/cdkd#7768: RunInstances refuses `Placement.AvailabilityZone` beside
+ * `Placement.AvailabilityZoneId` (`InvalidParameterCombination`, whatever the
+ * two name), and CloudFormation fails such a create with the same message
+ * (both measured, us-east-1). Neither is dropped: the template must name one.
+ */
+export function instanceZoneNameAndIdRefusal(
+  properties: Record<string, unknown>,
+  resourceType: string
+): string | undefined {
+  return properties['AvailabilityZone'] != null && properties['AvailabilityZoneId'] != null
+    ? `${resourceType} declares both AvailabilityZone and AvailabilityZoneId; EC2 and CloudFormation accept only one of them. Keep one and remove the other`
+    : undefined;
 }
 
 /**

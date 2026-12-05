@@ -1200,6 +1200,29 @@ if [ "$(canonical_v6 "${V6_FIXED_ADDRS}")" != "$(canonical_v6 "${IPV6_EXPECTED}"
   exit 1
 fi
 echo "    OK: #5630 Ipv6AddressCount gave ${IPV6_COUNT_INSTANCE_ID} ${V6_COUNT_ADDRS}; Ipv6Addresses gave ${IPV6_ADDRESS_INSTANCE_ID} ${V6_FIXED_ADDRS}"
+# Issue #7768: AvailabilityZoneId rides RunInstances' Placement on the SDK
+# route. Before the wiring it was SDK-unwired, so the instance went to Cloud
+# Control (which also places it): the route check discriminates, the record
+# check rules out a template that stopped declaring it, and the readback
+# proves the zone id reached EC2 as the subnet's.
+AZID_RECORD=$(echo "${STATE}" | jq -r '[(.resources.Ipv6CountInstance5630.provisionedBy // "missing"), (.resources.Ipv6CountInstance5630.properties.AvailabilityZoneId // "absent")] | join("|")')
+AZID_DECLARED="${AZID_RECORD#*|}"
+case "${AZID_RECORD}" in
+  sdk\|*-az[0-9]*) ;;
+  *) echo "FAIL: issue #7768 -- Ipv6CountInstance5630 provisionedBy|recorded AvailabilityZoneId is '${AZID_RECORD}', expected sdk|<a zone id>" >&2; exit 1 ;;
+esac
+AZID_LIVE=$(aws ec2 describe-instances --instance-ids "${IPV6_COUNT_INSTANCE_ID}" --region "${REGION}" \
+  --query 'Reservations[0].Instances[0].[Placement.AvailabilityZoneId, SubnetId]' --output text 2>&1) \
+  || AZID_LIVE="<describe-failed: $(sanitize_aws_output "${AZID_LIVE}")>"
+AZID_SUBNET="${AZID_LIVE##*[[:space:]]}"
+SUBNET_AZID=$(aws ec2 describe-subnets --subnet-ids "${AZID_SUBNET}" --region "${REGION}" \
+  --query 'Subnets[0].AvailabilityZoneId' --output text 2>&1) \
+  || SUBNET_AZID="<describe-failed: $(sanitize_aws_output "${SUBNET_AZID}")>"
+if [ "${AZID_LIVE%%[[:space:]]*}" != "${AZID_DECLARED}" ] || [ "${SUBNET_AZID}" != "${AZID_DECLARED}" ]; then
+  echo "FAIL: issue #7768 -- ${IPV6_COUNT_INSTANCE_ID} reads Placement.AvailabilityZoneId|SubnetId '${AZID_LIVE}' (subnet zone id '${SUBNET_AZID}'), expected the declared ${AZID_DECLARED}" >&2
+  exit 1
+fi
+echo "    OK: #7768 ${IPV6_COUNT_INSTANCE_ID} launched on the SDK route in zone id ${AZID_DECLARED}"
 # Issue #5630 (final slice): EnclaveOptions rides RunInstances on the SDK route.
 # Before the wiring it was SDK-unwired, so the resource went to Cloud Control
 # (which also enables enclaves): the route check is the discriminating one,

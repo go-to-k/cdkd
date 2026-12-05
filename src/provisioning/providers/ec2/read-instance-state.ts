@@ -138,6 +138,13 @@ async function readInstanceDetails(
   if (instance.Placement?.AvailabilityZone !== undefined) {
     result['AvailabilityZone'] = instance.Placement.AvailabilityZone;
   }
+  // go-to-k/cdkd#7768: DescribeInstances reports the zone id beside its name
+  // (measured on an instance launched by id), emitted when present like the
+  // name. Drift compares only the baseline's keys, so a record without it is
+  // not compared on it.
+  if (instance.Placement?.AvailabilityZoneId !== undefined) {
+    result['AvailabilityZoneId'] = instance.Placement.AvailabilityZoneId;
+  }
 
   // Monitoring: AWS returns {State: 'enabled' | 'disabled' | 'pending' | 'disabling'}.
   // CFn input is a boolean. Map enabled-ish → true, disabled-ish → false.

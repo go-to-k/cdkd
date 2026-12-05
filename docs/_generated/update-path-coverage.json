@@ -1,9 +1,9 @@
 {
   "summary": {
     "types": 152,
-    "properties": 1602,
+    "properties": 1603,
     "update": 1170,
-    "replacement": 411,
+    "replacement": 412,
     "allowListed": 21,
     "gap": 0,
     "outsideSchema": 13
@@ -2452,6 +2452,11 @@
         },
         {
           "property": "AvailabilityZone",
+          "status": "replacement",
+          "via": "rule"
+        },
+        {
+          "property": "AvailabilityZoneId",
           "status": "replacement",
           "via": "rule"
         },
