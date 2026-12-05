@@ -1122,6 +1122,11 @@ const S3_NO_DESTINATION_BUCKET = (what: string): Throw => ({
   says: /has no destination bucket \(BucketArn\)/,
 });
 
+const S3_EMPTY_BLOCKED_ENCRYPTION_TYPES: Throw = {
+  why: `BlockedEncryptionTypes listing no EncryptionType is refused by CloudFormation and by PutBucketEncryption, so the provider refuses it before any call (#7775, ${S3_SRC})`,
+  says: /BlockedEncryptionTypes must contain at least one EncryptionType/,
+};
+
 const FULL: Bag = {
   BucketName: S3_BUCKET,
   ObjectLockEnabled: true,
@@ -1622,6 +1627,13 @@ const BUCKET_CASE: TypeCase = {
               `${d}:InventoryConfigurations.1.Destination.BucketArn`,
               S3_NO_DESTINATION_BUCKET('An inventory'),
             ],
+            ...[
+              'BlockedEncryptionTypes.EncryptionType',
+              'BlockedEncryptionTypes.EncryptionType.0',
+            ].map((member) => [
+              `${d}:BucketEncryption.ServerSideEncryptionConfiguration.0.${member}`,
+              S3_EMPTY_BLOCKED_ENCRYPTION_TYPES,
+            ]),
           ])
         ),
       },
