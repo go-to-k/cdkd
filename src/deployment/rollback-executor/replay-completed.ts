@@ -332,8 +332,14 @@ export async function replayRollbackUnbound(
     const forwardRecord = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;
+    // go-to-k/cdkd#7739: classified as replayed, with the moved ids an earlier
+    // reversal recorded: a re-run finds a re-create that was sent them as done
+    // (and rebuilds its move), never as a later attempt's record.
+    const replayed = withRevisionReaderProperties(op, revisionMoves);
     const action =
-      op.changeType === 'UPDATE' ? classifyRollbackOp(op, stateResources, orphanLogicalIds) : '';
+      op.changeType === 'UPDATE'
+        ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds)
+        : '';
     const reverses = REVERSAL_ACTIONS.has(action);
     // An earlier rollback already reversed it under a new id (neither the old
     // copy's nor the failed deploy's): the moves live only in memory, so a
@@ -348,7 +354,7 @@ export async function replayRollbackUnbound(
     await replaySingle(
       // go-to-k/cdkd#7292: a copy, in memory only (the journal keeps the deploy's
       // op); the inline-policy writers settle an op by its logical id.
-      withRevisionReaderProperties(op, revisionMoves),
+      replayed,
       stateResources,
       stackName,
       ctx,

@@ -1892,6 +1892,34 @@ describe('traits property: minimised shapes', () => {
     expect(world.violations).toEqual([]);
   });
 
+  // go-to-k/cdkd#7739. R0 and R1 are delete-first, R1 reads R0; R2
+  // (create-first) reads R1 and R4 reads R2. The first `cdkd rollback`
+  // re-creates R0 and R1 under new ids (R1 sent R0's new id) and keeps R2's
+  // new copy for R4, whose revert is refused (`staleOld`). The re-run must
+  // read R1 as already reversed, with the id its re-create was sent, and
+  // rebuild its move: before the fix it read R1's record as a later
+  // attempt's, rebuilt nothing, and R2 re-adopted onto R1's deleted copy.
+  it('cli: a re-run reads a reversal whose re-create was sent moved ids as done', async () => {
+    const sc: Scenario = {
+      n: 5,
+      deps: [[], [0], [1], [], [2]],
+      kinds: ['deleteFirst', 'deleteFirst', 'generic', 'generic', 'generic'],
+      traits: [none, none, none, none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false, false, false, false]),
+        { ...plain([true, true, true, false, false]), fail: true, noRollback: true },
+        { kind: 'rollback', staleOld: true },
+        { kind: 'rollback', heal: true },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r3:ok/);
+    expect(world.staleReaders).toEqual([]);
+    expect(liveRefs(world, 'R2')).toEqual([world.recorded().get('R1')]);
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+  });
+
   // (B) go-to-k/cdkd#7726. Two segments, each with the SAME failed delete-first replacement of
   // R0 (its name held past every budget): the automatic rollback of deploy 1
   // fails and keeps its segment, then a `--no-rollback` deploy 2 fails the
