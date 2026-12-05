@@ -103,6 +103,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     'AWS::EC2::Instance',
     [
       ['AvailabilityZone'],
+      ['AvailabilityZoneId'],
       ['CpuOptions'],
       ['ElasticGpuSpecifications'],
       ['ElasticInferenceAccelerators'],

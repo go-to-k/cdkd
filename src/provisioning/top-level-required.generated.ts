@@ -919,6 +919,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'AdditionalInfo',
       'Affinity',
       'AvailabilityZone',
+      'AvailabilityZoneId',
       'BlockDeviceMappings',
       'CpuOptions',
       'CreditSpecification',
