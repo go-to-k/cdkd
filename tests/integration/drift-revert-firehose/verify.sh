@@ -403,9 +403,17 @@ for row in "${SPLUNK_STREAM}:SplunkDestinationDescription:splunk-destination-upd
   read -r version dest_id <<<"$(aws firehose describe-delivery-stream --region "${REGION}" \
     --delivery-stream-name "${stream}" \
     --query 'DeliveryStreamDescription.[VersionId,Destinations[0].DestinationId]' --output text)"
+  # An HttpEndpoint UpdateDestination without EndpointConfiguration is refused
+  # ("Invalid Url. Supported Url format is https://<domain> ...", measured
+  # 2026-12-05 for a Url with and without a path), so the out-of-band change
+  # echoes it as cdkd's own update does.
+  oob_update='{"S3Update":{"Prefix":"moved/"}}'
+  if [ "${update_flag}" = "http-endpoint-destination-update" ]; then
+    oob_update='{"EndpointConfiguration":{"Url":"https://endpoint.example.com/ingest","Name":"probe"},"S3Update":{"Prefix":"moved/"}}'
+  fi
   aws firehose update-destination --region "${REGION}" --delivery-stream-name "${stream}" \
     --current-delivery-stream-version-id "${version}" --destination-id "${dest_id}" \
-    "--${update_flag}" '{"S3Update":{"Prefix":"moved/"}}' >/dev/null
+    "--${update_flag}" "${oob_update}" >/dev/null
   if [ "$(backup_prefix "${stream}" "${desc_key}")" != "moved/" ]; then
     echo "FAIL: Phase 9e (${cfn_key}): premise: the out-of-band prefix change did not land ($(backup_prefix "${stream}" "${desc_key}"))" >&2
     exit 1
