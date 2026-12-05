@@ -13,7 +13,9 @@
  * `AvailabilityZone` us-east-1a -> us-east-1b and `PerformanceInsightsKMSKeyId`
  * key A -> key B both created a new DB instance. Where a measurement
  * contradicts the handler source, the measurement wins (#7713: a removed
- * `PerformanceInsightsKMSKeyId` stays in place).
+ * `PerformanceInsightsKMSKeyId` stays in place, while a removed
+ * `AvailabilityZone` on a single-AZ instance was measured a replacement, as the
+ * handler reads it).
  *
  * Each predicate is the handler's check negated, never broader. `Objects.equal`
  * is exact, `isNullOrEmpty` treats an absent value and `""` alike, and

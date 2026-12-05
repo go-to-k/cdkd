@@ -95,7 +95,9 @@ describe('RDS handler immutability predicates (go-to-k/cdkd#7044)', () => {
     expect(p('us-east-1a', 'us-east-1a', bags({}, {}))).toBe(false);
     // `Objects.equal` is exact: an added zone is a change.
     expect(p(undefined, 'us-east-1a', bags({}, {}))).toBe(true);
-    // A removed zone replaces unless the desired instance is Multi-AZ.
+    // A removed zone replaces unless the desired instance is Multi-AZ
+    // (go-to-k/cdkd#7713 measured: CloudFormation created a new instance for
+    // us-east-1a -> absent on a single-AZ postgres instance).
     expect(p('us-east-1a', undefined, bags({}, {}))).toBe(true);
     expect(p('us-east-1a', undefined, bags({}, { MultiAZ: false }))).toBe(true);
     expect(p('us-east-1a', undefined, bags({}, { MultiAZ: true }))).toBe(false);
