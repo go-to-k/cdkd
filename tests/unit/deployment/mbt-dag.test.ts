@@ -108,18 +108,22 @@ export function scenarioOf(trace: Trace): Scenario {
 
 /** The scheduler the trace drives: each scheduled point waits for its release. */
 function traceScheduler() {
-  const pending = new Map<string, () => void>();
+  /** Each label's waiting points, oldest first (two may share one: the engine's and the flush's journal writes). */
+  const queues = new Map<string, Array<() => void>>();
   return {
-    pending,
+    pending: {
+      has: (label: string): boolean => (queues.get(label)?.length ?? 0) > 0,
+      keys: (): string[] => [...queues].flatMap(([label, q]) => q.map(() => label)),
+    },
     schedule: <T>(p: Promise<T>, label?: string): Promise<T> =>
       new Promise<T>((resolve, reject) => {
-        pending.set(String(label), () => void p.then(resolve, reject));
+        const key = String(label);
+        queues.set(key, [...(queues.get(key) ?? []), () => void p.then(resolve, reject)]);
       }),
     waitFor: <T>(p: Promise<T>): Promise<T> => p,
     release(label: string): boolean {
-      const go = pending.get(label);
+      const go = queues.get(label)?.shift();
       if (go === undefined) return false;
-      pending.delete(label);
       go();
       return true;
     },
@@ -198,9 +202,9 @@ async function replay(trace: Trace): Promise<void> {
           if ([...snapshot(o).journal].sort().join(',') === want && released > 0) break;
           if (s.release('journal write') || s.release('journal amend')) released++;
         }
-        if (released === 0) throw new Error(`mbt dag: step ${k} ${step.label}: the code never wrote the journal (pending: ${[...s.pending.keys()].join(', ')})`);
+        if (released === 0) throw new Error(`mbt dag: step ${k} ${step.label}: the code never wrote the journal (pending: ${s.pending.keys().join(', ')})`);
       } else if (need !== undefined && !s.release(need)) {
-        throw new Error(`mbt dag: step ${k} ${step.label}: the code never reached '${need}' (pending: ${[...s.pending.keys()].join(', ')})`);
+        throw new Error(`mbt dag: step ${k} ${step.label}: the code never reached '${need}' (pending: ${s.pending.keys().join(', ')})`);
       }
       if (step.label === 'EngineFinish' || step.label === 'ResaveDone:journal') {
         // The engine's own exit: its pre-rollback save (A4) and journal
@@ -226,7 +230,7 @@ async function replay(trace: Trace): Promise<void> {
       // (While the flush's write is in flight, its journal is the one it had.)
       const want = { persisted: ids(step.state['persisted']), journal: writeInFlight ? undefined : ids(step.state['journal']) };
       const got = { persisted: [...code.persisted].sort(), journal: writeInFlight ? undefined : [...code.journal].sort() };
-      expect(got, `segs ${JSON.stringify(o.segments).slice(0, 300)} pending ${[...s.pending.keys()].join(',')} need ${need}; after step ${k} (${step.label}); trace ${trace.steps.slice(1, k + 1).map((x) => x.label).join(' ')}`).toEqual(want);
+      expect(got, `segs ${JSON.stringify(o.segments).slice(0, 300)} pending ${s.pending.keys().join(',')} need ${need}; after step ${k} (${step.label}); trace ${trace.steps.slice(1, k + 1).map((x) => x.label).join(' ')}`).toEqual(want);
       labels.push(step.label);
     }
     // At the model's exit (or past a witness's bug), nothing a create returned is lost.
@@ -239,17 +243,37 @@ async function replay(trace: Trace): Promise<void> {
       const lastSave = trace.steps.slice(0, bugAt + (trace.kind === 'witness' ? 1 : 0)).filter((x) => /^(SaveEnd|FinalSave):/.test(x.label)).at(-1);
       if (lastSave?.label === 'FinalSave:fail') for (let k = saves; k < saves + 20; k++) sc.failingSaves.push(k);
       for (let turn = 0; turn < 50 && !(await Promise.race([deploying.then(() => true), settle(2).then(() => false)])); turn++) {
-        for (const label of [...s.pending.keys()]) s.release(label);
+        for (const label of s.pending.keys()) s.release(label);
       }
-      where.at = `the exit (pending ${[...s.pending.keys()].join(', ')}; deploy settled ${await Promise.race([deploying.then(() => 'yes'), settle(2).then(() => 'no')])}; flush ${flushDone ? 'started' : 'none'}; trace ${trace.steps.map((x) => x.label).join(' ')})`;
-      // The CLI exits when every flush is done, or at its force-quit exit
-      // budget (deploy/helpers.ts): bounded here at 1 s of real time.
-      await Promise.race([flushDone, new Promise<void>((r) => setTimeout(r, 1_000))]);
+      where.at = `the exit (pending ${s.pending.keys().join(', ')}; deploy settled ${await Promise.race([deploying.then(() => 'yes'), settle(2).then(() => 'no')])}; flush ${flushDone ? 'started' : 'none'}; trace ${trace.steps.map((x) => x.label).join(' ')})`;
+      // The CLI exits when every flush is done.
+      if (flushDone !== undefined) {
+        let finished = false;
+        void flushDone.then(() => (finished = true));
+        const seen: string[] = [];
+        for (let t = 0; t < 60 && !finished; t++) {
+          await new Promise<void>((r) => setTimeout(r, 50));
+          for (const label of s.pending.keys()) seen.push(label);
+        }
+        // A safety net, never a pass: a flush that does not finish fails the trace.
+        if (!finished) throw new Error(`mbt dag: the force-quit flush never finished (points pending after the trace: ${seen.join(', ') || 'none'})`);
+      }
       atExit ??= snapshot(o);
       const lost = [...atExit.returned].filter((p) => !atExit!.deleted.has(p) && !atExit!.persisted.has(p) && !atExit!.journal.has(p));
       expect(lost, 'NoLostLearnedResource: created, never deleted, in neither state.json nor the journal').toEqual([]);
     }
   } finally {
+    // The run ends here, whatever the trace's end: every point it still waits
+    // on is released until it settles. A run left waiting keeps its journal
+    // write tracked (force-quit-journal.ts `journalWrites`, module state), and
+    // the next trace's force-quit would wait on it forever.
+    for (let turn = 0; turn < 100; turn++) {
+      const keys = s.pending.keys();
+      if (keys.length === 0 && (await Promise.race([deploying.then(() => true), settle(2).then(() => false)]))) break;
+      for (const label of keys) s.release(label);
+      await settle(2);
+    }
+    if (s.pending.keys().length > 0) throw new Error(`mbt dag: the run never settled (pending ${s.pending.keys().join(', ')})`);
     for (const l of process.listeners('SIGINT')) if (!listeners.includes(l)) process.removeListener('SIGINT', l);
     ctl.s = undefined;
   }
