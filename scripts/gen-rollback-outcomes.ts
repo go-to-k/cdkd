@@ -19,7 +19,7 @@
  *                    (`src/deployment/rollback-executor/types.ts`) with no row;
  *   - stale        — a row that names no member and no cross outcome;
  *   - undispatched — a member with no `case '<kind>':` in its replay's
- *                    dispatch (`replay-completed.ts` / `replay-failed.ts`),
+ *                    dispatch (`replay-single.ts` / `replay-failed.ts`),
  *                    so the row describes an arm that is not there;
  *   - result field — a field of `RollbackReplayResult` / `FailedOpReplayResult` /
  *                    `PerformRollbackResult` (the automatic rollback's)
@@ -63,7 +63,7 @@ const EXECUTOR = 'src/deployment/rollback-executor';
 export const TYPES_FILE = `${EXECUTOR}/types.ts`;
 /** Where each union's members are dispatched. */
 export const DISPATCH: Record<'completed' | 'failed', { union: string; file: string }> = {
-  completed: { union: 'RollbackActionKind', file: `${EXECUTOR}/replay-completed.ts` },
+  completed: { union: 'RollbackActionKind', file: `${EXECUTOR}/replay-single.ts` },
   failed: { union: 'FailedOpActionKind', file: `${EXECUTOR}/replay-failed.ts` },
 };
 /** The result types the callers read their journal decision from. */

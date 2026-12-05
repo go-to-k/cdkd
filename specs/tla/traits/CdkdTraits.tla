@@ -107,14 +107,16 @@
               rbLost  #7747: C's record names a copy of P an earlier run
                       lost (`fwdLost`: P absent and unrecorded, C on its
                       lost id); a deploy creates P again (`cr`), moves C onto
-                      it (`upd`) and fails; its rollback reverts C onto the
-                      lost id (`rvLost`, refused for good by AWS) while the
-                      created P is kept for C (#7736).  SettleLost (TRUE on
-                      main, replay-completed-settle.ts
-                      `settleLostProducerRevert`) settles that revert as
-                      unrecoverable instead; FALSE = main before #7747, the
-                      `R-7747-prefix` witness: the run ends failing on it, and
-                      every re-run repeats the same refusal.  RerunConverges
+                      it (`upd`) and fails; its rollback SENDS C's revert
+                      (`rvLost`): AWS refuses it for good when C's old copy is
+                      lost (`lostOld`), or only for now when a re-run can
+                      revert C (#7736: the failure and the journal stay, the
+                      created P kept for C).  SettleLost (TRUE on main,
+                      replay-completed-settle.ts `settleLostCopyRevert`)
+                      settles only the refusal for good; FALSE = main before
+                      #7747, the `R-7747-prefix` witness: the run ends failing
+                      on it, and every re-run repeats the same refusal.
+                      RerunConverges
               The rollback's create-first route deletes the new copy
                       only after its create collided
                       (replay-reverse-replacement/recreate.ts:346 -> :664),
@@ -170,10 +172,10 @@ Dep(d, r) == d = "C" /\ r = "P"
 
 VARIABLES phase, ops, idx, att, aws, tm, pc, st, created,
           prop, asyncC, asyncP, pend, inuse, fFails,
-          refuse, refuseRead, arm, conf,
+          refuse, refuseRead, arm, conf, lostOld,
           envT, hardFails, p2bad, ended, cw, catt, gen, cref
 
-traits == <<prop, asyncC, asyncP, pend, inuse, fFails, refuse, refuseRead, arm, conf>>
+traits == <<prop, asyncC, asyncP, pend, inuse, fFails, refuse, refuseRead, arm, conf, lostOld>>
 vars == <<phase, ops, idx, att, aws, tm, pc, st, created,
           traits, envT, hardFails, p2bad, ended, cw, catt, gen, cref>>
 
@@ -191,6 +193,9 @@ Init ==
   /\ refuseRead \in IF RefuseRead THEN BOOLEAN ELSE {FALSE}
   /\ arm \in {"deploy", "rbRev", "rbFail", "rbLost"}
   /\ conf \in BOOLEAN /\ cw = (IF conf THEN Bound ELSE 0) /\ catt = 0
+  \* rbLost: whether C's old copy of P is lost for good (#7747) or a re-run
+  \* can revert C (#7736: refused now, accepted later).
+  /\ lostOld \in BOOLEAN
   /\ envT = 0 /\ hardFails = {} /\ p2bad = FALSE /\ ended = "none"
   /\ gen = 0 /\ cref = 0
 
@@ -231,7 +236,10 @@ AwsOutcome(o) ==
 \* it counts as the stack's own (so the old copy never refuses it).
 Outcome(o) ==
   IF o.k \in {"fwdRep", "fwdFail", "fwdLost"} THEN "ok"
-  ELSE IF o.k = "rvLost" THEN IF SettleLost THEN "ok" ELSE "perm"
+  \* The revert of C is SENT; AWS refuses it, for good when the old copy is
+  \* lost ("lost"), or for now when a re-run can revert C ("perm" here: past
+  \* this run's budget).
+  ELSE IF o.k = "rvLost" THEN IF lostOld THEN "lost" ELSE "perm"
   ELSE IF o.k = "pre" THEN IF refuse THEN "refused" ELSE "ok"
   ELSE IF o.k = "preR" THEN IF refuseRead THEN "refused" ELSE "ok"
   ELSE IF o.k = "cr" /\ phase = "replace" /\ arm \notin {"rbFail", "rbLost"} /\ (refuse \/ refuseRead)
@@ -331,7 +339,8 @@ Step ==
   /\ idx <= Len(ops)
   /\ LET o == ops[idx] IN
      LET out == Outcome(o) IN
-     \/ /\ out = "ok"
+     \* SettleLost: a refusal for good over a lost copy is settled, as done.
+     \/ /\ (out = "ok" \/ (out = "lost" /\ SettleLost))
         /\ Apply(o)
         /\ att' = 0 /\ catt' = 0
         /\ UNCHANGED <<hardFails, p2bad, cw>>
@@ -348,7 +357,8 @@ Step ==
         /\ catt' = catt + 1
         /\ TickAws
         /\ UNCHANGED <<phase, ops, idx, att, st, created, hardFails, p2bad, ended, gen, cref>>
-     \/ /\ (out \in {"perm", "refused"} \/ (out = "transient" /\ att >= Budget(o))
+     \/ /\ (out \in {"perm", "refused"} \/ (out = "lost" /\ ~SettleLost)
+            \/ (out = "transient" /\ att >= Budget(o))
             \/ (out = "conflict" /\ (~RetryConflict \/ catt >= ConflictBudget)))  \* surfaced
         /\ hardFails' = hardFails \cup {[ph |-> phase, op |-> o, cause |-> out]}
         /\ p2bad' = (p2bad \/ out \in {"transient", "conflict"})
@@ -427,7 +437,10 @@ ReaderOnLiveCopy ==
 \* repeat, and keeps what that reader uses: P live and recorded, C on it.
 RerunConverges ==
   (phase = "done" /\ ended = "replace" /\ arm = "rbLost")
-    => /\ \A h \in hardFails : h.op.k # "rvLost"
+    => /\ lostOld => \A h \in hardFails : h.op.k # "rvLost"
+       \* A refusal a re-run can fix is never settled: it stays a failure,
+       \* and the journal with it (#7736).
+       /\ ~lostOld => \E h \in hardFails : h.op.k = "rvLost"
        /\ Exists("P") /\ st["P"] /\ cref = gen
 \* P4: every path ends.
 P4 == <>(phase = "done")

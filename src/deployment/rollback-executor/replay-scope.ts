@@ -76,6 +76,12 @@ export interface NewCopyReaders {
    * reverts them, so the copy is kept as a warned, settled keep instead.
    */
   readonly settled: readonly string[];
+  /**
+   * go-to-k/cdkd#7747: those of `settled` whose revert was settled because its
+   * old configuration names a copy lost before the deploy (the rest are a
+   * later attempt's records).
+   */
+  readonly settledLost?: readonly string[] | undefined;
   /** The driver's superseded-resource writer, when it has one. */
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
 }

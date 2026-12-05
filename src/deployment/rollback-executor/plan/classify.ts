@@ -136,15 +136,45 @@ export function isTypeChangeOp(op: OldTypeSources): boolean {
 }
 
 /**
- * go-to-k/cdkd#7746: whether `current` is `op`'s new copy re-created under
- * another id: the op's type, and exactly the properties its deploy recorded
- * for the new copy (`op.properties`).
+ * go-to-k/cdkd#7746: what the replay knows of the ids it moved (its moves
+ * map, in memory): a record's properties with the moved ids replaced, and
+ * where an id moved to. Absent (the plan, a caller without a replay), no id
+ * moved and a record reads as written.
  */
-function recreatedNewCopy(op: CompletedOperation, current: ResourceState): boolean {
+export interface ReplayMoves {
+  properties: (record: ResourceState) => Record<string, unknown>;
+  movedTo: (physicalId: string) => string | undefined;
+  isMoveTarget: (physicalId: string) => boolean;
+}
+
+const NO_MOVES: ReplayMoves = {
+  properties: (record) => record.properties,
+  movedTo: () => undefined,
+  isMoveTarget: () => false,
+};
+
+/**
+ * go-to-k/cdkd#7746: whether `current` is `op`'s new copy re-created under
+ * another id by a newer segment's replay: id evidence first (the replay moved
+ * the op's new id to the record's), then the op's type and exactly the
+ * properties its deploy recorded for the new copy (`op.properties`), each with
+ * the moved ids applied. Equal properties alone could be a later attempt's
+ * copy (a later deploy of the same template).
+ */
+function recreatedNewCopy(
+  op: CompletedOperation,
+  current: ResourceState,
+  moves: ReplayMoves
+): boolean {
   return (
     op.properties !== undefined &&
+    typeof op.physicalId === 'string' &&
+    moves.movedTo(op.physicalId) === current.physicalId &&
     current.resourceType === op.resourceType &&
-    deepEqual(current.properties, op.properties)
+    deepEqual(
+      moves.properties(current),
+      moves.properties({ ...current, properties: op.properties })
+    )
   );
 }
 
@@ -334,11 +364,10 @@ export function classifyRollbackOp(
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
   /**
-   * go-to-k/cdkd#7746: a record's properties with the ids the replay moved
-   * replaced (the replay's moves map), so a record that differs from the
-   * old one only by a producer's moved id still reads as that old one.
+   * go-to-k/cdkd#7746: the replay's moves, so a record a newer segment's
+   * replay put back (under an id it moved to) reads as this op's copy.
    */
-  moved: (record: ResourceState) => Record<string, unknown> = (record) => record.properties
+  moves: ReplayMoves = NO_MOVES
 ): RollbackActionKind {
   const replacement = isReplacementOp(op);
 
@@ -452,7 +481,12 @@ export function classifyRollbackOp(
       if (
         sameTypeAsOld &&
         (deepEqual(current.properties, op.previousState!.properties) ||
-          deepEqual(moved(current), moved(op.previousState!)))
+          // go-to-k/cdkd#7746: equal once the moved ids apply, AND the
+          // record's id is one the replay moved something to (the old
+          // copy's own id moved there, or another copy re-created there).
+          ((moves.movedTo(op.previousState!.physicalId) === current.physicalId ||
+            moves.isMoveTarget(current.physicalId)) &&
+            deepEqual(moves.properties(current), moves.properties(op.previousState!))))
       ) {
         return 'skip-already-done';
       }
@@ -463,7 +497,7 @@ export function classifyRollbackOp(
       // the copy is reversed as if it were the one the op made, never skipped
       // (a skip leaves this segment's readers to revert onto the old copy the
       // forward deleted, every run).
-      if (!recreatedNewCopy(op, current)) return 'skip-mismatch';
+      if (!recreatedNewCopy(op, current, moves)) return 'skip-mismatch';
     }
     // `Retain` orphaned the old resource instead of deleting it, so it still
     // exists and can be re-adopted without a re-create. THREE engine paths

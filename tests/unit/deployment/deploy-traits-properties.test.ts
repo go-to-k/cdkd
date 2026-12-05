@@ -1082,17 +1082,28 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
   // A deploy that starts over a reader already on a lost copy cannot be rolled
   // back exactly: the rollback keeps what it creates for that reader
   // (go-to-k/cdkd#7747), so P2's exact restore is not read there.
-  if (allShort(world.sc) && !permanent && !noRollback && danglingBefore.size === 0) {
+  // A deploy that starts over a reader already on a lost copy may leave the
+  // producer it creates for that reader (go-to-k/cdkd#7747): only those
+  // producers are excused from P2's exact restore.
+  const danglingProducers = new Set(
+    [...danglingBefore].map((ref) => world.aws.owner.get(ref.split('->')[1]!)!)
+  );
+  if (allShort(world.sc) && !permanent && !noRollback) {
     if (!cmd.fail) {
       if (!ok) world.violate(`P2 (${when}): a deploy with only transient refusals failed`);
     } else {
-      const made = world.aws.existing().filter((l) => before.get(l.logicalId) !== l.physicalId && l.logicalId !== FAIL);
+      const made = world.aws
+        .existing()
+        .filter(
+          (l) =>
+            before.get(l.logicalId) !== l.physicalId && l.logicalId !== FAIL && !danglingProducers.has(l.logicalId)
+        );
       const restored = [...before].every(([logicalId]) => {
         const id = after.get(logicalId);
         const copy = id === undefined ? undefined : world.aws.live.get(id);
         return copy !== undefined && ['pending', 'active'].includes(world.aws.status(copy));
       });
-      const extra = [...after.keys()].filter((k) => !before.has(k));
+      const extra = [...after.keys()].filter((k) => !before.has(k) && !danglingProducers.has(k));
       if (ok) world.violate(`${when}: a deploy whose sibling failed reported success`);
       else if (!restored || extra.length > 0 || made.some((l) => !before.has(l.logicalId))) {
         world.violate(
@@ -1904,9 +1915,11 @@ describe('traits property: minimised shapes', () => {
   // reversal is refused, so R1 stays on R0's forward copy and the segment is
   // kept. Deploy 2 (`--no-rollback`) replaces R1 again and fails. `cdkd
   // rollback` reverses R1 from the newer segment; the older segment's R1 op
-  // is then skipped (its record is the newer replay's), and R0's reversal
-  // re-creates R0 under a new id. The sweep held R1 for a re-run that never
-  // comes (the skip pops the segment), leaving it on the deleted copy.
+  // then meets the copy that replay put back. #7735 found the sweep holding
+  // R1 for a re-run that never comes (the op skipped as a later attempt's);
+  // since #7746 the op reads that copy as its own (the replay moved an id to
+  // it), so R1 moves with the reversal. The settled skip #7735 fixed is pinned
+  // where no move explains the record (rollback-late-recreate-order-7725.test.ts).
   it('(C) a reader skipped as replaced by a later attempt is still moved by the sweep', async () => {
     const sc: Scenario = {
       n: 2,
@@ -2009,13 +2022,28 @@ describe('traits property: minimised shapes', () => {
         { ...plain([false, false, false, false, false]), fail: true },
       ],
     };
+    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
     const world = await runWorld(sc, immediate);
     expect(world.trace.at(-1)).toMatch(/^d4:error/);
+    const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    // Tried, refused for good, settled: never the #7736 keep that waits for a
+    // re-run.
+    expect(warned).toMatch(/not reverting R4: .*cdkd deploy/);
+    expect(warned).not.toMatch(/Not deleting created R3 yet/);
     const r3 = world.recorded().get('R3');
     expect(r3).toBeDefined();
     expect(world.aws.existing().map((l) => l.physicalId)).toContain(r3);
     expect(liveRefs(world, 'R4')).toEqual([r3]);
     expect(world.violations).toEqual([]);
+    // A `cdkd rollback` of the segments still kept (an earlier no-rollback
+    // deploy's) ends once, with nothing left to re-run.
+    world.pairActive = true;
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:error Rollback completed with \d+ skipped\/unrecoverable/);
+    expect(world.json(world.journalKey)).toBeUndefined();
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:error Nothing to roll back/);
+    expect(liveRefs(world, 'R4')).toEqual([world.recorded().get('R3')]);
   });
 
   // go-to-k/cdkd#7739. R0 and R1 are delete-first, R1 reads R0; R2
@@ -2123,12 +2151,15 @@ describe('traits property: minimised shapes', () => {
         { kind: 'rollback' },
       ],
     };
+    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
     const world = await runWorld(sc, immediate);
     expect(world.trace.at(-1)).toMatch(/^r3:ok/);
     expect(world.violations).toEqual([]);
     expect(world.recorded().get('R0')).not.toBe('R0-000001');
     expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
     expect(world.json(world.journalKey)).toBeUndefined();
+    // Never a settle in place of a reversal (#7747's arm must not hide a classify regression).
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/not reverting|skipped\/unrecoverable/);
   });
 
   // (F, second shape) go-to-k/cdkd#7746. R1 (delete-first) reads R0 and R3
@@ -2155,11 +2186,14 @@ describe('traits property: minimised shapes', () => {
         { kind: 'rollback' },
       ],
     };
+    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
     const world = await runWorld(sc, immediate);
     expect(world.trace.at(-1)).toMatch(/^r3:ok/);
     expect(world.violations).toEqual([]);
     expect(liveRefs(world, 'R3')).toEqual([world.recorded().get('R1')]);
     expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    // Never a settle in place of a reversal (#7747's arm must not hide a classify regression).
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/not reverting|skipped\/unrecoverable/);
   });
 
   // (G) go-to-k/cdkd#7747. #7736's keep waited for a reader whose revert can
@@ -2190,7 +2224,7 @@ describe('traits property: minimised shapes', () => {
     const world = await runWorld(sc, immediate);
     expect(world.trace.at(-1)).toMatch(/^r5:error Rollback completed with \d+ skipped\/unrecoverable/);
     const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
-    expect(warned).toMatch(/not reverting R4: its previous configuration names R3 .*cdkd deploy/);
+    expect(warned).toMatch(/not reverting R4: its previous configuration names a copy of R3 lost before this deploy.*cdkd deploy/);
     expect(warned).toMatch(/keeping created R3/);
     expect(warned).not.toMatch(/Not deleting created R3 yet/);
     // Nothing is left to re-run, and nothing was dropped or deleted under R4.

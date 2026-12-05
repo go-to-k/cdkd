@@ -180,6 +180,11 @@ describe('a settled skip that still uses a copy keeps it without failing the rol
     expect(state['X']!.physicalId).toBe(X);
     const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
     expect(warned).toMatch(/keeping created X .*R, left as a later attempt's, still uses it/);
+    // go-to-k/cdkd#7735: a skip no move explains (a later attempt's record) is
+    // settled, and its readers are swept rather than held for a re-run.
+    expect((silentLogger.debug as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join('\n')).toMatch(
+      /R's readers are swept: a later attempt owns its record/
+    );
   });
 
   it('a re-adopt keeps the new copy such a reader uses as superseded and goes back to the old one', async () => {

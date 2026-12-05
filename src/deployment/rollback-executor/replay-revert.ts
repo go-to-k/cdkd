@@ -277,7 +277,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     logger.warn(
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
-        safeMsg`${settled.map(shownLogicalId).join(', ')}, left as a later attempt's, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
+        safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settled.every((id) => (readers.settledLost ?? []).includes(id)) ? 'whose previous configuration names a copy lost before this deploy' : "left as a later attempt's"}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
         safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
     );
     result.warnings++;

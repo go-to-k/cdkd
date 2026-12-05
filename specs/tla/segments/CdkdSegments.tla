@@ -31,12 +31,16 @@
      record = new id     reverse: delete it, re-create the old record under a
                          fresh id, note the moves old -> fresh, new -> fresh
      record = old id     already done
-     record = a copy an earlier replay re-created from this op's NEW record
-                         (or its OLD one): RecognizeRestored (TRUE on main,
-                         #7746 `recreatedNewCopy` / the `moved` comparison)
+     record = a copy an earlier replay of THIS run re-created from this op's
+                         NEW record (or its OLD one), with id evidence in the
+                         run's moves: RecognizeRestored (TRUE on main, #7746
+                         `recreatedNewCopy` / the moved skip-already-done arm)
                          reads it as the new copy (reverse) or the old one
                          (done, and its move rebuilt); FALSE = main before
                          #7746, the `S-7746-prefix` witness: skipped.
+                         Bound: a re-run that starts after the newer segment
+                         popped has no moves, so the evidence is gone; a
+                         first run that converges never meets it.
    C's op reverts C onto its old reference with the run's moves applied
    (`withRevisionReaderProperties`); AWS refuses an id that is not live, the
    run stops and keeps the segment.  Moves live in memory: a re-run starts
@@ -67,8 +71,12 @@ Subst(i) == IF moves[i] # 0 THEN moves[i] ELSE i
 ReplayNewest ==
   /\ segs # << >> /\ ~failed
   /\ LET s == segs[Len(segs)] IN
-     LET asNew == recP = s.new \/ (RecognizeRestored /\ copyOf[recP] = s.new)
-         asOld == recP = s.old \/ (RecognizeRestored /\ copyOf[recP] = s.old)
+     \* Recognised only with id evidence from this run's moves (an id moved
+     \* to the record's) and equal properties (`copyOf`): classify.ts
+     \* `recreatedNewCopy` / the moved skip-already-done arm.
+     LET isTarget == \E i \in 1..10 : moves[i] = recP
+         asNew == recP = s.new \/ (RecognizeRestored /\ copyOf[recP] = s.new /\ moves[s.new] = recP)
+         asOld == recP = s.old \/ (RecognizeRestored /\ copyOf[recP] = s.old /\ isTarget)
          n == next
          recP2 == IF asNew THEN n ELSE recP
          live2 == IF asNew THEN (live \ {recP}) \cup {n} ELSE live

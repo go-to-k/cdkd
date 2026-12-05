@@ -262,6 +262,12 @@ A rollback cannot undo everything. The plan shows each of these before you
 confirm.
 
 - **A deleted resource** cannot be restored.
+- **A resource whose previous properties name a copy lost before the deploy**
+  (an earlier rollback could not re-create it) cannot be reverted: AWS refuses
+  that copy for good. The rollback tries, then leaves the resource as the deploy
+  made it, keeps any resource the deploy created that it uses, and warns with
+  `cdkd deploy` as the way to re-converge them. The plan does not show this one
+  before you confirm: it is known only from AWS's refusal.
 - **The resource whose operation failed** is left as it is unless you pass
   `--revert-failed`. See
   [failed operations](cli-rollback-failed-operations.md).

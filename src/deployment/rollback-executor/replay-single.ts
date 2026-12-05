@@ -7,6 +7,7 @@
  * `rollback-executor.ts` (go-to-k/cdkd#5835).
  */
 
+import type { ReplayMoves } from './plan/classify.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
@@ -67,7 +68,9 @@ export async function replaySingle(
   /** go-to-k/cdkd#7724: see {@link ReplayOpScope.readersOnNewCopy}. */
   readersOnNewCopy?: () => NewCopyReaders,
   /** go-to-k/cdkd#7746: see `classifyRollbackOp`'s `moved`. */
-  movedView?: (record: ResourceState) => Record<string, unknown>
+  movedView?: ReplayMoves,
+  /** go-to-k/cdkd#7747: told the error an arm threw, before it is counted. */
+  onFailure?: (error: unknown) => void
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, movedView);
   const { logger } = ctx;
@@ -239,6 +242,7 @@ export async function replaySingle(
       }
     }
   } catch (rollbackError) {
+    onFailure?.(rollbackError);
     // Best-effort: warn and continue with remaining rollbacks.
     //
     // Issue #2031: masked with THIS op's re-resolved bag. `resolveReplayProps`

@@ -3,6 +3,7 @@
  * `rollback-executor.ts` (go-to-k/cdkd#5835).
  */
 
+import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
@@ -54,7 +55,7 @@ import {
 } from './revision-readers.js';
 import {
   noteEarlierReplayCopy,
-  settleLostProducerRevert,
+  settleLostCopyRevert,
   stringDependencies,
   type LateFailedOpsRun,
 } from './replay-completed-settle.js';
@@ -254,9 +255,19 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
   // go-to-k/cdkd#7292: what each completed revert of a revision type moved.
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
-  // go-to-k/cdkd#7746: a record as the replay's moves leave it.
-  const movedView = (record: ResourceState): Record<string, unknown> =>
-    withMovedDependencyValues(record, record.properties, revisionMoves);
+  // go-to-k/cdkd#7746: what the replay's moves say, for the classifier.
+  const movedView: ReplayMoves = {
+    properties: (record) => withMovedDependencyValues(record, record.properties, revisionMoves),
+    movedTo: (id) => {
+      for (const pairs of revisionMoves.values()) {
+        const to = pairs.get(id);
+        if (to !== undefined) return to;
+      }
+      return undefined;
+    },
+    isMoveTarget: (id) =>
+      [...revisionMoves.values()].some((pairs) => [...pairs.values()].includes(id)),
+  };
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
   const regenerated = new Map<string, Set<string>>();
@@ -287,8 +298,8 @@ export async function replayRollbackUnbound(
   // Skipped because a later attempt owns their record (`skip-mismatch`): the
   // skip settles them, so no re-run reverts them (go-to-k/cdkd#7724 review).
   const settledSkips = new Set<CompletedOperation>();
-  // go-to-k/cdkd#7747: the logical ids whose old copy this replay cannot bring back.
-  const lostCopies = new Set<string>();
+  // go-to-k/cdkd#7747: readers whose revert was settled as unrecoverable.
+  const settledLostIds = new Set<string>();
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /**
@@ -307,9 +318,11 @@ export async function replayRollbackUnbound(
   function newCopyReaders(target: CompletedOperation): NewCopyReaders {
     const blocking = failedReadersOf(target);
     if (blocking.length > 0) keptForReaders.add(target);
+    const settled = settledReadersOf(target);
     return {
       blocking,
-      settled: settledReadersOf(target),
+      settled,
+      settledLost: settled.filter((id) => settledLostIds.has(id)),
       recordSuperseded: options.onSuperseded,
     };
   }
@@ -336,6 +349,7 @@ export async function replayRollbackUnbound(
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
     const failuresBefore = result.failures;
     const skippedBefore = result.skipped;
+    let revertError: unknown;
     // go-to-k/cdkd#6591: a reader of a secret this replay regenerated gets a
     // fresh resolver (no cache entry from before the regeneration) that
     // resolves those tokens at the current value.
@@ -394,25 +408,6 @@ export async function replayRollbackUnbound(
       typeof forwardRecord?.physicalId === 'string' &&
       forwardRecord.physicalId !== op.previousState?.physicalId &&
       forwardRecord.physicalId !== op.physicalId;
-    // go-to-k/cdkd#7747: a revert that can never succeed is settled.
-    if (
-      settleLostProducerRevert(
-        op,
-        action,
-        { createdInSegment, lostCopies },
-        {
-          ctx,
-          stackName,
-          result,
-        }
-      )
-    ) {
-      failedOps.add(op);
-      supersededSkips.add(op);
-      settledSkips.add(op);
-      pendingOps.delete(op.logicalId);
-      return;
-    }
     await replaySingle(
       // go-to-k/cdkd#7292: a copy, in memory only (the journal keeps the deploy's
       // op); the inline-policy writers settle an op by its logical id.
@@ -441,20 +436,30 @@ export async function replayRollbackUnbound(
       deferral,
       movedIdCleanups,
       () => newCopyReaders(op),
-      movedView
+      movedView,
+      (error) => {
+        revertError = error;
+      }
     );
+    // go-to-k/cdkd#7747: a revert AWS refused for good because its old
+    // configuration names a copy no record holds any more (one lost before
+    // the deploy) can never succeed: every re-run would repeat it. It is
+    // settled as unrecoverable instead of failing.
+    if (
+      result.failures === failuresBefore + 1 &&
+      settleLostCopyRevert(op, action, revertError, replayed, stateResources, {
+        ctx,
+        stackName,
+        result,
+      })
+    ) {
+      settledLostIds.add(op.logicalId);
+    }
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
-      // go-to-k/cdkd#7747: skipped with its old copy held by no record: nothing
-      // in this replay brings that copy back.
-      const oldId = op.previousState?.physicalId;
-      if (
-        (action === 'skip-mismatch' || action === 'skip-absent') &&
-        result.failures === failuresBefore &&
-        typeof oldId === 'string' &&
-        !Object.values(stateResources).some((record) => record?.physicalId === oldId)
-      ) {
-        lostCopies.add(op.logicalId);
+      if (settledLostIds.has(op.logicalId)) {
+        supersededSkips.add(op);
+        settledSkips.add(op);
       }
       // A record a later attempt replaced (a newer segment's replay, a later
       // deploy) is not this op's: no re-run reverts it from here, so its
