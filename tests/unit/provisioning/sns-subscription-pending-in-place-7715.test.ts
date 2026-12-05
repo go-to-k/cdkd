@@ -255,6 +255,46 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
     expect(warns.filter((w) => /FilterPolicy was cleared/.test(w))).toEqual([]);
   });
 
+  it('does not warn once the new policy is set, when a later attribute call fails', async () => {
+    childLogger.warn.mockClear();
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof GetSubscriptionAttributesCommand) {
+        return Promise.resolve({
+          Attributes: pending({ FilterPolicy: '{"a":["x"]}', FilterPolicyScope: 'MessageAttributes' }),
+        });
+      }
+      if (
+        command instanceof SetSubscriptionAttributesCommand &&
+        command.input.AttributeName === 'DeliveryPolicy'
+      ) {
+        return Promise.reject(
+          Object.assign(new Error('Invalid parameter: DeliveryPolicy'), { name: 'InvalidParameterException' })
+        );
+      }
+      return Promise.resolve({});
+    });
+    await expect(
+      provider.update(
+        'Sub',
+        SUB_ARN,
+        TYPE,
+        {
+          ...BASE,
+          FilterPolicy: { a: { b: ['x'] } },
+          FilterPolicyScope: 'MessageBody',
+          DeliveryPolicy: { healthyRetryPolicy: { numRetries: 3 } },
+        },
+        { ...BASE }
+      )
+    ).rejects.toThrow(/attribute DeliveryPolicy/);
+    expect(setCalls().slice(0, 3)).toEqual([
+      ['FilterPolicy', ''],
+      ['FilterPolicyScope', 'MessageBody'],
+      ['FilterPolicy', '{"a":{"b":["x"]}}'],
+    ]);
+    expect(childLogger.warn).not.toHaveBeenCalledWith(expect.stringMatching(/FilterPolicy was cleared/));
+  });
+
   it('does not warn when the template removed the policy and a later attribute call fails', async () => {
     childLogger.warn.mockClear();
     mockSend.mockImplementation((command: unknown) => {
