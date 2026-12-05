@@ -436,6 +436,27 @@ describe('RDSProvider DBInstance backfill (go-to-k/cdkd#2762)', () => {
         expect(pi(modify())).toEqual({ enable: true, key: KMS_2, retention: undefined });
       });
 
+      // go-to-k/cdkd#7713: CloudFormation measured runs ModifyDBInstance
+      // without the key, and RDS keeps the key it holds.
+      it('a removed key sends no Performance Insights member', async () => {
+        armLive({});
+        const { PerformanceInsightsKMSKeyId: _key, ...withoutKey } = PI;
+        await update({ ...BASE, ...withoutKey }, { ...BASE, ...PI });
+        expect(pi(modify())).toEqual({ enable: undefined, key: undefined, retention: undefined });
+        expect(modify()).not.toHaveProperty('PerformanceInsightsKMSKeyId');
+      });
+
+      it('a removed key beside a changed retention sends no key', async () => {
+        armLive({});
+        const { PerformanceInsightsKMSKeyId: _key, ...withoutKey } = PI;
+        await update(
+          { ...BASE, ...withoutKey, PerformanceInsightsRetentionPeriod: 31 },
+          { ...BASE, ...PI }
+        );
+        expect(pi(modify())).toEqual({ enable: true, key: undefined, retention: 31 });
+        expect(modify()).not.toHaveProperty('PerformanceInsightsKMSKeyId');
+      });
+
       it('a changed retention sends it with the declared flag and key', async () => {
         armLive({});
         await update(

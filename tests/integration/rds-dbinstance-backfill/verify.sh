@@ -142,6 +142,15 @@
 # and its record unchanged; the rollback removes PiKeyB's record. No later
 # phase sets the variable.
 #
+# go-to-k/cdkd#7713 (a dropped Performance Insights key): phase
+# 2c-pi-removed, after 2c-az-legacy, drops PerformanceInsightsKMSKeyId
+# (CDKD_TEST_PI_KEY_REMOVED=true, kept by every later phase) with Performance
+# Insights still on. CloudFormation updates in place and RDS keeps the key; a
+# pre-fix cdkd marked it [requires replacement] and refused the deploy. `cdkd
+# diff` must show an in-place row with `--fail-on=destructive` exiting 0, the
+# deploy must succeed, the instance (DbiResourceId) and its live key must be
+# unchanged, and a second diff must show no key row.
+#
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
 #   AWS_REGION   — defaults to us-east-1
@@ -1230,6 +1239,94 @@ if [ "${LEGACY_RECORDED}" != "${EXPECTED_AZ}" ]; then
 fi
 echo "    OK: phase 2c-az-legacy: no replacement, same instance and zone, and the record holds ${EXPECTED_AZ} again (go-to-k/cdkd#7057)"
 
+# --- Phase 2c-pi-removed: a dropped Performance Insights key stays in place (go-to-k/cdkd#7713) --
+# CloudFormation keeps the instance when PerformanceInsightsKMSKeyId is removed
+# and Performance Insights stays on (measured: same DbiResourceId,
+# ModifyDBInstance without the key, the key kept live). A pre-fix cdkd read the
+# removal as an immutable change: `cdkd diff` marked it [requires replacement]
+# and the deploy was refused by the stateful guard. CDKD_TEST_PI_KEY_REMOVED
+# stays set in every later phase, so no later deploy re-adds the key.
+echo "==> Phase 2c-pi-removed: CDKD_TEST_PI_KEY_REMOVED=true (PerformanceInsightsKMSKeyId dropped): an in-place update that keeps the instance and its key (go-to-k/cdkd#7713)"
+INSTANCE=$(aws rds describe-db-instances \
+  --db-instance-identifier "${DB_INSTANCE_ID}" \
+  --region "${REGION}" \
+  --query 'DBInstances[0]' --output json)
+PIR_DB_RESOURCE_ID=$(echo "${INSTANCE}" | jq -r '.DbiResourceId // ""')
+PIR_KEY_BEFORE=$(echo "${INSTANCE}" | jq -r '.PerformanceInsightsKMSKeyId // ""')
+if [ -z "${PIR_DB_RESOURCE_ID}" ] || [ "${PIR_KEY_BEFORE}" != "${PI_KEY_RECORDED}" ] ||
+  [ "$(echo "${INSTANCE}" | jq -r '.PerformanceInsightsEnabled')" != "true" ]; then
+  echo "FAIL: phase 2c-pi-removed premise: DbiResourceId '${PIR_DB_RESOURCE_ID}', Performance Insights key '${PIR_KEY_BEFORE}' (want ${PI_KEY_RECORDED}), enabled $(echo "${INSTANCE}" | jq -r '.PerformanceInsightsEnabled')" >&2
+  exit 1
+fi
+# The removal template must declare no key (#7545: an L2 may re-emit one).
+CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true \
+  node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+PIR_DECLARED=$(jq -r '[.Resources | to_entries[] | select(.value.Type == "AWS::RDS::DBInstance" and (.key | test("^BackfillInstance"))) | .value.Properties | has("PerformanceInsightsKMSKeyId"), (.EnablePerformanceInsights | tostring)] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")
+if [ "${PIR_DECLARED}" != "false,true" ]; then
+  echo "FAIL: phase 2c-pi-removed premise: the removal template's BackfillInstance (has key, EnablePerformanceInsights) is '${PIR_DECLARED}', want 'false,true'" >&2
+  exit 1
+fi
+set +e
+PIR_DIFF_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true \
+  node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --fail-on=destructive </dev/null 2>&1)
+PIR_DIFF_RC=$?
+set -e
+PIR_DIFF_TXT=$(printf '%s' "${PIR_DIFF_OUT}" | sed $'s/\033\[[0-9;]*m//g')
+# Sentinel: the removal is a change row; only its replacement note may not appear.
+if ! grep -q -- "- PerformanceInsightsKMSKeyId:" <<<"${PIR_DIFF_TXT}"; then
+  echo "FAIL: phase 2c-pi-removed: cdkd diff printed no PerformanceInsightsKMSKeyId change for the dropped key" >&2
+  echo "${PIR_DIFF_TXT}" >&2
+  exit 1
+fi
+if [ "${PIR_DIFF_RC}" -ne 0 ] || grep -q -- "- PerformanceInsightsKMSKeyId: \[requires replacement\]" <<<"${PIR_DIFF_TXT}" ||
+  grep -qE "BackfillInstance[A-Za-z0-9]* will be replaced" <<<"${PIR_DIFF_TXT}"; then
+  echo "FAIL: phase 2c-pi-removed: cdkd diff (rc=${PIR_DIFF_RC}) marks the dropped PerformanceInsightsKMSKeyId as a replacement; CloudFormation keeps the instance (go-to-k/cdkd#7713)" >&2
+  echo "${PIR_DIFF_TXT}" >&2
+  exit 1
+fi
+echo "    OK: phase 2c-pi-removed: cdkd diff shows the dropped key as an in-place change and --fail-on=destructive exits 0"
+PIR_DEPLOY_LOG="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${PIR_DEPLOY_LOG}" 2>&1
+PIR_DEPLOY_RC=$?
+set -e
+if [ "${PIR_DEPLOY_RC}" -ne 0 ] || grep -qF "but it is a stateful resource" "${PIR_DEPLOY_LOG}"; then
+  echo "FAIL: phase 2c-pi-removed: the deploy dropping PerformanceInsightsKMSKeyId exited ${PIR_DEPLOY_RC} (or hit the stateful refusal); CloudFormation updates the instance in place (go-to-k/cdkd#7713)" >&2
+  tail -n 60 "${PIR_DEPLOY_LOG}" >&2
+  exit 1
+fi
+rm -f "${PIR_DEPLOY_LOG}"
+INSTANCE=$(aws rds describe-db-instances \
+  --db-instance-identifier "${DB_INSTANCE_ID}" \
+  --region "${REGION}" \
+  --query 'DBInstances[0]' --output json)
+assert_instance_field '.DbiResourceId' "${PIR_DB_RESOURCE_ID}" 'the dropped key kept the same instance (go-to-k/cdkd#7713)' 'phase 2c-pi-removed'
+assert_instance_field '.PerformanceInsightsEnabled' 'true' 'Performance Insights stayed on (go-to-k/cdkd#7713)' 'phase 2c-pi-removed'
+assert_instance_field '.PerformanceInsightsKMSKeyId' "${PIR_KEY_BEFORE}" 'RDS kept the dropped key, as under CloudFormation (go-to-k/cdkd#7713)' 'phase 2c-pi-removed'
+PIR_RECORDED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null |
+  jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::RDS::DBInstance" and (.key | test("^BackfillInstance"))) | (.value.properties | has("PerformanceInsightsKMSKeyId") | tostring)] | first // "missing"')
+if [ "${PIR_RECORDED}" != "false" ]; then
+  echo "FAIL: phase 2c-pi-removed: the record's properties hold a PerformanceInsightsKMSKeyId ('${PIR_RECORDED}' for has-key); the template dropped it (go-to-k/cdkd#7713)" >&2
+  exit 1
+fi
+# No standing diff: the next run reads the record and template both key-less.
+set +e
+PIR_DIFF2_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true \
+  node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --fail-on=destructive </dev/null 2>&1)
+PIR_DIFF2_RC=$?
+set -e
+PIR_DIFF2_TXT=$(printf '%s' "${PIR_DIFF2_OUT}" | sed $'s/\033\[[0-9;]*m//g')
+if [ "${PIR_DIFF2_RC}" -ne 0 ] || grep -q -- "- PerformanceInsightsKMSKeyId:" <<<"${PIR_DIFF2_TXT}"; then
+  echo "FAIL: phase 2c-pi-removed: after the deploy, cdkd diff (rc=${PIR_DIFF2_RC}) still prints a PerformanceInsightsKMSKeyId change (go-to-k/cdkd#7713)" >&2
+  echo "${PIR_DIFF2_TXT}" >&2
+  exit 1
+fi
+echo "    OK: phase 2c-pi-removed: in place, same instance and key, the record drops the key, and no diff remains (go-to-k/cdkd#7713)"
+
 # --- Phase 2d: two read replicas (go-to-k/cdkd#5640) --------------------------
 # SourceDBInstanceIdentifier, named by ARN as CDK's DatabaseInstanceReadReplica
 # names it. Before #5640 a declared source routed each replica to Cloud Control,
@@ -1253,7 +1350,7 @@ INSTANCE=$(aws rds describe-db-instances \
   --query 'DBInstances[0]' --output json)
 assert_instance_field '.DBInstanceStatus' 'available' "the cross-region source ${XR_SOURCE_ID} is available" 'phase 2d'
 echo "==> Phase 2d: redeploy with CDKD_TEST_REPLICA=create (a source instance and two read replicas of it, plus a cross-region replica; go-to-k/cdkd#5640)"
-CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_REPLICA=create node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true CDKD_TEST_REPLICA=create node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -1363,7 +1460,7 @@ fi
 # declared settings, not which of the two calls set them (unit-tested).
 # ReadReplicaKept is unchanged and stays a replica.
 echo "==> Phase 2e: redeploy with CDKD_TEST_REPLICA=promote (ReadReplicaPromoted drops its source; go-to-k/cdkd#5640)"
-CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_REPLICA=promote node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true CDKD_TEST_REPLICA=promote node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -1392,7 +1489,7 @@ echo "    OK: phase 2e: ReadReplicaPromoted is standalone, in place, on the SDK 
 # one source created together trip InvalidDBInstanceStateFault on that route.
 echo "==> Phase 2f: recreate ReadReplicaKept via Cloud Control (--recreate-via-cc-api; go-to-k/cdkd#6047)"
 REPLICA_KEPT_SDK_ID="${REPLICA_KEPT_ID}"
-CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_REPLICA=promote node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true CDKD_TEST_REPLICA=promote node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --recreate-via-cc-api ReadReplicaKept \
