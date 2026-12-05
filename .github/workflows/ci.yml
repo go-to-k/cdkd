@@ -618,12 +618,15 @@ jobs:
       - name: the committed MBT traces are current
         run: specs/tla/run.sh mbt all check
 
-      - name: record lock traces from the real code
+      - name: record lock and journal traces from the real code
         env:
           CDKD_TLA_TRACE_DIR: ${{ runner.temp }}/tla-traces
-        run: vp test run tests/unit/state/lock-trace.test.ts
+        run: >-
+          vp test run tests/unit/state/lock-trace.test.ts
+          tests/unit/state/journal-trace.test.ts
+          tests/unit/deployment/mbt-journal.test.ts
 
-      - name: every recorded trace is a behavior of CdkdLock
+      - name: every recorded trace is a behavior of CdkdLock and CdkdJournal
         run: specs/tla/run.sh trace "${RUNNER_TEMP}/tla-traces"
 
   # The only name THIS workflow contributes to the `main` branch ruleset's

@@ -100,7 +100,7 @@ the model changed so that an invariant that held on main no longer does.
 the fix switched off in `BUG_CONFIGS` as the counterexample's witness (#7524 is
 the worked example).
 
-## Trace validation (lock model)
+## Trace validation (lock and journal models)
 
 Model checking proves the model; trace validation checks that the code is a
 model of it. Method: Cirstea, Kuppe, Merz et al., "Validating Traces of
@@ -144,10 +144,65 @@ landed a write, and overwrites only its own last write. Before the fix the
 trace check rejected exactly this behavior (the PR that added it showed a
 removed retry being rejected), so a later change to the retry reds it again.
 
-Extending to the journal and DAG models: the same shape applies — record the
-S3 calls on `rollback-journal.json` / `create-tokens.json` and the provider
-calls at their boundaries, and write a `*Trace.tla` mapping each event to the
-model's action.
+**Journal model.** The same method checks that every run of the journal
+crash-consistency harness is a behavior of CdkdJournal. This catches the code
+doing something the model does not describe, such as a new S3 write or a new
+order of writes and AWS calls, which an invariant-based property test passes.
+
+1. The harness (`_journal-harness.ts`) records each effect at the S3 and
+   provider boundary in the model's vocabulary (`JournalEvent`):
+   - a command's start (with the deploy's changed set);
+   - a write of state.json (the records it holds, or its delete), of the
+     journal (its segment count) or of the ledger (the ids it names);
+   - a provider create, update or delete (logical id, fs-N as pid N);
+   - a refused journal delete, a kill, a command's end.
+
+   The success save carries `final`. Other objects (stack-instance, retained)
+   are not in the model and are not recorded.
+2. Two runs record traces:
+   - `tests/unit/state/journal-trace.test.ts`: 120 deterministic runs (seeds
+     7704, 7710 and 7524, 40 command sequences each, kill -9 at random steps)
+     over resources A and B;
+   - `tests/unit/deployment/mbt-journal.test.ts`: every MBT replay's run.
+
+   With `CDKD_TLA_TRACE_DIR` they write `<dir>/journal/` and
+   `<dir>/journal-mbt/`.
+3. `journal/CdkdJournalTrace.tla` instantiates CdkdJournal (Res = {"A", "B"})
+   and consumes each event with the action it is, the model's state after it
+   equal to what the event observed. An event is never left to both an action
+   and a stutter (TLC would report the other branch's dead end), and an
+   unexplained event is a deadlock.
+   - Its header lists each step that consumes no event: the silent `Fail` before
+     the failure save, a skipping `RbAct`, and a write that leaves the model's
+     abstraction unchanged.
+   - Where the code splits one model step in two, either event takes the step
+     and the other then leaves the abstraction unchanged: the success settle's
+     ledger forget and journal delete, and the destroy's ledger, state and
+     journal deletes.
+
+`specs/tla/run.sh trace <dir>` checks each directory present. CI runs both
+tests and the check in `tla-models`, adding about 10 s.
+
+The first run corrected the model, not the code. CdkdJournal's `SaveState`
+wrote every op's record in one step (`st' = mem`). The per-resource save
+snapshots the records when it starts and lands later (`saveChain`,
+execute.ts:244-264), so an op that completed after the snapshot waits for the
+next save. `SaveState` now writes the ops completed up to some op `k` (each
+op carries its completion index `n`). The configs' verdicts are unchanged.
+
+Mutations it catches (each restored):
+- an extra state.json save before any op;
+- the failure journal write moved before the failure save;
+- a skipped ledger let-go after a rollback took a create back.
+
+The journal crash-consistency property test passes all three (no invariant
+breaks). MBT catches them too, through its replays.
+
+The segments model is not trace-validated. Its decisions read replay memory
+(the moves, which copy a record is), which leaves no trace at the S3 or
+provider boundary, so its vocabulary does not map onto the recorded effects
+without recording the replay's internal choices. Next step: the DAG model, whose save-chain
+harness (`_save-chain-harness.ts`) records the same shape of events.
 
 ## Model-based testing (journal, segments, traits, dag)
 
@@ -304,8 +359,9 @@ AWS tick, and a pre-flight that passes.
 
 - TLC proves an invariant on the abstraction, over every interleaving within
   its bounds.
-- Trace validation (the lock model, above) checks that the code's recorded
-  behaviors are behaviors of the model.
+- Trace validation (the lock and journal models, above) checks that the
+  code's recorded behaviors are behaviors of the model. It catches a write or
+  an order the model does not describe, even when no invariant breaks.
 - The property tests drive the real code with random scenarios, beyond any
   model's abstraction, but reach a rare interleaving only by chance.
 - MBT drives the real code along the interleavings TLC found or sampled: the
