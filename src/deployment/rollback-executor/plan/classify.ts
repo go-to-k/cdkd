@@ -142,13 +142,14 @@ export function isTypeChangeOp(op: OldTypeSources): boolean {
  * moved and a record reads as written.
  */
 export interface ReplayMoves {
-  properties: (record: ResourceState) => Record<string, unknown>;
+  /** A record's properties with the moved ids replaced (named apart from a record's bag). */
+  withMoves: (record: ResourceState) => Record<string, unknown>;
   movedTo: (physicalId: string) => string | undefined;
   isMoveTarget: (physicalId: string) => boolean;
 }
 
 const NO_MOVES: ReplayMoves = {
-  properties: (record) => record.properties,
+  withMoves: (record) => record.properties,
   movedTo: () => undefined,
   isMoveTarget: () => false,
 };
@@ -171,10 +172,7 @@ function recreatedNewCopy(
     typeof op.physicalId === 'string' &&
     moves.movedTo(op.physicalId) === current.physicalId &&
     current.resourceType === op.resourceType &&
-    deepEqual(
-      moves.properties(current),
-      moves.properties({ ...current, properties: op.properties })
-    )
+    deepEqual(moves.withMoves(current), moves.withMoves({ ...current, properties: op.properties }))
   );
 }
 
@@ -486,7 +484,7 @@ export function classifyRollbackOp(
           // copy's own id moved there, or another copy re-created there).
           ((moves.movedTo(op.previousState!.physicalId) === current.physicalId ||
             moves.isMoveTarget(current.physicalId)) &&
-            deepEqual(moves.properties(current), moves.properties(op.previousState!))))
+            deepEqual(moves.withMoves(current), moves.withMoves(op.previousState!))))
       ) {
         return 'skip-already-done';
       }

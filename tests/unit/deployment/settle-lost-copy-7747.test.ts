@@ -187,6 +187,24 @@ describe('settleLostCopyRevert never settles over a copy this rollback restores 
     expect(s.result.skipped).toBe(1);
   });
 
+  // A redacted old value (the mask, a dynamic reference, or a position the
+  // record's provenance marks) is no id: never read as a lost copy, even
+  // under a not-found refusal (cdkd masks the error text with the same marker).
+  it.each([
+    ['the mask', { Ref: '***' }, {}],
+    ['a dynamic reference', { Ref: '{{resolve:ssm:/p/r0}}' }, {}],
+    ['a provenance-marked position', { Ref: 'r0-original-000001' }, { maskedPropertyFingerprints: { Ref: 'f' } }],
+  ])('an old value held redacted (%s) is never a lost copy', (_what, oldProps, provenance) => {
+    const s = scope();
+    const masked = {
+      ...reader,
+      previousState: { ...rec('r1-0000000000000001', oldProps, ['R0']), ...provenance },
+    } as CompletedOperation;
+    const notFound = new ProvisioningError('Failed to update R1: ***', T, 'R1', 'r1-0000000000000001', named('NotFoundException', 'Resource *** not found'));
+    expect(settleLostCopyRevert(masked, 'revert', notFound, masked, state(), s, [masked])).toBe(false);
+    expect(s.result.skipped).toBe(0);
+  });
+
   it('an auth error is never settled', () => {
     const s = scope();
     const auth = named('UnrecognizedClientException', 'The security token included in the request is invalid.');

@@ -6,7 +6,7 @@ import {
   createOnlyChangeRequiresReplacement,
   withSpecReplacementPaths,
 } from '../../provisioning/create-only-properties.js';
-import { deepEqual, isReplacementOp } from './plan/classify.js';
+import { deepEqual, isReplacementOp, type ReplayMoves } from './plan/classify.js';
 import {
   mentionsMask,
   mentionsMaskedIdSegment,
@@ -448,6 +448,25 @@ function movesFor(
     for (const [from, to] of moves.get(id) ?? []) out.set(from, to);
   }
   return out;
+}
+
+/**
+ * go-to-k/cdkd#7746: what the replay's moves say, for the classifier: a
+ * record's properties with the moved ids applied, where an id moved to, and
+ * whether an id is one something moved to.
+ */
+export function replayMovesOf(moves: RevisionMoves): ReplayMoves {
+  return {
+    withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
+    movedTo: (id) => {
+      for (const pairs of moves.values()) {
+        const to = pairs.get(id);
+        if (to !== undefined) return to;
+      }
+      return undefined;
+    },
+    isMoveTarget: (id) => [...moves.values()].some((pairs) => [...pairs.values()].includes(id)),
+  };
 }
 
 /**

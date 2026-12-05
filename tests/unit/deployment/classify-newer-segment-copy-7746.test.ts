@@ -18,7 +18,7 @@ const rec = (physicalId: string, properties: Record<string, unknown>): ResourceS
 
 function replayMoves(map: Map<string, ReadonlyMap<string, string>>): ReplayMoves {
   return {
-    properties: (record) => withMovedDependencyValues(record, record.properties, map),
+    withMoves: (record) => withMovedDependencyValues(record, record.properties, map),
     movedTo: (id) => [...map.values()].map((m) => m.get(id)).find((to) => to !== undefined),
     isMoveTarget: (id) => [...map.values()].some((m) => [...m.values()].includes(id)),
   };

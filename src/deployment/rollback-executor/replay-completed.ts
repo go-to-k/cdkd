@@ -48,8 +48,8 @@ import {
   noteRevisionMove,
   readersToRepoint,
   readersLeftOnOldRevision,
+  replayMovesOf,
   revertMayMoveRevision,
-  withMovedDependencyValues,
   withRevisionReaderProperties,
   type RevisionMoves,
 } from './revision-readers.js';
@@ -256,18 +256,7 @@ export async function replayRollbackUnbound(
   // go-to-k/cdkd#7292: what each completed revert of a revision type moved.
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
   // go-to-k/cdkd#7746: what the replay's moves say, for the classifier.
-  const movedView: ReplayMoves = {
-    properties: (record) => withMovedDependencyValues(record, record.properties, revisionMoves),
-    movedTo: (id) => {
-      for (const pairs of revisionMoves.values()) {
-        const to = pairs.get(id);
-        if (to !== undefined) return to;
-      }
-      return undefined;
-    },
-    isMoveTarget: (id) =>
-      [...revisionMoves.values()].some((pairs) => [...pairs.values()].includes(id)),
-  };
+  const movedView: ReplayMoves = replayMovesOf(revisionMoves);
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
   const regenerated = new Map<string, Set<string>>();

@@ -8,6 +8,7 @@
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
+import { recordedSecrecyOf } from '../secret-redaction/recorded-secrecy.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
 import { classifyRollbackOp, deepEqual, isReplacementOp } from './plan.js';
 import {
@@ -83,7 +84,7 @@ export function settleLostCopyRevert(
   const current = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;
-  const lost = lostCopyProducers(replayed.previousState?.properties, current, stateResources);
+  const lost = lostCopyProducers(replayed.previousState, current, stateResources);
   if (!refusedForGood(error, [...lost.values()].flat())) return false;
   // go-to-k/cdkd#7746: an id a replacement op of this segment deleted (its old
   // copy), while the producer's record holds exactly that op's new-copy
@@ -189,10 +190,12 @@ const AUTH_ERROR =
 /**
  * The dependencies whose live id the current record holds where the old
  * properties hold another id that no record holds: walked in parallel, by
- * key and by index.
+ * key and by index. Never under a key either record holds redacted (a mask
+ * or a `{{resolve:}}` reference, or one its provenance marks): a marker no
+ * record holds as an id is not a lost copy.
  */
 function lostCopyProducers(
-  oldProps: unknown,
+  old: ResourceState | undefined,
   current: ResourceState | undefined,
   stateResources: Record<string, ResourceState>
 ): Map<string, string[]> {
@@ -231,6 +234,14 @@ function lostCopyProducers(
         walk((oldValue as Record<string, unknown>)[k], v);
     }
   };
-  walk(oldProps, current.properties);
+  const oldProps = old?.properties;
+  if (oldProps === null || typeof oldProps !== 'object' || Array.isArray(oldProps)) return out;
+  for (const [key, value] of Object.entries(current.properties ?? {})) {
+    const at = { field: 'properties', key } as const;
+    if (recordedSecrecyOf(old, at) !== 'clear' || recordedSecrecyOf(current, at) !== 'clear') {
+      continue;
+    }
+    walk((oldProps as Record<string, unknown>)[key], value);
+  }
   return out;
 }
