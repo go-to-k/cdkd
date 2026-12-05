@@ -59,6 +59,7 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits' | 'dag', Recor
     Update: 'effect: the fake AWS update',
     SaveState: 'effect: the per-resource state.json PUT',
     Fail: 'abstract: picks the op that fails (failOn / failMode); the failure itself writes nothing',
+    'Fail:twoInFlight': 'abstract: two ops with an intent written and nothing created both fail (failOn + alsoFail)',
     FailSave: 'effect: the pre-rollback state.json PUT',
     FailJournal: 'effect: the rollback-journal.json PUT of the new segment',
     FinalSave: 'effect: the success state.json PUT',

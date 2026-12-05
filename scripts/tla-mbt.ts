@@ -197,6 +197,14 @@ const LABELLERS: Record<string, Labeller> = {
     if (action === 'Create') {
       return after['nextPid'] === before['nextPid'] ? 'Create:handedBack' : 'Create:new';
     }
+    if (action === 'Fail') {
+      // Two ops with an intent written and nothing created yet: both are in
+      // flight in the code, and both fail (the harness's `alsoFail`).
+      const open = Object.keys(mapOf(before['mem'])).filter(
+        (r) => mapOf(before['mem'])[r] === 0 && listOf(before['todo']).includes(r) && listOf(before['ledger']).includes(r)
+      );
+      return open.length >= 2 ? 'Fail:twoInFlight' : 'Fail';
+    }
     return action;
   },
   segments: (action, before) => (before === undefined ? 'Init' : action),
@@ -300,7 +308,7 @@ const FILTERS: Record<string, StepFilter> = {
         const named = new Set(listOf(before['dsNamed']).map(String));
         if (listOf(before['aws']).some((p) => named.has(String(p)))) return { reject: 'destroy-tokens-last' };
       }
-      return { auto: label === 'Fail' || label === 'Crash' || label === 'DeployStart' ? '' : auto };
+      return { auto: label.startsWith('Fail') && !label.startsWith('FailSave') && !label.startsWith('FailJournal') || label === 'Crash' || label === 'DeployStart' ? '' : auto };
     },
   },
 };

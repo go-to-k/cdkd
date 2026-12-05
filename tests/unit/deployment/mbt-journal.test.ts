@@ -193,6 +193,8 @@ interface Planned {
   last: boolean;
 }
 
+/** The model's `Fail` (either label). */
+const isFail = (label: string | undefined): boolean => label === 'Fail' || label === 'Fail:twoInFlight';
 const OPS = new Set(['Create:new', 'Create:handedBack', 'Update']);
 const SAVES = new Set(['SaveState', 'FailSave', 'FinalSave']);
 
@@ -263,7 +265,7 @@ export function planJournal(trace: Trace): Planned[] {
       if ((OPS.has(step.label) || step.label === 'LedgerPut') && !started.includes(res!)) started.push(res!);
       if (step.label === 'LedgerPut') reservedOnly.push(res!);
       if (OPS.has(step.label)) reservedOnly = reservedOnly.filter((x) => x !== res);
-      if (step.label === 'Fail') {
+      if (step.label.startsWith('Fail') && !step.label.startsWith('FailSave') && !step.label.startsWith('FailJournal')) {
         // The ops that fail: those whose intent the model wrote and did not
         // create (in flight: the executor drains them, each failing), else the first left.
         const r = reservedOnly.at(-1) ?? asList(before['todo']).map(resName).sort()[0]!;
@@ -391,13 +393,13 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
     }
   };
   /** The resource the model's next step with one is about. */
-  const nextRes = (): string | undefined => steps.slice(cursor).find((x) => x.res !== undefined || x.label === 'Fail')?.res ?? (steps.slice(cursor).some((x) => x.label === 'Fail') ? failing : undefined);
+  const nextRes = (): string | undefined => steps.slice(cursor).find((x) => x.res !== undefined || isFail(x.label))?.res ?? (steps.slice(cursor).some((x) => isFail(x.label)) ? failing : undefined);
   const stNow = (): string => JSON.stringify(stOf(world.s3.body(world.keys.state)));
   /** A write or call the model has no step for. */
   const neutral = (c: Held): boolean => {
     // An op starts when the model's next step is its (the code sends one
     // ledger write at a time: an op started early would hold the others').
-    if (c.kind === 'entry') return c.res === nextRes() && !(c.res === failing && cmd.failMode === 'early' && steps[cursor]?.label !== 'Fail');
+    if (c.kind === 'entry') return c.res === nextRes() && !(c.res === failing && cmd.failMode === 'early' && !isFail(steps[cursor]?.label));
     if (c.kind === 'aws') return false;
     const file = fileOf(c.key);
     if (file === 'create-tokens.json' && c.kind === 'put') {
@@ -452,7 +454,7 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
       if (cursor >= steps.length || awaiting) break;
       const step = steps[cursor]!;
       if (step.label === 'Crash') break; // the kill lands with the step before it
-      if (step.label === 'Fail') {
+      if (step.label.startsWith('Fail') && !step.label.startsWith('FailSave') && !step.label.startsWith('FailJournal')) {
         // The failing op's held start or call: released, it throws.
         // Each failing op's held start or call: released, it throws.
         const f = pending.findIndex((p) => failingAll.includes(String(p.call.res)) && !failReleasedOf.has(String(p.call.res)) && (p.call.kind === 'entry' || p.call.kind === 'aws'));
