@@ -33,7 +33,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1049;
+export const MAX_NESTED_UNMEASURED = 1037;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -301,21 +301,21 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::CloudFront::Distribution': {
     'DistributionConfig': '#7683',
-    'DistributionConfig.CacheBehaviors.*': UNMEASURED_NESTED,
-    'DistributionConfig.CacheBehaviors.*.ForwardedValues': UNMEASURED_NESTED,
+    'DistributionConfig.CacheBehaviors.*': '#7741',
+    'DistributionConfig.CacheBehaviors.*.ForwardedValues': '#7741',
     'DistributionConfig.CacheBehaviors.*.ForwardedValues.Cookies': UNMEASURED_NESTED,
     'DistributionConfig.CacheBehaviors.*.FunctionAssociations.*': '#7683',
     'DistributionConfig.CacheBehaviors.*.GrpcConfig': UNMEASURED_NESTED,
-    'DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*': UNMEASURED_NESTED,
+    'DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*': '#7742',
     'DistributionConfig.CacheTagConfig': UNMEASURED_NESTED,
     'DistributionConfig.ConnectionFunctionAssociation': UNMEASURED_NESTED,
-    'DistributionConfig.CustomErrorResponses.*': UNMEASURED_NESTED,
-    'DistributionConfig.DefaultCacheBehavior': UNMEASURED_NESTED,
-    'DistributionConfig.DefaultCacheBehavior.ForwardedValues': UNMEASURED_NESTED,
+    'DistributionConfig.CustomErrorResponses.*': '#7741',
+    'DistributionConfig.DefaultCacheBehavior': '#7741',
+    'DistributionConfig.DefaultCacheBehavior.ForwardedValues': '#7741',
     'DistributionConfig.DefaultCacheBehavior.ForwardedValues.Cookies': UNMEASURED_NESTED,
     'DistributionConfig.DefaultCacheBehavior.FunctionAssociations.*': '#7683',
     'DistributionConfig.DefaultCacheBehavior.GrpcConfig': UNMEASURED_NESTED,
-    'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*': UNMEASURED_NESTED,
+    'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*': '#7742',
     'DistributionConfig.Logging': '#7683',
     'DistributionConfig.OriginGroups': '#7683',
     'DistributionConfig.OriginGroups.Items.*': UNMEASURED_NESTED,
@@ -324,14 +324,14 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DistributionConfig.OriginGroups.Items.*.Members': UNMEASURED_NESTED,
     'DistributionConfig.OriginGroups.Items.*.Members.Items.*': UNMEASURED_NESTED,
     'DistributionConfig.Origins.*': '#7683',
-    'DistributionConfig.Origins.*.CustomOriginConfig': UNMEASURED_NESTED,
+    'DistributionConfig.Origins.*.CustomOriginConfig': '#6490',
     'DistributionConfig.Origins.*.CustomOriginConfig.OriginMtlsConfig': UNMEASURED_NESTED,
     'DistributionConfig.Origins.*.OriginCustomHeaders.*': UNMEASURED_NESTED,
     'DistributionConfig.Origins.*.OriginShield': '#7683',
-    'DistributionConfig.Origins.*.S3OriginConfig': UNMEASURED_NESTED,
+    'DistributionConfig.Origins.*.S3OriginConfig': '#7741',
     'DistributionConfig.Origins.*.VpcOriginConfig': UNMEASURED_NESTED,
     'DistributionConfig.Restrictions': UNMEASURED_NESTED,
-    'DistributionConfig.Restrictions.GeoRestriction': UNMEASURED_NESTED,
+    'DistributionConfig.Restrictions.GeoRestriction': '#7741',
     'DistributionConfig.TenantConfig': UNMEASURED_NESTED,
     'DistributionConfig.TenantConfig.ParameterDefinitions.*': UNMEASURED_NESTED,
     'DistributionConfig.TenantConfig.ParameterDefinitions.*.Definition': UNMEASURED_NESTED,
@@ -497,9 +497,9 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Replicas.*.ResourcePolicy.PolicyDocument.Statement.*': '#7683',
     'Replicas.*.ResourcePolicy.PolicyDocument.Statement.*.Principal': UNMEASURED_NESTED,
     'Replicas.*.SSESpecification': UNMEASURED_NESTED,
-    'SSESpecification': UNMEASURED_NESTED,
+    'SSESpecification': '#7744',
     'StreamSpecification': UNMEASURED_NESTED,
-    'TimeToLiveSpecification': UNMEASURED_NESTED,
+    'TimeToLiveSpecification': '#7743',
     'WarmThroughput': '#7683',
     'WriteOnDemandThroughputSettings': UNMEASURED_NESTED,
     'WriteProvisionedThroughputSettings': UNMEASURED_NESTED,
