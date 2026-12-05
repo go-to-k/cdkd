@@ -13,6 +13,7 @@
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/plan/replay-order.ts
      src/deployment/rollback-executor/replay-completed.ts
+     src/deployment/rollback-executor/revision-readers.ts
      src/cli/commands/rollback/replay.ts
      src/state/s3-state-backend/rollback-journal.ts
      src/cli/commands/rollback/deferred-readers.ts
@@ -93,7 +94,10 @@ StepP ==
      IN /\ recP' = IF asNew THEN n ELSE recP
         /\ live' = IF asNew THEN (live \ {recP}) \cup {n} ELSE live
         /\ moves' = IF asNew THEN [moves EXCEPT ![s.old] = n, ![recP] = n]
-                    ELSE IF asOld /\ recP # s.old THEN [moves EXCEPT ![s.old] = recP]
+                    \* rebuilt as revision-readers.ts `noteReversalMove` does
+                    \* (replay-completed.ts `reversedEarlier`): old -> record
+                    \* and the op's new id -> record.
+                    ELSE IF asOld /\ recP # s.old THEN [moves EXCEPT ![s.old] = recP, ![s.new] = recP]
                     ELSE moves
         /\ next' = IF asNew THEN n + 1 ELSE next
         /\ copyOf' = IF asNew THEN [copyOf EXCEPT ![n] = s.old] ELSE copyOf

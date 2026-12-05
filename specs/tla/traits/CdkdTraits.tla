@@ -25,6 +25,7 @@
      src/deployment/rollback-executor/plan.ts
      src/deployment/rollback-executor/replay-completed.ts
      src/deployment/rollback-executor/replay-single.ts
+     src/deployment/rollback-executor/replay-completed-settle.ts
      src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
      src/deployment/rollback-executor/replay-orphan-delete.ts
      src/deployment/rollback-executor/replay-retry.ts
