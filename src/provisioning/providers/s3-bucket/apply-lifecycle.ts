@@ -522,15 +522,16 @@ export function parseBucketEncryption(
  * when no rule declares one (issue #7775). Recording the desired `{}` would
  * hide the live block from `cdkd drift` for good
  * (`.claude/rules/provider-replay-and-refusals.md`). Each such rule records
- * instead what S3 kept, split on the previous record's block for the same
- * rule: ABSENT (a new bucket, or a rule without one) drops the key; usable
- * records it; present but unusable (a pre-fix record's own `{}`) records the
- * LIVE block, read through `readLive` only on that branch.
+ * the block S3 HOLDS, read back after the Put: no record side can stand in
+ * for it (a failed-update rollback's previous side is what the update
+ * ATTEMPTED). The read runs only on this replay branch; when it fails, the
+ * key is dropped with a warning rather than failing a rollback whose write
+ * already landed.
  */
 export async function effectiveBucketEncryption(
   desired: unknown,
-  previous: unknown,
-  readLive?: () => Promise<unknown>
+  readLive: () => Promise<unknown>,
+  warn: (message: string) => void
 ): Promise<Record<string, unknown> | undefined> {
   const rulesOf = (config: unknown): unknown[] | undefined => {
     const rules = (config as Record<string, unknown> | null | undefined)?.[
@@ -540,32 +541,32 @@ export async function effectiveBucketEncryption(
   };
   const blockOf = (rules: unknown[] | undefined, index: number): unknown =>
     (rules?.[index] as Record<string, unknown> | null | undefined)?.['BlockedEncryptionTypes'];
-  const usable = (blocked: unknown): boolean =>
-    blocked != null && !isEmptyBlockedEncryptionTypes(blocked);
   const desiredRules = rulesOf(desired);
   if (!desiredRules) return undefined;
-  const isNarrowed = (_rule: unknown, index: number): boolean => {
+  const isNarrowed = (index: number): boolean => {
     const blocked = blockOf(desiredRules, index);
     return blocked != null && isEmptyBlockedEncryptionTypes(blocked);
   };
-  if (!desiredRules.some(isNarrowed)) return undefined;
-  const previousRules = rulesOf(previous);
-  const needsLive = desiredRules.some(
-    (rule, index) =>
-      isNarrowed(rule, index) &&
-      blockOf(previousRules, index) != null &&
-      !usable(blockOf(previousRules, index))
-  );
-  const liveRules = needsLive && readLive ? rulesOf(await readLive()) : undefined;
+  if (!desiredRules.some((_rule, index) => isNarrowed(index))) return undefined;
+  let liveRules: unknown[] | undefined;
+  try {
+    liveRules = rulesOf(await readLive());
+  } catch {
+    // The error is not quoted: it can echo the bucket name, which the
+    // caller's masker would not see here.
+    warn(
+      `Could not read back the bucket's BlockedEncryptionTypes after the replay; recording ` +
+        `none, so cdkd drift does not compare it`
+    );
+  }
   return {
     ...(desired as Record<string, unknown>),
     ServerSideEncryptionConfiguration: desiredRules.map((rule, index) => {
-      if (!isNarrowed(rule, index)) return rule;
+      if (!isNarrowed(index)) return rule;
       const { BlockedEncryptionTypes: _dropped, ...rest } = rule as Record<string, unknown>;
-      const previousBlock = blockOf(previousRules, index);
-      const kept = usable(previousBlock) ? previousBlock : blockOf(liveRules, index);
-      return previousBlock != null && usable(kept)
-        ? { ...rest, BlockedEncryptionTypes: kept }
+      const live = blockOf(liveRules, index);
+      return live != null && !isEmptyBlockedEncryptionTypes(live)
+        ? { ...rest, BlockedEncryptionTypes: live }
         : rest;
     }),
   };

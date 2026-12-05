@@ -131,7 +131,7 @@ export async function applyConfiguration(
   // path — `update()` passes `skipDiffManaged` and lets `applySubConfigDiffs`
   // own it — so an override recorded here always means a replayed create,
   // which has no previous side to retain: a SKIPPED block's key is DROPPED,
-  // and a NARROWED one records what was sent (`BucketEncryption`, #7775).
+  // and a NARROWED one records what the bucket holds (`BucketEncryption`, #7775).
   const overrides = new Map<string, unknown>();
   // Issue #1605: this method is reached by the reverse-replacement create as
   // well as the template one, and its versioning read is a refusal. Its
@@ -171,9 +171,13 @@ export async function applyConfiguration(
 
   if (plan.encryption !== undefined) {
     await sendBucketEncryption.call(this, bucketName, plan.encryption);
-    // A replayed create left an empty BlockedEncryptionTypes out (#7775): a
-    // new bucket has no previous block, so the key is dropped from the record.
-    const kept = await effectiveBucketEncryption(properties['BucketEncryption'], undefined);
+    // A replayed create left an empty BlockedEncryptionTypes out (#7775):
+    // record the block the new bucket holds.
+    const kept = await effectiveBucketEncryption(
+      properties['BucketEncryption'],
+      () => this.readEncryption(bucketName),
+      (m) => this.logger.warn(m)
+    );
     if (kept !== undefined) overrides.set('BucketEncryption', kept);
   }
   return overrides;

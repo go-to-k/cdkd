@@ -155,6 +155,28 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
   const SAYS =
     /ServerSideEncryptionConfiguration\[0\]\.BlockedEncryptionTypes must contain at least one EncryptionType/;
 
+  /** GetBucketEncryption answers with this block on the one AES256 rule. */
+  const liveEncryption = (blocked: unknown): void => {
+    mockSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      Promise.resolve(
+        cmd.constructor.name === 'GetBucketLocationCommand'
+          ? { LocationConstraint: 'eu-west-1' }
+          : cmd.constructor.name === 'GetBucketEncryptionCommand'
+            ? {
+                ServerSideEncryptionConfiguration: {
+                  Rules: [
+                    {
+                      ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' },
+                      ...(blocked === undefined ? {} : { BlockedEncryptionTypes: blocked }),
+                    },
+                  ],
+                },
+              }
+            : {}
+      )
+    );
+  };
+
   describe.each([
     ['{}', {}],
     ['EncryptionType: []', { EncryptionType: [] }],
@@ -185,7 +207,8 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
       expect(mockSend).not.toHaveBeenCalled();
     });
 
-    it('a state-replay create warns and sends the rule without the block', async () => {
+    it('a state-replay create warns, omits the block, and records what the bucket holds', async () => {
+      liveEncryption({ EncryptionType: ['SSE-C'] });
       const result = await provider.create(
         'B',
         RESOURCE_TYPE,
@@ -197,16 +220,16 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
       expect(rule.BlockedEncryptionTypes).toBeUndefined();
       expect(rule.ApplyServerSideEncryptionByDefault?.SSEAlgorithm).toBe('AES256');
       expect(childLogger.warn).toHaveBeenCalledWith(expect.stringMatching(SAYS));
-      // A new bucket has no previous block: the record drops the key rather
-      // than keep the `{}` that would hide the live block from drift.
-      expect(result.effectiveProperties?.['BucketEncryption']).toEqual({
-        ServerSideEncryptionConfiguration: [
-          { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
-        ],
-      });
+      // Not the `{}` that would hide the live block from drift.
+      expect(result.effectiveProperties?.['BucketEncryption']).toEqual(
+        encryptionWith({ EncryptionType: ['SSE-C'] })
+      );
     });
 
-    it('a state-replay update warns and sends the rule without the block', async () => {
+    it('a state-replay update records the LIVE block, not the previous record', async () => {
+      // A failed-update rollback's previous side is what the update
+      // ATTEMPTED: it claims SSE-C is blocked, the bucket blocks nothing.
+      liveEncryption(undefined);
       const result = await provider.update(
         'B',
         BUCKET,
@@ -220,61 +243,40 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
         undefined
       );
       expect(childLogger.warn).toHaveBeenCalledWith(expect.stringMatching(SAYS));
-      // S3 kept the previous block, so that is what the record says.
-      expect(result.effectiveProperties?.['BucketEncryption']).toEqual(
-        encryptionWith({ EncryptionType: ['SSE-C'] })
-      );
+      expect(result.effectiveProperties?.['BucketEncryption']).toEqual({
+        ServerSideEncryptionConfiguration: [
+          { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
+        ],
+      });
     });
   });
 
-  it('a replayed update over a pre-fix {} record records the LIVE block', async () => {
-    // The previous record is itself a pre-fix `{}`, so it cannot say what S3
-    // kept: the block is read back from the bucket, on this branch only.
-    mockSend.mockImplementation((cmd: { constructor: { name: string } }) =>
-      Promise.resolve(
-        cmd.constructor.name === 'GetBucketLocationCommand'
-          ? { LocationConstraint: 'eu-west-1' }
-          : cmd.constructor.name === 'GetBucketEncryptionCommand'
-            ? {
-                ServerSideEncryptionConfiguration: {
-                  Rules: [
-                    {
-                      ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' },
-                      BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] },
-                    },
-                  ],
-                },
-              }
-            : {}
-      )
-    );
+  it('a state-replay update records the live block the bucket kept', async () => {
+    liveEncryption({ EncryptionType: ['SSE-C'] });
     const result = await provider.update(
       'B',
       BUCKET,
       RESOURCE_TYPE,
-      {
-        BucketName: BUCKET,
-        BucketEncryption: {
-          ServerSideEncryptionConfiguration: [
-            { ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' }, BlockedEncryptionTypes: {} },
-          ],
-        },
-      },
       { BucketName: BUCKET, BucketEncryption: encryptionWith({}) },
+      { BucketName: BUCKET, BucketEncryption: encryptionWith({ EncryptionType: ['NONE'] }) },
       { replayingState: true }
     );
-    expect(result.effectiveProperties?.['BucketEncryption']).toEqual({
-      ServerSideEncryptionConfiguration: [
-        {
-          ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' },
-          BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] },
-        },
-      ],
-    });
+    expect(result.effectiveProperties?.['BucketEncryption']).toEqual(
+      encryptionWith({ EncryptionType: ['SSE-C'] })
+    );
   });
 
-  it('a usable previous block is recorded without a live read', async () => {
-    await provider.update(
+  it('a failed read-back warns and records no block instead of failing the rollback', async () => {
+    mockSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'GetBucketEncryptionCommand'
+        ? Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'SlowDown' }))
+        : Promise.resolve(
+            cmd.constructor.name === 'GetBucketLocationCommand'
+              ? { LocationConstraint: 'eu-west-1' }
+              : {}
+          )
+    );
+    const result = await provider.update(
       'B',
       BUCKET,
       RESOURCE_TYPE,
@@ -282,7 +284,14 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
       structuredClone(previous),
       { replayingState: true }
     );
-    expect(sentNames()).not.toContain('GetBucketEncryptionCommand');
+    expect(childLogger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/Could not read back the bucket's BlockedEncryptionTypes/)
+    );
+    expect(result.effectiveProperties?.['BucketEncryption']).toEqual({
+      ServerSideEncryptionConfiguration: [
+        { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
+      ],
+    });
   });
 
   it('a listed type is still sent (negative control)', async () => {
@@ -298,5 +307,7 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
       { EncryptionType: ['SSE-C'] }
     );
     expect(result.effectiveProperties?.['BucketEncryption']).toBeUndefined();
+    // The read-back is reserved for the replay downgrade.
+    expect(sentNames()).not.toContain('GetBucketEncryptionCommand');
   });
 });
