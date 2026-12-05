@@ -135,10 +135,11 @@ teardown): work inside it, or re-install one calling the original
 ### 5-d. Measurement audits
 
 **When the audit is a MEASUREMENT, the sample's shape is the finding** — run it
-on a KNOWN-dirty case first; deploy CDK-DEFAULT, no optional names (#6676: a
-named task hid `Name: ""`). Beware newest-N not the RANGE, one
-global needle per subject, and `--query 'length(...)'` (per PAGE). A #7683
-one-member struct's v2 is `{}`, not dropped (#7770).
+on a KNOWN-dirty case before trusting a zero; deploy each type CDK-DEFAULT, no
+optional names (#6676: a named DataSync task hid `Name: ""`). Watch for newest-N
+not the RANGE, one global needle where each subject spells its own, and
+`--query 'length(...)'` (per PAGE). A #7683 struct whose ONLY member is optional
+is v2 `{}`; dropping it measures the top-level row (#7770).
 
 ### 5-e. Mutation probes
 
@@ -194,14 +195,14 @@ documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 SHAPE — the FINAL report IS the deliverable**, since a lane's tool output
 never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
 the empty `verify.md` §8-c grep ruling one out, and its §5-c class, a
-BEHAVIORAL one with its `specs/tla/` config pair (#7616, #7624). **Name the parent's `SendMessage` address, `main`**, and say a
+BEHAVIORAL one with its `specs/tla/` config pair (#7624). **Name the parent's `SendMessage` address, `main`**, and say a
 mid-task report ends NOTHING: the lane goes on unless the parent SAYS stop.
-Never wait on a quiet lane: list the agents; send "REPORT ONLY" to any
+Never wait on quiet lanes: list the agents; send "REPORT ONLY" to any
 `completed`, or running with a frozen tool count and its PR green (#5593); ask
 any lane silent past 30 min what is pending plus an ETA, saying "reply, then
-continue — this is not a handback" (#6282), and relay that to the user
-unasked. Read a completion when it arrives, and check the PR and tree before believing it —
-a per-item table's counts and verdicts come from its ROWS, never its headline
+continue — this is not a handback" (#6282), and relay it to the user
+unasked. Check the PR and tree before believing a completion —
+a table's counts and verdicts come from its ROWS, not its headline
 (#6628); a
 completion still waiting on a reply you already sent crossed it: resend the
 reply (#6512).
@@ -226,8 +227,7 @@ A subagent's Bash bypasses the PreToolUse hooks.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
   `bash -c`: zsh passes an unquoted `$files` as ONE argument. Quote gotchas.md's
   EMPTY-list bullet into the prompt, and have the lane quote it into each
-  reviewer's prompt (#7683 run: a spec reviewer's empty zsh glob ran the full
-  suite). Before EVERY push the lane also runs every
+  reviewer's prompt (#7683 run). Before EVERY push the lane also runs every
   `tests/unit/scripts/*.test.ts` fence (over 20 files, so `rx -- vp test run
   <files>`): `--changed` never selects a fence that READS files rather than
   imports them (#7538).
