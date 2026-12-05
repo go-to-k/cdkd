@@ -267,6 +267,24 @@ realized by a trace that took its path, witnesses included, except the named
 ones. Labels no provider call stands for are never counted: the Init, a free
 AWS tick, and a pre-flight that passes.
 
+**A measured limit: #7700.** Removing the `stateBehind` re-save before the
+force-quit flush's takeOver (execute.ts) leaves every MBT test green. The class
+lives in the DAG model, whose `dag/S10` / `S10-prefix` (`SuccessTail`,
+`GuardStateBehind`) model the success path's tail: a re-save, the flush's
+takeOver, a final save that may fail, and a force-quit between any two. The
+journal model has no force-quit flush or takeOver; its `Crash` is `kill -9`,
+and a record lost to it is the accepted risk. Its ledger also names every
+create of a token type, so a refused per-resource save alone
+(execute.ts:218-237) cannot violate any of its invariants. Adding a
+save-failure action to the journal model would therefore give a `-prefix`
+config nothing to violate. Closing it needs one of two things:
+
+- the force-quit flush, takeOver and a failing final save in the journal
+  model (a port of S10's `SuccessTail`), mapped in the harness as a SIGINT
+  and a rejected state PUT; or
+- MBT for the DAG model's S10 configs, which are out of this layer's scope
+  today.
+
 **What each technique covers.**
 
 - TLC proves an invariant on the abstraction, over every interleaving within
