@@ -19,8 +19,9 @@
  * reaches, a call the model did not make, or a state that differs from the
  * model's fails the trace.
  */
-import { describe, it, expect, vi } from 'vite-plus/test';
-import { runCommand, World, type Cmd } from '../state/_journal-harness.js';
+import { afterAll, describe, it, expect, vi } from 'vite-plus/test';
+import { runCommand, World, type Cmd, type JournalEvent } from '../state/_journal-harness.js';
+import { writeJournalTraces } from '../state/_journal-trace-data.js';
 import { loadTraces, traceTitle, VOCABULARY, type Trace, type TraceStep, type TlaState } from './_mbt.js';
 
 const logger = vi.hoisted(() => {
@@ -432,6 +433,7 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
       // A run the model stops (a crash, or the trace's end) stops here: nothing more lands.
       if (planned.crashed && !awaiting && (cursor >= steps.length || steps[cursor]!.label === 'Crash')) {
         world.trace.push(`${planned.cmd.kind}:KILL at the model's crash`);
+        world.events?.push({ k: 'kill', cmd: planned.cmd.kind });
         proc!.dead = true;
         proc!.onDeath();
         return;
@@ -576,6 +578,8 @@ function matcher(anchors: Anchor[], world: World, unordered: boolean) {
  */
 async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ world: World; actOrder: number[] }> {
   const world = new World(9000 + replays++, false, RES);
+  // Trace validation records the code's run too (specs/tla/journal/CdkdJournalTrace.tla).
+  world.events = [];
   const plan = planJournal(trace);
   const labels: string[] = [trace.steps[0]!.label];
   /** Indexes into `labels` whose pair with the label before is not in the model's order. */
@@ -585,7 +589,8 @@ async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ wo
     const steps = bug ? planned.steps.slice(0, -1) : planned.steps;
     const anchors = steps.flatMap((s) => (s.anchor ? [s.anchor] : []));
     const loose = unordered.has(i);
-    if (planned.crashed && anchors.length === 0) {
+    // (A deploy runs under its hold, which kills it at the Crash before anything lands.)
+    if (planned.crashed && anchors.length === 0 && planned.cmd.kind !== 'deploy') {
       world.trace.push(`${planned.cmd.kind} killed before its first write: not run`);
     } else {
       const landed: string[] = [];
@@ -669,14 +674,22 @@ let replays = 0;
 
 const file = loadTraces('journal');
 
+/** Each replay's run, for trace validation (`CDKD_TLA_TRACE_DIR`). */
+const recorded: JournalEvent[][] = [];
+
 describe('MBT: specs/tla/journal/CdkdJournal.tla traces on the real code', () => {
   it('every label of the traces has a mapping', () => {
     const labels = new Set(file.traces.flatMap((t) => t.steps.map((s) => s.label)));
     expect([...labels].filter((l) => !(l in VOCABULARY.journal))).toEqual([]);
   });
 
+  afterAll(() => writeJournalTraces('journal-mbt', recorded));
+
   it.each(file.traces.map((t, k) => [traceTitle(t, k), t] as const))('%s', async (_title, trace) => {
     const { world, actOrder } = await replay(trace);
+    // A replayed trace is never vacuous for trace validation.
+    expect(world.events!.length, 'events recorded').toBeGreaterThan(0);
+    recorded.push(world.events!);
     // A witness is a regression: it takes its path in the model's order.
     if (trace.kind === 'witness') expect(actOrder).toEqual([]);
     if (actOrder.length > 0) gaps.set(ACT_ORDER, (gaps.get(ACT_ORDER) ?? 0) + actOrder.length);

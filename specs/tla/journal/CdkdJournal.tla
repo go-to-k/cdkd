@@ -101,7 +101,7 @@ CONSTANTS Res, MaxDeploys, MaxCrashes, MaxRollbacks,
 
 MaxPid == MaxDeploys * Cardinality(Res)
 Pids == 1..MaxPid
-NoOp == [r |-> "none", kind |-> "none", pid |-> 0, prev |-> 0]
+NoOp == [r |-> "none", kind |-> "none", pid |-> 0, prev |-> 0, n |-> 0]
 
 \* #7710 fix: a destroy settles each create only the ledger names before it
 \* deletes the record (and the ledger). An operator, not a constant, so the
@@ -167,14 +167,14 @@ Create(r) ==
      THEN \* the same token hands back the earlier attempt's resource
           LET p == CHOOSE q \in Untracked(r) : TRUE IN
           /\ mem' = [mem EXCEPT ![r] = p]
-          /\ done' = done \cup {[r |-> r, kind |-> "C", pid |-> p, prev |-> 0]}
+          /\ done' = done \cup {[r |-> r, kind |-> "C", pid |-> p, prev |-> 0, n |-> Cardinality(done) + 1]}
           /\ props' = [props EXCEPT ![p] = ep]
           /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, pidRes, nextPid>>
      ELSE LET p == nextPid + 1 IN
           /\ nextPid' = p /\ aws' = aws \cup {p}
           /\ props' = [props EXCEPT ![p] = ep] /\ pidRes' = [pidRes EXCEPT ![p] = r]
           /\ mem' = [mem EXCEPT ![r] = p]
-          /\ done' = done \cup {[r |-> r, kind |-> "C", pid |-> p, prev |-> 0]}
+          /\ done' = done \cup {[r |-> r, kind |-> "C", pid |-> p, prev |-> 0, n |-> Cardinality(done) + 1]}
   /\ todo' = todo \ {r} /\ unsaved' = TRUE
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, st, jr, ledger, pc, ep, deploysLeft, crashesLeft, rbLeft,
                  rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
@@ -182,15 +182,28 @@ Create(r) ==
 Update(r) ==
   /\ pc = "run" /\ r \in todo /\ mem[r] /= 0
   /\ LET p == mem[r] IN
-     /\ done' = done \cup {[r |-> r, kind |-> "U", pid |-> p, prev |-> props[p]]}
+     /\ done' = done \cup {[r |-> r, kind |-> "U", pid |-> p, prev |-> props[p], n |-> Cardinality(done) + 1]}
      /\ props' = [props EXCEPT ![p] = ep]
   /\ todo' = todo \ {r} /\ unsaved' = TRUE
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, pidRes, st, jr, ledger, pc, ep, mem, nextPid, deploysLeft,
                  crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-SaveState ==      \* execute.ts:244-264
+\* The per-resource save snapshots the records when it STARTS and lands later
+\* (execute.ts:244-264 `saveChain`, not awaited by the ops): it writes the
+\* records of the ops completed up to its snapshot (op `n` = k, in completion
+\* order: at least one op since the last save landed), so an op completed
+\* after the snapshot waits for the next save.  Found by trace validation
+\* (CdkdJournalTrace.tla): the model wrote every op's record (st' = mem) in
+\* one step.  `n` is an op's completion index in its deploy.
+Saved == {d \in done : d.kind = "C" /\ st[d.r] = d.pid}
+SaveState ==
   /\ pc = "run" /\ unsaved
-  /\ st' = mem /\ unsaved' = FALSE /\ rec' = TRUE
+  /\ \E k \in {d.n : d \in done} :
+       /\ \A d \in Saved : d.n <= k
+       /\ \E d \in done : d.n = k /\ d \notin Saved
+       /\ st' = [r \in Res |-> IF \E d \in done : d.r = r /\ d.kind = "C" /\ d.n <= k THEN mem[r] ELSE st[r]]
+       /\ unsaved' = (\E d \in done : d.n > k)
+  /\ rec' = TRUE
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 

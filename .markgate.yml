@@ -331,3 +331,5 @@ gates:
       - "src/types/state/superseded-journal-segments.ts"
       - "tests/unit/state/_conditional-s3.ts"
       - "tests/unit/state/lock-trace.test.ts"
+      - "tests/unit/state/journal-trace.test.ts"
+      - "tests/unit/state/_journal-harness.ts"

@@ -110,7 +110,76 @@ export interface RunProc extends Proc {
 }
 
 /** Everything that outlives a process: S3, AWS, and the ghost variables. */
+/**
+ * One observable effect of a run in CdkdJournal's vocabulary, for trace
+ * validation (specs/tla/journal/CdkdJournalTrace.tla, `journal-trace.test.ts`):
+ * a command's start (with the deploy's changed set), a write of state.json
+ * (the records it holds, or its delete), of the journal (its segment count),
+ * of the ledger (the logical ids it names), a provider call, a refused
+ * journal delete, a kill, a command's end. Other objects (stack-instance,
+ * retained) are not in the model and are not recorded.
+ */
+export type JournalEvent =
+  | { k: 'start'; cmd: Cmd['kind']; todo: string[] }
+  /** `final`: the success save (the deploy's `deferCleanup` save, deploy-flow.ts), the first one only. */
+  | { k: 'state'; cmd: Cmd['kind']; rec: boolean; st: Record<string, number>; final: boolean }
+  /** `segs`: each segment's completed ops (logical id, C / U, pid), oldest first. */
+  | { k: 'journal'; cmd: Cmd['kind']; n: number; segs: { seq: Array<Array<{ r: string; kind: string; pid: number }>> } }
+  | { k: 'ledger'; cmd: Cmd['kind']; ledger: string[] }
+  | { k: 'aws'; cmd: Cmd['kind']; op: 'create' | 'update' | 'delete'; r: string; pid: number }
+  | { k: 'delfail'; cmd: Cmd['kind'] }
+  | { k: 'kill'; cmd: Cmd['kind'] }
+  | { k: 'end'; cmd: Cmd['kind']; ok: boolean };
+
 export class World {
+  /** Trace validation: the run's events, when recording (`record` of {@link runWorld}). */
+  events: JournalEvent[] | undefined;
+  private readonly delFailsSeen = new Map<string, number>();
+  private readonly finalSeen = new Set<string>();
+
+  /** Record a landed step (and a refused journal delete before it). */
+  record(proc: RunProc, what: string, key?: string): void {
+    if (this.events === undefined) return;
+    const cmd = proc.kind;
+    if ((this.delFailsSeen.get(proc.id) ?? 0) < proc.deletesFailed) {
+      this.delFailsSeen.set(proc.id, proc.deletesFailed);
+      this.events.push({ k: 'delfail', cmd });
+    }
+    const pid = (id: unknown): number => Number(/^fs-(\d+)$/.exec(String(id))?.[1] ?? 0);
+    if (key !== undefined) {
+      const file = key.split('/').pop();
+      if (file === 'state.json') {
+        const state = this.state();
+        const final = proc.finalSave && !this.finalSeen.has(proc.id);
+        if (final) this.finalSeen.add(proc.id);
+        this.events.push({
+          k: 'state',
+          cmd,
+          final,
+          rec: state !== undefined,
+          st: Object.fromEntries(this.res.map((r) => [r, state?.resources[r] ? pid(state.resources[r]!.physicalId) : 0])),
+        });
+      } else if (file === 'rollback-journal.json') {
+        const segs = this.segments().map((seg) =>
+          (seg.operations ?? [])
+            .filter((op) => this.res.includes(String(op['logicalId'])))
+            .map((op) => ({
+              r: String(op['logicalId']),
+              kind: op['changeType'] === 'CREATE' ? 'C' : 'U',
+              pid: pid(op['physicalId']),
+            }))
+        );
+        this.events.push({ k: 'journal', cmd, n: segs.length, segs: { seq: segs } });
+      } else if (file === 'create-tokens.json') {
+        const sent = this.json<{ sent: Record<string, unknown> }>(this.keys.ledger)?.sent ?? {};
+        this.events.push({ k: 'ledger', cmd, ledger: Object.keys(sent).filter((r) => this.res.includes(r)).sort() });
+      }
+      return;
+    }
+    const m = /^(create|update|delete) ([A-Za-z]+)=(fs-\d+)/.exec(what);
+    if (m) this.events.push({ k: 'aws', cmd, op: m[1] as 'create', r: m[2]!, pid: pid(m[3]) });
+  }
+
   readonly s3: JournalS3;
   readonly aws = new Map<string, Live>();
   nextPid = 0;
@@ -165,6 +234,7 @@ export class World {
   /** One step of `proc` landed: count it toward the kill, check the invariants. */
   step(proc: RunProc, what: string, key?: string): void {
     this.trace.push(`${proc.id}:${what}`);
+    this.record(proc, what, key);
     if (key === this.keys.state && proc.kind === 'deploy' && proc.finalSave) {
       this.lastSuccess = proc.ep;
     }
@@ -173,6 +243,7 @@ export class World {
     proc.steps++;
     if (proc.steps === proc.crashAt || (!proc.dead && proc.killWhen?.(what) === true)) {
       this.trace.push(`${proc.id}:KILL`);
+      this.events?.push({ k: 'kill', cmd: proc.kind });
       proc.dead = true;
       proc.onDeath();
     }
@@ -429,6 +500,7 @@ async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'de
           : world.res.filter((r, i) => cmd.change[i] || !currentState.resources[r]);
         // Every modelled deploy changes something (J3).
         const chosen: string[] = picked.length > 0 ? picked : [world.res[0]!];
+        if (!cmd.bootstrap) world.events?.push({ k: 'start', cmd: 'deploy', todo: [...chosen].sort() });
         for (const r of declared) {
           const record = currentState.resources[r];
           changes.set(
@@ -551,6 +623,7 @@ export async function runCommand(world: World, cmd: Cmd, index: number): Promise
     SIGTERM: process.listeners('SIGTERM'),
   };
   world.trace.push(`${proc.id}:start${cmd.kind === 'deploy' ? ` ep${proc.ep}` : ''}`);
+  if (cmd.kind !== 'deploy') world.events?.push({ k: 'start', cmd: cmd.kind, todo: [] });
 
   const work = (
     cmd.kind === 'deploy'
@@ -568,6 +641,10 @@ export async function runCommand(world: World, cmd: Cmd, index: number): Promise
   const outcome = await Promise.race([work, death]);
   // A process that ended still finishes what it had in flight before it exits.
   await drain();
+  if (outcome !== 'killed' && world.events !== undefined) {
+    if ((world['delFailsSeen'].get(proc.id) ?? 0) < proc.deletesFailed) world.events.push({ k: 'delfail', cmd: proc.kind });
+    world.events.push({ k: 'end', cmd: proc.kind, ok: outcome === 'ok' });
+  }
   if (outcome === 'killed') {
     // The killed process's signal handlers go with it.
     for (const sig of ['SIGINT', 'SIGTERM'] as const) {
@@ -612,9 +689,12 @@ let worlds = 0;
 export async function runWorld(
   cmds: readonly Cmd[],
   base: boolean,
-  res: readonly string[] = RES
+  res: readonly string[] = RES,
+  /** Trace validation: record the run's events (`world.events`). */
+  record = false
 ): Promise<World> {
   const world = new World(++worlds, base, res);
+  if (record) world.events = [];
   if (base) {
     await runCommand(
       world,
