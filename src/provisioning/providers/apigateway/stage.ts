@@ -248,11 +248,6 @@ export async function createStage(
   }
 }
 
-/**
- * Update an API Gateway Stage
- *
- * Uses UpdateStageCommand with patch operations for changed properties.
- */
 /** The scalar `CanarySetting` members a template removal keeps (go-to-k/cdkd#7776). */
 const CANARY_SCALAR_MEMBERS = ['DeploymentId', 'PercentTraffic', 'UseStageCache'] as const;
 
@@ -267,8 +262,10 @@ const CANARY_SCALAR_MEMBERS = ['DeploymentId', 'PercentTraffic', 'UseStageCache'
  * - a template update holds the previous value (nothing sent);
  * - a rollback revert holds what the restored record OBSERVED for the
  *   member; a snapshot without it is AWS holding none (the reader emits each
- *   member only while API Gateway returns it), so the reset arm runs; no
- *   usable snapshot: keep and warn, as `withKeptRemovals` does;
+ *   member only while API Gateway returns it), so the reset arm runs (not
+ *   for DeploymentId, which has no accepted reset: keep and warn); no
+ *   snapshot, or an unusable block or value: keep and warn, as
+ *   `withKeptRemovals` does;
  * - a `cdkd drift --revert` readback is left alone (an absent member is AWS
  *   holding none).
  */
@@ -289,10 +286,26 @@ function withKeptCanaryMembers(
       continue;
     }
     if (snapshotBag !== undefined) {
-      // No canary block observed, or one without the member: AWS held none.
-      if (!isPlainObjectBlock(snapshotCanary) || !Object.hasOwn(snapshotCanary, member)) continue;
-      const observed = snapshotCanary[member];
+      // No canary block observed, or one without the member: AWS held none,
+      // so the reset arm runs — except for DeploymentId, which has no reset
+      // API Gateway accepts (an empty id is refused): it stays, said aloud.
+      const heldNone =
+        !Object.hasOwn(snapshotBag, 'CanarySetting') ||
+        (isPlainObjectBlock(snapshotCanary) && !Object.hasOwn(snapshotCanary, member));
+      if (heldNone && member !== 'DeploymentId') continue;
+      if (heldNone) {
+        mode.warn(
+          `${logicalId} (AWS::ApiGateway::Stage): the restored template's CanarySetting declares ` +
+            `no DeploymentId and the pre-deploy reading shows none, but API Gateway accepts no ` +
+            `empty canary deployment id, so the live one the failed deploy applied stays. ` +
+            `Declare CanarySetting.DeploymentId to set it.`
+        );
+        held[member] = prevCanary[member];
+        continue;
+      }
+      const observed = isPlainObjectBlock(snapshotCanary) ? snapshotCanary[member] : undefined;
       if (
+        observed !== undefined &&
         !isRedactedRecordedValue(observed) &&
         STAGE_KEPT_ON_REMOVAL['CanarySetting']?.({ [member]: observed }) === true
       ) {
@@ -310,6 +323,11 @@ function withKeptCanaryMembers(
   return held as CfnStageCanarySetting;
 }
 
+/**
+ * Update an API Gateway Stage
+ *
+ * Uses UpdateStageCommand with patch operations for changed properties.
+ */
 export async function updateStage(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -512,7 +530,8 @@ export async function updateStage(
   // patch the individual /canarySettings/* paths. A scalar sub-field dropped
   // while the block remains is kept too, as CloudFormation keeps it
   // (go-to-k/cdkd#7776, `withKeptCanaryMembers`); the `0` / `false` resets
-  // run only for a rollback revert to a canary that had none. A desired
+  // run only for a rollback revert to a canary that had none, or a
+  // `cdkd drift --revert` whose readback baseline holds none. A desired
   // canary without DeploymentId never sends one: API Gateway refuses an
   // empty `/canarySettings/deploymentId` ("Deployment id must be non-empty").
   // Same #1471/#1493 guard as AccessLogSetting above: warn and skip a
