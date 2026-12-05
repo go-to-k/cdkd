@@ -557,6 +557,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::ECR::Repository': {
     'ImageScanningConfiguration': '#7683',
     'ImageTagMutabilityExclusionFilters.*': UNMEASURED_NESTED,
+    // CloudFormation refuses a `LifecyclePolicy` without its text; cdkd reads it as "no policy" and deletes it on purpose (#7506).
     'LifecyclePolicy': '#7683',
     'RepositoryPolicyText': UNMEASURED_NESTED,
     'RepositoryPolicyText.Statement.*': UNMEASURED_NESTED,
