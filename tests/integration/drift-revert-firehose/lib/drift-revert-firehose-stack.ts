@@ -26,6 +26,10 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  * `none` declares no destination at all, which CloudFormation fails ("At
  * least one destination or source configuration update must be provided"),
  * so cdkd must refuse it and keep the `back/` destination.
+ *
+ * `CDKD_TEST_SPLUNK=1` (go-to-k/cdkd#7734) adds `Splunk` and `HttpEndpoint`,
+ * a Splunk- and an HTTP-endpoint-destination stream backing up to the same
+ * bucket.
  */
 export class DriftRevertFirehoseStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -67,6 +71,48 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
           : { s3DestinationConfiguration: legacyDest }),
     });
     legacy.node.addDependency(legacyRole);
+
+    // go-to-k/cdkd#7734: a Splunk stream, whose readback holds its S3 backup
+    // bucket as `S3DestinationDescription`. Firehose creates it against an
+    // unreachable HEC endpoint (measured 2026-12-05: ACTIVE, deliveries fail
+    // to the backup bucket). The token is a placeholder, not a credential.
+    if (process.env.CDKD_TEST_SPLUNK === '1') {
+      const splunk = new firehose.CfnDeliveryStream(this, 'Splunk', {
+        deliveryStreamType: 'DirectPut',
+        splunkDestinationConfiguration: {
+          hecEndpoint: 'https://splunk.example.com:8088',
+          hecEndpointType: 'Raw',
+          hecToken: '00000000-0000-0000-0000-000000000000',
+          s3BackupMode: 'FailedEventsOnly',
+          s3Configuration: {
+            bucketArn: bucket.bucketArn,
+            roleArn: legacyRole.roleArn,
+            prefix: 'splunk/',
+            compressionFormat: 'UNCOMPRESSED',
+            bufferingHints: { intervalInSeconds: 300, sizeInMBs: 5 },
+          },
+        },
+      });
+      splunk.node.addDependency(legacyRole);
+
+      // The HttpEndpoint readback dropped the S3 backup outright (same issue).
+      const http = new firehose.CfnDeliveryStream(this, 'HttpEndpoint', {
+        deliveryStreamType: 'DirectPut',
+        httpEndpointDestinationConfiguration: {
+          endpointConfiguration: { url: 'https://endpoint.example.com/ingest', name: 'probe' },
+          roleArn: legacyRole.roleArn,
+          s3BackupMode: 'FailedDataOnly',
+          s3Configuration: {
+            bucketArn: bucket.bucketArn,
+            roleArn: legacyRole.roleArn,
+            prefix: 'http/',
+            compressionFormat: 'UNCOMPRESSED',
+            bufferingHints: { intervalInSeconds: 300, sizeInMBs: 5 },
+          },
+        },
+      });
+      http.node.addDependency(legacyRole);
+    }
 
     new lambda.Function(this, 'Processor', {
       runtime: lambda.Runtime.NODEJS_22_X,

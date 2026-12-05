@@ -96,8 +96,9 @@ export async function unsettledInTransition(
  * `mapHttpEndpointDescriptionToCfn` / `mapNonS3DestinationToCfn`. The
  * SDK reuses field names between Description and Configuration for
  * these destinations, so a `pickDefinedDeep` pass-through produces a
- * CFn-compatible shape. AWS-managed read-only `VpcId` is stripped
- * from `VpcConfigurationDescription`. `Iceberg` goes through
+ * CFn-compatible shape, with two renames: `S3DestinationDescription` →
+ * `S3Configuration` (go-to-k/cdkd#7734), and `VpcConfigurationDescription` →
+ * `VpcConfiguration` without its AWS-managed read-only `VpcId`. `Iceberg` goes through
  * `mapIcebergDescriptionToCfn`, which restores CloudFormation's spellings
  * of three renamed members. Write-only fields AWS strips
  * from descriptions (`RedshiftDestinationConfiguration.Password`,

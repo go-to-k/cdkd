@@ -27,6 +27,14 @@
 #      (prefix `back/`), go-to-k/cdkd#7538: each deploy exits 0, updates the
 #      SAME stream (ARN and CreateTimestamp unchanged; CloudFormation updates
 #      both switches in place) to the new prefix, and `cdkd drift` exits 0.
+#  9c. `Legacy` declares no destination: the deploy is refused.
+#  9d. go-to-k/cdkd#7734: add a Splunk and an HttpEndpoint stream
+#      (CDKD_TEST_SPLUNK=1) with --no-capture-observed-state; `cdkd drift`
+#      against their template properties exits 0 and does not name
+#      S3Configuration.
+#  9e. For each of the two: out of band, its S3 backup prefix moves;
+#      `cdkd drift` exits 1 naming <Destination>.S3Configuration.Prefix,
+#      `--revert -y` restores the declared prefix, and `cdkd drift` exits 0.
 #  10. Destroy + gone-probes.
 #
 # Required env vars:
@@ -335,9 +343,91 @@ if [ "${RECORDED_DEST}" != "back/" ]; then
 fi
 echo "    ok: Phase 9c: removal refused, destination back/ live and recorded"
 
+# --- Phase 9d: a Splunk stream compared against its template (go-to-k/cdkd#7734) ---
+# Deployed with --no-capture-observed-state, so drift compares the record's
+# template properties. The readback used to leave the S3 backup as
+# `S3DestinationDescription`, and drift reported `S3Configuration` removed: a
+# pre-fix build fails the first drift's exit check.
+echo "==> Phase 9d: add a Splunk stream without an observed baseline"
+CDKD_TEST_DEST_SWITCH=back CDKD_TEST_SPLUNK=1 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+SPLUNK_S3_PREFIX="$(jq -r '.Resources.Splunk.Properties.SplunkDestinationConfiguration.S3Configuration.Prefix // "NONE"' \
+  "cdk.out/${STACK}.template.json")"
+if [ "${SPLUNK_S3_PREFIX}" != "splunk/" ]; then
+  echo "FAIL: Phase 9d: premise: the synthesized Splunk stream's S3Configuration prefix is '${SPLUNK_S3_PREFIX}', want 'splunk/'" >&2
+  exit 1
+fi
+CDKD_TEST_DEST_SWITCH=back CDKD_TEST_SPLUNK=1 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --no-capture-observed-state
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+SPLUNK_ID="$(logical_id_at "${STACK}/Splunk")"
+SPLUNK_STREAM="$(pid_of "${SPLUNK_ID}")"
+if [ -z "${SPLUNK_STREAM}" ]; then
+  echo "FAIL: Phase 9d: the state lacks the Splunk stream record" >&2
+  exit 1
+fi
+SPLUNK_RECORD="$(jq -r --arg id "${SPLUNK_ID}" \
+  '.resources[$id] | "\(.provisionedBy) \(has("observedProperties") and .observedProperties != null) \(.properties.SplunkDestinationConfiguration.S3Configuration.Prefix)"' \
+  <<<"${STATE_JSON}")"
+if [ "${SPLUNK_RECORD}" != "sdk false splunk/" ]; then
+  echo "FAIL: Phase 9d: premise: the Splunk record is '${SPLUNK_RECORD}', want 'sdk false splunk/' (SDK provisioned, no observed baseline, template S3Configuration)" >&2
+  exit 1
+fi
+HTTP_ID="$(logical_id_at "${STACK}/HttpEndpoint")"
+HTTP_STREAM="$(pid_of "${HTTP_ID}")"
+HTTP_RECORD="$(jq -r --arg id "${HTTP_ID}" \
+  '.resources[$id] | "\(.provisionedBy) \(has("observedProperties") and .observedProperties != null) \(.properties.HttpEndpointDestinationConfiguration.S3Configuration.Prefix)"' \
+  <<<"${STATE_JSON}")"
+if [ -z "${HTTP_STREAM}" ] || [ "${HTTP_RECORD}" != "sdk false http/" ]; then
+  echo "FAIL: Phase 9d: premise: the HttpEndpoint record is '${HTTP_RECORD}' (stream '${HTTP_STREAM}'), want 'sdk false http/'" >&2
+  exit 1
+fi
+backup_prefix() { # usage: backup_prefix <stream> <destination description key>
+  aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "$1" \
+    --query "DeliveryStreamDescription.Destinations[0].$2.S3DestinationDescription.Prefix" --output text
+}
+run_drift
+expect_drift_rc 0 "Phase 9d drift against the template (go-to-k/cdkd#7734: S3Configuration read as removed)"
+if grep -qF "S3Configuration" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 9d: the clean drift names S3Configuration (go-to-k/cdkd#7734)" >&2
+  exit 1
+fi
+echo "    ok: Phase 9d: Splunk and HttpEndpoint streams compare clean against their templates"
+
+# Each destination's update mapper sends `S3Configuration` as `S3Update`:
+# Splunk through mapSplunkConfigToUpdate, HttpEndpoint through
+# mapHttpEndpointConfigToUpdate.
+for row in "${SPLUNK_STREAM}:SplunkDestinationDescription:splunk-destination-update:SplunkDestinationConfiguration:splunk/" \
+  "${HTTP_STREAM}:HttpEndpointDestinationDescription:http-endpoint-destination-update:HttpEndpointDestinationConfiguration:http/"; do
+  IFS=: read -r stream desc_key update_flag cfn_key prefix <<<"${row}"
+  echo "==> Phase 9e (${cfn_key}): out of band, the backup prefix moves; drift reports it, --revert restores it"
+  read -r version dest_id <<<"$(aws firehose describe-delivery-stream --region "${REGION}" \
+    --delivery-stream-name "${stream}" \
+    --query 'DeliveryStreamDescription.[VersionId,Destinations[0].DestinationId]' --output text)"
+  aws firehose update-destination --region "${REGION}" --delivery-stream-name "${stream}" \
+    --current-delivery-stream-version-id "${version}" --destination-id "${dest_id}" \
+    "--${update_flag}" '{"S3Update":{"Prefix":"moved/"}}' >/dev/null
+  if [ "$(backup_prefix "${stream}" "${desc_key}")" != "moved/" ]; then
+    echo "FAIL: Phase 9e (${cfn_key}): premise: the out-of-band prefix change did not land ($(backup_prefix "${stream}" "${desc_key}"))" >&2
+    exit 1
+  fi
+  run_drift
+  expect_drift_rc 1 "Phase 9e (${cfn_key}) drift after the out-of-band prefix change"
+  grep -qF "${cfn_key}.S3Configuration.Prefix" "${DRIFT_LOG}" ||
+    { echo "FAIL: Phase 9e: drift does not name ${cfn_key}.S3Configuration.Prefix" >&2; exit 1; }
+  run_drift --revert -y
+  expect_drift_rc 0 "Phase 9e (${cfn_key}) drift --revert"
+  if [ "$(backup_prefix "${stream}" "${desc_key}")" != "${prefix}" ]; then
+    echo "FAIL: Phase 9e (${cfn_key}): the backup prefix is '$(backup_prefix "${stream}" "${desc_key}")' after --revert, want '${prefix}'" >&2
+    exit 1
+  fi
+  run_drift
+  expect_drift_rc 0 "Phase 9e (${cfn_key}) drift after --revert"
+  echo "    ok: Phase 9e (${cfn_key}): prefix drift reported under S3Configuration and reverted"
+done
+
 echo "==> Phase 10: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-for stream in "${L2_STREAM}" "${LEGACY_STREAM}"; do
+for stream in "${L2_STREAM}" "${LEGACY_STREAM}" "${SPLUNK_STREAM}" "${HTTP_STREAM}"; do
   assert_gone "delivery stream ${stream} leaked" aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${stream}"
 done
 assert_gone "function ${PROCESSOR} leaked" aws lambda get-function --region "${REGION}" --function-name "${PROCESSOR}"
