@@ -153,17 +153,67 @@ describe('Step Functions removed LoggingConfiguration.Level resets to OFF (go-to
   });
 
   describe('rollback revert (replayingState)', () => {
-    it('a restored record without Level sends OFF, as its forward deploy did, over the snapshot', async () => {
+    it('a restored record without Level puts back the observed level (a pre-fix deploy kept ALL)', async () => {
       const input = await run(
         { ...BASE, LoggingConfiguration: LEVEL_REMOVED },
+        { ...BASE, LoggingConfiguration: { ...WITH_LEVEL, Level: 'ERROR' } },
+        {
+          replayingState: true,
+          restoredObservedProperties: { LoggingConfiguration: WITH_LEVEL },
+        }
+      );
+      expect(input['loggingConfiguration']).toEqual({ ...SENT_OFF, level: 'ALL' });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('a restored record without Level whose snapshot reads OFF sends OFF', async () => {
+      const input = await run(
+        { ...BASE, LoggingConfiguration: LEVEL_REMOVED },
+        { ...BASE, LoggingConfiguration: WITH_LEVEL },
+        {
+          replayingState: true,
+          restoredObservedProperties: { LoggingConfiguration: { ...WITH_LEVEL, Level: 'OFF' } },
+        }
+      );
+      expect(input['loggingConfiguration']).toEqual(SENT_OFF);
+    });
+
+    it.each([
+      ['no snapshot', undefined],
+      ['an unusable snapshot', { LoggingConfiguration: { Level: 'LOUD' } }],
+      ['a redacted snapshot', { LoggingConfiguration: '***' }],
+    ])('a restored record without Level and %s sends the declared OFF', async (_label, observed) => {
+      const input = await run(
+        { ...BASE, LoggingConfiguration: LEVEL_REMOVED },
+        { ...BASE, LoggingConfiguration: WITH_LEVEL },
+        {
+          replayingState: true,
+          ...(observed !== undefined && { restoredObservedProperties: observed }),
+        }
+      );
+      expect(input['loggingConfiguration']).toEqual(SENT_OFF);
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('a restored record declaring Level replays as declared, whatever the snapshot reads', async () => {
+      const input = await run(
+        { ...BASE, LoggingConfiguration: { ...WITH_LEVEL, Level: 'ERROR' } },
         { ...BASE, LoggingConfiguration: WITH_LEVEL },
         {
           replayingState: true,
           restoredObservedProperties: { LoggingConfiguration: WITH_LEVEL },
         }
       );
+      expect(input['loggingConfiguration']).toEqual({ ...SENT_OFF, level: 'ERROR' });
+    });
+
+    it('a plain template deploy never reads the snapshot: a level-less block sends OFF', async () => {
+      const input = await run(
+        { ...BASE, LoggingConfiguration: LEVEL_REMOVED },
+        { ...BASE, LoggingConfiguration: WITH_LEVEL },
+        { restoredObservedProperties: { LoggingConfiguration: WITH_LEVEL } }
+      );
       expect(input['loggingConfiguration']).toEqual(SENT_OFF);
-      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it('a failed deploy whose block lacked Level sent OFF, so the revert restores the snapshot', async () => {

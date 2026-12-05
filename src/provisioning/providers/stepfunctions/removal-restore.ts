@@ -104,7 +104,13 @@ export function configToSend<K extends ConfigKey>(
     value: unknown
   ) => SdkConfig<K> | undefined;
   const declared = mapDesired(properties[key]);
-  if (declared !== undefined) return declared;
+  if (declared !== undefined) {
+    const observedLevelLess =
+      replay !== undefined && key === 'LoggingConfiguration'
+        ? restoredLevelLessLogging(properties[key], replay.restoredObservedProperties)
+        : undefined;
+    return (observedLevelLess as SdkConfig<K> | undefined) ?? declared;
+  }
   // A template removal, a `readCurrentState` placeholder round-trip, or a
   // failed record that declared nothing: AWS keeps the live value. The failed
   // record is a template's, so a level-less logging block there DID send
@@ -121,6 +127,24 @@ export function configToSend<K extends ConfigKey>(
       `failed deploy applied stays. Declare ${key} to set it.`
   );
   return undefined;
+}
+
+/**
+ * A rollback revert to a record whose logging block declares no `Level`: what
+ * AWS held after that record's deploy, from its observed snapshot, when usable.
+ * A binary before go-to-k/cdkd#7712 sent nothing for such a block and kept the
+ * old level, so OFF (what the template means now) would not put back what that
+ * deploy left; the snapshot says which. Without a usable one the declared OFF
+ * stands. A block that declares `Level` replays as declared.
+ */
+function restoredLevelLessLogging(
+  declared: unknown,
+  restoredObservedProperties: Readonly<Record<string, unknown>> | undefined
+): LoggingConfiguration | undefined {
+  if (mapLoggingConfiguration(declared) !== undefined) return undefined;
+  const observed = restoredObservedProperties?.['LoggingConfiguration'];
+  if (observed === undefined || isRedactedRecordedValue(observed)) return undefined;
+  return restorableLogging(observed);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
