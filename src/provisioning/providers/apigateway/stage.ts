@@ -568,6 +568,14 @@ export async function updateStage(
         path: '/canarySettings/deploymentId',
         value: canary.DeploymentId,
       });
+    } else if (canary.DeploymentId === undefined && prevCanary?.DeploymentId !== undefined) {
+      // Reached only by a `cdkd drift --revert` readback (the template and
+      // replay paths hold the member above): no empty reset exists.
+      log.warn(
+        `${logicalId} (AWS::ApiGateway::Stage): the revert baseline's CanarySetting holds no ` +
+          `DeploymentId, but API Gateway accepts no empty canary deployment id, so the live one ` +
+          `stays. Declare CanarySetting.DeploymentId to set it.`
+      );
     }
     if (canary.UseStageCache !== prevCanary?.UseStageCache) {
       // Boolean renders as a string 'true' / 'false' patch value.

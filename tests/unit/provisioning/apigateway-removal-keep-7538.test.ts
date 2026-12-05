@@ -483,6 +483,11 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
             { op: 'replace', path: '/canarySettings/useStageCache', value: 'false' },
           ],
         ]);
+        // The DeploymentId it cannot reset is said aloud, its value never.
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]?.[0])).toContain('Stage (AWS::ApiGateway::Stage)');
+        expect(String(warn.mock.calls[0]?.[0])).toContain('DeploymentId');
+        expect(String(warn.mock.calls[0]?.[0])).not.toContain('dep-2');
       });
     });
 

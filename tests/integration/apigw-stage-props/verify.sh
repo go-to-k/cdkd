@@ -324,8 +324,11 @@ echo "    drift clean after deploy"
 
 # --- Phase 2: removals CloudFormation keeps (#7538), live -------------------
 echo "==> Phase 2: re-deploy removing AccessLogSetting + ClientCertificateId + TracingEnabled + Description, canary 10 -> 25, override key dropped"
+# go-to-k/cdkd#7776: before the fix this deploy failed, cdkd sending the
+# dropped canary DeploymentId as an empty id API Gateway refuses.
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL: issue #7776 — the phase-2 deploy dropping the kept canary's DeploymentId and UseStageCache failed (CloudFormation keeps both and succeeds)" >&2; exit 1; }
 
 STAGE_JSON_P2="$(aws apigateway get-stage --region "${REGION}" \
   --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
