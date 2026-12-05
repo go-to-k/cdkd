@@ -25,6 +25,7 @@ import {
   withKeptRemovals,
   type KeepMode,
 } from './removal-restore.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import {
@@ -252,6 +253,63 @@ export async function createStage(
  *
  * Uses UpdateStageCommand with patch operations for changed properties.
  */
+/** The scalar `CanarySetting` members a template removal keeps (go-to-k/cdkd#7776). */
+const CANARY_SCALAR_MEMBERS = ['DeploymentId', 'PercentTraffic', 'UseStageCache'] as const;
+
+/**
+ * go-to-k/cdkd#7776: the canary block the update diffs, with each scalar
+ * member the desired block omits while the previous block declares it set
+ * to the value to hold. CloudFormation keeps the live value of a member a
+ * template drops while the block stays (real CloudFormation A/B, us-east-1:
+ * `UseStageCache` true and `PercentTraffic` 25 kept, `DeploymentId` kept and
+ * the update succeeds), so the member-level twin of `withKeptRemovals`:
+ *
+ * - a template update holds the previous value (nothing sent);
+ * - a rollback revert holds what the restored record OBSERVED for the
+ *   member; a snapshot without it is AWS holding none (the reader emits each
+ *   member only while API Gateway returns it), so the reset arm runs; no
+ *   usable snapshot: keep and warn, as `withKeptRemovals` does;
+ * - a `cdkd drift --revert` readback is left alone (an absent member is AWS
+ *   holding none).
+ */
+function withKeptCanaryMembers(
+  canary: CfnStageCanarySetting,
+  prevCanary: CfnStageCanarySetting | undefined,
+  mode: KeepMode,
+  logicalId: string
+): CfnStageCanarySetting {
+  if (mode.kind === 'readback' || prevCanary == null) return canary;
+  const held: Record<string, unknown> = { ...canary };
+  const snapshotBag = mode.kind === 'replay' ? mode.restoredObservedProperties : undefined;
+  const snapshotCanary = snapshotBag?.['CanarySetting'];
+  for (const member of CANARY_SCALAR_MEMBERS) {
+    if (held[member] !== undefined || prevCanary[member] === undefined) continue;
+    if (mode.kind === 'template') {
+      held[member] = prevCanary[member];
+      continue;
+    }
+    if (snapshotBag !== undefined) {
+      // No canary block observed, or one without the member: AWS held none.
+      if (!isPlainObjectBlock(snapshotCanary) || !Object.hasOwn(snapshotCanary, member)) continue;
+      const observed = snapshotCanary[member];
+      if (
+        !isRedactedRecordedValue(observed) &&
+        STAGE_KEPT_ON_REMOVAL['CanarySetting']?.({ [member]: observed }) === true
+      ) {
+        held[member] = observed;
+        continue;
+      }
+    }
+    mode.warn(
+      `${logicalId} (AWS::ApiGateway::Stage): the restored template's CanarySetting declares no ` +
+        `${member} and cdkd recorded no usable pre-deploy reading of it, so the live ${member} ` +
+        `the failed deploy applied stays. Declare CanarySetting.${member} to set it.`
+    );
+    held[member] = prevCanary[member];
+  }
+  return held as CfnStageCanarySetting;
+}
+
 export async function updateStage(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -451,9 +509,12 @@ export async function updateStage(
   // CloudFormation does (go-to-k/cdkd#7538); `remove /canarySettings` runs
   // only on a rollback revert to a stage that had none, or when the canary's
   // deployment leaves the stack in the same deploy. Sub-field changes
-  // patch the individual
-  // /canarySettings/* paths; a scalar sub-field dropped while the block
-  // remains reverts to its CFn/API default (0 / '' / false).
+  // patch the individual /canarySettings/* paths. A scalar sub-field dropped
+  // while the block remains is kept too, as CloudFormation keeps it
+  // (go-to-k/cdkd#7776, `withKeptCanaryMembers`); the `0` / `false` resets
+  // run only for a rollback revert to a canary that had none. A desired
+  // canary without DeploymentId never sends one: API Gateway refuses an
+  // empty `/canarySettings/deploymentId` ("Deployment id must be non-empty").
   // Same #1471/#1493 guard as AccessLogSetting above: warn and skip a
   // present-but-malformed desired block instead of emitting clear patches.
   const rawCanary = desired['CanarySetting'];
@@ -463,8 +524,11 @@ export async function updateStage(
       `AWS::ApiGateway::Stage CanarySetting for ${logicalId} is not an object block (got ${Array.isArray(rawCanary) ? 'an array' : typeof rawCanary}); leaving the live canary config untouched.`
     );
   }
-  const canary = canaryMalformed ? undefined : (rawCanary as CfnStageCanarySetting | undefined);
   const prevCanary = previousProperties['CanarySetting'] as CfnStageCanarySetting | undefined;
+  const canary =
+    canaryMalformed || rawCanary == null
+      ? undefined
+      : withKeptCanaryMembers(rawCanary as CfnStageCanarySetting, prevCanary, keep, logicalId);
   if (canaryMalformed) {
     // Skip both the patch and the removal arm for this property.
   } else if (canary == null) {
@@ -479,11 +543,11 @@ export async function updateStage(
         value: String(canary.PercentTraffic ?? 0),
       });
     }
-    if (canary.DeploymentId !== prevCanary?.DeploymentId) {
+    if (canary.DeploymentId !== undefined && canary.DeploymentId !== prevCanary?.DeploymentId) {
       patchOperations.push({
         op: 'replace',
         path: '/canarySettings/deploymentId',
-        value: canary.DeploymentId ?? '',
+        value: canary.DeploymentId,
       });
     }
     if (canary.UseStageCache !== prevCanary?.UseStageCache) {
