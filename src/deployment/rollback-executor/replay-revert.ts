@@ -265,6 +265,25 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     survivorReason = survivorMessages.reason;
     result.warnings++;
   } else {
+    // go-to-k/cdkd#7724: a resource whose revert failed in this replay still
+    // uses the new copy, so deleting it would leave that resource on a copy
+    // AWS no longer holds. Nothing is sent and nothing re-pointed: state and
+    // the journal keep the new copy (the op fails, so its segment stays), and
+    // the re-run that reverts those resources deletes it then.
+    const holders = s.readersOnNewCopy?.() ?? [];
+    if (holders.length > 0) {
+      const one = holders.length === 1;
+      throw markNonRetryable(
+        new CdkdError(
+          safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
+            safeMsg`${holders.map(shownLogicalId).join(', ')} did not revert and still ${one ? 'uses' : 'use'} its new resource ` +
+            safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), which the re-adopt would delete. ` +
+            `State and the rollback journal keep the new resource; re-running ` +
+            `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`,
+          'ROLLBACK_NEW_COPY_IN_USE'
+        )
+      );
+    }
     // Resolved INSIDE this arm (review of issue #2598): the retain arm
     // above issues no AWS call at all, and `getProviderFor` THROWS for a
     // type the rollback command's registry cannot route (an

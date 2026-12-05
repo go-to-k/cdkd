@@ -267,13 +267,27 @@ export async function replayRollbackUnbound(
   // The ops whose revert failed or was skipped: a pending new copy one of
   // them names is still in use by it.
   const failedOps = new Set<CompletedOperation>();
-  // Those skipped because a later attempt owns their record (`skip-mismatch`).
+  // Those the sweep does not hold for a re-run: skipped because a later
+  // attempt owns their record (`skip-mismatch`), or a re-adopt left to the
+  // re-run with its new copy still live and recorded (go-to-k/cdkd#7724).
   const supersededSkips = new Set<CompletedOperation>();
+  // The re-adopts whose new copy a reader that did not revert still uses.
+  const keptForReaders = new Set<CompletedOperation>();
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
-    [...failedOps].some(
-      (failed) =>
-        failed !== target && revertReferences(failed, stateResources).has(target.logicalId)
-    );
+    failedReadersOf(target).length > 0;
+  /** The logical ids of those that still use `target`'s new copy. */
+  function failedReadersOf(target: CompletedOperation): string[] {
+    return [
+      ...new Set(
+        [...failedOps]
+          .filter(
+            (failed) =>
+              failed !== target && revertReferences(failed, stateResources).has(target.logicalId)
+          )
+          .map((failed) => failed.logicalId)
+      ),
+    ].sort();
+  }
   // The physical ids those pending deletes are to remove: still live, so a
   // reversal whose old id is one of them waits for its delete step.
   const pendingNewIds = new Set<string>();
@@ -357,7 +371,12 @@ export async function replayRollbackUnbound(
       createdInSegment,
       options.onRolledBackCreate,
       deferral,
-      movedIdCleanups
+      movedIdCleanups,
+      () => {
+        const readers = failedReadersOf(op);
+        if (readers.length > 0) keptForReaders.add(op);
+        return readers;
+      }
     );
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
@@ -368,6 +387,10 @@ export async function replayRollbackUnbound(
       if (action === 'skip-mismatch' && result.failures === failuresBefore) {
         supersededSkips.add(op);
       }
+      // go-to-k/cdkd#7724: a re-adopt left to the re-run because a reader
+      // still uses its new copy keeps that live copy recorded: the sweep may
+      // move its own references, as any recorded reader's.
+      if (keptForReaders.has(op)) supersededSkips.add(op);
       // go-to-k/cdkd#7723: a delete-first reversal that failed before its
       // re-create leaves the failed deploy's copy recorded and live, and the
       // old one is gone (the forward deleted it): its readers stay on that
@@ -660,7 +683,9 @@ export async function replaySingle(
   /** go-to-k/cdkd#5064: see {@link ReplayDeferral}. */
   deferral?: ReplayDeferral,
   /** go-to-k/cdkd#6120: the replay's queue of ids a rollback `update()` moved off. */
-  movedIdCleanups?: MovedIdCleanupQueue
+  movedIdCleanups?: MovedIdCleanupQueue,
+  /** go-to-k/cdkd#7724: see {@link ReplayOpScope.readersOnNewCopy}. */
+  readersOnNewCopy?: () => readonly string[]
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
   const { logger } = ctx;
@@ -719,6 +744,7 @@ export async function replaySingle(
     createRollbackRoute: undefined,
     deferral,
     movedIdCleanups,
+    readersOnNewCopy,
   };
 
   // go-to-k/cdkd#4408: the op completed when it replaced or dropped the

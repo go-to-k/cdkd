@@ -56,6 +56,11 @@
  *   a producer the rollback recorded under a new one (`staleReaders`), unless
  *   AWS refused something for good in that command (the replay reports it and
  *   leaves that reader for the re-run) or an earlier command left it.
+ * - KeptForFailedReader (go-to-k/cdkd#7724, beyond the model): after a
+ *   `cdkd rollback` run whose reverts onto the re-adopted old copies were
+ *   refused (`staleOld`), no reader references a deleted copy of a
+ *   create-first producer: its re-adopt keeps the copy a reader whose revert
+ *   failed still uses, for the re-run.
  * - P3destroy (CdkdTraits.tla:308): a destroy that reports success leaves
  *   nothing live.
  * - RefusedReplacementKeepsOld (CdkdTraits.tla:316): once a replacement's
@@ -327,7 +332,19 @@ type Cmd =
    * left. `heal`: every LONG window has run out first (time passed), so a
    * re-run meets an AWS that accepts what the last run was refused.
    */
-  | { kind: 'rollback'; heal?: boolean; outage?: boolean };
+  | {
+      kind: 'rollback';
+      heal?: boolean;
+      outage?: boolean;
+      /**
+       * go-to-k/cdkd#7724: every old copy still live beside a newer recorded
+       * one (a create-first replacement's, whose delete waits for the deploy
+       * to succeed) re-propagates for the run, so a reader's revert onto it
+       * is refused while the rollback re-adopts it. The re-run (`heal`)
+       * meets it propagated.
+       */
+      staleOld?: boolean;
+    };
 
 const lid = (i: number): string => `R${i}`;
 const FAIL = 'Failing';
@@ -341,6 +358,8 @@ interface Live {
   pendingUntil: number;
   deletingUntil: number | undefined;
   propUntil: number;
+  /** Re-propagating for a `staleOld` rollback run (go-to-k/cdkd#7724). */
+  stale?: true;
 }
 
 /** What the fake AWS refused during one command. */
@@ -448,7 +467,7 @@ class FakeAws {
       }
       if (this.clock < producer!.propUntil) {
         this.refuse(
-          'prop',
+          producer!.stale === true ? 'staleOld' : 'prop',
           awsSdkError(
             `The role defined for ${logicalId} cannot be assumed by Lambda.`,
             'InvalidParameterValueException'
@@ -935,7 +954,7 @@ function diffFor(world: World, template: CloudFormationTemplate) {
  * itself the violation, not an excuse.
  */
 function refusedPermanently(fired: Fired): boolean {
-  return fired.refusals.some((r) => ['refuse', 'refuseRead', 'inuseLive'].includes(r));
+  return fired.refusals.some((r) => ['refuse', 'refuseRead', 'inuseLive', 'staleOld'].includes(r));
 }
 
 /** Whether every window in the scenario is SHORT (the model's Bound). */
@@ -1132,6 +1151,15 @@ async function cliRollback(
     return;
   }
   if (cmd.heal === true) world.aws.sleep(2 * LONG);
+  if (cmd.staleOld === true) {
+    const recorded = new Set(world.recorded().values());
+    for (const l of world.aws.existing()) {
+      if (!recorded.has(l.physicalId) && world.recorded().has(l.logicalId)) {
+        l.propUntil = world.aws.clock + LONG;
+        l.stale = true;
+      }
+    }
+  }
   // A re-run is held to converge over every segment it replays, an older one
   // a failed automatic rollback kept included (go-to-k/cdkd#7726).
   const strict = cmd.heal === true;
@@ -1193,6 +1221,26 @@ async function cliRollback(
     world.violate(
       `${when}: the re-run sent AWS ${moved.map((m) => `${m.reader}->${m.pid}`).join(', ')}, which a rollback replaced by a live copy`
     );
+  }
+  // go-to-k/cdkd#7724: a reader whose revert was refused is left for the
+  // re-run on the copy it uses; a create-first producer's rollback keeps
+  // that copy (its re-adopt or split reversal defers the delete). Only a
+  // delete-first producer's reversal must delete it first.
+  if (cmd.staleOld === true) {
+    const resources = world.state()?.resources ?? {};
+    const live = new Set(world.aws.existing().map((l) => l.physicalId));
+    for (const [logicalId, record] of Object.entries(resources)) {
+      for (const pid of (record.properties?.['Refs'] as string[] | undefined) ?? []) {
+        const owner = world.aws.owner.get(pid)!;
+        const ownerId = resources[owner]?.physicalId;
+        const kind = world.sc.kinds[Number(owner.slice(1))];
+        if (!live.has(pid) && kind !== 'deleteFirst' && ownerId !== undefined && live.has(ownerId)) {
+          world.violate(
+            `KeptForFailedReader (${when}): ${logicalId} still references ${pid}, a copy of create-first ${owner} the rollback deleted`
+          );
+        }
+      }
+    }
   }
   // After a heal, nothing this run met was a LONG window: the readers are
   // read under the Bound. P3rb is not: an earlier run past it may have left
@@ -1274,16 +1322,21 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc.integer({ min: 2, max: 5 }).chain
         maxLength: 3,
       }),
       fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+      fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
       fc.array(fc.boolean(), { minLength: 4, maxLength: 4 })
-    ).map(([first, rest, reruns, outages]) =>
+    ).map(([first, rest, reruns, outages, staleOlds]) =>
       // A `--no-rollback` deploy is followed by `cdkd rollback`, and maybe a
       // re-run after AWS stopped refusing what the first run was refused.
       [first, ...rest].flatMap((cmd, k): Cmd[] =>
         cmd.kind === 'deploy' && cmd.noRollback === true
           ? [
               cmd,
-              { kind: 'rollback', ...(outages[k] === true && { outage: true }) },
-              ...(reruns[k] === true || outages[k] === true
+              {
+                kind: 'rollback',
+                ...(outages[k] === true && { outage: true }),
+                ...(staleOlds[k] === true && { staleOld: true }),
+              },
+              ...(reruns[k] === true || outages[k] === true || staleOlds[k] === true
                 ? [{ kind: 'rollback' as const, heal: true }]
                 : []),
             ]
@@ -1717,6 +1770,67 @@ describe('traits property: minimised shapes', () => {
     expect(world.staleReaders).toEqual([]);
     expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
     expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
+  });
+
+  // go-to-k/cdkd#7724. R0's create-first replacement left its old copy A
+  // live (its delete waits for the deploy to succeed); R1 was updated onto
+  // the new copy B before a sibling failed. `cdkd rollback` re-adopts A, but
+  // R1's revert onto A is refused (A re-propagates: `staleOld`). Before the
+  // fix the re-adopt deleted B anyway, leaving R1 on a deleted copy. It now
+  // leaves B and the record to the re-run, which reverts R1, then deletes B.
+  it('cli: a re-adopt keeps the new copy a reader whose revert failed still uses', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['generic', 'generic'],
+      traits: [none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false]),
+        { ...plain([true, false]), fail: true, failDeps: [1], noRollback: true },
+        { kind: 'rollback', staleOld: true },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r2:error/);
+    expect(world.staleReaders).toEqual([]);
+    const b = world.recorded().get('R0')!;
+    expect(b).not.toBe('R0-000001');
+    expect(world.aws.existing().map((l) => l.physicalId)).toContain(b);
+    expect(liveRefs(world, 'R1')).toEqual([b]);
+    // The re-run, once A has propagated: R1 back on A, B deleted.
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback', heal: true }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:ok/);
+    expect(world.recorded().get('R0')).toBe('R0-000001');
+    expect(liveRefs(world, 'R1')).toEqual(['R0-000001']);
+    expect(world.aws.existing().map((l) => l.physicalId)).not.toContain(b);
+  });
+
+  // go-to-k/cdkd#7724, with a delete-first producer under the kept copy: R1
+  // (create-first) reads R0 (delete-first), R2 reads R1. R2's revert onto
+  // R1's old copy is refused, so R1's re-adopt keeps its new copy, which
+  // still names R0's new copy; R0's reversal deletes that one and re-creates
+  // R0. The kept copy stays recorded and live, so the sweep moves it onto
+  // the re-created R0 rather than leaving it on a deleted id until the re-run.
+  it('cli: a re-adopt kept for a reader still has its own references moved', async () => {
+    const sc: Scenario = {
+      n: 3,
+      deps: [[], [0], [1]],
+      kinds: ['deleteFirst', 'generic', 'generic'],
+      traits: [none, none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false, false]),
+        { ...plain([true, true, false]), fail: true, failDeps: [2], noRollback: true },
+        { kind: 'rollback', staleOld: true },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r2:error/);
+    expect(world.violations).toEqual([]);
+    expect(world.recorded().get('R1')).not.toBe('R1-000002');
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(liveRefs(world, 'R2')).toEqual([world.recorded().get('R1')]);
   });
 
   // (B) go-to-k/cdkd#7726. Two segments, each with the SAME failed delete-first replacement of

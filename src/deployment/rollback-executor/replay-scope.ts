@@ -58,6 +58,12 @@ export interface ReplayOpScope {
    * its `update()` moved off; the replay runs the queue after its last op.
    */
   readonly movedIdCleanups?: MovedIdCleanupQueue | undefined;
+  /**
+   * go-to-k/cdkd#7724: the logical ids of the resources whose revert failed
+   * or was skipped in this replay and that still use this op's new copy. A
+   * re-adopt of the old copy leaves the new one to a re-run while any does.
+   */
+  readonly readersOnNewCopy?: (() => readonly string[]) | undefined;
 }
 
 /**

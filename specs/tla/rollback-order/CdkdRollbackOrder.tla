@@ -30,11 +30,13 @@
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:116 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:223, replay-revert.ts:78)
+                  (replay-reverse-replacement.ts:223, replay-revert.ts:78;
+                  every revert here succeeds, so the #7724 guard that keeps
+                  the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:141), which the replay
-                  may split into two steps (replay-completed.ts:547)
+                  may split into two steps (replay-completed.ts:570)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -396,7 +398,7 @@ PlanBefore7556 ==
 \* ------------------------------------------- the one replay order (#7556)
 \* replay-order.ts:85 orderReplaySteps over plan.ts:94 replaySteps's base order;
 \* edges replay-order.ts:231 (1), :259 (3), :281 (4); RKahn replay-order.ts:341;
-\* executed by replay-completed.ts:512.
+\* executed by replay-completed.ts:535.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>
