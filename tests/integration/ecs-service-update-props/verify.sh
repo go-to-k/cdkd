@@ -1231,13 +1231,13 @@ echo "    OK: the rollback restored the strategy (${GOT}) (#7711 arm CLOSED)"
 echo "==> Phase 2k: drop the strategy (and the launch type) from StrategySvc (#7711)"
 DROP_MODE="true,force-nonce,cb-rollback,breaker,cps,cps-switch,cps-change,cps-drop"
 CDKD_TEST_UPDATE="${DROP_MODE}" node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
-DROP_DECLARED=$(jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.Resources[$id].Properties | [has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")
+DROP_DECLARED=$(jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.Resources[$id].Properties | if type == "object" then ([has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")) else "MISSING" end' "cdk.out/${STACK}.template.json")
 if [ "${DROP_DECLARED}" != "false,false" ]; then
   echo "FAIL: #7711 premise: the phase-2k StrategySvc template still declares CapacityProviderStrategy,LaunchType = ${DROP_DECLARED}, expected false,false" >&2
   exit 1
 fi
 strategy_deploy "phase 2k (strategy dropped)" "${DROP_MODE}"
-DROP_RECORD=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.resources[$id].properties | [has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")')
+DROP_RECORD=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "${STRATEGY_LOGICAL_ID}" '.resources[$id].properties | if type == "object" then ([has("CapacityProviderStrategy"), has("LaunchType")] | map(tostring) | join(",")) else "MISSING" end')
 if [ "${DROP_RECORD}" != "false,false" ]; then
   echo "FAIL: #7711 premise: after phase 2k the StrategySvc record names CapacityProviderStrategy,LaunchType = ${DROP_RECORD}, expected false,false" >&2
   exit 1
