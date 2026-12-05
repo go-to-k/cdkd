@@ -21,6 +21,13 @@ import {
   nestedRemovalStruct,
   unrecordedNestedRemovalMessage,
 } from './sdk-wire-nested-removals.js';
+import {
+  COMBINED_REMOVALS,
+  COMBINED_REMOVAL_LEDGER_FILE,
+  combinedRemovalKey,
+  skippedResetUnits,
+  unrecordedCombinedRemovalMessage,
+} from './sdk-wire-combined-removals.js';
 
 /**
  * The differential wire harness behind `sdk-wire-coverage.test.ts` (#3723).
@@ -914,6 +921,12 @@ export interface ProbeResult {
    */
   nestedRemovals: string[];
   /**
+   * `<A>+<B>` -> the request members B's solo removal targets that removing
+   * A and B together lacks: the population `sdk-wire-combined-removals.ts`
+   * must cite (#7683).
+   */
+  combinedRemovals: Record<string, string[]>;
+  /**
    * Create probes where `refuseCreate` disagrees with `create()`'s pre-flight
    * (`refuseCreateMismatch`): probe label -> what each side did.
    */
@@ -1311,8 +1324,80 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
     repeated,
     removalResets,
     nestedRemovals,
+    combinedRemovals: await combinedRemovalsOf(c, removalResets, update),
     refuseCreateMismatches,
   };
+}
+
+/**
+ * go-to-k/cdkd#7683: each pair `<A>+<B>` of top-level properties whose
+ * combined removal lacks a reset B's removal alone targets
+ * (`skippedResetUnits`, the shape of #7677), with the request members it
+ * lacks. B ranges over `resets` (top-levels whose solo removal sends
+ * something), A over every other top-level an update reaches that the
+ * schema does not require.
+ */
+async function combinedRemovalsOf(
+  c: ProbeCase,
+  resets: readonly string[],
+  update: (next: Bag, prev: Bag) => () => Promise<unknown>
+): Promise<Record<string, string[]>> {
+  const fixture = fixtureOf(c.resourceType);
+  const enums = fixture.propertyEnums ?? {};
+  // A required top-level is never removed from a valid template.
+  const required = new Set(fixture.definitionRequired?.['#top'] ?? []);
+  // `bag` with every scalar leaf at or under `top` varied.
+  const variedAt = (bag: Bag, top: string): Bag =>
+    paths(bag)
+      .filter((p) => p[0] === top)
+      .reduce((out, p) => {
+        const label = p.join('.');
+        const variant = c.variants && label in c.variants ? { value: c.variants[label] } : undefined;
+        return varied(out, p, variant, enums[schemaKey(p)]) ?? out;
+      }, bag);
+  // Run `update(next, prev)`; `replaced` when it re-created the resource.
+  const run = async (next: Bag, prev: Bag) => {
+    let replaced = false;
+    const outcome = await record(async () => {
+      const result = (await update(next, prev)()) as { wasReplaced?: boolean } | undefined;
+      replaced = result?.wasReplaced === true;
+    });
+    return { outcome, replaced };
+  };
+  const flagged: Record<string, string[]> = {};
+  const tops = Object.keys(c.bag).filter(
+    (k) => !required.has(k) && !touchesCreateOnly(c.createOnly, [k], c.bag)
+  );
+  for (const b of resets) {
+    const withoutB = without(c.bag, [b]);
+    const soloRemoved = await run(withoutB, c.bag);
+    const soloKept = await run(withoutB, withoutB);
+    if (soloRemoved.outcome.threw || soloKept.outcome.threw) continue;
+    for (const a of tops) {
+      if (a === b) continue;
+      const neither = without(withoutB, [a]);
+      const aVaried = variedAt(c.bag, a);
+      const soloVaried = await run(without(aVaried, [b]), aVaried);
+      const combinedRemoved = await run(neither, c.bag);
+      const combinedKept = await run(neither, withoutB);
+      // A combined removal that REPLACES the resource owes no reset: the new
+      // one never held B (an SNS subscription re-created for a dropped
+      // `SubscriptionRoleArn`).
+      if (combinedRemoved.replaced || combinedRemoved.outcome.threw || combinedKept.outcome.threw) {
+        continue;
+      }
+      const skipped = skippedResetUnits({
+        soloRemoved: inputsOfOutcome(soloRemoved.outcome),
+        soloKept: inputsOfOutcome(soloKept.outcome),
+        // A refused variation strips nothing: A's own members then show up.
+        soloVaried: inputsOfOutcome((soloVaried.outcome.threw ? soloRemoved : soloVaried).outcome),
+        combinedRemoved: inputsOfOutcome(combinedRemoved.outcome),
+        combinedKept: inputsOfOutcome(combinedKept.outcome),
+      });
+      if (skipped.length > 0) flagged[combinedRemovalKey(a, b)] = skipped;
+    }
+  }
+  return flagged;
 }
 
 // --- Cases and the suite that runs them ---------------------------------------
@@ -1400,6 +1485,8 @@ interface SchemaFixture {
   propertyTypes?: Record<string, string>;
   /** Path -> the only values it admits. */
   propertyEnums?: Record<string, unknown[]>;
+  /** Definition -> its required members; `#top` holds the top level's. */
+  definitionRequired?: Record<string, string[]>;
 }
 
 /** A type's committed schema fixture. */
@@ -1517,6 +1604,7 @@ export function describeWireCases(cases: TypeCase[]): void {
     const repeatedSeen = new Set<string>();
     const resetsSeen = new Set<string>();
     const nestedSeen = new Set<string>();
+    const combinedSeen = new Set<string>();
     const unwiredSeen = new Set<string>();
     let bagsProbed = 0;
     it('its bags carry every handledProperties entry not exempted', () => {
@@ -1678,6 +1766,17 @@ export function describeWireCases(cases: TypeCase[]): void {
         unrecordedNested,
         unrecordedNestedRemovalMessage(t.resourceType, unrecordedNested)
       ).toEqual([]);
+      // A combined removal must not skip a reset the solo removal targets,
+      // unless measured (#7683, the shape of #7677).
+      const combinedLedger = COMBINED_REMOVALS[t.resourceType] ?? {};
+      for (const key of Object.keys(rest.combinedRemovals)) combinedSeen.add(key);
+      const unrecordedCombined = Object.fromEntries(
+        Object.entries(rest.combinedRemovals).filter(([key]) => !Object.hasOwn(combinedLedger, key))
+      );
+      expect(
+        Object.keys(unrecordedCombined),
+        unrecordedCombinedRemovalMessage(t.resourceType, unrecordedCombined)
+      ).toEqual([]);
       // A varied value must land in its own member (or an accepted rename):
       // probe label -> the members it landed in instead.
       expect(wrongMembers, 'landed in another member; see sdk-wire-member-renames.ts').toEqual({});
@@ -1772,6 +1871,17 @@ export function describeWireCases(cases: TypeCase[]): void {
         stale,
         `${t.resourceType}: no bag removes a member of these any more; delete their rows from ` +
           `${NESTED_REMOVAL_LEDGER_FILE} and lower MAX_NESTED_UNMEASURED for each unmeasured one`
+      ).toEqual([]);
+    });
+
+    // After the bag probes: a pair no bag flags any more is stale.
+    it('lists in the combined-removal ledger only pairs a bag still flags', (ctx) => {
+      if (bagsProbed < t.bags.length) ctx.skip();
+      const rows = Object.keys(COMBINED_REMOVALS[t.resourceType] ?? {});
+      expect(
+        rows.filter((key) => !combinedSeen.has(key)),
+        `${t.resourceType}: removing these together no longer skips the reset; delete their rows ` +
+          `from ${COMBINED_REMOVAL_LEDGER_FILE} and lower MAX_COMBINED_UNMEASURED for each unmeasured one`
       ).toEqual([]);
     });
 
