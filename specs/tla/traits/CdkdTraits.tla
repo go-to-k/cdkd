@@ -40,7 +40,7 @@
      fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:103 sortRollbackCreates), best-effort continue
-              (replay-completed.ts:944); each delete retried by
+              (replay-completed.ts:950); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:356,
               replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)

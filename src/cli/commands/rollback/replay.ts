@@ -884,6 +884,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                               {
                                 afterOp: saveState,
                                 isInterrupted: () => interrupted,
+                                ...cleanup,
                                 onOrphan: (record) => mintedOrphans.push(record),
                                 onRolledBackCreate: (create) => rolledBackCreates.push(create),
                                 inlinePolicyWriters,

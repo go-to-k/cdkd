@@ -585,13 +585,17 @@ export async function replayRollbackUnbound(
   // go-to-k/cdkd#7725 review: the failed-op re-creates still to run.
   const lateQueue = [...(options.lateFailedOps?.ops ?? [])];
   const opIds = new Set(operations.map((o) => o.logicalId));
+  // The logical ids whose own reversal (or revert) has run: a split
+  // reversal's `recreate` part may hand the whole reversal to its later
+  // `delete-new` step, so having started it is not enough.
+  const reversalRan = new Set<string>();
   const runReadyLate = async (all: boolean): Promise<void> => {
     if (lateQueue.length === 0 || options.lateFailedOps === undefined) return;
     const ready = lateQueue.filter(
       (f) =>
         all ||
         stringDependencies(f.previousState?.dependencies).every(
-          (id) => !opIds.has(id) || !pendingOps.has(id)
+          (id) => !opIds.has(id) || reversalRan.has(id)
         )
     );
     if (ready.length === 0) return;
@@ -664,6 +668,7 @@ export async function replayRollbackUnbound(
         onSuperseded: options.onSuperseded,
         onSupersededSettled: options.onSupersededSettled,
       });
+      reversalRan.add(op.logicalId);
       continue;
     }
     if (part === 'delete-new' && recreatedAhead.has(op)) {
@@ -677,6 +682,7 @@ export async function replayRollbackUnbound(
       continue;
     }
     await runOp(op);
+    reversalRan.add(op.logicalId);
   }
   if (!result.interrupted && !options.isInterrupted?.()) await runReadyLate(true);
   if (!result.interrupted) await sweepReaders();

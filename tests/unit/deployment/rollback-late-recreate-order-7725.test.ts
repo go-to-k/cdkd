@@ -305,3 +305,50 @@ describe('late re-creates and the sweep-only replay: interrupts, events, unmatch
     expect(warned).toMatch(/cdkd deploy/);
   });
 });
+
+describe('a re-run after a Ctrl-C between a late re-create and its sweep (#7725 final review)', () => {
+  it('a late copy whose old record reads its producer by ARN is read as re-created, and its readers still move', async () => {
+    const { replayFailedOperations } = await import('../../../src/deployment/rollback-executor.js');
+    const ARN = (id: string): string => `arn:aws:ec2:us-east-1:123456789012:association/${id}`;
+    const P_RE = 'rtbassoc-p-re-000000001';
+    const C_RE = 'rtbassoc-c-re-000000001';
+    const create = vi.fn();
+    const update = vi.fn((_l: string, physicalId: string) => Promise.resolve({ physicalId, wasReplaced: false }));
+    const ctx = {
+      region: 'us-east-1',
+      logger: silentLogger,
+      providerRegistry: { getProviderFor: () => ({ provider: { create, update, delete: vi.fn() }, provisionedBy: 'sdk' }) },
+    } as unknown as RollbackExecutorContext;
+    // The first run reversed P (re-created under P_RE) and re-created C
+    // naming P_RE's ARN, then stopped before the sweep moved R off C's old id.
+    const p = {
+      ...reversal('P', { ...rec(P_OLD, { Subnet: 's-1' }), attributes: { Arn: ARN(P_OLD) } }, P_FWD),
+    };
+    const cOp = {
+      ...failedC,
+      previousState: rec(C_OLD, { Target: ARN(P_OLD) }, ['P']),
+    } as unknown as FailedOperation;
+    const state: Record<string, ResourceState> = {
+      P: { ...rec(P_RE, { Subnet: 's-1' }), attributes: { Arn: ARN(P_RE) } },
+      C: rec(C_RE, { Target: ARN(P_RE) }, ['P']),
+      R: rec('rtbassoc-r-000000000001', { Ref: C_OLD }, ['C']),
+    };
+    const moves = new Map<string, ReadonlyMap<string, string>>();
+    const result = await replayRollback([p], state, 'S', ctx, {
+      revisionMoves: moves,
+      lateFailedOps: {
+        ops: [cOp],
+        run: async (ops) => {
+          const r = await replayFailedOperations(ops, state, 'S', ctx, { revisionMoves: moves });
+          return { interrupted: r.interrupted, movedUpstreams: r.movedUpstreams ?? [] };
+        },
+      },
+    });
+    expect(result.failures).toBe(0);
+    // C is read as already re-created: nothing created, no mismatch warning.
+    expect(create).not.toHaveBeenCalled();
+    expect(state['C']!.physicalId).toBe(C_RE);
+    // Its move is rebuilt, so the sweep moves R onto it.
+    expect(state['R']!.properties).toEqual({ Ref: C_RE });
+  });
+});
