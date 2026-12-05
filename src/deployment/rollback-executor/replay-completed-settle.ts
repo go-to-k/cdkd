@@ -16,6 +16,7 @@ import {
   isTransientServerError,
 } from '../retryable-errors.js';
 import { isAmbiguousSocketError } from '../retryable-errors/transient.js';
+import { RETRYABLE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/patterns.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
 /** What a {@link replayRollbackUnbound} `lateFailedOps.run` reports back. */
@@ -78,11 +79,12 @@ export function settleLostCopyRevert(
   /** The segment's ops: a copy one of them restores is never "lost". */
   operations: readonly CompletedOperation[] = []
 ): boolean {
-  if (action !== 'revert' || !refusedForGood(error)) return false;
+  if (action !== 'revert') return false;
   const current = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;
   const lost = lostCopyProducers(replayed.previousState?.properties, current, stateResources);
+  if (!refusedForGood(error, [...lost.values()].flat())) return false;
   // go-to-k/cdkd#7746: an id a replacement op of this segment deleted (its old
   // copy), while the producer's record holds exactly that op's new-copy
   // properties (its new copy, put back by a newer segment), is one this
@@ -116,11 +118,14 @@ export function settleLostCopyRevert(
 }
 
 /**
- * A refusal no wait or re-run changes, read from the AWS error NAME: a missing
- * referent or an invalid value. Never an auth or credential error (an expired
- * token reads "invalid" too), and never one cdkd retries.
+ * A refusal no wait or re-run changes: AWS names a missing referent (a
+ * not-found error NAME), or rejects the request as invalid (InvalidParameter*,
+ * ValidationException, Cloud Control InvalidRequest) in text that names one of
+ * `lostIds`. A bare "invalid" is also how AWS reports an IAM role or principal
+ * not propagated yet, or a throttle. Never an auth or credential error (an
+ * expired token reads "invalid" too), and never one cdkd retries.
  */
-export function refusedForGood(error: unknown): boolean {
+export function refusedForGood(error: unknown, lostIds: readonly string[] = []): boolean {
   // The whole `cause` chain: an SDK provider wraps AWS's error in a
   // ProvisioningError, and Cloud Control reports its code as `ccErrorCode`.
   const links: object[] = [];
@@ -130,40 +135,54 @@ export function refusedForGood(error: unknown): boolean {
     link = (link as { cause?: unknown }).cause;
   }
   if (links.length === 0) return false;
-  const nameOf = (link: object): string =>
-    String((link as { name?: unknown }).name ?? (link as { Code?: unknown }).Code ?? '');
+  const textOf = (link: object, ...keys: string[]): string => {
+    for (const key of keys) {
+      const value = (link as Record<string, unknown>)[key];
+      if (typeof value === 'string') return value;
+    }
+    return '';
+  };
+  const nameOf = (link: object): string => textOf(link, 'name', 'Code');
+  const ccCodeOf = (link: object): string => {
+    const code = (link as { ccErrorCode?: unknown }).ccErrorCode;
+    return typeof code === 'string' ? code : '';
+  };
+  const messageOf = (link: object): string => textOf(link, 'message', 'Message');
   for (const link of links) {
     // Auth by the error's NAME / code only: a message names properties
     // (`AccessTokenValidity`) as freely as it names tokens.
-    const ccCode = (link as { ccErrorCode?: unknown }).ccErrorCode;
-    if (AUTH_ERROR.test(nameOf(link)) || (typeof ccCode === 'string' && AUTH_ERROR.test(ccCode))) {
-      return false;
-    }
-    // The replay's retries are spent: only a throttle, a 5xx, a network or an
-    // ambiguous outcome is still a reason to think AWS might accept it. Not
-    // the message patterns the retry classifier keeps for eventual
-    // consistency ('does not exist'): that is AWS's usual not-found text.
+    if (AUTH_ERROR.test(nameOf(link)) || AUTH_ERROR.test(ccCodeOf(link))) return false;
+    // The replay's retries are spent: a throttle, a 5xx, a network or an
+    // ambiguous outcome, or a message the retry classifier keeps for IAM
+    // propagation and the like, is still a reason AWS might accept it. Not
+    // 'does not exist': that is AWS's usual not-found text.
+    const message = messageOf(link);
     if (
       isThrottlingError(link) ||
       isTransientServerError(link) ||
       isAmbiguousOutcomeError(link) ||
-      isAmbiguousSocketError(link)
+      isAmbiguousSocketError(link) ||
+      STILL_RETRYABLE_TEXT.some((p) => message.includes(p))
     ) {
       return false;
     }
   }
-  return links.some((link) => {
-    const ccCode = (link as { ccErrorCode?: unknown }).ccErrorCode;
-    return (
-      (typeof ccCode === 'string' && CC_REFUSED_FOR_GOOD.has(ccCode)) ||
-      REFUSED_FOR_GOOD.test(nameOf(link))
-    );
-  });
+  if (links.some((l) => ccCodeOf(l) === 'NotFound' || NOT_FOUND_NAME.test(nameOf(l)))) return true;
+  const text = links.map(messageOf).join('\n');
+  return (
+    links.some((l) => ccCodeOf(l) === 'InvalidRequest' || INVALID_NAME.test(nameOf(l))) &&
+    lostIds.some((id) => id !== '' && text.includes(id))
+  );
 }
-/** Cloud Control's codes for a missing referent or an invalid request. */
-const CC_REFUSED_FOR_GOOD: ReadonlySet<string> = new Set(['NotFound', 'InvalidRequest']);
-const REFUSED_FOR_GOOD =
-  /^(ResourceNotFound|NoSuch|InvalidParameter|InvalidRequest|ValidationException|NotFound)|NotFound(Exception)?$|DoesNotExist(Exception)?$/;
+/** The retry classifier's texts, less AWS's usual not-found wording. */
+const STILL_RETRYABLE_TEXT: readonly string[] = RETRYABLE_ERROR_MESSAGE_PATTERNS.filter(
+  (p) => p !== 'does not exist'
+);
+/** A missing referent, by name (SQS's legacy `AWS.SimpleQueueService.NonExistentQueue` too). */
+const NOT_FOUND_NAME =
+  /^(ResourceNotFound|NoSuch|NotFound)|NotFound(Exception)?$|DoesNotExist(Exception)?$|NonExistent/;
+/** An invalid request: for good only when its text names the lost copy. */
+const INVALID_NAME = /^(InvalidParameter|InvalidRequest|ValidationException)/;
 const AUTH_ERROR =
   /Token|UnrecognizedClient|AccessDenied|SignatureDoesNotMatch|AuthFailure|Credentials|NotAuthorized|Unauthorized/i;
 

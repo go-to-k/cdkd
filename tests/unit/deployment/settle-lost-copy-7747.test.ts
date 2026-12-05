@@ -26,9 +26,14 @@ describe('refusedForGood on the errors providers really throw (#7747)', () => {
     expect(refusedForGood(wrapped)).toBe(true);
   });
 
-  it.each(['NotFound', 'InvalidRequest'])('a Cloud Control %s (ccErrorCode) is a refusal for good', (code) => {
-    const cc = new CloudControlOperationFailedError('CC UPDATE failed', 'AWS::X::Y', 'R', 'r', code, 'UPDATE');
+  it('a Cloud Control NotFound (ccErrorCode) is a refusal for good', () => {
+    const cc = new CloudControlOperationFailedError('CC UPDATE failed', 'AWS::X::Y', 'R', 'r', 'NotFound', 'UPDATE');
     expect(refusedForGood(cc)).toBe(true);
+  });
+
+  it('a Cloud Control InvalidRequest is one only when its text names a lost id', () => {
+    const cc = new CloudControlOperationFailedError('CC UPDATE failed', 'AWS::X::Y', 'R', 'r', 'InvalidRequest', 'UPDATE');
+    expect(refusedForGood(cc, ['sg-0123456789abcdef0'])).toBe(false);
   });
 
   // AWS's usual not-found text ("does not exist") is also a message the
@@ -43,12 +48,14 @@ describe('refusedForGood on the errors providers really throw (#7747)', () => {
       'InvalidRequest',
       'UPDATE'
     );
-    expect(refusedForGood(cc)).toBe(true);
+    expect(refusedForGood(cc, ['sg-0123456789abcdef0'])).toBe(true);
+    expect(refusedForGood(cc, ['sg-0fedcba9876543210'])).toBe(false);
   });
 
   it.each([
     ['InvalidGroup.NotFound', "The security group 'sg-0123456789abcdef0' does not exist"],
     ['QueueDoesNotExist', 'The specified queue does not exist.'],
+    ['AWS.SimpleQueueService.NonExistentQueue', 'The specified queue does not exist for this wsdl version.'],
   ])('an SDK provider wrapping %s', (name, message) => {
     const wrapped = new ProvisioningError(`Failed to update R: ${message}`, 'AWS::Lambda::EventSourceMapping', 'R', 'r', named(name, message));
     expect(refusedForGood(wrapped)).toBe(true);
@@ -60,9 +67,26 @@ describe('refusedForGood on the errors providers really throw (#7747)', () => {
       'AWS::Cognito::UserPoolClient',
       'R',
       'r',
-      named('InvalidParameterException', 'AccessTokenValidity names a resource that does not exist')
+      named('InvalidParameterException', 'AccessTokenValidity names pool-lost, which does not exist')
     );
-    expect(refusedForGood(wrapped)).toBe(true);
+    expect(refusedForGood(wrapped, ['pool-lost'])).toBe(true);
+  });
+
+  // Invalid-request refusals a re-run fixes (IAM propagation, a throttle in
+  // validation clothing): never settled, even with a lost id at hand.
+  it.each([
+    ['InvalidParameterValueException', 'The role defined for the function cannot be assumed by Lambda.'],
+    ['InvalidParameterValueException', 'The provided execution role does not have permissions to call CreateNetworkInterface on EC2'],
+    ['InvalidParameter', 'Invalid parameter: Policy Error: PrincipalNotFound'],
+    ['ValidationException', 'Rate exceeded'],
+  ])('a wrapped %s "%s" is not', (name, message) => {
+    const wrapped = new ProvisioningError(`Failed to update R: ${message}`, 'AWS::Lambda::Function', 'R', 'r', named(name, message));
+    expect(refusedForGood(wrapped, ['sg-0123456789abcdef0'])).toBe(false);
+  });
+
+  it('a retryable text is not settled even when it names the lost id', () => {
+    const err = named('InvalidParameterValueException', 'Role arn:aws:iam::1:role/lost-role cannot be assumed by Lambda.');
+    expect(refusedForGood(err, ['arn:aws:iam::1:role/lost-role'])).toBe(false);
   });
 
   it('a wrapped auth error is not, at any depth', () => {
@@ -80,16 +104,21 @@ describe('refusedForGood on the errors providers really throw (#7747)', () => {
 });
 
 describe('refusedForGood (#7747)', () => {
-  it.each([
-    'ResourceNotFoundException',
-    'NoSuchEntity',
-    'InvalidParameterValueException',
-    'InvalidRequestException',
-    'ValidationException',
-    'NotFoundException',
-  ])('%s is a refusal for good', (name) => {
-    expect(refusedForGood(named(name))).toBe(true);
-  });
+  it.each(['ResourceNotFoundException', 'NoSuchEntity', 'NotFoundException'])(
+    '%s is a refusal for good',
+    (name) => {
+      expect(refusedForGood(named(name))).toBe(true);
+    }
+  );
+
+  it.each(['InvalidParameterValueException', 'InvalidRequestException', 'ValidationException'])(
+    '%s is one only when its text names a lost id',
+    (name) => {
+      expect(refusedForGood(named(name, 'refused: q-lost is not valid'), ['q-lost'])).toBe(true);
+      expect(refusedForGood(named(name, 'refused: q-lost is not valid'))).toBe(false);
+      expect(refusedForGood(named(name, 'refused: q-other is not valid'), ['q-lost'])).toBe(false);
+    }
+  );
 
   it.each([
     ['UnrecognizedClientException', 'The security token included in the request is invalid.'],
