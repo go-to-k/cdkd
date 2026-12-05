@@ -446,6 +446,12 @@ describe('RDSProvider DBInstance backfill (go-to-k/cdkd#2762)', () => {
         expect(modify()).not.toHaveProperty('PerformanceInsightsKMSKeyId');
       });
 
+      it('an emptied key sends no key', async () => {
+        armLive({});
+        await update({ ...BASE, ...PI, PerformanceInsightsKMSKeyId: '' }, { ...BASE, ...PI });
+        expect(modify()).not.toHaveProperty('PerformanceInsightsKMSKeyId');
+      });
+
       it('a removed key beside a changed retention sends no key', async () => {
         armLive({});
         const { PerformanceInsightsKMSKeyId: _key, ...withoutKey } = PI;
