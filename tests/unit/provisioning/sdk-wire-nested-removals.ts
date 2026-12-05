@@ -33,7 +33,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1050;
+export const MAX_NESTED_UNMEASURED = 1049;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -487,7 +487,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Replicas.*.KinesisStreamSpecification': '#7683',
     'Replicas.*.PointInTimeRecoverySpecification': '#7680',
     'Replicas.*.ReadOnDemandThroughputSettings': UNMEASURED_NESTED,
-    'Replicas.*.ReadProvisionedThroughputSettings': UNMEASURED_NESTED,
     'Replicas.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings': UNMEASURED_NESTED,
     'Replicas.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration': '#7683',
     'Replicas.*.ReplicaStreamSpecification': UNMEASURED_NESTED,

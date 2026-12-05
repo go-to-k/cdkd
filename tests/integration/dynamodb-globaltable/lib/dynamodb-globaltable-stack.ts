@@ -63,9 +63,9 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  *                            PROVISIONED, so it structurally cannot reach
  *                            the `OnDemandThroughputOverride` arm). Add the
  *                            replica with a ceiling, CHANGE the ceiling,
- *                            then DROP it — the last asserting the live
- *                            value is UNCHANGED and cdkd warned, since AWS
- *                            offers no way to clear the override. Same
+ *                            then DROP it — the last asserting the
+ *                            override is CLEARED, as CloudFormation clears
+ *                            it (go-to-k/cdkd#7749). Same
  *                            `CDKD_INTEG_MULTI_REGION=1` gate.
  *
  * The values can be combined comma-separated, e.g.
@@ -277,11 +277,9 @@ export class DynamoDBGlobalTableStack extends cdk.Stack {
         replicas: [
           {
             region: 'eu-west-1',
-            // The `dropped` round declares the replica with NO ceiling. AWS
-            // offers no way to CLEAR a replica-level override (a -1 sentinel
-            // stores literally; an empty block wedges the table — both
-            // live-probed on issue #1436), so cdkd must leave the old value
-            // in effect and WARN rather than corrupt the table.
+            // The `dropped` round declares the replica with NO ceiling, which
+            // cdkd clears with `MaxReadRequestUnits: -1`, as CloudFormation
+            // does (go-to-k/cdkd#7749).
             ...(declaresCeiling && { maxReadRequestUnits: onDemandCeiling }),
           },
         ],
@@ -981,7 +979,12 @@ export class DynamoDBGlobalTableStack extends cdk.Stack {
       replicas: [
         {
           region: this.region,
-          readProvisionedThroughputSettings: { readCapacityUnits: 1 },
+          // go-to-k/cdkd#7749: `drop-replica-read` removes the replica's read
+          // capacity, which CloudFormation fails on a PROVISIONED table; cdkd
+          // must refuse it before any call (verify.sh step 4f2).
+          ...(!updateMode.includes('drop-replica-read') && {
+            readProvisionedThroughputSettings: { readCapacityUnits: 1 },
+          }),
           globalSecondaryIndexes: Array.from({ length: DELETE_RETRY_INDEX_COUNT }, (_, i) => ({
             indexName: deleteRetryIndex(i),
             readProvisionedThroughputSettings: { readCapacityUnits: 1 },

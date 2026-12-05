@@ -104,8 +104,8 @@
 #            the destroy with an autoscaled eu-west-1 replica.
 #     12e1-4 OnDemandReplicaTable (PAY_PER_REQUEST): add a replica with an
 #            on-demand ceiling, CHANGE it, then DROP it — the last asserting
-#            the live value is UNCHANGED and cdkd warned, since AWS offers
-#            no way to clear a replica-level override.
+#            the override is CLEARED, as CloudFormation clears it
+#            (go-to-k/cdkd#7749).
 #   Budget ~45-75 min total and ~$0.10-0.20 in cross-region replication.
 #   The default `bash verify.sh` invocation does NOT run any of this — it
 #   stays under 8 min as before. Runs BEFORE the TTL toggle so the
@@ -659,6 +659,32 @@ if [ "${PROV_TABLE_WRITE}" != "1" ]; then
   exit 1
 fi
 echo "[verify] step 4c ok: table-level write capacity created at MinCapacity (${PROV_TABLE_WRITE})"
+
+echo "[verify] step 4f2 (go-to-k/cdkd#7749): a replica read capacity removed from a PROVISIONED table is refused before any call"
+# CloudFormation fails it ("You must specify ReadCapacityUnits or
+# ReadCapacityAutoScalingSettings for each global table replica ...",
+# measured 2026-12-05); cdkd used to send nothing, keep the capacity and
+# record the removal. The record must keep the capacity (1) afterwards.
+RR_LOG="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=drop-replica-read ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${RR_LOG}" 2>&1
+RR_RC=$?
+set -e
+if [ "${RR_RC}" -eq 0 ] || ! grep -q "ReadProvisionedThroughputSettings no longer declares a read capacity, but every replica of a PROVISIONED table must declare its read capacity" "${RR_LOG}" \
+  || ! grep -q "Nothing was applied to the table; fix the template value" "${RR_LOG}"; then
+  tail -30 "${RR_LOG}" | sed 's/^/  /'
+  rm -f "${RR_LOG}"
+  echo "[verify] FAIL (#7749): removing the replica read capacity was not refused before any call (rc=${RR_RC})" >&2
+  exit 1
+fi
+rm -f "${RR_LOG}"
+RR_RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -c '[.resources | to_entries[] | select(.key | startswith("GsiDeleteRetryTable")) | .value.properties.Replicas[0].ReadProvisionedThroughputSettings.ReadCapacityUnits][0]')"
+if [ "${RR_RECORDED}" != "1" ]; then
+  echo "[verify] FAIL (#7749): the refused removal changed the record's replica read capacity (got ${RR_RECORDED}, expected 1)" >&2
+  exit 1
+fi
+echo "[verify] step 4f2 ok: refused, and the record keeps the replica read capacity"
 
 echo "[verify] step 4g (#5570): a declared DisassociationProtectionEnabled on a single-region table is refused before any call"
 # DynamoDB applies the member only to a replica of a multi-Region (MREC) global
@@ -1237,28 +1263,38 @@ for logical_id, resource in json.load(sys.stdin).get("resources", {}).items():
   fi
   echo "[verify] step 12e2 ok: the Update action applied OnDemandThroughputOverride = 40"
 
-  echo "[verify] step 12e3 (Issue #1512): DROP the ceiling — must stay 40 and WARN"
-  # AWS offers no way to clear a replica-level override: a -1 sentinel is
-  # stored literally and an empty block wedges the table in UPDATING (both
-  # live-probed, issue #1436). So cdkd deliberately leaves the old value in
-  # effect and says so. Asserting the value is UNCHANGED is what pins that
-  # decision; asserting the warning is what pins the user being told.
+  echo "[verify] step 12e3 (Issue #1512, go-to-k/cdkd#7749): DROP the ceiling — the override must be CLEARED"
+  # CloudFormation clears a dropped replica ceiling by sending
+  # `OnDemandThroughputOverride: { MaxReadRequestUnits: -1 }` (CloudTrail,
+  # us-east-1 + us-west-2, 2026-12-05), and the override then reads back
+  # absent. cdkd used to keep the old value and warn STILL IN EFFECT.
   OD_DROP_LOG="$(mktemp)"
   CDKD_TEST_UPDATE=deletion-protection,autoscaling,cross-region-ondemand-dropped ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose 2>&1 | tee "${OD_DROP_LOG}"
-  OD_AFTER_DROP="$(od_override_from_source)"
-  OD_AFTER_DROP_REP="$(od_override_from_replica)"
-  if [ "${OD_AFTER_DROP}" != "40" ] || [ "${OD_AFTER_DROP_REP}" != "40" ]; then
+  OD_CLEARED=0
+  for _ in $(seq 1 60); do
+    OD_LAST_SRC="$(od_override_from_source 2>/dev/null || true)"
+    OD_LAST_REP="$(od_override_from_replica 2>/dev/null || true)"
+    # The source table's replica entry is what CloudFormation's run read back
+    # absent; the replica's own table-level reading is checked to have moved
+    # off 40 and to be a real read (an empty one is a failed describe).
+    if [ "${OD_LAST_SRC}" = "None" ] && [ -n "${OD_LAST_REP}" ] && [ "${OD_LAST_REP}" != "40" ]; then
+      OD_CLEARED=1
+      break
+    fi
+    sleep 10
+  done
+  if [ "${OD_CLEARED}" != "1" ]; then
     rm -f "${OD_DROP_LOG}"
-    echo "[verify] FAIL: dropping the ceiling changed the live override (source='${OD_AFTER_DROP}' replica='${OD_AFTER_DROP_REP}'), expected both to stay 40 (AWS cannot clear it; cdkd must not try)"
+    echo "[verify] FAIL: go-to-k/cdkd#7749 — dropping the ceiling did not clear the override (source='${OD_LAST_SRC}' replica='${OD_LAST_REP}'), as CloudFormation does"
     exit 1
   fi
-  if ! grep -q "STILL IN EFFECT" "${OD_DROP_LOG}"; then
+  if grep -q "STILL IN EFFECT" "${OD_DROP_LOG}"; then
     rm -f "${OD_DROP_LOG}"
-    echo "[verify] FAIL: dropping the ceiling did not emit the 'STILL IN EFFECT' warning — the user is not told the old override survives"
+    echo "[verify] FAIL: go-to-k/cdkd#7749 — cdkd still warned that the dropped override stays in effect"
     exit 1
   fi
   rm -f "${OD_DROP_LOG}"
-  echo "[verify] step 12e3 ok: dropped override left at 40 and cdkd warned STILL IN EFFECT"
+  echo "[verify] step 12e3 ok: dropped override cleared (source='${OD_LAST_SRC}' replica='${OD_LAST_REP}')"
 
   # Carry the replica declaration forward through every remaining deploy (see
   # the OD_MODE_SUFFIX comment above). `-dropped` is the right token: it keeps

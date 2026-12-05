@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
-import { CreateTableCommand, UpdateTableCommand } from '@aws-sdk/client-dynamodb';
+import {
+  CreateTableCommand,
+  DescribeTableCommand,
+  UpdateTableCommand,
+} from '@aws-sdk/client-dynamodb';
 
 /**
  * The `AWS::DynamoDB::GlobalTable` throughput cluster: issues #1420, #1428,
@@ -309,12 +313,10 @@ describe('DynamoDB GlobalTable throughput cluster', () => {
       });
     });
 
-    it('reports rather than resets a DROPPED non-local replica override', async () => {
-      // Live probe (issue #1436, us-east-1 + us-west-2, 2026-08-09): the
-      // replica override has NO reset payload — `-1` is stored literally, and
-      // the empty-block form wedged the table in UPDATING for over an hour and
-      // then blocked deletion for 24h. So this path deliberately stops at a
-      // warning instead of guessing a third payload.
+    it('resets a DROPPED non-local replica read ceiling with -1, as CloudFormation does (go-to-k/cdkd#7749)', async () => {
+      // CloudFormation's update sends `OnDemandThroughputOverride:
+      // { MaxReadRequestUnits: -1 }` for the removal (CloudTrail, us-east-1 +
+      // us-west-2, 2026-12-05), and the override then reads back ABSENT.
       withActiveCrossRegionReplica();
       const previous = clone(OD_PROPS);
       (previous['Replicas'] as Record<string, unknown>[]).push({
@@ -326,12 +328,163 @@ describe('DynamoDB GlobalTable throughput cluster', () => {
 
       await provider.update('OnDemand', 'od-table', RESOURCE_TYPE, next, previous);
 
+      expect(replicaUpdate('eu-west-1')?.['OnDemandThroughputOverride']).toEqual({
+        MaxReadRequestUnits: -1,
+      });
+      expect(warnings().some((m) => m.includes('STILL IN'))).toBe(false);
+    });
+
+    it('sends no reset when the ceiling stays, changes, or is declared but unresolvable', async () => {
+      const withCeiling = (value: unknown): Record<string, unknown> => {
+        const props = clone(OD_PROPS);
+        (props['Replicas'] as Record<string, unknown>[]).push({
+          Region: 'eu-west-1',
+          ReadOnDemandThroughputSettings: { MaxReadRequestUnits: value },
+        });
+        return props;
+      };
+      for (const [desired, expected] of [
+        [withCeiling(75), undefined],
+        [withCeiling(80), { MaxReadRequestUnits: 80 }],
+        [withCeiling({ Ref: 'Unresolved' }), undefined],
+      ] as const) {
+        mockSend.mockReset();
+        withActiveCrossRegionReplica();
+        await provider.update('OnDemand', 'od-table', RESOURCE_TYPE, desired, withCeiling(75));
+        expect(replicaUpdate('eu-west-1')?.['OnDemandThroughputOverride']).toEqual(expected);
+      }
+    });
+
+    it('sends no reset across a billing flip, where the removal is the translation', async () => {
+      withActiveCrossRegionReplica();
+      const previous = clone(OD_PROPS);
+      (previous['Replicas'] as Record<string, unknown>[]).push({
+        Region: 'eu-west-1',
+        ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 75 },
+      });
+      const next = clone(previous);
+      next['BillingMode'] = 'PROVISIONED';
+      next['WriteProvisionedThroughputSettings'] = {
+        WriteCapacityAutoScalingSettings: {
+          MinCapacity: 1,
+          MaxCapacity: 2,
+          TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+        },
+      };
+      for (const replica of next['Replicas'] as Record<string, unknown>[]) {
+        delete replica['ReadOnDemandThroughputSettings'];
+        replica['ReadProvisionedThroughputSettings'] = { ReadCapacityUnits: 3 };
+      }
+      delete next['WriteOnDemandThroughputSettings'];
+
+      await provider.update('OnDemand', 'od-table', RESOURCE_TYPE, next, previous);
+
       expect(replicaUpdate('eu-west-1')?.['OnDemandThroughputOverride']).toBeUndefined();
-      expect(
-        warnings().some(
-          (m) => m.includes('ReadOnDemandThroughputSettings') && m.includes('STILL IN')
-        )
-      ).toBe(true);
+    });
+
+    describe('a replica read CAPACITY removed from a PROVISIONED table (go-to-k/cdkd#7749)', () => {
+      // CloudFormation fails it for the deploy-region replica and a
+      // cross-region one ("You must specify ReadCapacityUnits or
+      // ReadCapacityAutoScalingSettings for each global table replica ...",
+      // measured 2026-12-05).
+      const provisioned = (): Record<string, unknown> => {
+        const props = clone(OD_PROPS);
+        props['BillingMode'] = 'PROVISIONED';
+        delete props['WriteOnDemandThroughputSettings'];
+        delete props['ReadOnDemandThroughputSettings'];
+        props['WriteProvisionedThroughputSettings'] = {
+          WriteCapacityAutoScalingSettings: {
+            MinCapacity: 1,
+            MaxCapacity: 2,
+            TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+          },
+        };
+        props['Replicas'] = [
+          { Region: REGION, ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 } },
+          { Region: 'eu-west-1', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 3 } },
+        ];
+        return props;
+      };
+      const dropFrom = (index: number): Record<string, unknown> => {
+        const next = provisioned();
+        delete (next['Replicas'] as Record<string, unknown>[])[index]![
+          'ReadProvisionedThroughputSettings'
+        ];
+        return next;
+      };
+
+      it.each([
+        ['the cross-region replica', 1, 'eu-west-1'],
+        ['the deploy-region replica', 0, REGION],
+      ])('refuses removing it from %s before any write', async (_name, index, region) => {
+        withActiveCrossRegionReplica();
+        await expect(
+          provider.update('OnDemand', 'od-table', RESOURCE_TYPE, dropFrom(index), provisioned())
+        ).rejects.toThrow(
+          new RegExp(`Replicas ${region}: ReadProvisionedThroughputSettings no longer declares a read capacity`)
+        );
+        expect(mockSend.mock.calls.every((c) => c[0] instanceof DescribeTableCommand)).toBe(true);
+      });
+
+      it('refuses an emptied block, which declares no capacity (CloudFormation fails it too)', async () => {
+        withActiveCrossRegionReplica();
+        const next = provisioned();
+        (next['Replicas'] as Record<string, unknown>[])[1]!['ReadProvisionedThroughputSettings'] = {};
+        await expect(
+          provider.update('OnDemand', 'od-table', RESOURCE_TYPE, next, provisioned())
+        ).rejects.toThrow(/Replicas eu-west-1: ReadProvisionedThroughputSettings no longer declares/);
+      });
+
+      it('refuses it on a bag relying on the PROVISIONED default, by the live mode', async () => {
+        mockSend.mockResolvedValue({
+          Table: {
+            TableName: 'od-table',
+            TableArn: TABLE_ARN,
+            TableStatus: 'ACTIVE',
+            BillingModeSummary: { BillingMode: 'PROVISIONED' },
+            Replicas: [
+              { RegionName: REGION, ReplicaStatus: 'ACTIVE' },
+              { RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' },
+            ],
+          },
+        });
+        const previous = provisioned();
+        delete previous['BillingMode'];
+        const next = dropFrom(1);
+        delete next['BillingMode'];
+        await expect(
+          provider.update('OnDemand', 'od-table', RESOURCE_TYPE, next, previous)
+        ).rejects.toThrow(/Replicas eu-west-1: ReadProvisionedThroughputSettings no longer declares a read capacity/);
+      });
+
+      it('does not refuse when the legacy top-level read block still covers the replica', async () => {
+        // The fallback applies to a one-replica table, whose replica enables
+        // GlobalTableSettingsReplicationMode (both CloudFormation rules).
+        const single = (): Record<string, unknown> => {
+          const props = provisioned();
+          props['Replicas'] = [(props['Replicas'] as Record<string, unknown>[])[0]];
+          return props;
+        };
+        const next = single();
+        next['ReadProvisionedThroughputSettings'] = { ReadCapacityUnits: 2 };
+        next['Replicas'] = [{ Region: REGION, GlobalTableSettingsReplicationMode: 'ENABLED' }];
+        await expect(
+          provider.update('OnDemand', 'od-table', RESOURCE_TYPE, next, single())
+        ).resolves.toBeDefined();
+      });
+
+      it('on a rollback replay, warns about the cross-region removal and sends no override', async () => {
+        withActiveCrossRegionReplica();
+        await provider.update('OnDemand', 'od-table', RESOURCE_TYPE, dropFrom(1), provisioned(), {
+          replayingState: true,
+        });
+        expect(replicaUpdate('eu-west-1')?.['ProvisionedThroughputOverride']).toBeUndefined();
+        expect(
+          warnings().some(
+            (m) => m.includes('ReadProvisionedThroughputSettings') && m.includes('STILL IN')
+          )
+        ).toBe(true);
+      });
     });
   });
 

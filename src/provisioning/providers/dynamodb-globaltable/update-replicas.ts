@@ -1,3 +1,5 @@
+import { staysProvisioned, type BillingMode } from './billing-removal.js';
+import { TABLE_READ_PROVISIONED_KEY } from './replica-shape.js';
 import {
   UpdateTableCommand,
   type UpdateReplicationGroupMemberAction,
@@ -280,17 +282,15 @@ export async function updatePhaseReplicas(
     // The replica's own TABLE-level read ceiling / read capacity, which
     // uses the same two CFn spellings one level up (issue #1436).
     //
-    // SET only — there is deliberately NO reset arm here, and that is a
-    // probe-informed decision rather than an omission. Live probe
-    // (us-east-1 source + us-west-2 replica, 2026-08-09, recorded on
-    // issue #1436): `OnDemandThroughputOverride: {MaxReadRequestUnits: -1}`
-    // is ACCEPTED but reads back LITERALLY as -1 — it is not a reset
-    // sentinel here, unlike the table-level member — and the empty-block
-    // form `OnDemandThroughputOverride: {}` left the table stuck in
-    // UPDATING for over an hour, after which AWS refused to delete it for
-    // 24 hours. So a template that DROPS a non-local replica's ceiling
-    // leaves the old override live, and says so, rather than corrupting
-    // the table with a payload probing already proved hazardous.
+    // A DROPPED on-demand ceiling is reset with `MaxReadRequestUnits: -1`,
+    // which is what CloudFormation sends (CloudTrail, us-east-1 + us-west-2,
+    // 2026-12-05, go-to-k/cdkd#7749): the override then reads back ABSENT.
+    // The #1436 probe (2026-08-09) saw `-1` read back literally; the
+    // CloudFormation run measured it cleared once the replica settled. The
+    // empty-block form (`{}`) stays unsent: it wedged a table in UPDATING.
+    // A dropped PROVISIONED read capacity is refused before any call on the
+    // template path (CloudFormation fails it, `update-plan.ts`), so only a replay
+    // or a revert reaches the warning below.
     const replicaOverrides = toSdkReplicaThroughputOverrides(
       replica,
       newBilling,
@@ -304,10 +304,9 @@ export async function updatePhaseReplicas(
     if (replicaOverrides.OnDemandThroughputOverride) {
       updateAction.OnDemandThroughputOverride = replicaOverrides.OnDemandThroughputOverride;
     }
-    // A DROPPED override is reported rather than acted on, for the reason
-    // above. Only when the billing mode held still — a flip re-shapes both
-    // sides by construction, so "the old override is gone" there is the
-    // translation, not a template edit.
+    // Only when the billing mode held still: a flip re-shapes both sides by
+    // construction, so "the old override is gone" there is the translation,
+    // not a template edit.
     if (oldBilling === newBilling) {
       const oldReplicaOverrides = toSdkReplicaThroughputOverrides(
         oldReplica ?? {},
@@ -316,31 +315,24 @@ export async function updatePhaseReplicas(
         {},
         maskSecrets
       );
-      const droppedOverrides: string[] = [];
       if (
-        oldReplicaOverrides.OnDemandThroughputOverride &&
-        !replicaOverrides.OnDemandThroughputOverride
+        oldReplicaOverrides.OnDemandThroughputOverride?.MaxReadRequestUnits !== undefined &&
+        updateAction.OnDemandThroughputOverride === undefined &&
+        !declaresReplicaMember(replica, 'ReadOnDemandThroughputSettings')
       ) {
-        droppedOverrides.push('ReadOnDemandThroughputSettings');
+        updateAction.OnDemandThroughputOverride = {
+          MaxReadRequestUnits: REPLICA_ON_DEMAND_OVERRIDE_RESET,
+        };
       }
       if (
         oldReplicaOverrides.ProvisionedThroughputOverride &&
         !replicaOverrides.ProvisionedThroughputOverride
       ) {
-        droppedOverrides.push('ReadProvisionedThroughputSettings');
-      }
-      if (droppedOverrides.length > 0) {
         warn(
-          `Cross-region replica ${region} of ${physicalId}: the template no longer ` +
-            // Override MEMBER NAMES come out of the resolved `Replicas`
-            // bag, so each is masked raw before the join (issue #1997).
-            `declares ${droppedOverrides.map((o) => maskSecrets(o)).join(' / ')}, but ` +
-            `DynamoDB offers no way to ` +
-            `CLEAR a replica-level throughput override — a -1 sentinel is stored ` +
-            `literally, and an empty override block wedges the table in UPDATING. ` +
-            `The previous override is STILL IN ` +
-            `EFFECT on AWS. Set an explicit value, or remove and re-add the replica, ` +
-            `to change it.`
+          `Cross-region replica ${region} of ${physicalId}: the properties being applied no ` +
+            `longer declare ReadProvisionedThroughputSettings, and a replica ` +
+            `of a PROVISIONED table must keep its read capacity (CloudFormation refuses the ` +
+            `removal). The previous capacity is STILL IN EFFECT on AWS.`
         );
       }
     }
@@ -487,4 +479,84 @@ export async function updatePhaseReplicas(
     maskSecrets
   );
   return { addedReplicaRegions, replicaKeepOnRemoval };
+}
+
+/**
+ * The value that clears a cross-region replica's on-demand read ceiling
+ * (`OnDemandThroughputOverride.MaxReadRequestUnits`), as CloudFormation sends
+ * it (go-to-k/cdkd#7749).
+ */
+export const REPLICA_ON_DEMAND_OVERRIDE_RESET = -1;
+
+/** Whether the CFn replica entry declares `member` at all (a present value that did not coerce is not a removal). */
+function declaresReplicaMember(replica: unknown, member: string): boolean {
+  return (
+    replica !== null &&
+    typeof replica === 'object' &&
+    (replica as Record<string, unknown>)[member] !== undefined
+  );
+}
+
+/**
+ * The refusal for a replica whose `ReadProvisionedThroughputSettings` the
+ * template removed while the table stays PROVISIONED, or `undefined`
+ * (go-to-k/cdkd#7749). CloudFormation fails the update for the deploy-region
+ * replica and a cross-region one alike ("You must specify ReadCapacityUnits or
+ * ReadCapacityAutoScalingSettings for each global table replica and each of
+ * its GSIs when BillingMode is Provisioned", measured 2026-12-05), and
+ * DynamoDB has no call that drops a replica's capacity: cdkd used to send
+ * nothing, keep the old capacity and record the removal. A replica the
+ * top-level read block still covers (the legacy fallback, deploy region only) has
+ * lost nothing. Asked with the live mode: a bag that declares no
+ * `BillingMode` relies on CloudFormation's PROVISIONED default.
+ */
+export function droppedReplicaReadCapacityRefusal(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  currentRegion: string,
+  liveMode: BillingMode
+): string | undefined {
+  if (!staysProvisioned(properties, previousProperties, liveMode)) return undefined;
+  if (previousProperties['BillingMode'] === 'PAY_PER_REQUEST') return undefined;
+  // The legacy top-level read block covers the deploy-region replica only.
+  const topLevelCovers = declaresReadCapacity(properties[TABLE_READ_PROVISIONED_KEY]);
+  const byRegion = (bag: Record<string, unknown>): Map<string, Record<string, unknown>> => {
+    const out = new Map<string, Record<string, unknown>>();
+    for (const entry of Array.isArray(bag['Replicas']) ? (bag['Replicas'] as unknown[]) : []) {
+      const replica = asRecord(entry);
+      const region = replica?.['Region'];
+      if (replica !== undefined && typeof region === 'string') out.set(region, replica);
+    }
+    return out;
+  };
+  const previous = byRegion(previousProperties);
+  const dropped = [...byRegion(properties)]
+    .filter(
+      ([region, replica]) =>
+        !declaresReadCapacity(replica[TABLE_READ_PROVISIONED_KEY]) &&
+        !(topLevelCovers && region === currentRegion) &&
+        declaresReadCapacity(previous.get(region)?.[TABLE_READ_PROVISIONED_KEY])
+    )
+    .map(([region]) => region);
+  if (dropped.length === 0) return undefined;
+  return (
+    `Replicas ${dropped.join(', ')}: ReadProvisionedThroughputSettings no longer declares a read capacity, but every ` +
+    `replica of a PROVISIONED table must declare its read capacity (CloudFormation fails the ` +
+    `same update). Keep the replica's ReadCapacityUnits or ReadCapacityAutoScalingSettings`
+  );
+}
+
+/**
+ * Whether a `ReadProvisionedThroughputSettings` block declares a read
+ * capacity: `ReadCapacityUnits` or `ReadCapacityAutoScalingSettings`. An empty
+ * block declares none, and CloudFormation fails it like a removed one
+ * (measured 2026-12-05, go-to-k/cdkd#7749).
+ */
+function declaresReadCapacity(block: unknown): boolean {
+  const record = asRecord(block);
+  return (
+    record !== undefined &&
+    (record['ReadCapacityUnits'] !== undefined ||
+      record['ReadCapacityAutoScalingSettings'] !== undefined)
+  );
 }
