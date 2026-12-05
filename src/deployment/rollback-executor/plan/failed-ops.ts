@@ -122,8 +122,18 @@ export function classifyFailedOp(
   // go-to-k/cdkd#6958 / #7340: the old resource the replacement deleted first
   // is re-created, as CloudFormation's UPDATE_ROLLBACK does, while the record
   // still names it; its replacement's orphan, if any, is deleted first.
-  if (recreatesDeletedOld(op) && current.physicalId === op.physicalId) {
-    return 'recreate-failed-replaced-deleted';
+  if (recreatesDeletedOld(op)) {
+    if (current.physicalId === op.physicalId) return 'recreate-failed-replaced-deleted';
+    // go-to-k/cdkd#7726: the record moved off the old copy this op deleted.
+    // Something already re-created it (a newer segment's replay of the same
+    // failed replacement, a re-run), so there is nothing left to restore, and
+    // never a force-revert: a plain rollback selected this op as a re-create
+    // (`failedOpsToReplay`), and `revert-failed-update` would update the live
+    // copy in place and record the deleted id over it. A record of another
+    // type is not that copy: warned, as the other mismatches.
+    return current.resourceType === op.previousState.resourceType
+      ? 'skip-failed-noop'
+      : 'skip-failed-mismatch';
   }
   // go-to-k/cdkd#4604: a replacement whose create made its new resource and
   // failed. The new resource is the sibling orphan entry's; this op applied

@@ -190,12 +190,12 @@ export async function replayFailedOperationsUnbound(
           // the only place it appears. The event, like every skip event,
           // carries no physical id.
           logger.warn(
-            safeMsg`  Rollback: Skipping failed CREATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it recorded ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}, which is not the resource state tracks under this id; manual attention may be required`
+            safeMsg`  Rollback: Skipping failed ${safe(op.changeType)} of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it recorded ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}, which is not the resource state tracks under this id; manual attention may be required`
           );
           recordRollbackSkip(
             skipScope,
             op,
-            'The failed CREATE recorded a physical id other than the one state now tracks under this logical id, so the rollback left it as it is; manual attention may be required.'
+            `The failed ${safe(op.changeType)} recorded a physical id other than the one state now tracks under this logical id, so the rollback left it as it is; manual attention may be required.`
           );
           break;
         }
@@ -822,7 +822,11 @@ export async function replayFailedOperationsUnbound(
               withNameGenerationReached(
                 // go-to-k/cdkd#6526, the `revert` arm's twin.
                 await withRefreshedObservedBaseline(
-                  recordAfterRollbackUpdate(prev, revertFailedResult, warnIdentity),
+                  recordAfterRollbackUpdate(
+                    restoredOnUpdatedId(prev, current),
+                    revertFailedResult,
+                    warnIdentity
+                  ),
                   {
                     provider,
                     op,
@@ -990,4 +994,17 @@ export async function replayFailedOperationsUnbound(
   if (emitEnvelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   result.remainingFailedOps = failedOps.filter((op) => pending.has(op));
   return result;
+}
+
+/**
+ * go-to-k/cdkd#7726: the record a force-revert writes. The revert updated
+ * `current.physicalId` in place, so that is the id it records, never the
+ * journaled `previousState`'s when the two differ: once a rollback re-created
+ * the copy that op deleted, `prev.physicalId` names a resource AWS no longer
+ * holds, and recording it leaves the live copy named by nothing.
+ */
+export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
+  return prev.physicalId === current.physicalId
+    ? prev
+    : { ...prev, physicalId: current.physicalId };
 }

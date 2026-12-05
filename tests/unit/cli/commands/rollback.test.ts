@@ -343,7 +343,11 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 //
 // 51 -> 52 (go-to-k/cdkd#7421): the first-deploy refusal renders the logical
 // ids of the in-flight creates whose outcome is unknown.
-const EXPECTED_SAFE_REFERENCES = 52;
+//
+// 52 -> 53 (go-to-k/cdkd#7726): the `skip-failed-mismatch` plan label renders
+// the op's change type (a failed UPDATE takes it too now), as the
+// `skip-failed-noop` row does.
+const EXPECTED_SAFE_REFERENCES = 53;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of
