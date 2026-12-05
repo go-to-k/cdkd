@@ -24,6 +24,7 @@
      src/provisioning/refuse-create.ts
      src/deployment/rollback-executor/plan.ts
      src/deployment/rollback-executor/replay-completed.ts
+     src/deployment/rollback-executor/replay-single.ts
      src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
      src/deployment/rollback-executor/replay-orphan-delete.ts
      src/deployment/rollback-executor/replay-retry.ts
@@ -40,7 +41,7 @@
      fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:222 sortRollbackCreates), best-effort continue
-              (replay-completed.ts:950); each delete retried by
+              (replay-single.ts:252); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:356,
               replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
@@ -78,11 +79,11 @@
                       arm opens with the failed forward's own delete-first
                       replacement (`fwdRep`: a new copy, C updated onto it or
                       not reached); after the re-create the replay re-points
-                      C (`rp`, replay-completed.ts:511 `sweepReaders`, the
+                      C (`rp`, replay-completed.ts:543 `sweepReaders`, the
                       substitution revision-readers.ts `noteReversalMove` /
                       `readersToRepoint`), and a reversal that fails while
                       the forward's copy is still live re-points C onto that
-                      copy (replay-completed.ts:446).          RepointReaders
+                      copy (replay-completed.ts:478).          RepointReaders
                       (TRUE on main; FALSE = main before #7723, the
                       `R-7723-prefix` witness).
               rbFail  the rollback of a failed delete-first replacement:
@@ -93,7 +94,7 @@
                       record under a new id
                       (replay-failed-replaced-deleted.ts:249), notes the move
                       (:335 `noteRecreatedOldMove`), and the reader sweep
-                      re-points C (`rp`, replay-completed.ts:511, seeded by
+                      re-points C (`rp`, replay-completed.ts:543, seeded by
                       `reversalUpstreams`).                 RepointRecreated
                       (TRUE on main; FALSE = main before #7725, the
                       `R-7725-prefix` witness).  No refusal fires: that

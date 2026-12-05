@@ -46,6 +46,7 @@ import {
   describedPhysicalIdPointer,
 } from './messages.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { journaledPreviousState } from './revision-readers.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
 import {
@@ -86,7 +87,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
   // what it is: "retained" or "surviving".
   const oldKind = survivor === undefined ? 'retained' : 'surviving';
   const current = stateResources[op.logicalId]!;
-  const prev = op.previousState!;
+  // go-to-k/cdkd#7746: as journaled: a re-adopt sends AWS nothing, so the
+  // record keeps what the old copy holds, for the sweep to move.
+  const prev = journaledPreviousState(op)!;
   // go-to-k/cdkd#4628: the delete below addresses the NEW resource by the
   // record's id. Not on the `Retain` arm, which sends nothing. Above the
   // announcement, and above the state re-point: a skipped delete must not

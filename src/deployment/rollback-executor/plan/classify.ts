@@ -136,6 +136,19 @@ export function isTypeChangeOp(op: OldTypeSources): boolean {
 }
 
 /**
+ * go-to-k/cdkd#7746: whether `current` is `op`'s new copy re-created under
+ * another id: the op's type, and exactly the properties its deploy recorded
+ * for the new copy (`op.properties`).
+ */
+function recreatedNewCopy(op: CompletedOperation, current: ResourceState): boolean {
+  return (
+    op.properties !== undefined &&
+    current.resourceType === op.resourceType &&
+    deepEqual(current.properties, op.properties)
+  );
+}
+
+/**
  * True when the op recorded a replacement: the old physical id differs from the
  * new one, OR the resource's `Type` changed (issue #2668). The second arm is
  * not redundant — two types' physical-id namespaces can overlap (a log group
@@ -319,7 +332,13 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 export function classifyRollbackOp(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
-  orphanLogicalIds: Set<string>
+  orphanLogicalIds: Set<string>,
+  /**
+   * go-to-k/cdkd#7746: a record's properties with the ids the replay moved
+   * replaced (the replay's moves map), so a record that differs from the
+   * old one only by a producer's moved id still reads as that old one.
+   */
+  moved: (record: ResourceState) => Record<string, unknown> = (record) => record.properties
 ): RollbackActionKind {
   const replacement = isReplacementOp(op);
 
@@ -430,10 +449,21 @@ export function classifyRollbackOp(
       // attempt's replacement; manual attention required.
       // `&& sameTypeAsOld` (issue #2668): two types can declare one identical
       // bag, so equal properties alone do not make the record the old one.
-      if (sameTypeAsOld && deepEqual(current.properties, op.previousState!.properties)) {
+      if (
+        sameTypeAsOld &&
+        (deepEqual(current.properties, op.previousState!.properties) ||
+          deepEqual(moved(current), moved(op.previousState!)))
+      ) {
         return 'skip-already-done';
       }
-      return 'skip-mismatch';
+      // go-to-k/cdkd#7746: this op's NEW copy, re-created by a newer journal
+      // segment's replay under another id (the record holds exactly the
+      // properties this op's deploy gave it). That segment rolled the stack
+      // back to this op's deploy; this older one rolls it back further, so
+      // the copy is reversed as if it were the one the op made, never skipped
+      // (a skip leaves this segment's readers to revert onto the old copy the
+      // forward deleted, every run).
+      if (!recreatedNewCopy(op, current)) return 'skip-mismatch';
     }
     // `Retain` orphaned the old resource instead of deleting it, so it still
     // exists and can be re-adopted without a re-create. THREE engine paths

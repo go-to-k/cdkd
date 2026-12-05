@@ -283,6 +283,7 @@ gates:
       - "src/deployment/rollback-executor/plan/failed-ops.ts"
       - "src/deployment/rollback-executor/plan/replay-order.ts"
       - "src/deployment/rollback-executor/replay-completed.ts"
+      - "src/deployment/rollback-executor/replay-single.ts"
       - "src/deployment/rollback-executor/replay-failed.ts"
       - "src/deployment/rollback-executor/replay-failed-replaced-deleted.ts"
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"

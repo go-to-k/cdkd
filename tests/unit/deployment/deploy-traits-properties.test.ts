@@ -1079,7 +1079,10 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
 
   // P2 on the outcome: only SHORT-window refusals, nothing permanent.
   const permanent = refusedPermanently(fired) || fired.refusals.includes('missingProducer');
-  if (allShort(world.sc) && !permanent && !noRollback) {
+  // A deploy that starts over a reader already on a lost copy cannot be rolled
+  // back exactly: the rollback keeps what it creates for that reader
+  // (go-to-k/cdkd#7747), so P2's exact restore is not read there.
+  if (allShort(world.sc) && !permanent && !noRollback && danglingBefore.size === 0) {
     if (!cmd.fail) {
       if (!ok) world.violate(`P2 (${when}): a deploy with only transient refusals failed`);
     } else {
@@ -1435,15 +1438,7 @@ const chainArb: fc.Arbitrary<Scenario> = fc
             ];
     return {
       n,
-      // No extra reader of R1 in the `superseded` chain, for now: its
-      // older-segment revert is sent R1's original id and never converges, a
-      // known bug pinned below as `it.fails` ("(F) ..."); restore
-      // `readsOf[k]` there with its fix.
-      deps: [
-        [],
-        [0],
-        ...Array.from({ length: extra }, (_, k) => [shape === 'superseded' ? 0 : readsOf[k]!]),
-      ],
+      deps: [[], [0], ...Array.from({ length: extra }, (_, k) => [readsOf[k]!])],
       kinds: ['deleteFirst', 'deleteFirst', ...extraKinds.slice(0, extra)] as Kind[],
       traits: [
         shape === 'kept' ? { ...none, asyncDel: LONG } : bounded(traits[0]!),
@@ -1469,6 +1464,7 @@ const REACH: Record<string, RegExp> = {
   'late failed-op re-create (#7725)': /re-creating .* after the reversal of what/,
   're-created old copy moved its readers (#7725)': /readers move onto the copy re-created under a new id/,
   're-adopt kept for a failed reader (#7724)': /Not re-adopting the .* yet/,
+  "a copy an earlier replay put back read as this op's (#7746, #7739)": /reads the copy an earlier replay put back/,
   'CREATE kept for a failed reader (#7736)': /Not deleting created .* yet/,
 };
 const reached = new Map<string, number>(Object.keys(REACH).map((k) => [k, 0]));
@@ -1582,7 +1578,9 @@ describe('cdkd under AWS timing traits (specs/tla/traits/CdkdTraits.tla)', () =>
       // seed 1): its pinned cases below carry it.
       if (SEED === 7653 && NUM_RUNS >= 300) {
         for (const [shape, count] of reached) {
-          if (shape.includes('#7736')) continue;
+          // #7735's settled skip is no longer reached: the shapes that made it
+          // now read the newer segment's copy (#7746); its case (C) is pinned.
+          if (shape.includes('#7736') || shape.includes('#7735')) continue;
           expect(count, shape).toBeGreaterThan(0);
         }
       }
@@ -1991,14 +1989,12 @@ describe('traits property: minimised shapes', () => {
     expect(liveRefs(world, 'R2')).toEqual([world.recorded().get('R1')]);
   });
 
-  // go-to-k/cdkd#7736, the CREATE twin of #7724. A `cdkd rollback` under an
-  // outage loses R3 (its delete-first reversal's re-create is refused after
-  // the delete), so R4 stays on R3's deleted copy. A later deploy creates R3
-  // again, moves R4 onto it and fails; its rollback's revert of R4 (onto the
-  // deleted copy) is refused. Before the fix the rollback then deleted the
-  // created R3 anyway, leaving R4 on a deleted copy; it now keeps R3, recorded,
-  // for the re-run.
-  it('auto: a created resource a reader whose revert failed still uses is kept', async () => {
+  // go-to-k/cdkd#7747 on the automatic rollback (#7736's shape). A `cdkd
+  // rollback` under an outage loses R3, so R4 stays on R3's deleted copy. A
+  // later deploy creates R3 again, moves R4 onto it and fails. R4's old record
+  // names the lost copy, so its revert is settled as unrecoverable and the
+  // created R3 is kept for it, recorded, never deleted under R4.
+  it('auto: a created resource a reader on a lost copy still uses is kept, and the reader settled', async () => {
     const sc: Scenario = {
       n: 5,
       deps: [[], [], [], [2], [3]],
@@ -2076,36 +2072,6 @@ describe('traits property: minimised shapes', () => {
     expect(liveRefs(world, 'R1')).toEqual([b]);
   });
 
-  // go-to-k/cdkd#7736 on `cdkd rollback`: the shape of the automatic case
-  // below, its last deploy `--no-rollback`. R4's revert can never succeed (its
-  // old record names the copy the outage lost), so no re-run converges: the
-  // created R3 stays, recorded and live under R4, until a deploy re-converges.
-  it('cli: a created resource a reader whose revert failed still uses is kept', async () => {
-    const sc: Scenario = {
-      n: 5,
-      deps: [[], [], [], [2], [3]],
-      kinds: ['generic', 'generic', 'deleteFirst', 'deleteFirst', 'generic'],
-      traits: [none, none, none, none, none],
-      concurrency: 1,
-      cmds: [
-        plain([false, false, false, false, false]),
-        { ...plain([false, false, true, true, false]), fail: true, noRollback: true },
-        { kind: 'rollback', outage: true },
-        { kind: 'rollback', heal: true },
-        { ...plain([false, false, false, false, false]), fail: true, noRollback: true, overKeptSegments: true },
-        { kind: 'rollback' },
-      ],
-    };
-    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
-    const world = await runWorld(sc, immediate);
-    expect(world.trace.at(-1)).toMatch(/^r5:error/);
-    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/Not deleting created R3 yet: R4 did not revert/);
-    const r3 = world.recorded().get('R3');
-    expect(r3).toBeDefined();
-    expect(world.aws.existing().map((l) => l.physicalId)).toContain(r3);
-    expect(liveRefs(world, 'R4')).toEqual([r3]);
-  });
-
   // The property's P3rb excuse (`danglingRefs`): an outage run loses R3 and
   // leaves R4 re-adopted onto R3's deleted copy. A later deploy fails and its
   // rollback restores exactly that state, which P3rb does not count against
@@ -2133,20 +2099,17 @@ describe('traits property: minimised shapes', () => {
     expect(world.violations).toEqual([]);
   });
 
-  // (F) KNOWN BUG, not fixed yet. Two segments replace R0 (delete-first)
-  // while R1 reads it: deploy 1's automatic rollback refuses R0's old copy and
-  // keeps its segment (R0 on the new copy B), then a `--no-rollback` deploy 2
-  // replaces B by D and fails. `cdkd rollback` reverses the newer segment
-  // first: R0 is re-created from B's record under a new id B', and R1 moves to
-  // it. The older segment's R0 op (A -> B) then finds the record on B', which
-  // is neither its old nor its new id, and skips it as a later attempt's
-  // (plan/classify.ts:425-436 `skip-mismatch`), although the move B -> B' sits
-  // in the replay's moves map. A skip is no step that restores R0's old record
-  // (plan/replay-order.ts:156), so R1's revert is not ordered after it and is
-  // sent R0's original id A, which the forward deleted: AWS refuses it, and
-  // every re-run repeats the same refusal ("Rollback completed with 1 failed
-  // operation(s)"); the journal never pops.
-  it.fails('(F) an older segment reverses its replacement from the copy a newer segment re-created, and its reader converges', async () => {
+  // (F) go-to-k/cdkd#7746. Two segments replace R0 (delete-first) while R1
+  // reads it: deploy 1's automatic rollback refuses R0's old copy and keeps its
+  // segment (R0 on the new copy B), then a `--no-rollback` deploy 2 replaces B
+  // by D and fails. `cdkd rollback` reverses the newer segment first: R0 is
+  // re-created from B's record under a new id B', and R1 moves to it. Before
+  // the fix the older segment's R0 op (A -> B) read B' as a later attempt's
+  // record and skipped it, so R1's revert was sent R0's deleted original id A
+  // on every re-run. B' holds exactly B's recorded properties: it is that op's
+  // new copy re-created, and is reversed (plan/classify.ts `recreatedNewCopy`),
+  // so R1 reverts onto the re-created A in the same run.
+  it('(F) an older segment reverses its replacement from the copy a newer segment re-created, and its reader converges', async () => {
     const sc: Scenario = {
       n: 2,
       deps: [[], [0]],
@@ -2158,24 +2121,56 @@ describe('traits property: minimised shapes', () => {
         { ...plain([true, false]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
         { ...plain([true, false]), fail: true, noRollback: true, overKeptSegments: true },
         { kind: 'rollback' },
-        { kind: 'rollback', heal: true },
       ],
     };
     const world = await runWorld(sc, immediate);
-    expect(world.trace.at(-1)).toMatch(/^r4:ok/);
+    expect(world.trace.at(-1)).toMatch(/^r3:ok/);
+    expect(world.violations).toEqual([]);
+    expect(world.recorded().get('R0')).not.toBe('R0-000001');
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(world.json(world.journalKey)).toBeUndefined();
+  });
+
+  // (F, second shape) go-to-k/cdkd#7746. R1 (delete-first) reads R0 and R3
+  // reads R1. Deploy 1 replaces both and fails; its automatic rollback
+  // re-creates R1's old copy but R0's reversal is refused (segment kept).
+  // Deploy 2 (`--no-rollback`) replaces R1 again and fails. The newer
+  // segment's replay re-creates R1 as the old copy deploy 2 started from: the
+  // older segment's R1 op finds a record that differs from its old one only by
+  // R0's moved id. It reads as already restored once the replay's moves are
+  // applied to both sides (plan/classify.ts `moved`), and the plan orders R3
+  // after that step (plan/replay-order.ts), so R1's move is rebuilt and R3
+  // reverts onto the live copy, never R1's deleted original.
+  it("(F) an older segment's op reads its old copy put back with moved ids as done, and its reader converges", async () => {
+    const sc: Scenario = {
+      n: 4,
+      deps: [[], [0], [0], [1]],
+      kinds: ['deleteFirst', 'deleteFirst', 'generic', 'generic'],
+      traits: [none, none, none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false, false, false]),
+        { ...plain([true, true, false, false]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
+        { ...plain([false, false, false, false]), fail: true, noRollback: true, overKeptSegments: true },
+        { kind: 'rollback' },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r3:ok/);
+    expect(world.violations).toEqual([]);
+    expect(liveRefs(world, 'R3')).toEqual([world.recorded().get('R1')]);
     expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
   });
 
-  // (G) KNOWN BUG, not fixed yet: #7736's keep never converges when the
-  // reader's revert can never succeed. Its old record names a copy an earlier
-  // outage run lost (R3's original), so its revert is refused for good
-  // (`missingProducer`), and the kept CREATE waits for it
-  // (replay-orphan-delete.ts:247, "re-running `cdkd rollback` reverts that
-  // resource first, then deletes it"). Every re-run prints the same two
-  // failures, exits with "Rollback completed with 2 failed operation(s).
-  // Journal preserved", and leaves the journal as it was; only a `cdkd deploy`
-  // (which settles the journal) gets out, and nothing says so.
-  it.fails('(G) a rollback whose reader can never revert ends rather than asking for re-runs forever', async () => {
+  // (G) go-to-k/cdkd#7747. #7736's keep waited for a reader whose revert can
+  // never succeed: its old record names a copy an earlier outage run lost (R3's
+  // original), so every `cdkd rollback` re-run printed the same two failures
+  // and kept the journal, promising a re-run would finish it. The revert of a
+  // record that depends on a resource the segment CREATED is now settled as
+  // unrecoverable (that resource had no record before the deploy): R4 stays on
+  // the created R3, which is kept for it, the run says `cdkd deploy`
+  // re-converges them, and the journal pops.
+  it('(G) a rollback whose reader can never revert ends, keeping what it uses and naming `cdkd deploy`', async () => {
     const sc: Scenario = {
       n: 5,
       deps: [[], [], [], [2], [3]],
@@ -2189,12 +2184,20 @@ describe('traits property: minimised shapes', () => {
         { kind: 'rollback', heal: true },
         { ...plain([false, false, false, false, false]), fail: true, noRollback: true, overKeptSegments: true },
         { kind: 'rollback' },
-        { kind: 'rollback', heal: true },
       ],
     };
+    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
     const world = await runWorld(sc, immediate);
-    // The re-run either converges or ends with a terminal, named remedy.
-    expect(world.trace.at(-1)).toMatch(/^r6:ok/);
+    expect(world.trace.at(-1)).toMatch(/^r5:error Rollback completed with \d+ skipped\/unrecoverable/);
+    const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toMatch(/not reverting R4: its previous configuration names R3 .*cdkd deploy/);
+    expect(warned).toMatch(/keeping created R3/);
+    expect(warned).not.toMatch(/Not deleting created R3 yet/);
+    // Nothing is left to re-run, and nothing was dropped or deleted under R4.
+    expect(world.json(world.journalKey)).toBeUndefined();
+    const r3 = world.recorded().get('R3');
+    expect(world.aws.existing().map((l) => l.physicalId)).toContain(r3);
+    expect(liveRefs(world, 'R4')).toEqual([r3]);
   });
 
   // (B) go-to-k/cdkd#7726. Two segments, each with the SAME failed delete-first replacement of

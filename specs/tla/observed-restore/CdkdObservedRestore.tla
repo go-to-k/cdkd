@@ -192,7 +192,7 @@
           level off.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:104-111); P stays
-          unsettled only if declared and not shown (replay-revert.ts:794).
+          unsettled only if declared and not shown (replay-revert.ts:797).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:750 passes the

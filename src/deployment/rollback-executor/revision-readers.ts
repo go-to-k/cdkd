@@ -525,7 +525,7 @@ export function withRevisionReaderProperties(
   ) {
     return op;
   }
-  return {
+  const substituted: CompletedOperation = {
     ...op,
     previousState: {
       ...op.previousState,
@@ -533,6 +533,22 @@ export function withRevisionReaderProperties(
       ...(observed !== undefined && { observedProperties: observed }),
     },
   };
+  journaledPrevious.set(substituted, op.previousState);
+  return substituted;
+}
+
+/** The old record each substituted copy was made from (go-to-k/cdkd#7746). */
+const journaledPrevious = new WeakMap<CompletedOperation, ResourceState>();
+
+/**
+ * go-to-k/cdkd#7746: `op`'s old record as journaled, before
+ * {@link withRevisionReaderProperties} replaced its moved values. An arm that
+ * writes no configuration to AWS (a re-adopt) records this one, so the reader
+ * sweep sees the moved values it still holds and updates AWS with them, rather
+ * than state recording ids AWS was never sent.
+ */
+export function journaledPreviousState(op: CompletedOperation): ResourceState | undefined {
+  return journaledPrevious.get(op) ?? op.previousState;
 }
 
 /**
