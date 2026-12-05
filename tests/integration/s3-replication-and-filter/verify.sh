@@ -314,14 +314,17 @@ echo "    source bucket identity preserved (CreationDate unchanged) — no repla
 # Issue #7774: phase 2 declares `PartitionedPrefix: {}`. CloudFormation keeps
 # it (S3 reads it as the EventTime default); cdkd used to drop it, so the
 # bucket lost TargetObjectKeyFormat and logged under FLAT keys.
-KEY_FORMAT_P2="$(aws s3api get-bucket-logging --bucket "${SRC_BUCKET}" --region "${REGION}" \
-  --query "LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix" --output json)"
-if [ "${KEY_FORMAT_P2}" = "null" ] || [ -z "${KEY_FORMAT_P2}" ]; then
-  echo "FAIL: expected LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix after the {} update, got ${KEY_FORMAT_P2}" >&2
+# Read the RAW output and test the key's PRESENCE with jq: the CLI's
+# `--query` prints nothing for an empty object, so it cannot tell `{}` from
+# an absent key.
+LOGGING_P2="$(aws s3api get-bucket-logging --bucket "${SRC_BUCKET}" --region "${REGION}" --output json)"
+KEY_FORMAT_P2="$(printf '%s' "${LOGGING_P2}" | jq -c '.LoggingEnabled.TargetObjectKeyFormat')"
+if ! printf '%s' "${LOGGING_P2}" | jq -e '.LoggingEnabled.TargetObjectKeyFormat // {} | has("PartitionedPrefix")' >/dev/null; then
+  echo "FAIL: expected LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix after the {} update, got TargetObjectKeyFormat=${KEY_FORMAT_P2}" >&2
   echo "      (pre-fix bug #7774: PartitionedPrefix: {} dropped -> FLAT key format)" >&2
   exit 1
 fi
-echo "    PartitionedPrefix: {} reached AWS (issue #7774): ${KEY_FORMAT_P2}"
+echo "    PartitionedPrefix reached AWS (issue #7774): TargetObjectKeyFormat=${KEY_FORMAT_P2}"
 
 assert_drift_clean "after the phase-2 update"
 
