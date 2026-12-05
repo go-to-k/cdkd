@@ -240,6 +240,29 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
     );
   });
 
+  it('does not warn when the template removed the policy and a later attribute call fails', async () => {
+    childLogger.warn.mockClear();
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof GetSubscriptionAttributesCommand) {
+        return Promise.resolve({ Attributes: pending({ FilterPolicy: '{"a":["x"]}' }) });
+      }
+      if (
+        command instanceof SetSubscriptionAttributesCommand &&
+        command.input.AttributeName === 'DeliveryPolicy'
+      ) {
+        return Promise.reject(new Error('denied'));
+      }
+      return Promise.resolve({});
+    });
+    await expect(
+      provider.update('Sub', SUB_ARN, TYPE, { ...BASE, DeliveryPolicy: { healthyRetryPolicy: { numRetries: 3 } } }, { ...BASE })
+    ).rejects.toThrow(/attribute DeliveryPolicy/);
+    expect(setCalls()[0]).toEqual(['FilterPolicy', '']);
+    expect(childLogger.warn).not.toHaveBeenCalledWith(
+      expect.stringMatching(/FilterPolicy was cleared/)
+    );
+  });
+
   it('does not warn about a cleared policy when the failing call came before any clear', async () => {
     childLogger.warn.mockClear();
     mockSend.mockImplementation((command: unknown) => {

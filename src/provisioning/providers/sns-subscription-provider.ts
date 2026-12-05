@@ -347,7 +347,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     // go-to-k/cdkd#7715: a pending subscription's policy-and-scope change
     // clears the held policy first; a later call failing leaves it unfiltered.
     let policyCleared = false;
-    for (const [name, value] of plan) {
+    for (const [index, [name, value]] of plan.entries()) {
       try {
         await this.snsClient.send(
           new SetSubscriptionAttributesCommand({
@@ -356,7 +356,12 @@ export class SNSSubscriptionProvider implements ResourceProvider {
             AttributeValue: wireAttributeValue(name, value),
           })
         );
-        if (name === 'FilterPolicy') policyCleared = value === '';
+        // Only a clear a later call of this plan was to replace with a policy.
+        if (name === 'FilterPolicy') {
+          policyCleared =
+            value === '' &&
+            plan.slice(index + 1).some(([later, v]) => later === 'FilterPolicy' && v !== '');
+        }
       } catch (error) {
         if (policyCleared) {
           this.logger.warn(
