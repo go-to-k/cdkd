@@ -13,6 +13,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { RevisionMoves } from './revision-readers.js';
+import type { NewCopyVerdict } from './plan/new-copy.js';
 import { type RollbackExecutorContext, type FailedOperation } from './types.js';
 import {
   askForeignHolder,
@@ -207,4 +208,10 @@ export interface ReplayFailedOperationsOptions {
    * re-created one's) for the reader sweep.
    */
   revisionMoves?: RevisionMoves;
+  /**
+   * go-to-k/cdkd#7725 review: the verdict for a re-create's new copy from the
+   * pass that replayed its orphan (`FailedOpReplayResult.newCopyOf`), for a
+   * re-create replayed in a later pass.
+   */
+  newCopyOf?: ((op: FailedOperation) => NewCopyVerdict) | undefined;
 }

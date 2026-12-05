@@ -195,7 +195,7 @@
           unsettled only if declared and not shown (replay-revert.ts:767).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
-              does not replay a failed op (rollback/replay.ts:743 passes the
+              does not replay a failed op (rollback/replay.ts:751 passes the
               failed ops only under --revert-failed), so it is enabled only
               after failNoRb.
      Oob      an out-of-band change of the live value (drift).

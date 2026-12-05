@@ -14,6 +14,7 @@ import {
   seedsDeleteFirstGuard,
 } from '../../rollback-executor/plan.js';
 import type { RevisionMoves } from '../../rollback-executor/revision-readers.js';
+import type { LateFailedOpsRun } from '../../rollback-executor/replay-completed.js';
 import { snapshotSurvivorIdentities } from '../../rollback-executor/replaced-survivor.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
 import type {
@@ -210,10 +211,12 @@ export async function performRollback(
   const firstOps = orphanOps.filter((op) => !lateOps.includes(op));
   const { result, failed, unsettled, run } = await withNestedRevertRun(runId, async (scope) => {
     /**
-     * go-to-k/cdkd#7725: the deferred re-creates, after the completed-op
-     * replay noted its moves, then a sweep of their own readers.
+     * go-to-k/cdkd#7725: the deferred re-creates, run inside the completed-op
+     * replay once their producers' reversals ran (`lateFailedOps`); the
+     * replay's sweep then moves their readers.
      */
-    const replayLateRecreates = async (ops: FailedOperation[]): Promise<FailedOpReplayResult> => {
+    const lateRuns: Array<{ ops: FailedOperation[]; result: FailedOpReplayResult }> = [];
+    const replayLateRecreates = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
       const late = await withPrintingSecrets(
         replayPrintingBag(
           deps,
@@ -225,50 +228,48 @@ export async function performRollback(
             emitEnvelope: false,
             inlinePolicyWriters,
             revisionMoves,
+            newCopyOf: failedFirst?.newCopyOf,
             isInterrupted: () => deps.userInterrupted(),
           })
       );
-      if ((late.movedUpstreams ?? []).length > 0 && !late.interrupted) {
-        const swept = await replayRollback([], stateResources, stackName, ctx, {
-          inlinePolicyWriters,
-          isInterrupted: () => deps.userInterrupted(),
-          revisionMoves,
-          reversalUpstreams: late.movedUpstreams ?? [],
-          heldReaders: heldFromSweep([], failedOperations, stateResources),
-        });
-        late.failures += swept.failures;
-        late.warnings += swept.warnings;
-        late.interrupted ||= swept.interrupted;
-      }
-      return late;
+      lateRuns.push({ ops, result: late });
+      return { interrupted: late.interrupted, movedUpstreams: late.movedUpstreams ?? [] };
     };
     /** Both failed-op passes as one result; a late op never reached stays pending. */
     const mergeFailed = (
-      first: FailedOpReplayResult | undefined,
-      late: FailedOpReplayResult | undefined
+      first: FailedOpReplayResult | undefined
     ): FailedOpReplayResult | undefined => {
       if (lateOps.length === 0) return first;
-      const lateResult = late ?? {
+      const lateResults = lateRuns.map((r) => r.result);
+      const ran = lateResults.flatMap((r) => r.remainingFailedOps);
+      const reached = new Set(lateRuns.flatMap((r) => r.ops));
+      const unreached = lateOps.filter((op) => !reached.has(op));
+      const sum = (pick: (r: FailedOpReplayResult) => number): number =>
+        lateResults.reduce((n, r) => n + pick(r), 0);
+      const base: FailedOpReplayResult = first ?? {
         failures: 0,
         warnings: 0,
         skipped: 0,
-        interrupted: true,
+        interrupted: false,
         orphaned: [],
         rolledBackCreates: [],
-        remainingFailedOps: lateOps,
+        remainingFailedOps: [],
         leftInPlace: 0,
       };
-      if (first === undefined) return lateResult;
       return {
-        ...first,
-        failures: first.failures + lateResult.failures,
-        warnings: first.warnings + lateResult.warnings,
-        skipped: first.skipped + lateResult.skipped,
-        interrupted: first.interrupted || lateResult.interrupted,
-        orphaned: [...first.orphaned, ...lateResult.orphaned],
-        rolledBackCreates: [...first.rolledBackCreates, ...lateResult.rolledBackCreates],
-        remainingFailedOps: [...first.remainingFailedOps, ...lateResult.remainingFailedOps],
-        leftInPlace: first.leftInPlace + lateResult.leftInPlace,
+        ...base,
+        failures: base.failures + sum((r) => r.failures),
+        warnings: base.warnings + sum((r) => r.warnings),
+        skipped: base.skipped + sum((r) => r.skipped),
+        interrupted:
+          base.interrupted || lateResults.some((r) => r.interrupted) || unreached.length > 0,
+        orphaned: [...base.orphaned, ...lateResults.flatMap((r) => r.orphaned)],
+        rolledBackCreates: [
+          ...base.rolledBackCreates,
+          ...lateResults.flatMap((r) => r.rolledBackCreates),
+        ],
+        remainingFailedOps: [...base.remainingFailedOps, ...ran, ...unreached],
+        leftInPlace: base.leftInPlace + sum((r) => r.leftInPlace),
       };
     };
     // The failed op is the newest work of the failed deploy, so it goes first
@@ -349,13 +350,12 @@ export async function performRollback(
           // re-create brought back move with this sweep.
           reversalUpstreams: failedFirst?.movedUpstreams ?? [],
           heldReaders: heldFromSweep(lateOps, failedOperations, stateResources),
+          ...(lateOps.length > 0 && {
+            lateFailedOps: { ops: lateOps, run: replayLateRecreates },
+          }),
           ...cleanup,
         })
     );
-    const failedLate =
-      lateOps.length > 0 && !completedResult.interrupted
-        ? await replayLateRecreates(lateOps)
-        : undefined;
     const unsettledDeferred =
       deferred.size === 0
         ? undefined
@@ -377,7 +377,7 @@ export async function performRollback(
             }
           );
     return {
-      failed: mergeFailed(failedFirst, failedLate),
+      failed: mergeFailed(failedFirst),
       unsettled:
         unsettledDeferred === undefined
           ? unsettledFirst

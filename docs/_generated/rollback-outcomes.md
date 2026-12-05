@@ -65,6 +65,7 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `interrupted` | a Ctrl-C stopped the replay: every caller keeps the whole segment |
 | `leftInPlace` | proven-orphan deletes that left part of what they wrote: handled, counted in warnings |
 | `movedUpstreams` | failed-op re-creates of a deleted old copy that moved its id: the reader sweep re-points their readers; `cdkd rollback` keeps each such op on a kept segment so a re-run rebuilds the move |
+| `newCopyOf` | each replayed replacement orphan's verdict: a re-create replayed in a later pass (inside the completed replay) reads it, so it waits for or skips a new copy still holding the name |
 | `orphaned` | resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans` |
 | `regeneratedSecrets` | secrets whose revert regenerated their value: later failed-op reverts read the new value |
 | `remainingFailedOps` | failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment |

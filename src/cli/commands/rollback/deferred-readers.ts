@@ -114,28 +114,32 @@ function keptAfterHandled(
 }
 
 /**
- * The failed ops to replay now, and those deferred past the completed ops: a
- * reader of a regenerated secret (go-to-k/cdkd#6597), and a re-create of a
- * deleted old copy whose old record depends on a resource a completed op
- * replaced, with its new copy's orphan (go-to-k/cdkd#7725,
+ * The failed ops to replay now; the readers of a regenerated secret deferred
+ * past the completed ops (go-to-k/cdkd#6597); and the re-creates of a deleted
+ * old copy whose old record depends on a resource a completed op replaced,
+ * which run inside the completed replay (go-to-k/cdkd#7725,
  * `failedOpsAfterCompleted`). In journal order.
  */
 export function splitDeferredReaders(
   failedToReplay: readonly FailedOperation[],
   stateResources: Record<string, ResourceState>,
   completedOps: readonly CompletedOperation[]
-): { now: FailedOperation[]; deferred: FailedOperation[] } {
-  const afterCompleted = failedOpsAfterCompleted(failedToReplay, completedOps);
+): { now: FailedOperation[]; deferred: FailedOperation[]; late: FailedOperation[] } {
+  const late = failedOpsAfterCompleted(failedToReplay, completedOps);
   const deferred = failedToReplay.filter(
     (op) =>
-      afterCompleted.includes(op) ||
-      (op.changeType === 'UPDATE' &&
-        // A delete-first replacement keeps its place and its #4690 journal entry.
-        !seedsDeleteFirstGuard(op) &&
-        readsRegeneratingSecret(op.logicalId, stateResources, completedOps) &&
-        !attemptUsesCompletedCreate(op.attemptedProperties, completedOps))
+      !late.includes(op) &&
+      op.changeType === 'UPDATE' &&
+      // A delete-first replacement keeps its place and its #4690 journal entry.
+      !seedsDeleteFirstGuard(op) &&
+      readsRegeneratingSecret(op.logicalId, stateResources, completedOps) &&
+      !attemptUsesCompletedCreate(op.attemptedProperties, completedOps)
   );
-  return { now: failedToReplay.filter((op) => !deferred.includes(op)), deferred };
+  return {
+    now: failedToReplay.filter((op) => !deferred.includes(op) && !late.includes(op)),
+    deferred,
+    late,
+  };
 }
 
 /**
@@ -144,7 +148,8 @@ export function splitDeferredReaders(
  */
 export async function replayDeferredReaders(
   deferred: readonly FailedOperation[],
-  completed: RollbackReplayResult,
+  /** The completed replay's result, or `{}` when it is still running (a late re-create). */
+  completed: Pick<RollbackReplayResult, 'regeneratedSecrets'>,
   scope: {
     stateResources: Record<string, ResourceState>;
     stackName: string;

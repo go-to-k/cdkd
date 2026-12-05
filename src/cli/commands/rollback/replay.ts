@@ -57,6 +57,8 @@ import {
   isJournaledOrphan,
   producerRegionsFromState,
   movedOutputs,
+  type FailedOperation,
+  type FailedOpReplayResult,
   type RevisionMoves,
   type RollbackExecutorContext,
 } from '../../../deployment/rollback-executor.js';
@@ -726,6 +728,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 let failedOpWarnings = 0;
                 // go-to-k/cdkd#7725: what the failed-op re-creates moved.
                 let movedByFailedOps: string[] = [];
+                // go-to-k/cdkd#7725 review: the orphans' verdicts, for a late re-create.
+                let firstPassNewCopyOf: FailedOpReplayResult['newCopyOf'];
                 // go-to-k/cdkd#4523: an imported id's failed op is left alone
                 // too, and stays in the journal (below).
                 const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
@@ -739,7 +743,11 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 // waits for the completed ops (journaled until then), as does
                 // (go-to-k/cdkd#7725) a re-create of a deleted old copy whose
                 // producer a completed op's reversal may re-create.
-                const { now: failedToReplay, deferred: deferredReaders } = splitDeferredReaders(
+                const {
+                  now: failedToReplay,
+                  deferred: deferredReaders,
+                  late: lateRecreates,
+                } = splitDeferredReaders(
                   failedOpsToReplay(failedOps.replay, options.revertFailed === true),
                   stateResources,
                   completedOps
@@ -798,6 +806,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                     )
                   );
                   movedByFailedOps = failedResult.movedUpstreams ?? [];
+                  firstPassNewCopyOf = failedResult.newCopyOf;
                   failedOpFailures = failedResult.failures;
                   failedOpWarnings = failedResult.warnings;
                   // Read only on the failures exit, never the interrupt one,
@@ -850,7 +859,45 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                       // a deferred op's record, or one still naming a copy
                       // its replacement deleted, is left alone.
                       reversalUpstreams: movedByFailedOps,
-                      heldReaders: heldFromSweep(deferredReaders, failedForGuard, stateResources),
+                      heldReaders: heldFromSweep(
+                        [...deferredReaders, ...lateRecreates],
+                        failedForGuard,
+                        stateResources
+                      ),
+                      // go-to-k/cdkd#7725 review: a re-create whose producer
+                      // this replay reverses runs right after that reversal,
+                      // and the sweep moves its readers.
+                      ...(lateRecreates.length > 0 && {
+                        lateFailedOps: {
+                          ops: lateRecreates,
+                          run: async (ops: FailedOperation[]) => {
+                            const late = await replayDeferredReaders(
+                              ops,
+                              {},
+                              {
+                                stateResources,
+                                stackName,
+                                ctx,
+                                printing: failedOpsPrinting,
+                                journal,
+                              },
+                              {
+                                afterOp: saveState,
+                                isInterrupted: () => interrupted,
+                                onOrphan: (record) => mintedOrphans.push(record),
+                                onRolledBackCreate: (create) => rolledBackCreates.push(create),
+                                inlinePolicyWriters,
+                                revisionMoves,
+                                newCopyOf: firstPassNewCopyOf,
+                              },
+                              completedOps.length > 0
+                            );
+                            failedOpFailures += late.failures;
+                            failedOpWarnings += late.warnings;
+                            return late;
+                          },
+                        },
+                      }),
                       ...cleanup,
                     })
                 );
@@ -872,24 +919,6 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                   );
                   failedOpFailures += deferredResult.failures;
                   failedOpWarnings += deferredResult.warnings;
-                  // go-to-k/cdkd#7725: the readers of an old copy a deferred
-                  // re-create brought back, moved by a sweep of their own.
-                  if (deferredResult.movedUpstreams.length > 0 && !deferredResult.interrupted) {
-                    const swept = await replayRollback([], stateResources, stackName, ctx, {
-                      orphanLogicalIds,
-                      afterOp: saveState,
-                      isInterrupted: () => interrupted,
-                      onOrphan: (record) => mintedOrphans.push(record),
-                      onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                      inlinePolicyWriters,
-                      revisionMoves,
-                      reversalUpstreams: deferredResult.movedUpstreams,
-                      heldReaders: heldFromSweep([], failedForGuard, stateResources),
-                    });
-                    failedOpFailures += swept.failures;
-                    failedOpWarnings += swept.warnings;
-                    deferredResult.interrupted = swept.interrupted;
-                  }
                   if (deferredResult.interrupted) {
                     return {
                       failures: replayResult.failures + failedOpFailures,

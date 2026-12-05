@@ -207,11 +207,12 @@ export function recreatesDeletedOld(op: FailedOperation): boolean {
 
 /**
  * go-to-k/cdkd#7725: whether `op` re-creates a deleted old copy whose old
- * record depends on a resource a completed op of the same segment replaced:
- * that reversal may re-create the producer under a new physical id, so this
- * re-create runs after the completed-op replay and is sent the id it
- * recorded (`revisionMoves`), never the one the forward deleted. Every other
- * failed op keeps its place, before the completed ops.
+ * record depends on a resource a completed op of the same segment replaced,
+ * and whose reversal may give it a new id (a re-create; never a re-adopt of a
+ * retained old copy, which keeps its id). That re-create runs inside the
+ * completed-op replay, once those reversals ran (`lateFailedOps`), and is
+ * sent the ids they recorded (`revisionMoves`), never the ones the forward
+ * deleted. Every other failed op keeps its place, before the completed ops.
  */
 export function recreateAwaitsCompletedReversal(
   op: FailedOperation,
@@ -221,31 +222,26 @@ export function recreateAwaitsCompletedReversal(
   const deps = op.previousState!.dependencies;
   if (!Array.isArray(deps) || deps.length === 0) return false;
   return completedOps.some(
-    (c) => c.logicalId !== op.logicalId && deps.includes(c.logicalId) && isReplacementOp(c)
+    (c) =>
+      c.logicalId !== op.logicalId &&
+      deps.includes(c.logicalId) &&
+      isReplacementOp(c) &&
+      c.oldResourceRetained !== true
   );
 }
 
 /**
- * go-to-k/cdkd#7725: the failed ops that run after the completed-op replay:
- * each re-create {@link recreateAwaitsCompletedReversal} defers, with the
- * replacement orphans (its new copy) whose delete it waits for, in journal
- * order, so the re-create still meets its new copy's verdict
- * (`NewCopyTracker`).
+ * go-to-k/cdkd#7725: the failed ops that run inside the completed-op replay
+ * ({@link recreateAwaitsCompletedReversal}), in journal order. Their new
+ * copies' orphans stay in the first pass: deleted before the completed
+ * replay deletes the producer copy they were created against. The re-create
+ * reads that orphan's verdict from the first pass (`newCopyOf`).
  */
 export function failedOpsAfterCompleted(
   failedOps: readonly FailedOperation[],
   completedOps: readonly CompletedOperation[]
 ): FailedOperation[] {
-  const recreates = failedOps.filter((op) => recreateAwaitsCompletedReversal(op, completedOps));
-  if (recreates.length === 0) return [];
-  return failedOps.filter(
-    (op) =>
-      recreates.includes(op) ||
-      (isReplacementOrphan(op) &&
-        recreates.some(
-          (r) => r.logicalId === op.logicalId && r.physicalId === op.replacedPhysicalId
-        ))
-  );
+  return failedOps.filter((op) => recreateAwaitsCompletedReversal(op, completedOps));
 }
 
 /**

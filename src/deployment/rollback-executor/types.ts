@@ -657,6 +657,12 @@ export interface FailedOpReplayResult extends RollbackReplayResult {
    * their readers (`replayRollback`'s `reversalUpstreams`).
    */
   movedUpstreams?: string[];
+  /**
+   * go-to-k/cdkd#7725 review: what became of each replacement orphan this
+   * pass replayed, as a later pass's re-create of its old copy reads it
+   * (`ReplayFailedOperationsOptions.newCopyOf`).
+   */
+  newCopyOf?: (op: FailedOperation) => 'none' | 'pending' | 'left';
 }
 
 /** Outcome of replaying a list of ops (one journal segment). */

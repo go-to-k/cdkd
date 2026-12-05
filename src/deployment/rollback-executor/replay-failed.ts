@@ -217,7 +217,7 @@ export async function replayFailedOperationsUnbound(
             secrets,
             resolver,
             options,
-            newCopy: newCopies.of(op),
+            newCopy: options.newCopyOf?.(op) ?? newCopies.of(op),
             keepPending: () => pending.add(op),
           });
           break;
@@ -1002,6 +1002,8 @@ export async function replayFailedOperationsUnbound(
   }
   if (emitEnvelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   result.remainingFailedOps = failedOps.filter((op) => pending.has(op));
+  // go-to-k/cdkd#7725 review: a later pass's re-create reads its orphan's verdict here.
+  result.newCopyOf = (op) => newCopies.of(op);
   return result;
 }
 

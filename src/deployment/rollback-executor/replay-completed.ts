@@ -161,6 +161,19 @@ export async function replayRollbackUnbound(
      * deleted, whose own re-create is pending or runs after this replay.
      */
     heldReaders?: ReadonlySet<string>;
+    /**
+     * go-to-k/cdkd#7725 review: failed-op re-creates of a deleted old copy
+     * whose old record depends on an op this replay reverses
+     * (`failedOpsAfterCompleted`). Each runs (`run`, the caller's failed-op
+     * replay with the shared moves) as soon as every such producer's step has
+     * run, before the next step: a completed op whose old record names that
+     * copy is ordered after its producers (through its unchanged record), so
+     * it meets the re-created id; and the sweep after it moves its readers.
+     */
+    lateFailedOps?: {
+      ops: readonly FailedOperation[];
+      run: (ops: FailedOperation[]) => Promise<LateFailedOpsRun>;
+    };
   } = {}
 ): Promise<RollbackReplayResult> {
   const orphanLogicalIds = options.orphanLogicalIds ?? new Set<string>();
@@ -540,11 +553,31 @@ export async function replayRollbackUnbound(
       }
     }
   };
+  // go-to-k/cdkd#7725 review: the failed-op re-creates still to run.
+  const lateQueue = [...(options.lateFailedOps?.ops ?? [])];
+  const opIds = new Set(operations.map((o) => o.logicalId));
+  const runReadyLate = async (all: boolean): Promise<void> => {
+    if (lateQueue.length === 0 || options.lateFailedOps === undefined) return;
+    const ready = lateQueue.filter(
+      (f) =>
+        all ||
+        stringDependencies(f.previousState?.dependencies).every(
+          (id) => !opIds.has(id) || !pendingOps.has(id)
+        )
+    );
+    if (ready.length === 0) return;
+    for (const f of ready) lateQueue.splice(lateQueue.indexOf(f), 1);
+    const ran = await options.lateFailedOps.run(ready);
+    for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
+    if (ran.interrupted) result.interrupted = true;
+  };
   for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
       result.interrupted = true;
       break;
     }
+    await runReadyLate(false);
+    if (result.interrupted) break;
     // go-to-k/cdkd#7723: what the ops so far let move, before the next one
     // (a CREATE's delete, a split reversal's deferred delete of a new copy).
     await sweepReaders();
@@ -613,6 +646,7 @@ export async function replayRollbackUnbound(
     }
     await runOp(op);
   }
+  if (!result.interrupted && !options.isInterrupted?.()) await runReadyLate(true);
   if (!result.interrupted) await sweepReaders();
   // Interrupted with a new copy still pending: its old resource is back and
   // its record says so, so a re-run reads the op as done and would never
@@ -893,4 +927,16 @@ export async function replaySingle(
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
     );
   }
+}
+
+/** What a {@link replayRollbackUnbound} `lateFailedOps.run` reports back. */
+export interface LateFailedOpsRun {
+  /** Stopped by Ctrl-C: the replay stops too. */
+  interrupted: boolean;
+  /** The re-creates that moved an id (noted in the shared moves map). */
+  movedUpstreams: readonly string[];
+}
+
+function stringDependencies(deps: unknown): string[] {
+  return Array.isArray(deps) ? deps.filter((d): d is string => typeof d === 'string') : [];
 }

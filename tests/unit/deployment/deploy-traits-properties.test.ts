@@ -1738,6 +1738,8 @@ describe('traits property: minimised shapes', () => {
   // old copy.
   const PAST_FORWARD_BUDGET = 1_000_000;
   it('auto: (A) a re-created old copy names its producer as the rollback restored it', async () => {
+    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
+    warn.mockClear();
     const sc: Scenario = {
       n: 2,
       deps: [[], [0]],
@@ -1749,6 +1751,10 @@ describe('traits property: minimised shapes', () => {
     const world = await runWorld(sc, immediate);
     expect(world.trace.at(-1)).toMatch(/^d1:error/);
     expect(world.trace.join('\n')).not.toMatch(/missingProducer/);
+    // R1's record still names its deleted old copy until its re-create runs:
+    // the sweep after R0's reversal leaves it (`heldReaders`), never updating
+    // a copy AWS no longer holds.
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/Rollback failed for R1/);
     expect(world.recorded().get('R0')).not.toBe('R0-000001');
     expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
     expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
