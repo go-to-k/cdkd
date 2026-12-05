@@ -15,8 +15,9 @@ import {
   type CreateProjectCommandInput,
   type BatchReportModeType,
 } from '@aws-sdk/client-codebuild';
-import { readConfigString, requireConfigArray } from '../../config-shape.js';
+import { coerceCfnBoolean, readConfigString, requireConfigArray } from '../../config-shape.js';
 import type { CodeBuildProvider } from '../codebuild-provider.js';
+import { sourceReportsBuildStatus } from './drift.js';
 
 /**
  * Return type is DECLARED on purpose. `new CreateProjectCommand(input)` takes
@@ -61,7 +62,12 @@ export function mapSource(
     location: source['Location'] as string | undefined,
     gitCloneDepth: source['GitCloneDepth'] as number | undefined,
     insecureSsl: source['InsecureSsl'] as boolean | undefined,
-    reportBuildStatus: source['ReportBuildStatus'] as boolean | undefined,
+    // A string `"true"` / `"false"` goes on the wire as the boolean, the same
+    // reading `sourceReportsBuildStatus` gives it (go-to-k/cdkd#7729); any
+    // other value is passed through for AWS to refuse.
+    reportBuildStatus:
+      coerceCfnBoolean(source['ReportBuildStatus']) ??
+      (source['ReportBuildStatus'] as boolean | undefined),
     // SourceIdentifier is required by AWS on every SecondarySources entry
     // (which routes through this same helper) and optional on the primary
     // Source; omitting it made every SecondarySources template fail.
@@ -261,7 +267,18 @@ export function mapProperties(
       // the one sub-key this file still dropped after the #1386 sweep, and
       // `readCurrentState` already reads it back — so the asymmetry sat in
       // this same file. Found by review, not by the sweep.
-      batchReportMode: cfnBuildBatchConfig['BatchReportMode'] as BatchReportModeType | undefined,
+      //
+      // Sent only when the primary source reports build status
+      // (go-to-k/cdkd#7729). CodeBuild refuses it otherwise ("Cannot override
+      // batch report mode when 'Report build statuses to source provider ...'
+      // is not selected"), while CloudFormation drops it: a CFn A/B
+      // (us-east-1) read `batchReportMode` back only on a GITHUB source with
+      // `ReportBuildStatus: true`, on create and update alike, and not on
+      // NO_SOURCE, CODEPIPELINE, or GITHUB with it false or absent. Turning
+      // `ReportBuildStatus` off on a later update cleared it.
+      batchReportMode: sourceReportsBuildStatus(source)
+        ? (cfnBuildBatchConfig['BatchReportMode'] as BatchReportModeType | undefined)
+        : undefined,
       restrictions: restrictions
         ? {
             maximumBuildsAllowed: restrictions['MaximumBuildsAllowed'] as number | undefined,

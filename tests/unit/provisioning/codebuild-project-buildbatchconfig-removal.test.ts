@@ -121,9 +121,13 @@ describe('CodeBuildProvider BuildBatchConfig removal reset (issue #1160)', () =>
   });
 
   it('kept: a desired BuildBatchConfig passes through with its members mapped', async () => {
-    const previous = { ...BASE, BuildBatchConfig: BATCH_CONFIG };
+    // A build-status-reporting source: CodeBuild accepts BatchReportMode only
+    // there (go-to-k/cdkd#7729).
+    const source = { Type: 'GITHUB', Location: 'https://github.com/o/r', ReportBuildStatus: true };
+    const previous = { ...BASE, Source: source, BuildBatchConfig: BATCH_CONFIG };
     const desired = {
       ...BASE,
+      Source: source,
       BuildBatchConfig: { ...BATCH_CONFIG, TimeoutInMins: 240, BatchReportMode: 'REPORT_INDIVIDUAL_BUILDS' },
     };
 

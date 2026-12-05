@@ -248,6 +248,10 @@ node "${LOCAL_DIST}" deploy "${STACK}" \
 echo "==> Phase 1: assert every optional field landed"
 assert_field "buildBatchConfig.timeoutInMins"  '.buildBatchConfig.timeoutInMins' '120'
 assert_field "buildBatchConfig.combineArtifacts" '.buildBatchConfig.combineArtifacts' 'true'
+# go-to-k/cdkd#7729: the template declares BatchReportMode on a source that
+# does not report build status. CloudFormation drops it, so the create above
+# succeeded only if cdkd dropped it too, and AWS must not hold it.
+assert_field "buildBatchConfig.batchReportMode dropped" '.buildBatchConfig.batchReportMode' 'null'
 assert_field "description"                     '.description'            'cdkd-integ-description'
 assert_field "timeoutInMinutes"                '.timeoutInMinutes'       '25'
 assert_field "queuedTimeoutInMinutes"          '.queuedTimeoutInMinutes' '100'

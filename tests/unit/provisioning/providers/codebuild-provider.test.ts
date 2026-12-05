@@ -219,7 +219,9 @@ describe('CodeBuildProvider', () => {
 
       await provider.create('MyProject', 'AWS::CodeBuild::Project', {
         Name: 'my-project',
-        Source: { Type: 'NO_SOURCE' },
+        // CodeBuild accepts BatchReportMode only on a source that reports
+        // build status (go-to-k/cdkd#7729).
+        Source: { Type: 'GITHUB', Location: 'https://github.com/o/r', ReportBuildStatus: true },
         Environment: {
           Type: 'LINUX_CONTAINER',
           ComputeType: 'BUILD_GENERAL1_SMALL',

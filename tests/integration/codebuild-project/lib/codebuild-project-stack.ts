@@ -174,6 +174,10 @@ export class CodeBuildProjectStack extends cdk.Stack {
         serviceRole: project.role!.roleArn,
         timeoutInMins: 120,
         combineArtifacts: true,
+        // go-to-k/cdkd#7729: the CODECOMMIT source does not report build
+        // status, so CodeBuild refuses this member and CloudFormation drops
+        // it (CFn A/B). The create must succeed with the mode absent.
+        batchReportMode: 'REPORT_AGGREGATED_BATCH',
       };
     } else {
       // The L2 emits `Cache: { Type: NO_CACHE }` UNCONDITIONALLY, so simply
