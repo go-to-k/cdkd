@@ -275,7 +275,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, left as a later attempt's, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        `It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
+        safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
     );
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {

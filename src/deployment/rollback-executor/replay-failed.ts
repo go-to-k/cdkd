@@ -33,7 +33,6 @@ import {
   failedOpOwnRecord,
   recordUnderIdIsNotOwn,
   recheckMismatchedFailedCreate,
-  recreatesDeletedOld,
 } from './plan.js';
 import {
   createOpMasker,
@@ -73,12 +72,9 @@ import {
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry } from './replay-retry.js';
-import {
-  NewCopyTracker,
-  noteRecreatedOldMove,
-  replayReplacedDeleted,
-} from './replay-failed-replaced-deleted.js';
+import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
+import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
+import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 
 /**
@@ -179,40 +175,13 @@ export async function replayFailedOperationsUnbound(
     try {
       addRecordNames(opMasker, op, stateResources[op.logicalId]);
       switch (action) {
-        case 'skip-failed-noop': {
-          logger.info(
-            `  Rollback: failed ${safe(op.changeType)} of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
-              `left nothing to revert, skipping`
-          );
-          // go-to-k/cdkd#7725: an old copy an earlier run (or a newer
-          // segment) already re-created: the move lives only in memory, so it
-          // is rebuilt for the reader sweep and the reverts that follow.
-          if (recreatesDeletedOld(op)) {
-            logger.debug(
-              `  Rollback: ${safe(op.logicalId)}'s deleted old copy was already re-created`
-            );
-            noteRecreatedOldMove({ ...skipScope, op, options });
-          }
+        case 'skip-failed-noop':
+          skipFailedNoop(skipScope, op, options);
           break;
-        }
 
-        case 'skip-failed-mismatch': {
-          // go-to-k/cdkd#4552: the failed CREATE may have provisioned the
-          // resource it recorded, which state no longer tracks. Nothing is
-          // deleted (state names another resource here); the recorded one is
-          // named, masked, since once the op leaves the journal this line is
-          // the only place it appears. The event, like every skip event,
-          // carries no physical id.
-          logger.warn(
-            safeMsg`  Rollback: Skipping failed ${safe(op.changeType)} of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it recorded ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}, which is not the resource state tracks under this id; manual attention may be required`
-          );
-          recordRollbackSkip(
-            skipScope,
-            op,
-            `The failed ${safe(op.changeType)} recorded a physical id other than the one state now tracks under this logical id, so the rollback left it as it is; manual attention may be required.`
-          );
+        case 'skip-failed-mismatch':
+          skipFailedMismatch(skipScope, op);
           break;
-        }
 
         case 'skip-failed-replaced-deleted':
         case 'recreate-failed-replaced-deleted': {
@@ -1010,19 +979,4 @@ export async function replayFailedOperationsUnbound(
   // go-to-k/cdkd#7725 review: a later pass's re-create reads its orphan's verdict here.
   result.newCopyOf = (op) => newCopies.of(op);
   return result;
-}
-
-/**
- * go-to-k/cdkd#7726: the record a force-revert writes. The revert updated
- * `current.physicalId` in place, so that is the id it records, never the
- * journaled `previousState`'s when the two differ: once a rollback re-created
- * the copy that op deleted, `prev.physicalId` names a resource AWS no longer
- * holds, and recording it leaves the live copy named by nothing.
- */
-export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
-  // The attributes too: the old copy's (an ARN on its deleted id) describe
-  // nothing AWS holds; the updated copy's are what the revert left.
-  return prev.physicalId === current.physicalId
-    ? prev
-    : { ...prev, physicalId: current.physicalId, attributes: current.attributes ?? {} };
 }

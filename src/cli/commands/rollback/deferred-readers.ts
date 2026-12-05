@@ -194,3 +194,67 @@ export async function replayDeferredReaders(
     movedUpstreams: result.movedUpstreams ?? [],
   };
 }
+
+/**
+ * The failed-op passes `cdkd rollback` runs after its first one, over one
+ * scope and option set: `late`, the re-creates the completed replay runs as
+ * soon as their producers' reversals ran (go-to-k/cdkd#7725, its
+ * `lateFailedOps.run`); `deferred`, the regenerated-secret readers after it
+ * (go-to-k/cdkd#6597), which reports whether it was interrupted. Each hands
+ * its counts to `tally`.
+ */
+export function laterFailedOpPasses(
+  scope: Parameters<typeof replayDeferredReaders>[2],
+  options: Parameters<typeof replayDeferredReaders>[3],
+  completedOpsRemain: boolean,
+  tally: (counts: { failures: number; warnings: number }) => void
+): {
+  late: (ops: FailedOperation[]) => Promise<{ interrupted: boolean; movedUpstreams: string[] }>;
+  deferred: (ops: FailedOperation[], completed: RollbackReplayResult) => Promise<boolean>;
+} {
+  return {
+    late: async (ops) => {
+      const late = await replayDeferredReaders(ops, {}, scope, options, completedOpsRemain);
+      tally(late);
+      return late;
+    },
+    deferred: async (ops, completed) => {
+      const { newCopyOf: _late, ...rest } = options;
+      const result = await replayDeferredReaders(ops, completed, scope, rest, completedOpsRemain);
+      tally(result);
+      return result.interrupted;
+    },
+  };
+}
+
+/**
+ * `cdkd rollback`'s first failed-op pass, under a PRINTING bag judged from
+ * the ops' journal entries, as `cdkd destroy`'s orphans do (go-to-k/cdkd#3869):
+ * a provider's delete lines and the events mask a name derived from a secret,
+ * and one an orphan READ from a record. Nested inside the batch bag: judged
+ * against the state as it stands NOW, so a name a newer segment's
+ * completed-op revert restored is caught too.
+ *
+ * `emitEnvelope` for a failed-only segment: `replayRollback` then returns
+ * early without the STARTED / FINISHED envelope, so this pass owns it (events
+ * symmetry). For a MIXED segment its ROLLBACK_RESOURCE_* events land just
+ * before replayRollback's ROLLBACK_STARTED, an accepted cosmetic ordering (the
+ * events stream is informational). The REPLAYED list decides, not the
+ * segment's operations: an all-imported segment hands replayRollback nothing,
+ * and it then emits no envelope (cosmetic, unpinned on purpose).
+ */
+export async function firstFailedOpPass(
+  ops: readonly FailedOperation[],
+  scope: Parameters<typeof replayDeferredReaders>[2],
+  options: Parameters<typeof replayDeferredReaders>[3],
+  emitEnvelope: boolean
+): Promise<FailedOpReplayResult> {
+  return await withPrintingSecrets(scope.printing, () =>
+    withPrintingSecrets(journaledOrphanPrintingBag([...ops], scope.stateResources), () =>
+      replayFailedOperations([...ops], scope.stateResources, scope.stackName, scope.ctx, {
+        ...options,
+        emitEnvelope,
+      })
+    )
+  );
+}

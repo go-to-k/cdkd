@@ -260,7 +260,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     logger.warn(
       safeMsg`  Rollback: keeping created ${shownLogicalId(op.logicalId)} (${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, left as a later attempt's, still ${settled.length === 1 ? 'uses' : 'use'} it. It stays in state; ` +
-        `the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} decides what it keeps.`
+        safeMsg`the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} decides what it keeps.`
     );
     s.result.warnings++;
     ctx.recordEvent?.({
