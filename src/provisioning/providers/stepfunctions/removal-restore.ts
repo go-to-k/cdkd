@@ -233,12 +233,23 @@ const SDK_KEYS: Record<
  * key that the restored record's own deploy removed (the removal kept the
  * config live, as CloudFormation does), so the revert keeps the live value
  * for those, with the same warning as having no snapshot.
+ *
+ * A declared level-less logging block whose snapshot was sent instead
+ * (`restoredLevelLessLogging`) is sent once more as DECLARED (level OFF): the
+ * snapshot may name a log group a later deploy removed, and the declared value
+ * is what the restored template means (go-to-k/cdkd#7712).
  */
 export function withoutRestored<T extends Partial<Record<(typeof SDK_KEYS)[ConfigKey], unknown>>>(
   sent: T,
   properties: Readonly<Record<string, unknown>>,
   error: unknown,
-  replay: { warn: (message: string) => void; stateMachineArn: string } | undefined
+  replay:
+    | {
+        warn: (message: string) => void;
+        stateMachineArn: string;
+        restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
+      }
+    | undefined
 ): T | undefined {
   if (replay === undefined) return undefined;
   const name = error instanceof Error ? error.name : undefined;
@@ -246,8 +257,24 @@ export function withoutRestored<T extends Partial<Record<(typeof SDK_KEYS)[Confi
   const restored = (Object.keys(SDK_KEYS) as ConfigKey[]).filter(
     (key) => sent[SDK_KEYS[key]] !== undefined && MAPPERS[key](properties[key]) === undefined
   );
-  if (restored.length === 0) return undefined;
+  const levelLessRestored =
+    sent.loggingConfiguration !== undefined &&
+    restoredLevelLessLogging(
+      properties['LoggingConfiguration'],
+      replay.restoredObservedProperties
+    ) !== undefined;
+  if (restored.length === 0 && !levelLessRestored) return undefined;
   const kept = { ...sent };
+  if (levelLessRestored) {
+    (kept as Record<string, unknown>)['loggingConfiguration'] = mapDeclaredLoggingConfiguration(
+      properties['LoggingConfiguration']
+    );
+    replay.warn(
+      `Step Functions state machine ${replay.stateMachineArn}: AWS refused the pre-deploy ` +
+        `LoggingConfiguration cdkd recorded (${name}), so the restored template's ` +
+        `LoggingConfiguration is sent as declared, at level OFF.`
+    );
+  }
   for (const key of restored) {
     delete kept[SDK_KEYS[key]];
     replay.warn(

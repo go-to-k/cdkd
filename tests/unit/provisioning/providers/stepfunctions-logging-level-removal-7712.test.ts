@@ -248,7 +248,37 @@ describe('Step Functions removed LoggingConfiguration.Level resets to OFF (go-to
       );
     });
 
-    it('a declared level-less block is never dropped on a refusal: it is not a restored value', async () => {
+    const refuseFirst = (): void => {
+      let calls = 0;
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof DescribeStateMachineCommand) return { name: 'sm', revisionId: 'r' };
+        if (cmd instanceof UpdateStateMachineCommand && calls++ === 0) {
+          throw Object.assign(new Error('refused'), { name: 'InvalidLoggingConfiguration' });
+        }
+        return {};
+      });
+    };
+
+    it('a refused snapshot for a level-less record is sent once more as declared (OFF), with a warning', async () => {
+      refuseFirst();
+      await provider.update(
+        'SM',
+        ARN,
+        TYPE,
+        { ...BASE, LoggingConfiguration: LEVEL_REMOVED },
+        { ...BASE, LoggingConfiguration: WITH_LEVEL },
+        { replayingState: true, restoredObservedProperties: { LoggingConfiguration: WITH_LEVEL } }
+      );
+      const inputs = updateInputs();
+      expect(inputs).toHaveLength(2);
+      expect(inputs[0]!['loggingConfiguration']).toEqual({ ...SENT_OFF, level: 'ALL' });
+      expect(inputs[1]!['loggingConfiguration']).toEqual(SENT_OFF);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('sent as declared, at level OFF')
+      );
+    });
+
+    it('a declared level-less block sent as declared is never dropped on a refusal', async () => {
       mockSend.mockImplementation(async (cmd: unknown) => {
         if (cmd instanceof UpdateStateMachineCommand) {
           throw Object.assign(new Error('refused'), { name: 'InvalidLoggingConfiguration' });
@@ -262,11 +292,11 @@ describe('Step Functions removed LoggingConfiguration.Level resets to OFF (go-to
           TYPE,
           { ...BASE, LoggingConfiguration: LEVEL_REMOVED },
           { ...BASE, LoggingConfiguration: WITH_LEVEL },
-          { replayingState: true, restoredObservedProperties: { LoggingConfiguration: WITH_LEVEL } }
+          { replayingState: true }
         )
       ).rejects.toThrow(/Failed to update/);
       expect(updateInputs()).toHaveLength(1);
-    });
+  });
   });
 
   it('a redacted recorded value in a level-less block sends nothing, as before', async () => {
