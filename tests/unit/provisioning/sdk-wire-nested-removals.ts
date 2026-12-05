@@ -17,7 +17,9 @@
  * - A NEW struct: measure it first, then add `'<Parent.Path>': '#<issue>'`.
  *   Where AWS keeps an omitted member that CloudFormation resets, send the
  *   reset explicitly (#7682's pattern) or keep it only where CloudFormation
- *   keeps it too.
+ *   keeps it too. Where CloudFormation FAILS the removal (a template it
+ *   refuses, e.g. #7712's `TracingConfiguration: {}`), the row cites that
+ *   measurement and the decision cdkd took.
  * - `UNMEASURED_NESTED` marks the rows that predate this check. Never add
  *   one: `MAX_NESTED_UNMEASURED` is their exact count, pinned in
  *   `sdk-wire-coverage.test.ts`, and only goes down.
