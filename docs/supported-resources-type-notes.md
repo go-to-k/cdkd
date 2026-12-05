@@ -367,6 +367,30 @@ value the failed deploy applied, and says so. To change the protocols, declare
 custom origin that is new in the update gets what CloudFront records at
 create: `TLSv1`, `TLSv1.1` and `TLSv1.2`.
 
+cdkd does not send CloudFormation's `SSLv3` and `TLSv1` for an omitted
+`OriginSSLProtocols`, at create or later. That default limits CloudFront's
+connection to the origin to TLS 1.0, so an origin that accepts only TLS 1.2
+answers every request with a 502.
+
+## CloudFront defaults for members the API requires
+
+For an `AWS::CloudFront::Distribution`, some members are optional in the
+template but required by the CloudFront API. When the template leaves one out,
+cdkd sends CloudFormation's default for it, on create and on every update:
+
+- On a cache behavior without a `CachePolicyId`: `MinTTL` 0, `DefaultTTL` 86400
+  and `MaxTTL` 31536000.
+- In `ForwardedValues`: empty `Headers` and `QueryStringCacheKeys`, and
+  `Cookies` with `Forward: none`.
+- On a custom error response: `ErrorCachingMinTTL` 300.
+- On an S3 origin: an empty `OriginAccessIdentity`.
+- On a `GeoRestriction` without `Locations`: `RestrictionType: none`.
+- With the default certificate: `MinimumProtocolVersion` `TLSv1`.
+
+Removing a Lambda@Edge association's `IncludeBody` keeps the value the
+association has, as CloudFormation does. A rollback that restores a template
+without `IncludeBody` puts back the value recorded before the failed deploy.
+
 ## Related
 
 - [Supported Resources](supported-resources.md): the list of types

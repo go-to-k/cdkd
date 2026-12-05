@@ -92,9 +92,23 @@ export const REMOVAL_RESET_DEFAULTS: Record<string, unknown> = {
   OriginGroups: { Quantity: 0, Items: [] },
   PriceClass: 'PriceClass_All',
   Restrictions: { GeoRestriction: { RestrictionType: 'none', Quantity: 0, Items: [] } },
-  ViewerCertificate: { CloudFrontDefaultCertificate: true },
+  // `MinimumProtocolVersion` too: UpdateDistribution refuses a ViewerCertificate
+  // without it ("You must specify MinimumProtocolVersion", go-to-k/cdkd#7741),
+  // and CloudFront records TLSv1 for the default certificate.
+  ViewerCertificate: { CloudFrontDefaultCertificate: true, MinimumProtocolVersion: 'TLSv1' },
   WebACLId: '',
 };
+
+/**
+ * The CloudFormation defaults of the legacy cache settings a behavior without
+ * a `CachePolicyId` must carry (registry schema `default`s, and what
+ * CloudFormation recorded for an omitted one, measured us-east-1, 2026-12-05,
+ * go-to-k/cdkd#7741).
+ */
+export const LEGACY_TTL_DEFAULTS = { MinTTL: 0, DefaultTTL: 86400, MaxTTL: 31536000 } as const;
+
+/** CloudFormation's `CustomErrorResponse.ErrorCachingMinTTL` default (go-to-k/cdkd#7741). */
+export const CFN_DEFAULT_ERROR_CACHING_MIN_TTL = 300;
 
 /**
  * Nested fields inside each CacheBehavior / DefaultCacheBehavior that use

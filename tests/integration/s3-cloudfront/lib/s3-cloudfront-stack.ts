@@ -160,6 +160,62 @@ export class S3CloudFrontStack extends cdk.Stack {
         : cloudfront.GeoRestriction.allowlist('JP', 'US'),
     });
 
+    // go-to-k/cdkd#7741: a raw legacy distribution that omits every member the
+    // API requires and CloudFormation fills with a default: the legacy TTLs,
+    // ForwardedValues Headers / QueryStringCacheKeys / Cookies,
+    // ErrorCachingMinTTL, the S3 origin's OriginAccessIdentity and the default
+    // certificate's MinimumProtocolVersion, plus a custom origin without
+    // OriginSSLProtocols, which cdkd deliberately leaves to CloudFront's
+    // TLSv1-TLSv1.2 rather than CloudFormation's SSLv3 / TLSv1. Before the fix the
+    // create was refused. UPDATE mode REMOVES the /api/* behavior's MinTTL and
+    // Headers and the geo Locations (CloudFormation ends on 0, none, and
+    // RestrictionType none) and changes the comment, an update CloudFront used
+    // to refuse for the default certificate's missing MinimumProtocolVersion.
+    // Disabled: it serves nothing, and its destroy skips the disable wait.
+    const legacyDistribution = new cloudfront.CfnDistribution(this, 'LegacyDistribution', {
+      distributionConfig: {
+        enabled: false,
+        comment: isUpdate ? 'cdkd #7741 legacy defaults (updated)' : 'cdkd #7741 legacy defaults',
+        origins: [
+          { id: 'legacy-s3', domainName: bucket.bucketRegionalDomainName, s3OriginConfig: {} },
+          {
+            id: 'legacy-custom',
+            domainName: 'legacy.example.com',
+            customOriginConfig: { originProtocolPolicy: 'https-only' },
+          },
+        ],
+        defaultCacheBehavior: {
+          targetOriginId: 'legacy-s3',
+          viewerProtocolPolicy: 'allow-all',
+          forwardedValues: { queryString: false },
+        },
+        cacheBehaviors: [
+          {
+            pathPattern: '/api/*',
+            targetOriginId: 'legacy-custom',
+            viewerProtocolPolicy: 'allow-all',
+            minTtl: isUpdate ? undefined : 5,
+            defaultTtl: 60,
+            maxTtl: 600,
+            forwardedValues: {
+              queryString: true,
+              headers: isUpdate ? undefined : ['Origin'],
+              queryStringCacheKeys: ['k'],
+              cookies: { forward: 'none' },
+            },
+          },
+        ],
+        customErrorResponses: [{ errorCode: 404, responseCode: 200, responsePagePath: '/e.html' }],
+        restrictions: {
+          geoRestriction: isUpdate
+            ? { restrictionType: 'whitelist' }
+            : { restrictionType: 'whitelist', locations: ['US'] },
+        },
+        viewerCertificate: { cloudFrontDefaultCertificate: true },
+      },
+    });
+    new cdk.CfnOutput(this, 'LegacyDistributionId', { value: legacyDistribution.ref });
+
     // Tag the distribution end-to-end so the cdkd `Tags` backfill (#609)
     // is exercised against real AWS — the property was SDK-unwired
     // until the dedicated SDK Provider wired `CreateDistributionWithTagsCommand`.

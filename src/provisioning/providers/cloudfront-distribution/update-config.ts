@@ -77,14 +77,132 @@ export function mergeUpdateConfig(
         : safeMsg`CloudFront Distribution ${logicalId}: OriginSSLProtocols was removed from origin '${String(originId)}' in the template; keeping the live value rather than CloudFormation's SSLv3, TLSv1 default. Set it explicitly in the template to change it.`
     )
   );
+  // go-to-k/cdkd#7742: an omitted Lambda@Edge IncludeBody keeps its live
+  // value, as CloudFormation does; a rollback replay takes the restored
+  // record's snapshot first, as OriginSSLProtocols does above.
+  fillLambdaIncludeBody(
+    merged,
+    currentConfig,
+    previousSdk,
+    replayingState === true ? { config: restoredObserved?.['DistributionConfig'] } : undefined,
+    (pathPattern, eventType) =>
+      this.logger.warn(
+        safeMsg`CloudFront Distribution ${logicalId}: the rollback restores a template without IncludeBody on the ${String(eventType)} Lambda@Edge association of cache behavior '${pathPattern ?? 'default'}', so the value the failed deploy applied stays; revert it by declaring IncludeBody.`
+      )
+  );
   this.completeRequiredUpdateFields(merged);
   return merged;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** A list member in either shape: the SDK's `{ Quantity, Items }` or CFn's bare array. */
+const listItems = (value: unknown): Record<string, unknown>[] | undefined => {
+  const items = Array.isArray(value) ? value : isRecord(value) ? value['Items'] : undefined;
+  return Array.isArray(items) ? items.filter(isRecord) : undefined;
+};
+
+/**
+ * The Lambda@Edge association with `eventType` on the cache behavior
+ * `pathPattern` (`null` = the default behavior) of `config`, in SDK or CFn
+ * shape. A behavior or association that is missing or not unique answers
+ * `undefined`: path patterns are unique per distribution and event types per
+ * behavior, so a duplicate is not a config to trust.
+ */
+function lambdaAssociationAt(
+  config: unknown,
+  pathPattern: string | null,
+  eventType: unknown
+): Record<string, unknown> | undefined {
+  if (!isRecord(config)) return undefined;
+  let behavior: unknown;
+  if (pathPattern === null) {
+    behavior = config['DefaultCacheBehavior'];
+  } else {
+    const matches = (listItems(config['CacheBehaviors']) ?? []).filter(
+      (b) => b['PathPattern'] === pathPattern
+    );
+    behavior = matches.length === 1 ? matches[0] : undefined;
+  }
+  if (!isRecord(behavior)) return undefined;
+  const matches = (listItems(behavior['LambdaFunctionAssociations']) ?? []).filter(
+    (a) => a['EventType'] === eventType
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/**
+ * go-to-k/cdkd#7742: `UpdateDistribution` resets a Lambda@Edge association's
+ * `IncludeBody` to false when the payload omits it, while CloudFormation keeps
+ * the live value when a template drops it (measured us-east-1, 2026-12-05).
+ * The merge sends the template's associations, so an omitted `IncludeBody`
+ * takes the live one of the association with the same event type on the
+ * behavior with the same path pattern. That match key is inferred, not
+ * measured: CloudFormation was measured only removing `IncludeBody` from the
+ * same association (same ARN, event type and behavior), so a template that
+ * also changes the association's function keeps the live value too, which no
+ * A/B confirms. Absent-only: a templated value always
+ * wins. On a rollback replay, `restored.config` (the observed snapshot of the
+ * record the replay restores, CFn shape; `restored` is undefined outside a
+ * replay) answers first where the previous template declared one
+ * or nothing live matches, as `fillOriginSslProtocols` does; keeping a live
+ * value the failed deploy declared is announced through `onReplayKept`. With no
+ * value anywhere the member stays omitted, which CloudFront reads as false,
+ * CloudFormation's create default.
+ */
+function fillLambdaIncludeBody(
+  config: Record<string, unknown>,
+  currentConfig: Record<string, unknown>,
+  previousConfig: Record<string, unknown>,
+  restored: { config: unknown } | undefined,
+  onReplayKept: (pathPattern: string | null, eventType: unknown) => void
+): void {
+  const fill = (behavior: unknown, pathPattern: string | null): unknown => {
+    if (!isRecord(behavior)) return behavior;
+    const wrapper = behavior['LambdaFunctionAssociations'];
+    if (!isRecord(wrapper) || !Array.isArray(wrapper['Items'])) return behavior;
+    const items = (wrapper['Items'] as unknown[]).map((association) => {
+      if (!isRecord(association) || association['IncludeBody'] !== undefined) return association;
+      const eventType = association['EventType'];
+      const liveBody = lambdaAssociationAt(currentConfig, pathPattern, eventType)?.['IncludeBody'];
+      const live = typeof liveBody === 'boolean' ? liveBody : undefined;
+      const declared =
+        lambdaAssociationAt(previousConfig, pathPattern, eventType)?.['IncludeBody'] !== undefined;
+      let value = live;
+      if (restored !== undefined && (declared || live === undefined)) {
+        const snapshot = lambdaAssociationAt(restored.config, pathPattern, eventType)?.[
+          'IncludeBody'
+        ];
+        if (typeof snapshot === 'boolean') value = snapshot;
+        else if (declared && live !== undefined) onReplayKept(pathPattern, eventType);
+      }
+      return value === undefined ? association : { ...association, IncludeBody: value };
+    });
+    return { ...behavior, LambdaFunctionAssociations: { ...wrapper, Items: items } };
+  };
+
+  if (config['DefaultCacheBehavior'] !== undefined) {
+    config['DefaultCacheBehavior'] = fill(config['DefaultCacheBehavior'], null);
+  }
+  const cacheBehaviors = config['CacheBehaviors'];
+  if (isRecord(cacheBehaviors) && Array.isArray(cacheBehaviors['Items'])) {
+    config['CacheBehaviors'] = {
+      ...cacheBehaviors,
+      Items: (cacheBehaviors['Items'] as unknown[]).map((cb) =>
+        isRecord(cb) && typeof cb['PathPattern'] === 'string' ? fill(cb, cb['PathPattern']) : cb
+      ),
+    };
+  }
+}
+
 /**
  * What CloudFront records for a custom origin created without
- * `OriginSslProtocols` (measured us-east-1, 2026-11-18). Not CloudFormation's
- * `[SSLv3, TLSv1]`, which would put SSLv3 back on an origin that never had it.
+ * `OriginSslProtocols` (measured us-east-1, 2026-11-18), sent for an origin
+ * new in an update because UpdateDistribution requires the member. A
+ * deliberate divergence from CloudFormation's `[SSLv3, TLSv1]`, as on create
+ * (go-to-k/cdkd#7741 kept it): that default caps CloudFront-to-origin TLS at
+ * 1.0, so an origin that accepts only TLS 1.2 answers every request with 502.
  */
 const CREATE_DEFAULT_ORIGIN_SSL_PROTOCOLS = {
   Quantity: 3,
@@ -214,10 +332,10 @@ function fillOriginSslProtocols(
  * `TrustedKeyGroups` — same association/signer family, filled with the
  * same disabled/empty CFn defaults CloudFormation submits for an
  * omitted property). Values a template DOES carry always win — every
- * fill is absent-only. Legacy `ForwardedValues`-mode TTLs are
- * deliberately NOT filled (they are forbidden alongside `CachePolicyId`,
- * so a wrong guess would break the modern mode; a legacy template that
- * needs them fails loudly and can be added here).
+ * fill is absent-only. Legacy `ForwardedValues`-mode TTLs and forwarded
+ * values are not filled here but in `convertCacheBehavior` (convert.ts), on
+ * create too, and only on a behavior without a `CachePolicyId`
+ * (go-to-k/cdkd#7741).
  */
 export function completeRequiredUpdateFields(
   this: CloudFrontDistributionProvider,
