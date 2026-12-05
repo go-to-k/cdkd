@@ -238,7 +238,8 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
   // it would leave that resource on a copy AWS no longer holds. Nothing is
   // sent: state and the journal keep it (the op fails, so its segment stays),
   // and the re-run that reverts those resources deletes it then.
-  const holders = s.readersOnNewCopy?.() ?? [];
+  const readers = s.readersOnNewCopy?.();
+  const holders = readers?.blocking ?? [];
   if (holders.length > 0) {
     const one = holders.length === 1;
     throw markNonRetryable(
@@ -251,6 +252,28 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );
+  }
+  // go-to-k/cdkd#7724 review: a resource skipped as a later attempt's record
+  // still uses it, and no re-run reverts that one: kept, recorded, warned.
+  const settled = readers?.settled ?? [];
+  if (settled.length > 0) {
+    logger.warn(
+      safeMsg`  Rollback: keeping created ${shownLogicalId(op.logicalId)} (${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}): ` +
+        safeMsg`${settled.map(shownLogicalId).join(', ')}, left as a later attempt's, still ${settled.length === 1 ? 'uses' : 'use'} it. It stays in state; ` +
+        `the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} decides what it keeps.`
+    );
+    s.result.warnings++;
+    ctx.recordEvent?.({
+      eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
+      stackName,
+      operation: 'CREATE',
+      logicalId: op.logicalId,
+      resourceType: op.resourceType,
+      ...(deleteProvisionedBy && { provisionedBy: deleteProvisionedBy }),
+      reason:
+        'Kept: a resource a later attempt recorded still uses it, so the rollback did not delete it.',
+    });
+    return;
   }
   s.createRollbackRoute = deleteProvisionedBy;
   const snapshotPolicy = action === 'delete-with-final-snapshot';

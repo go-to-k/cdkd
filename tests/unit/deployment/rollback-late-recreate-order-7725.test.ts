@@ -144,3 +144,83 @@ describe('late failed-op re-creates run inside the completed replay (#7725 revie
     expect(failedOpsAfterCompleted([failedC, orphan], [p])).toEqual([failedC]);
   });
 });
+
+describe('a settled skip that still uses a copy keeps it without failing the rollback (#7724 / #7736 review)', () => {
+  it('a created resource used by a reader a later attempt owns is kept, warned, and the replay does not fail', async () => {
+    const del = vi.fn(() => Promise.resolve());
+    const warn = silentLogger.warn as ReturnType<typeof vi.fn>;
+    warn.mockClear();
+    const ctx: RollbackExecutorContext = {
+      region: 'us-east-1',
+      logger: silentLogger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { delete: del, update: vi.fn(), create: vi.fn() }, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+    const X = 'rtbassoc-x-0000000000001';
+    const ops = [
+      { logicalId: 'X', changeType: 'CREATE', resourceType: ASSOC, physicalId: X } as CompletedOperation,
+      // R's replacement (old -> fwd); its record is a later attempt's (a
+      // third id): skip-mismatch, settled.
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: ASSOC,
+        physicalId: 'rtbassoc-r-00000000fwd',
+        previousState: rec('rtbassoc-r-00000000old', { Ref: 'none' }),
+      } as CompletedOperation,
+    ];
+    const state: Record<string, ResourceState> = {
+      X: rec(X, {}),
+      R: rec('rtbassoc-r-0000000later', { Ref: X }, ['X']),
+    };
+    const result = await replayRollback(ops, state, 'S', ctx, {});
+    expect(result.failures).toBe(0);
+    expect(del).not.toHaveBeenCalled();
+    expect(state['X']!.physicalId).toBe(X);
+    const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toMatch(/keeping created X .*R, left as a later attempt's, still uses it/);
+  });
+
+  it('a re-adopt keeps the new copy such a reader uses as superseded and goes back to the old one', async () => {
+    const del = vi.fn(() => Promise.resolve());
+    const onSuperseded = vi.fn();
+    const ctx: RollbackExecutorContext = {
+      region: 'us-east-1',
+      logger: silentLogger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { delete: del, update: vi.fn(), create: vi.fn() }, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+    const OLD = 'rtbassoc-p-00000000keep';
+    const NEW = 'rtbassoc-p-000000000new';
+    const ops = [
+      {
+        logicalId: 'P',
+        changeType: 'UPDATE',
+        resourceType: ASSOC,
+        physicalId: NEW,
+        previousState: rec(OLD, { Subnet: 's-1' }),
+        oldResourceRetained: true,
+      } as CompletedOperation,
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: ASSOC,
+        physicalId: 'rtbassoc-r-00000000fwd',
+        previousState: rec('rtbassoc-r-00000000old', { Ref: OLD }, ['P']),
+      } as CompletedOperation,
+    ];
+    const state: Record<string, ResourceState> = {
+      P: rec(NEW, { Subnet: 's-2' }),
+      R: rec('rtbassoc-r-0000000later', { Ref: NEW }, ['P']),
+    };
+    const result = await replayRollback(ops, state, 'S', ctx, { onSuperseded });
+    expect(result.failures).toBe(0);
+    expect(del).not.toHaveBeenCalled();
+    expect(onSuperseded).toHaveBeenCalledWith(
+      expect.objectContaining({ logicalId: 'P', state: expect.objectContaining({ physicalId: NEW }) })
+    );
+    expect(state['P']!.physicalId).toBe(OLD);
+  });
+});

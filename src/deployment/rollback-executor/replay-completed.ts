@@ -7,7 +7,7 @@ import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
-import { type ReplayDeferral } from './replay-scope.js';
+import { type NewCopyReaders, type ReplayDeferral } from './replay-scope.js';
 import {
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
@@ -286,16 +286,45 @@ export async function replayRollbackUnbound(
   const supersededSkips = new Set<CompletedOperation>();
   // The re-adopts whose new copy a reader that did not revert still uses.
   const keptForReaders = new Set<CompletedOperation>();
+  // Skipped because a later attempt owns their record (`skip-mismatch`): the
+  // skip settles them, so no re-run reverts them (go-to-k/cdkd#7724 review).
+  const settledSkips = new Set<CompletedOperation>();
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
-    failedReadersOf(target).length > 0;
-  /** The logical ids of those that still use `target`'s new copy. */
+    failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
+  /**
+   * The logical ids of those that still use `target`'s new copy and that a
+   * re-run reverts (a settled skip is left out: it would keep the segment on
+   * every run).
+   */
   function failedReadersOf(target: CompletedOperation): string[] {
+    return readersAmong(target, (failed) => !settledSkips.has(failed));
+  }
+  /** The settled skips that still use `target`'s new copy. */
+  function settledReadersOf(target: CompletedOperation): string[] {
+    return readersAmong(target, (failed) => settledSkips.has(failed));
+  }
+  /** What a delete or re-adopt arm reads before removing `target`'s copy. */
+  function newCopyReaders(target: CompletedOperation): NewCopyReaders {
+    const blocking = failedReadersOf(target);
+    if (blocking.length > 0) keptForReaders.add(target);
+    return {
+      blocking,
+      settled: settledReadersOf(target),
+      recordSuperseded: options.onSuperseded,
+    };
+  }
+  function readersAmong(
+    target: CompletedOperation,
+    include: (failed: CompletedOperation) => boolean
+  ): string[] {
     return [
       ...new Set(
         [...failedOps]
           .filter(
             (failed) =>
-              failed !== target && revertReferences(failed, stateResources).has(target.logicalId)
+              failed !== target &&
+              include(failed) &&
+              revertReferences(failed, stateResources).has(target.logicalId)
           )
           .map((failed) => failed.logicalId)
       ),
@@ -391,11 +420,7 @@ export async function replayRollbackUnbound(
       options.onRolledBackCreate,
       deferral,
       movedIdCleanups,
-      () => {
-        const readers = failedReadersOf(op);
-        if (readers.length > 0) keptForReaders.add(op);
-        return readers;
-      }
+      () => newCopyReaders(op)
     );
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
@@ -405,6 +430,7 @@ export async function replayRollbackUnbound(
       // segments).
       if (action === 'skip-mismatch' && result.failures === failuresBefore) {
         supersededSkips.add(op);
+        settledSkips.add(op);
       }
       // go-to-k/cdkd#7724: a re-adopt left to the re-run because a reader
       // still uses its new copy keeps that live copy recorded: the sweep may
@@ -603,7 +629,7 @@ export async function replayRollbackUnbound(
         undefined,
         movedIdCleanups,
         // go-to-k/cdkd#7736: kept while a reader whose revert failed uses it.
-        () => failedReadersOf(op)
+        () => newCopyReaders(op)
       );
       // A created resource left in place still names the new copy it reads,
       // which a later delete-new step then keeps (`usedByFailedRevert`).
@@ -727,7 +753,7 @@ export async function replaySingle(
   /** go-to-k/cdkd#6120: the replay's queue of ids a rollback `update()` moved off. */
   movedIdCleanups?: MovedIdCleanupQueue,
   /** go-to-k/cdkd#7724: see {@link ReplayOpScope.readersOnNewCopy}. */
-  readersOnNewCopy?: () => readonly string[]
+  readersOnNewCopy?: () => NewCopyReaders
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
   const { logger } = ctx;
