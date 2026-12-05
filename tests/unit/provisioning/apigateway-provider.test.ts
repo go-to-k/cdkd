@@ -1840,27 +1840,51 @@ describe('ApiGatewayProvider', () => {
         ]);
       });
 
-      it('reverts dropped CanarySetting scalar sub-fields to their CFn defaults while the block remains', async () => {
+      it('keeps CanarySetting scalar sub-fields dropped while the block remains, as CloudFormation does (#7776)', async () => {
+        const full = { PercentTraffic: 25, DeploymentId: 'deploy-canary', UseStageCache: true };
+        // Each member dropped alone, then all three: nothing is sent for any
+        // (pre-fix: `0` / `false` resets, and an empty deploymentId that API
+        // Gateway refuses).
+        for (const dropped of [
+          { DeploymentId: 'deploy-canary', UseStageCache: true },
+          { DeploymentId: 'deploy-canary', PercentTraffic: 25 },
+          { PercentTraffic: 25, UseStageCache: true },
+          { StageVariableOverrides: { flag: 'canary' } },
+        ]) {
+          mockSend.mockClear();
+          mockSend.mockResolvedValue({});
+          await provider.update(
+            'MyStage',
+            'prod',
+            resourceType,
+            { ...base, CanarySetting: { StageVariableOverrides: { flag: 'canary' }, ...dropped } },
+            { ...base, CanarySetting: { ...full, StageVariableOverrides: { flag: 'canary' } } }
+          );
+          expect(
+            mockSend.mock.calls.filter(
+              ([c]) => (c as { constructor: { name: string } }).constructor.name === 'UpdateStageCommand'
+            )
+          ).toEqual([]);
+        }
+      });
+
+      it('still patches a changed canary member beside a dropped one (#7776)', async () => {
         mockSend.mockResolvedValueOnce({});
 
         await provider.update(
           'MyStage',
           'prod',
           resourceType,
-          { ...base, CanarySetting: { DeploymentId: 'deploy-canary' } },
+          { ...base, CanarySetting: { DeploymentId: 'deploy-canary-2', UseStageCache: false } },
           {
             ...base,
-            CanarySetting: {
-              PercentTraffic: 25,
-              DeploymentId: 'deploy-canary',
-              UseStageCache: true,
-            },
+            CanarySetting: { PercentTraffic: 25, DeploymentId: 'deploy-canary', UseStageCache: true },
           }
         );
 
         const command = mockSend.mock.calls[0][0];
         expect(command.input.patchOperations).toEqual([
-          { op: 'replace', path: '/canarySettings/percentTraffic', value: '0' },
+          { op: 'replace', path: '/canarySettings/deploymentId', value: 'deploy-canary-2' },
           { op: 'replace', path: '/canarySettings/useStageCache', value: 'false' },
         ]);
       });
