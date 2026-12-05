@@ -386,6 +386,12 @@ const APIGW_STAGE_CASE: TypeCase = {
           'DocumentationVersion',
           'TracingEnabled',
         ]),
+        ...Object.fromEntries(
+          ['DeploymentId', 'PercentTraffic', 'UseStageCache'].map((member) => [
+            `update-remove:CanarySetting.${member}`,
+            `kept on removal while the CanarySetting block stays: CloudFormation keeps the live member (real CloudFormation A/B, go-to-k/cdkd#7776), so a removal-only update() sends nothing; only a rollback revert puts back the observed value (${APIGW_SRC}/stage.ts withKeptCanaryMembers)`,
+          ])
+        ),
       },
       expectedRemovalThrows: {
         ...apigwRequired(
