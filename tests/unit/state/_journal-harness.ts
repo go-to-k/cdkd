@@ -24,6 +24,7 @@ import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-reresolution.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { JournalS3, type Proc } from './_journal-s3.js';
 import { journalHooks } from './_journal-hooks.js';
 
@@ -66,7 +67,13 @@ export type Cmd =
     }
   | { kind: 'rollback'; crashAt: number; killWhen?: (step: string) => boolean }
   /** `cdkd destroy` (go-to-k/cdkd#7710), with the synthesized template. */
-  | { kind: 'destroy'; crashAt: number; killWhen?: (step: string) => boolean };
+  | {
+      kind: 'destroy';
+      crashAt: number;
+      killWhen?: (step: string) => boolean;
+      /** MBT: the logical ids whose delete AWS refuses (the model's DsKeep). */
+      failDeleteOf?: string[];
+    };
 
 interface Live {
   logicalId: string;
@@ -244,7 +251,13 @@ export function segId(seg: Pick<Segment, 'timestamp' | 'runId'>): string {
 const never = (): Promise<never> => new Promise<never>(() => undefined);
 
 /** The fake AWS, as one process's provider sees it. */
-function providerFor(world: World, proc: RunProc, failOn?: string, failMode = 'plain') {
+function providerFor(
+  world: World,
+  proc: RunProc,
+  failOn?: string,
+  failMode = 'plain',
+  failDeleteOf: readonly string[] = []
+) {
   const after = <T>(value: T): Promise<T> =>
     Promise.resolve().then(() => (proc.dead ? never() : value));
   return {
@@ -290,6 +303,15 @@ function providerFor(world: World, proc: RunProc, failOn?: string, failMode = 'p
     delete: async (logicalId: string, physicalId: string) => {
       if (proc.dead) return never();
       if (proc.kind === 'rollback') world.checkRollbackAct('delete', physicalId);
+      if (failDeleteOf.includes(logicalId)) {
+        throw new ProvisioningError(
+          `Failed to delete ${logicalId}: injected refusal`,
+          TYPE,
+          logicalId,
+          physicalId,
+          Object.assign(new Error('injected delete refusal'), { name: 'ValidationException' })
+        );
+      }
       world.aws.delete(physicalId);
       world.step(proc, `delete ${logicalId}=${physicalId}`);
       return after(undefined);
@@ -450,8 +472,8 @@ async function rollback(world: World, proc: RunProc) {
  * drives, with the stack's synthesized template. No record, nothing to do, as
  * the command skips such a stack.
  */
-async function destroy(world: World, proc: RunProc) {
-  journalHooks.provider = providerFor(world, proc);
+async function destroy(world: World, proc: RunProc, failDeleteOf: readonly string[] = []) {
+  journalHooks.provider = providerFor(world, proc, undefined, 'plain', failDeleteOf);
   const backend = backendFor(world, proc);
   const loaded = await backend.getState(STACK, REGION);
   if (loaded === null) {
@@ -513,7 +535,7 @@ export async function runCommand(world: World, cmd: Cmd, index: number): Promise
       ? deploy(world, proc, cmd)
       : cmd.kind === 'rollback'
         ? rollback(world, proc)
-        : destroy(world, proc)
+        : destroy(world, proc, cmd.failDeleteOf)
   ).then(
     () => 'ok' as const,
     (error: unknown) => {

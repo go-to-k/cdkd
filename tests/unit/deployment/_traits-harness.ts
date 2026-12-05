@@ -84,7 +84,11 @@ export type Cmd =
       /** Its dependencies (indices), so it can fail at any point. */
       failDeps: number[];
       /** A refusal armed for this command (trait 5 / 6). */
-      refuse: { target: number; copy: 'new' | 'old'; mode: 'sync' | 'read' } | null;
+      /**
+       * `create` (MBT): the create itself fails for an AWS reason after the
+       * destroy-then-create delete (a wrapped ValidationException), no refusal.
+       */
+      refuse: { target: number; copy: 'new' | 'old'; mode: 'sync' | 'read' | 'create' } | null;
       /** Environment ticks the scheduler interleaves (ms each). */
       envTicks: number[];
       /** `--no-rollback`: the failure is left for a later `cdkd rollback`. */
@@ -212,9 +216,18 @@ export class FakeAws {
   /** Every refusal fired, across commands (the MBT tests' code-side coverage). */
   everRefused: string[] = [];
 
+  /** Every provider call's outcome, by logical id, in order: `ok` or the refusal (MBT). */
+  opLog: Array<{ res: string; op: string; out: string }> = [];
+  private cur: { res: string; op: string } | undefined;
+  private effect(op: string, logicalId: string): void {
+    this.opLog.push({ res: logicalId, op, out: 'ok' });
+    this.onEffect?.(`${op} ${logicalId}`);
+  }
+
   private refuse(trait: string, error: Error): never {
     this.fired.refusals.push(trait);
     this.everRefused.push(trait);
+    this.opLog.push({ res: this.cur?.res ?? '?', op: this.cur?.op ?? '?', out: trait });
     throw error;
   }
 
@@ -254,9 +267,21 @@ export class FakeAws {
     }
   }
 
-  private refusalFor(logicalId: string, props: Record<string, unknown>, mode: 'sync' | 'read'): void {
+  private refusalFor(logicalId: string, props: Record<string, unknown>, mode: 'sync' | 'read' | 'create'): void {
     if (this.armed === null || this.armed.mode !== mode) return;
     if (logicalId !== lid(this.armed.target) || props['Key'] !== this.armedKey) return;
+    if (mode === 'create') {
+      this.refuse(
+        'createFail',
+        new ProvisioningError(
+          `Failed to create ${logicalId}`,
+          this.typeOf(logicalId),
+          logicalId,
+          undefined,
+          awsSdkError('1 validation error detected: Value at injected create failure', 'ValidationException')
+        )
+      );
+    }
     this.fired.refusedReplacement = true;
     if (this.failedCreate.has(logicalId)) this.fired.lostBeforeRefusal = true;
     this.refuse(
@@ -280,20 +305,23 @@ export class FakeAws {
   // The provider surface.
 
   refuseCreate(logicalId: string, _type: string, props: Record<string, unknown>): void {
+    this.cur = { res: logicalId, op: 'pre' };
     this.refusalFor(logicalId, props, 'sync');
   }
 
   async refuseCreateAfterReads(logicalId: string, _type: string, props: Record<string, unknown>): Promise<void> {
     await this.step(`read ${logicalId}`);
+    this.cur = { res: logicalId, op: 'preR' };
     this.refusalFor(logicalId, props, 'read');
   }
 
   async create(logicalId: string, type: string, props: Record<string, unknown>) {
     await this.step(`create ${logicalId}`);
+    this.cur = { res: logicalId, op: 'create' };
     try {
       const made = this.createNow(logicalId, type, props);
       this.failedCreate.delete(logicalId);
-      this.onEffect?.(`create ${logicalId}`);
+      this.effect('create', logicalId);
       return made;
     } catch (error) {
       if (!this.fired.refusedReplacement) this.failedCreate.add(logicalId);
@@ -317,6 +345,7 @@ export class FakeAws {
     // The provider mirrors its refusals inside create (provider.ts contract).
     this.refusalFor(logicalId, props, 'sync');
     this.refusalFor(logicalId, props, 'read');
+    this.refusalFor(logicalId, props, 'create');
     if (logicalId === FAIL) {
       this.refuse(
         'fail',
@@ -359,6 +388,7 @@ export class FakeAws {
 
   async update(logicalId: string, physicalId: string, _type: string, props: Record<string, unknown>) {
     await this.step(`update ${logicalId}`);
+    this.cur = { res: logicalId, op: 'update' };
     const l = this.live.get(physicalId);
     if (l === undefined || !['pending', 'active'].includes(this.status(l))) {
       throw awsSdkError(`Resource ${physicalId} was not found`, 'ResourceNotFoundException');
@@ -368,14 +398,15 @@ export class FakeAws {
     l.refs = refs;
     this.updates.push(logicalId);
     this.onUpdate?.(logicalId);
-    this.onEffect?.(`update ${logicalId}`);
+    this.effect('update', logicalId);
     return { physicalId, wasReplaced: false, attributes: {} };
   }
 
   async delete(logicalId: string, physicalId: string): Promise<void> {
     await this.step(`delete ${logicalId}`);
+    this.cur = { res: logicalId, op: 'delete' };
     this.deleteNow(logicalId, physicalId);
-    this.onEffect?.(`delete ${logicalId}`);
+    this.effect('delete', logicalId);
   }
 
   /** One delete call: refused (trait 4), or applied (DELETING under trait 2). */
@@ -413,6 +444,7 @@ export class FakeAws {
     const l = [...this.live.values()].find((x) => x.physicalId.endsWith(`:evaluator/${id}`));
     const logicalId = id.replace(/-\d+$/, '');
     await this.step(`DeleteEvaluator ${logicalId}`);
+    this.cur = { res: logicalId, op: 'delete' };
     if (l === undefined || ['gone', 'deleting'].includes(this.status(l))) {
       throw new ResourceNotFoundException({ $metadata: { httpStatusCode: 404 }, message: 'Evaluator not found' });
     }
@@ -429,7 +461,7 @@ export class FakeAws {
       );
     }
     this.deleteNow(logicalId, l.physicalId);
-    this.onEffect?.(`delete ${logicalId}`);
+    this.effect('delete', logicalId);
     // An accepted delete is in flight for the window; a refused one is not.
     this.firstEvaluatorDelete ??= { logicalId, at: this.clock };
     return {};
@@ -463,6 +495,8 @@ export function physicalIds(value: unknown, out = new Set<string>()): Set<string
 }
 
 export class World {
+  /** Where each command's provider calls start in `aws.opLog` (MBT). */
+  cmdLogStarts: number[] = [];
   readonly s3: JournalS3;
   readonly aws: FakeAws;
   readonly violations: string[] = [];
@@ -757,7 +791,7 @@ export function diffFor(world: World, template: CloudFormationTemplate) {
  * itself the violation, not an excuse.
  */
 export function refusedPermanently(fired: Fired): boolean {
-  return fired.refusals.some((r) => ['refuse', 'refuseRead', 'inuseLive', 'staleOld'].includes(r));
+  return fired.refusals.some((r) => ['refuse', 'refuseRead', 'inuseLive', 'staleOld', 'createFail'].includes(r));
 }
 
 /** Whether every window in the scenario is SHORT (the model's Bound). */
@@ -1309,6 +1343,7 @@ export async function runWorld(sc: Scenario, s: fc.Scheduler, onWorld?: (world: 
 
 export async function runCommands(world: World, sc: Scenario, s: fc.Scheduler): Promise<World> {
   for (const [i, cmd] of sc.cmds.entries()) {
+    world.cmdLogStarts.push(world.aws.opLog.length);
     world.aws.failedCreate = new Set();
     world.aws.firstEvaluatorDelete = undefined;
     if (cmd.kind === 'deploy') await deploy(world, cmd, s, i);

@@ -181,35 +181,66 @@ the Init's arm). The traces are committed. CI's `tla-models` job runs
 they are regenerated. The unit suite only checks that each file parses and
 names known labels (`tests/unit/scripts/tla-mbt-fixtures.test.ts`).
 
-**Mapping to the code.** Each model's mapper fails a trace with a label it
-does not know. An abstract label (one with no harness step of its own) is
-mapped explicitly, with the reason: the `VOCABULARY` in
-`tests/unit/deployment/_mbt.ts`, and `UNMAPPED` in the traits test.
+**Mapping to the code.** The core check is that the CODE TOOK THE TRACE'S
+PATH, not only that its end state holds the invariants. Each model's mapper
+fails a trace on a label it does not know, on a step the code does not take,
+and on a state that differs from the model's. A label with no harness step of
+its own is mapped explicitly, with the reason (`VOCABULARY` in
+`tests/unit/deployment/_mbt.ts`).
+
+Some model behaviors the harness cannot take: the model lets a per-resource
+save race the next op, while in the harness it always lands first. The
+generator filters those out where it draws the coverage sample (`FILTERS` in
+`scripts/tla-mbt.ts`). Each target that only such a behavior reaches is written
+to `targets.unrealizable` with its rule, and the rule's reason is in
+`targets.rules`.
 
 - `mbt-journal.test.ts`, on the journal crash-consistency harness
-  (`tests/unit/state/_journal-harness.ts`). The trace splits into deploy,
-  rollback and destroy commands. A deploy changes the model's `todo` and runs
-  its ops one at a time in the model's order, with the op that `Fail` picks
-  failing. A `Crash` kills the process right after the harness step of the
-  model's last effect before it. Each effect label has an anchor (an S3 write
-  or a fake AWS call), matched in the model's order, or in any order when the
-  code never takes the model's order: the model lets a per-resource save race
-  the next op.
-- `mbt-segments.test.ts`, on the traits harness. The Init is the (F) history
-  (two kept segments replacing R0, with R1 reading it). Each run is one
-  `cdkd rollback`, and an `Interrupt` fires SIGINT right after the code's
-  effect of the step before it: R0's re-create, R1's update, or the journal
-  pop.
-- `mbt-traits.test.ts`, on the traits harness. This model's nondeterminism is
-  its Init (AWS traits, arm, F failing) and the path after the forward
-  deploy, so a trace maps to ONE scenario, and the code's retries follow from
-  the fake AWS's traits. Two arms are not mapped; `UNMAPPED` gives the reason
-  for each.
+  (`tests/unit/state/_journal-harness.ts`).
+  - The trace splits into deploy, rollback and destroy commands. A deploy
+    changes the model's `todo` and runs its ops one at a time in the model's
+    order, with the op that `Fail` picks failing. A `DsKeep` destroy is refused
+    the deletes the model did not make.
+  - Every effect label has an anchor: the S3 write or fake AWS call it is,
+    checked against the state the write left. Anchors must land in the
+    model's order. A `Crash` kills the process right after the last one, and
+    so does the end of a trace mid-command. An AWS call the model did not make
+    is a divergence.
+  - After each command, the record, each resource's physical id, the journal
+    length, the ledger and the live AWS set must equal the model's. There is
+    one tolerance: a destroy may let go of the intent of a create it deleted.
+  - One divergence is named and counted: the model's rollback and destroy act
+    on their ops in any order, while the code's plan fixes one
+    (`act-order`). A witness never takes it.
+- `mbt-segments.test.ts`, on the traits harness.
+  - The Init is the (F) history: two kept segments replacing R0, with R1
+    reading it. Each run is one `cdkd rollback`.
+  - The code's effects in a run (R0's delete and re-create, R1's update, the
+    journal pop) must equal the model's steps' effects. An `Interrupt` fires
+    SIGINT right after the last of them.
+  - After each run, the number of segments left, whether R1 names R0's
+    recorded copy, and whether that copy is live must equal the model's.
+- `mbt-traits.test.ts`, on the traits harness.
+  - The Init (AWS traits, arm, F failing) and the path pick one scenario.
+    Every arm is mapped, including rbFail (a create that fails after the
+    delete, `mode: 'create'`) and rbLost refused for now (`staleOld`).
+  - Each `Step` is then compared with the fake AWS's per-resource log of
+    provider calls and their outcomes (ok, retried, failed, refused), in
+    order. Repeats of one outcome count as one, because the number of retries
+    follows from the clock, not from the path.
+  - A behavior that ends before the run does is compared as a prefix: a
+    witness at its bug, or a sample cut short.
+  - What the harness has no step for is named: an evaluator-only sibling
+    conflict (`UNREALIZABLE`), and a history call of the (G) shape (`ignore`).
 
-Each test asserts its harness's invariants, the same ones its property test
-asserts, and each asserts a floor on the labels and label pairs the code
-realized: an effect counts once its harness step landed, and only traces from
-the coverage sample count.
+A witness is checked up to its violating step. `R-7619-prefix` and
+`R-7632-prefix` are checked up to their replace phase, because their pre-fix
+path sends the delete that the fixed pre-flight refuses first. Each test then
+asserts its harness's invariants, the same ones its property test asserts. The
+floors are what the model offers: every target label and label pair must be
+realized by a trace that took its path, witnesses included, except the named
+ones. Labels no provider call stands for are never counted: the Init, a free
+AWS tick, and a pre-flight that passes.
 
 **What each technique covers.**
 

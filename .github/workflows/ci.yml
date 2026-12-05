@@ -583,8 +583,10 @@ jobs:
   # path filter on the modelled files would miss drift arriving through a
   # dependency. A few minutes, in parallel with check-build-test.
   #
-  # The bug-reproducing configs (`run.sh bugs`) are NOT run: each reports a
-  # violation until its fix merges.
+  # `run.sh bugs` (every bug-reproducing and assumption config) is NOT run.
+  # The `-prefix` witnesses of the journal, segments and traits models are:
+  # `run.sh mbt all check` model-checks each one again to compare its
+  # counterexample with the committed MBT trace.
   tla-models:
     runs-on: ubuntu-latest
     timeout-minutes: 25

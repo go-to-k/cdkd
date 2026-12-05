@@ -24,7 +24,13 @@ export interface Trace {
 export interface TraceFile {
   model: string;
   generatedBy: string;
-  targets: { labels: string[]; pairs: string[] };
+  targets: {
+    labels: string[];
+    pairs: string[];
+    /** Targets only behaviors the harness cannot take reach, with the rule(s) (`rules`). */
+    unrealizable: Record<string, string>;
+    rules: Record<string, string>;
+  };
   traces: Trace[];
 }
 
@@ -69,7 +75,7 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits', Record<string
     DsDel: 'effect: the fake AWS delete of a recorded or journaled resource',
     DsToken: 'effect: the fake AWS delete of a create only the ledger names',
     DsDeleteState: 'effect: the state.json DELETE (the ledger and journal go with it)',
-    DsKeep: 'abstract: the destroy ends keeping the record; nothing more is written',
+    DsKeep: 'the destroy ends keeping the record: AWS refuses every delete the model did not make (failDeleteOf)',
   },
   segments: {
     Init: 'two kept segments of delete-first replacements of P with C reading P (the (F) history)',

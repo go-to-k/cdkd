@@ -1,5 +1,5 @@
 {"model":"segments","generatedBy":"specs/tla/run.sh mbt segments",
-"targets":{"labels":["Init","Interrupt","Rerun","StepC","StepP"],"pairs":["Interrupt > Rerun","Rerun > StepP","StepC > Interrupt","StepC > StepP","StepP > Interrupt","StepP > StepC"]},
+"targets":{"labels":["Init","Interrupt","Rerun","StepC","StepP"],"pairs":["Interrupt > Rerun","Rerun > StepP","StepC > Interrupt","StepC > StepP","StepP > Interrupt","StepP > StepC"],"unrealizable":{},"rules":{}},
 "traces":[
   {"kind":"witness","config":"segments/S-7746-persist-prefix","violates":"ReplayConverges","steps":[
     {"action":"Init","state":{"copyOf":[0,0,0,0,0,0,0,0,0,0],"cref":3,"failed":false,"interrupts":0,"live":[3],"moves":[0,0,0,0,0,0,0,0,0,0],"next":4,"phase":"P","recP":3,"runs":1,"segs":[{"old":1,"new":2,"cOld":1,"rm":[0,0,0,0,0,0,0,0,0,0]},{"old":2,"new":3,"cOld":2,"rm":[0,0,0,0,0,0,0,0,0,0]}]},"label":"Init"},

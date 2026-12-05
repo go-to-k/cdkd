@@ -47,7 +47,13 @@ export interface Trace {
 export interface TraceFile {
   model: string;
   generatedBy: string;
-  targets: { labels: string[]; pairs: string[] };
+  targets: {
+    labels: string[];
+    pairs: string[];
+    /** Targets only behaviors the harness cannot take reach, with the rule(s). */
+    unrealizable: Record<string, string>;
+    rules: Record<string, string>;
+  };
   traces: Trace[];
 }
 
@@ -180,10 +186,9 @@ const LABELLERS: Record<string, Labeller> = {
     // which TLC 1.7.4 reports as the enclosing `Next`: the only such step.
     if (action === 'Next' || action === 'RbAct') {
       // Acted (a delete or revert sent) or skipped (record moved on).
-      return JSON.stringify(after['aws']) !== JSON.stringify(before['aws']) ||
-        JSON.stringify(after['props']) !== JSON.stringify(before['props'])
-        ? 'RbAct:acted'
-        : 'RbAct:skipped';
+      // Acted: the op is pending its save (`rbPend`), even when AWS already
+      // lost the resource; skipped: the op left `rbOps` with nothing sent.
+      return JSON.stringify(after['rbPend']) !== JSON.stringify(before['rbPend']) ? 'RbAct:acted' : 'RbAct:skipped';
     }
     if (action === 'Create') {
       return after['nextPid'] === before['nextPid'] ? 'Create:handedBack' : 'Create:new';
@@ -192,6 +197,92 @@ const LABELLERS: Record<string, Labeller> = {
   },
   segments: (action, before) => (before === undefined ? 'Init' : action),
 };
+
+// --------------------------------------------------------------- filters
+/**
+ * Model steps the code's harness cannot take, per model: a coverage trace is
+ * drawn only from behaviors that avoid them, and a target only such behaviors
+ * reach is listed as unrealizable with the rule's reason. A small automaton
+ * (`auto`, a string) carries what a rule needs from earlier steps.
+ */
+interface StepFilter {
+  reasons: Record<string, string>;
+  step: (
+    auto: string,
+    label: string,
+    before: TlaState,
+    after: TlaState
+  ) => { auto: string } | { reject: string };
+}
+
+const listOf = (v: TlaValue | undefined): TlaValue[] => (Array.isArray(v) ? v : []);
+const mapOf = (v: TlaValue | undefined): Record<string, TlaValue> =>
+  v !== undefined && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const FILTERS: Record<string, StepFilter> = {
+  journal: {
+    reasons: {
+      'save-after-each-op':
+        "a deploy's next op (or ledger write) before the per-resource save of the previous one lands: in the harness that save lands first (execute.ts saveStateAfterResource)",
+      'ledger-write-ahead':
+        "a ledger intent followed by another resource's op: the code writes a resource's intent right before its own create (create-token-ledger.ts)",
+      'destroy-keeps-emptied-record':
+        'a destroy that keeps the record with nothing live left to refuse: the harness has no failure to give it, so the code deletes the record',
+    },
+    step: (auto, label, before, after) => {
+      const op = label === 'LedgerPut' || label.startsWith('Create') || label === 'Update';
+      if (op && before['pc'] === 'run' && before['unsaved'] === true) return { reject: 'save-after-each-op' };
+      if (label === 'LedgerPut') {
+        if (auto !== '') return { reject: 'ledger-write-ahead' };
+        const added = listOf(after['ledger']).find((r) => !listOf(before['ledger']).includes(r));
+        return { auto: String(added) };
+      }
+      if (label.startsWith('Create')) {
+        const made = Object.keys(mapOf(after['mem'])).find((r) => mapOf(before['mem'])[r] === 0 && mapOf(after['mem'])[r] !== 0);
+        if (auto !== '' && made !== auto) return { reject: 'ledger-write-ahead' };
+        return { auto: '' };
+      }
+      if (label === 'Update' && auto !== '') return { reject: 'ledger-write-ahead' };
+      if (label === 'DsKeep') {
+        // Nothing live the destroy could fail on.
+        if (listOf(before['aws']).length === 0) return { reject: 'destroy-keeps-emptied-record' };
+      }
+      return { auto: label === 'Fail' || label === 'Crash' || label === 'DeployStart' ? '' : auto };
+    },
+  },
+};
+
+/** The behaviors of `g` that `filter` admits (rules in `relax` admitted too), as a graph. */
+function filtered(g: Graph, filter: StepFilter | undefined, label: Labeller, relax: ReadonlySet<string>): Graph {
+  if (filter === undefined) return g;
+  const states: TlaState[] = [];
+  const out: Graph['out'] = [];
+  const ids = new Map<string, number>();
+  const node = (s: number, auto: string): number => {
+    const key = `${s}|${auto}`;
+    let n = ids.get(key);
+    if (n === undefined) {
+      n = states.length;
+      ids.set(key, n);
+      states.push(g.states[s]!);
+      out.push([]);
+      queue.push([s, auto, n]);
+    }
+    return n;
+  };
+  const queue: Array<[number, string, number]> = [];
+  const inits = g.inits.map((s) => node(s, ''));
+  for (let q = 0; q < queue.length; q++) {
+    const [s, auto, n] = queue[q]!;
+    for (const e of g.out[s]!) {
+      if (e.to === s) continue;
+      const res = filter.step(auto, label(e.action, g.states[s], g.states[e.to]!), g.states[s]!, g.states[e.to]!);
+      if ('reject' in res && !relax.has(res.reject)) continue;
+      out[n]!.push({ to: node(e.to, 'auto' in res ? res.auto : auto), action: e.action });
+    }
+  }
+  return { states, inits, out };
+}
 
 // ------------------------------------------------------------ TLC -tool output
 /** The counterexample of one `-tool` run: its violated invariant and its steps. */
@@ -287,7 +378,8 @@ function labelled(model: string, raw: Array<{ action: string; state: TlaState }>
 }
 
 /** Coverage traces over `g`: every label and every consecutive label pair. */
-function coverage(model: string, config: string, g: Graph): { traces: Trace[]; labels: string[]; pairs: string[] } {
+/** The shortest behavior that ends in each target (label or label pair) of `g`. */
+function candidatesOf(model: string, g: Graph): Map<string, Array<{ state: number; action: string }>> {
   const label = LABELLERS[model]!;
   const { dist, parent } = bfs(g);
   const edgeLabel = (u: number, e: { to: number; action: string }): string => label(e.action, g.states[u], g.states[e.to]!);
@@ -315,6 +407,29 @@ function coverage(model: string, config: string, g: Graph): { traces: Trace[]; l
         if (dist[b.from] === Infinity) continue;
         offer(`P:${b.lab} > ${a.lab}`, [...pathTo(parent, b.from), { state: a.from, action: b.action }, { state: v, action: a.action }]);
       }
+    }
+  }
+  return best;
+}
+
+function coverage(
+  model: string,
+  config: string,
+  full: Graph
+): { traces: Trace[]; labels: string[]; pairs: string[]; unrealizable: Record<string, string> } {
+  const label = LABELLERS[model]!;
+  const filter = FILTERS[model];
+  const offered = candidatesOf(model, full);
+  const g = filtered(full, filter, label, new Set());
+  const best = candidatesOf(model, g);
+  // A target only a filtered-out behavior reaches: named with the rule(s) that admit it.
+  const unrealizable: Record<string, string> = {};
+  const missing = [...offered.keys()].filter((t) => !best.has(t)).sort();
+  if (missing.length > 0 && filter !== undefined) {
+    const by = Object.keys(filter.reasons).map((rule) => ({ rule, reach: candidatesOf(model, filtered(full, filter, label, new Set([rule]))) }));
+    for (const t of missing) {
+      const rules = by.filter((b) => b.reach.has(t)).map((b) => b.rule);
+      unrealizable[t.slice(2)] = rules.length > 0 ? rules.join(', ') : Object.keys(filter.reasons).join(' + ');
     }
   }
   const targetsOf = (path: Array<{ state: number; action: string }>): Set<string> => {
@@ -347,11 +462,12 @@ function coverage(model: string, config: string, g: Graph): { traces: Trace[]; l
       steps: labelled(model, pick.path.map((p) => ({ action: p.action, state: g.states[p.state]! }))),
     });
   }
-  const all = [...best.keys()].sort();
+  const all = [...offered.keys()].sort();
   return {
     traces: chosen,
     labels: all.filter((t) => t.startsWith('L:')).map((t) => t.slice(2)),
     pairs: all.filter((t) => t.startsWith('P:')).map((t) => t.slice(2)),
+    unrealizable,
   };
 }
 
@@ -386,7 +502,7 @@ function main(): void {
   const file: TraceFile = {
     model,
     generatedBy: `specs/tla/run.sh mbt ${model}`,
-    targets: { labels: cov.labels, pairs: cov.pairs },
+    targets: { labels: cov.labels, pairs: cov.pairs, unrealizable: cov.unrealizable, rules: FILTERS[model]?.reasons ?? {} },
     traces: [...traces, ...cov.traces],
   };
   process.stdout.write(serialize(file));
