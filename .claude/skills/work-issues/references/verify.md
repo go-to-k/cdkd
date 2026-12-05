@@ -171,11 +171,12 @@ restored by hand. The pre-fix run can mint resources the fixture's sweep cannot
 name: scan the account by stack prefix and resource family too. Probe each HALF
 of a multi-part fix separately (per-resource checks collect FAILs and exit
 after the last, #6169; a DEPLOY failure stops the run: drop that phase to prove
-the next; a FAIL that exits hides the later arms: a throwaway copy that prints
-and continues, then each arm on a clean stack, as a pre-fix arm's residue skews
-the next (#7751); where the kept half WAITS for the dropped call's effect, the RED is
+the next; where the kept half WAITS for the dropped call's effect, the RED is
 that wait's timeout, before any assertion — budget it, #5657), and add a
-NEGATIVE CONTROL. Where the fix SKIPS
+NEGATIVE CONTROL. A fixture that EXITS at its first failing check proves only
+its first new arm: probe the rest from a throwaway copy that prints each FAIL
+and continues, then each arm alone on a clean stack, because an earlier
+pre-fix arm's leftovers skew the next (#7751). Where the fix SKIPS
 something, give the fixture a second, ORDINARY difference — a phase redeploying
 a byte-identical template diffs as `NO_CHANGE` and never reads the flag under
 test. More vacuity shapes:
