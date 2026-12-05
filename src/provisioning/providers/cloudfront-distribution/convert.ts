@@ -5,7 +5,12 @@ import {
   TOP_LEVEL_CFN_TO_SDK,
   CACHE_BEHAVIOR_QUANTITY_FIELDS,
   TRUSTED_SIGNER_FIELDS,
+  LEGACY_TTL_DEFAULTS,
+  CFN_DEFAULT_ERROR_CACHING_MIN_TTL,
 } from './shared.js';
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Convert CDK/CloudFormation DistributionConfig format to SDK format.
@@ -41,6 +46,18 @@ export function convertToSdkFormat(
         delete viewerCertificate[cfnKey];
       }
     }
+    // go-to-k/cdkd#7741: UpdateDistribution refuses a ViewerCertificate without
+    // MinimumProtocolVersion ("You must specify MinimumProtocolVersion"), where
+    // CloudFormation applies TLSv1 — the only value CloudFront holds for the
+    // default certificate. A custom certificate has no CloudFormation default,
+    // so it is left as declared.
+    if (
+      (viewerCertificate['CloudFrontDefaultCertificate'] === true ||
+        viewerCertificate['CloudFrontDefaultCertificate'] === 'true') &&
+      viewerCertificate['MinimumProtocolVersion'] === undefined
+    ) {
+      viewerCertificate['MinimumProtocolVersion'] = 'TLSv1';
+    }
     result['ViewerCertificate'] = viewerCertificate;
   }
 
@@ -56,7 +73,16 @@ export function convertToSdkFormat(
         delete geo['Locations'];
       }
       if (geo['Quantity'] === undefined) {
-        geo['Quantity'] = Array.isArray(geo['Items']) ? (geo['Items'] as unknown[]).length : 0;
+        if (Array.isArray(geo['Items'])) {
+          geo['Quantity'] = (geo['Items'] as unknown[]).length;
+        } else {
+          // go-to-k/cdkd#7741: with no `Locations` at all, CloudFormation ends
+          // on `RestrictionType: none` whatever type the template names (a
+          // whitelist / blacklist of zero locations is refused as "invalid
+          // Restriction parameters"), measured us-east-1, 2026-12-05.
+          geo['RestrictionType'] = 'none';
+          geo['Quantity'] = 0;
+        }
       }
       restrictions['GeoRestriction'] = geo;
     }
@@ -80,6 +106,22 @@ export function convertToSdkFormat(
     if (result[field] !== undefined) {
       result[field] = this.wrapWithQuantity(result[field]);
     }
+  }
+
+  // go-to-k/cdkd#7741: a custom error response without ErrorCachingMinTTL is
+  // refused ("The specified list of custom error responses does not exist or
+  // is not valid"); CloudFormation sends its 300-second default. Copied
+  // first, as above: the input may be caller-owned.
+  if (isObject(result['CustomErrorResponses'])) {
+    const errorResponses = { ...result['CustomErrorResponses'] };
+    if (Array.isArray(errorResponses['Items'])) {
+      errorResponses['Items'] = (errorResponses['Items'] as unknown[]).map((item) =>
+        isObject(item) && item['ErrorCachingMinTTL'] === undefined
+          ? { ...item, ErrorCachingMinTTL: CFN_DEFAULT_ERROR_CACHING_MIN_TTL }
+          : item
+      );
+    }
+    result['CustomErrorResponses'] = errorResponses;
   }
 
   // Convert nested Quantity + Items fields inside DefaultCacheBehavior
@@ -132,7 +174,10 @@ export function convertToSdkFormat(
  * Lossiness note: the conversion is NOT perfectly lossless because
  * `convertToSdkFormat` injects SDK-required defaults the CFn template may
  * omit (`Comment: ''`, `Logging.{Enabled,IncludeCookies,Prefix}`,
- * `CustomOriginConfig.HTTP{,S}Port`). Those defaults are preserved on the
+ * `CustomOriginConfig.HTTP{,S}Port`, and the CloudFormation defaults of
+ * go-to-k/cdkd#7741: legacy TTLs and forwarded values, `ErrorCachingMinTTL`,
+ * the S3 origin's `OriginAccessIdentity`, `MinimumProtocolVersion`, a
+ * location-less GeoRestriction). Those defaults are preserved on the
  * inverted side, which is correct for the drift comparator: the
  * deploy-time observed baseline (also produced by THIS method) carries the
  * same defaults, so they compare equal. They would only matter against the
@@ -432,7 +477,37 @@ export function convertCacheBehavior(
     delete result['CachedMethods'];
   }
 
+  fillLegacyCacheDefaults(result);
+
   return result;
+}
+
+/**
+ * go-to-k/cdkd#7741: the legacy cache settings of a behavior with no cache
+ * policy are optional in CloudFormation but REQUIRED by the API ("The
+ * parameter MinTTL is required.", "The parameter Header settings is
+ * required.", `forwardedValues.cookies` "Member must not be null"), on create
+ * and on every update. CloudFormation fills each omitted one with its default;
+ * the values below are what it recorded (measured us-east-1, 2026-12-05).
+ * A behavior WITH a `CachePolicyId` gets no TTL: the API forbids the legacy
+ * TTLs beside a cache policy. Absent-only, mutating the caller's copy.
+ */
+function fillLegacyCacheDefaults(behavior: Record<string, unknown>): void {
+  const cachePolicyId = behavior['CachePolicyId'];
+  if (cachePolicyId === undefined || cachePolicyId === '') {
+    for (const [key, value] of Object.entries(LEGACY_TTL_DEFAULTS)) {
+      if (behavior[key] === undefined) behavior[key] = value;
+    }
+  }
+  if (isObject(behavior['ForwardedValues'])) {
+    const forwarded = { ...behavior['ForwardedValues'] };
+    if (forwarded['Headers'] === undefined) forwarded['Headers'] = { Quantity: 0, Items: [] };
+    if (forwarded['QueryStringCacheKeys'] === undefined) {
+      forwarded['QueryStringCacheKeys'] = { Quantity: 0, Items: [] };
+    }
+    if (forwarded['Cookies'] === undefined) forwarded['Cookies'] = { Forward: 'none' };
+    behavior['ForwardedValues'] = forwarded;
+  }
 }
 
 /**
@@ -461,7 +536,17 @@ export function convertOrigin(
     result['CustomHeaders'] = this.wrapWithQuantity(result['CustomHeaders']);
   }
 
-  // S3OriginConfig does not need Quantity wrapping (it's a simple object)
+  // S3OriginConfig does not need Quantity wrapping (it's a simple object), but
+  // the API refuses one without OriginAccessIdentity ("Member must not be
+  // null"), where CloudFormation sends its '' default (go-to-k/cdkd#7741).
+  if (isObject(result['S3OriginConfig'])) {
+    const s3OriginConfig = { ...result['S3OriginConfig'] };
+    if (s3OriginConfig['OriginAccessIdentity'] === undefined) {
+      s3OriginConfig['OriginAccessIdentity'] = '';
+    }
+    result['S3OriginConfig'] = s3OriginConfig;
+  }
+
   // CustomOriginConfig.OriginSslProtocols uses Quantity + Items
   if (result['CustomOriginConfig'] && typeof result['CustomOriginConfig'] === 'object') {
     const customOriginConfig = { ...(result['CustomOriginConfig'] as Record<string, unknown>) };

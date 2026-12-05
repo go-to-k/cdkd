@@ -1146,7 +1146,10 @@ describe('CloudFrontDistributionProvider', () => {
         previous
       );
       const sent1 = mockSend.mock.calls[1][0].input.DistributionConfig;
-      expect(sent1.ViewerCertificate).toEqual({ CloudFrontDefaultCertificate: true });
+      expect(sent1.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: true,
+        MinimumProtocolVersion: 'TLSv1',
+      });
 
       // Mutating the first payload's reset object must not leak into the
       // next update's reset (REMOVAL_RESET_DEFAULTS entries are cloned).
@@ -1160,7 +1163,10 @@ describe('CloudFrontDistributionProvider', () => {
         previous
       );
       const sent2 = mockSend.mock.calls[4][0].input.DistributionConfig;
-      expect(sent2.ViewerCertificate).toEqual({ CloudFrontDefaultCertificate: true });
+      expect(sent2.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: true,
+        MinimumProtocolVersion: 'TLSv1',
+      });
     });
 
     it('no previous DistributionConfig at all (post-import state): live members preserved, nothing reset', async () => {

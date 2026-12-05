@@ -1320,6 +1320,7 @@
           "literal"
         ],
         "s3-cloudfront": [
+          "l1",
           "l2",
           "literal"
         ],

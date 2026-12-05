@@ -260,12 +260,16 @@ const DISTRIBUTION_FULL: Bag = {
 const MEMBER_WHOLE_FROM_NEXT =
   'a carried DistributionConfig member is sent whole from next over the live config, so a nested removal is delivered by next alone (`mergeUpdateConfig`, cloudfront-distribution/update-config.ts)';
 
-// A custom origin's OriginSSLProtocols removed from the template is the one
-// nested removal that is NOT silent: the update keeps the LIVE value of the
-// origin with the same Id (the arm's live config is built from the previous
-// bag), so whether prev held it changes what is sent (go-to-k/cdkd#6490).
+// The nested removals that are NOT silent: the update keeps the LIVE value
+// (the arm's live config is built from the previous bag), so whether prev held
+// it changes what is sent. A custom origin's OriginSSLProtocols keeps that of
+// the origin with the same Id (go-to-k/cdkd#6490); a Lambda@Edge association's
+// IncludeBody keeps that of the association with the same event type on the
+// behavior with the same path pattern, as CloudFormation does (go-to-k/cdkd#7742).
 const LIVE_KEPT_ON_REMOVAL = new Set([
   'DistributionConfig.Origins.0.CustomOriginConfig.OriginSSLProtocols',
+  'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.0.IncludeBody',
+  'DistributionConfig.CacheBehaviors.0.LambdaFunctionAssociations.0.IncludeBody',
 ]);
 
 const nestedUpdateRemoves = Object.fromEntries(
