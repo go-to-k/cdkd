@@ -159,7 +159,7 @@ describe('Table SSE key change without SSEType (go-to-k/cdkd#7753)', () => {
     ).rejects.toThrow(/without SSEType/);
   });
 
-  it('does not refuse an untyped key the edit keeps, and sends it with SSEType KMS', async () => {
+  it('does not refuse an untyped key the edit keeps, and sends no SSE call for it (#7744: an unchanged key as compared)', async () => {
     mockSend.mockResolvedValue({
       Table: { TableName: 'tb', TableStatus: 'ACTIVE', SSEDescription: { Status: 'ENABLED', SSEType: 'KMS', KMSMasterKeyArn: K2 } },
     });
@@ -170,7 +170,7 @@ describe('Table SSE key change without SSEType (go-to-k/cdkd#7753)', () => {
       props({ SSEEnabled: true, KMSMasterKeyId: 'alias/k' }),
       props({ SSEEnabled: 'true', KMSMasterKeyId: 'alias/k' })
     );
-    expect(sseSends()).toEqual([{ Enabled: true, SSEType: 'KMS', KMSMasterKeyId: 'alias/k' }]);
+    expect(sseSends()).toEqual([]);
   });
 
   it.each([
