@@ -2,8 +2,8 @@
 
 ## 6. Checks + PR (per lane)
 
-**Nothing blocks a commit on these checks**, but they are required; CI,
-`integ-destroy` and `tla-sync` gate the merge (`/tla-sync` in the lane when
+**Nothing blocks a commit on these checks**, but they are required; CI and
+`.claude/hooks/*-gate.sh` gate the merge (`/tla-sync` in the lane when
 `markgate status tla-sync --explain` lists a scope, #7716).
 
 ```
