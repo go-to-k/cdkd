@@ -9,15 +9,15 @@
  *
  * Mapping (README "Model-based testing"): a trace splits into commands at
  * DeployStart / RbStart / DsStart. A deploy's changed set is the model's
- * `todo`; its ops run one at a time in the model's order (`order`), the op a
- * `Fail` picks fails (`early` before its ledger write when the model wrote
- * none, else after it); a `SettleDelFail` makes the journal DELETE fail. A
- * `Crash` kills the process right after the harness step of the model's last
- * effect before it (each effect label's anchor, matched in order and allowing
- * the code's extra writes between them); a crash before any effect runs
- * nothing (a process that wrote nothing leaves nothing). A command the trace
- * cuts off runs to its end. A crash point the code never reaches fails the
- * trace: the model and the code disagree on what the command does.
+ * `todo`; every op runs at once and the `scheduler` releases each write and
+ * provider call at its model step (#7759), the op a `Fail` picks failing
+ * (`early` before its ledger write when the model wrote none, else after
+ * it); a `SettleDelFail` makes the journal DELETE fail. A `Crash` (or the
+ * trace's end mid-command) kills the process there. A rollback or destroy
+ * is killed right after the harness step of the model's last effect before
+ * its crash. A crash before any effect runs nothing. A step the code never
+ * reaches, a call the model did not make, or a state that differs from the
+ * model's fails the trace.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { runCommand, World, type Cmd } from '../state/_journal-harness.js';
@@ -185,7 +185,7 @@ function anchorOf(step: TraceStep, before: TlaState): Anchor | undefined {
 interface Planned {
   cmd: Cmd;
   /** The labels of the command's steps, in order (with their anchors and resources). */
-  steps: Array<{ label: string; anchor?: Anchor; res?: string }>;
+  steps: Array<{ label: string; anchor?: Anchor; res?: string; state: TlaState }>;
   crashed: boolean;
   /** The model's state when the command ends. */
   end: TlaState;
@@ -215,9 +215,20 @@ export function planJournal(trace: Trace): Planned[] {
   const out: Planned[] = [];
   let cur: Planned | undefined;
   let deploy: Extract<Cmd, { kind: 'deploy' }> | undefined;
+  /** The ops the deploy's model run touched (an intent, a create, an update). */
+  let started: string[] = [];
   let reservedOnly: string[] = [];
   const close = (end: TlaState, last: boolean): void => {
-    if (deploy) for (const r of reservedOnly) if (!deploy.order!.includes(r)) deploy.order!.push(r);
+    if (deploy) {
+      // Every op runs at once (the hold orders their writes and calls), but
+      // one the model never started waits for the op that fails: it is
+      // never dispatched, as in the model (an op in flight drains first).
+      const failing = deploy.failOn >= 0 ? RES[deploy.failOn]! : undefined;
+      deploy.deps = Object.fromEntries(
+        RES.filter((r) => failing !== undefined && r !== failing && !started.includes(r)).map((r) => [r, [failing!]])
+      );
+    }
+    started = [];
     reservedOnly = [];
     if (cur) out.push({ ...cur, end, last });
     cur = undefined;
@@ -231,7 +242,7 @@ export function planJournal(trace: Trace): Planned[] {
     if (['DeployStart', 'RbStart', 'DsStart'].includes(step.label)) close(before, false);
     if (step.label === 'DeployStart') {
       const todo = asList(after['todo']).map(resName);
-      deploy = { kind: 'deploy', change: RES.map((r) => todo.includes(r)), failOn: -1, crashAt: 0, deleteFails: false, order: [] };
+      deploy = { kind: 'deploy', change: RES.map((r) => todo.includes(r)), failOn: -1, crashAt: 0, deleteFails: false };
       cur = { cmd: deploy, steps: [], crashed: false, end: after, last: false };
     } else if (step.label === 'RbStart') {
       cur = { cmd: { kind: 'rollback', crashAt: 0 }, steps: [], crashed: false, end: after, last: false };
@@ -247,18 +258,16 @@ export function planJournal(trace: Trace): Planned[] {
         (x) => !asList(before['ledger']).map(String).includes(x.toLowerCase()) && asList(after['ledger']).map(String).includes(x.toLowerCase())
       )!;
     }
-    cur.steps.push({ label: step.label, ...(anchor ? { anchor } : {}), ...(res ? { res } : {}) });
+    cur.steps.push({ label: step.label, state: after, ...(anchor ? { anchor } : {}), ...(res ? { res } : {}) });
     if (deploy) {
-      // The model's op order is its creates' and updates' order; a ledger
-      // write runs right before its create in the code, so a resource the
-      // model only reserved comes after them (the order is completed below).
-      if (OPS.has(step.label) && !deploy.order!.includes(res!)) deploy.order!.push(res!);
+      if ((OPS.has(step.label) || step.label === 'LedgerPut') && !started.includes(res!)) started.push(res!);
       if (step.label === 'LedgerPut') reservedOnly.push(res!);
+      if (OPS.has(step.label)) reservedOnly = reservedOnly.filter((x) => x !== res);
       if (step.label === 'Fail') {
-        // The op that fails: the one whose intent the model just wrote, else the first left.
-        const pending = reservedOnly.filter((x) => !deploy!.order!.includes(x));
-        const r = pending.at(-1) ?? asList(before['todo']).map(resName).sort()[0]!;
-        if (!deploy.order!.includes(r)) deploy.order!.push(r);
+        // The op that fails: the one whose intent the model wrote and did not
+        // create (at most one: another in flight would drain), else the first left.
+        const r = reservedOnly.at(-1) ?? asList(before['todo']).map(resName).sort()[0]!;
+        if (!started.includes(r)) started.push(r);
         deploy.failOn = RES.indexOf(r);
         const creating = asMap(before['mem'])[r.toLowerCase()] === 0;
         const reserved = asList(before['ledger']).map(String).includes(r.toLowerCase());
@@ -267,9 +276,11 @@ export function planJournal(trace: Trace): Planned[] {
       if (step.label === 'SettleDelFail') deploy.deleteFails = true;
     }
     if (step.label === 'DsKeep' && cur.cmd.kind === 'destroy') {
-      // The destroy keeps the record: every delete the model did not make is refused.
+      // The destroy keeps the record: every delete the model did not make is
+      // refused, and with nothing live left, the record's own delete is.
       const live = asList(after['aws']).map((p) => resName(asList(after['pidRes'])[Number(p) - 1]));
       cur.cmd.failDeleteOf = [...new Set(live)];
+      if (live.length === 0) cur.cmd.failRecordDelete = true;
     }
     const lastStep = k === trace.steps.length - 1;
     if (step.label === 'Crash') {
@@ -320,6 +331,184 @@ const awsEffect = (step: string): string | undefined => /^(create|update|delete)
 /** Labels and label pairs the code realized (every step of a command, or none of it). */
 const realized = { labels: new Set<string>(), pairs: new Set<string>() };
 const gaps = new Map<string, number>();
+
+type Held = { kind: 'put' | 'delete' | 'entry' | 'aws'; key?: string; body?: string; verb?: string; res?: string };
+
+/**
+ * The deploy's hold (#7759): every op runs at once, and each state.json,
+ * journal and ledger write and each provider call waits until the model's
+ * step it is, so the code takes the model's interleaving (a save landing
+ * after the next op, an intent written ahead of another op's create).
+ * Writes and calls the model has no step for are released at once: other
+ * objects, a rewrite of the ledger that adds no intent, a provider call's
+ * start (but the start of an op the model fails before its intent).
+ */
+function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
+  const pending: Array<{ call: Held; release: () => void }> = [];
+  let cursor = 0;
+  let awaiting = false;
+  let proc: { dead: boolean; onDeath: () => void } | undefined;
+  let progress = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const out: { stuck?: string } = {};
+  const cmd = planned.cmd as Extract<Cmd, { kind: 'deploy' }>;
+  const failing = cmd.failOn >= 0 ? RES[cmd.failOn] : undefined;
+  const fileOf = (key?: string): string => String(key).split('/').pop() ?? '';
+  const sentOf = (body?: string): string[] => Object.keys((body ? JSON.parse(body) : {}).sent ?? {}).sort();
+  const ledgerNow = (): string[] => Object.keys(world.json<{ sent: Record<string, unknown> }>(world.keys.ledger)?.sent ?? {}).sort();
+  const stOf = (body?: string): Record<string, number> => {
+    const res = (body ? JSON.parse(body) : {}).resources ?? {};
+    return Object.fromEntries(RES.map((r) => [r, res[r] ? Number(/^fs-(\d+)$/.exec(String(res[r].physicalId))?.[1] ?? NaN) : 0]));
+  };
+  const matches = (k: number, c: Held): boolean => {
+    const step = steps[k]!;
+    const after = step.state;
+    switch (step.label) {
+      case 'LedgerPut':
+        return c.kind === 'put' && fileOf(c.key) === 'create-tokens.json' && sentOf(c.body).includes(step.res!) && !ledgerNow().includes(step.res!);
+      case 'Create:new':
+      case 'Create:handedBack':
+        return c.kind === 'aws' && c.verb === 'create' && c.res === step.res;
+      case 'Update':
+        return c.kind === 'aws' && c.verb === 'update' && c.res === step.res;
+      case 'SaveState':
+      case 'FailSave':
+      case 'FinalSave': {
+        if (c.kind !== 'put' || fileOf(c.key) !== 'state.json') return false;
+        const want = Object.fromEntries(RES.map((r) => [r, Number(asMap(after['st'])[r.toLowerCase()] ?? 0)]));
+        return JSON.stringify(stOf(c.body)) === JSON.stringify(want);
+      }
+      case 'FailJournal':
+        return c.kind === 'put' && fileOf(c.key) === 'rollback-journal.json';
+      case 'Settle':
+      case 'SettleDelFail':
+        return c.kind === 'delete' && fileOf(c.key) === 'rollback-journal.json';
+      default:
+        return false;
+    }
+  };
+  /** The resource the model's next step with one is about. */
+  const nextRes = (): string | undefined => steps.slice(cursor).find((x) => x.res !== undefined || x.label === 'Fail')?.res ?? (steps.slice(cursor).some((x) => x.label === 'Fail') ? failing : undefined);
+  const stNow = (): string => JSON.stringify(stOf(world.s3.body(world.keys.state)));
+  /** A write or call the model has no step for. */
+  const neutral = (c: Held): boolean => {
+    // An op starts when the model's next step is its (the code sends one
+    // ledger write at a time: an op started early would hold the others').
+    if (c.kind === 'entry') return c.res === nextRes() && !(c.res === failing && cmd.failMode === 'early' && steps[cursor]?.label !== 'Fail');
+    if (c.kind === 'aws') return false;
+    const file = fileOf(c.key);
+    if (file === 'create-tokens.json' && c.kind === 'put') {
+      const now = ledgerNow();
+      const next = sentOf(c.body);
+      // An intent the model already holds (the code's ledger let go of it in a destroy): a rewrite.
+      const modelHas = asList(steps[Math.min(cursor, steps.length - 1)]?.state['ledger']).map((x) => resName(x));
+      if (!next.every((r) => now.includes(r) || modelHas.includes(r))) return false; // an intent: its LedgerPut step
+      // A rewrite; a forget only after the success save (the model's Settle forgets).
+      return now.every((r) => next.includes(r)) || steps.slice(0, cursor).some((x) => x.label === 'FinalSave');
+    }
+    // A save that changes no record (a re-save) is no step of the model's.
+    if (file === 'state.json' && c.kind === 'put') return JSON.stringify(stOf(c.body)) === stNow();
+    return !['state.json', 'rollback-journal.json', 'create-tokens.json'].includes(file);
+  };
+  /** Whether the failing op's start or call was released (it then throws). */
+  let failReleased = false;
+  const release = (k: number): void => {
+    const [p] = pending.splice(k, 1);
+    progress++;
+    if (p!.call.res === failing && (p!.call.kind === 'entry' ? cmd.failMode === 'early' : p!.call.kind === 'aws')) failReleased = true;
+    p!.release();
+  };
+  const tryRun = (): void => {
+    if (proc?.dead) return;
+    for (;;) {
+      // A run the model stops (a crash, or the trace's end) stops here: nothing more lands.
+      if (planned.crashed && !awaiting && (cursor >= steps.length || steps[cursor]!.label === 'Crash')) {
+        world.trace.push(`${planned.cmd.kind}:KILL at the model's crash`);
+        proc!.dead = true;
+        proc!.onDeath();
+        return;
+      }
+      // The model's step first: a write that is it (a save may also look like a re-save).
+      if (cursor < steps.length && !awaiting && steps[cursor]!.anchor && steps[cursor]!.label !== 'Crash') {
+        const m = pending.findIndex((p) => matches(cursor, p.call));
+        if (m >= 0) {
+          awaiting = steps[cursor]!.label !== 'SettleDelFail'; // a refused delete lands nothing
+          if (!awaiting) cursor++;
+          release(m);
+          continue;
+        }
+      }
+      const n = pending.findIndex((p) => neutral(p.call) || cursor >= steps.length);
+      if (n >= 0) {
+        release(n);
+        continue;
+      }
+      if (cursor >= steps.length || awaiting) break;
+      const step = steps[cursor]!;
+      if (step.label === 'Crash') break; // the kill lands with the step before it
+      if (step.label === 'Fail') {
+        // The failing op's held start or call: released, it throws.
+        const f = pending.findIndex((p) => p.call.res === failing && (p.call.kind === 'entry' || p.call.kind === 'aws'));
+        if (f >= 0) release(f);
+        if (!failReleased) break;
+        cursor++;
+        continue;
+      }
+      if (!step.anchor) {
+        cursor++;
+        continue;
+      }
+      const m = pending.findIndex((p) => matches(cursor, p.call));
+      if (m >= 0) {
+        awaiting = step.label !== 'SettleDelFail'; // a refused delete lands nothing
+        if (!awaiting) cursor++;
+        release(m);
+        continue;
+      }
+      // At a save step, a save that is not the model's yet (an earlier
+      // trailing save) lands first; the queued one carries the rest.
+      const stale = ['SaveState', 'FailSave', 'FinalSave'].includes(step.label)
+        ? pending.findIndex((p) => p.call.kind === 'put' && fileOf(p.call.key) === 'state.json')
+        : -1;
+      if (stale >= 0) {
+        release(stale);
+        continue;
+      }
+      break;
+    }
+    if (timer) clearTimeout(timer);
+    const seen = progress;
+    if (!proc?.dead && cursor < steps.length) {
+      timer = setTimeout(() => {
+        if (progress === seen && !proc?.dead && (pending.length > 0 || awaiting)) {
+          out.stuck = `at ${steps[cursor]?.label ?? 'the end'} (res ${steps[cursor]?.res}; model ledger ${JSON.stringify(steps[cursor]?.state['ledger'])}; s3 ledger ${ledgerNow().join(',')}; held ledgers ${pending.filter((p) => fileOf(p.call.key) === 'create-tokens.json').map((p) => sentOf(p.call.body).join('+')).join(' ')}); held: ${pending.map((p) => JSON.stringify({ ...p.call, body: p.call.body?.slice(0, 300) })).join(', ')}`;
+          proc!.dead = true;
+          proc!.onDeath();
+        }
+      }, 200);
+    }
+  };
+  return Object.assign(out, {
+    hold: (call: Held): Promise<void> =>
+      new Promise<void>((resolve) => {
+        pending.push({ call, release: resolve });
+        tryRun();
+      }),
+    onProc: (p: { dead: boolean; onDeath: () => void }): void => {
+      proc = p;
+    },
+    /** A step landed; whether the model's next step is the crash (or its run ends there). */
+    landed: (step: string): boolean => {
+      if (awaiting && steps[cursor]?.anchor?.match(step, world)) {
+        awaiting = false;
+        cursor++;
+      }
+      progress++;
+      queueMicrotask(tryRun);
+      return !awaiting && (steps[cursor]?.label === 'Crash' || cursor >= steps.length);
+    },
+  });
+}
 
 /** The AWS call an anchor stands for (`delete A`), if any. */
 function awsOf(a: Anchor): string | undefined {
@@ -377,18 +566,27 @@ async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ wo
     } else {
       const landed: string[] = [];
       const seen = matcher(anchors, world, loose);
+      const sched = planned.cmd.kind === 'deploy' ? scheduler(world, planned, steps) : undefined;
       const outcome = await runCommand(
         world,
         {
           ...planned.cmd,
+          ...(sched ? { hold: sched.hold, onProc: sched.onProc } : {}),
           killWhen: (s) => {
             landed.push(s);
             seen.land(s);
+            // A deploy is killed where its hold reaches the model's Crash.
+            if (sched) return sched.landed(s) && planned.crashed;
             return planned.crashed && seen.pending().length === 0;
           },
         },
         i
       );
+      if (sched?.stuck !== undefined) {
+        throw new Error(
+          `mbt journal: deploy #${i} stuck: ${sched.stuck.slice(0, 160)}; plan ${JSON.stringify({ ...planned.cmd, steps: planned.steps.map((x) => x.label) })}; trace ${world.trace.join(' | ')}`
+        );
+      }
       const where = `${planned.cmd.kind} #${i} (${planned.steps.map((s) => s.label).join(' ')})`;
       const calls = landed.map(awsEffect).filter((e): e is string => e !== undefined).sort();
       const modelCalls = anchors.map(awsOf).filter((e): e is string => e !== undefined).sort();

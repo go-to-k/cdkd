@@ -228,36 +228,27 @@ const mapOf = (v: TlaValue | undefined): Record<string, TlaValue> =>
 const FILTERS: Record<string, StepFilter> = {
   journal: {
     reasons: {
-      'save-after-each-op':
-        "HARNESS LIMITATION, the real code can take it: a deploy's next op (or ledger write) before the previous op's per-resource save lands. saveStateAfterResource is a trailing, non-awaited save (execute.ts), and with concurrency >= 2 other ops interleave; the harness replays a deploy's ops one at a time in the model's order (`order` forces concurrency 1), and each save lands before the next op. Realizing it needs a hook that holds a process's state.json PUT until the model's SaveState, and a scheduler that releases each op's ledger write and provider call at the model's step under concurrency > 1",
-      'ledger-write-ahead':
-        "HARNESS LIMITATION, the real code can take it: a ledger intent followed by another resource's op before its own create. With concurrency >= 2 the code writes several ops' intents before their creates; the harness runs one op at a time (`order`), so each intent is followed by its own create. Realizing it needs the same scheduler as save-after-each-op",
-      'destroy-keeps-emptied-record':
-        'HARNESS LIMITATION: a destroy that keeps the record with nothing live left to refuse; the fake AWS has no failure to give it there (a refused state DELETE would), so the code deletes the record',
       'destroy-tokens-last':
-        "a destroy that settles a ledger-only create while a resource its record or journal names is still live: the code's destroy deletes those first, then settles ledger-only creates (ledger-only-creates.ts) -- the code's fixed order, not a harness limitation",
+        "CODE ORDER: a destroy that settles a ledger-only create while a resource its record or journal names is still live: the code's destroy deletes those first, then settles ledger-only creates (ledger-only-creates.ts)",
+      'in-flight-drains':
+        "CODE ORDER: a deploy that fails while another op has written its ledger intent but not created: that op is in flight, and the DAG executor drains every in-flight node before it rejects (dag-executor.ts:22-24, :340-347), so its create lands before the failure save",
     },
+    // `auto`: the ops of the running deploy that wrote an intent and have not created yet.
     step: (auto, label, before, after) => {
-      const op = label === 'LedgerPut' || label.startsWith('Create') || label === 'Update';
-      if (op && before['pc'] === 'run' && before['unsaved'] === true) return { reject: 'save-after-each-op' };
+      const open = auto === '' ? [] : auto.split(',');
       if (label === 'LedgerPut') {
-        if (auto !== '') return { reject: 'ledger-write-ahead' };
-        const added = listOf(after['ledger']).find((r) => !listOf(before['ledger']).includes(r));
-        return { auto: String(added) };
+        const added = String(listOf(after['ledger']).find((r) => !listOf(before['ledger']).includes(r)));
+        return { auto: [...open, added].sort().join(',') };
       }
       if (label.startsWith('Create')) {
         const made = Object.keys(mapOf(after['mem'])).find((r) => mapOf(before['mem'])[r] === 0 && mapOf(after['mem'])[r] !== 0);
-        if (auto !== '' && made !== auto) return { reject: 'ledger-write-ahead' };
-        return { auto: '' };
+        return { auto: open.filter((r) => r !== made).join(',') };
       }
-      if (label === 'Update' && auto !== '') return { reject: 'ledger-write-ahead' };
+      // The op that fails is the one whose intent is written (if any): a second would drain.
+      if (label === 'Fail' && open.length > 1) return { reject: 'in-flight-drains' };
       if (label === 'DsToken') {
         const named = new Set(listOf(before['dsNamed']).map(String));
         if (listOf(before['aws']).some((p) => named.has(String(p)))) return { reject: 'destroy-tokens-last' };
-      }
-      if (label === 'DsKeep') {
-        // Nothing live the destroy could fail on.
-        if (listOf(before['aws']).length === 0) return { reject: 'destroy-keeps-emptied-record' };
       }
       return { auto: label === 'Fail' || label === 'Crash' || label === 'DeployStart' ? '' : auto };
     },

@@ -190,27 +190,33 @@ and on a state that differs from the model's. A label with no harness step of
 its own is mapped explicitly, with the reason (`VOCABULARY` in
 `tests/unit/deployment/_mbt.ts`).
 
-Some model behaviors the replay cannot take, and the generator filters
-them out where it draws the coverage sample (`FILTERS` in
-`scripts/tla-mbt.ts`). Most are HARNESS limitations that the real code does not
-have.
-`saveStateAfterResource` is a trailing, non-awaited save, and with concurrency
-of 2 or more the real code interleaves ops, ledger writes and saves as the
-model does. The harness instead replays a deploy one op at a time in the
-model's order, and each save lands before the next op. Realizing those
-interleavings needs a hook that holds a process's state.json PUT until the
-model's SaveState, and a scheduler that releases each op's ledger write and
-provider call at the model's step. One rule is the code's own fixed order: a
-destroy settles ledger-only creates after its record's rows. Each target that
-only filtered behaviors reach is written to `targets.unrealizable` with its
-rule, and each rule's reason (harness limitation or code order) is in
-`targets.rules`.
+Some model behaviors the code cannot take, because of its own fixed order,
+are filtered out where the generator draws the coverage sample (`FILTERS` in
+`scripts/tla-mbt.ts`):
+
+- `in-flight-drains`: a deploy that fails while another op has written its
+  ledger intent but not created. The DAG executor drains every in-flight
+  node before it rejects (dag-executor.ts).
+- `destroy-tokens-last`: a destroy settles ledger-only creates after its
+  record's rows.
+
+Each target that only filtered behaviors reach is written to
+`targets.unrealizable` with its rule, and the rule's reason is in
+`targets.rules`. The journal harness has no limitation of its own here
+(#7759). A deploy runs every op at once, and a hold releases each state.json,
+journal and ledger write, and each provider call, at the model's step. So a
+save can land after the next op, and an intent can be written ahead of
+another op's create, as the real code's trailing, non-awaited
+`saveStateAfterResource` and its concurrency allow. A `DsKeep` with nothing
+live refuses the record's own delete.
 
 - `mbt-journal.test.ts`, on the journal crash-consistency harness
   (`tests/unit/state/_journal-harness.ts`).
   - The trace splits into deploy, rollback and destroy commands. A deploy
-    changes the model's `todo` and runs its ops one at a time in the model's
-    order, with the op that `Fail` picks failing. A `DsKeep` destroy is refused
+    changes the model's `todo` and runs every op at once (an op the model
+    never starts waits for the failing one). The hold above releases each
+    write and call at its model step (`scheduler` in the test), and the op
+    that `Fail` picks fails. A `DsKeep` destroy is refused
     the deletes the model did not make.
   - Every effect label has an anchor: the S3 write or fake AWS call it is,
     checked against the state the write left. Anchors must land in the
