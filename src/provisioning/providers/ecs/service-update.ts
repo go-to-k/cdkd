@@ -587,16 +587,20 @@ export async function updateService(
   // go-to-k/cdkd#7711: a changed CapacityProviderStrategy (a value, a
   // dropped member, or a switch from LaunchType) is refused by ECS unless the
   // same call forces a new deployment, which is what CloudFormation applies.
-  // The live side is the previous one: the last record on a deploy, the AWS
-  // readback under drift --revert. On a rollback revert whose failed deploy
-  // had dropped the strategy, nothing was sent, so the service still holds
-  // the pre-deploy reading; an equal restore is no change to ECS and starts
-  // no rollout.
+  // Where the previous side IS the live strategy (the last record on a deploy,
+  // the AWS readback under drift --revert), a difference forces up front.
+  // Where it may not be (any rollback revert, whose previous side is what the
+  // failed deploy ATTEMPTED, or a record holding no strategy after a removal
+  // left the live one, unless the record names a launch type, which no
+  // strategy can be beside), the call goes out unforced and is resent once with
+  // the force only on ECS's "must force a new deployment" refusal: an equal
+  // strategy is then no change to ECS and starts no rollout.
   const previousStrategy = previousProperties['CapacityProviderStrategy'];
-  const liveStrategy =
-    replayingState && previousStrategy == null
-      ? (restoredObservedProperties?.['CapacityProviderStrategy'] ?? previousStrategy)
-      : previousStrategy;
+  const liveSideUncertain =
+    !desiredFromAwsReadback &&
+    (replayingState || (previousStrategy == null && previousLaunchType == null));
+  const strategyForceOnRefusal =
+    liveSideUncertain && properties['CapacityProviderStrategy'] != null;
   // The reverse of a switch cannot be sent: UpdateService has no launch type
   // member and ECS keeps the strategy. A rollback revert of a deploy that
   // moved the service off its launch type therefore leaves the strategy live;
@@ -617,7 +621,8 @@ export async function updateService(
   }
   const forceNewDeploymentInput =
     this.resolveForceNewDeployment(properties, previousProperties, log) ??
-    (capacityProviderStrategyChanged(properties['CapacityProviderStrategy'], liveStrategy)
+    (!liveSideUncertain &&
+    capacityProviderStrategyChanged(properties['CapacityProviderStrategy'], previousStrategy)
       ? true
       : undefined);
 
@@ -646,44 +651,61 @@ export async function updateService(
       );
 
   try {
-    const response = await client.send(
-      new UpdateServiceCommand({
-        cluster: properties['Cluster'] as string | undefined,
-        service: physicalId,
-        taskDefinition: properties['TaskDefinition'] as string | undefined,
-        desiredCount: properties['DesiredCount'] as number | undefined,
-        networkConfiguration: this.convertNetworkConfiguration(
-          properties['NetworkConfiguration'] as Record<string, unknown> | undefined
-        ),
-        capacityProviderStrategy: capacityProviderStrategyInput,
-        // DeploymentConfiguration is converted PascalCase->camelCase (issue
-        // #1165); a change is sent through and an absent value passes
-        // undefined (no WHOLE-property removal RESET — measured as
-        // CloudFormation parity). The one member-level removal reset the
-        // measurement DID find lives in `resolveDeploymentConfiguration`
-        // (issue #1861); see the comment block above the try.
-        deploymentConfiguration: deploymentConfigurationInput,
-        placementConstraints: placementConstraintsInput,
-        placementStrategy: placementStrategyInput,
-        platformVersion: platformVersionInput,
-        healthCheckGracePeriodSeconds: healthCheckGracePeriodSecondsInput,
-        enableECSManagedTags: enableECSManagedTagsInput,
-        propagateTags: propagateTagsInput,
-        enableExecuteCommand: enableExecuteCommandInput,
-        loadBalancers: loadBalancersInput,
-        serviceRegistries: serviceRegistriesInput,
-        // issue #609 backfill (change-gated; removal semantics documented
-        // in the block above the try).
-        availabilityZoneRebalancing: availabilityZoneRebalancingInput,
-        deploymentController: deploymentControllerInput,
-        serviceConnectConfiguration: serviceConnectConfigurationInput,
-        volumeConfigurations: volumeConfigurationsInput,
-        vpcLatticeConfigurations: vpcLatticeConfigurationsInput,
-        monitoring: monitoringInput,
-        gatewayConnectors: gatewayConnectorsInput,
-        forceNewDeployment: forceNewDeploymentInput,
-      })
-    );
+    const sendUpdate = (forceNewDeployment: boolean | undefined) =>
+      client.send(
+        new UpdateServiceCommand({
+          cluster: properties['Cluster'] as string | undefined,
+          service: physicalId,
+          taskDefinition: properties['TaskDefinition'] as string | undefined,
+          desiredCount: properties['DesiredCount'] as number | undefined,
+          networkConfiguration: this.convertNetworkConfiguration(
+            properties['NetworkConfiguration'] as Record<string, unknown> | undefined
+          ),
+          capacityProviderStrategy: capacityProviderStrategyInput,
+          // DeploymentConfiguration is converted PascalCase->camelCase (issue
+          // #1165); a change is sent through and an absent value passes
+          // undefined (no WHOLE-property removal RESET — measured as
+          // CloudFormation parity). The one member-level removal reset the
+          // measurement DID find lives in `resolveDeploymentConfiguration`
+          // (issue #1861); see the comment block above the try.
+          deploymentConfiguration: deploymentConfigurationInput,
+          placementConstraints: placementConstraintsInput,
+          placementStrategy: placementStrategyInput,
+          platformVersion: platformVersionInput,
+          healthCheckGracePeriodSeconds: healthCheckGracePeriodSecondsInput,
+          enableECSManagedTags: enableECSManagedTagsInput,
+          propagateTags: propagateTagsInput,
+          enableExecuteCommand: enableExecuteCommandInput,
+          loadBalancers: loadBalancersInput,
+          serviceRegistries: serviceRegistriesInput,
+          // issue #609 backfill (change-gated; removal semantics documented
+          // in the block above the try).
+          availabilityZoneRebalancing: availabilityZoneRebalancingInput,
+          deploymentController: deploymentControllerInput,
+          serviceConnectConfiguration: serviceConnectConfigurationInput,
+          volumeConfigurations: volumeConfigurationsInput,
+          vpcLatticeConfigurations: vpcLatticeConfigurationsInput,
+          monitoring: monitoringInput,
+          gatewayConnectors: gatewayConnectorsInput,
+          forceNewDeployment,
+        })
+      );
+    let response;
+    try {
+      response = await sendUpdate(forceNewDeploymentInput);
+    } catch (error) {
+      if (
+        !strategyForceOnRefusal ||
+        forceNewDeploymentInput === true ||
+        !isForceNewDeploymentRefusal(error)
+      ) {
+        throw error;
+      }
+      log.debug(
+        `ECS service ${logicalId}: the capacity provider strategy differs from the live one; resending with forceNewDeployment`
+      );
+      response = await sendUpdate(true);
+    }
 
     const service = response.service;
 
@@ -758,4 +780,19 @@ export async function updateService(
         )
     );
   }
+}
+
+/**
+ * ECS's refusal of a capacity provider strategy change sent without
+ * `forceNewDeployment` (go-to-k/cdkd#7711): "When switching from launch type
+ * to capacity provider strategy on an existing service, or making a change to
+ * a capacity provider strategy on a service that is already using one, you
+ * must force a new deployment."
+ */
+function isForceNewDeploymentRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'InvalidParameterException' &&
+    error.message.includes('must force a new deployment')
+  );
 }

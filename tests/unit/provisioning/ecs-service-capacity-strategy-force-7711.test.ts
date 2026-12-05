@@ -79,18 +79,42 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
     provider = new ECSProvider();
   });
 
+  const updateInputs = () =>
+    (
+      mockSend.mock.calls
+        .map((c) => c[0])
+        .filter((cmd) => cmd instanceof UpdateServiceCommand) as UpdateServiceCommand[]
+    ).map((cmd) => cmd.input);
+
+  /** Runs update() and returns its one UpdateService input. */
   const update = async (
     props: Record<string, unknown>,
     prev: Record<string, unknown>,
     context?: Parameters<ECSProvider['update']>[5]
   ) => {
     await provider.update('Svc', SERVICE_ARN, TYPE, props, prev, context);
-    const calls = mockSend.mock.calls
-      .map((c) => c[0])
-      .filter((cmd) => cmd instanceof UpdateServiceCommand) as UpdateServiceCommand[];
-    expect(calls).toHaveLength(1);
-    return calls[0]!.input;
+    const inputs = updateInputs();
+    expect(inputs).toHaveLength(1);
+    return inputs[0]!;
   };
+
+  /** ECS's answer to an unforced strategy change, as measured (#7711). */
+  const forceRefusal = (): Error =>
+    Object.assign(
+      new Error(
+        'When switching from launch type to capacity provider strategy on an existing service, or making a change to a capacity provider strategy on a service that is already using one, you must force a new deployment.'
+      ),
+      { name: 'InvalidParameterException' }
+    );
+
+  /** ECS refusing every unforced UpdateService, accepting a forced one. */
+  const refuseUnforced = () =>
+    mockSend.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof UpdateServiceCommand && cmd.input.forceNewDeployment !== true) {
+        throw forceRefusal();
+      }
+      return updateResponse;
+    });
 
   describe('template deploy', () => {
     it('a Weight change (2 -> 3) sends the new strategy with forceNewDeployment', async () => {
@@ -154,9 +178,61 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
       expect(input).not.toHaveProperty('launchType');
     });
 
-    it('a strategy declared on a record that had none forces', async () => {
+    it('a strategy declared on a record that had none goes out unforced (a removal may have left it live)', async () => {
       const input = await update(base({ CapacityProviderStrategy: STRATEGY }), base());
+      expect(input.capacityProviderStrategy).toHaveLength(2);
+      expect(input.forceNewDeployment).toBeUndefined();
+    });
+
+    it('...and is resent forced when ECS says the live strategy differs', async () => {
+      refuseUnforced();
+      await provider.update('Svc', SERVICE_ARN, TYPE, base({ CapacityProviderStrategy: STRATEGY }), base());
+      const inputs = updateInputs();
+      expect(inputs.map((i) => i.forceNewDeployment)).toEqual([undefined, true]);
+      expect(inputs[1]!.capacityProviderStrategy).toEqual(inputs[0]!.capacityProviderStrategy);
+    });
+
+    it('a known change is not resent: it was forced up front', async () => {
+      refuseUnforced();
+      const input = await update(
+        base({ CapacityProviderStrategy: [{ CapacityProvider: 'FARGATE', Weight: 3 }] }),
+        base({ CapacityProviderStrategy: STRATEGY })
+      );
       expect(input.forceNewDeployment).toBe(true);
+    });
+
+    it('an unchanged known strategy is not resent on a refusal (the refusal surfaces)', async () => {
+      mockSend.mockRejectedValue(forceRefusal());
+      await expect(
+        provider.update(
+          'Svc',
+          SERVICE_ARN,
+          TYPE,
+          base({ DesiredCount: 2, CapacityProviderStrategy: STRATEGY }),
+          base({ CapacityProviderStrategy: STRATEGY })
+        )
+      ).rejects.toThrow(/must force a new deployment/);
+      expect(updateInputs()).toHaveLength(1);
+    });
+
+    it('another refusal on an uncertain live side is not resent', async () => {
+      mockSend.mockRejectedValue(
+        Object.assign(new Error('Unable to assume the service linked role.'), {
+          name: 'InvalidParameterException',
+        })
+      );
+      await expect(
+        provider.update('Svc', SERVICE_ARN, TYPE, base({ CapacityProviderStrategy: STRATEGY }), base())
+      ).rejects.toThrow(/service linked role/);
+      expect(updateInputs()).toHaveLength(1);
+    });
+
+    it('a resend that is refused again fails the update', async () => {
+      mockSend.mockRejectedValue(forceRefusal());
+      await expect(
+        provider.update('Svc', SERVICE_ARN, TYPE, base({ CapacityProviderStrategy: STRATEGY }), base())
+      ).rejects.toThrow(/must force a new deployment/);
+      expect(updateInputs().map((i) => i.forceNewDeployment)).toEqual([undefined, true]);
     });
 
     it('an unchanged strategy beside another change does NOT force (it is still sent)', async () => {
@@ -228,57 +304,45 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
     });
   });
 
-  describe('rollback revert (replayingState)', () => {
-    it('reverting a changed strategy forces', async () => {
-      const input = await update(
+  describe('rollback revert (replayingState): the previous side is what the failed deploy attempted', () => {
+    const APPLIED = [
+      { CapacityProvider: 'FARGATE', Weight: 3 },
+      { CapacityProvider: 'FARGATE_SPOT', Weight: 1 },
+    ];
+
+    it('reverting an applied strategy change is resent forced on the ECS refusal', async () => {
+      refuseUnforced();
+      await provider.update(
+        'Svc',
+        SERVICE_ARN,
+        TYPE,
         base({ CapacityProviderStrategy: STRATEGY }),
-        base({
-          CapacityProviderStrategy: [
-            { CapacityProvider: 'FARGATE', Weight: 3 },
-            { CapacityProvider: 'FARGATE_SPOT', Weight: 1 },
-          ],
-        }),
+        base({ CapacityProviderStrategy: APPLIED }),
         { replayingState: true }
       );
-      expect(input.forceNewDeployment).toBe(true);
+      const inputs = updateInputs();
+      expect(inputs.map((i) => i.forceNewDeployment)).toEqual([undefined, true]);
+      expect(inputs[1]!.capacityProviderStrategy).toEqual([
+        { capacityProvider: 'FARGATE', weight: 2, base: 1 },
+        { capacityProvider: 'FARGATE_SPOT', weight: 1 },
+      ]);
     });
 
-    it('restoring the strategy a removal left live (equal to the pre-deploy reading) does NOT force', async () => {
-      const input = await update(base({ CapacityProviderStrategy: STRATEGY }), base(), {
-        replayingState: true,
-        restoredObservedProperties: base({
-          CapacityProviderStrategy: [
-            { CapacityProvider: 'FARGATE', Weight: 2, Base: 1 },
-            { CapacityProvider: 'FARGATE_SPOT', Weight: 1, Base: 0 },
-          ],
-        }),
-      });
+    it('reverting a change ECS never applied (the live strategy already equals the restore) starts no rollout', async () => {
+      const input = await update(
+        base({ CapacityProviderStrategy: STRATEGY }),
+        base({ CapacityProviderStrategy: APPLIED }),
+        { replayingState: true }
+      );
       expect(input.capacityProviderStrategy).toHaveLength(2);
       expect(input.forceNewDeployment).toBeUndefined();
     });
 
-    it('restoring after a removal forces when the pre-deploy reading differs', async () => {
-      const input = await update(base({ CapacityProviderStrategy: STRATEGY }), base(), {
-        replayingState: true,
-        restoredObservedProperties: base({
-          CapacityProviderStrategy: [{ CapacityProvider: 'FARGATE', Weight: 9, Base: 0 }],
-        }),
-      });
-      expect(input.forceNewDeployment).toBe(true);
-    });
-
-    it('restoring after a removal forces when there is no pre-deploy reading', async () => {
+    it('restoring the strategy a removal left live starts no rollout', async () => {
       const input = await update(base({ CapacityProviderStrategy: STRATEGY }), base(), {
         replayingState: true,
       });
-      expect(input.forceNewDeployment).toBe(true);
-    });
-
-    it('the pre-deploy reading is not consulted outside a rollback revert', async () => {
-      const input = await update(base({ CapacityProviderStrategy: STRATEGY }), base(), {
-        restoredObservedProperties: base({ CapacityProviderStrategy: STRATEGY }),
-      });
-      expect(input.forceNewDeployment).toBe(true);
+      expect(input.forceNewDeployment).toBeUndefined();
     });
 
     it('reverting a launch type -> strategy switch warns that the strategy stays, and sends no strategy', async () => {
@@ -290,14 +354,34 @@ describe('CapacityProviderStrategy change forces a new deployment (go-to-k/cdkd#
       expect(input.capacityProviderStrategy).toBeUndefined();
       expect(input.forceNewDeployment).toBeUndefined();
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('UpdateService cannot set a launch type, so the service keeps the strategy')
+        expect.stringContaining(
+          'UpdateService cannot set a launch type, so the service keeps the strategy'
+        )
       );
     });
 
     it('does not warn on a rollback revert that keeps the launch type', async () => {
-      await update(base({ LaunchType: 'FARGATE' }), base({ LaunchType: 'FARGATE', DesiredCount: 2 }), {
-        replayingState: true,
-      });
+      await update(
+        base({ LaunchType: 'FARGATE' }),
+        base({ LaunchType: 'FARGATE', DesiredCount: 2 }),
+        { replayingState: true }
+      );
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('cannot set a launch type'));
+    });
+
+    it('does not warn when the attempted side still names the launch type', async () => {
+      await update(
+        base({ LaunchType: 'FARGATE' }),
+        base({ LaunchType: 'FARGATE', CapacityProviderStrategy: STRATEGY }),
+        { replayingState: true }
+      );
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('cannot set a launch type'));
+    });
+
+    it('does not warn outside a rollback revert', async () => {
+      await update(base({ LaunchType: 'FARGATE' }), base({ CapacityProviderStrategy: STRATEGY }), {
+        desiredFromAwsReadback: false,
+      }).catch(() => undefined);
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('cannot set a launch type'));
     });
   });
@@ -319,7 +403,8 @@ describe('capacityProviderStrategyChanged', () => {
     ['a provider swap', [{ ...S[0], CapacityProvider: 'FARGATE_SPOT' }], [S[0]], true],
     ['a dropped item', [S[0]], S, true],
     ['an absent live strategy', S, undefined, true],
-    ['an empty declared list against an absent one', [], undefined, true],
+    ['an empty declared list against an absent one', [], undefined, false],
+    ['an empty declared list against a declared one', [], [S[0]], true],
     ['a non-array desired value compares by serialization', 'x', 'x', false],
     ['a non-object item compares by serialization', ['x'], ['y'], true],
   ])('%s', (_label, desired, live, expected) => {

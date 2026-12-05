@@ -11807,6 +11807,7 @@
         "ecr-scanning",
         "ecs-cluster-capacity-settings",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-update-props",
         "emr-instance-fleets",
         "esm-replacement-rollback",
         "event-driven",
@@ -12032,6 +12033,9 @@
           "l1"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l1"
+        ],
+        "ecs-service-update-props": [
           "l1"
         ],
         "emr-instance-fleets": [
