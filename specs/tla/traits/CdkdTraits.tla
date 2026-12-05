@@ -30,6 +30,7 @@
      src/deployment/rollback-executor/replay-orphan-delete.ts
      src/deployment/rollback-executor/replay-retry.ts
      src/deployment/rollback-executor/revision-readers.ts
+     src/deployment/rollback-executor/plan/failed-ops.ts
      src/cli/commands/destroy-runner/delete-resource.ts
      src/cli/commands/destroy-runner/delete-dag.ts
      src/provisioning/providers/agentcore-evaluator-provider.ts
@@ -101,10 +102,21 @@
                       `R-7725-prefix` witness).  No refusal fires: that
                       re-create runs no pre-flight, and the old copy is
                       already gone (the accepted risk of destroy-then-create).
-                      The other half of #7725 (a re-create naming a second
-                      delete-first producer that the completed-op replay
-                      re-creates) needs two replaced resources and is
-                      checked by the property test, not here.
+                      The other half of #7725 is the rbLate arm.
+              rbLate  (LateArm) #7725's other half: C is delete-first too.
+                      The failed forward replaced both (`fwdLate`): P's
+                      old copy deleted and a new one made (a completed op),
+                      C's old copy deleted and its new create failed (a
+                      failed op whose record still names the deleted copy,
+                      C absent).  The rollback reverses P (delete the new
+                      copy :`delOld`, re-create :`cr`, a new id), and its
+                      reader sweep leaves C alone (HeldFromSweep, TRUE on
+                      main: failed-ops.ts `heldFromSweep`): an in-place
+                      update of C addresses a deleted copy (`rp`, refused
+                      for good).  C's re-create runs after the completed
+                      ops (`crLate`, failedOpsAfterCompleted), naming P's
+                      re-created id.  FALSE = main before that hold, the
+                      `R-7725b-prefix` witness.             LateRecreateConverges
               rbLost  #7747: C's record names a copy of P an earlier run
                       lost (`fwdLost`: P absent and unrecorded, C on its
                       lost id); a deploy creates P again (`cr`), moves C onto
@@ -166,7 +178,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
-          RepointRecreated, SettleLost
+          RepointRecreated, SettleLost, LateArm, HeldFromSweep
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -192,7 +204,7 @@ Init ==
   /\ pend \in BOOLEAN /\ inuse \in BOOLEAN /\ fFails \in BOOLEAN
   /\ refuse \in BOOLEAN
   /\ refuseRead \in IF RefuseRead THEN BOOLEAN ELSE {FALSE}
-  /\ arm \in {"deploy", "rbRev", "rbFail", "rbLost"}
+  /\ arm \in {"deploy", "rbRev", "rbFail", "rbLost"} \cup (IF LateArm THEN {"rbLate"} ELSE {})
   /\ conf \in BOOLEAN /\ cw = (IF conf THEN Bound ELSE 0) /\ catt = 0
   \* rbLost: whether C's old copy of P is lost for good (#7747) or a re-run
   \* can revert C (#7736: refused now, accepted later).
@@ -219,7 +231,8 @@ AwsOutcome(o) ==
   CASE o.k = "cr" /\ r = "F" -> IF fFails THEN "perm" ELSE "ok"
     [] o.k = "cr" /\ r = "P" -> IF aws["P"] = "deleting" THEN "transient"  \* name hold
                                 ELSE "ok"
-    [] o.k \in {"cr", "upd", "rp"} /\ r = "C" ->
+    [] o.k \in {"upd", "rp"} /\ r = "C" /\ ~Exists("C") -> "perm"  \* addresses a deleted copy
+    [] o.k \in {"cr", "crLate", "upd", "rp"} /\ r = "C" ->
          IF aws["P"] = "pending" THEN "transient"                    \* trait 3
          ELSE IF ~Exists("P") THEN "perm"
          ELSE IF pc > 0 THEN "transient"                             \* trait 1
@@ -236,14 +249,14 @@ AwsOutcome(o) ==
 \* pre-flight op ("preR") trait 6, whose reads still see the old copy, which
 \* it counts as the stack's own (so the old copy never refuses it).
 Outcome(o) ==
-  IF o.k \in {"fwdRep", "fwdFail", "fwdLost"} THEN "ok"
+  IF o.k \in {"fwdRep", "fwdFail", "fwdLost", "fwdLate"} THEN "ok"
   \* The revert of C is SENT; AWS refuses it, for good when the old copy is
   \* lost ("lost"), or for now when a re-run can revert C ("perm" here: past
   \* this run's budget).
   ELSE IF o.k = "rvLost" THEN IF lostOld THEN "lost" ELSE "perm"
   ELSE IF o.k = "pre" THEN IF refuse THEN "refused" ELSE "ok"
   ELSE IF o.k = "preR" THEN IF refuseRead THEN "refused" ELSE "ok"
-  ELSE IF o.k = "cr" /\ phase = "replace" /\ arm \notin {"rbFail", "rbLost"} /\ (refuse \/ refuseRead)
+  ELSE IF o.k = "cr" /\ phase = "replace" /\ arm \notin {"rbFail", "rbLost", "rbLate"} /\ (refuse \/ refuseRead)
     THEN "refused"
   ELSE IF o.k \in {"del", "delOld"} /\ Exists(o.r) /\ cw > 0 THEN "conflict"  \* trait 7
   ELSE AwsOutcome(o)
@@ -252,9 +265,9 @@ Budget(o) ==
   CASE phase = "fwd"     -> CrBudget
     [] phase = "rb"      -> RbDelBudget
     [] phase = "destroy" -> DestroyDelBudget
-    [] phase = "replace" -> CASE o.k = "delOld" -> IF arm = "rbRev" THEN RbDelBudget
+    [] phase = "replace" -> CASE o.k = "delOld" -> IF arm \in {"rbRev", "rbLate"} THEN RbDelBudget
                                                    ELSE DelFirstOldBudget
-                              [] o.k = "cr"     -> DelFirstNewBudget
+                              [] o.k \in {"cr", "crLate"} -> DelFirstNewBudget
                               [] OTHER          -> UpdBudget
 
 Apply(o) ==
@@ -279,7 +292,7 @@ Apply(o) ==
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
          \* (replay-reverse-replacement/recreate.ts:150).
-         /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm = "rbRev")
+         /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm \in {"rbRev", "rbLate"})
                    THEN [st EXCEPT ![r] = FALSE] ELSE st
          /\ UNCHANGED <<created, gen, cref>>
     \* C's update onto P's current copy: the deploy arm's, or the replay's
@@ -307,6 +320,18 @@ Apply(o) ==
     \* The rollback's revert of C onto the lost copy, settled (SettleLost):
     \* C stays on the created P, which is kept, recorded.
     [] o.k = "rvLost" -> UNCHANGED <<aws, tm, pc, st, created, gen, cref>>
+    \* rbLate's history: P replaced (a new id), C's old copy deleted and its
+    \* new create failed: C absent, its record still names the deleted copy.
+    [] o.k = "fwdLate" -> /\ aws' = [aws EXCEPT !["C"] = "none"]
+                          /\ tm' = [tm EXCEPT !["C"] = 0]
+                          /\ gen' = gen + 1
+                          /\ UNCHANGED <<pc, st, created, cref>>
+    \* C's late re-create from its journaled record, naming P's current id.
+    [] o.k = "crLate" -> /\ aws' = [aws EXCEPT !["C"] = "active"]
+                         /\ tm' = [tm EXCEPT !["C"] = 0]
+                         /\ st' = [st EXCEPT !["C"] = TRUE]
+                         /\ cref' = gen
+                         /\ UNCHANGED <<pc, created, gen>>
 
 Rev(s) == [i \in 1..Len(s) |-> s[Len(s) - i + 1]]
 DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
@@ -314,7 +339,11 @@ DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
 \* The destroy-then-create arm's ops.  The rollback reversal ends at the
 \* re-create: the rollback's other ops do not touch P.
 ReplaceOps ==
-  IF arm = "rbLost"
+  IF arm = "rbLate"
+    THEN << Op("fwdLate","P"), Op("delOld","P"), Op("cr","P") >>
+         \o (IF HeldFromSweep THEN << >> ELSE << Op("rp","C") >>)
+         \o << Op("crLate","C") >>
+  ELSE IF arm = "rbLost"
     THEN << Op("fwdLost","P"), Op("cr","P"), Op("upd","C"), Op("rvLost","C") >>
   ELSE IF arm = "rbFail"
     THEN << Op("fwdFail","P"), Op("cr","P") >>
@@ -377,6 +406,8 @@ Step ==
              [] phase \in {"rb", "destroy"} ->              \* best-effort: continue
                   IF idx = Len(ops) THEN phase' = "done" /\ ended' = phase /\ idx' = idx + 1 /\ UNCHANGED ops
                   ELSE idx' = idx + 1 /\ UNCHANGED <<phase, ops, ended>>
+             [] phase = "replace" /\ arm = "rbLate" /\ idx < Len(ops) ->  \* the replay continues
+                  idx' = idx + 1 /\ UNCHANGED <<phase, ops, ended>>
              [] phase = "replace" ->                        \* deploy fails (rollback of a
                   phase' = "done" /\ ended' = phase /\ idx' = idx /\ UNCHANGED ops
   /\ UNCHANGED <<traits, envT>>
@@ -402,7 +433,7 @@ TypeOK ==
   /\ phase \in {"fwd", "rb", "destroy", "replace", "done"}
   /\ aws \in [Res -> {"none", "pending", "active", "deleting"}]
   /\ att \in 0..10 /\ catt \in 0..10 /\ conf \in BOOLEAN
-  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev", "rbFail", "rbLost"}
+  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev", "rbFail", "rbLost", "rbLate"}
   /\ gen \in 0..4 /\ cref \in 0..4
 
 \* P1: at the end, everything existing in AWS is recorded.
@@ -430,7 +461,7 @@ RefusedReplacementKeepsOld ==
 \* rollback reverses (that failed deploy is where they start: `fwdRep`,
 \* `fwdFail`).
 ReaderOnLiveCopy ==
-  (phase = "done" /\ (ended # "replace" \/ arm \in {"rbRev", "rbFail"})
+  (phase = "done" /\ (ended # "replace" \/ arm \in {"rbRev", "rbFail", "rbLate"})
    /\ st["C"] /\ Exists("C") /\ st["P"] /\ Exists("P"))
     => cref = gen
 \* RerunConverges (#7747): a rollback whose reader can never be reverted
@@ -443,6 +474,14 @@ RerunConverges ==
        \* and the journal with it (#7736).
        /\ ~lostOld => \E h \in hardFails : h.op.k = "rvLost"
        /\ Exists("P") /\ st["P"] /\ cref = gen
+\* LateRecreateConverges (#7725's other half): a rollback that re-creates a
+\* failed delete-first replacement's old copy after the completed ops sends
+\* nothing that copy's deleted record would refuse, and ends with C live,
+\* recorded, on P's live copy.
+LateRecreateConverges ==
+  (phase = "done" /\ ended = "replace" /\ arm = "rbLate")
+    => /\ \A h \in hardFails : h.op.k # "rp"
+       /\ Exists("C") /\ st["C"] /\ cref = gen
 \* P4: every path ends.
 P4 == <>(phase = "done")
 =============================================================================

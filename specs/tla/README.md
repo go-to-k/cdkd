@@ -22,6 +22,8 @@ specs/tla/run.sh ci            # every config whose invariants hold on main (CI 
 specs/tla/run.sh bugs          # every bug-reproducing / assumption config: each must still FAIL
 specs/tla/run.sh one lock/A    # one config, TLC output as-is
 specs/tla/run.sh trace <dir>   # TLC over recorded lock traces (see below)
+specs/tla/run.sh mbt journal   # regenerate tests/fixtures/tla-mbt/journal.json (see below)
+specs/tla/run.sh mbt all check # fail when a committed MBT trace file is stale (CI runs this)
 ```
 
 `run.sh` downloads `tla2tools.jar` v1.7.4 into `specs/tla/.tools/` and
@@ -60,7 +62,7 @@ the model changed so that an invariant that held on main no longer does.
 | `traits/R-prefix` | as R with `RbDelBudget = 0` (main before #7532: one call per rollback delete) | P2 | **violated: #7532**, pre-fix witness |
 | `traits/R-7619-prefix` | as R with `PreFlight = FALSE` and `PreFlightReads = FALSE` (main before #7624 / #7634: the refusal fired inside `create()`, after the delete) | RefusedReplacementKeepsOld | **violated: #7619 / #7627**, pre-fix witness |
 | `traits/R-7653-prefix` | as R with `RetryConflict = FALSE` (main before #7653: the refusal surfaced at once, matched by no engine retry classifier) | P2 | **violated: #7653**, pre-fix witness |
-| `traits/R-7632` | as R with `RefuseRead = TRUE`: the create also refuses after an AWS read, which `refuseCreateAfterReads` mirrors before the delete (`PreFlightReads = TRUE`) | P1, P2, P3rb, P3destroy, P4, RefusedReplacementKeepsOld, ReaderOnLiveCopy | holds (CI) — #7632 fixed |
+| `traits/R-7632` | as R with `RefuseRead = TRUE` and `LateArm = TRUE` (the rbLate arm too: MBT draws its traits sample from this config): the create also refuses after an AWS read, which `refuseCreateAfterReads` mirrors before the delete (`PreFlightReads = TRUE`) | P1, P2, P3rb, P3destroy, P4, RefusedReplacementKeepsOld, ReaderOnLiveCopy | holds (CI) — #7632 fixed |
 | `traits/R-7632-prefix` | as R-7632 with `PreFlightReads = FALSE` (main before #7632: only the synchronous, call-free pre-flight ran before the delete) | RefusedReplacementKeepsOld | **violated: #7632**, pre-fix witness |
 | `traits/R-7723` | as R, checking `ReaderOnLiveCopy` alone: the rbRev arm opens with the failed forward's delete-first replacement (`fwdRep`, C updated onto its new copy or never reached) and ends with the replay's re-point of C (`RepointReaders = TRUE`, main: `sweepReaders` in `replay-completed.ts`) | ReaderOnLiveCopy | holds (CI) — #7723 fixed |
 | `traits/R-7723-prefix` | as R-7723 with `RepointReaders = FALSE` (main before #7723: C kept the physical id AWS deleted) | ReaderOnLiveCopy | **violated: #7723**, pre-fix witness |
@@ -68,6 +70,8 @@ the model changed so that an invariant that held on main no longer does.
 | `traits/R-7725-prefix` | as R-7725 with `RepointRecreated = FALSE` (main before #7725: C kept the physical id the forward deleted) | ReaderOnLiveCopy | **violated: #7725**, pre-fix witness |
 | `traits/R-7747` | as R-7725, checking `RerunConverges`: the rbLost arm (`fwdLost`: P lost by an earlier run, C on its lost id; P created again, C moved onto it, the deploy fails); the rollback SENDS C's revert; AWS refuses it for good when C's old copy is lost (`lostOld`), settled as unrecoverable (`SettleLost = TRUE`, main), or only for now when a re-run can revert C, which stays a failure with the journal (#7736) | RerunConverges | holds (CI) — #7747 fixed |
 | `traits/R-7747-prefix` | as R-7747 with `SettleLost = FALSE` (main before #7747: the revert fails for good and every re-run repeats it) | RerunConverges | **violated: #7747**, pre-fix witness |
+| `traits/R-7725b` | as R-7725 with `LateArm = TRUE`, checking `LateRecreateConverges`: the rbLate arm (#7725's other half: C delete-first too; the failed forward replaced P and C, C's new create failed, so C is absent and its record names the deleted copy). The rollback reverses P, its reader sweep leaves C alone (`HeldFromSweep = TRUE`, main: `heldFromSweep`), and C's late re-create names P's re-created id | LateRecreateConverges, ReaderOnLiveCopy | holds (CI) — #7725 fixed |
+| `traits/R-7725b-prefix` | as R-7725b with `HeldFromSweep = FALSE` (no hold: the sweep sends C's deleted copy an in-place update, refused for good) | LateRecreateConverges | **violated: #7725**, pre-fix witness |
 | `segments/S-7746` | CdkdSegments.tla: two kept segments replace P (ids 1 -> 2, 2 -> 3), C reads it; `cdkd rollback` replays newest first, re-runs on a failure or a Ctrl-C (at any point, once) from the moves the popped newer segment carried onto it (`Persist = TRUE`); the older segment reads the copy the newer one re-created as its own, with id evidence from the run's moves (`RecognizeRestored = TRUE`, main) | ReplayConverges, ReaderOnLive, Converges | holds (CI) — #7746 fixed |
 | `segments/S-7746-prefix` | as S-7746 with `RecognizeRestored = FALSE` (main before #7746: the older op skips, C is sent the deleted id 1 on every run) | ReplayConverges | **violated: #7746**, pre-fix witness |
 | `segments/S-7746-persist-prefix` | as S-7746 (one Ctrl-C at any point) with `Persist = FALSE` (main before #7746's interrupt fix: the moves lived in memory only, so a Ctrl-C after the newer segment popped left the older one without evidence) | ReplayConverges | **violated: #7746**, pre-fix witness |
@@ -143,6 +147,131 @@ Extending to the journal and DAG models: the same shape applies — record the
 S3 calls on `rollback-journal.json` / `create-tokens.json` and the provider
 calls at their boundaries, and write a `*Trace.tla` mapping each event to the
 model's action.
+
+## Model-based testing (journal, segments, traits)
+
+TLC enumerates interleavings that a random property test reaches only by
+luck: an interrupt between two particular steps, a kill before a pop, a
+re-run after either. Three times the traits and journal property tests missed
+such a shape (#7704's hole, #7746's newer-segment copy, its interrupt and
+re-run) that a model config then showed. Model-based testing (MBT) turns the
+models' traces into FIXED tests that drive the real code through the same
+harnesses the property tests use.
+
+**Generating.** `specs/tla/run.sh mbt <model>` (`journal`, `segments`,
+`traits`, or `all`) writes `tests/fixtures/tla-mbt/<model>.json` from two TLC
+outputs, through `scripts/tla-mbt.ts`:
+
+- every `-prefix` witness config of the model in `BUG_CONFIGS`: its
+  counterexample (TLC `-tool`, one worker, so BFS gives the same shortest
+  trace every run) becomes a regression trace that the CURRENT code must pass;
+- the state graph of one CI config (`-dump dot,actionlabels`: journal/P5,
+  segments/S-7746, traits/R-7632, whose `LateArm = TRUE` adds the rbLate arm). Every step label, and every pair of
+  consecutive labels, is a coverage target. The shortest path from an initial
+  state that ends in each target is a candidate, and a greedy set cover keeps
+  the fewest candidates that cover every target. States are renumbered by
+  their text, so the output depends on the graph alone.
+
+TLC 1.7.4 (the pinned version) has no `-dumpTrace json`. The script parses
+TLC's printed values: a record or a function over model values becomes an
+object, a sequence an array, a set a sorted array. A label is the action name,
+refined where one action hides what a step did: the journal's `RbAct` (acted
+or skipped) and `Create` (new, or handed back by its ledger token), and the
+traits model's single `Step` (`Step:<phase>:<op>:<resource>:<outcome>`, plus
+the Init's arm). The traces are committed. CI's `tla-models` job runs
+`run.sh mbt all check`, and a model change that moves them fails there until
+they are regenerated. The unit suite only checks that each file parses and
+names known labels (`tests/unit/scripts/tla-mbt-fixtures.test.ts`).
+
+**Mapping to the code.** The core check is that the CODE TOOK THE TRACE'S
+PATH, not only that its end state holds the invariants. Each model's mapper
+fails a trace on a label it does not know, on a step the code does not take,
+and on a state that differs from the model's. A label with no harness step of
+its own is mapped explicitly, with the reason (`VOCABULARY` in
+`tests/unit/deployment/_mbt.ts`).
+
+Some model behaviors the replay cannot take, and the generator filters
+them out where it draws the coverage sample (`FILTERS` in
+`scripts/tla-mbt.ts`). Most are HARNESS limitations that the real code does not
+have.
+`saveStateAfterResource` is a trailing, non-awaited save, and with concurrency
+of 2 or more the real code interleaves ops, ledger writes and saves as the
+model does. The harness instead replays a deploy one op at a time in the
+model's order, and each save lands before the next op. Realizing those
+interleavings needs a hook that holds a process's state.json PUT until the
+model's SaveState, and a scheduler that releases each op's ledger write and
+provider call at the model's step. One rule is the code's own fixed order: a
+destroy settles ledger-only creates after its record's rows. Each target that
+only filtered behaviors reach is written to `targets.unrealizable` with its
+rule, and each rule's reason (harness limitation or code order) is in
+`targets.rules`.
+
+- `mbt-journal.test.ts`, on the journal crash-consistency harness
+  (`tests/unit/state/_journal-harness.ts`).
+  - The trace splits into deploy, rollback and destroy commands. A deploy
+    changes the model's `todo` and runs its ops one at a time in the model's
+    order, with the op that `Fail` picks failing. A `DsKeep` destroy is refused
+    the deletes the model did not make.
+  - Every effect label has an anchor: the S3 write or fake AWS call it is,
+    checked against the state the write left. Anchors must land in the
+    model's order. A `Crash` kills the process right after the last one, and
+    so does the end of a trace mid-command. An AWS call the model did not make
+    is a divergence.
+  - After each command, the record, each resource's physical id, the journal
+    length, the ledger and the live AWS set must equal the model's. There is
+    one tolerance: a destroy may let go of the intent of a create it deleted.
+  - One divergence is named and counted (`act-order`): a sampled rollback or
+    destroy that makes exactly the model's AWS calls (as a multiset), only in
+    another order. The model acts on its ops in any order, while the code's
+    plan fixes one. That command is replayed with its effects matched in any
+    order, and its state is still compared; any other divergence fails the
+    trace. A witness never takes it.
+  - `RbAct:absent` and `RbAct:mismatch` are the two skips (the record holds
+    no copy, or another one): neither sends anything.
+- `mbt-segments.test.ts`, on the traits harness.
+  - The Init is the (F) history: two kept segments replacing R0, with R1
+    reading it. Each run is one `cdkd rollback`.
+  - The code's effects in a run (R0's delete and re-create, R1's update, the
+    journal pop) must equal the model's steps' effects. An `Interrupt` fires
+    SIGINT right after the last of them.
+  - After each run, the number of segments left, whether R1 names R0's
+    recorded copy, and whether that copy is live must equal the model's.
+- `mbt-traits.test.ts`, on the traits harness. The model's single
+  `HeldFromSweep` folds the two parts of `heldFromSweep`
+  (plan/failed-ops.ts) into one: the deferred late ops, and each failed
+  delete-first replacement whose record still names the deleted copy.
+  - The Init (AWS traits, arm, F failing) and the path pick one scenario.
+    Every arm is mapped, including rbFail (a create that fails after the
+    delete, `mode: 'create'`) and rbLost refused for now (`staleOld`).
+  - Each `Step` is then compared with the fake AWS's per-resource log of
+    provider calls and their outcomes (ok, retried, failed, refused), in
+    order. Repeats of one outcome count as one, because the number of retries
+    follows from the clock, not from the path.
+  - A behavior that ends before the run does is compared as a prefix: a
+    witness at its bug, or a sample cut short.
+  - What the harness has no step for is named: an evaluator-only sibling
+    conflict (`UNREALIZABLE`), and a history call of the (G) shape (`ignore`).
+
+A witness is checked up to its violating step. `R-7619-prefix` and
+`R-7632-prefix` are checked up to their replace phase, because their pre-fix
+path sends the delete that the fixed pre-flight refuses first. Each test then
+asserts its harness's invariants, the same ones its property test asserts. The
+floors are what the model offers: every target label and label pair must be
+realized by a trace that took its path, witnesses included, except the named
+ones. Labels no provider call stands for are never counted: the Init, a free
+AWS tick, and a pre-flight that passes.
+
+**What each technique covers.**
+
+- TLC proves an invariant on the abstraction, over every interleaving within
+  its bounds.
+- Trace validation (the lock model, above) checks that the code's recorded
+  behaviors are behaviors of the model.
+- The property tests drive the real code with random scenarios, beyond any
+  model's abstraction, but reach a rare interleaving only by chance.
+- MBT drives the real code along the interleavings TLC found or sampled: the
+  pre-fix counterexamples as regressions, and a deterministic sample of
+  every label and label pair.
 
 ## Keeping models and code in sync
 
