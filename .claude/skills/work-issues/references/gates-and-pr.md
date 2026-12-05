@@ -2,8 +2,9 @@
 
 ## 6. Checks + PR (per lane)
 
-**Nothing mechanical blocks a commit on these checks**, but they are required
-procedure; CI and `integ-destroy` are the only mechanical merge conditions.
+**Nothing blocks a commit on these checks**, but they are required; CI and
+`.claude/hooks/*-gate.sh` gate the merge (`/tla-sync` in the lane when
+`markgate status tla-sync --explain` lists a scope, #7716).
 
 ```
 /check           # typecheck, lint, build, tests
@@ -34,11 +35,10 @@ same PR.
   `vp run typecheck` skips `**/*.test.ts`: run `typecheck:test`, read ITS rc.
   Lint's rc 0 passes WARNINGS: read those in the diff (`no-base-to-string`, #5593).
 
-All green, then commit. The PR TITLE's prefix MATTERS — squash
-merging makes it release-please's subject, and a `fix:` / `feat:` title with no
-`src/**` change is refused in CI (#2717). Push, open the PR from
-`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417's was gone
-post-compaction), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A) and NO `--label` (the workflow copies the issue's; #6108,
+All green, then commit. The PR TITLE is release-please's subject: a
+`fix:` / `feat:` one with no `src/**` change is refused in CI (#2717). Push, open the PR from
+`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (lost on
+compaction, #7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A) and NO `--label` (the workflow copies the issue's; #6108,
 #6255), then STOP: the CI wait (`ship.md`'s "Read the merge state" poll) is
 the parent's or a probe lane's.
 A `gh pr merge` refused over a PEER's (unattributed or stale) sentinel is never
