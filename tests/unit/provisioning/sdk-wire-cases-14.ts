@@ -120,7 +120,7 @@ const SELF_MANAGED_KAFKA_BAG: Bag = {
   ProvisionedPollerConfig: { MinimumPollers: 1, MaximumPollers: 3 },
 };
 
-/** Bisect on a Kafka mapping that leaves provisioned mode (#1160, the kept-with-warning arm). */
+/** Bisect on a Kafka mapping with no recorded ProvisionedPollerConfig: the removal resets it (go-to-k/cdkd#7727). */
 const SELF_MANAGED_KAFKA_ON_DEMAND_BAG: Bag = {
   FunctionName: 'fn',
   SelfManagedEventSource: { Endpoints: { KafkaBootstrapServers: ['b1:9092'] } },
@@ -310,7 +310,6 @@ const ESM_CASE: TypeCase = {
       bag: fresh(SELF_MANAGED_KAFKA_ON_DEMAND_BAG),
       expectedSilent: {
         'update-remove:FunctionName': FUNCTION_NAME_REQUIRED,
-        'update-remove:BisectBatchOnFunctionError': `kept with a warning while the Kafka mapping declares no ProvisionedPollerConfig: Kafka takes it in provisioned mode only, so a reset could make AWS refuse the whole update (lambda-eventsource/update.ts, applyUpdate); CFn unmeasured`,
       },
       expectedRemovalThrows: NO_FUNCTION_NAME,
     },

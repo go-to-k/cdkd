@@ -1042,9 +1042,8 @@ describe('LambdaEventSourceMappingProvider', () => {
       expect(getUpdateInput()['BisectBatchOnFunctionError']).toBe(false);
     });
 
-    // Kafka / MSK take Bisect in provisioned mode only (Lambda API reference,
-    // unmeasured), so the reset is sent only while ProvisionedPollerConfig
-    // stays declared.
+    // Kafka / MSK take Bisect in provisioned mode only; `false` is accepted
+    // in every mode (go-to-k/cdkd#7727, measured).
     it.each([
       ['self-managed Kafka', { SelfManagedEventSource: { Endpoints: { KafkaBootstrapServers: ['b:9092'] } } }],
       ['MSK', { EventSourceArn: KAFKA_ARN }],
@@ -1067,31 +1066,136 @@ describe('LambdaEventSourceMappingProvider', () => {
       }
     );
 
+    // go-to-k/cdkd#7727 (CloudFormation A/B): removing `true` while leaving
+    // provisioned mode fails in CloudFormation (it sends no Bisect, and Lambda
+    // refuses to leave provisioned mode while it is on), so cdkd refuses it
+    // before any call, naming the declared-`false` remedy.
     it.each([
-      ['removed in the same update', { ProvisionedPollerConfig: { MinimumPollers: 1, MaximumPollers: 2 } }],
-      ['never declared', {}],
+      ['self-managed Kafka, poller config removed in the same update', { SelfManagedEventSource: { Endpoints: { KafkaBootstrapServers: ['b:9092'] } } }, { ProvisionedPollerConfig: { MinimumPollers: 1, MaximumPollers: 2 } }, true],
+      ['MSK, poller config removed in the same update', { EventSourceArn: KAFKA_ARN }, { ProvisionedPollerConfig: { MinimumPollers: 1 } }, true],
+      ['MSK, the recorded value a CFn string', { EventSourceArn: KAFKA_ARN }, { ProvisionedPollerConfig: { MinimumPollers: 1 } }, 'true'],
     ])(
-      'warns and sends no BisectBatchOnFunctionError on a Kafka removal when ProvisionedPollerConfig is %s',
-      async (_case, previousExtra) => {
-        const { getLogger } = await import('../../../src/utils/logger.js');
-        const warn = vi.mocked(getLogger().child('x').warn);
-        const kafka = { FunctionName: 'fn', EventSourceArn: KAFKA_ARN };
-        await provider.update('L', UUID, 'AWS::Lambda::EventSourceMapping', kafka, {
-          ...kafka,
-          ...previousExtra,
-          BisectBatchOnFunctionError: true,
-        });
-
-        expect(getUpdateInput()['BisectBatchOnFunctionError']).toBeUndefined();
+      'refuses before any call removing Bisect true while leaving provisioned mode (%s)',
+      async (_case, source, previousExtra, recorded) => {
+        const kafka = { FunctionName: 'fn', ...source };
+        await expect(
+          provider.update('L', UUID, 'AWS::Lambda::EventSourceMapping', kafka, {
+            ...kafka,
+            ...previousExtra,
+            BisectBatchOnFunctionError: recorded,
+          })
+        ).rejects.toThrow(
+          'BisectBatchOnFunctionError: true cannot be removed in the same update that leaves provisioned mode'
+        );
         expect(
-          warn.mock.calls.filter((c) =>
-            String(c[0]).includes(
-              'L (AWS::Lambda::EventSourceMapping): BisectBatchOnFunctionError was removed from the template while the Kafka mapping does not declare ProvisionedPollerConfig'
-            )
-          )
-        ).toHaveLength(1);
+          mockSend.mock.calls.filter((c) => c[0] instanceof UpdateEventSourceMappingCommand)
+        ).toHaveLength(0);
       }
     );
+
+    // The refusal is gated on a recorded poller config, the shape CloudFormation
+    // was measured on; without one the removal resets to `false`.
+    it('resets a removed Bisect on a Kafka mapping with no recorded poller config', async () => {
+      const kafka = { FunctionName: 'fn', EventSourceArn: KAFKA_ARN };
+      await provider.update('L', UUID, 'AWS::Lambda::EventSourceMapping', kafka, {
+        ...kafka,
+        BisectBatchOnFunctionError: true,
+      });
+
+      const input = getUpdateInput();
+      expect(input['BisectBatchOnFunctionError']).toBe(false);
+      expect(input['ProvisionedPollerConfig']).toBeUndefined();
+    });
+
+    it('keeps a removed retry count on the template path leaving provisioned mode (CloudFormation keeps it)', async () => {
+      const kafka = { FunctionName: 'fn', EventSourceArn: KAFKA_ARN };
+      await provider.update(
+        'L',
+        UUID,
+        'AWS::Lambda::EventSourceMapping',
+        { ...kafka, BisectBatchOnFunctionError: false },
+        {
+          ...kafka,
+          ProvisionedPollerConfig: { MinimumPollers: 1 },
+          BisectBatchOnFunctionError: true,
+          MaximumRetryAttempts: 3,
+          MaximumRecordAgeInSeconds: 3600,
+        }
+      );
+
+      const input = getUpdateInput();
+      expect(input['MaximumRetryAttempts']).toBeUndefined();
+      expect(input['MaximumRecordAgeInSeconds']).toBeUndefined();
+    });
+
+    // The remedy names every value Lambda refuses to keep while leaving
+    // provisioned mode (measured: PPC {} + Bisect false with retry 3 / age 3600
+    // kept is refused; with both at -1 CloudFormation and Lambda accept it).
+    it.each([
+      [
+        'a recorded retry and record age',
+        { MaximumRetryAttempts: 3, MaximumRecordAgeInSeconds: 3600 },
+        {},
+        'Declare BisectBatchOnFunctionError: false, MaximumRetryAttempts: -1, MaximumRecordAgeInSeconds: -1 in this update instead',
+      ],
+      [
+        'a recorded retry only',
+        { MaximumRetryAttempts: 3 },
+        {},
+        'Declare BisectBatchOnFunctionError: false, MaximumRetryAttempts: -1 in this update instead',
+      ],
+      [
+        'both already declared -1',
+        { MaximumRetryAttempts: 3, MaximumRecordAgeInSeconds: 3600 },
+        { MaximumRetryAttempts: -1, MaximumRecordAgeInSeconds: '-1' },
+        'Declare BisectBatchOnFunctionError: false in this update instead',
+      ],
+    ])('names the remedy for %s', async (_case, previousExtra, desiredExtra, remedy) => {
+      const kafka = { FunctionName: 'fn', EventSourceArn: KAFKA_ARN };
+      await expect(
+        provider.update('L', UUID, 'AWS::Lambda::EventSourceMapping', { ...kafka, ...desiredExtra }, {
+          ...kafka,
+          ProvisionedPollerConfig: { MinimumPollers: 1 },
+          BisectBatchOnFunctionError: true,
+          ...previousExtra,
+        })
+      ).rejects.toThrow(remedy);
+    });
+
+    it('sends the declared Bisect false beside the poller clear in one call (the #7727 remedy)', async () => {
+      const kafka = { FunctionName: 'fn', EventSourceArn: KAFKA_ARN };
+      await provider.update(
+        'L',
+        UUID,
+        'AWS::Lambda::EventSourceMapping',
+        { ...kafka, BisectBatchOnFunctionError: false },
+        {
+          ...kafka,
+          ProvisionedPollerConfig: { MinimumPollers: 1, MaximumPollers: 2 },
+          BisectBatchOnFunctionError: true,
+        }
+      );
+
+      const input = getUpdateInput();
+      expect(input['BisectBatchOnFunctionError']).toBe(false);
+      expect(input['ProvisionedPollerConfig']).toEqual({});
+    });
+
+    it('resets a removed Bisect false beside the poller clear, with no warning', async () => {
+      const { getLogger } = await import('../../../src/utils/logger.js');
+      const warn = vi.mocked(getLogger().child('x').warn);
+      const kafka = { FunctionName: 'fn', EventSourceArn: KAFKA_ARN };
+      await provider.update('L', UUID, 'AWS::Lambda::EventSourceMapping', kafka, {
+        ...kafka,
+        ProvisionedPollerConfig: { MinimumPollers: 1, MaximumPollers: 2 },
+        BisectBatchOnFunctionError: false,
+      });
+
+      const input = getUpdateInput();
+      expect(input['BisectBatchOnFunctionError']).toBe(false);
+      expect(input['ProvisionedPollerConfig']).toEqual({});
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('Bisect'))).toHaveLength(0);
+    });
 
     it('warns and sends no BisectBatchOnFunctionError reset on a source it cannot classify', async () => {
       const { getLogger } = await import('../../../src/utils/logger.js');

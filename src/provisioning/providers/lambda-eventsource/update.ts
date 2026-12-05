@@ -137,6 +137,31 @@ export async function update(
       );
     }
   }
+  // go-to-k/cdkd#7727 (CloudFormation A/B plus raw UpdateEventSourceMapping,
+  // self-managed Kafka, us-east-1): removing `BisectBatchOnFunctionError: true`
+  // in the update that also removes ProvisionedPollerConfig fails in
+  // CloudFormation. It sends `ProvisionedPollerConfig: {}` and no Bisect, and
+  // Lambda refuses to leave provisioned mode while Bisect is on
+  // ("BisectBatchOnFunctionError is only available for provisioned mode").
+  // Declaring `BisectBatchOnFunctionError: false` instead succeeds in both, as
+  // `false` beside `{}` in one call is accepted. Refused before any call on the
+  // template path; a restore sends that `false` (applyUpdate). Gated on a
+  // recorded ProvisionedPollerConfig, the shape CloudFormation was measured on.
+  if (
+    classifyEventSourceFromProperties(previousProperties) === 'kafka' &&
+    coerceCfnBoolean(previousProperties['BisectBatchOnFunctionError']) === true &&
+    previousProperties['ProvisionedPollerConfig'] !== undefined &&
+    properties['BisectBatchOnFunctionError'] === undefined &&
+    properties['ProvisionedPollerConfig'] === undefined &&
+    !restoring
+  ) {
+    refuseChange(
+      `BisectBatchOnFunctionError: true cannot be removed in the same update that leaves ` +
+        `provisioned mode (no ProvisionedPollerConfig): Lambda refuses to leave provisioned mode ` +
+        `while it is on, and CloudFormation fails this update the same way. Declare ` +
+        `${leaveProvisionedRemedy(properties, previousProperties)} in this update instead`
+    );
+  }
   try {
     return await this.applyUpdate(
       logicalId,
@@ -172,6 +197,31 @@ export async function update(
         )
     );
   }
+}
+
+/**
+ * go-to-k/cdkd#7727: what a Kafka update leaving provisioned mode must declare
+ * beside the removed Bisect for Lambda (and CloudFormation, measured) to accept
+ * it: Bisect false, plus -1 for each error-handling numeric that would still be
+ * finite. Lambda refuses Bisect beside retry -1, so a Bisect-on mapping always
+ * holds a finite retry count unless this update declares -1; the record age is
+ * named when recorded or declared finite.
+ */
+function leaveProvisionedRemedy(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): string {
+  const isMinusOne = (v: unknown): boolean => v !== undefined && Number(v) === -1;
+  const parts = ['BisectBatchOnFunctionError: false'];
+  if (!isMinusOne(properties['MaximumRetryAttempts'])) parts.push('MaximumRetryAttempts: -1');
+  const age = properties['MaximumRecordAgeInSeconds'];
+  const recordedAge = previousProperties['MaximumRecordAgeInSeconds'];
+  if (
+    !isMinusOne(age) &&
+    (age !== undefined || (recordedAge !== undefined && !isMinusOne(recordedAge)))
+  )
+    parts.push('MaximumRecordAgeInSeconds: -1');
+  return parts.join(', ');
 }
 
 type LambdaDestinationConfig = import('@aws-sdk/client-lambda').DestinationConfig;
@@ -466,20 +516,14 @@ export async function applyUpdate(
   // the stream kinds and Kafka only, so the reset is gated the same way.
   if (wasSet('Enabled')) updateParams.Enabled = true;
   if (wasSet('BisectBatchOnFunctionError')) {
-    // Kafka / MSK take the Bisect / retry error-handling parameters in
-    // provisioned mode only (Lambda API reference; not measured by an A/B).
-    // When this update leaves provisioned mode (ProvisionedPollerConfig is
-    // no longer declared, so it is cleared above with `{}`), `false` could
-    // make AWS refuse the WHOLE call and take every other removal reset with
-    // it. So reset it only while provisioned mode stays declared.
-    const kafkaWithoutProvisionedMode =
-      prevKind === 'kafka' && properties['ProvisionedPollerConfig'] === undefined;
-    if (KINDS_WITH_BISECT.has(prevKind) && !kafkaWithoutProvisionedMode)
-      updateParams.BisectBatchOnFunctionError = false;
-    else if (kafkaWithoutProvisionedMode)
-      log.warn(
-        safeMsg`${logicalId} (${resourceType}): BisectBatchOnFunctionError ${removed()} while the Kafka mapping does not declare ProvisionedPollerConfig, so cdkd does not reset it (Kafka takes it in provisioned mode only) and the current AWS value is kept.`
-      );
+    // go-to-k/cdkd#7727 (measured): Lambda accepts `false` on a Kafka mapping
+    // in every mode, beside the `ProvisionedPollerConfig: {}` above too, so a
+    // Kafka mapping that leaves provisioned mode gets the reset as well. On
+    // the template path, removing a recorded `true` there is refused in
+    // update() first (CloudFormation fails it); what reaches here is a
+    // recorded `false`, or a restore, where `false` is what lets the call
+    // leave provisioned mode at all.
+    if (KINDS_WITH_BISECT.has(prevKind)) updateParams.BisectBatchOnFunctionError = false;
     // A source cdkd cannot classify gets no reset (`false` may be refused
     // there), so name the kept value rather than drop the removal silently.
     else if (prevKind === 'unknown')
@@ -507,6 +551,19 @@ export async function applyUpdate(
     prevKind === 'kafka' &&
     previousProperties['ProvisionedPollerConfig'] !== undefined &&
     properties['ProvisionedPollerConfig'] !== undefined;
+  // go-to-k/cdkd#7727 (measured, raw UpdateEventSourceMapping): leaving
+  // provisioned mode is refused while the mapping keeps a finite
+  // MaximumRetryAttempts or MaximumRecordAgeInSeconds (#7301), and a
+  // Bisect-on mapping always holds a finite retry count (Lambda refuses Bisect
+  // beside -1). `PPC {}` + Bisect false + both at -1 in one call is accepted.
+  // The template path keeps them as CloudFormation does (and fails with it);
+  // a restore of a configuration without them sends their default, -1, so a
+  // rollback replay or drift revert out of provisioned mode can complete.
+  const kafkaRestoreLeavesProvisioned =
+    restoring &&
+    prevKind === 'kafka' &&
+    previousProperties['ProvisionedPollerConfig'] !== undefined &&
+    properties['ProvisionedPollerConfig'] === undefined;
   if (wasSet('BatchSize') && !DEFAULT_BATCH_SIZE_BY_KIND.has(prevKind)) kept.push('BatchSize');
   if (
     wasSet('MaximumBatchingWindowInSeconds') &&
@@ -522,6 +579,14 @@ export async function applyUpdate(
       'TumblingWindowInSeconds',
     ]) {
       if (!wasSet(key)) continue;
+      if (
+        kafkaRestoreLeavesProvisioned &&
+        (key === 'MaximumRetryAttempts' || key === 'MaximumRecordAgeInSeconds')
+      ) {
+        if (key === 'MaximumRetryAttempts') updateParams.MaximumRetryAttempts = -1;
+        else updateParams.MaximumRecordAgeInSeconds = -1;
+        continue;
+      }
       const measuredKeep =
         kafkaStaysProvisioned &&
         (key === 'MaximumRetryAttempts' || key === 'MaximumRecordAgeInSeconds');
