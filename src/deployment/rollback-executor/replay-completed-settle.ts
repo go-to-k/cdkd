@@ -116,14 +116,32 @@ export function settleLostCopyRevert(
  * token reads "invalid" too), and never one cdkd retries.
  */
 export function refusedForGood(error: unknown): boolean {
-  if (error === undefined || error === null) return false;
-  const name = String(
-    (error as { name?: unknown }).name ?? (error as { Code?: unknown }).Code ?? ''
-  );
-  if (AUTH_ERROR.test(name) || AUTH_ERROR.test(retryClassificationText(error))) return false;
-  if (isRetryableTransientError(error, retryClassificationText(error))) return false;
-  return REFUSED_FOR_GOOD.test(name);
+  // The whole `cause` chain: an SDK provider wraps AWS's error in a
+  // ProvisioningError, and Cloud Control reports its code as `ccErrorCode`.
+  const links: object[] = [];
+  for (let link: unknown = error; link !== null && typeof link === 'object' && links.length < 8; ) {
+    if (links.includes(link)) break;
+    links.push(link);
+    link = (link as { cause?: unknown }).cause;
+  }
+  if (links.length === 0) return false;
+  const nameOf = (link: object): string =>
+    String((link as { name?: unknown }).name ?? (link as { Code?: unknown }).Code ?? '');
+  for (const link of links) {
+    const text = retryClassificationText(link);
+    if (AUTH_ERROR.test(nameOf(link)) || AUTH_ERROR.test(text)) return false;
+    if (isRetryableTransientError(link, text)) return false;
+  }
+  return links.some((link) => {
+    const ccCode = (link as { ccErrorCode?: unknown }).ccErrorCode;
+    return (
+      (typeof ccCode === 'string' && CC_REFUSED_FOR_GOOD.has(ccCode)) ||
+      REFUSED_FOR_GOOD.test(nameOf(link))
+    );
+  });
 }
+/** Cloud Control's codes for a missing referent or an invalid request. */
+const CC_REFUSED_FOR_GOOD: ReadonlySet<string> = new Set(['NotFound', 'InvalidRequest']);
 const REFUSED_FOR_GOOD =
   /^(ResourceNotFound|NoSuch|InvalidParameter|InvalidRequest|ValidationException|NotFound)|NotFound(Exception)?$/;
 const AUTH_ERROR =

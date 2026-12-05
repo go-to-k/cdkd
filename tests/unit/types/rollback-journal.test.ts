@@ -855,6 +855,10 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     ['an array', [['r0-b', 'r0-bprime']]],
     ['a non-string target', { R0: { 'r0-b': 7 } }],
     ['an empty target', { R0: { 'r0-b': '' } }],
+    ['an empty source', { R0: { '': 'r0-bprime' } }],
+    ['a __proto__ source', JSON.parse('{"R0":{"__proto__":"x"}}')],
+    ['a constructor logical id', { constructor: { 'r0-b': 'r0-bprime' } }],
+    ['a prototype source', { R0: { prototype: 'r0-bprime' } }],
   ])('refuses restoredMoves as %s, which would move a reader onto a wrong id', (_what, value) => {
     expect(() => parseRollbackJournal(body({ restoredMoves: value }), 'S')).toThrow(
       /segments\[0\]\.restoredMoves must map logical ids/

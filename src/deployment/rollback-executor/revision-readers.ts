@@ -636,7 +636,9 @@ export function movedOutputs(
  * go-to-k/cdkd#7746: `moves` as the journal stores them (a segment's
  * `restoredMoves`): logical id -> { from: to }.
  */
-export function movesRecord(moves: RevisionMoves): Record<string, Record<string, string>> {
+export function movesRecord(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): Record<string, Record<string, string>> {
   return Object.fromEntries([...moves].map(([id, pairs]) => [id, Object.fromEntries(pairs)]));
 }
 

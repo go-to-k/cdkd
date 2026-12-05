@@ -377,7 +377,8 @@ export async function rollbackFailedDeploy(
           engine.rollbackDeps(),
           stackName,
           rollbackRemainingFailedOps,
-          initialDeploy
+          initialDeploy,
+          rollbackRevisionMoves
         )
       );
     }
@@ -434,7 +435,8 @@ export async function rollbackFailedDeploy(
             engine.rollbackDeps(),
             stackName,
             rollbackRemainingFailedOps,
-            initialDeploy
+            initialDeploy,
+            rollbackRevisionMoves
           )
         );
       }

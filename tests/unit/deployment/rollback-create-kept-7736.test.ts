@@ -12,6 +12,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -47,9 +48,16 @@ function run(
     revert === 'ok'
       ? Promise.resolve({ physicalId: 'r-000000000000000001', wasReplaced: false })
       : Promise.reject(
-          Object.assign(new Error('Invalid request: the referenced resource x-lost-0000000001 was not found'), {
-            name: 'InvalidRequestException',
-          })
+          // As an SDK provider throws it: AWS's error wrapped.
+          new ProvisioningError(
+            'Failed to update R',
+            T,
+            'R',
+            'r-000000000000000001',
+            Object.assign(new Error('Invalid request: the referenced resource x-lost-0000000001 was not found'), {
+              name: 'InvalidRequestException',
+            })
+          )
         )
   );
   const ctx = {

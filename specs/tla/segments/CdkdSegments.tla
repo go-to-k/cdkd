@@ -16,6 +16,7 @@
      src/cli/commands/rollback/replay.ts
      src/state/s3-state-backend/rollback-journal.ts
      src/cli/commands/rollback/deferred-readers.ts
+     src/deployment/deploy-engine/rollback/settle.ts
 
    Resources: P (delete-first replaced in every segment; each re-create mints
    a new physical id) and C (reads P by its physical id).
@@ -49,7 +50,9 @@
    popped.  Moves live in memory; Persist (TRUE on main, #7746's interrupt fix,
    deferred-readers.ts `popCarryingMoves`) carries them onto the older segment
    in the same journal write as the pop (`restoredMoves`), and a re-run starts
-   from them.  A Ctrl-C may land between any two steps (MaxInterrupts); FALSE
+   from them.  The pop is driver-agnostic here: the automatic rollback's pop
+   of its own segment carries its moves the same way (deploy-engine/rollback/
+   settle.ts `settleJournalAfterCleanRollback`).  A Ctrl-C may land between any two steps (MaxInterrupts); FALSE
    = main before that fix, the `S-7746-persist-prefix` witness: a Ctrl-C after
    the newer segment popped leaves the older one with no evidence, and C is
    sent the deleted id 1 on every re-run. *)

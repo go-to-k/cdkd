@@ -451,9 +451,12 @@ class FakeAws {
       const st = producer === undefined ? 'gone' : this.status(producer);
       if (st === 'gone' || st === 'deleting') {
         this.fired.missing.push({ pid, reader: logicalId });
+        // Shaped as a real SDK provider throws it: AWS's error wrapped in a
+        // ProvisioningError (go-to-k/cdkd#7747's settle reads the cause chain).
+        const aws = awsSdkError(`Invalid request: the referenced resource ${pid} was not found`, 'InvalidRequestException');
         this.refuse(
           'missingProducer',
-          awsSdkError(`Invalid request: the referenced resource ${pid} was not found`, 'InvalidRequestException')
+          new ProvisioningError(`Failed to ${by} ${logicalId}: ${aws.message}`, this.typeOf(logicalId), logicalId, undefined, aws)
         );
       }
       if (st === 'pending') {
@@ -2210,6 +2213,84 @@ describe('traits property: minimised shapes', () => {
       expect(world.violations).toEqual([]);
     });
   }
+
+  // (F) with the newer segment's rollback the AUTOMATIC one: deploy 2 fails
+  // and its own rollback re-creates R0 from B's record as B', then pops its
+  // segment, carrying the move B -> B' onto deploy 1's kept segment in the same
+  // write (settle.ts settleJournalAfterCleanRollback). `cdkd rollback` of that
+  // segment then reads B' as its own new copy and converges, never #7746's
+  // loop (and a second run has nothing left).
+  it('(F) after the automatic rollback popped the newer segment, cdkd rollback converges', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'generic'],
+      traits: [none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false]),
+        { ...plain([true, false]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
+        { ...plain([true, false]), fail: true },
+      ],
+    };
+    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
+    const world = await runWorld(sc, immediate);
+    // Deploy 1's kept segment carries the move deploy 2's rollback made.
+    const kept = world.json<{ segments: Array<{ restoredMoves?: Record<string, Record<string, string>> }> }>(
+      world.journalKey
+    )!.segments[0]!;
+    expect(kept.restoredMoves?.['R0']?.['R0-000003']).toBe(world.recorded().get('R0'));
+    warn.mockClear();
+    world.pairActive = true;
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:ok/);
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/not reverting|physical id changed/);
+    expect(world.json(world.journalKey)).toBeUndefined();
+    const r0 = world.recorded().get('R0')!;
+    expect(world.aws.existing().map((l) => l.physicalId)).toContain(r0);
+    expect(liveRefs(world, 'R1')).toEqual([r0]);
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:error Nothing to roll back/);
+  });
+
+  // (F) killed after the newer segment's replay, before its pop (the pop's
+  // write never lands). The re-run replays that segment again: R0's op finds
+  // B' already put back (skip-already-done) and rebuilds B -> B' from the
+  // record (reversedEarlier), so its pop then carries it onto the older
+  // segment, which converges onto the re-created original.
+  it('(F) a kill before the newer segment\'s pop still converges on the re-run', async () => {
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'generic'],
+      traits: [none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false]),
+        { ...plain([true, false]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
+        { ...plain([true, false]), fail: true, noRollback: true, overKeptSegments: true },
+      ],
+    };
+    const warn = logger['warn'] as ReturnType<typeof vi.fn>;
+    const world = await runWorld(sc, immediate);
+    const pop = vi
+      .spyOn(S3StateBackend.prototype, 'popRollbackJournalSegment')
+      .mockRejectedValueOnce(new Error('killed before the pop landed'));
+    try {
+      await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    } finally {
+      pop.mockRestore();
+    }
+    expect(world.trace.at(-1)).toMatch(/^r0:error/);
+    expect(world.json<{ segments: unknown[] }>(world.journalKey)?.segments.length).toBe(2);
+    warn.mockClear();
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:ok/);
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/not reverting|lost before/);
+    expect(world.json(world.journalKey)).toBeUndefined();
+    expect(world.recorded().get('R0')).toBe('R0-000006');
+    expect(liveRefs(world, 'R1')).toEqual(['R0-000006']);
+  });
 
   // (F, second shape) go-to-k/cdkd#7746. R1 (delete-first) reads R0 and R3
   // reads R1. Deploy 1 replaces both and fails; its automatic rollback

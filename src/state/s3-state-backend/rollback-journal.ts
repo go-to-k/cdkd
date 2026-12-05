@@ -273,13 +273,23 @@ export async function popRollbackJournalSegment(
   carrySupersededIds(popped, journal.segments[journal.segments.length - 1]);
   const older = journal.segments[journal.segments.length - 1];
   if (older !== undefined) {
-    const carried = { ...(popped.restoredMoves ?? {}), ...(restoredMoves ?? {}) };
+    const carried: Record<string, Record<string, string>> = Object.fromEntries([
+      ...Object.entries(popped.restoredMoves ?? {}),
+      ...Object.entries(restoredMoves ?? {}),
+    ]);
     if (Object.keys(carried).length > 0) {
-      const merged: Record<string, Record<string, string>> = { ...(older.restoredMoves ?? {}) };
-      for (const [logicalId, pairs] of Object.entries(carried)) {
-        merged[logicalId] = { ...(merged[logicalId] ?? {}), ...pairs };
+      // Prototype-free maps: a key is only ever data (go-to-k/cdkd#7746).
+      const merged = new Map<string, Map<string, string>>();
+      for (const source of [older.restoredMoves ?? {}, carried]) {
+        for (const [logicalId, pairs] of Object.entries(source)) {
+          const into = merged.get(logicalId) ?? new Map<string, string>();
+          for (const [from, to] of Object.entries(pairs)) into.set(from, to);
+          merged.set(logicalId, into);
+        }
       }
-      older.restoredMoves = merged;
+      older.restoredMoves = Object.fromEntries(
+        [...merged].map(([logicalId, pairs]) => [logicalId, Object.fromEntries(pairs)])
+      );
     }
   }
   if (journal.segments.length === 0) {

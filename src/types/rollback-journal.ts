@@ -815,12 +815,16 @@ export function parseRollbackJournal(bodyString: string, stackName: string): Rol
       (moves === null ||
         typeof moves !== 'object' ||
         Array.isArray(moves) ||
-        !Object.values(moves).every(
-          (pairs: unknown) =>
+        !Object.entries(moves).every(
+          ([logicalId, pairs]: [string, unknown]) =>
+            safeMoveKey(logicalId) &&
             pairs !== null &&
             typeof pairs === 'object' &&
             !Array.isArray(pairs) &&
-            Object.values(pairs).every((to: unknown) => typeof to === 'string' && to !== '')
+            Object.entries(pairs).every(
+              ([from, to]: [string, unknown]) =>
+                safeMoveKey(from) && typeof to === 'string' && to !== ''
+            )
         ))
     ) {
       refuseMalformed(
@@ -949,4 +953,12 @@ export function parseRollbackJournal(bodyString: string, stackName: string): Rol
     region: j.region ?? '',
     segments: j.segments,
   };
+}
+
+/**
+ * go-to-k/cdkd#7746: a `restoredMoves` key: non-empty, and never one that
+ * names an object's prototype slot when it is merged.
+ */
+function safeMoveKey(key: string): boolean {
+  return key !== '' && key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
 }

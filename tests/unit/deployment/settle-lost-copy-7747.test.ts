@@ -9,6 +9,8 @@ import {
   refusedForGood,
   settleLostCopyRevert,
 } from '../../../src/deployment/rollback-executor/replay-completed-settle.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import type {
   CompletedOperation,
   RollbackExecutorContext,
@@ -17,6 +19,31 @@ import type {
 import type { ResourceState } from '../../../src/types/state.js';
 
 const named = (name: string, message = 'refused'): Error => Object.assign(new Error(message), { name });
+
+describe('refusedForGood on the errors providers really throw (#7747)', () => {
+  it('an SDK provider\'s ProvisioningError wrapping AWS\'s not-found is a refusal for good', () => {
+    const wrapped = new ProvisioningError('Failed to update R', 'AWS::CloudWatch::Alarm', 'R', 'r', named('ResourceNotFoundException'));
+    expect(refusedForGood(wrapped)).toBe(true);
+  });
+
+  it.each(['NotFound', 'InvalidRequest'])('a Cloud Control %s (ccErrorCode) is a refusal for good', (code) => {
+    const cc = new CloudControlOperationFailedError('CC UPDATE failed', 'AWS::X::Y', 'R', 'r', code, 'UPDATE');
+    expect(refusedForGood(cc)).toBe(true);
+  });
+
+  it('a wrapped auth error is not, at any depth', () => {
+    const wrapped = new ProvisioningError(
+      'Failed to update R',
+      'AWS::CloudWatch::Alarm',
+      'R',
+      'r',
+      named('UnrecognizedClientException', 'The security token included in the request is invalid.')
+    );
+    expect(refusedForGood(wrapped)).toBe(false);
+    const cc = new CloudControlOperationFailedError('CC UPDATE failed: AccessDenied', 'AWS::X::Y', 'R', 'r', 'AccessDenied', 'UPDATE');
+    expect(refusedForGood(cc)).toBe(false);
+  });
+});
 
 describe('refusedForGood (#7747)', () => {
   it.each([
@@ -76,7 +103,14 @@ describe('settleLostCopyRevert never settles over a copy this rollback restores 
     R0: rec('r0-bprime-000000001', { Key: 'k1' }),
     R1: rec('r1-0000000000000001', { Ref: 'r0-bprime-000000001' }, ['R0']),
   });
-  const refused = named('InvalidRequestException', 'the referenced resource r0-original-000001 was not found');
+  // As an SDK provider throws it: AWS's error wrapped in a ProvisioningError.
+  const refused = new ProvisioningError(
+    'Failed to update R1',
+    T,
+    'R1',
+    'r1-0000000000000001',
+    named('InvalidRequestException', 'the referenced resource r0-original-000001 was not found')
+  );
 
   it("R0's new copy put back: R1's refused revert is left a failure, not settled", () => {
     const s = scope();

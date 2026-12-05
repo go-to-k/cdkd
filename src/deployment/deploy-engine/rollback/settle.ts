@@ -3,6 +3,7 @@
  * Split out of `deploy-engine/rollback.ts` (go-to-k/cdkd#5835), which
  * re-exports what it exported.
  */
+import { movesRecord } from '../../rollback-executor/revision-readers.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { withoutPendingRequest } from '../../cc-pending-requests.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
@@ -341,11 +342,18 @@ export async function settleJournalAfterCleanRollback(
   deps: RollbackDeps,
   stackName: string,
   failedOperations: FailedOperation[],
-  initialDeploy: boolean
+  initialDeploy: boolean,
+  /**
+   * go-to-k/cdkd#7746: the ids this rollback moved, carried onto the older
+   * kept segment in the same write as the pop, so a later `cdkd rollback` of
+   * that segment reads the copy this rollback re-created as its own.
+   */
+  revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>
 ): Promise<boolean> {
+  const carried = revisionMoves === undefined ? [] : [movesRecord(revisionMoves)];
   if (failedOperations.length === 0) {
     try {
-      await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion);
+      await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion, ...carried);
     } catch (err) {
       deps.logger.debug(
         safeMsg`Failed to pop the rollback journal segment after the clean rollback: ${asIsMessage(describeAwsFailure(err).detail)}`
@@ -362,7 +370,7 @@ export async function settleJournalAfterCleanRollback(
     failedOperations
   );
   try {
-    await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion);
+    await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion, ...carried);
   } catch (err) {
     deps.logger.warn(
       safeMsg`Failed to settle the rollback journal after the clean rollback: ${describeAwsFailure(err).detail}. ` +
