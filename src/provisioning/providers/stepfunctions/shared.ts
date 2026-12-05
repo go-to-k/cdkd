@@ -3,6 +3,7 @@ import type {
   LoggingConfiguration,
   TracingConfiguration,
 } from '@aws-sdk/client-sfn';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
  * CloudFormation's `StateMachineRevisionId` for a described state machine.
@@ -86,9 +87,14 @@ export function mapLoggingConfiguration(value: unknown): LoggingConfiguration | 
  * Folding it to `undefined` like the readback placeholder sent nothing and kept
  * the live level, so removing `Level` left logging on.
  *
- * The empty `{}` stays a no-op: it is exactly the `readCurrentState`
- * placeholder, and a replayed record cannot say which one it holds. A
- * `cdkd drift --revert` (`desiredFromAwsReadback`) keeps {@link
+ * Used on create too, so a template creates what its update sends.
+ *
+ * The empty `{}` stays a no-op on every path, a template's included: it is
+ * exactly the `readCurrentState` placeholder, a replayed record cannot say
+ * which one it holds, and no CDK L2 emits it, so the template path is lenient
+ * on purpose rather than splitting the fold by caller. A block holding a
+ * redacted recorded value (`***`) also sends nothing, as before: it names no
+ * log group. A `cdkd drift --revert` (`desiredFromAwsReadback`) keeps {@link
  * mapLoggingConfiguration}'s fold for every level-less shape.
  */
 export function mapDeclaredLoggingConfiguration(value: unknown): LoggingConfiguration | undefined {
@@ -97,6 +103,7 @@ export function mapDeclaredLoggingConfiguration(value: unknown): LoggingConfigur
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const cfg = value as Record<string, unknown>;
   if (!Object.values(cfg).some((member) => member !== undefined)) return undefined;
+  if (isRedactedRecordedValue(cfg)) return undefined;
   return mapLoggingConfiguration({ ...cfg, Level: 'OFF' });
 }
 

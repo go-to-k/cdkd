@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import { DescribeStateMachineCommand, UpdateStateMachineCommand } from '@aws-sdk/client-sfn';
+import {
+  CreateStateMachineCommand,
+  DescribeStateMachineCommand,
+  UpdateStateMachineCommand,
+} from '@aws-sdk/client-sfn';
 
 /**
  * go-to-k/cdkd#7712: a template that keeps `LoggingConfiguration` but removes
@@ -204,6 +208,50 @@ describe('Step Functions removed LoggingConfiguration.Level resets to OFF (go-to
         )
       ).rejects.toThrow(/Failed to update/);
       expect(updateInputs()).toHaveLength(1);
+    });
+  });
+
+  it('a redacted recorded value in a level-less block sends nothing, as before', async () => {
+    const input = await run(
+      {
+        ...BASE,
+        LoggingConfiguration: {
+          IncludeExecutionData: true,
+          Destinations: [{ CloudWatchLogsLogGroup: { LogGroupArn: '***' } }],
+        },
+      },
+      { ...BASE, LoggingConfiguration: WITH_LEVEL },
+      { replayingState: true }
+    );
+    expect(input['loggingConfiguration']).toBeUndefined();
+  });
+
+  describe('create', () => {
+    const createInput = async (logging: unknown): Promise<Record<string, unknown>> => {
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof CreateStateMachineCommand) return { stateMachineArn: ARN };
+        if (cmd instanceof DescribeStateMachineCommand) return { name: 'sm', revisionId: 'r' };
+        return {};
+      });
+      await provider.create('SM', TYPE, {
+        ...BASE,
+        StateMachineName: 'sm',
+        LoggingConfiguration: logging,
+      });
+      const inputs = mockSend.mock.calls
+        .map((c) => c[0] as { input: Record<string, unknown> })
+        .filter((c) => c instanceof CreateStateMachineCommand)
+        .map((c) => c.input);
+      expect(inputs).toHaveLength(1);
+      return inputs[0]!;
+    };
+
+    it('a level-less block is created at level OFF with its declared members, as the update sends', async () => {
+      expect((await createInput(LEVEL_REMOVED))['loggingConfiguration']).toEqual(SENT_OFF);
+    });
+
+    it('the {} block still sends nothing on create', async () => {
+      expect((await createInput({}))['loggingConfiguration']).toBeUndefined();
     });
   });
 
