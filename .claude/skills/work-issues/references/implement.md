@@ -121,7 +121,11 @@ holds, each by `specs/tla/run.sh one <model>/<config>` (never `ci` / `bugs`
 here; CI runs `ci`), and add the fixed config to `run.sh`'s `CI_CONFIGS` (MOVE it there
 when its issue already has a bug config in `BUG_CONFIGS`, leaving a `-prefix`
 copy with the fix off as the witness)
-([specs/tla/README.md](../../../../specs/tla/README.md)).
+([specs/tla/README.md](../../../../specs/tla/README.md)). Then follow
+[VERIFICATION.md](../../../../specs/tla/VERIFICATION.md), "When a new bug is
+found": a property twin for a new invariant, `run.sh mbt <model>` regenerated
+when the model changed, and the fix's mutation failing both the property test
+and MBT.
 
 **A fix to a value cdkd CAPTURES into state** (a drift baseline, a recorded
 attribute) also heals, or compares around, the records written before it, in

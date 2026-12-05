@@ -3,7 +3,9 @@
 Seven models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
 map (every action cites the `file:line` it models), its "Cited files" list and
-its modelling assumptions; this page is the index.
+its modelling assumptions; this page is the index. How to work on the property
+tests, MBT and trace validation (files, harnesses, adding a test, running
+locally) is in [VERIFICATION.md](VERIFICATION.md).
 
 | Model | Covers | Found |
 | --- | --- | --- |
@@ -381,7 +383,8 @@ AWS tick, and a pre-flight that passes.
   every label and label pair.
 
 **When one technique misses, the next step.** Each of these happened while
-building the layers above, and the step in brackets is what closed it.
+building the layers above, and the step in brackets is what closed it. How to
+take each step is in [VERIFICATION.md](VERIFICATION.md).
 
 - A new model invariant gets a property-test twin, citing `CdkdX.tla:<line>`.
 - A property test finds a bug outside a model's abstraction. Fix the code

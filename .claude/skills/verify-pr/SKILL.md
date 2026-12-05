@@ -40,6 +40,11 @@ Run each check and report pass/fail:
      merge-blocking gate disagree about what the branch touched.
    - **Test coverage check**: compare the diff's `src/` changes against its
      `tests/` changes; new or modified logic with no test update is a FAIL.
+   - **Model-cited files**: a diff touching a file a `specs/tla/` model cites
+     also owes what `specs/tla/VERIFICATION.md` ("When a new bug is found")
+     lists: a `-prefix` witness for a behavioral fix, MBT fixtures regenerated
+     (`run.sh mbt <model>`; CI's `mbt all check` fails on a stale one), and
+     the `tla-sync` review.
 
 3. **CI status**
    - PR number: argument, else `gh pr view --json number -q .number`, else ask

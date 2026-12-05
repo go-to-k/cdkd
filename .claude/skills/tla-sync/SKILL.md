@@ -7,8 +7,8 @@ description: Review whether the TLA+ models in specs/tla/ still match the code t
 
 The `tla-sync` gate (`.markgate.yml`) holds `gh pr merge` while this branch
 changes a file the models cite, until this review passes. Trace validation in
-CI (`specs/tla/run.sh trace`) already checks the lock model against the code
-paths its harness drives; this review covers the rest.
+CI (`specs/tla/run.sh trace`) already checks the lock and journal models
+against the code paths their harnesses drive; this review covers the rest.
 
 ## Steps
 
@@ -28,9 +28,12 @@ paths its harness drives; this review covers the rest.
      configs, `BUG_CONFIGS` witnesses included (CI skips them), by
      `specs/tla/run.sh one <model>/<config>`, never `ci` / `bugs`, and fix
      each citation line the diff moved.
-   - **Unexercised path?** Does the change add a path the trace harness
-     (`tests/unit/state/lock-trace.test.ts`) never drives? Either extend the
-     harness or name the path in the verdict.
+   - **Unexercised path?** Does the change add a path the trace harnesses
+     (`tests/unit/state/lock-trace.test.ts`, `journal-trace.test.ts`) never
+     drive? Either extend the harness or name the path in the verdict. A new
+     S3 write or AWS call in the journal's area needs a `JournalEvent` and a
+     `CdkdJournalTrace.tla` mapping, then `run.sh trace` on fresh traces
+     (`specs/tla/VERIFICATION.md`, "Trace validation").
    - **New vocabulary?** An S3 call on a key the model lacks, or a new protocol
      step (a read-modify-write, a second object), is a model change,
      not a comment.
@@ -40,9 +43,10 @@ paths its harness drives; this review covers the rest.
    - **Property tests and MBT follow?** Apply `specs/tla/README.md` → "When
      one technique misses, the next step". A new invariant gets a property
      twin. A bug fix outside a model's abstraction extends the model with a
-     `-prefix` witness. A model change regenerates `run.sh mbt` and maps any
-     new label. A mutation of the fix must fail both the property test and
-     MBT.
+     `-prefix` witness. A model change regenerates `run.sh mbt <model>` and
+     maps any new label (`VOCABULARY`), then runs the model's `mbt-*.test.ts`.
+     A mutation of the fix must fail both the property test and MBT. How:
+     `specs/tla/VERIFICATION.md`.
 4. **Verdict**: PASS only when every file is reflected or genuinely
    irrelevant to its model's abstraction (say why, one line each). Otherwise
    FAIL with the list; fix and re-run from step 1.
