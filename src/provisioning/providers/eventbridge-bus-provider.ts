@@ -14,6 +14,7 @@ import {
 } from '@aws-sdk/client-eventbridge';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -469,7 +470,16 @@ export class EventBridgeBusProvider implements ResourceProvider {
           declaresNoDeadLetterQueue(properties['DeadLetterConfig']) &&
           sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
         ) {
-          updateParams.DeadLetterConfig = { Arn: '' };
+          if (context?.declaredSetProperties?.has('DeadLetterConfig') === true) {
+            // A baseline captured before that settle can record no DLQ while
+            // the template declares one: never clear it (the revert's re-read
+            // then reports the path as not applied).
+            this.logger.warn(
+              safeMsg`${logicalId} (${resourceType}): the drift baseline records no DeadLetterConfig while the template declares one, so the revert leaves the live dead-letter queue in place; run ${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} on the stack to re-capture the baseline.`
+            );
+          } else {
+            updateParams.DeadLetterConfig = { Arn: '' };
+          }
         }
       } else if (
         // Issue #1160: a DeadLetterConfig the previous template declared and

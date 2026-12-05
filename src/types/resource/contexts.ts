@@ -217,6 +217,19 @@ export interface UpdateContext extends SecretMaskingContext {
   declaredTrueProperties?: ReadonlySet<string> | undefined;
 
   /**
+   * With {@link desiredFromAwsReadback}: the top-level properties the state
+   * record's TEMPLATE side declares with a value, i.e. at least one non-empty
+   * leaf (a non-empty string, a number or a boolean), set by
+   * `cdkd drift --revert` only. A readback baseline captured before a provider
+   * settled a member after its own write can record that member as unset while
+   * the template declares it; a provider whose revert would CLEAR such a member
+   * reads this set to refuse the clear (go-to-k/cdkd#7779: an EventBus
+   * `DeadLetterConfig`). Names only, like {@link declaredEmptyProperties}: no
+   * recorded value reaches the provider. Absent on every other caller.
+   */
+  declaredSetProperties?: ReadonlySet<string> | undefined;
+
+  /**
    * With {@link desiredFromAwsReadback}, for an `AWS::EC2::SecurityGroup`: the
    * `sgr-` rule ids the stack's standalone `AWS::EC2::SecurityGroupIngress` /
    * `SecurityGroupEgress` records hold on this group, set by
