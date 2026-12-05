@@ -3006,7 +3006,8 @@
         "stepfunctions-sync-managed-rule",
         "tags-propagation",
         "throttle-wide-dag",
-        "vpc-nat-gateway"
+        "vpc-nat-gateway",
+        "wafv2"
       ]
     },
     {

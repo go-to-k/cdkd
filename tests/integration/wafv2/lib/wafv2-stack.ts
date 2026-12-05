@@ -8,6 +8,7 @@ import * as apigateway from 'aws-cdk-lib/aws-apigateway';
  *
  * Resources:
  * - AWS::WAFv2::IPSet
+ * - AWS::WAFv2::RegexPatternSet (update phase only, issue #7731)
  * - AWS::WAFv2::WebACL
  * - AWS::WAFv2::WebACLAssociation
  * - AWS::ApiGateway::RestApi
@@ -87,6 +88,19 @@ export class Wafv2Stack extends cdk.Stack {
       addresses: ['192.0.2.0/24', '198.51.100.0/24'],
       description: 'Test IP set for cdkd',
     });
+
+    // Issue #7731: on the update phase only, a RegexPatternSet the web ACL's
+    // new rule references. The set is created in the same deploy that updates
+    // the web ACL, so UpdateWebACL lands inside the window where WAF refuses a
+    // just-created entity with WAFUnavailableEntityException ("Retry your
+    // request"), which cdkd must retry. The removal phase drops both again.
+    const updateRegexSet = updatePhase
+      ? new wafv2.CfnRegexPatternSet(this, 'UpdateRegexSet', {
+          name: `cdkd-test-update-regex-${cdk.Aws.ACCOUNT_ID}`,
+          scope: 'REGIONAL',
+          regularExpressionList: ['^/cdkd-7731'],
+        })
+      : undefined;
 
     // WAFv2 Web ACL with basic rules
     const webAcl = new wafv2.CfnWebACL(this, 'WebAcl', {
@@ -194,6 +208,27 @@ export class Wafv2Stack extends cdk.Stack {
             },
           },
         },
+        ...(updateRegexSet
+          ? [
+              {
+                name: 'RegexSetReferenceRule',
+                priority: 4,
+                action: { block: {} },
+                visibilityConfig: {
+                  cloudWatchMetricsEnabled: true,
+                  metricName: 'RegexSetReferenceRule',
+                  sampledRequestsEnabled: true,
+                },
+                statement: {
+                  regexPatternSetReferenceStatement: {
+                    arn: updateRegexSet.attrArn,
+                    fieldToMatch: { uriPath: {} },
+                    textTransformations: [{ priority: 0, type: 'NONE' }],
+                  },
+                },
+              },
+            ]
+          : []),
       ],
     });
 

@@ -27,6 +27,15 @@ No associated resources (ALB, API Gateway, etc.) are created to keep the example
 - Issue #6986: `cdkd drift --revert` of an out-of-band default action flip on
   a web ACL that declares no `CustomResponseBodies` (the readback records `{}`,
   which `UpdateWebACL` refuses unless it is omitted).
+- Issue #7731 (a functional check, not a regression pin): the update phase
+  creates a `RegexPatternSet` and a new web ACL rule that references it in the
+  same deploy. WAF can refuse an `UpdateWebACL` sent moments after the set is
+  created with `WAFUnavailableEntityException` ("Retry your request"), which
+  cdkd retries. The rule must reach the web ACL, the removal phase must delete
+  the set again, and a NOTE counts the retries. Pre-fix cdkd passes this
+  phase too, because Cloud Control reports the set's creation after AWS's
+  window has closed, so the regression proof is the unit test
+  `tests/unit/deployment/wafv2-unavailable-entity-retry-7731.test.ts`.
 
 ## Run
 
