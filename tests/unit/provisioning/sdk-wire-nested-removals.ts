@@ -1199,7 +1199,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AnalyticsConfigurations.*.TagFilters.*': UNMEASURED_NESTED,
     'BucketEncryption': UNMEASURED_NESTED,
     'BucketEncryption.ServerSideEncryptionConfiguration.*': '#7683',
-    'BucketEncryption.ServerSideEncryptionConfiguration.*.BlockedEncryptionTypes': UNMEASURED_NESTED,
     'BucketEncryption.ServerSideEncryptionConfiguration.*.ServerSideEncryptionByDefault': '#7683',
     'CorsConfiguration': UNMEASURED_NESTED,
     'CorsConfiguration.CorsRules.*': '#7683',
