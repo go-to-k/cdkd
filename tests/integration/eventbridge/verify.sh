@@ -232,6 +232,17 @@ SOURCE_KEY_SHA_UPD=$(source_key_sha)
 # DeadLetterConfig afterwards); before the fix cdkd sent nothing and the old
 # DLQ stayed. Synth first: the arm is vacuous if `{}` never reaches the template.
 echo "==> Phase 1.6: DeadLetterConfig declared as {} (issue #7773)"
+# The DLQ must still be live before this phase, or its absence afterwards
+# proves nothing.
+if ! PRE_EMPTY_BUS=$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"); then
+  echo "FAIL: custom bus '${BUS_NAME}' could not be described before the DLQ-empty phase (its error above)" >&2
+  exit 1
+fi
+PRE_EMPTY_DLQ=$(echo "${PRE_EMPTY_BUS}" | jq -r '.DeadLetterConfig.Arn // empty')
+if [ "${PRE_EMPTY_DLQ}" != "${BUS_DLQ_ARN}" ]; then
+  echo "FAIL: EventBus DeadLetterConfig.Arn is '${PRE_EMPTY_DLQ}' before the DLQ-empty phase, expected ${BUS_DLQ_ARN} (the issue #7773 arm would be vacuous)" >&2
+  exit 1
+fi
 DLQ_EMPTY_OUT=$(mktemp -d)
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true CDKD_TEST_DLQ_EMPTY=true CDK_OUTDIR="${DLQ_EMPTY_OUT}" \
   node bin/app.ts >/dev/null
