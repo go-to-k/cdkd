@@ -344,6 +344,13 @@ echo "    OK: removal: ${SOURCE_KEY_FN} keeps the fixture key after UpdateFuncti
 # the fix: the revert sent nothing, its re-read reported "not applied by AWS"
 # at DeadLetterConfig.Arn, exit 2, and the DLQ stayed.
 echo "==> Phase 1.8: attach a DLQ out of band, then drift --revert (issue #7779)"
+# The stack must be drift-clean first: the revert below runs over the whole
+# stack, so drift on another resource would fail it for another reason.
+if ! env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" drift "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
+  echo "FAIL: the stack is not drift-clean before the out-of-band DLQ attach (output above); the issue #7779 arm needs a clean baseline" >&2
+  exit 1
+fi
 aws events update-event-bus --name "${BUS_NAME}" --region "${REGION}" \
   --dead-letter-config "Arn=${BUS_DLQ_ARN}" >/dev/null
 OOB_DLQ=$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" \
@@ -357,8 +364,12 @@ env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCA
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" || REVERT_RC=$?
 REVERTED_DLQ=$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" \
   | jq -r '.DeadLetterConfig.Arn // empty')
-if [ "${REVERT_RC}" != "0" ] || [ -n "${REVERTED_DLQ}" ]; then
-  echo "FAIL: drift --revert left the out-of-band DLQ (rc=${REVERT_RC}, DeadLetterConfig.Arn='${REVERTED_DLQ}'); the recorded baseline has none (issue #7779)" >&2
+if [ -n "${REVERTED_DLQ}" ]; then
+  echo "FAIL: drift --revert left the out-of-band DLQ (DeadLetterConfig.Arn='${REVERTED_DLQ}', rc=${REVERT_RC}); the recorded baseline has none (issue #7779)" >&2
+  exit 1
+fi
+if [ "${REVERT_RC}" != "0" ]; then
+  echo "FAIL: drift --revert removed the DLQ but exited ${REVERT_RC} (output above)" >&2
   exit 1
 fi
 echo "    OK: drift --revert removed the out-of-band DLQ, exit 0 (issue #7779)"

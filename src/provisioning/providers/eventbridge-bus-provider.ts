@@ -499,7 +499,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
           // after a real ARN clears the DLQ, as CloudFormation does. Issue
           // #7779: so does `drift --revert`, whose desired bag is the recorded
           // readback (`{ Arn: '' }` is written only by a SUCCESSFUL describe of
-          // a bus with no DLQ, so it means "no DLQ", never "unread") and whose
+          // a bus with no DLQ, and the capture after cdkd's own write settles a
+          // DECLARED DLQ before recording one, in `readCurrentState`) and whose
           // previous bag is the live readback: a DLQ attached out of band is
           // removed. Either way the clear goes out only when the previous side
           // holds a real ARN, so a bus with no DLQ is never sent one.
