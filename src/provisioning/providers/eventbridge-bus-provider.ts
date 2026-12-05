@@ -834,8 +834,10 @@ export class EventBridgeBusProvider implements ResourceProvider {
    * ({@link settleDeclaredMember}); still none after the schedule, the
    * declared policy is recorded. Settled means every declared statement reads
    * back: a sibling `AWS::Events::EventBusPolicy` adds its own statements to
-   * the same document, and those never hold the capture. Every other read
-   * takes the first answer.
+   * the same document, and those never hold the capture. A declared
+   * `DeadLetterConfig` ARN is settled the same way (issue #7779): a baseline
+   * recording no DLQ would let `drift --revert` clear the declared one. Every
+   * other read takes the first answer.
    */
   async readCurrentState(
     physicalId: string,
@@ -845,9 +847,31 @@ export class EventBridgeBusProvider implements ResourceProvider {
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     const result = await this.readBus(physicalId);
-    const declared =
-      context?.afterOwnWrite === true ? declaredMemberDocument(properties?.['Policy']) : undefined;
-    if (declared === undefined || typeof result !== 'object') return result;
+    if (context?.afterOwnWrite !== true || typeof result !== 'object') return result;
+    // Issue #7779: `drift --revert` clears a live DLQ the baseline records as
+    // `{ Arn: '' }`, so a capture that has not caught up with a DECLARED DLQ
+    // must not record "none": settle it like `Policy`.
+    const declaredDlq = sanitizeDeadLetterConfig(properties?.['DeadLetterConfig'])?.Arn;
+    if (declaredDlq !== undefined) {
+      const readArn = (result['DeadLetterConfig'] as { Arn: string }).Arn;
+      const settledDlq = await settleDeclaredMember<string>(
+        readArn === '' ? 'absent' : { value: readArn },
+        async () => {
+          const resp = await this.eventBridgeClient.send(
+            new DescribeEventBusCommand({ Name: physicalId })
+          );
+          return resp.DeadLetterConfig?.Arn ? { value: resp.DeadLetterConfig.Arn } : 'absent';
+        },
+        (value) => value === declaredDlq,
+        declaredDlq,
+        this.ownWriteRereadDelaysMs,
+        () =>
+          warnUnsettledMember(this.logger, logicalId, 'AWS::Events::EventBus', 'DeadLetterConfig')
+      );
+      if (typeof settledDlq === 'object') result['DeadLetterConfig'] = { Arn: settledDlq.value };
+    }
+    const declared = declaredMemberDocument(properties?.['Policy']);
+    if (declared === undefined) return result;
     const settled = await settleDeclaredMember(
       result['Policy'] === undefined ? 'absent' : { value: result['Policy'] },
       async () => {
