@@ -183,13 +183,22 @@ export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame)
 }
 
 /** Settle one create the ledger alone names; see {@link ledgerOnlyCreatesKeepRecord}. */
+const KNOWN_DELETION_POLICIES: ReadonlySet<string> = new Set([
+  'Delete',
+  'Retain',
+  'RetainExceptOnCreate',
+  'Snapshot',
+]);
+
 async function settle(
   frame: LedgerOnlyCreatesFrame,
   logicalId: string,
   token: string
 ): Promise<Settled> {
   const { ctx, logger, result } = frame;
-  const template: CloudFormationTemplate | undefined = ctx.noEchoReresolver?.template;
+  const template: CloudFormationTemplate | undefined = ctx.noEchoReresolver?.templateOf(
+    frame.stackName
+  );
   if (template === undefined) return 'no synthesized template of this stack is at hand';
   const declared: unknown = template.Resources?.[logicalId];
   const resourceType = (declared as { Type?: unknown } | null | undefined)?.Type;
@@ -198,6 +207,11 @@ async function settle(
     return safeMsg`the template declares it as ${resourceType}, which takes no create token`;
   }
   const policy = (declared as { DeletionPolicy?: unknown }).DeletionPolicy;
+  // A value cdkd does not know (a typo, a non-string) fails closed: it might
+  // have meant Retain.
+  if (policy !== undefined && !KNOWN_DELETION_POLICIES.has(policy as string)) {
+    return safeMsg`the template's DeletionPolicy for it (${String(policy)}) is not one cdkd knows`;
+  }
   // `RetainExceptOnCreate` keeps it too: destroy treats it as `Retain`
   // (`shouldRetainResource`, delete-resource.ts), as CloudFormation's
   // DeleteStack does -- the "on create" exception is a failed create's

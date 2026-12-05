@@ -345,12 +345,15 @@ export class TemplateNoEchoReresolver {
   }
 
   /**
-   * The synthesized template this source holds: the stack's own, `usable`
-   * and of the record's region. go-to-k/cdkd#7710 reads the type and
-   * `DeletionPolicy` of a create only the create-token ledger names from it.
+   * The synthesized template this source holds -- `usable` and of the
+   * record's region -- when it is `stackName`'s own, else `undefined`.
+   * go-to-k/cdkd#7710 reads the type and `DeletionPolicy` of a create only the
+   * create-token ledger names from it; a destroy context passed down to
+   * another stack's record (a child record's retire carries its parent's)
+   * must not lend that stack's template, whose same logical id may differ.
    */
-  get template(): CloudFormationTemplate {
-    return this.options.template;
+  templateOf(stackName: string): CloudFormationTemplate | undefined {
+    return stackName === this.options.stackName ? this.options.template : undefined;
   }
 
   /** A template a macro would rewrite is not what was deployed: never re-resolved from. */

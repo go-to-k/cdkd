@@ -41,6 +41,8 @@ function frame(opts: {
   doc: CreateTokenLedgerDoc | null | 'unreadable';
   resources?: Record<string, { Type: string; DeletionPolicy?: string }>;
   noTemplate?: boolean;
+  /** The stack the context's template belongs to (default: the destroyed one). */
+  templateStack?: string;
   named?: string[];
   providers?: Record<string, ReturnType<typeof provider>>;
 }) {
@@ -60,7 +62,10 @@ function frame(opts: {
     ctx: {
       stateBackend,
       ...(opts.noTemplate !== true && {
-        noEchoReresolver: { template: { Resources: opts.resources ?? {} } } as never,
+        noEchoReresolver: {
+          templateOf: (stack: string) =>
+            stack === (opts.templateStack ?? 'MyStack') ? { Resources: opts.resources ?? {} } : undefined,
+        } as never,
       }),
     },
     stackName: 'MyStack',
@@ -142,6 +147,36 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     const lacking = frame({ doc: ledger(['Fs']), resources: { Other: { Type: EFS } } });
     expect(await ledgerOnlyCreatesKeepRecord(lacking.f)).toBe(true);
     expect(lacking.warns[0]).toContain('does not declare it');
+  });
+
+  it("another stack's template is never read: a child record's retire under its parent keeps the record", async () => {
+    const efs = provider();
+    efs.findByCreateToken.mockResolvedValue(['fs-1']);
+    const t = frame({
+      doc: ledger(['Fs']),
+      resources: { Fs: { Type: EFS } },
+      templateStack: 'Parent',
+      providers: { [EFS]: efs },
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+    expect(efs.findByCreateToken).not.toHaveBeenCalled();
+    expect(efs.delete).not.toHaveBeenCalled();
+    expect(t.warns[0]).toContain('no synthesized template');
+  });
+
+  it('a DeletionPolicy cdkd does not know fails closed: kept, nothing deleted', async () => {
+    for (const policy of ['retain', 'Destroy']) {
+      const efs = provider();
+      efs.findByCreateToken.mockResolvedValue(['fs-1']);
+      const t = frame({
+        doc: ledger(['Fs']),
+        resources: { Fs: { Type: EFS, DeletionPolicy: policy } },
+        providers: { [EFS]: efs },
+      });
+      expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+      expect(efs.delete).not.toHaveBeenCalled();
+      expect(t.warns[0]).toContain('is not one cdkd knows');
+    }
   });
 
   it('a lookup that throws is never read as not-found: kept, nothing deleted', async () => {

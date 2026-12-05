@@ -118,7 +118,9 @@ function harness(current: StackState, ledger: CreateTokenLedgerDoc) {
     stateBucket: 'b',
     skipConfirmation: true,
     noEchoReresolver: {
-      template: { Resources: { Fs: { Type: EFS }, Fsx: { Type: FSX }, Bucket: { Type: 'AWS::S3::Bucket' } } },
+      templateOf: () => ({
+        Resources: { Fs: { Type: EFS }, Fsx: { Type: FSX }, Bucket: { Type: 'AWS::S3::Bucket' } },
+      }),
     },
   } as unknown as Parameters<typeof runDestroyForStack>[2];
   return { ctx, order, efs, stateBackend };
