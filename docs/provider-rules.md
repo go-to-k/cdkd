@@ -1638,9 +1638,20 @@ carries its CloudFormation A/B (the #5004 method above). A reset that
 changes the wire with no row fails the wire suite naming the type and
 property; measure it, and where CloudFormation keeps the value, send nothing
 instead. Rows marked `UNMEASURED` predate the check and only shrink. Outside
-it: the rollback revert arms (`replayingState`), nested members, a removal
-that throws, and a default an `update()` sending one call every time also
-fills in when the property was never declared (the wire does not change).
+it: the rollback revert arms (`replayingState`), nested members (their own
+ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
+an `update()` sending one call every time also fills in when the property
+was never declared (the wire does not change).
+
+A reset must survive a SIBLING's removal in the same update too (#7677: SNS
+skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed
+beside it). The harness removes each such property together with every other
+optional, updatable top-level property and fails when the combined removal lacks a request member
+the solo removal sends, minus the other property's own values and what its
+removal sends anyway; the pairs it accepts are listed in
+`tests/unit/provisioning/sdk-wire-combined-removals.ts`. Skipping a reset on
+a sibling's removal needs a measurement, never an assumption that AWS may
+refuse it.
 
 `drift --revert` injects nothing: its previous side is an AWS readback, not a
 template, so `UpdateContext.removedProperties` is empty there. A local
