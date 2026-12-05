@@ -346,8 +346,13 @@ fi
 echo "    BlockedEncryptionTypes: {} refused (rc=${REFUSE_RC}, issue #7775)"
 # The refusal runs before any write, so the log bucket's record keeps no
 # BucketEncryption (the pre-fix binary recorded the refused `{}` block).
-LOG_ENC_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
-  | jq -c '.resources.LogBucket.properties.BucketEncryption // "absent"')"
+STATE_2B="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+# Positive control: the path resolves, so "absent" below is not a typo's echo.
+if [ "$(printf '%s' "${STATE_2B}" | jq -r '.resources.LogBucket.properties.BucketName // ""')" != "${LOG_BUCKET}" ]; then
+  echo "FAIL: state has no LogBucket record with BucketName=${LOG_BUCKET}" >&2
+  exit 1
+fi
+LOG_ENC_STATE="$(printf '%s' "${STATE_2B}" | jq -c '.resources.LogBucket.properties.BucketEncryption // "absent"')"
 if [ "${LOG_ENC_STATE}" != '"absent"' ]; then
   echo "FAIL: the refused deploy recorded LogBucket BucketEncryption=${LOG_ENC_STATE}" >&2
   exit 1

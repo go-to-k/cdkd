@@ -345,7 +345,11 @@ export async function applySubConfigDiffs(
     async (cfg) => {
       await this.applyBucketEncryption(bucketName, cfg, applierWarn);
       // The replay downgrade left an empty BlockedEncryptionTypes out (#7775).
-      const kept = effectiveBucketEncryption(cfg, previousProperties['BucketEncryption']);
+      const kept = await effectiveBucketEncryption(
+        cfg,
+        previousProperties['BucketEncryption'],
+        () => this.readEncryption(bucketName)
+      );
       if (kept !== undefined) overrides.set('BucketEncryption', kept);
     },
     async () => {

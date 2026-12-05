@@ -227,6 +227,64 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
     });
   });
 
+  it('a replayed update over a pre-fix {} record records the LIVE block', async () => {
+    // The previous record is itself a pre-fix `{}`, so it cannot say what S3
+    // kept: the block is read back from the bucket, on this branch only.
+    mockSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      Promise.resolve(
+        cmd.constructor.name === 'GetBucketLocationCommand'
+          ? { LocationConstraint: 'eu-west-1' }
+          : cmd.constructor.name === 'GetBucketEncryptionCommand'
+            ? {
+                ServerSideEncryptionConfiguration: {
+                  Rules: [
+                    {
+                      ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' },
+                      BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] },
+                    },
+                  ],
+                },
+              }
+            : {}
+      )
+    );
+    const result = await provider.update(
+      'B',
+      BUCKET,
+      RESOURCE_TYPE,
+      {
+        BucketName: BUCKET,
+        BucketEncryption: {
+          ServerSideEncryptionConfiguration: [
+            { ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' }, BlockedEncryptionTypes: {} },
+          ],
+        },
+      },
+      { BucketName: BUCKET, BucketEncryption: encryptionWith({}) },
+      { replayingState: true }
+    );
+    expect(result.effectiveProperties?.['BucketEncryption']).toEqual({
+      ServerSideEncryptionConfiguration: [
+        {
+          ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' },
+          BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] },
+        },
+      ],
+    });
+  });
+
+  it('a usable previous block is recorded without a live read', async () => {
+    await provider.update(
+      'B',
+      BUCKET,
+      RESOURCE_TYPE,
+      { BucketName: BUCKET, BucketEncryption: encryptionWith({}) },
+      structuredClone(previous),
+      { replayingState: true }
+    );
+    expect(sentNames()).not.toContain('GetBucketEncryptionCommand');
+  });
+
   it('a listed type is still sent (negative control)', async () => {
     const result = await provider.update(
       'B',

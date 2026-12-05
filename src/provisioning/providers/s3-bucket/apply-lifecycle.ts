@@ -522,39 +522,49 @@ export function parseBucketEncryption(
  * when no rule declares one (issue #7775). Recording the desired `{}` would
  * hide the live block from `cdkd drift` for good
  * (`.claude/rules/provider-replay-and-refusals.md`). Each such rule records
- * instead what S3 kept: the previous record's block for the same rule, or no
- * key at all when there is none (a new bucket, or a previous rule without
- * one).
+ * instead what S3 kept, split on the previous record's block for the same
+ * rule: ABSENT (a new bucket, or a rule without one) drops the key; usable
+ * records it; present but unusable (a pre-fix record's own `{}`) records the
+ * LIVE block, read through `readLive` only on that branch.
  */
-export function effectiveBucketEncryption(
+export async function effectiveBucketEncryption(
   desired: unknown,
-  previous: unknown
-): Record<string, unknown> | undefined {
+  previous: unknown,
+  readLive?: () => Promise<unknown>
+): Promise<Record<string, unknown> | undefined> {
   const rulesOf = (config: unknown): unknown[] | undefined => {
     const rules = (config as Record<string, unknown> | null | undefined)?.[
       'ServerSideEncryptionConfiguration'
     ];
     return Array.isArray(rules) ? rules : undefined;
   };
+  const blockOf = (rules: unknown[] | undefined, index: number): unknown =>
+    (rules?.[index] as Record<string, unknown> | null | undefined)?.['BlockedEncryptionTypes'];
+  const usable = (blocked: unknown): boolean =>
+    blocked != null && !isEmptyBlockedEncryptionTypes(blocked);
   const desiredRules = rulesOf(desired);
   if (!desiredRules) return undefined;
-  const isNarrowed = (rule: unknown): boolean => {
-    const blocked = (rule as Record<string, unknown> | null | undefined)?.[
-      'BlockedEncryptionTypes'
-    ];
+  const isNarrowed = (_rule: unknown, index: number): boolean => {
+    const blocked = blockOf(desiredRules, index);
     return blocked != null && isEmptyBlockedEncryptionTypes(blocked);
   };
   if (!desiredRules.some(isNarrowed)) return undefined;
   const previousRules = rulesOf(previous);
+  const needsLive = desiredRules.some(
+    (rule, index) =>
+      isNarrowed(rule, index) &&
+      blockOf(previousRules, index) != null &&
+      !usable(blockOf(previousRules, index))
+  );
+  const liveRules = needsLive && readLive ? rulesOf(await readLive()) : undefined;
   return {
     ...(desired as Record<string, unknown>),
     ServerSideEncryptionConfiguration: desiredRules.map((rule, index) => {
-      if (!isNarrowed(rule)) return rule;
+      if (!isNarrowed(rule, index)) return rule;
       const { BlockedEncryptionTypes: _dropped, ...rest } = rule as Record<string, unknown>;
-      const kept = (previousRules?.[index] as Record<string, unknown> | undefined)?.[
-        'BlockedEncryptionTypes'
-      ];
-      return kept != null && !isEmptyBlockedEncryptionTypes(kept)
+      const previousBlock = blockOf(previousRules, index);
+      const kept = usable(previousBlock) ? previousBlock : blockOf(liveRules, index);
+      return previousBlock != null && usable(kept)
         ? { ...rest, BlockedEncryptionTypes: kept }
         : rest;
     }),

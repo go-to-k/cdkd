@@ -68,14 +68,14 @@
             which is the RECORD's value, or AWS's live value when the record
             omits P (kinesis/update.ts:246-253, readLiveRetentionHours, #7563;
             ec2-vpc-endpoint-provider.ts:507-515; S3 diffs record vs
-            template, apply-diffs.ts:584).
+            template, apply-diffs.ts:588).
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
             (settleUnsettledPrevious, unsettled-convergence.ts:121,
             update-in-place.ts:323), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
-            (apply-diffs.ts:581, kinesis/update.ts:225, retention-restore.ts:39,
+            (apply-diffs.ts:585, kinesis/update.ts:225, retention-restore.ts:39,
             lambda-event-invoke-config-provider.ts:525 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
             private-dns-restore.ts:40, apigateway/removal-restore.ts:191-197,
