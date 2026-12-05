@@ -377,6 +377,115 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       expect(warn).toHaveBeenCalledTimes(2);
     });
 
+    describe('a CanarySetting member dropped while the block stays (go-to-k/cdkd#7776)', () => {
+      const FAILED = {
+        ...STAGE_BASE,
+        CanarySetting: { PercentTraffic: 25, DeploymentId: 'dep-2', UseStageCache: true },
+      };
+      const RESTORED = { ...STAGE_BASE, CanarySetting: { DeploymentId: 'dep-2' } };
+
+      it('a template removal sends nothing', async () => {
+        await provider.update('Stage', 'live', STAGE, RESTORED, FAILED);
+        expect(patches('UpdateStageCommand')).toEqual([]);
+      });
+
+      it('a rollback revert restores the observed members', async () => {
+        await provider.update(
+          'Stage',
+          'live',
+          STAGE,
+          RESTORED,
+          FAILED,
+          replay({
+            ...STAGE_BASE,
+            CanarySetting: { PercentTraffic: 10, DeploymentId: 'dep-2', UseStageCache: false },
+          })
+        );
+        expect(patches('UpdateStageCommand')).toEqual([
+          [
+            { op: 'replace', path: '/canarySettings/percentTraffic', value: '10' },
+            { op: 'replace', path: '/canarySettings/useStageCache', value: 'false' },
+          ],
+        ]);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('a rollback revert whose snapshot lacks a member resets it, never DeploymentId', async () => {
+        await provider.update(
+          'Stage',
+          'live',
+          STAGE,
+          { ...STAGE_BASE, CanarySetting: { PercentTraffic: 25 } },
+          FAILED,
+          replay({ ...STAGE_BASE, CanarySetting: { PercentTraffic: 25 } })
+        );
+        // No empty deploymentId: API Gateway refuses it, so it stays, said aloud.
+        expect(patches('UpdateStageCommand')).toEqual([
+          [{ op: 'replace', path: '/canarySettings/useStageCache', value: 'false' }],
+        ]);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]?.[0])).toContain('no DeploymentId');
+      });
+
+      it('a rollback revert restores an observed DeploymentId the failed deploy changed', async () => {
+        await provider.update(
+          'Stage',
+          'live',
+          STAGE,
+          { ...STAGE_BASE, CanarySetting: { PercentTraffic: 25, UseStageCache: true } },
+          FAILED,
+          replay({ ...STAGE_BASE, CanarySetting: { ...FAILED.CanarySetting, DeploymentId: 'dep-1' } })
+        );
+        expect(patches('UpdateStageCommand')).toEqual([
+          [{ op: 'replace', path: '/canarySettings/deploymentId', value: 'dep-1' }],
+        ]);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('a rollback revert whose snapshot holds an unusable canary block keeps and warns', async () => {
+        await provider.update(
+          'Stage',
+          'live',
+          STAGE,
+          RESTORED,
+          FAILED,
+          replay({ ...STAGE_BASE, CanarySetting: '{{resolve:ssm:/canary}}' })
+        );
+        expect(patches('UpdateStageCommand')).toEqual([]);
+        expect(warn).toHaveBeenCalledTimes(2);
+      });
+
+      it('a rollback revert with no snapshot, or an unusable member, keeps and warns', async () => {
+        await provider.update('Stage', 'live', STAGE, RESTORED, FAILED, replay());
+        await provider.update(
+          'Stage',
+          'live',
+          STAGE,
+          RESTORED,
+          FAILED,
+          replay({
+            ...STAGE_BASE,
+            CanarySetting: { PercentTraffic: 'ten', DeploymentId: 'dep-2', UseStageCache: 'no' },
+          })
+        );
+        expect(patches('UpdateStageCommand')).toEqual([]);
+        expect(warn).toHaveBeenCalledTimes(4);
+        expect(String(warn.mock.calls[0]?.[0])).toContain('CanarySetting.PercentTraffic');
+      });
+
+      it('a drift --revert readback still resets an absent member, never DeploymentId', async () => {
+        await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE, CanarySetting: {} }, FAILED, {
+          desiredFromAwsReadback: true,
+        });
+        expect(patches('UpdateStageCommand')).toEqual([
+          [
+            { op: 'replace', path: '/canarySettings/percentTraffic', value: '0' },
+            { op: 'replace', path: '/canarySettings/useStageCache', value: 'false' },
+          ],
+        ]);
+      });
+    });
+
     it('a drift --revert readback is left alone: an absent key still resets', async () => {
       await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, {
         ...STAGE_BASE,
