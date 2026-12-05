@@ -149,7 +149,8 @@
 # pre-fix cdkd marked it [requires replacement] and refused the deploy. `cdkd
 # diff` must show an in-place row with `--fail-on=destructive` exiting 0, the
 # deploy must succeed, the instance (DbiResourceId) and its live key must be
-# unchanged, and a second diff must show no key row.
+# unchanged, the observed baseline must hold the kept key while `cdkd drift`
+# reports no key change, and a second diff must show no key row.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -1312,6 +1313,40 @@ if [ "${PIR_RECORDED}" != "false" ]; then
   echo "FAIL: phase 2c-pi-removed: the record's properties hold a PerformanceInsightsKMSKeyId ('${PIR_RECORDED}' for has-key); the template dropped it (go-to-k/cdkd#7713)" >&2
   exit 1
 fi
+# Drift: the record drops the key while RDS keeps it. Drift compares the
+# observed baseline (readCurrentState after the deploy), which holds the live
+# key, so it must find no PerformanceInsightsKMSKeyId change. Vacuity guard:
+# the baseline must HOLD that key; an undeclared key missing from the baseline
+# is never compared, and the clean result below would then prove nothing.
+PIR_OBSERVED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null |
+  jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::RDS::DBInstance" and (.key | test("^BackfillInstance"))) | .value.observedProperties.PerformanceInsightsKMSKeyId // "null"] | first // "null"')
+if [ "${PIR_OBSERVED}" != "${PIR_KEY_BEFORE}" ]; then
+  echo "FAIL: phase 2c-pi-removed: the BackfillInstance observed baseline holds PerformanceInsightsKMSKeyId '${PIR_OBSERVED}', want the kept key ${PIR_KEY_BEFORE}; drift would not compare the key (go-to-k/cdkd#7713)" >&2
+  exit 1
+fi
+PIR_DRIFT_OUT=$(mktemp)
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" </dev/null >"${PIR_DRIFT_OUT}" 2>&1
+PIR_DRIFT_RC=$?
+set -e
+# Sentinel: the per-stack verdict heading; a crashed run prints none.
+if ! grep -qE "^[[:space:]]*(✓|⚠) ${STACK} \(${REGION}\): " "${PIR_DRIFT_OUT}"; then
+  echo "FAIL: phase 2c-pi-removed: cdkd drift did not report on ${STACK} (rc=${PIR_DRIFT_RC}), so it compared nothing (go-to-k/cdkd#7713):" >&2
+  cat "${PIR_DRIFT_OUT}" >&2
+  rm -f "${PIR_DRIFT_OUT}"
+  exit 1
+fi
+if grep -qE '^[[:space:]]*[?!-] BackfillInstance \(AWS::RDS::DBInstance\)' "${PIR_DRIFT_OUT}" ||
+  grep -q "PerformanceInsightsKMSKeyId" "${PIR_DRIFT_OUT}"; then
+  echo "FAIL: phase 2c-pi-removed: cdkd drift reports a PerformanceInsightsKMSKeyId change (or could not compare BackfillInstance) after the key was dropped and kept live (go-to-k/cdkd#7713; drift rc=${PIR_DRIFT_RC}):" >&2
+  cat "${PIR_DRIFT_OUT}" >&2
+  rm -f "${PIR_DRIFT_OUT}"
+  exit 1
+fi
+rm -f "${PIR_DRIFT_OUT}"
+echo "    OK: phase 2c-pi-removed: the observed baseline holds the kept key and cdkd drift reports no PerformanceInsightsKMSKeyId change (go-to-k/cdkd#7713)"
 # No standing diff: the next run reads the record and template both key-less.
 set +e
 PIR_DIFF2_OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_PARAM_GROUP=b CDKD_TEST_LOGS_REMOVED=true CDKD_TEST_PI_KEY_REMOVED=true \
