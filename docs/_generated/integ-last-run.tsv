@@ -451,7 +451,7 @@ raw-cfn-conditions-params	2026-11-29T12:54:59Z	PASS	67	verify.sh	rc ok, orph cle
 rds-aurora	2026-12-04T19:47:29Z	PASS	4236	verify.sh	rc ok, orph clean
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-dbinstance-backfill	2026-12-04T21:17:45Z	PASS	4777	verify.sh	rc ok, orph clean; phase 2 role swap passes (PR #7708 @f79d4ff93)
+rds-dbinstance-backfill	2026-12-05T02:04:56Z	PASS	4860	verify.sh	rc ok, destroy 0 errors 0 orphans (20+9 deleted); phase 2c-pi-removed dropped PI key updates in place, same DbiResourceId and key, no drift (#7713)
 rds-dbinstance-backup-replication	2026-12-02T19:22:55Z	PASS	1198	verify.sh	rc ok, orph clean, #7538 keyless 2b arm, alias/aws/rds ok
 rds-dbinstance-charset-timezone	2026-11-29T09:28:17Z	PASS	1064	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, orph clean; #7208 full sweep

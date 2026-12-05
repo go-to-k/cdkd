@@ -11,7 +11,11 @@
  * an immutable change fails `NotUpdatable`, which CloudFormation turns into a
  * replacement, as for `Engine` (#5467, `predicates.ts`). MEASURED on #7038:
  * `AvailabilityZone` us-east-1a -> us-east-1b and `PerformanceInsightsKMSKeyId`
- * key A -> key B both created a new DB instance.
+ * key A -> key B both created a new DB instance. Where a measurement
+ * contradicts the handler source, the measurement wins (#7713: a removed
+ * `PerformanceInsightsKMSKeyId` stays in place, while a removed
+ * `AvailabilityZone` on a single-AZ instance was measured a replacement, as the
+ * handler reads it).
  *
  * Each predicate is the handler's check negated, never broader. `Objects.equal`
  * is exact, `isNullOrEmpty` treats an absent value and `""` alike, and
@@ -139,15 +143,18 @@ export function dbInstanceReplicaSourceChangeReplaces(
 
 /**
  * `isPerformanceInsightsKMSKeyIdMutable`, negated: replaces when the previous
- * key is non-empty and the desired one differs, a removal included. Setting a
- * key where none was declared is in place.
+ * key is non-empty and the desired one is a DIFFERENT non-empty key. Setting a
+ * key where none was declared is in place, and so is a removal
+ * (go-to-k/cdkd#7713): the handler source reads a removal as immutable, but
+ * CloudFormation MEASURED keeps the same instance (DbiResourceId unchanged),
+ * runs ModifyDBInstance without the key, and RDS keeps the key it holds.
  */
 export function dbInstancePerformanceInsightsKmsKeyChangeReplaces(
   oldValue: unknown,
   newValue: unknown
 ): boolean {
-  const { before, equal } = stringChange(oldValue, newValue);
-  return !isNullOrEmpty(before) && !equal;
+  const { before, after, equal } = stringChange(oldValue, newValue);
+  return !isNullOrEmpty(before) && !isNullOrEmpty(after) && !equal;
 }
 
 /**

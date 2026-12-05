@@ -82,8 +82,11 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::RDS::DBInstance#Engine', conditional('cfn-handler', 5467)],
   // The handlers' other immutability checks (rds-immutability.ts).
   ['AWS::RDS::DBCluster#GlobalClusterIdentifier', conditional('cfn-handler', 7044)],
-  ['AWS::RDS::DBInstance#AvailabilityZone', conditional('cfn-measured', 7038, 7044)],
-  ['AWS::RDS::DBInstance#PerformanceInsightsKMSKeyId', conditional('cfn-measured', 7038, 7044)],
+  ['AWS::RDS::DBInstance#AvailabilityZone', conditional('cfn-measured', 7038, 7044, 7713)],
+  [
+    'AWS::RDS::DBInstance#PerformanceInsightsKMSKeyId',
+    conditional('cfn-measured', 7038, 7044, 7713),
+  ],
   ['AWS::RDS::DBInstance#DBSnapshotIdentifier', conditional('cfn-handler', 7044)],
   ['AWS::RDS::DBInstance#DBClusterSnapshotIdentifier', conditional('cfn-handler', 7044)],
   ['AWS::RDS::DBInstance#RestoreTime', conditional('cfn-handler', 7044)],

@@ -10,6 +10,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { UpdateContext } from '../../../types/resource.js';
+import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 
 /** A template number (CFn numbers may arrive as strings), or `undefined` when absent. */
 export function numberOrUndefined(value: unknown): number | undefined {
@@ -250,7 +251,9 @@ export async function instanceModifyBackfillMembers(
   const enableChanged = changed('EnablePerformanceInsights');
   const keyChanged = changed('PerformanceInsightsKMSKeyId');
   const enableDesired = properties['EnablePerformanceInsights'] as boolean | undefined;
-  const keyDesired = properties['PerformanceInsightsKMSKeyId'] as string | undefined;
+  // go-to-k/cdkd#7713: an empty key is a removal, which sends no key (RDS
+  // keeps the one it holds), as the replacement rule judges it.
+  const keyDesired = declaredPerformanceInsightsKmsKeyId(properties);
   if (enableChanged || keyChanged) {
     members.EnablePerformanceInsights = enableDesired;
     if (keyChanged || String(enableDesired) === 'true') {

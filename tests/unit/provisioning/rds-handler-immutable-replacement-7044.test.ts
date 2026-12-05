@@ -95,7 +95,9 @@ describe('RDS handler immutability predicates (go-to-k/cdkd#7044)', () => {
     expect(p('us-east-1a', 'us-east-1a', bags({}, {}))).toBe(false);
     // `Objects.equal` is exact: an added zone is a change.
     expect(p(undefined, 'us-east-1a', bags({}, {}))).toBe(true);
-    // A removed zone replaces unless the desired instance is Multi-AZ.
+    // A removed zone replaces unless the desired instance is Multi-AZ
+    // (go-to-k/cdkd#7713 measured: CloudFormation created a new instance for
+    // us-east-1a -> absent on a single-AZ postgres instance).
     expect(p('us-east-1a', undefined, bags({}, {}))).toBe(true);
     expect(p('us-east-1a', undefined, bags({}, { MultiAZ: false }))).toBe(true);
     expect(p('us-east-1a', undefined, bags({}, { MultiAZ: true }))).toBe(false);
@@ -116,11 +118,15 @@ describe('RDS handler immutability predicates (go-to-k/cdkd#7044)', () => {
     expect(p(undefined, undefined, bags({}, {}))).toBe(true);
   });
 
-  it('isPerformanceInsightsKMSKeyIdMutable: replaces only when a non-empty previous key differs', () => {
+  it('isPerformanceInsightsKMSKeyIdMutable: replaces only when a non-empty previous key moves to another non-empty key', () => {
     const p = dbInstancePerformanceInsightsKmsKeyChangeReplaces;
     expect(p(KEY_A, KEY_B)).toBe(true);
-    expect(p(KEY_A, undefined)).toBe(true);
-    expect(p(KEY_A, '')).toBe(true);
+    // go-to-k/cdkd#7713: a removal stays in place, as CloudFormation measured
+    // keeps the instance and its key (the handler source would replace).
+    expect(p(KEY_A, undefined)).toBe(false);
+    expect(p(KEY_A, null)).toBe(false);
+    expect(p(KEY_A, '')).toBe(false);
+    expect(p(UNRESOLVED, undefined)).toBe(false);
     expect(p(KEY_A, KEY_A)).toBe(false);
     expect(p(undefined, KEY_B)).toBe(false);
     expect(p('', KEY_B)).toBe(false);
@@ -264,7 +270,7 @@ describe('DiffCalculator classifies the RDS handler-immutable changes (go-to-k/c
     expect(pc?.requiresReplacement).toBe(false);
   });
 
-  it('a PerformanceInsightsKMSKeyId key A -> key B replaces; a first key does not', async () => {
+  it('a PerformanceInsightsKMSKeyId key A -> key B replaces; a first key and a removed key do not', async () => {
     const pi = { ...BASE, EnablePerformanceInsights: true };
     expect(
       (
@@ -280,6 +286,15 @@ describe('DiffCalculator classifies the RDS handler-immutable changes (go-to-k/c
       (await changeAt(INSTANCE, pi, { ...pi, PerformanceInsightsKMSKeyId: KEY_B }, 'PerformanceInsightsKMSKeyId'))
         ?.requiresReplacement
     ).toBe(false);
+    // go-to-k/cdkd#7713: the removal is still a change row, but in place.
+    const removed = await changeAt(
+      INSTANCE,
+      { ...pi, PerformanceInsightsKMSKeyId: KEY_A },
+      pi,
+      'PerformanceInsightsKMSKeyId'
+    );
+    expect(removed).toBeDefined();
+    expect(removed?.requiresReplacement).toBe(false);
   });
 
   it('a read replica promotion stays in place; an added source replaces', async () => {
@@ -439,6 +454,14 @@ describe('an RDS handler-immutable replacement reaches the stateful guard (go-to
       expect(provider.delete).toHaveBeenCalledTimes(1);
     });
   }
+
+  it('a removed PerformanceInsightsKMSKeyId updates the instance in place, without --force-stateful-recreation (go-to-k/cdkd#7713)', async () => {
+    const pi = { ...BASE, EnablePerformanceInsights: true };
+    expect(await deploy(INSTANCE, { ...pi, PerformanceInsightsKMSKeyId: KEY_A }, pi)).toBeUndefined();
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+  });
 
   it('CONTROL: a first PerformanceInsightsKMSKeyId updates the instance in place', async () => {
     expect(

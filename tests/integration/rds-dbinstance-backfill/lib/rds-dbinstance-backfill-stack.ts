@@ -61,6 +61,12 @@ import * as rds from 'aws-cdk-lib/aws-rds';
  * key (measured on #7038), so verify.sh asserts the diff's replacement and the
  * stateful refusal, and no deploy ever applies it.
  *
+ * go-to-k/cdkd#7713: phase 2c-pi-removed (CDKD_TEST_PI_KEY_REMOVED=true, kept
+ * by every later phase) drops PerformanceInsightsKMSKeyId. CloudFormation
+ * updates the instance in place and RDS keeps PiKeyA, so verify.sh asserts an
+ * in-place diff row, a deploy with no stateful refusal, the same DbiResourceId
+ * and the same live key.
+ *
  * Shape: db.t3.micro / 400 GiB gp3 / 2 isolated subnets / no NAT.
  */
 export class RdsDbInstanceBackfillStack extends cdk.Stack {
@@ -213,7 +219,13 @@ export class RdsDbInstanceBackfillStack extends cdk.Stack {
     //     IAMDatabaseAuthenticationEnabled; silent-drop → false. Also a
     //     #1160 removable field: DROPPED in phase 2 alongside
     //     DeletionProtection; verify.sh asserts it is KEPT (#5004).
-    new rds.CfnDBInstance(this, 'BackfillInstance', {
+    // go-to-k/cdkd#7713: CDKD_TEST_PI_KEY_REMOVED=true (phase 2c-pi-removed
+    // and every later phase) drops PerformanceInsightsKMSKeyId while Performance
+    // Insights stays on. CloudFormation keeps the instance and its key in place;
+    // the explicit dependency keeps PiKeyA's deletion after the instance's on
+    // destroy, as the dropped reference did.
+    const piKeyRemoved = process.env.CDKD_TEST_PI_KEY_REMOVED === 'true';
+    const backfillInstance = new rds.CfnDBInstance(this, 'BackfillInstance', {
       dbInstanceClass: 'db.t3.micro',
       engine: 'postgres',
       masterUsername: 'postgres',
@@ -255,7 +267,7 @@ export class RdsDbInstanceBackfillStack extends cdk.Stack {
       copyTagsToSnapshot: true,
       caCertificateIdentifier: 'rds-ca-rsa4096-g1',
       enablePerformanceInsights: true,
-      performanceInsightsKmsKeyId: (piKeyB ?? piKeyA).keyArn,
+      ...(piKeyRemoved ? {} : { performanceInsightsKmsKeyId: (piKeyB ?? piKeyA).keyArn }),
       // 31 is not the default (7), so a dropped create value reads back 7.
       performanceInsightsRetentionPeriod: isUpdate ? 7 : 31,
       // go-to-k/cdkd#2762, unchanged in phase 2. Each is the value RDS picks
@@ -303,6 +315,7 @@ export class RdsDbInstanceBackfillStack extends cdk.Stack {
             ],
           }),
     });
+    if (piKeyRemoved) backfillInstance.addDependency(piKeyA.node.defaultChild as cdk.CfnResource);
 
     // go-to-k/cdkd#5640 (SourceDBInstanceIdentifier): two same-region read
     // replicas, declared from phase 2d on (CDKD_TEST_REPLICA `create`, then
