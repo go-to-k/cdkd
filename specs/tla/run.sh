@@ -39,7 +39,7 @@ journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
-BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges"
+BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents

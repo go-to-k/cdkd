@@ -349,7 +349,6 @@ export async function replayRollbackUnbound(
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
     const failuresBefore = result.failures;
     const skippedBefore = result.skipped;
-    let revertError: unknown;
     // go-to-k/cdkd#6591: a reader of a secret this replay regenerated gets a
     // fresh resolver (no cache entry from before the regeneration) that
     // resolves those tokens at the current value.
@@ -437,24 +436,24 @@ export async function replayRollbackUnbound(
       movedIdCleanups,
       () => newCopyReaders(op),
       movedView,
+      // go-to-k/cdkd#7747: a revert AWS refused for good because its old
+      // configuration names a copy no record holds any more (one lost before
+      // the deploy) can never succeed: every re-run would repeat it. It is
+      // settled as unrecoverable, decided before any failure is recorded.
       (error) => {
-        revertError = error;
+        const settled = settleLostCopyRevert(
+          op,
+          action,
+          error,
+          replayed,
+          stateResources,
+          { ctx, stackName, result },
+          operations
+        );
+        if (settled) settledLostIds.add(op.logicalId);
+        return settled;
       }
     );
-    // go-to-k/cdkd#7747: a revert AWS refused for good because its old
-    // configuration names a copy no record holds any more (one lost before
-    // the deploy) can never succeed: every re-run would repeat it. It is
-    // settled as unrecoverable instead of failing.
-    if (
-      result.failures === failuresBefore + 1 &&
-      settleLostCopyRevert(op, action, revertError, replayed, stateResources, {
-        ctx,
-        stackName,
-        result,
-      })
-    ) {
-      settledLostIds.add(op.logicalId);
-    }
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (settledLostIds.has(op.logicalId)) {

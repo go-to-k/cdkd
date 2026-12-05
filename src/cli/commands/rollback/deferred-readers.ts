@@ -29,6 +29,10 @@ import {
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
+import {
+  movesRecord,
+  type RevisionMoves,
+} from '../../../deployment/rollback-executor/revision-readers.js';
 import { backendErrorText } from './render.js';
 
 /** Where a segment's still-pending failed ops are persisted. */
@@ -258,3 +262,27 @@ export async function firstFailedOpPass(
     )
   );
 }
+
+/**
+ * go-to-k/cdkd#7746: pop the replayed segment, carrying the ids this run's
+ * replay moved onto the nearest older segment in the same write (evidence,
+ * then pop), so a re-run after an interrupt still reads a copy that replay
+ * put back as its own.
+ */
+export async function popCarryingMoves(
+  backend: {
+    popRollbackJournalSegment: (
+      stack: string,
+      region: string,
+      moves?: Record<string, Record<string, string>>
+    ) => Promise<number>;
+  },
+  stackName: string,
+  region: string,
+  moves: RevisionMoves
+): Promise<void> {
+  await backend.popRollbackJournalSegment(stackName, region, movesRecord(moves));
+}
+
+/** go-to-k/cdkd#7746: add a segment's journaled `restoredMoves` to `moves`. */
+export { addRestoredMoves } from '../../../deployment/rollback-executor/revision-readers.js';

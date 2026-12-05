@@ -631,3 +631,21 @@ export function movedOutputs(
   }
   return after;
 }
+
+/**
+ * go-to-k/cdkd#7746: `moves` as the journal stores them (a segment's
+ * `restoredMoves`): logical id -> { from: to }.
+ */
+export function movesRecord(moves: RevisionMoves): Record<string, Record<string, string>> {
+  return Object.fromEntries([...moves].map(([id, pairs]) => [id, Object.fromEntries(pairs)]));
+}
+
+/** go-to-k/cdkd#7746: add a segment's journaled `restoredMoves` to `moves`. */
+export function addRestoredMoves(
+  moves: RevisionMoves,
+  restored: Record<string, Record<string, string>> | undefined
+): void {
+  for (const [logicalId, pairs] of Object.entries(restored ?? {})) {
+    moves.set(logicalId, new Map([...(moves.get(logicalId) ?? []), ...Object.entries(pairs)]));
+  }
+}

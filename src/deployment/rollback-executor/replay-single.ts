@@ -69,8 +69,11 @@ export async function replaySingle(
   readersOnNewCopy?: () => NewCopyReaders,
   /** go-to-k/cdkd#7746: see `classifyRollbackOp`'s `moved`. */
   movedView?: ReplayMoves,
-  /** go-to-k/cdkd#7747: told the error an arm threw, before it is counted. */
-  onFailure?: (error: unknown) => void
+  /**
+   * go-to-k/cdkd#7747: told the error an arm threw, before it is counted;
+   * `true` when the caller settled it (then nothing is recorded as a failure).
+   */
+  onFailure?: (error: unknown) => boolean
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, movedView);
   const { logger } = ctx;
@@ -242,7 +245,7 @@ export async function replaySingle(
       }
     }
   } catch (rollbackError) {
-    onFailure?.(rollbackError);
+    if (onFailure?.(rollbackError) === true) return;
     // Best-effort: warn and continue with remaining rollbacks.
     //
     // Issue #2031: masked with THIS op's re-resolved bag. `resolveReplayProps`

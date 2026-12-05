@@ -62,6 +62,9 @@ export type RollbackSegmentReason =
  * segment's ops are relative to the state that existed before that segment's
  * deploy, so newest-first sequential replay composes with no merge logic).
  */
+/** go-to-k/cdkd#7746: logical id -> { moved-from id: moved-to id }. */
+export type RestoredMoves = Record<string, Record<string, string>>;
+
 export interface RollbackJournalSegment {
   /**
    * The `deployments` runId of the failed deploy, taken from the engine's
@@ -147,6 +150,15 @@ export interface RollbackJournalSegment {
    * ADDITIVE, no `journalVersion` bump: an older binary ignores it.
    */
   supersededLogicalIds?: string[];
+  /**
+   * go-to-k/cdkd#7746: the physical ids (and ARNs) a NEWER segment's `cdkd
+   * rollback` replay moved, by the logical id whose reversal moved them
+   * (from -> to), carried here in the same write that popped that segment. A
+   * re-run of this segment starts its moves from these, so a record that
+   * replay put back still reads as this segment's copy after an interrupt.
+   * ADDITIVE, no `journalVersion` bump: an older binary ignores it.
+   */
+  restoredMoves?: RestoredMoves;
   /**
    * go-to-k/cdkd#4523: the resources `cdkd import` adopted AFTER this segment
    * was recorded — the logical id, the physical id the import wrote, and the
@@ -794,6 +806,26 @@ export function parseRollbackJournal(bodyString: string, stackName: string): Rol
       refuseMalformed(
         shownStack,
         `segments[${s}].supersededLogicalIds must be an array of strings when present.`
+      );
+    }
+    // go-to-k/cdkd#7746: a malformed map would move a reader onto a wrong id.
+    const moves = seg['restoredMoves'];
+    if (
+      moves !== undefined &&
+      (moves === null ||
+        typeof moves !== 'object' ||
+        Array.isArray(moves) ||
+        !Object.values(moves).every(
+          (pairs: unknown) =>
+            pairs !== null &&
+            typeof pairs === 'object' &&
+            !Array.isArray(pairs) &&
+            Object.values(pairs).every((to: unknown) => typeof to === 'string' && to !== '')
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].restoredMoves must map logical ids to {from: to} string maps when present.`
       );
     }
     // go-to-k/cdkd#4523: a malformed mark would leave nothing alone, and the

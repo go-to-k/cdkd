@@ -113,7 +113,9 @@ import {
 } from '../../../state/state-save-conflict.js';
 import {
   remainingAfterFailedReplay,
+  addRestoredMoves,
   firstFailedOpPass,
+  popCarryingMoves,
   laterFailedOpPasses,
   splitDeferredReaders,
   stripFailedOpsJournal,
@@ -666,6 +668,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
+        addRestoredMoves(revisionMoves, segment.restoredMoves); // go-to-k/cdkd#7746
         // go-to-k/cdkd#4523: the plan above listed these as left alone; the
         // replay below never sees them. A DISPLACED op (another resource the
         // import replaced under the id) is a warning: nothing reverts it.
@@ -842,19 +845,15 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                       ...failedOpOptions,
                       orphanLogicalIds,
                       failedOperations: failedForGuard,
-                      // go-to-k/cdkd#7725: the readers of an old copy a
-                      // failed-op re-create brought back move with this sweep;
-                      // a deferred op's record, or one still naming a copy
-                      // its replacement deleted, is left alone.
+                      // go-to-k/cdkd#7725: a failed-op re-create's readers move with this
+                      // sweep; a deferred op's record, or one naming a deleted copy, stays.
                       reversalUpstreams: movedByFailedOps,
                       heldReaders: heldFromSweep(
                         [...deferredReaders, ...lateRecreates],
                         failedForGuard,
                         stateResources
                       ),
-                      // go-to-k/cdkd#7725 review: a re-create whose producer
-                      // this replay reverses runs right after that reversal,
-                      // and the sweep moves its readers.
+                      // go-to-k/cdkd#7725: a late re-create runs after its producers' reversals.
                       ...(lateRecreates.length > 0 && {
                         lateFailedOps: { ops: lateRecreates, run: passes.late },
                       }),
@@ -895,7 +894,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
           break;
         }
         // Segment fully replayed — pop it (persists the shortened journal).
-        await setup.stateBackend.popRollbackJournalSegment(stackName, region);
+        // go-to-k/cdkd#7746: the moves go onto the older segment in the same write.
+        await popCarryingMoves(setup.stateBackend, stackName, region, revisionMoves);
         journal.segments.pop();
         // The nested children whose replay this segment COMPLETED are
         // settled with it (issue #3754): drop their pending segments for the

@@ -282,6 +282,7 @@ gates:
       - "src/deployment/rollback-executor/plan/classify.ts"
       - "src/deployment/rollback-executor/plan/failed-ops.ts"
       - "src/deployment/rollback-executor/plan/replay-order.ts"
+      - "src/cli/commands/rollback/deferred-readers.ts"
       - "src/deployment/rollback-executor/replay-completed.ts"
       - "src/deployment/rollback-executor/replay-single.ts"
       - "src/deployment/rollback-executor/replay-failed.ts"

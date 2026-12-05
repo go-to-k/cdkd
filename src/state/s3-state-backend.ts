@@ -5,6 +5,7 @@ import type {
   ImportedResourceMark,
   RollbackJournal,
   RollbackJournalSegment,
+  RestoredMoves,
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { STACK_INSTANCE_SIBLING_FILE, type StackInstanceIdentity } from './stack-instance-id.js';
@@ -853,8 +854,8 @@ export class S3StateBackend {
     );
   }
 
-  popRollbackJournalSegment(stackName: string, region: string): Promise<number> {
-    return popRollbackJournalSegment.call(this, stackName, region);
+  popRollbackJournalSegment(stack: string, region: string, m?: RestoredMoves): Promise<number> {
+    return popRollbackJournalSegment.call(this, stack, region, m);
   }
 
   markRollbackJournalSuperseded(

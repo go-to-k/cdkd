@@ -9,7 +9,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
-import { classifyRollbackOp } from './plan.js';
+import { classifyRollbackOp, deepEqual, isReplacementOp } from './plan.js';
 import { isRetryableTransientError, retryClassificationText } from '../retryable-errors.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
@@ -60,8 +60,7 @@ export function noteEarlierReplayCopy(
  * when the old properties (as the replay sent them, moved ids applied) hold,
  * where the current record holds a dependency's live id, another id that no
  * record holds any more. Every re-run would repeat that refusal, so it is
- * reported once as unrecoverable (the failure the replay counted becomes a
- * recorded skip): the resource stays as the deploy left it, and what it uses
+ * reported once as unrecoverable (a recorded skip, never a failure): the resource stays as the deploy left it, and what it uses
  * is kept for it. `cdkd deploy` re-converges both.
  */
 export function settleLostCopyRevert(
@@ -70,17 +69,36 @@ export function settleLostCopyRevert(
   error: unknown,
   replayed: CompletedOperation,
   stateResources: Record<string, ResourceState>,
-  scope: { ctx: RollbackExecutorContext; stackName: string; result: RollbackReplayResult }
+  scope: { ctx: RollbackExecutorContext; stackName: string; result: RollbackReplayResult },
+  /** The segment's ops: a copy one of them restores is never "lost". */
+  operations: readonly CompletedOperation[] = []
 ): boolean {
-  if (action !== 'revert' || error === undefined) return false;
-  const text = retryClassificationText(error);
-  if (isRetryableTransientError(error, text) || !REFUSED_FOR_GOOD.test(text)) return false;
+  if (action !== 'revert' || !refusedForGood(error)) return false;
   const current = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;
-  const producers = lostCopyProducers(replayed.previousState?.properties, current, stateResources);
+  const lost = lostCopyProducers(replayed.previousState?.properties, current, stateResources);
+  // go-to-k/cdkd#7746: an id a replacement op of this segment deleted (its old
+  // copy), while the producer's record holds exactly that op's new-copy
+  // properties (its new copy, put back by a newer segment), is one this
+  // rollback must restore, never one lost before the deploy (that was
+  // deleted by this deploy's own forward run): a refusal over it is left a
+  // failure for the re-run. A producer the record shows another deploy made
+  // (#7747's CREATE) does not match.
+  const restoredHere = (dep: string, id: string): boolean => {
+    const record = Object.hasOwn(stateResources, dep) ? stateResources[dep] : undefined;
+    return operations.some(
+      (o) =>
+        o.logicalId === dep &&
+        isReplacementOp(o) &&
+        o.previousState?.physicalId === id &&
+        o.properties !== undefined &&
+        deepEqual(record?.properties, o.properties)
+    );
+  };
+  if ([...lost].some(([dep, ids]) => ids.some((id) => restoredHere(dep, id)))) return false;
+  const producers = [...lost.keys()].sort();
   if (producers.length === 0) return false;
-  scope.result.failures--;
   scope.ctx.logger.warn(
     safeMsg`  Rollback: not reverting ${shownLogicalId(op.logicalId)}: its previous configuration names a copy of ${producers.map(shownLogicalId).join(', ')} lost before this deploy, which AWS refuses, so it is left as the deploy made it. Run ${proseQuoted(cdkdRemedy('cdkd deploy', scope.stackName))} to re-converge it.`
   );
@@ -92,8 +110,24 @@ export function settleLostCopyRevert(
   return true;
 }
 
-/** A refusal no wait or re-run changes: a missing referent, an invalid value. */
-const REFUSED_FOR_GOOD = /not.?found|does not exist|NoSuch|Invalid|Validation/i;
+/**
+ * A refusal no wait or re-run changes, read from the AWS error NAME: a missing
+ * referent or an invalid value. Never an auth or credential error (an expired
+ * token reads "invalid" too), and never one cdkd retries.
+ */
+export function refusedForGood(error: unknown): boolean {
+  if (error === undefined || error === null) return false;
+  const name = String(
+    (error as { name?: unknown }).name ?? (error as { Code?: unknown }).Code ?? ''
+  );
+  if (AUTH_ERROR.test(name) || AUTH_ERROR.test(retryClassificationText(error))) return false;
+  if (isRetryableTransientError(error, retryClassificationText(error))) return false;
+  return REFUSED_FOR_GOOD.test(name);
+}
+const REFUSED_FOR_GOOD =
+  /^(ResourceNotFound|NoSuch|InvalidParameter|InvalidRequest|ValidationException|NotFound)|NotFound(Exception)?$/;
+const AUTH_ERROR =
+  /Token|UnrecognizedClient|AccessDenied|ExpiredToken|SignatureDoesNotMatch|InvalidClientTokenId|AuthFailure|Credentials/i;
 
 /**
  * The dependencies whose live id the current record holds where the old
@@ -104,15 +138,15 @@ function lostCopyProducers(
   oldProps: unknown,
   current: ResourceState | undefined,
   stateResources: Record<string, ResourceState>
-): string[] {
-  if (current === undefined) return [];
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (current === undefined) return out;
   const live = new Map<string, string>();
   for (const dep of stringDependencies(current.dependencies)) {
     const id = Object.hasOwn(stateResources, dep) ? stateResources[dep]?.physicalId : undefined;
     if (typeof id === 'string') live.set(id, dep);
   }
   const held = new Set(Object.values(stateResources).map((r) => r?.physicalId));
-  const out = new Set<string>();
   const walk = (oldValue: unknown, curValue: unknown): void => {
     if (typeof curValue === 'string') {
       const dep = live.get(curValue);
@@ -122,7 +156,7 @@ function lostCopyProducers(
         oldValue !== curValue &&
         !held.has(oldValue)
       ) {
-        out.add(dep);
+        out.set(dep, [...(out.get(dep) ?? []), oldValue]);
       }
       return;
     }
@@ -141,5 +175,5 @@ function lostCopyProducers(
     }
   };
   walk(oldProps, current.properties);
-  return [...out].sort();
+  return out;
 }

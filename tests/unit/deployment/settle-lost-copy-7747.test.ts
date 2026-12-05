@@ -1,0 +1,98 @@
+/**
+ * go-to-k/cdkd#7747 / #7746: when a refused revert may be settled as
+ * unrecoverable. Only an AWS refusal for good, read from the error NAME (never
+ * an auth or credential error), and never over a copy a replacement op of the
+ * same segment restores (#7746's new copy put back by a newer segment).
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  refusedForGood,
+  settleLostCopyRevert,
+} from '../../../src/deployment/rollback-executor/replay-completed-settle.js';
+import type {
+  CompletedOperation,
+  RollbackExecutorContext,
+  RollbackReplayResult,
+} from '../../../src/deployment/rollback-executor/types.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const named = (name: string, message = 'refused'): Error => Object.assign(new Error(message), { name });
+
+describe('refusedForGood (#7747)', () => {
+  it.each([
+    'ResourceNotFoundException',
+    'NoSuchEntity',
+    'InvalidParameterValueException',
+    'InvalidRequestException',
+    'ValidationException',
+    'NotFoundException',
+  ])('%s is a refusal for good', (name) => {
+    expect(refusedForGood(named(name))).toBe(true);
+  });
+
+  it.each([
+    ['UnrecognizedClientException', 'The security token included in the request is invalid.'],
+    ['ExpiredTokenException', 'The security token included in the request is expired'],
+    ['AccessDeniedException', 'User is not authorized'],
+    ['InvalidClientTokenId', 'The security token included in the request is invalid'],
+    ['ThrottlingException', 'Rate exceeded'],
+    ['Error', 'something not found and invalid'],
+  ])('%s is not', (name, message) => {
+    expect(refusedForGood(named(name, message))).toBe(false);
+  });
+});
+
+describe('settleLostCopyRevert never settles over a copy this rollback restores (#7746)', () => {
+  const T = 'AWS::AppSync::Resolver';
+  const rec = (physicalId: string, properties: Record<string, unknown>, dependencies: string[] = []): ResourceState =>
+    ({ physicalId, resourceType: T, properties, attributes: {}, dependencies }) as ResourceState;
+  const scope = () => ({
+    ctx: {
+      region: 'us-east-1',
+      logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+    } as unknown as RollbackExecutorContext,
+    stackName: 'S',
+    result: { failures: 0, warnings: 0, skipped: 0, interrupted: false, orphaned: [], rolledBackCreates: [] } as RollbackReplayResult,
+  });
+  const reader = {
+    logicalId: 'R1',
+    changeType: 'UPDATE',
+    resourceType: T,
+    physicalId: 'r1-0000000000000001',
+    previousState: rec('r1-0000000000000001', { Ref: 'r0-original-000001' }, ['R0']),
+  } as CompletedOperation;
+  // R0's replacement in the same segment: original -> B; a newer segment put
+  // B's record back as B'.
+  const r0Op = {
+    logicalId: 'R0',
+    changeType: 'UPDATE',
+    resourceType: T,
+    physicalId: 'r0-b-00000000000001',
+    properties: { Key: 'k1' },
+    previousState: rec('r0-original-000001', { Key: 'k0' }),
+    oldDeletedBeforeCreate: true,
+  } as CompletedOperation;
+  const state = (): Record<string, ResourceState> => ({
+    R0: rec('r0-bprime-000000001', { Key: 'k1' }),
+    R1: rec('r1-0000000000000001', { Ref: 'r0-bprime-000000001' }, ['R0']),
+  });
+  const refused = named('InvalidRequestException', 'the referenced resource r0-original-000001 was not found');
+
+  it("R0's new copy put back: R1's refused revert is left a failure, not settled", () => {
+    const s = scope();
+    expect(settleLostCopyRevert(reader, 'revert', refused, reader, state(), s, [r0Op, reader])).toBe(false);
+    expect(s.result.skipped).toBe(0);
+  });
+
+  it('with no such replacement op (a copy lost before the deploy): settled', () => {
+    const s = scope();
+    expect(settleLostCopyRevert(reader, 'revert', refused, reader, state(), s, [reader])).toBe(true);
+    expect(s.result.skipped).toBe(1);
+  });
+
+  it('an auth error is never settled', () => {
+    const s = scope();
+    const auth = named('UnrecognizedClientException', 'The security token included in the request is invalid.');
+    expect(settleLostCopyRevert(reader, 'revert', auth, reader, state(), s, [reader])).toBe(false);
+  });
+});

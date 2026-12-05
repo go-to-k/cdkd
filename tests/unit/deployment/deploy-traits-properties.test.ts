@@ -2162,6 +2162,55 @@ describe('traits property: minimised shapes', () => {
     expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/not reverting|skipped\/unrecoverable/);
   });
 
+  // (F) interrupted: Ctrl-C at `cdkd rollback`'s k-th update. The newer
+  // segment may have popped with R0 on the copy B' it re-created; the moves
+  // that tell the older segment B' is its own copy go onto the older segment
+  // in the same write as the pop (`restoredMoves`), so the re-run still reads
+  // B' as its new copy, reverses it, and R1 converges onto the re-created
+  // original, exactly as an uninterrupted run (never settled as "lost").
+  for (const k of [1, 2, 3]) {
+    it(`(F) a Ctrl-C at the rollback's update ${k} still converges on the re-run`, async () => {
+      const sc: Scenario = {
+        n: 2,
+        deps: [[], [0]],
+        kinds: ['deleteFirst', 'generic'],
+        traits: [none, none],
+        concurrency: 1,
+        cmds: [
+          plain([false, false]),
+          { ...plain([true, false]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
+          { ...plain([true, false]), fail: true, noRollback: true, overKeptSegments: true },
+        ],
+      };
+      const warn = logger['warn'] as ReturnType<typeof vi.fn>;
+      const world = await runWorld(sc, immediate);
+      let n = 0;
+      const sigint = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      world.aws.onUpdate = () => {
+        if (++n === k) {
+          world.aws.onUpdate = undefined;
+          (process.listeners('SIGINT').at(-1) as () => void)();
+        }
+      };
+      try {
+        await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+      } finally {
+        sigint.mockRestore();
+        world.aws.onUpdate = undefined;
+      }
+      warn.mockClear();
+      if (world.json(world.journalKey) !== undefined) {
+        await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+        expect(world.trace.at(-1)).toMatch(/^r0:ok/);
+      }
+      expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/not reverting|lost before/);
+      expect(world.json(world.journalKey)).toBeUndefined();
+      expect(world.recorded().get('R0')).toBe('R0-000006');
+      expect(liveRefs(world, 'R1')).toEqual(['R0-000006']);
+      expect(world.violations).toEqual([]);
+    });
+  }
+
   // (F, second shape) go-to-k/cdkd#7746. R1 (delete-first) reads R0 and R3
   // reads R1. Deploy 1 replaces both and fails; its automatic rollback
   // re-creates R1's old copy but R0's reversal is refused (segment kept).

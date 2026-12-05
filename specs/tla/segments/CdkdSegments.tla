@@ -14,6 +14,8 @@
      src/deployment/rollback-executor/plan/replay-order.ts
      src/deployment/rollback-executor/replay-completed.ts
      src/cli/commands/rollback/replay.ts
+     src/state/s3-state-backend/rollback-journal.ts
+     src/cli/commands/rollback/deferred-readers.ts
 
    Resources: P (delete-first replaced in every segment; each re-create mints
    a new physical id) and C (reads P by its physical id).
@@ -43,71 +45,101 @@
                          first run that converges never meets it.
    C's op reverts C onto its old reference with the run's moves applied
    (`withRevisionReaderProperties`); AWS refuses an id that is not live, the
-   run stops and keeps the segment.  Moves live in memory: a re-run starts
-   with none (`copyOf`, the record's properties, is what survives).  A
-   segment whose ops all completed is popped. *)
+   run stops and keeps the segment.  A segment whose ops all completed is
+   popped.  Moves live in memory; Persist (TRUE on main, #7746's interrupt fix,
+   deferred-readers.ts `popCarryingMoves`) carries them onto the older segment
+   in the same journal write as the pop (`restoredMoves`), and a re-run starts
+   from them.  A Ctrl-C may land between any two steps (MaxInterrupts); FALSE
+   = main before that fix, the `S-7746-persist-prefix` witness: a Ctrl-C after
+   the newer segment popped leaves the older one with no evidence, and C is
+   sent the deleted id 1 on every re-run. *)
 EXTENDS Naturals, Sequences
 
-CONSTANTS RecognizeRestored, MaxRuns
+CONSTANTS RecognizeRestored, Persist, MaxRuns, MaxInterrupts
 
-VARIABLES recP, live, cref, next, copyOf, segs, moves, runs, failed
+VARIABLES recP, live, cref, next, copyOf, segs, moves, runs, failed, phase, interrupts
 
-vars == <<recP, live, cref, next, copyOf, segs, moves, runs, failed>>
+vars == <<recP, live, cref, next, copyOf, segs, moves, runs, failed, phase, interrupts>>
 
-Seg(old, new, cOld) == [old |-> old, new |-> new, cOld |-> cOld]
+NoMoves == [i \in 1..10 |-> 0]
+\* rm: the moves a newer segment's replay carried onto this one when it
+\* popped (the journal's `restoredMoves`, rollback-journal.ts
+\* popRollbackJournalSegment, one PUT with the pop).
+Seg(old, new, cOld) == [old |-> old, new |-> new, cOld |-> cOld, rm |-> NoMoves]
 
 Init ==
   /\ recP = 3 /\ live = {3} /\ cref = 3 /\ next = 4
   \* copyOf[id]: the id whose record a re-created copy was made from (0: none).
   /\ copyOf = [i \in 1..10 |-> 0]
   /\ segs = << Seg(1, 2, 1), Seg(2, 3, 2) >>
-  /\ moves = [i \in 1..10 |-> 0]
-  /\ runs = 1 /\ failed = FALSE
+  /\ moves = NoMoves
+  /\ runs = 1 /\ failed = FALSE /\ phase = "P" /\ interrupts = 0
 
-Subst(i) == IF moves[i] # 0 THEN moves[i] ELSE i
-
-\* P's op of segment s, then C's, in one step each run (no interleaving
-\* matters here: the run is sequential).
-ReplayNewest ==
-  /\ segs # << >> /\ ~failed
+\* P's op of the newest segment s (classify.ts `classifyRollbackOp`).
+StepP ==
+  /\ segs # << >> /\ ~failed /\ phase = "P"
   /\ LET s == segs[Len(segs)] IN
-     \* Recognised only with id evidence from this run's moves (an id moved
-     \* to the record's) and equal properties (`copyOf`): classify.ts
-     \* `recreatedNewCopy` / the moved skip-already-done arm.
-     LET isTarget == \E i \in 1..10 : moves[i] = recP
-         asNew == recP = s.new \/ (RecognizeRestored /\ copyOf[recP] = s.new /\ moves[s.new] = recP)
-         asOld == recP = s.old \/ (RecognizeRestored /\ copyOf[recP] = s.old /\ isTarget)
+     \* The old copy put back (properties equal to its old record, no moves
+     \* needed: the pre-#7746 skip-already-done arm, whose move a re-run
+     \* rebuilds).  This op's NEW copy re-created by a newer segment, read as
+     \* its own only with id evidence in the moves (RecognizeRestored, #7746
+     \* `recreatedNewCopy`).
+     LET asNew == recP = s.new \/ (RecognizeRestored /\ copyOf[recP] = s.new /\ moves[s.new] = recP)
+         asOld == recP = s.old \/ copyOf[recP] = s.old
          n == next
-         recP2 == IF asNew THEN n ELSE recP
-         live2 == IF asNew THEN (live \ {recP}) \cup {n} ELSE live
-         moves2 == IF asNew THEN [moves EXCEPT ![s.old] = n, ![recP] = n]
-                   ELSE IF asOld /\ recP # s.old THEN [moves EXCEPT ![s.old] = recP]
-                   ELSE moves
-         target == IF moves2[s.cOld] # 0 THEN moves2[s.cOld] ELSE s.cOld
-     IN /\ recP' = recP2 /\ live' = live2 /\ moves' = moves2
+     IN /\ recP' = IF asNew THEN n ELSE recP
+        /\ live' = IF asNew THEN (live \ {recP}) \cup {n} ELSE live
+        /\ moves' = IF asNew THEN [moves EXCEPT ![s.old] = n, ![recP] = n]
+                    ELSE IF asOld /\ recP # s.old THEN [moves EXCEPT ![s.old] = recP]
+                    ELSE moves
         /\ next' = IF asNew THEN n + 1 ELSE next
         /\ copyOf' = IF asNew THEN [copyOf EXCEPT ![n] = s.old] ELSE copyOf
-        /\ IF target \in live2
-             THEN /\ cref' = target /\ segs' = SubSeq(segs, 1, Len(segs) - 1)
-                  /\ UNCHANGED failed
-             ELSE /\ failed' = TRUE /\ UNCHANGED <<cref, segs>>
-  /\ UNCHANGED runs
+  /\ phase' = "C"
+  /\ UNCHANGED <<cref, segs, runs, failed, interrupts>>
 
-\* A run that stopped on a failure is re-run: moves start empty.
+\* C's op: reverted onto its old reference with the moves applied
+\* (`withRevisionReaderProperties`); AWS refuses an id that is not live.
+\* All done: the segment pops, carrying the run's moves onto the older one
+\* when Persist (TRUE on main, #7746's interrupt fix).
+StepC ==
+  /\ segs # << >> /\ ~failed /\ phase = "C"
+  /\ LET s == segs[Len(segs)]
+         target == IF moves[s.cOld] # 0 THEN moves[s.cOld] ELSE s.cOld
+         rest == SubSeq(segs, 1, Len(segs) - 1)
+         carry(t) == [t EXCEPT !.rm = [i \in 1..10 |-> IF moves[i] # 0 THEN moves[i] ELSE t.rm[i]]]
+     IN IF target \in live
+          THEN /\ cref' = target
+               /\ segs' = IF Persist /\ rest # << >>
+                            THEN [rest EXCEPT ![Len(rest)] = carry(rest[Len(rest)])]
+                            ELSE rest
+               /\ phase' = "P"
+               /\ UNCHANGED failed
+          ELSE /\ failed' = TRUE /\ UNCHANGED <<cref, segs, phase>>
+  /\ UNCHANGED <<recP, live, next, copyOf, moves, runs, interrupts>>
+
+\* Ctrl-C between any two steps: the run stops; the journal keeps what it has.
+Interrupt ==
+  /\ segs # << >> /\ ~failed /\ interrupts < MaxInterrupts
+  /\ failed' = TRUE /\ interrupts' = interrupts + 1
+  /\ UNCHANGED <<recP, live, cref, next, copyOf, segs, moves, runs, phase>>
+
+\* A run that stopped is re-run: its moves start from what the newest
+\* remaining segment carries (Persist), else from none (they lived in memory).
 Rerun ==
-  /\ failed /\ runs < MaxRuns
-  /\ failed' = FALSE /\ runs' = runs + 1 /\ moves' = [i \in 1..10 |-> 0]
-  /\ UNCHANGED <<recP, live, cref, next, copyOf, segs>>
+  /\ failed /\ runs < MaxRuns /\ segs # << >>
+  /\ failed' = FALSE /\ runs' = runs + 1 /\ phase' = "P"
+  /\ moves' = IF Persist THEN segs[Len(segs)].rm ELSE NoMoves
+  /\ UNCHANGED <<recP, live, cref, next, copyOf, segs, interrupts>>
 
 Done == (segs = << >> \/ (failed /\ runs >= MaxRuns)) /\ UNCHANGED vars
 
-Next == ReplayNewest \/ Rerun \/ Done
-Spec == Init /\ [][Next]_vars /\ WF_vars(ReplayNewest) /\ WF_vars(Rerun)
+Next == StepP \/ StepC \/ Interrupt \/ Rerun \/ Done
+Spec == Init /\ [][Next]_vars /\ WF_vars(StepP) /\ WF_vars(StepC) /\ WF_vars(Rerun)
 
 TypeOK == recP \in 1..10 /\ cref \in 1..10 /\ runs \in 1..MaxRuns /\ failed \in BOOLEAN
 
-\* ReplayConverges (#7746): within MaxRuns re-runs the journal empties, with
-\* C on P's live, recorded copy.
+\* ReplayConverges (#7746): within MaxRuns re-runs (one per Ctrl-C, at any
+\* point) the journal empties, with C on P's live, recorded copy.
 ReplayConverges == ~(failed /\ runs >= MaxRuns)
 \* ...and, under fairness, it does empty.
 Converges == <>(segs = << >>)
