@@ -459,6 +459,27 @@ describe('AWS::DynamoDB::Table SSESpecification removal (go-to-k/cdkd#5412)', ()
         true,
         { Enabled: true, SSEType: 'KMS', KMSMasterKeyId: 'alias/k' },
       ],
+      // go-to-k/cdkd#7744: SSEType dropped beside the kept key is KMS still,
+      // as CloudFormation keeps it (measured with an alias): no call.
+      [
+        'SSEType dropped beside a kept alias key',
+        { SSEEnabled: true, KMSMasterKeyId: 'alias/aws/dynamodb' },
+        { SSEEnabled: true, SSEType: 'KMS', KMSMasterKeyId: 'alias/aws/dynamodb' },
+        LIVE_CMK,
+        true,
+        undefined,
+      ],
+      [
+        // A real key change is still sent as declared. CloudFormation sends
+        // `{ Enabled: true }` alone and keeps the old key (CloudTrail); the
+        // choice is open on go-to-k/cdkd#7753.
+        'SSEType dropped while the key changes sends the key',
+        { SSEEnabled: true, KMSMasterKeyId: 'alias/other' },
+        { SSEEnabled: true, SSEType: 'KMS', KMSMasterKeyId: 'alias/aws/dynamodb' },
+        LIVE_CMK,
+        true,
+        { Enabled: true, KMSMasterKeyId: 'alias/other' },
+      ],
     ])('%s', (_name, desired, previous, live, described, expected) => {
       expect(
         sseSpecificationToSend(

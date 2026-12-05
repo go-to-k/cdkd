@@ -950,7 +950,7 @@ describe('DynamoDBGlobalTable GSI throughput translation (issue #1387)', () => {
       expect(gsiCalls).toHaveLength(0);
     });
 
-    it('warns and skips a modified GSI that yields no throughput at all, instead of sending an empty Update action', async () => {
+    it('on a rollback replay, warns and skips a modified GSI that yields no throughput at all, instead of sending an empty Update action', async () => {
       // Binds the warn-and-skip guard specifically. A PAY_PER_REQUEST GSI
       // carrying no on-demand limits translates to a GSI with NEITHER
       // ProvisionedThroughput nor OnDemandThroughput, so a KeySchema /
@@ -978,7 +978,11 @@ describe('DynamoDBGlobalTable GSI throughput translation (issue #1387)', () => {
         unknown
       >)['Projection'] = { ProjectionType: 'KEYS_ONLY' };
 
-      await provider.update('OnDemand', 'ondemand-table', RESOURCE_TYPE, next, previous);
+      // go-to-k/cdkd#7743: the TEMPLATE path refuses this shape before any
+      // call (CloudFormation fails it); a replay's bag cannot be edited.
+      await provider.update('OnDemand', 'ondemand-table', RESOURCE_TYPE, next, previous, {
+        replayingState: true,
+      });
 
       const gsiCalls = mockSend.mock.calls
         .map((c) => c[0])

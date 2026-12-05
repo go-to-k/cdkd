@@ -1,4 +1,5 @@
 import {
+  DescribeTableCommand,
   DynamoDBClient,
   TagResourceCommand,
   UntagResourceCommand,
@@ -46,7 +47,13 @@ import {
 import { collectDesiredKeyAttributeNames, asRecord } from './capacity.js';
 import { globalSecondaryIndexesShapeDetail } from './throughput.js';
 
-import { deepEqual, lsiListOrEmpty } from './gsi-diff.js';
+import {
+  deepEqual,
+  gsiImmutableChangeNames,
+  gsiImmutableMembersChanged,
+  lsiListOrEmpty,
+} from './gsi-diff.js';
+import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
@@ -499,6 +506,58 @@ export async function updateInScope(
         maskSecrets
       );
     }
+    // go-to-k/cdkd#7743: a same-named index whose KeySchema or Projection
+    // changed. DynamoDB has no call that changes either, and CloudFormation
+    // fails the update ("Cannot update a GSI's KeySchema or Projection"),
+    // where cdkd used to warn, send nothing and record the template. A replay
+    // or a revert keeps that warning (`update-indexes.ts`): AWS may already
+    // hold what such a bag declares.
+    if (refusal === undefined && changed('GlobalSecondaryIndexes')) {
+      let liveUnreadable = undefined as string | undefined;
+      let immutable = gsiImmutableChangeNames(
+        previousProperties['GlobalSecondaryIndexes'],
+        properties['GlobalSecondaryIndexes']
+      );
+      // A record an older cdkd wrote after skipping such a change names a
+      // shape AWS never took, so the template that restores the LIVE shape is
+      // no change at all: an index AWS already holds as declared is not
+      // refused (a read, still before any write). An unreadable table keeps
+      // the refusal.
+      if (immutable.length > 0) {
+        immutable = await gsiImmutableNamesStillPending(
+          this.dynamoDBClient,
+          physicalId,
+          immutable,
+          properties['GlobalSecondaryIndexes'],
+          (error) => {
+            liveUnreadable = describeAwsFailure(error).summary;
+            debug(
+              `Could not read the live indexes of ${physicalId} before the index-shape ` +
+                `refusal (${liveUnreadable}); refusing on the recorded shape`
+            );
+          }
+        );
+      }
+      if (immutable.length > 0) {
+        refusal =
+          `GlobalSecondaryIndexes ${immutable.map((n) => maskSecrets(n)).join(', ')}: ` +
+          `KeySchema or Projection changed, which DynamoDB cannot modify on an existing ` +
+          `index (CloudFormation fails the same update). Rename the index so it is deleted ` +
+          `and re-created under the new name, or restore its previous KeySchema and Projection` +
+          (liveUnreadable === undefined
+            ? ''
+            : ` (live indexes unreadable: ${maskSecrets(liveUnreadable)})`);
+      }
+    }
+    // go-to-k/cdkd#7743: `Enabled: true` with no `AttributeName` cannot be
+    // sent (UpdateTimeToLive needs the name), so it used to send nothing:
+    // TTL stayed on the old attribute while the record lost it.
+    if (refusal === undefined && changed('TimeToLiveSpecification')) {
+      refusal = ttlEnableWithoutNameRefusal(
+        properties['TimeToLiveSpecification'],
+        'AWS::DynamoDB::GlobalTable TimeToLiveSpecification'
+      );
+    }
     // go-to-k/cdkd#2762: an unreadable list would read as "no index declared"
     // and delete every recorded one.
     if (refusal === undefined && changed('VectorIndexes')) {
@@ -865,5 +924,35 @@ function declaredReplicaRegions(bag: Record<string, unknown>): string[] {
     const region =
       typeof r === 'object' && r !== null ? (r as Record<string, unknown>)['Region'] : undefined;
     return typeof region === 'string' ? [region] : [];
+  });
+}
+
+/**
+ * The names among `names` whose desired `KeySchema` / `Projection` the live
+ * index does NOT already hold (go-to-k/cdkd#7743): a record an older cdkd
+ * wrote after skipping such a change, restored by the template to what AWS
+ * kept, is no pending change. Fails closed: an unreadable table, or an index
+ * AWS does not list, keeps every name.
+ */
+async function gsiImmutableNamesStillPending(
+  client: Pick<DynamoDBClient, 'send'>,
+  tableName: string,
+  names: string[],
+  desiredIndexes: unknown,
+  onReadFailure: (error: unknown) => void
+): Promise<string[]> {
+  let live: readonly { IndexName?: string | undefined }[] | undefined;
+  try {
+    live = (await client.send(new DescribeTableCommand({ TableName: tableName }))).Table
+      ?.GlobalSecondaryIndexes;
+  } catch (error) {
+    onReadFailure(error);
+    return names;
+  }
+  const desired = Array.isArray(desiredIndexes) ? desiredIndexes : [];
+  return names.filter((name) => {
+    const liveIndex = live?.find((index) => index.IndexName === name);
+    const desiredIndex = desired.find((entry) => asRecord(entry)?.['IndexName'] === name);
+    return liveIndex === undefined || gsiImmutableMembersChanged(liveIndex, desiredIndex);
   });
 }

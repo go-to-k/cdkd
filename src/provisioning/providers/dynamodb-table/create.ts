@@ -13,6 +13,7 @@ import {
 } from '@aws-sdk/client-dynamodb';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
@@ -197,6 +198,25 @@ export function createPreflight(
       }
     }
 
+    // go-to-k/cdkd#7743: an enable with no name created the table without
+    // TTL and reported success, where CloudFormation fails the create. A
+    // state replay cannot edit its record: `applyTimeToLive` sends nothing.
+    const ttlCreateRefusal = ttlEnableWithoutNameRefusal(
+      properties['TimeToLiveSpecification'],
+      `AWS::DynamoDB::Table ${logicalId} TimeToLiveSpecification`
+    );
+    if (ttlCreateRefusal !== undefined) {
+      if (context?.replayingState !== true) {
+        throw new ProvisioningError(
+          `${maskSecrets(ttlCreateRefusal)}. Nothing was created; fix the template value`,
+          resourceType,
+          logicalId
+        );
+      }
+      this.logger.warn(
+        maskSecrets(`${ttlCreateRefusal}. The table is created without TimeToLive.`)
+      );
+    }
     // An unusable block (`sseSpecificationRefusal`) is refused before
     // `CreateTable`, with the predicate `update()` refuses it by
     // (go-to-k/cdkd#5412): mapped, it reads as `false`. A state replay

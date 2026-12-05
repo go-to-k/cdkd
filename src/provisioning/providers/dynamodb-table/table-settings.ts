@@ -17,6 +17,7 @@ import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadl
 import type { SecretMasker } from '../../../types/resource.js';
 import {
   isTtlAlreadyDisabled,
+  isTtlAlreadyEnabled,
   isTtlRateLimited,
   planTimeToLive,
   readTtlSpec,
@@ -415,6 +416,15 @@ export async function applyTimeToLive(
     if (!enabled && isTtlAlreadyDisabled(describeAwsFailure(error).detail)) {
       this.logger.debug(
         ids.maskSecrets(`TimeToLive already disabled on DynamoDB table ${tableName}`)
+      );
+      return;
+    }
+    // go-to-k/cdkd#7743: an enable whose goal already holds (AWS names a
+    // DIFFERENT live attribute in its own refusal), as a record that lost the
+    // enabled name plans the enable again.
+    if (enabled && isTtlAlreadyEnabled(describeAwsFailure(error).detail)) {
+      this.logger.debug(
+        ids.maskSecrets(`TimeToLive already enabled on DynamoDB table ${tableName}`)
       );
       return;
     }

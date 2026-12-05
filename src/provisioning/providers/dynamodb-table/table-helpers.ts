@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { CreateTableCommandInput, SSEDescription } from '@aws-sdk/client-dynamodb';
 import {
   coerceCfnBoolean,
@@ -82,6 +83,20 @@ export function sseSpecificationRefusal(value: unknown, logicalId: string): stri
 }
 
 /**
+ * The encryption a mapped `SSESpecification` asks for, for a change test
+ * (go-to-k/cdkd#7744): an omitted `SSEType` beside an enabled key is `KMS`,
+ * the one type DynamoDB has for a key. Never sent that way: CloudFormation
+ * fails a create without `SSEType` (measured 2026-12-05).
+ */
+function sseAsCompared(
+  sse: NonNullable<CreateTableCommandInput['SSESpecification']>
+): NonNullable<CreateTableCommandInput['SSESpecification']> {
+  return sse.Enabled === true && sse.KMSMasterKeyId !== undefined && sse.SSEType === undefined
+    ? { ...sse, SSEType: 'KMS' }
+    : sse;
+}
+
+/**
  * The SDK `SSESpecification` an update sends for a changed CFn
  * `SSESpecification` (go-to-k/cdkd#5412), or `undefined` for none:
  *
@@ -117,6 +132,17 @@ export function sseSpecificationToSend(
     const mapped = mapSSESpecification(desired);
     if (mapped === undefined || Object.keys(mapped).length === 0) return undefined;
     if (mapped.Enabled === false && liveOff) return undefined;
+    // go-to-k/cdkd#7744: an edit whose encryption is unchanged sends nothing,
+    // as CloudFormation keeps the key: an omitted SSEType beside an enabled
+    // key still means KMS. Sent, a key without SSEType is refused ("SSEType
+    // KMS is required if KMSMasterKeyId is specified", measured 2026-12-05).
+    const previousMapped = mapSSESpecification(previous);
+    if (
+      previousMapped !== undefined &&
+      isDeepStrictEqual(sseAsCompared(mapped), sseAsCompared(previousMapped))
+    ) {
+      return undefined;
+    }
     // The same key AWS already reports needs no call (a rollback revert after
     // a forward update failed before its SSE call). AWS reports a key ARN, so
     // a declared key ARN or bare key id compares; an alias would need a KMS

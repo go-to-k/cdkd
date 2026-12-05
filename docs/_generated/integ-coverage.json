@@ -1787,6 +1787,7 @@
         "drift-revert-autoscaling",
         "dynamodb-autoscaling",
         "dynamodb-fix-forward-orphan",
+        "dynamodb-globaltable",
         "dynamodb-gsi-update",
         "dynamodb-ondemand",
         "dynamodb-sse",
@@ -1852,6 +1853,10 @@
         ],
         "dynamodb-fix-forward-orphan": [
           "l1"
+        ],
+        "dynamodb-globaltable": [
+          "l1",
+          "literal"
         ],
         "dynamodb-gsi-update": [
           "l2",
