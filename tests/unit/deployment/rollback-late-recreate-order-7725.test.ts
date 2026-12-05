@@ -224,3 +224,84 @@ describe('a settled skip that still uses a copy keeps it without failing the rol
     expect(state['P']!.physicalId).toBe(OLD);
   });
 });
+
+describe('late re-creates and the sweep-only replay: interrupts, events, unmatchable ids', () => {
+  const ctxWith = (provider: Record<string, unknown>, extra: Partial<RollbackExecutorContext> = {}) =>
+    ({
+      region: 'us-east-1',
+      logger: silentLogger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      ...extra,
+    }) as unknown as RollbackExecutorContext;
+
+  it('a Ctrl-C before the late re-create leaves it unrun and reports the replay interrupted', async () => {
+    let stop = false;
+    const provider = {
+      create: vi.fn(() => {
+        stop = true; // Ctrl-C lands during P's re-create
+        return Promise.resolve({ physicalId: 'rtbassoc-p-re-00000001', attributes: {} });
+      }),
+      delete: vi.fn(() => Promise.resolve()),
+      update: vi.fn(),
+    };
+    const run = vi.fn();
+    const state: Record<string, ResourceState> = {
+      P: rec(P_FWD, { Subnet: 's-1' }),
+      C: rec(C_OLD, { Ref: P_OLD }, ['P']),
+    };
+    const result = await replayRollback([reversal('P', rec(P_OLD, { Subnet: 's-1' }), P_FWD)], state, 'S', ctxWith(provider), {
+      isInterrupted: () => stop,
+      lateFailedOps: { ops: [failedC], run },
+    });
+    expect(result.interrupted).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('a sweep-only replay emits no ROLLBACK_STARTED / FINISHED envelope', async () => {
+    const recordEvent = vi.fn();
+    const update = vi.fn(() => Promise.resolve({ physicalId: 'rtbassoc-r-000000000001', wasReplaced: false }));
+    const state: Record<string, ResourceState> = {
+      P: rec('rtbassoc-p-re-00000001', {}),
+      R: rec('rtbassoc-r-000000000001', { Ref: P_OLD }, ['P']),
+    };
+    const moves = new Map([['P', new Map([[P_OLD, 'rtbassoc-p-re-00000001']])]]);
+    const result = await replayRollback([], state, 'S', ctxWith({ update, create: vi.fn(), delete: vi.fn() }, { recordEvent }), {
+      revisionMoves: moves,
+      reversalUpstreams: ['P'],
+    });
+    expect(result.failures).toBe(0);
+    expect(update).toHaveBeenCalledOnce();
+    expect(state['R']!.properties).toEqual({ Ref: 'rtbassoc-p-re-00000001' });
+    const types = recordEvent.mock.calls.map((c) => (c[0] as { eventType: string }).eventType);
+    expect(types).not.toContain('ROLLBACK_STARTED');
+    expect(types).not.toContain('ROLLBACK_FINISHED');
+  });
+
+  it("a re-created old copy whose id is too short to match names its readers and `cdkd deploy`", async () => {
+    const warn = silentLogger.warn as ReturnType<typeof vi.fn>;
+    warn.mockClear();
+    const create = vi.fn(() => Promise.resolve({ physicalId: 'prod2', attributes: {} }));
+    const op = {
+      logicalId: 'Stage',
+      changeType: 'UPDATE',
+      resourceType: ASSOC,
+      physicalId: 'prod',
+      oldDeletedBeforeCreate: true,
+      previousState: rec('prod', { Name: 'prod' }),
+    } as unknown as FailedOperation;
+    const state: Record<string, ResourceState> = {
+      Stage: rec('prod', { Name: 'prod' }),
+      Reader: rec('rtbassoc-reader-0001', { Ref: 'prod' }, ['Stage']),
+    };
+    const { replayFailedOperations } = await import('../../../src/deployment/rollback-executor.js');
+    const outcome = await replayFailedOperations([op], state, 'S', ctxWith({ create, delete: vi.fn(), update: vi.fn() }), {
+      revisionMoves: new Map(),
+    });
+    expect(outcome.failures).toBe(0);
+    expect(state['Stage']!.physicalId).toBe('prod2');
+    expect(outcome.movedUpstreams ?? []).toEqual([]);
+    const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toMatch(/Stage under a new physical id that cannot be matched safely .*Reader may still reference/);
+    expect(warned).toMatch(/cdkd deploy/);
+  });
+});

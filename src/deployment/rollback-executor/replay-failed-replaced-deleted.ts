@@ -401,6 +401,9 @@ export function noteRecreatedOldMove(
     }
   }
   if (moved !== 'none' && moves.has(op.logicalId)) {
+    s.ctx.logger.debug(
+      safeMsg`  Rollback: ${shownLogicalId(op.logicalId)}'s readers move onto the copy re-created under a new id`
+    );
     const upstreams = (s.result.movedUpstreams ??= []);
     if (!upstreams.includes(op.logicalId)) upstreams.push(op.logicalId);
   }

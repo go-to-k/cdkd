@@ -187,7 +187,12 @@ export async function replayFailedOperationsUnbound(
           // go-to-k/cdkd#7725: an old copy an earlier run (or a newer
           // segment) already re-created: the move lives only in memory, so it
           // is rebuilt for the reader sweep and the reverts that follow.
-          if (recreatesDeletedOld(op)) noteRecreatedOldMove({ ...skipScope, op, options });
+          if (recreatesDeletedOld(op)) {
+            logger.debug(
+              `  Rollback: ${safe(op.logicalId)}'s deleted old copy was already re-created`
+            );
+            noteRecreatedOldMove({ ...skipScope, op, options });
+          }
           break;
         }
 

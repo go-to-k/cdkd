@@ -36,7 +36,7 @@
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:141), which the replay
-                  may split into two steps (replay-completed.ts:639)
+                  may split into two steps (replay-completed.ts:645)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -356,7 +356,7 @@ RunActs(r) ==
     [] kind[r] = "cfGone"  -> <<Act("recreateOld", r), Act("delNew", r)>>
     [] kind[r] = "df"      -> <<Act("dfReverse", r)>>
 
-\* recreateAhead (replay-completed.ts:639-662): a renamed reversal re-created
+\* recreateAhead (replay-completed.ts:645-668): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
 \* #7377, reaches) an op still to revert ahead of its slot that is not renamed.
 Eligible(t, st, so) ==
@@ -372,7 +372,7 @@ RA(refs, st, as, so) ==
        THEN LET inner == RA(SeqAsc(RevRefs(t)), st \cup {t}, as, so) IN
             RA(Tail(refs), inner[1], Append(inner[2], Act("recreateOld", t)), so)
        ELSE RA(Tail(refs), st, as, so)
-\* replay-completed.ts:600-674: each slot; a hoisted op's slot deletes its new copy.
+\* replay-completed.ts:606-680: each slot; a hoisted op's slot deletes its new copy.
 RECURSIVE Exec(_, _, _, _)
 Exec(k, st, as, so) ==
   IF k > Len(so) THEN as
@@ -399,7 +399,7 @@ PlanBefore7556 ==
 \* ------------------------------------------- the one replay order (#7556)
 \* replay-order.ts:85 orderReplaySteps over plan.ts:94 replaySteps's base order;
 \* edges replay-order.ts:231 (1), :259 (3), :281 (4); RKahn replay-order.ts:341;
-\* executed by replay-completed.ts:600.
+\* executed by replay-completed.ts:606.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>

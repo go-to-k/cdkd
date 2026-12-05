@@ -431,6 +431,9 @@ export async function replayRollbackUnbound(
       if (action === 'skip-mismatch' && result.failures === failuresBefore) {
         supersededSkips.add(op);
         settledSkips.add(op);
+        ctx.logger.debug(
+          `  Rollback: ${safe(op.logicalId)}'s readers are swept: a later attempt owns its record`
+        );
       }
       // go-to-k/cdkd#7724: a re-adopt left to the re-run because a reader
       // still uses its new copy keeps that live copy recorded: the sweep may
@@ -593,6 +596,9 @@ export async function replayRollbackUnbound(
     );
     if (ready.length === 0) return;
     for (const f of ready) lateQueue.splice(lateQueue.indexOf(f), 1);
+    ctx.logger.debug(
+      `  Rollback: re-creating ${ready.map((f) => safe(f.logicalId)).join(', ')} after the reversal of what ${ready.length === 1 ? 'it names' : 'they name'}`
+    );
     const ran = await options.lateFailedOps.run(ready);
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
     if (ran.interrupted) result.interrupted = true;
