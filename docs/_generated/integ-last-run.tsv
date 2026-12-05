@@ -531,7 +531,7 @@ s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean 
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-lifecycle	2026-12-03T15:02:26Z	PASS	601	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-object-lock	2026-12-03T15:02:26Z	PASS	85	verify.sh	rc ok, orph clean (#7649 bucket preflight)
-s3-replication-and-filter	2026-12-03T15:02:26Z	PASS	105	verify.sh	rc ok, orph clean (#7649 bucket preflight)
+s3-replication-and-filter	2026-12-05T17:31:34Z	PASS	125	verify.sh	rc ok, orph clean (#7774/#7775 PartitionedPrefix + BlockedEncryptionTypes arms)
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-03T13:10:28Z	PASS	300	verify.sh	rc ok, orph clean (#7640 b3)
