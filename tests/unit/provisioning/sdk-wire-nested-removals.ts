@@ -17,7 +17,9 @@
  * - A NEW struct: measure it first, then add `'<Parent.Path>': '#<issue>'`.
  *   Where AWS keeps an omitted member that CloudFormation resets, send the
  *   reset explicitly (#7682's pattern) or keep it only where CloudFormation
- *   keeps it too.
+ *   keeps it too. Where CloudFormation FAILS the removal (a template it
+ *   refuses, e.g. #7712's `TracingConfiguration: {}`), the row cites that
+ *   measurement and the decision cdkd took.
  * - `UNMEASURED_NESTED` marks the rows that predate this check. Never add
  *   one: `MAX_NESTED_UNMEASURED` is their exact count, pinned in
  *   `sdk-wire-coverage.test.ts`, and only goes down.
@@ -31,7 +33,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1182;
+export const MAX_NESTED_UNMEASURED = 1178;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -573,7 +575,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'ServiceConnectDefaults': UNMEASURED_NESTED,
   },
   'AWS::ECS::Service': {
-    'CapacityProviderStrategy.*': UNMEASURED_NESTED,
+    'CapacityProviderStrategy.*': '#7711',
     'DeploymentConfiguration': '#7685',
     'DeploymentConfiguration.Alarms': '#7683',
     'DeploymentConfiguration.CanaryConfiguration': UNMEASURED_NESTED,
@@ -1298,7 +1300,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::SNS::Subscription': {
     'DeliveryPolicy': UNMEASURED_NESTED,
-    'DeliveryPolicy.healthyRetryPolicy': UNMEASURED_NESTED,
+    'DeliveryPolicy.healthyRetryPolicy': '#7715',
     'FilterPolicy': UNMEASURED_NESTED,
     'RedrivePolicy': UNMEASURED_NESTED,
     'ReplayPolicy': UNMEASURED_NESTED,
@@ -1370,10 +1372,10 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DefinitionS3Location': UNMEASURED_NESTED,
     'DefinitionSubstitutions': UNMEASURED_NESTED,
     'EncryptionConfiguration': UNMEASURED_NESTED,
-    'LoggingConfiguration': UNMEASURED_NESTED,
+    'LoggingConfiguration': '#7712',
     'LoggingConfiguration.Destinations.*': UNMEASURED_NESTED,
     'LoggingConfiguration.Destinations.*.CloudWatchLogsLogGroup': UNMEASURED_NESTED,
-    'TracingConfiguration': UNMEASURED_NESTED,
+    'TracingConfiguration': '#7712',
   },
   'AWS::WAFv2::WebACL': {
     'AnalyticsConfig': UNMEASURED_NESTED,
