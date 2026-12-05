@@ -60,7 +60,8 @@ describe('EventBridgeBusProvider read-update round-trip', () => {
     // as "remove the DLQ", so the placeholder must never be sent as one. The
     // fix sanitises at the wire layer in update() (and create()): the
     // empty-Arn placeholder is dropped before reaching UpdateEventBusCommand.
-    // Only a template REMOVAL sends that clear (issue #1160).
+    // Only a template REMOVAL (issue #1160) or a template `{}` (issue #7773)
+    // sends that clear, never the revert below.
 
     // Build observed snapshot directly (matches what readCurrentState
     // would produce for a bus with no DLC; readCurrentState is
@@ -82,7 +83,10 @@ describe('EventBridgeBusProvider read-update round-trip', () => {
 
     mockSend.mockResolvedValue({ Arn: BUS_ARN }); // covers all sends
 
-    await provider.update('L', BUS_NAME, RESOURCE_TYPE, observed, previous);
+    await provider.update('L', BUS_NAME, RESOURCE_TYPE, observed, previous, {
+      removedProperties: new Set(),
+      desiredFromAwsReadback: true,
+    });
 
     // Assert: no UpdateEventBusCommand was sent with the empty-Arn
     // placeholder DeadLetterConfig (the API's remove-the-DLQ shape).

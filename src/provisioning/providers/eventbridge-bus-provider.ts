@@ -56,6 +56,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { withRemovalDefaults } from '../update-removal.js';
+import { isDriftRevert } from '../revert-no-replace.js';
 import {
   declaredMemberDocument,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -78,8 +79,9 @@ import {
  * "remove the DLQ", so this Class 2 sanitiser drops the placeholder before
  * it reaches the API: empty-string / null / undefined `Arn` returns
  * `undefined` (caller treats this as "do not send the DeadLetterConfig
- * field"); a real ARN passes through unchanged. A template REMOVAL sends
- * that clear on purpose instead (`applyUpdate`, issue #1160).
+ * field"); a real ARN passes through unchanged. A template REMOVAL (issue
+ * #1160) or a template `DeadLetterConfig: {}` after a real ARN (issue #7773)
+ * sends that clear on purpose instead (`applyUpdate`).
  */
 function sanitizeDeadLetterConfig(value: unknown): { Arn: string } | undefined {
   if (value === null || value === undefined) return undefined;
@@ -480,6 +482,15 @@ export class EventBridgeBusProvider implements ResourceProvider {
         const dlcUpdate = sanitizeDeadLetterConfig(properties['DeadLetterConfig']);
         if (dlcUpdate) {
           updateParams.DeadLetterConfig = dlcUpdate;
+        } else if (
+          // Issue #7773: a DeadLetterConfig DECLARED with no usable Arn (`{}`)
+          // after a real ARN clears the DLQ, as CloudFormation does. Not on
+          // `drift --revert`, whose previous bag is the live readback: there an
+          // empty Arn is the readback placeholder, never sent (see the sanitiser).
+          !isDriftRevert(context) &&
+          sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
+        ) {
+          updateParams.DeadLetterConfig = { Arn: '' };
         }
       } else if (
         // Issue #1160: a DeadLetterConfig the previous template declared and
