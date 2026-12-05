@@ -89,6 +89,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 API_NAME="cdkd-stage-props-api"
 STAGE_NAME="live"
 LOG_GROUP_NAME="cdkd-stage-props-logs"
+# Created by API Gateway for the canary's access logs, outside the stack.
+CANARY_LOG_GROUP_NAME="${LOG_GROUP_NAME}/Canary"
 CERT_DESCRIPTION="cdkd-stage-props-cert"
 DESC_SECRET_NAME="cdkd-stage-props-desc-secret" # #7602
 # go-to-k/cdkd#7602: the template resolves a secret into a Stage property, so
@@ -124,6 +126,7 @@ cleanup() {
   done
 
   aws logs delete-log-group --region "${REGION}" --log-group-name "${LOG_GROUP_NAME}" >/dev/null 2>&1
+  aws logs delete-log-group --region "${REGION}" --log-group-name "${CANARY_LOG_GROUP_NAME}" >/dev/null 2>&1
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}" \
     --force-delete-without-recovery >/dev/null 2>&1
   # A forced delete completes asynchronously: wait until the name is free, or
@@ -535,11 +538,30 @@ echo "    REST API, client certificate, and log group all gone"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
-assert_gone "secret ${DESC_SECRET_NAME} still exists after destroy" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}"
+# Secrets Manager keeps a deleted secret describable for minutes (seen: ~5 min
+# visible, then a DeletedDate, then NotFound), so poll, bounded; gone_probe
+# still hard-FAILs on any error that is not a not-found.
+SECRET_GONE=0
+for _ in $(seq 1 60); do
+  if gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}"; then
+    SECRET_GONE=1
+    break
+  fi
+  sleep 10
+done
+if [ "${SECRET_GONE}" != "1" ]; then
+  echo "FAIL: secret ${DESC_SECRET_NAME} still exists 10 minutes after destroy" >&2
+  exit 1
+fi
+echo "    description secret gone"
 
 # --- Teardown + VERSION sweep, ON THE SUCCESS PATH (#2096, #7602) -------------
 echo "==> Final teardown + state-version sweep"
 cleanup
+# API Gateway creates the canary's access-log group itself; the stack never
+# owns it (CloudFormation leaves it too), so cleanup deletes it.
+assert_gone "canary access-log group ${CANARY_LOG_GROUP_NAME} still exists after cleanup" \
+  aws logs describe-log-streams --region "${REGION}" --log-group-name "${CANARY_LOG_GROUP_NAME}"
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "apigw-stage-props state teardown"
