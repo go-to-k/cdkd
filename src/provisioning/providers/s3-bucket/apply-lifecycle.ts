@@ -434,18 +434,31 @@ export async function applyPublicAccessBlockConfiguration(
 export async function applyBucketEncryption(
   this: S3BucketProvider,
   bucketName: string,
-  encryptionConfig: { ServerSideEncryptionConfiguration: Array<Record<string, unknown>> }
+  encryptionConfig: { ServerSideEncryptionConfiguration: Array<Record<string, unknown>> },
+  // The state-replay downgrade (issue #1605).
+  onUnusable?: (message: string) => void
 ): Promise<void> {
-  await sendBucketEncryption.call(this, bucketName, parseBucketEncryption(encryptionConfig));
+  await sendBucketEncryption.call(
+    this,
+    bucketName,
+    parseBucketEncryption(encryptionConfig, onUnusable)
+  );
 }
 
 /**
  * {@link applyBucketEncryption}'s call-free half, which `create()`'s
  * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
+ *
+ * `onUnusable` is the state-replay downgrade: without it an empty
+ * `BlockedEncryptionTypes` THROWS (the template-path refusal); with it the
+ * block is warned about and left out, which is what a pre-fix binary sent.
  */
-export function parseBucketEncryption(encryptionConfig: {
-  ServerSideEncryptionConfiguration: Array<Record<string, unknown>>;
-}): ParsedBucketEncryption {
+export function parseBucketEncryption(
+  encryptionConfig: {
+    ServerSideEncryptionConfiguration: Array<Record<string, unknown>>;
+  },
+  onUnusable?: (message: string) => void
+): ParsedBucketEncryption {
   // See applyOwnershipControls: malformed values reach here deliberately, so
   // fail by name rather than with a bare `.map` TypeError.
   if (!Array.isArray(encryptionConfig?.ServerSideEncryptionConfiguration)) {
@@ -462,13 +475,29 @@ export function parseBucketEncryption(encryptionConfig: {
     );
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rules = encryptionConfig.ServerSideEncryptionConfiguration.map((rule): any => {
+  const rules = encryptionConfig.ServerSideEncryptionConfiguration.map((rule, index): any => {
     const byDefault = rule['ServerSideEncryptionByDefault'] as Record<string, unknown> | undefined;
     // BlockedEncryptionTypes (issue #1495): the per-rule opt-out of an
     // encryption type (today only SSE-C). Never built before, so a bucket
     // declaring the block silently kept accepting the type it wanted to
     // refuse — a security-relevant drop, not just a lost setting.
-    const blocked = rule['BlockedEncryptionTypes'] as Record<string, unknown> | undefined;
+    let blocked = rule['BlockedEncryptionTypes'] as Record<string, unknown> | undefined;
+    // A PRESENT block listing no type (`{}` or `EncryptionType: []`) is
+    // refused by CloudFormation and by `PutBucketEncryption` alike ("must
+    // contain at least one encryption type", issue #7775). Leaving the
+    // member out instead made S3 KEEP the live block while the deploy
+    // reported success, so refuse before any call.
+    if (blocked != null && isEmptyBlockedEncryptionTypes(blocked)) {
+      const message =
+        `BucketEncryption.ServerSideEncryptionConfiguration[${index}].BlockedEncryptionTypes ` +
+        `must contain at least one EncryptionType when specified (CloudFormation and S3 ` +
+        `refuse an empty block)`;
+      if (!onUnusable) {
+        throw new Error(`${message}; list the type to block, or remove the block`);
+      }
+      onUnusable(`${message}. Leaving it out; S3 keeps the bucket's current block`);
+      blocked = undefined;
+    }
     return {
       ApplyServerSideEncryptionByDefault: byDefault
         ? {
@@ -484,6 +513,13 @@ export function parseBucketEncryption(encryptionConfig: {
     };
   });
   return { ServerSideEncryptionConfiguration: { Rules: rules } };
+}
+
+/** `BlockedEncryptionTypes` naming no type: `EncryptionType` absent or `[]`. */
+function isEmptyBlockedEncryptionTypes(blocked: unknown): boolean {
+  if (typeof blocked !== 'object' || Array.isArray(blocked)) return false;
+  const types = (blocked as Record<string, unknown>)['EncryptionType'];
+  return types === undefined || (Array.isArray(types) && types.length === 0);
 }
 
 /** {@link parseBucketEncryption}'s result: the Put request minus `Bucket`. */
@@ -623,10 +659,15 @@ export function parseLoggingConfiguration(
     // is an EMPTY object whose PRESENCE is the signal, so it must survive.
     if (keyFormat['SimplePrefix'] !== undefined) sdkKeyFormat.SimplePrefix = {};
     const partitioned = keyFormat['PartitionedPrefix'] as Record<string, unknown> | undefined;
-    if (partitioned != null && partitioned['PartitionDateSource'] !== undefined) {
-      sdkKeyFormat.PartitionedPrefix = {
-        PartitionDateSource: partitioned['PartitionDateSource'] as string,
-      };
+    // `PartitionedPrefix: {}` is kept by PRESENCE too (issue #7774): CFn
+    // forwards it and S3 reads the empty block as the `EventTime` default.
+    // Gating on `PartitionDateSource` dropped it, silently switching the
+    // bucket to the flat key format.
+    if (partitioned != null) {
+      sdkKeyFormat.PartitionedPrefix =
+        partitioned['PartitionDateSource'] !== undefined
+          ? { PartitionDateSource: partitioned['PartitionDateSource'] as string }
+          : {};
     }
     if (Object.keys(sdkKeyFormat).length > 0) {
       loggingEnabled.TargetObjectKeyFormat = sdkKeyFormat;

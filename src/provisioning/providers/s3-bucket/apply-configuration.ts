@@ -88,7 +88,7 @@ export function parseConfiguration(
     'ServerSideEncryptionConfiguration'
   );
   if (!skipDiffManaged && normalizedEncryption !== undefined) {
-    plan.encryption = parseBucketEncryption(normalizedEncryption);
+    plan.encryption = parseBucketEncryption(normalizedEncryption, replayOnUnusable);
   }
   return plan;
 }

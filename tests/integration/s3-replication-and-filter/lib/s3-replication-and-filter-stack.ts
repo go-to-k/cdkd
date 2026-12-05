@@ -44,6 +44,20 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
       tags: [{ key: 'aws-cdk:auto-delete-objects', value: 'true' }],
     });
     log.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    // Issue #7775: `BlockedEncryptionTypes: {}` (no type listed) is refused by
+    // CloudFormation and by PutBucketEncryption alike. cdkd used to leave the
+    // member out and report success while S3 kept the live block; the
+    // refusal phase deploys this and expects cdkd to refuse before any write.
+    if (process.env.CDKD_TEST_BLOCKED_EMPTY === 'true') {
+      log.addPropertyOverride('BucketEncryption', {
+        ServerSideEncryptionConfiguration: [
+          {
+            ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' },
+            BlockedEncryptionTypes: {},
+          },
+        ],
+      });
+    }
 
     // S3 validates the target bucket's policy during PutBucketLogging, so the
     // policy has to exist before the source bucket is written.
@@ -136,7 +150,13 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
       loggingConfiguration: {
         destinationBucketName: logName,
         logFilePrefix: 'access/',
-        targetObjectKeyFormat: { partitionedPrefix: { partitionDateSource: 'EventTime' } },
+        // Issue #7774: phase 2 empties the partitioned block. CloudFormation
+        // keeps `PartitionedPrefix: {}` (S3 reads it as the EventTime
+        // default); cdkd used to drop it, switching the bucket to the FLAT
+        // key format. Set on the L1 prop: an override deep-merges `{}` away.
+        targetObjectKeyFormat: {
+          partitionedPrefix: update ? {} : { partitionDateSource: 'EventTime' },
+        },
       },
       // Issue #1495: `TransitionDefaultMinimumObjectSize` sits on the
       // PutBucketLifecycleConfiguration REQUEST rather than inside

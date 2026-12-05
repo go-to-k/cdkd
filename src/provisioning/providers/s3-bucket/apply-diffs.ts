@@ -341,7 +341,9 @@ export async function applySubConfigDiffs(
         | undefined,
       'ServerSideEncryptionConfiguration'
     ),
-    async (cfg) => this.applyBucketEncryption(bucketName, cfg),
+    // `applierWarn`: the template-path pre-flight probe refuses an empty
+    // `BlockedEncryptionTypes` (issue #7775); the state-borne callers warn.
+    async (cfg) => this.applyBucketEncryption(bucketName, cfg, applierWarn),
     async () => {
       // Same as OwnershipControls above, and this is the arm with teeth: a
       // Delete here silently downgrades a declared `aws:kms` default to the

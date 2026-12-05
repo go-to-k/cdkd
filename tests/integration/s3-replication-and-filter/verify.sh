@@ -41,6 +41,11 @@
 #      the new prefix reached AWS via an in-place PutBucketReplication (the
 #      source bucket was NOT replaced) and the tag filter is still present,
 #      then `cdkd drift` clean again on the updated state.
+#      Phase 2 also empties `TargetObjectKeyFormat.PartitionedPrefix` to `{}`
+#      (issue #7774): the block must still reach AWS, not fall back to FLAT.
+#   2b. Re-deploy with CDKD_TEST_BLOCKED_EMPTY=true, which gives the log bucket
+#      `BlockedEncryptionTypes: {}` (issue #7775); CloudFormation refuses it,
+#      so cdkd must exit non-zero with the refusal, not report success.
 #   3. Destroy; assert both buckets are gone and the state file is removed.
 #
 # Required env vars:
@@ -306,7 +311,39 @@ if [ "${CREATION_P1}" != "${CREATION_P2}" ]; then
 fi
 echo "    source bucket identity preserved (CreationDate unchanged) — no replacement"
 
+# Issue #7774: phase 2 declares `PartitionedPrefix: {}`. CloudFormation keeps
+# it (S3 reads it as the EventTime default); cdkd used to drop it, so the
+# bucket lost TargetObjectKeyFormat and logged under FLAT keys.
+KEY_FORMAT_P2="$(aws s3api get-bucket-logging --bucket "${SRC_BUCKET}" --region "${REGION}" \
+  --query "LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix" --output json)"
+if [ "${KEY_FORMAT_P2}" = "null" ] || [ -z "${KEY_FORMAT_P2}" ]; then
+  echo "FAIL: expected LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix after the {} update, got ${KEY_FORMAT_P2}" >&2
+  echo "      (pre-fix bug #7774: PartitionedPrefix: {} dropped -> FLAT key format)" >&2
+  exit 1
+fi
+echo "    PartitionedPrefix: {} reached AWS (issue #7774): ${KEY_FORMAT_P2}"
+
 assert_drift_clean "after the phase-2 update"
+
+# --- Phase 2b: an empty BlockedEncryptionTypes is refused (issue #7775) ------
+echo "==> Phase 2b: re-deploy with BlockedEncryptionTypes: {} on the log bucket (expect a refusal)"
+set +e
+REFUSE_OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_BLOCKED_EMPTY=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
+REFUSE_RC=$?
+set -e
+if [ "${REFUSE_RC}" -eq 0 ]; then
+  echo "FAIL: deploy with BlockedEncryptionTypes: {} exited 0; CloudFormation refuses it" >&2
+  echo "      (pre-fix bug #7775: the block was left out, S3 kept the live one, success reported)" >&2
+  printf '%s\n' "${REFUSE_OUT}" | tail -20 >&2
+  exit 1
+fi
+if ! grep -qF "BlockedEncryptionTypes must contain at least one EncryptionType" <<<"${REFUSE_OUT}"; then
+  echo "FAIL: deploy failed (rc=${REFUSE_RC}) but not with the BlockedEncryptionTypes refusal:" >&2
+  printf '%s\n' "${REFUSE_OUT}" | tail -20 >&2
+  exit 1
+fi
+echo "    BlockedEncryptionTypes: {} refused (rc=${REFUSE_RC}, issue #7775)"
 
 # --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy"
@@ -340,4 +377,4 @@ echo "    replica KMS key state: ${KEY_STATE} (7-day pending window is AWS-manda
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — S3 replication combined And filter CREATE + in-place UPDATE + destroy, all 3 phases passed"
+echo "[verify] PASS — S3 replication combined And filter CREATE + in-place UPDATE + destroy, all phases passed"
