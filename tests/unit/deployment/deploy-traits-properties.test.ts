@@ -68,6 +68,16 @@
  * The diff double resolves each `Ref` against the record, as the real one
  * does: a reader recorded on another id than its producer's is updated.
  *
+ * A `--no-rollback` deploy (over an empty journal) is followed by `cdkd
+ * rollback`, its first run maybe under an outage (nothing it creates
+ * propagates), then maybe a re-run once AWS accepts again (`heal`). The
+ * re-run must converge (go-to-k/cdkd#7723): it never sends AWS an id a
+ * rollback replaced by a live copy, and leaves no reader the first run left.
+ * Out of scope: older journal segments a failed automatic rollback kept
+ * (CdkdJournal.tla's), and the failed-op replay's re-create of a failed
+ * delete-first replacement, which takes no reader moves (its CREATE naming a
+ * deleted producer is not read as a violation).
+ *
  * Beyond the model (one pair, one path per run): up to 5 resources with
  * random edges, concurrent creates and deletes in a random order, several
  * commands per run (a replacement after a rolled-back create, a destroy after
@@ -306,8 +316,12 @@ type Cmd =
       noRollback?: true;
     }
   | { kind: 'destroy'; envTicks: number[] }
-  /** `cdkd rollback` of a deploy run with `noRollback` (deterministic cases only). */
-  | { kind: 'rollback' };
+  /**
+   * `cdkd rollback` of what a `noRollback` deploy (or an earlier rollback)
+   * left. `heal`: every LONG window has run out first (time passed), so a
+   * re-run meets an AWS that accepts what the last run was refused.
+   */
+  | { kind: 'rollback'; heal?: boolean; outage?: boolean };
 
 const lid = (i: number): string => `R${i}`;
 const FAIL = 'Failing';
@@ -334,6 +348,14 @@ interface Fired {
    * so the refusal had no copy left to keep.
    */
   lostBeforeRefusal: boolean;
+  /**
+   * The deleted physical ids an UPDATE named (`missingProducer`). Not a
+   * create's: the failed-op replay's re-create of a failed delete-first
+   * replacement's old copy still names its producer's id from before an
+   * earlier run re-created that producer (a known residual of #7723: the
+   * failed-op replay takes no reader moves).
+   */
+  missing: Array<{ pid: string; reader: string }>;
 }
 
 /** The fake AWS: every resource with its traits, on the model's clock. */
@@ -354,7 +376,7 @@ class FakeAws {
   armed: Extract<Cmd, { kind: 'deploy' }>['refuse'] = null;
   /** The refused copy's key, while `armed`. */
   armedKey: string | undefined;
-  fired: Fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false };
+  fired: Fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false, missing: [] };
   sched: fc.Scheduler | undefined;
   readonly evaluator: AgentCoreEvaluatorProvider;
   readonly evaluatorClient = { send: (command: unknown) => this.sendEvaluator(command) };
@@ -400,11 +422,12 @@ class FakeAws {
   }
 
   /** A consumer's create / update against the producers it references. */
-  private checkRefs(logicalId: string, refs: string[]): void {
+  private checkRefs(logicalId: string, refs: string[], by: 'create' | 'update'): void {
     for (const pid of refs) {
       const producer = this.live.get(pid);
       const st = producer === undefined ? 'gone' : this.status(producer);
       if (st === 'gone' || st === 'deleting') {
+        if (by === 'update') this.fired.missing.push({ pid, reader: logicalId });
         this.refuse(
           'missingProducer',
           awsSdkError(`Invalid request: the referenced resource ${pid} was not found`, 'InvalidRequestException')
@@ -477,8 +500,12 @@ class FakeAws {
     }
   }
 
+  /** During this command, nothing created finishes propagating (a stuck outage). */
+  outage = false;
   /** Every applied update, by logical id, in order. */
   updates: string[] = [];
+  /** Called after each applied update (a test's Ctrl-C). */
+  onUpdate: ((logicalId: string) => void) | undefined;
 
   /** Creates that failed for an AWS reason in this command, by logical id. */
   failedCreate = new Set<string>();
@@ -506,7 +533,7 @@ class FakeAws {
       );
     }
     const refs = (props['Refs'] as string[] | undefined) ?? [];
-    this.checkRefs(logicalId, refs);
+    this.checkRefs(logicalId, refs, 'create');
     const traits = this.traitsOf(logicalId);
     const n = ++this.nextId;
     const physicalId =
@@ -521,7 +548,7 @@ class FakeAws {
       refs,
       pendingUntil: this.clock + (traits?.pend ?? 0),
       deletingUntil: undefined,
-      propUntil: this.clock + (traits?.prop ?? 0),
+      propUntil: this.clock + (this.outage ? LONG : (traits?.prop ?? 0)),
     });
     this.owner.set(physicalId, logicalId);
     return { physicalId, attributes: {} };
@@ -534,9 +561,10 @@ class FakeAws {
       throw awsSdkError(`Resource ${physicalId} was not found`, 'ResourceNotFoundException');
     }
     const refs = (props['Refs'] as string[] | undefined) ?? [];
-    this.checkRefs(logicalId, refs);
+    this.checkRefs(logicalId, refs, 'update');
     l.refs = refs;
     this.updates.push(logicalId);
+    this.onUpdate?.(logicalId);
     return { physicalId, wasReplaced: false, attributes: {} };
   }
 
@@ -698,11 +726,22 @@ class World {
    * P3rb: no recorded resource references a producer with no record and no
    * live copy. Read by logical id, as the model's `st` is: a producer whose
    * logical id is recorded under ANOTHER physical id than the one a reader
-   * holds is `staleReaders` (the known gap below), not a P3rb violation.
+   * holds is `staleReaders` (go-to-k/cdkd#7723), not a P3rb violation.
    */
-  checkNoDanglingRecord(when: string, flagStale: boolean): void {
+  checkNoDanglingRecord(
+    when: string,
+    flagStale: boolean,
+    p3rb = true,
+    by: 'rollback' | 'other' = 'other',
+    rerun = false
+  ): void {
     const resources = this.state()?.resources ?? {};
     for (const [logicalId, record] of Object.entries(resources)) {
+      const refs = (record.properties?.['Refs'] as string[] | undefined) ?? [];
+      // A reader back on live copies is no longer excused.
+      if (refs.every((pid) => this.aws.existing().some((l) => l.physicalId === pid))) {
+        this.leftBy.delete(logicalId);
+      }
       for (const pid of (record.properties?.['Refs'] as string[] | undefined) ?? []) {
         const producer = this.aws.live.get(pid);
         const alive = producer !== undefined && ['pending', 'active'].includes(this.aws.status(producer));
@@ -713,23 +752,74 @@ class World {
           (l) => l.physicalId === ownerRecord?.physicalId && ['pending', 'active'].includes(this.aws.status(l))
         );
         if (ownerRecord !== undefined && ownerAlive) {
-          // A reader an earlier command left (after a failure it reported)
-          // is that command's; a later deploy's diff moves it.
-          const key = `${logicalId}->${pid}`;
-          const carried = this.leftBehind.has(key);
-          this.leftBehind.add(key);
-          if (flagStale && !carried) this.staleReaders.push(`${when}: ${logicalId} references ${pid}, gone; ${owner} is now ${ownerRecord.physicalId}`);
+          // A reader left by a command that REPORTED a failure (`flagStale`
+          // false) is excused there and until a check sees it on live copies
+          // again (a later revert restores the stale record it was left
+          // with); any other is a violation where it is first seen.
+          if (!flagStale && !this.leftBy.has(logicalId)) this.leftBy.set(logicalId, by);
+          if (flagStale && !this.excused(logicalId, rerun)) this.staleReaders.push(`${when}: ${logicalId} references ${pid}, gone; ${owner} is now ${ownerRecord.physicalId}`);
           continue;
         }
-        this.violate(`P3rb (${when}): ${logicalId} is recorded referencing ${pid} (${owner}), which is neither recorded nor live`);
+        if (p3rb) {
+          this.violate(`P3rb (${when}): ${logicalId} is recorded referencing ${pid} (${owner}), which is neither recorded nor live`);
+        }
       }
     }
   }
 
+  /**
+   * After a command's own checks: every reader now left on a deleted copy is
+   * that command's. A checked command already flagged it unless it reported
+   * a failure; an unchecked one (past the Bound) is excused, as the model's
+   * invariants hold only under it.
+   */
+  excuseLeftReaders(by: 'rollback' | 'other'): void {
+    const resources = this.state()?.resources ?? {};
+    const live = new Set(this.aws.existing().map((l) => l.physicalId));
+    for (const [logicalId, record] of Object.entries(resources)) {
+      const refs = (record.properties?.['Refs'] as string[] | undefined) ?? [];
+      if (refs.some((pid) => !live.has(pid)) && !this.leftBy.has(logicalId)) {
+        this.leftBy.set(logicalId, by);
+      }
+    }
+  }
+
+  /**
+   * Whether a reader left on a deleted copy is excused. A re-run of `cdkd
+   * rollback` (`rerun`) must converge: a reader the previous rollback run
+   * left is not excused there, only one an earlier deploy left.
+   */
+  excused(logicalId: string, rerun: boolean): boolean {
+    const by = this.leftBy.get(logicalId);
+    // A producer of it is lost outright (no live recorded copy, after a
+    // failure reported earlier): its update cannot succeed, moved or not.
+    const resources = this.state()?.resources ?? {};
+    const live = new Set(this.existing().map((l) => l.physicalId));
+    const i = Number(logicalId.slice(1));
+    const lostProducer =
+      logicalId.startsWith('R') &&
+      (this.sc.deps[i] ?? []).some((j) => {
+        const id = resources[lid(j)]?.physicalId;
+        return id === undefined || !live.has(id);
+      });
+    if (lostProducer && by !== undefined) return true;
+    return rerun ? by === 'other' : by !== undefined;
+  }
+
+  private existing(): Live[] {
+    return this.aws.existing();
+  }
+
   /** Readers left on a deleted copy of a producer recorded under a new id. */
   readonly staleReaders: string[] = [];
-  /** Every such reader seen, flagged or not (`reader->physicalId`). */
-  readonly leftBehind = new Set<string>();
+  /** The pair's first `cdkd rollback` run met an outage (past the Bound). */
+  pairOutage = false;
+  /** The last deploy ran `--no-rollback`: the `cdkd rollback` runs after it apply. */
+  pairActive = false;
+  /** Journal segments the latest first `cdkd rollback` run of a pair met. */
+  pairSegments = 0;
+  /** Such readers a command that reported a failure left, by logical id, and its kind. */
+  readonly leftBy = new Map<string, 'rollback' | 'other'>();
 }
 
 const lockManager = () => ({
@@ -837,11 +927,12 @@ function diffFor(world: World, template: CloudFormationTemplate) {
 /**
  * Whether AWS refused something for good in this command: a failure the
  * replay reports. A reader whose own revert failed that way is left for the
- * re-run that reverts it (go-to-k/cdkd#7723), so `staleReaders` reads only
- * commands without one.
+ * re-run that reverts it (go-to-k/cdkd#7723), so `staleReaders` excuses it
+ * there. Never `missingProducer`: cdkd sending AWS an id it deleted is
+ * itself the violation, not an excuse.
  */
 function refusedPermanently(fired: Fired): boolean {
-  return fired.refusals.some((r) => ['refuse', 'refuseRead', 'inuseLive', 'missingProducer'].includes(r));
+  return fired.refusals.some((r) => ['refuse', 'refuseRead', 'inuseLive'].includes(r));
 }
 
 /** Whether every window in the scenario is SHORT (the model's Bound). */
@@ -851,6 +942,13 @@ function allShort(sc: Scenario): boolean {
 
 async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc.Scheduler, index: number) {
   const before = world.recorded();
+  // `--no-rollback` only over an empty journal: the `cdkd rollback` after it
+  // then replays this deploy's segment alone. Older segments a failed
+  // automatic rollback kept are the journal property's domain.
+  const noRollback =
+    cmd.noRollback === true &&
+    (world.json<{ segments: unknown[] }>(world.journalKey)?.segments.length ?? 0) === 0;
+  world.pairActive = noRollback;
   const liveAtStart = new Set(
     world.aws
       .existing()
@@ -876,7 +974,7 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
     world.aws.armed === null
       ? undefined
       : `k${world.keys[world.aws.armed.target] - (world.aws.armed.copy === 'old' ? 1 : 0)}`;
-  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false };
+  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false, missing: [] };
   const proc = procFor(world, 'deploy');
   const engine = new DeployEngine(
     backendFor(world, proc),
@@ -884,7 +982,7 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
     new DagBuilder(),
     diffFor(world, template) as never,
     registryFor(world) as never,
-    { concurrency: world.sc.concurrency, noRollback: cmd.noRollback === true },
+    { concurrency: world.sc.concurrency, noRollback },
     REGION
   );
   for (const ms of cmd.envTicks) {
@@ -914,7 +1012,7 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
   // on to delete its producer (best-effort, replay-completed.ts), as `cdkd
   // destroy` does by design (delete-dag.ts): the model's P3rb holds only
   // because no delete there outlasts its budget.
-  if (!ok && allShort(world.sc) && cmd.noRollback !== true) {
+  if (!ok && allShort(world.sc) && !noRollback) {
     world.checkNoDanglingRecord(when, !refusedPermanently(world.aws.fired));
   }
 
@@ -933,8 +1031,8 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
   }
 
   // P2 on the outcome: only SHORT-window refusals, nothing permanent.
-  const permanent = refusedPermanently(fired);
-  if (allShort(world.sc) && !permanent && cmd.noRollback !== true) {
+  const permanent = refusedPermanently(fired) || fired.refusals.includes('missingProducer');
+  if (allShort(world.sc) && !permanent && !noRollback) {
     if (!cmd.fail) {
       if (!ok) world.violate(`P2 (${when}): a deploy with only transient refusals failed`);
     } else {
@@ -960,7 +1058,7 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
 async function destroy(world: World, s: fc.Scheduler, index: number, cmd: Extract<Cmd, { kind: 'destroy' }>) {
   const proc = procFor(world, 'destroy');
   const backend = backendFor(world, proc);
-  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false };
+  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false, missing: [] };
   const loaded = await s.waitFor(backend.getState(STACK, REGION));
   if (loaded === null) {
     world.trace.push(`x${index}:no record`);
@@ -1018,9 +1116,32 @@ async function destroy(world: World, s: fc.Scheduler, index: number, cmd: Extrac
 }
 
 /** `cdkd rollback` of the journal a `--no-rollback` deploy left. */
-async function cliRollback(world: World, s: fc.Scheduler, index: number): Promise<void> {
+async function cliRollback(
+  world: World,
+  s: fc.Scheduler,
+  index: number,
+  cmd: Extract<Cmd, { kind: 'rollback' }>
+): Promise<void> {
+  // Only after the `--no-rollback` deploy it pairs with (see `deploy`).
+  if (!world.pairActive) {
+    world.trace.push(`r${index}:skipped (no --no-rollback deploy before it)`);
+    return;
+  }
+  if (cmd.heal === true) world.aws.sleep(2 * LONG);
+  // The first run of a pair records how many segments it replays. A re-run
+  // is held to converge only over ONE (this deploy's): an older segment a
+  // failed automatic rollback kept, replayed after later deploys moved the
+  // stack on, is the journal's own question (NoStaleReplay, CdkdJournal.tla).
+  if (cmd.heal !== true) {
+    world.pairSegments = world.json<{ segments: unknown[] }>(world.journalKey)?.segments.length ?? 0;
+  }
+  const strict = cmd.heal === true && world.pairSegments === 1;
+  // A first run under an outage is past the Bound: its leftovers are its own,
+  // for the re-run to finish.
+  world.aws.outage = cmd.outage === true;
+  if (cmd.heal !== true) world.pairOutage = cmd.outage === true;
   const proc = procFor(world, 'rollback');
-  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false };
+  world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false, missing: [] };
   cli.registry = registryFor(world);
   cli.setup = {
     stateBackend: backendFor(world, proc),
@@ -1051,7 +1172,42 @@ async function cliRollback(world: World, s: fc.Scheduler, index: number): Promis
   );
   const when = `rollback ${index}`;
   world.checkNoUntracked(when);
-  if (allShort(world.sc)) world.checkNoDanglingRecord(when, !refusedPermanently(world.aws.fired));
+  // go-to-k/cdkd#7723: a re-run meets an AWS that refuses nothing it was
+  // refused for before; sending it an id that AWS deleted is cdkd's own
+  // doing (a reader reverted onto a copy an earlier run re-created).
+  // Only where the producer is recorded under a live copy now: one a
+  // best-effort run past the Bound deleted outright is not a moved id.
+  const resources = world.state()?.resources ?? {};
+  const live = new Set(world.aws.existing().map((l) => l.physicalId));
+  const moved = world.aws.fired.missing.filter(({ pid, reader }) => {
+    const now = resources[world.aws.owner.get(pid)!]?.physicalId;
+    return (
+      cmd.heal === true &&
+      now !== undefined &&
+      now !== pid &&
+      live.has(now) &&
+      strict &&
+      !world.excused(reader, true)
+    );
+  });
+  if (moved.length > 0) {
+    world.violate(
+      `${when}: the re-run sent AWS ${moved.map((m) => `${m.reader}->${m.pid}`).join(', ')}, which a rollback replaced by a live copy`
+    );
+  }
+  // After a heal, nothing this run met was a LONG window: the readers are
+  // read under the Bound. P3rb is not: an earlier run past it may have left
+  // a dependent whose delete ran out of budget beside a deleted producer.
+  world.aws.outage = false;
+  if ((allShort(world.sc) && cmd.outage !== true) || cmd.heal === true) {
+    world.checkNoDanglingRecord(
+      when,
+      !refusedPermanently(world.aws.fired),
+      allShort(world.sc) && !world.pairOutage,
+      'rollback',
+      strict
+    );
+  }
 }
 
 const shortWindow = fc.integer({ min: 500, max: SHORT_MAX });
@@ -1086,6 +1242,8 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc.integer({ min: 2, max: 5 }).chain
         { freq: 2 }
       ),
       envTicks: ticksArb,
+      // One deploy in four leaves its failure for `cdkd rollback`.
+      noRollback: fc.option(fc.constant(true as const), { freq: 3, nil: undefined }),
     })
     // The old copy is re-created only by a rollback: such a deploy fails.
     .map((cmd) => (cmd.refuse?.copy === 'old' ? { ...cmd, fail: true } : cmd));
@@ -1112,8 +1270,24 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc.integer({ min: 2, max: 5 }).chain
       deployArb,
       fc.array(fc.oneof({ weight: 3, arbitrary: deployArb }, { weight: 2, arbitrary: destroyArb }), {
         maxLength: 3,
-      })
-    ).map(([first, rest]) => [first, ...rest]),
+      }),
+      fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+      fc.array(fc.boolean(), { minLength: 4, maxLength: 4 })
+    ).map(([first, rest, reruns, outages]) =>
+      // A `--no-rollback` deploy is followed by `cdkd rollback`, and maybe a
+      // re-run after AWS stopped refusing what the first run was refused.
+      [first, ...rest].flatMap((cmd, k): Cmd[] =>
+        cmd.kind === 'deploy' && cmd.noRollback === true
+          ? [
+              cmd,
+              { kind: 'rollback', ...(outages[k] === true && { outage: true }) },
+              ...(reruns[k] === true || outages[k] === true
+                ? [{ kind: 'rollback' as const, heal: true }]
+                : []),
+            ]
+          : [cmd]
+      )
+    ),
     concurrency: fc.integer({ min: 1, max: 3 }),
   });
 });
@@ -1153,8 +1327,9 @@ async function runCommands(world: World, sc: Scenario, s: fc.Scheduler): Promise
     world.aws.failedCreate = new Set();
     world.aws.firstEvaluatorDelete = undefined;
     if (cmd.kind === 'deploy') await deploy(world, cmd, s, i);
-    else if (cmd.kind === 'rollback') await cliRollback(world, s, i);
+    else if (cmd.kind === 'rollback') await cliRollback(world, s, i, cmd);
     else await destroy(world, s, i, cmd);
+    world.excuseLeftReaders(cmd.kind === 'rollback' ? 'rollback' : 'other');
   }
   return world;
 }
@@ -1323,4 +1498,50 @@ describe('cdkd under AWS timing traits (specs/tla/traits/CdkdTraits.tla)', () =>
       expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
     });
   }
+
+  it('cli: Ctrl-C while the last sweep re-points readers keeps the journal for a re-run', async () => {
+    // R1 and R2 read R0 and the failed deploy reached neither: both are
+    // re-pointed after R0's reversal, its last op. Ctrl-C lands after R1's.
+    const sc = reversalCase('cli', 2, [], [[], [0], [0]], ['deleteFirst', 'generic', 'generic']);
+    const world = new World(++worlds, sc);
+    world.aws.sched = immediate;
+    await runCommands(world, { ...sc, cmds: sc.cmds.slice(0, 2) }, immediate);
+    const sigint = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    world.aws.onUpdate = () => {
+      world.aws.onUpdate = undefined;
+      // `cdkd rollback`'s own SIGINT handler, the last one registered.
+      (process.listeners('SIGINT').at(-1) as () => void)();
+    };
+    try {
+      await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    } finally {
+      sigint.mockRestore();
+    }
+    expect(world.trace.at(-1)).toMatch(/^r0:error .*interrupted/i);
+    expect(world.json<{ segments: unknown[] }>(world.journalKey)?.segments.length).toBeGreaterThan(0);
+    // The re-run finishes the move.
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(liveRefs(world, 'R2')).toEqual([world.recorded().get('R0')]);
+  });
+
+  it('cli: a re-run after a reader revert failed moves that reader onto the re-created id (b)', async () => {
+    // The first `cdkd rollback` re-creates R0 under a new id, but R1's revert
+    // is refused (R0's principal never propagates): R1 stays on the deleted
+    // forward copy. The re-run reads R0 as done; it must still send R1 the
+    // re-created id, never the one AWS deleted.
+    const sc = reversalCase('cli', 1, [0]);
+    const world = new World(++worlds, sc);
+    world.aws.sched = immediate;
+    await runCommands(world, { ...sc, cmds: sc.cmds.slice(0, 2) }, immediate);
+    sc.traits[0] = { ...none, prop: LONG };
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:error/);
+    sc.traits[0] = none;
+    world.aws.sleep(LONG);
+    await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
+    expect(world.trace.at(-1)).toMatch(/^r0:ok refusals=\[\]$/);
+    expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
+    expect(world.state()!.resources['R1']!.properties['Refs']).toEqual([world.recorded().get('R0')]);
+  });
 });

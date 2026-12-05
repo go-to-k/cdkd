@@ -595,7 +595,7 @@ export function movedOutputs(
     warned.add(name);
     if (mentionsMask(name)) continue;
     logger.warn(
-      safeMsg`${stackName}: the ${by} moved export ${name} to the current revision or address; stacks importing it keep the previous one until they are redeployed.`
+      safeMsg`${stackName}: the ${by} moved export ${name} to the current physical id, revision or address; stacks importing it keep the previous one until they are redeployed.`
     );
   }
   return after;

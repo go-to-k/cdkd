@@ -196,7 +196,7 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
       .map((c) => String(c[0]))
       .filter((l) => l.includes('moved export'));
     expect(exportLines).toEqual([
-      `${STACK}: the rollback moved export JdArn to the current revision or address; stacks importing it keep the previous one until they are redeployed.`,
+      `${STACK}: the rollback moved export JdArn to the current physical id, revision or address; stacks importing it keep the previous one until they are redeployed.`,
     ]);
     // The restored drift baseline holds the moved revision too.
     expect(saved.resources['Param']!.observedProperties?.['Value']).toBe(`${BASE}:5`);

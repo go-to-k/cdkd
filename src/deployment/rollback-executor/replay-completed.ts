@@ -44,6 +44,7 @@ import {
   replaySteps,
   revertReferences,
 } from './plan.js';
+import { isReplacementOp } from './plan/classify.js';
 import { createOpMasker, addRecordNames } from './names.js';
 import {
   safe,
@@ -298,9 +299,19 @@ export async function replayRollbackUnbound(
     const forwardRecord = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;
-    const reverses = REVERSAL_ACTIONS.has(
-      op.changeType === 'UPDATE' ? classifyRollbackOp(op, stateResources, orphanLogicalIds) : ''
-    );
+    const action =
+      op.changeType === 'UPDATE' ? classifyRollbackOp(op, stateResources, orphanLogicalIds) : '';
+    const reverses = REVERSAL_ACTIONS.has(action);
+    // An earlier rollback already reversed it under a new id (neither the old
+    // copy's nor the failed deploy's): the moves live only in memory, so a
+    // re-run rebuilds them, or a reader whose revert failed then would be
+    // sent the deleted id again.
+    const reversedEarlier =
+      action === 'skip-already-done' &&
+      isReplacementOp(op) &&
+      typeof forwardRecord?.physicalId === 'string' &&
+      forwardRecord.physicalId !== op.previousState?.physicalId &&
+      forwardRecord.physicalId !== op.physicalId;
     await replaySingle(
       // go-to-k/cdkd#7292: a copy, in memory only (the journal keeps the deploy's
       // op); the inline-policy writers settle an op by its logical id.
@@ -340,6 +351,10 @@ export async function replayRollbackUnbound(
       if (regenerates) regenerated.set(op.logicalId, regeneratedSecretAddresses(op));
       noteRevisionMove(revisionMoves, op, stateResources, forward);
       if (reverses) await repointReaders(op, forwardRecord);
+      else if (reversedEarlier && typeof op.physicalId === 'string') {
+        // The failed deploy's copy is the op's own id.
+        await repointReaders(op, { ...forwardRecord, physicalId: op.physicalId });
+      }
     }
     await sweepReaders();
   };
@@ -423,7 +438,11 @@ export async function replayRollbackUnbound(
       );
     }
     for (const { logicalId, record } of repoint) {
-      if (options.isInterrupted?.()) return;
+      // Stopped with a reader not yet moved: the caller keeps the journal.
+      if (options.isInterrupted?.()) {
+        result.interrupted = true;
+        return;
+      }
       const sentFor = repointsSent.get(logicalId) ?? new Set<string>();
       const target = JSON.stringify(record.properties);
       if (sentFor.has(target)) continue;
@@ -469,6 +488,7 @@ export async function replayRollbackUnbound(
     // go-to-k/cdkd#7723: what the ops so far let move, before the next one
     // (a CREATE's delete, a split reversal's deferred delete of a new copy).
     await sweepReaders();
+    if (result.interrupted) break;
     pendingOps.delete(op.logicalId);
     if (op.changeType === 'CREATE') {
       const failuresBefore = result.failures;
@@ -559,7 +579,10 @@ export async function replayRollbackUnbound(
   // order could not put after it, or one this rollback did not revert) names
   // a revision or address AWS took away until a deploy re-resolves it.
   if (revisionMoves.size > 0) {
-    const left = readersLeftOnOldRevision(stateResources, revisionMoves);
+    // A reader the sweep already named (ambiguous, nested) is not named twice.
+    const left = readersLeftOnOldRevision(stateResources, revisionMoves).filter(
+      (id) => !namedReaders.has(id)
+    );
     if (left.length > 0) {
       ctx.logger.warn(
         safeMsg`Rollback gave ${[...revisionMoves.keys()].map(shownLogicalId).join(', ')} a new physical id, revision ARN or address, but ${left.map(shownLogicalId).join(', ')} still reference the one it replaced, which AWS no longer holds. Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to move them to the current value.`
