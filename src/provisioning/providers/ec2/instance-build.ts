@@ -30,6 +30,7 @@ import {
   enclaveOptionsRefusal,
   enclaveOptionsRequest,
   instanceIdMemberRefusal,
+  instanceZoneNameAndIdRefusal,
   instanceIpv6AddressesRefusal,
   instanceLaunchTemplateRefusal,
   instanceLicenseSpecificationsRefusal,
@@ -213,6 +214,10 @@ export function buildPlacement(
   const out: Placement = {};
   const az = properties['AvailabilityZone'];
   if (typeof az === 'string' && az !== '') out.AvailabilityZone = az;
+  // go-to-k/cdkd#7768: the zone by its id. A malformed one, or one beside
+  // AvailabilityZone, is refused by `buildLaunchOnlyInstanceOptions`.
+  const azId = properties['AvailabilityZoneId'];
+  if (typeof azId === 'string' && azId !== '') out.AvailabilityZoneId = azId;
   const tenancy = properties['Tenancy'];
   if (typeof tenancy === 'string' && tenancy !== '') out.Tenancy = tenancy as Tenancy;
   const group = properties['PlacementGroupName'];
@@ -416,7 +421,11 @@ export function buildLaunchOnlyInstanceOptions(
     instanceIdMemberRefusal(properties, 'HostResourceGroupArn', resourceType) ??
     instanceIdMemberRefusal(properties, 'KernelId', resourceType) ??
     instanceIdMemberRefusal(properties, 'RamdiskId', resourceType) ??
-    enclaveOptionsRefusal(properties['EnclaveOptions'], resourceType);
+    enclaveOptionsRefusal(properties['EnclaveOptions'], resourceType) ??
+    // go-to-k/cdkd#7768: a zone id the launch would otherwise drop, and the
+    // name + id pair AWS refuses every time.
+    instanceIdMemberRefusal(properties, 'AvailabilityZoneId', resourceType) ??
+    instanceZoneNameAndIdRefusal(properties, resourceType);
   if (refusal !== undefined) {
     throw markNonRetryable(
       new ProvisioningError(

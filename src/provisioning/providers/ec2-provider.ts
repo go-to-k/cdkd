@@ -258,6 +258,9 @@ export class EC2Provider implements ResourceProvider {
         // the #609 backfill) dead code for L2 users. Maps to
         // RunInstances' `Placement.AvailabilityZone`.
         'AvailabilityZone',
+        // go-to-k/cdkd#7768: RunInstances' `Placement.AvailabilityZoneId`
+        // (create-only; refused beside AvailabilityZone, as EC2 does).
+        'AvailabilityZoneId',
         // Issue #1281: setting `associatePublicIpAddress` (either value) makes
         // the CDK L2 construct DROP SubnetId / SecurityGroupIds and emit
         // NetworkInterfaces instead, so leaving it unhandled routed every

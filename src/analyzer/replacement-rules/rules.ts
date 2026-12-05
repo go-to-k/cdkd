@@ -770,6 +770,8 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
       'Ipv6Addresses',
       'EnclaveOptions',
       'HostResourceGroupArn',
+      // go-to-k/cdkd#7768: createOnly per the CFn schema, as AvailabilityZone.
+      'AvailabilityZoneId',
       // go-to-k/cdkd#6754: createOnly per the CFn schema; `updateInstance`
       // refuses a names-only change, so a failed DescribeType must still
       // classify it as a replacement.

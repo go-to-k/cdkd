@@ -571,6 +571,9 @@ const INSTANCE_CASE: TypeCase = tc(
           ImageId: 'ami-1',
           InstanceType: 't3.small',
           SecurityGroups: ['default', 'web'],
+          // go-to-k/cdkd#7768: a bag without AvailabilityZone, which EC2
+          // refuses beside it.
+          AvailabilityZoneId: 'use1-az1',
           // go-to-k/cdkd#5630.
           Ipv6Addresses: [{ Ipv6Address: '2001:db8::7' }],
           LaunchTemplate: { LaunchTemplateName: 'lt-name', Version: '$Latest' },
