@@ -2,8 +2,8 @@
   "summary": {
     "types": 152,
     "noReadback": 1,
-    "properties": 1611,
-    "read": 1461,
+    "properties": 1612,
+    "read": 1462,
     "unknown": 126,
     "baseline": 24,
     "gap": 0,
@@ -2383,6 +2383,10 @@
         },
         {
           "property": "AvailabilityZone",
+          "status": "read"
+        },
+        {
+          "property": "AvailabilityZoneId",
           "status": "read"
         },
         {

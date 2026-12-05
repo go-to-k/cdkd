@@ -48,6 +48,9 @@ Minimal EC2 Instance deployment example for cdkd.
   (`CDKD_TEST_DNS_5630=flag`) turns the A record on alone, in place with no stop, and Phase 1j
   (`=hostname`) changes only `HostnameType`, which stops and starts the instance on its own. And
   `Ipv6AddressCount` / `Ipv6Addresses` on the two instances in the IPv6 subnet.
+- `AvailabilityZoneId` (issue #7768): the `Ipv6AddressCount` instance names its zone by the
+  subnet's zone ID (and no zone name, which EC2 refuses beside it); it must stay on the SDK route
+  and read back that ID in `Placement.AvailabilityZoneId`.
 - `LaunchTemplate` and `Volumes` (issue #5630): the launch-template instance declares no image or
   type of its own and must carry the template's instance tag. The `--no-wait` Phase 0 create attaches
   its volume at `/dev/sdf` (it waits for `running`, which attaching needs), and Phase 1h swaps the

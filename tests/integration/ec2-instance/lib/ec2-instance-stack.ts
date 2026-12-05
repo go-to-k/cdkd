@@ -409,12 +409,20 @@ export class Ec2InstanceStack extends cdk.Stack {
     });
     ipv6Subnet.addDependency(ipv6Block);
     const ipv6Address = cdk.Fn.join('', [v6Prefix, '::77']);
+    // go-to-k/cdkd#7768: this instance also names its zone by ID (the
+    // subnet's, read through Fn::GetAtt; EC2 refuses it beside
+    // AvailabilityZone, so it declares no zone name). verify.sh reads
+    // Placement.AvailabilityZoneId back and checks the SDK route.
+    // aws-cdk-lib (2.278.0) has no `availabilityZoneId` on CfnInstanceProps,
+    // and `node bin/app.ts` strips types without checking them, so a prop
+    // would be dropped from the template silently: set it as an override.
     const ipv6CountInstance = new ec2.CfnInstance(this, 'Ipv6CountInstance5630', {
       imageId: ami,
       instanceType: 't3.nano',
       subnetId: ipv6Subnet.ref,
       ipv6AddressCount: 1,
     });
+    ipv6CountInstance.addPropertyOverride('AvailabilityZoneId', ipv6Subnet.attrAvailabilityZoneId);
     const ipv6AddressInstance = new ec2.CfnInstance(this, 'Ipv6AddressInstance5630', {
       imageId: ami,
       instanceType: 't3.nano',
