@@ -206,7 +206,8 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
     expect(replaced()).toBe(false);
   });
 
-  it('warns that the policy stays cleared when a call after the clear fails', async () => {
+  /** Fail the scope call after the clear with `failure`; returns the warn lines. */
+  async function failAfterClear(failure: Error): Promise<string[]> {
     childLogger.warn.mockClear();
     mockSend.mockImplementation((command: unknown) => {
       if (command instanceof GetSubscriptionAttributesCommand) {
@@ -218,7 +219,7 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
         command instanceof SetSubscriptionAttributesCommand &&
         command.input.AttributeName === 'FilterPolicyScope'
       ) {
-        return Promise.reject(new Error('Rate exceeded'));
+        return Promise.reject(failure);
       }
       return Promise.resolve({});
     });
@@ -235,9 +236,23 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
       ['FilterPolicy', ''],
       ['FilterPolicyScope', 'MessageBody'],
     ]);
-    expect(childLogger.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/FilterPolicy was cleared before this failure/)
+    return childLogger.warn.mock.calls.map((c) => String(c[0]));
+  }
+
+  it('warns, for both the rollback and the re-run path, when a terminal failure follows the clear', async () => {
+    const warns = await failAfterClear(
+      Object.assign(new Error('Invalid parameter: FilterPolicyScope'), { name: 'InvalidParameterException' })
     );
+    const cleared = warns.filter((w) => /FilterPolicy was cleared/.test(w));
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]).toMatch(/a rollback restores the previous policy, a re-run sets the new one/);
+  });
+
+  it('does not warn on a throttle the engine retries (a successful retry sets the policy)', async () => {
+    const warns = await failAfterClear(
+      Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+    );
+    expect(warns.filter((w) => /FilterPolicy was cleared/.test(w))).toEqual([]);
   });
 
   it('does not warn when the template removed the policy and a later attribute call fails', async () => {

@@ -13,8 +13,10 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
+  isRetryableTransientError,
   markNonRetryable,
   markRedactedCause,
+  retryClassificationText,
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
@@ -363,12 +365,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
             plan.slice(index + 1).some(([later, v]) => later === 'FilterPolicy' && v !== '');
         }
       } catch (error) {
-        if (policyCleared) {
-          this.logger.warn(
-            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this failure, so it filters nothing until a re-run sets the new policy`
-          );
-        }
-        throw this.wrapMaskedAwsCallError(
+        const failure = this.wrapMaskedAwsCallError(
           mask,
           error,
           `Failed to update SNS subscription ${logicalId} (attribute ${name})`,
@@ -376,6 +373,19 @@ export class SNSSubscriptionProvider implements ResourceProvider {
           logicalId,
           physicalId
         );
+        // Not for a failure the engine retries (its classifier, on the error
+        // it sees): a retry that succeeds leaves the policy set. Worded for
+        // both outcomes: a rollback restores the old policy, a re-run sets
+        // the new one.
+        if (
+          policyCleared &&
+          !isRetryableTransientError(failure, retryClassificationText(failure))
+        ) {
+          this.logger.warn(
+            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared and the new one was not set, so it filters nothing until the subscription is updated again (a rollback restores the previous policy, a re-run sets the new one)`
+          );
+        }
+        throw failure;
       }
     }
     const changed = plan.map(([name]) => name).join(', ') || 'no attribute differed';
