@@ -52,9 +52,9 @@ import type { EC2Provider } from '../ec2-provider.js';
  * unless the account default said otherwise):
  *
  * - `Ebs.{DeleteOnTermination,Encrypted,Iops,KmsKeyId,SnapshotId,
- *   VolumeSize,VolumeType}` -- CFn's `Ebs` definition is closed
- *   (`additionalProperties: false`) and has no `Throughput`; CDK's L2
- *   warns `throughputNotSupported` and `CfnInstance` never emits it.
+ *   Throughput,VolumeSize,VolumeType}` -- CFn's `Ebs` definition is closed
+ *   (`additionalProperties: false`); `Throughput` joined it in the
+ *   2026-12-05 schema refresh (go-to-k/cdkd#7766).
  * - `VirtualName` -- instance-store mappings (`ephemeralN`).
  * - `NoDevice` -- an empty object `{}` in CFn; the SDK member is a string
  *   whose presence suppresses the AMI's mapping, so any present value maps
@@ -70,7 +70,8 @@ import type { EC2Provider } from '../ec2-provider.js';
  * `Iops` is sent whatever the `VolumeType`, as CloudFormation does: a
  * CloudFormation create with `gp2` + `Iops` fails with EC2's "The parameter
  * iops is not supported for gp2 volumes" (measured for #5445), so cdkd
- * surfaces the same rejection rather than dropping the value.
+ * surfaces the same rejection rather than dropping the value. `Throughput`
+ * is sent the same way.
  */
 export function buildBlockDeviceMappings(
   this: EC2Provider,
@@ -113,6 +114,8 @@ export function buildBlockDeviceMappings(
       if (encrypted !== undefined) result.Ebs.Encrypted = encrypted;
       const iops = this.coerceNumber(ebs['Iops']);
       if (iops !== undefined) result.Ebs.Iops = iops;
+      const throughput = this.coerceNumber(ebs['Throughput']);
+      if (throughput !== undefined) result.Ebs.Throughput = throughput;
       if (typeof ebs['KmsKeyId'] === 'string') result.Ebs.KmsKeyId = ebs['KmsKeyId'];
       if (typeof ebs['SnapshotId'] === 'string') result.Ebs.SnapshotId = ebs['SnapshotId'];
     }

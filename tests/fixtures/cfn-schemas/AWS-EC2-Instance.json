@@ -1,10 +1,11 @@
 {
   "resourceType": "AWS::EC2::Instance",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-05",
   "properties": [
     "AdditionalInfo",
     "Affinity",
     "AvailabilityZone",
+    "AvailabilityZoneId",
     "BlockDeviceMappings",
     "CpuOptions",
     "CreditSpecification",
@@ -62,6 +63,7 @@
   ],
   "createOnlyProperties": [
     "AvailabilityZone",
+    "AvailabilityZoneId",
     "CpuOptions",
     "ElasticGpuSpecifications",
     "ElasticInferenceAccelerators",
@@ -83,6 +85,9 @@
   "createOnlyPropertyPaths": [
     [
       "AvailabilityZone"
+    ],
+    [
+      "AvailabilityZoneId"
     ],
     [
       "CpuOptions"
@@ -230,6 +235,7 @@
       "KmsKeyId",
       "NoDevice",
       "SnapshotId",
+      "Throughput",
       "VirtualName",
       "VolumeSize",
       "VolumeType"
@@ -326,6 +332,7 @@
       "Ebs.Iops",
       "Ebs.KmsKeyId",
       "Ebs.SnapshotId",
+      "Ebs.Throughput",
       "Ebs.VolumeSize",
       "Ebs.VolumeType",
       "NoDevice",
@@ -386,6 +393,7 @@
       "MetadataOptions": "object",
       "InstanceId": "scalar",
       "CpuOptions": "object",
+      "AvailabilityZoneId": "scalar",
       "AvailabilityZone": "scalar",
       "PrivateDnsNameOptions": "object",
       "HostId": "scalar",
@@ -501,6 +509,7 @@
       "VolumeType": "scalar",
       "KmsKeyId": "scalar",
       "Encrypted": "scalar",
+      "Throughput": "scalar",
       "Iops": "scalar",
       "VolumeSize": "scalar",
       "DeleteOnTermination": "scalar"
@@ -643,6 +652,7 @@
     "AdditionalInfo": "string",
     "Affinity": "string",
     "AvailabilityZone": "string",
+    "AvailabilityZoneId": "string",
     "BlockDeviceMappings": "array",
     "BlockDeviceMappings[]": "object",
     "BlockDeviceMappings[].DeviceName": "string",
@@ -652,6 +662,7 @@
     "BlockDeviceMappings[].Ebs.Iops": "integer",
     "BlockDeviceMappings[].Ebs.KmsKeyId": "string",
     "BlockDeviceMappings[].Ebs.SnapshotId": "string",
+    "BlockDeviceMappings[].Ebs.Throughput": "integer",
     "BlockDeviceMappings[].Ebs.VolumeSize": "integer",
     "BlockDeviceMappings[].Ebs.VolumeType": "string",
     "BlockDeviceMappings[].NoDevice": "object",
