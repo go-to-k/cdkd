@@ -956,9 +956,10 @@ export function parseRollbackJournal(bodyString: string, stackName: string): Rol
 }
 
 /**
- * go-to-k/cdkd#7746: a `restoredMoves` key: non-empty, and never one that
- * names an object's prototype slot when it is merged.
+ * go-to-k/cdkd#7746: a `restoredMoves` key: non-empty, and never `__proto__`
+ * (the slot `JSON.parse` would set on a plain object). `constructor` and
+ * `prototype` are ids cdkd may write, and the merge reads them through Maps.
  */
 function safeMoveKey(key: string): boolean {
-  return key !== '' && key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+  return key !== '' && key !== '__proto__';
 }

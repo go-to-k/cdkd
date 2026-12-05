@@ -31,6 +31,40 @@ describe('refusedForGood on the errors providers really throw (#7747)', () => {
     expect(refusedForGood(cc)).toBe(true);
   });
 
+  // AWS's usual not-found text ("does not exist") is also a message the
+  // retry classifier keeps for eventual consistency; the replay's retries are
+  // spent here, so it reads as what it is.
+  it('a Cloud Control InvalidRequest naming a security group that does not exist', () => {
+    const cc = new CloudControlOperationFailedError(
+      "Resource handler returned message: \"The security group 'sg-0123456789abcdef0' does not exist\"",
+      'AWS::EC2::Instance',
+      'R',
+      'i-0123',
+      'InvalidRequest',
+      'UPDATE'
+    );
+    expect(refusedForGood(cc)).toBe(true);
+  });
+
+  it.each([
+    ['InvalidGroup.NotFound', "The security group 'sg-0123456789abcdef0' does not exist"],
+    ['QueueDoesNotExist', 'The specified queue does not exist.'],
+  ])('an SDK provider wrapping %s', (name, message) => {
+    const wrapped = new ProvisioningError(`Failed to update R: ${message}`, 'AWS::Lambda::EventSourceMapping', 'R', 'r', named(name, message));
+    expect(refusedForGood(wrapped)).toBe(true);
+  });
+
+  it('a validation error naming a property like AccessTokenValidity is not read as auth', () => {
+    const wrapped = new ProvisioningError(
+      'Failed to update R',
+      'AWS::Cognito::UserPoolClient',
+      'R',
+      'r',
+      named('InvalidParameterException', 'AccessTokenValidity names a resource that does not exist')
+    );
+    expect(refusedForGood(wrapped)).toBe(true);
+  });
+
   it('a wrapped auth error is not, at any depth', () => {
     const wrapped = new ProvisioningError(
       'Failed to update R',

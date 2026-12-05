@@ -846,6 +846,11 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
   });
 
   // go-to-k/cdkd#7746: the ids a popped newer segment's replay moved.
+  it('round-trips restoredMoves whose ids read as constructor / prototype', () => {
+    const restoredMoves = { constructor: { prototype: 'r0-bprime' } };
+    expect(parseRollbackJournal(body({ restoredMoves }), 'S').segments[0]).toMatchObject({ restoredMoves });
+  });
+
   it('round-trips restoredMoves', () => {
     const restoredMoves = { R0: { 'r0-b': 'r0-bprime' } };
     expect(parseRollbackJournal(body({ restoredMoves }), 'S').segments[0]).toMatchObject({ restoredMoves });
@@ -857,8 +862,6 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     ['an empty target', { R0: { 'r0-b': '' } }],
     ['an empty source', { R0: { '': 'r0-bprime' } }],
     ['a __proto__ source', JSON.parse('{"R0":{"__proto__":"x"}}')],
-    ['a constructor logical id', { constructor: { 'r0-b': 'r0-bprime' } }],
-    ['a prototype source', { R0: { prototype: 'r0-bprime' } }],
   ])('refuses restoredMoves as %s, which would move a reader onto a wrong id', (_what, value) => {
     expect(() => parseRollbackJournal(body({ restoredMoves: value }), 'S')).toThrow(
       /segments\[0\]\.restoredMoves must map logical ids/

@@ -10,7 +10,12 @@ import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
 import { classifyRollbackOp, deepEqual, isReplacementOp } from './plan.js';
-import { isRetryableTransientError, retryClassificationText } from '../retryable-errors.js';
+import {
+  isAmbiguousOutcomeError,
+  isThrottlingError,
+  isTransientServerError,
+} from '../retryable-errors.js';
+import { isAmbiguousSocketError } from '../retryable-errors/transient.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
 /** What a {@link replayRollbackUnbound} `lateFailedOps.run` reports back. */
@@ -119,7 +124,7 @@ export function refusedForGood(error: unknown): boolean {
   // The whole `cause` chain: an SDK provider wraps AWS's error in a
   // ProvisioningError, and Cloud Control reports its code as `ccErrorCode`.
   const links: object[] = [];
-  for (let link: unknown = error; link !== null && typeof link === 'object' && links.length < 8; ) {
+  for (let link: unknown = error; link !== null && typeof link === 'object' && links.length < 8;) {
     if (links.includes(link)) break;
     links.push(link);
     link = (link as { cause?: unknown }).cause;
@@ -128,9 +133,24 @@ export function refusedForGood(error: unknown): boolean {
   const nameOf = (link: object): string =>
     String((link as { name?: unknown }).name ?? (link as { Code?: unknown }).Code ?? '');
   for (const link of links) {
-    const text = retryClassificationText(link);
-    if (AUTH_ERROR.test(nameOf(link)) || AUTH_ERROR.test(text)) return false;
-    if (isRetryableTransientError(link, text)) return false;
+    // Auth by the error's NAME / code only: a message names properties
+    // (`AccessTokenValidity`) as freely as it names tokens.
+    const ccCode = (link as { ccErrorCode?: unknown }).ccErrorCode;
+    if (AUTH_ERROR.test(nameOf(link)) || (typeof ccCode === 'string' && AUTH_ERROR.test(ccCode))) {
+      return false;
+    }
+    // The replay's retries are spent: only a throttle, a 5xx, a network or an
+    // ambiguous outcome is still a reason to think AWS might accept it. Not
+    // the message patterns the retry classifier keeps for eventual
+    // consistency ('does not exist'): that is AWS's usual not-found text.
+    if (
+      isThrottlingError(link) ||
+      isTransientServerError(link) ||
+      isAmbiguousOutcomeError(link) ||
+      isAmbiguousSocketError(link)
+    ) {
+      return false;
+    }
   }
   return links.some((link) => {
     const ccCode = (link as { ccErrorCode?: unknown }).ccErrorCode;
@@ -143,9 +163,9 @@ export function refusedForGood(error: unknown): boolean {
 /** Cloud Control's codes for a missing referent or an invalid request. */
 const CC_REFUSED_FOR_GOOD: ReadonlySet<string> = new Set(['NotFound', 'InvalidRequest']);
 const REFUSED_FOR_GOOD =
-  /^(ResourceNotFound|NoSuch|InvalidParameter|InvalidRequest|ValidationException|NotFound)|NotFound(Exception)?$/;
+  /^(ResourceNotFound|NoSuch|InvalidParameter|InvalidRequest|ValidationException|NotFound)|NotFound(Exception)?$|DoesNotExist(Exception)?$/;
 const AUTH_ERROR =
-  /Token|UnrecognizedClient|AccessDenied|ExpiredToken|SignatureDoesNotMatch|InvalidClientTokenId|AuthFailure|Credentials/i;
+  /Token|UnrecognizedClient|AccessDenied|SignatureDoesNotMatch|AuthFailure|Credentials|NotAuthorized|Unauthorized/i;
 
 /**
  * The dependencies whose live id the current record holds where the old

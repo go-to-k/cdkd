@@ -8062,6 +8062,7 @@
         "retain-orphan-redeploy",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
+        "rollback-lost-copy-settle",
         "rollback-replay-cc-generated-name",
         "s3-replication-and-filter",
         "s3-subconfig-removal",
@@ -8539,6 +8540,9 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-lost-copy-settle": [
+          "l1"
         ],
         "rollback-replay-cc-generated-name": [
           "l1",
@@ -11872,6 +11876,7 @@
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
+        "rollback-lost-copy-settle",
         "rollback-nested-cross-region-secret",
         "rollback-observed-baseline-refresh",
         "rollback-regenerated-secret",
@@ -12257,6 +12262,10 @@
           "l2",
           "literal"
         ],
+        "rollback-lost-copy-settle": [
+          "l2",
+          "literal"
+        ],
         "rollback-nested-cross-region-secret": [
           "l1"
         ],
@@ -12381,6 +12390,7 @@
         "local-aws-emulator",
         "migrate-from-cfn",
         "replaced-queue-topic-failed-rollback",
+        "rollback-lost-copy-settle",
         "secret-derived-immutable-names",
         "sns-sqs-policy-rename",
         "sns-subscription-filter",
@@ -12413,6 +12423,10 @@
           "literal"
         ],
         "replaced-queue-topic-failed-rollback": [
+          "literal"
+        ],
+        "rollback-lost-copy-settle": [
+          "l1",
           "literal"
         ],
         "secret-derived-immutable-names": [
