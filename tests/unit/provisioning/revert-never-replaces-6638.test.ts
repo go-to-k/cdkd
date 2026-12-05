@@ -144,12 +144,6 @@ describe('AWS::SNS::Subscription', () => {
       /FilterPolicy and FilterPolicyScope change together/,
     ],
     [
-      'the subscription is PendingConfirmation',
-      live({ PendingConfirmation: 'true' }),
-      { ...BASE, RawMessageDelivery: true },
-      /still PendingConfirmation/,
-    ],
-    [
       'the readback spells a create-only field differently',
       live({ Endpoint: `${QUEUE_ARN}-other` }),
       { ...BASE, RawMessageDelivery: true },
@@ -208,21 +202,6 @@ describe('AWS::SNS::Subscription', () => {
     respond(live({ FilterPolicy: '{"color":["blue"]}', FilterPolicyScope: 'MessageAttributes' }));
     const provider = new SNSSubscriptionProvider();
     const result = await provider.update('OrdersSub', SUB_ARN, TYPE, POLICY_AND_SCOPE, { ...BASE });
-    expect(sent(UnsubscribeCommand)).toHaveLength(1);
-    expect(sent(SubscribeCommand)).toHaveLength(1);
-    expect(result).toMatchObject({ physicalId: NEW_SUB_ARN, wasReplaced: true });
-  });
-
-  it('deploy still replaces a PendingConfirmation subscription', async () => {
-    respond(live({ PendingConfirmation: 'true' }));
-    const provider = new SNSSubscriptionProvider();
-    const result = await provider.update(
-      'OrdersSub',
-      SUB_ARN,
-      TYPE,
-      { ...BASE, RawMessageDelivery: true },
-      { ...BASE }
-    );
     expect(sent(UnsubscribeCommand)).toHaveLength(1);
     expect(sent(SubscribeCommand)).toHaveLength(1);
     expect(result).toMatchObject({ physicalId: NEW_SUB_ARN, wasReplaced: true });

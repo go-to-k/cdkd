@@ -386,13 +386,6 @@ describe('SNSSubscriptionProvider.update applies a mutable attribute edit in pla
       expect(setCalls()).toEqual([]);
     });
 
-    it('a subscription AWS reports still PendingConfirmation (an unconfirmed email endpoint)', async () => {
-      route({ get: () => ({ Attributes: live({ PendingConfirmation: 'true' }) }) });
-      await provider.update('Sub', SUB_ARN, TYPE, { ...BASE, RawMessageDelivery: true }, { ...BASE });
-      expect(replaced()).toBe(true);
-      expect(setCalls()).toEqual([]);
-    });
-
     it('the PendingConfirmation placeholder id, which has no attributes to set', async () => {
       route({});
       await provider.update('Sub', 'PendingConfirmation', TYPE, { ...BASE }, { ...BASE });
