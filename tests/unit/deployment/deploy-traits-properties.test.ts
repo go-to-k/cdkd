@@ -756,7 +756,9 @@ class World {
     flagStale: boolean,
     p3rb = true,
     by: 'rollback' | 'other' = 'other',
-    rerun = false
+    rerun = false,
+    /** `reader->pid` pairs dangling before the command ({@link danglingRefs}). */
+    preexisting: ReadonlySet<string> = new Set()
   ): void {
     const resources = this.state()?.resources ?? {};
     for (const [logicalId, record] of Object.entries(resources)) {
@@ -783,11 +785,29 @@ class World {
           if (flagStale && !this.excused(logicalId, rerun)) this.staleReaders.push(`${when}: ${logicalId} references ${pid}, gone; ${owner} is now ${ownerRecord.physicalId}`);
           continue;
         }
-        if (p3rb) {
+        if (p3rb && !preexisting.has(`${logicalId}->${pid}`)) {
           this.violate(`P3rb (${when}): ${logicalId} is recorded referencing ${pid} (${owner}), which is neither recorded nor live`);
         }
       }
     }
+  }
+
+  /**
+   * The recorded references whose producer has neither a record nor a live
+   * copy, as `reader->pid` (P3rb's subject).
+   */
+  danglingRefs(): Set<string> {
+    const resources = this.state()?.resources ?? {};
+    const live = new Set(this.aws.existing().map((l) => l.physicalId));
+    const out = new Set<string>();
+    for (const [logicalId, record] of Object.entries(resources)) {
+      for (const pid of (record.properties?.['Refs'] as string[] | undefined) ?? []) {
+        const owner = this.aws.owner.get(pid)!;
+        const ownerId = resources[owner]?.physicalId;
+        if (!live.has(pid) && (ownerId === undefined || !live.has(ownerId))) out.add(`${logicalId}->${pid}`);
+      }
+    }
+    return out;
   }
 
   /**
@@ -838,6 +858,8 @@ class World {
   readonly staleReaders: string[] = [];
   /** The pair's first `cdkd rollback` run met an outage (past the Bound). */
   pairOutage = false;
+  /** The references dangling before the pair's deploy, which its rollbacks restore. */
+  pairDanglingBefore: ReadonlySet<string> = new Set();
   /** The last deploy ran `--no-rollback`: the `cdkd rollback` runs after it apply. */
   pairActive = false;
   /** Such readers a command that reported a failure left, by logical id, and its kind. */
@@ -964,6 +986,10 @@ function allShort(sc: Scenario): boolean {
 
 async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc.Scheduler, index: number) {
   const before = world.recorded();
+  // References already dangling when the deploy starts (an earlier command
+  // past the Bound lost their producer): its rollback restores them as they
+  // were, which P3rb does not count against it.
+  const danglingBefore = world.danglingRefs();
   // `--no-rollback` over an empty journal, or (`overKeptSegments`) over the
   // older segments a failed automatic rollback kept: the `cdkd rollback`
   // after it then replays those too (go-to-k/cdkd#7726).
@@ -972,6 +998,7 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
     (cmd.overKeptSegments === true ||
       (world.json<{ segments: unknown[] }>(world.journalKey)?.segments.length ?? 0) === 0);
   world.pairActive = noRollback;
+  if (noRollback) world.pairDanglingBefore = danglingBefore;
   const liveAtStart = new Set(
     world.aws
       .existing()
@@ -1036,7 +1063,7 @@ async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>, s: fc
   // destroy` does by design (delete-dag.ts): the model's P3rb holds only
   // because no delete there outlasts its budget.
   if (!ok && allShort(world.sc) && !noRollback) {
-    world.checkNoDanglingRecord(when, !refusedPermanently(world.aws.fired));
+    world.checkNoDanglingRecord(when, !refusedPermanently(world.aws.fired), true, 'other', false, danglingBefore);
   }
 
   // RefusedReplacementKeepsOld.
@@ -1252,7 +1279,8 @@ async function cliRollback(
       !refusedPermanently(world.aws.fired),
       allShort(world.sc) && !world.pairOutage,
       'rollback',
-      strict
+      strict,
+      world.pairDanglingBefore
     );
   }
 }
@@ -1831,6 +1859,37 @@ describe('traits property: minimised shapes', () => {
     expect(world.recorded().get('R1')).not.toBe('R1-000002');
     expect(liveRefs(world, 'R1')).toEqual([world.recorded().get('R0')]);
     expect(liveRefs(world, 'R2')).toEqual([world.recorded().get('R1')]);
+  });
+
+  // go-to-k/cdkd#7736, the CREATE twin of #7724. A `cdkd rollback` under an
+  // outage loses R3 (its delete-first reversal's re-create is refused after
+  // the delete), so R4 stays on R3's deleted copy. A later deploy creates R3
+  // again, moves R4 onto it and fails; its rollback's revert of R4 (onto the
+  // deleted copy) is refused. Before the fix the rollback then deleted the
+  // created R3 anyway, leaving R4 on a deleted copy; it now keeps R3, recorded,
+  // for the re-run.
+  it('auto: a created resource a reader whose revert failed still uses is kept', async () => {
+    const sc: Scenario = {
+      n: 5,
+      deps: [[], [], [], [2], [3]],
+      kinds: ['generic', 'generic', 'deleteFirst', 'deleteFirst', 'generic'],
+      traits: [none, none, none, none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false, false, false, false]),
+        { ...plain([false, false, true, true, false]), fail: true, noRollback: true },
+        { kind: 'rollback', outage: true },
+        { kind: 'rollback', heal: true },
+        { ...plain([false, false, false, false, false]), fail: true },
+      ],
+    };
+    const world = await runWorld(sc, immediate);
+    expect(world.trace.at(-1)).toMatch(/^d4:error/);
+    const r3 = world.recorded().get('R3');
+    expect(r3).toBeDefined();
+    expect(world.aws.existing().map((l) => l.physicalId)).toContain(r3);
+    expect(liveRefs(world, 'R4')).toEqual([r3]);
+    expect(world.violations).toEqual([]);
   });
 
   // (B) go-to-k/cdkd#7726. Two segments, each with the SAME failed delete-first replacement of

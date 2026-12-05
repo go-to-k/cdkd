@@ -562,7 +562,9 @@ export async function replayRollbackUnbound(
         createdInSegment,
         options.onRolledBackCreate,
         undefined,
-        movedIdCleanups
+        movedIdCleanups,
+        // go-to-k/cdkd#7736: kept while a reader whose revert failed uses it.
+        () => failedReadersOf(op)
       );
       // A created resource left in place still names the new copy it reads,
       // which a later delete-new step then keeps (`usedByFailedRevert`).
