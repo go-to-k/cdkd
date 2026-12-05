@@ -48,7 +48,7 @@ import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import {
   stateMachineRevisionId,
   mapEncryptionConfiguration,
-  mapLoggingConfiguration,
+  mapDeclaredLoggingConfiguration,
   mapTracingConfiguration,
 } from './stepfunctions/shared.js';
 import { update, applyTagDiff } from './stepfunctions/update.js';
@@ -194,7 +194,11 @@ export class StepFunctionsProvider implements ResourceProvider {
       const encryptionConfiguration = mapEncryptionConfiguration(
         properties['EncryptionConfiguration']
       );
-      const loggingConfiguration = mapLoggingConfiguration(properties['LoggingConfiguration']);
+      // A level-less logging block is created at level OFF with its declared
+      // members, as CloudFormation creates it (#7712); the update sends the same.
+      const loggingConfiguration = mapDeclaredLoggingConfiguration(
+        properties['LoggingConfiguration']
+      );
       const tracingConfiguration = mapTracingConfiguration(properties['TracingConfiguration']);
 
       const createParams: CreateStateMachineCommandInput = {

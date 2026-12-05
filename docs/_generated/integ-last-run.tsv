@@ -599,7 +599,7 @@ state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 ful
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions	2026-12-03T15:38:23Z	PASS	150	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 stepfunctions-logging	2026-12-02T03:05:27Z	PASS	201	verify.sh	rc ok, orph clean; #7538 removal keep
-stepfunctions-removal-keep	2026-12-02T03:12:25Z	PASS	121	verify.sh	rc ok, destroy 0 errors 0 orphans (6 deleted); phases 1-3 incl. Phase 3 gone-probe passed
+stepfunctions-removal-keep	2026-12-05T01:16:27Z	PASS	140	verify.sh	rc ok, destroy 0 errors 0 orphans (6 deleted); Phase 1b removed Level resets to OFF (#7712); pre-fix probe RED at Phase 1b (ALL kept)
 stepfunctions-s3-definition	2026-11-29T12:56:59Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions-sync-managed-rule	2026-11-29T12:45:51Z	PASS	79	verify.sh	rc ok, orph clean; #7208 full sweep
 stream-delete-redeploy	2026-12-03T13:10:28Z	PASS	967	verify.sh	rc ok, orph clean (#7640 b3)

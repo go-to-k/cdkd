@@ -3,6 +3,7 @@ import type {
   LoggingConfiguration,
   TracingConfiguration,
 } from '@aws-sdk/client-sfn';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
  * CloudFormation's `StateMachineRevisionId` for a described state machine.
@@ -49,7 +50,8 @@ export function mapEncryptionConfiguration(value: unknown): EncryptionConfigurat
  * to `UpdateStateMachine` would inadvertently set `level=OFF` and disable
  * logging on a state machine that has logging configured outside cdkd's
  * managed view — fold to `undefined` here so the placeholder round-trip is
- * a no-op.
+ * a no-op. A template's level-less block goes through
+ * {@link mapDeclaredLoggingConfiguration} instead.
  */
 export function mapLoggingConfiguration(value: unknown): LoggingConfiguration | undefined {
   if (value === null || value === undefined) return undefined;
@@ -78,10 +80,43 @@ export function mapLoggingConfiguration(value: unknown): LoggingConfiguration | 
 }
 
 /**
+ * go-to-k/cdkd#7712: what a TEMPLATE's `LoggingConfiguration` sends on an
+ * update. A block that declares other members but no `Level` is sent with
+ * `level: 'OFF'`, as CloudFormation's update does: it sends the block without
+ * a level, and `UpdateStateMachine` resets an omitted level to OFF (measured).
+ * Folding it to `undefined` like the readback placeholder sent nothing and kept
+ * the live level, so removing `Level` left logging on.
+ *
+ * Used on create too, so a template creates what its update sends.
+ *
+ * The empty `{}` stays a no-op on every path, a template's included: it is
+ * exactly the `readCurrentState` placeholder, a replayed record cannot say
+ * which one it holds, and no CDK L2 emits it, so the template path is lenient
+ * on purpose rather than splitting the fold by caller. A block holding a
+ * redacted recorded value (`***`) also sends nothing, as before: it names no
+ * log group. A `cdkd drift --revert` (`desiredFromAwsReadback`) keeps {@link
+ * mapLoggingConfiguration}'s fold for every level-less shape.
+ */
+export function mapDeclaredLoggingConfiguration(value: unknown): LoggingConfiguration | undefined {
+  const mapped = mapLoggingConfiguration(value);
+  if (mapped !== undefined) return mapped;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const cfg = value as Record<string, unknown>;
+  if (!Object.values(cfg).some((member) => member !== undefined)) return undefined;
+  if (isRedactedRecordedValue(cfg)) return undefined;
+  return mapLoggingConfiguration({ ...cfg, Level: 'OFF' });
+}
+
+/**
  * Translate a CFn-shape `TracingConfiguration` (PascalCase) into the SDK's
  * camelCase shape.  `readCurrentState` always-emits `{ Enabled: false }` (the
  * AWS default), so no Class 2 sanitize is needed — the round-trip simply
  * reaffirms the existing tracing setting.
+ *
+ * A declared `{}` (no `Enabled`) also sends nothing, keeping the live setting
+ * (go-to-k/cdkd#7712). It is not a removal: CloudFormation's handler fails on
+ * it, so no template that deploys through CloudFormation carries it, and the
+ * fold is what lets a `drift --revert` bag round-trip through `update()`.
  */
 export function mapTracingConfiguration(value: unknown): TracingConfiguration | undefined {
   if (value === null || value === undefined) return undefined;

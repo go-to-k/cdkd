@@ -7,6 +7,15 @@
 # Phases:
 #   1. Deploy: CUSTOMER_MANAGED_KMS_KEY (the stack's key), logging ALL + the log
 #      group, tracing on, Pass result v1. Assert all three live (the premise).
+#   1b. CDKD_TEST_LEVEL_REMOVAL=true (go-to-k/cdkd#7712): only
+#      LoggingConfiguration.Level deleted (asserted absent in the synthesized
+#      template, the rest of the block kept). Assert the level is OFF, as
+#      CloudFormation's update leaves it, and encryption / tracing unchanged. Pre-fix
+#      cdkd sent no loggingConfiguration and level ALL stayed.
+#      The same phase CREATES a second, level-less machine: assert level OFF
+#      (a regression net for the create request shape; AWS's default is OFF).
+#   1c. The Phase 1 template again: level ALL back for the phases below, and
+#      the level-less machine deleted.
 #   2. CDKD_TEST_REMOVAL=true: the three properties deleted from the template
 #      (asserted absent in the synthesized template first), the Pass result
 #      changed to v2. Assert the definition holds v2 (the update ran) and all
@@ -61,6 +70,7 @@ STACK="CdkdStepfunctionsRemovalKeepExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SM_NAME="cdkd-stepfunctions-removal-keep"
+LEVELLESS_SM_NAME="cdkd-stepfunctions-removal-keep-levelless"
 LOG_GROUP="/aws/vendedlogs/states/cdkd-stepfunctions-removal-keep"
 KEY_ALIAS="alias/cdkd-stepfunctions-removal-keep"
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
@@ -84,6 +94,8 @@ cleanup() {
   if [ -n "${acct}" ]; then
     sm="arn:aws:states:${REGION}:${acct}:stateMachine:${SM_NAME}"
     aws stepfunctions delete-state-machine --state-machine-arn "${sm}" --region "${REGION}" >/dev/null 2>&1 || true
+    aws stepfunctions delete-state-machine --region "${REGION}" \
+      --state-machine-arn "arn:aws:states:${REGION}:${acct}:stateMachine:${LEVELLESS_SM_NAME}" >/dev/null 2>&1 || true
   fi
   aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1 || true
   key="$(aws kms describe-key --key-id "${KEY_ALIAS}" --region "${REGION}" --query KeyMetadata.KeyId --output text 2>/dev/null)"
@@ -153,7 +165,7 @@ assert_baseline_live() { # usage: assert_baseline_live <label>
 
 # --- Phase 1: baseline ----------------------------------------------------
 echo "==> Phase 1: deploy (customer-managed key, logging ALL, tracing on)"
-env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK -u CDKD_TEST_LEVEL_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SM_ARN="$(sm_arn)"
 KEY_ARN="$(key_arn)"
@@ -161,6 +173,63 @@ echo "    state machine: ${SM_ARN}"
 assert_baseline_live "Phase 1"
 grep -qF '"v1"' <<<"$(sm_definition "${SM_ARN}")" ||
   { echo "FAIL: Phase 1: the definition does not carry the v1 result" >&2; exit 1; }
+
+# --- Phase 1b: only LoggingConfiguration.Level removed (go-to-k/cdkd#7712) ---
+echo "==> Phase 1b: synth the Level-removal template and assert Level ABSENT, the block kept"
+SYNTH_1B_DIR="${WORK_DIR}/synth-level-removal"
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK CDKD_TEST_LEVEL_REMOVAL=true \
+  node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1B_DIR}" >/dev/null
+# Both machines (KeepMachine, then the created LevelLessMachine), in logical-id order.
+LEVEL_PROPS="$(jq -c '[.Resources | to_entries | sort_by(.key)[]
+  | select(.value.Type == "AWS::StepFunctions::StateMachine")
+  | .value.Properties.LoggingConfiguration | (has("Level"), .IncludeExecutionData, (.Destinations | length))]' \
+  "${SYNTH_1B_DIR}/${STACK}.template.json")"
+[ "${LEVEL_PROPS}" = "[false,true,1,false,true,1]" ] ||
+  { echo "FAIL: Phase 1b premise: expected [has Level, IncludeExecutionData, destinations] x2 machines = [false,true,1,false,true,1], got ${LEVEL_PROPS}" >&2; exit 1; }
+
+echo "==> Phase 1b: re-deploy with Level removed; the level must reset to OFF, as CloudFormation does"
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK CDKD_TEST_LEVEL_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# The encryption and tracing fields and the level; what AWS keeps of
+# includeExecutionData and the destinations under OFF is printed, not asserted.
+ALL_1B="$(sm_configs "${SM_ARN}")"
+echo "    Phase 1b: $(tr '\t' ' ' <<<"${ALL_1B}")"
+GOT_1B="$(cut -f1-4,7 <<<"${ALL_1B}")"
+WANT_1B="$(printf 'CUSTOMER_MANAGED_KMS_KEY\t%s\t300\tOFF\ttrue' "${KEY_ARN##*/}")"
+if [ "${GOT_1B}" != "${WANT_1B}" ]; then
+  echo "FAIL: Phase 1b: expected [$(tr '\t' ' ' <<<"${WANT_1B}")], got [$(tr '\t' ' ' <<<"${GOT_1B}")]" >&2
+  echo "      (go-to-k/cdkd#7712: a removed LoggingConfiguration.Level must reset to OFF, as CloudFormation does;" >&2
+  echo "      pre-fix cdkd sent no loggingConfiguration and level ALL stayed)" >&2
+  exit 1
+fi
+
+# The level-less machine this phase CREATED: level OFF. A regression net for
+# the create request shape (declared members at level OFF); AWS's create
+# default is OFF too, so this is no pre-fix discriminator.
+LEVELLESS_ARN="${SM_ARN%:stateMachine:*}:stateMachine:${LEVELLESS_SM_NAME}"
+ALL_1B_NEW="$(sm_configs "${LEVELLESS_ARN}")"
+echo "    Phase 1b created: $(tr '\t' ' ' <<<"${ALL_1B_NEW}")"
+[ "$(cut -f4 <<<"${ALL_1B_NEW}")" = "OFF" ] ||
+  { echo "FAIL: Phase 1b: the level-less machine was created at level $(cut -f4 <<<"${ALL_1B_NEW}"), expected OFF" >&2; exit 1; }
+
+echo "==> Phase 1c: re-deploy the Phase 1 template (level ALL back) for the phases below"
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK -u CDKD_TEST_LEVEL_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_baseline_live "Phase 1c"
+# DeleteStateMachine is async: poll the listing until the machine is gone.
+LEVELLESS_GONE=""
+for attempt in $(seq 1 15); do
+  LEVELLESS_LISTED="$(aws stepfunctions list-state-machines --region "${REGION}" \
+    --query "stateMachines[?stateMachineArn=='${LEVELLESS_ARN}'].stateMachineArn" --output text)" ||
+    { echo "FAIL: Phase 1c: list-state-machines failed" >&2; exit 1; }
+  if [ -z "${LEVELLESS_LISTED}" ] || [ "${LEVELLESS_LISTED}" = "None" ]; then
+    LEVELLESS_GONE="yes"
+    break
+  fi
+  echo "    level-less machine still deleting (attempt ${attempt}/15)"
+  sleep 4
+done
+[ -n "${LEVELLESS_GONE}" ] || { echo "FAIL: Phase 1c: the level-less machine ${LEVELLESS_ARN} was not deleted" >&2; exit 1; }
 
 # --- Phase 2: the three removed, a companion definition change -------------
 echo "==> Phase 2: synth the removal template and assert the three are ABSENT"
