@@ -1035,6 +1035,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Code': UNMEASURED_NESTED,
     'DeadLetterConfig': '#7683',
     'DurableConfig': UNMEASURED_NESTED,
+    // CloudFormation keeps the variables for `Environment: {}`; cdkd clears them on purpose (#1158).
     'Environment': '#7683',
     'Environment.Variables': '#7683',
     'EphemeralStorage': '#7683',
