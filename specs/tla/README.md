@@ -56,6 +56,7 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S9` | `FlushRechecks = TRUE` (main: once its segment is written, the flush checks again and adds what settled meanwhile) | NoLostLearnedResource | holds (CI) — #7528 fixed |
 | `dag/S9-prefix` | as S9 with `FlushRechecks = FALSE` (main before #7539) | NoLostLearnedResource | **violated: #7528**, pre-fix witness |
 | `dag/S10` | `SuccessTail = TRUE` (the success path's end step by step: a re-save, the flush's takeOver, a final save that may fail, a force-quit between any two), `GuardStateBehind = TRUE` (main) | NoLostLearnedResource, SaveMonotone | holds (CI) — #7700 fixed |
+| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts:448, :458): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
 | `dag/S10-prefix` | as S10 with `GuardStateBehind = FALSE` (main before #7700: takeOver at once, so a failed final save or a force-quit after it left a record a failed per-resource save dropped recorded nowhere) | NoLostLearnedResource | **violated: #7700**, pre-fix witness |
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `traits/R` | every trait combination; `RepointReaders = TRUE` (main: the replay re-points readers, #7723); `RbDelBudget = 3` (main: `deleteWithRollbackRetry`); `PreFlight = TRUE` (main: `refuseCreateBeforeDelete` before every destroy-then-create delete); `PreFlightReads = TRUE` (main: `refuseCreateAfterReadsBeforeDelete` after it); `RetryConflict = TRUE` (main: the provider re-sends a delete refused for a sibling's in-flight delete); a call-free refusal only (`RefuseRead = FALSE`) | P1, P2, P3rb, P3destroy, P4, RefusedReplacementKeepsOld, ReaderOnLiveCopy | holds (CI) — #7532, #7619 / #7627, #7653, #7723 fixed |
@@ -148,7 +149,7 @@ S3 calls on `rollback-journal.json` / `create-tokens.json` and the provider
 calls at their boundaries, and write a `*Trace.tla` mapping each event to the
 model's action.
 
-## Model-based testing (journal, segments, traits)
+## Model-based testing (journal, segments, traits, dag)
 
 TLC enumerates interleavings that a random property test reaches only by
 luck: an interrupt between two particular steps, a kill before a pop, a
@@ -190,27 +191,32 @@ and on a state that differs from the model's. A label with no harness step of
 its own is mapped explicitly, with the reason (`VOCABULARY` in
 `tests/unit/deployment/_mbt.ts`).
 
-Some model behaviors the replay cannot take, and the generator filters
-them out where it draws the coverage sample (`FILTERS` in
-`scripts/tla-mbt.ts`). Most are HARNESS limitations that the real code does not
-have.
-`saveStateAfterResource` is a trailing, non-awaited save, and with concurrency
-of 2 or more the real code interleaves ops, ledger writes and saves as the
-model does. The harness instead replays a deploy one op at a time in the
-model's order, and each save lands before the next op. Realizing those
-interleavings needs a hook that holds a process's state.json PUT until the
-model's SaveState, and a scheduler that releases each op's ledger write and
-provider call at the model's step. One rule is the code's own fixed order: a
-destroy settles ledger-only creates after its record's rows. Each target that
-only filtered behaviors reach is written to `targets.unrealizable` with its
-rule, and each rule's reason (harness limitation or code order) is in
-`targets.rules`.
+Some model behaviors the code cannot take, because of its own fixed order,
+are filtered out where the generator draws the coverage sample (`FILTERS` in
+`scripts/tla-mbt.ts`):
+
+- `destroy-tokens-last`: a destroy settles ledger-only creates after its
+  record's rows.
+
+Each target that only filtered behaviors reach is written to
+`targets.unrealizable` with its rule, and the rule's reason is in
+`targets.rules`. The journal harness has no limitation of its own here
+(#7759). A deploy runs every op at once, and a hold releases each state.json,
+journal and ledger write, and each provider call, at the model's step. So a
+save can land after the next op, and an intent can be written ahead of
+another op's create, as the real code's trailing, non-awaited
+`saveStateAfterResource` and its concurrency allow. A `DsKeep` with nothing
+live refuses the record's own delete. A deploy that fails with several
+intents written and none created fails every one of those ops (`alsoFail`):
+the executor drains each in-flight op before it rejects.
 
 - `mbt-journal.test.ts`, on the journal crash-consistency harness
   (`tests/unit/state/_journal-harness.ts`).
   - The trace splits into deploy, rollback and destroy commands. A deploy
-    changes the model's `todo` and runs its ops one at a time in the model's
-    order, with the op that `Fail` picks failing. A `DsKeep` destroy is refused
+    changes the model's `todo` and runs every op at once (an op the model
+    never starts waits for the failing one). The hold above releases each
+    write and call at its model step (`scheduler` in the test), and the op
+    that `Fail` picks fails. A `DsKeep` destroy is refused
     the deletes the model did not make.
   - Every effect label has an anchor: the S3 write or fake AWS call it is,
     checked against the state the write left. Anchors must land in the
@@ -260,6 +266,39 @@ floors are what the model offers: every target label and label pair must be
 realized by a trace that took its path, witnesses included, except the named
 ones. Labels no provider call stands for are never counted: the Init, a free
 AWS tick, and a pre-flight that passes.
+
+- `mbt-dag.test.ts`, on the save-chain harness
+  (`_save-chain-harness.ts`), for the DAG model's save-chain tail only
+  (#7700). It replays the `dag/S10-prefix` witness and a coverage sample of
+  `dag/S10`.
+  - Nodes a, b, c are R0, R1 (reads R0) and R2, at concurrency 2. Each
+    create's outcome and each save's comes from the trace.
+  - The property test's fast-check scheduler is replaced by the trace. Each
+    step that is a scheduled point of the code is released in the model's
+    order: a create call returning, a `state.json` save landing, the
+    force-quit flush's journal write or amend. A SIGINT runs the engine's own
+    handler, and a force-quit starts the CLI's flush.
+  - After every step, the records in the last saved `state.json` and the ids
+    the journal names must equal the model's `persisted` and `journal`.
+  - At the model's exit, NoLostLearnedResource must hold. A final save the
+    model fails ends its run, so the code's later saves meet the same
+    refusal.
+  - The sample is drawn from `dag/S10` (`Window = FALSE`) and `dag/S10w`
+    (`Window = TRUE`). In S10w, every create's post-create window is the
+    harness's held `establishNoEchoEchoFidelity` (create.ts:448). A step that
+    completes the create releases that window, and a failure after its record
+    rejects it.
+  - Filters:
+    - `same-turn` (code order): a dispatch or save start the code makes in the
+      turn that enabled it.
+    - `record-at-once` (code order, S10w): a returned create is recorded in
+      the same turn (create.ts:348-444).
+    - `call-completes-at-once` (MODEL CONFIG, S10 only): completing in the
+      call's turn is S10's `Window = FALSE`. The code's awaits there are
+      S10w's.
+  - Removing the `stateBehind` re-save (execute.ts) fails the witness and
+    coverage traces. So does reverting #7525's record read in the flush,
+    which fails S10w traces.
 
 **What each technique covers.**
 

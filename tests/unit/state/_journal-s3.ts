@@ -39,9 +39,14 @@ export interface Proc {
   readonly id: string;
   dead: boolean;
   /** Fail the DeleteObject of a key ending in this suffix (once per call). */
-  failDeleteOf?: string;
+  failDeleteOf?: string | readonly string[];
   /** How many DeleteObjects `failDeleteOf` refused. */
   deletesFailed: number;
+  /**
+   * MBT: holds a write (PUT / DELETE) until the promise settles, before it
+   * is applied: the model-based test releases each at its model step.
+   */
+  hold?: (write: { kind: 'put' | 'delete'; key: string; body?: string }) => Promise<void>;
 }
 
 interface StoredObject {
@@ -110,9 +115,20 @@ export class JournalS3 {
     this.onWrite(proc, key);
   }
 
+  /** Writes a `hold` already released (sent through once). */
+  private readonly released = new WeakSet<object>();
+
   private send(proc: Proc, command: { input: Record<string, unknown> }): Promise<unknown> {
     if (proc.dead) return never();
     const input = command.input;
+    const write = command instanceof PutObjectCommand ? 'put' : command instanceof DeleteObjectCommand ? 'delete' : undefined;
+    if (proc.hold !== undefined && write !== undefined && !this.released.has(command)) {
+      const key = String(input['Key']);
+      return proc.hold({ kind: write, key, ...(write === 'put' ? { body: String(input['Body']) } : {}) }).then(() => {
+        this.released.add(command);
+        return this.send(proc, command);
+      });
+    }
     if (command instanceof GetBucketReplicationCommand) return this.answer(proc, () => ({}));
     if (command instanceof GetBucketLocationCommand) {
       return this.answer(proc, () => ({ LocationConstraint: undefined }));
@@ -198,7 +214,8 @@ export class JournalS3 {
       return this.answer(proc, () => ({ ETag: quote(etag) }));
     }
     if (command instanceof DeleteObjectCommand) {
-      if (proc.failDeleteOf !== undefined && key.endsWith(proc.failDeleteOf)) {
+      const failing = typeof proc.failDeleteOf === 'string' ? [proc.failDeleteOf] : (proc.failDeleteOf ?? []);
+      if (failing.some((suffix) => key.endsWith(suffix))) {
         proc.deletesFailed++;
         return this.fail(proc, internalError());
       }

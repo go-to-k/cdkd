@@ -20,7 +20,7 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 # Configs whose invariants hold on main. CI runs these.
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
 journal/P2 journal/P2d journal/P4 journal/P24x journal/P5
-dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/D1 dag/D2 dag/L1 dag/L2
+dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/S10w dag/D1 dag/D2 dag/L1 dag/L2
 traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747
 rollback-order/O3 rollback-order/O3n rollback-order/O4
 rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5"
@@ -158,12 +158,15 @@ trace() {
 # traces the MBT tests replay on the real code, and the CI config whose state
 # graph each one's coverage sample is drawn from. Its witnesses are every
 # `-prefix` config of the model in BUG_CONFIGS.
-MBT_MODELS="journal segments traits"
+MBT_MODELS="journal segments traits dag"
+# The dag model is replayed for its save-chain tail only (#7700): its witnesses are these.
+MBT_DAG_WITNESSES="S10-prefix"
 mbt_coverage_config() {
   case "$1" in
     journal) echo P5 ;;      # NextD: deploys, rollbacks, destroys, kills, a failing delete
     segments) echo S-7746 ;;
     traits) echo R-7632 ;;   # R with the read-side refusal enabled: every trait
+    dag) echo S10 S10w ;;    # the success path's tail, without and with the post-create window
     *) echo "no MBT for model: $1" >&2; return 1 ;;
   esac
 }
@@ -176,8 +179,11 @@ mbt_raw() {
   for entry in $BUG_CONFIGS; do
     cfg=${entry%%:*} inv=${entry#*:}
     case "$cfg" in "$model"/*-prefix) ;; *) continue ;; esac
+    if [ "$model" = dag ]; then case " $MBT_DAG_WITNESSES " in *" ${cfg#*/} "*) ;; *) continue ;; esac; fi
     # One worker: the BFS counterexample is then the same on every run.
-    out="$(TLC_WORKERS=1 tlc "$HERE/$model" "${cfg#*/}.cfg" "$mod" -deadlock -tool -fp 0 2>&1)" || true
+    local dl=-deadlock
+    [ "$model" = dag ] && dl=""
+    out="$(TLC_WORKERS=1 tlc "$HERE/$model" "${cfg#*/}.cfg" "$mod" $dl -tool -fp 0 2>&1)" || true
     if ! printf '%s\n' "$out" | grep -qx "Invariant $inv is violated."; then
       printf '%s\n' "$out" >&2
       echo "mbt: $cfg did not violate $inv" >&2
@@ -185,16 +191,19 @@ mbt_raw() {
     fi
     printf '%s\n' "$out" > "$raw/${cfg#*/}.witness.out"
   done
-  cfg="$(mbt_coverage_config "$model")"
-  local dump=".mbt-$cfg.dot"
-  if ! out="$(tlc "$HERE/$model" "$cfg.cfg" "$mod" -deadlock -fp 0 -dump dot,actionlabels "$dump" 2>&1)" ||
-    ! printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
-    printf '%s\n' "$out" >&2
-    rm -f "$HERE/$model/$dump" "$HERE/$model/.mbt-${cfg}_liveness.dot"
-    return 1
-  fi
-  mv "$HERE/$model/$dump" "$raw/$cfg.graph.dot"
-  rm -f "$HERE/$model/.mbt-${cfg}_liveness.dot"
+  local dl=-deadlock
+  [ "$model" = dag ] && dl=""
+  for cfg in $(mbt_coverage_config "$model"); do
+    local dump=".mbt-$cfg.dot"
+    if ! out="$(tlc "$HERE/$model" "$cfg.cfg" "$mod" $dl -fp 0 -dump dot,actionlabels "$dump" 2>&1)" ||
+      ! printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
+      printf '%s\n' "$out" >&2
+      rm -f "$HERE/$model/$dump" "$HERE/$model/.mbt-${cfg}_liveness.dot"
+      return 1
+    fi
+    mv "$HERE/$model/$dump" "$raw/$cfg.graph.dot"
+    rm -f "$HERE/$model/.mbt-${cfg}_liveness.dot"
+  done
 }
 
 # mbt <model|all> [check]: regenerate tests/fixtures/tla-mbt/<model>.json, or

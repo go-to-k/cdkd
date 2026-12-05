@@ -45,6 +45,8 @@ export type Cmd =
       change: boolean[];
       /** Index into RES of the op that fails, or -1. */
       failOn: number;
+      /** MBT: more ops that fail as `plain` does (after their intent), in flight beside `failOn`. */
+      alsoFail?: string[];
       /**
        * How the failing create fails: `early`, refused before it reserves its
        * token (a pre-flight refusal, or a non-token resource), so it leaves no
@@ -58,14 +60,18 @@ export type Cmd =
       /** Kill once this says so of a landed step (MBT: the model's crash point). */
       killWhen?: (step: string) => boolean;
       /**
-       * MBT: the resources in this order, one per level, one at a time (the
-       * model's own order). Default: every resource in one level.
+       * MBT: each resource's dependencies (the deploy runs every op at once
+       * otherwise, concurrency = the resource count), and the hold that
+       * releases each write and provider call at the model's step.
        */
-      order?: string[];
+      deps?: Record<string, string[]>;
+      hold?: RunProc['hold'] & {};
+      /** MBT: hands the running process to the test (to kill it at the model's crash). */
+      onProc?: (proc: RunProc) => void;
       /** The success path's journal DeleteObject fails (the model's DeleteMayFail). */
       deleteFails: boolean;
     }
-  | { kind: 'rollback'; crashAt: number; killWhen?: (step: string) => boolean }
+  | { kind: 'rollback'; crashAt: number; killWhen?: (step: string) => boolean; onProc?: (proc: RunProc) => void }
   /** `cdkd destroy` (go-to-k/cdkd#7710), with the synthesized template. */
   | {
       kind: 'destroy';
@@ -73,6 +79,9 @@ export type Cmd =
       killWhen?: (step: string) => boolean;
       /** MBT: the logical ids whose delete AWS refuses (the model's DsKeep). */
       failDeleteOf?: string[];
+      /** MBT: the record's delete fails (the ledger's first, when there is one): DsKeep with nothing live. */
+      failRecordDelete?: boolean;
+      onProc?: (proc: RunProc) => void;
     };
 
 interface Live {
@@ -94,6 +103,8 @@ export interface RunProc extends Proc {
   steps: number;
   crashAt: number;
   killWhen?: (step: string) => boolean;
+  /** MBT: holds a provider call (`entry` at its start, `aws` before its effect) as `Proc.hold` holds a write. */
+  hold?: (call: { kind: 'put' | 'delete' | 'entry' | 'aws'; key?: string; body?: string; verb?: string; res?: string }) => Promise<void>;
   finalSave: boolean;
   onDeath: () => void;
 }
@@ -256,19 +267,24 @@ function providerFor(
   proc: RunProc,
   failOn?: string,
   failMode = 'plain',
-  failDeleteOf: readonly string[] = []
+  failDeleteOf: readonly string[] = [],
+  alsoFail: readonly string[] = []
 ) {
   const after = <T>(value: T): Promise<T> =>
     Promise.resolve().then(() => (proc.dead ? never() : value));
   return {
     create: async (logicalId: string, _type: string, properties: Record<string, unknown>) => {
       if (proc.dead) return never();
+      if (proc.hold) await proc.hold({ kind: 'entry', verb: 'create', res: logicalId });
+      if (proc.dead) return never();
       if (failMode === 'early' && logicalId === failOn) {
         throw new Error(`injected create refusal of ${logicalId}`);
       }
       const reserved = await reserveStackCreateToken({ logicalId, immutableInputs: [], maxLength: 64 });
       if (proc.dead) return never();
-      if (logicalId === failOn && failMode !== 'partial') {
+      if (proc.hold) await proc.hold({ kind: 'aws', verb: 'create', res: logicalId });
+      if (proc.dead) return never();
+      if ((logicalId === failOn && failMode !== 'partial') || alsoFail.includes(logicalId)) {
         throw new Error(`injected create failure of ${logicalId}`);
       }
       const holder = [...world.aws].find(([, l]) => l.token === reserved.value);
@@ -290,6 +306,8 @@ function providerFor(
       _type: string,
       properties: Record<string, unknown>
     ) => {
+      if (proc.dead) return never();
+      if (proc.hold) await proc.hold({ kind: 'aws', verb: 'update', res: logicalId });
       if (proc.dead) return never();
       if (logicalId === failOn) throw new Error(`injected update failure of ${logicalId}`);
       const live = world.aws.get(physicalId);
@@ -374,7 +392,7 @@ const lockManager = () => ({
 async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'deploy' }>) {
   const gen = proc.ep;
   const failOn = cmd.failOn >= 0 ? world.res[cmd.failOn] : undefined;
-  const provider = providerFor(world, proc, failOn, cmd.failMode);
+  const provider = providerFor(world, proc, failOn, cmd.failMode, [], cmd.alsoFail ?? []);
   const backend = backendFor(world, proc);
   const save = backend.saveState.bind(backend);
   backend.saveState = ((...args: Parameters<S3StateBackend['saveState']>) => {
@@ -383,25 +401,25 @@ async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'de
     return save(...args);
   }) as S3StateBackend['saveState'];
   if (cmd.deleteFails) proc.failDeleteOf = 'rollback-journal.json';
+  if (cmd.hold) proc.hold = cmd.hold;
   // The bootstrap deploy declares BASE alone; every other one declares the
   // stack's whole template, BASE (unchanged) included when bootstrapped.
   const declared: string[] = cmd.bootstrap ? [BASE] : [...(world.base ? [BASE] : []), ...world.res];
   const template: CloudFormationTemplate = {
     Resources: Object.fromEntries(declared.map((r) => [r, { Type: TYPE, Properties: { Gen: gen } }])),
   };
-  const ordered =
-    cmd.order === undefined ? undefined : [...cmd.order, ...declared.filter((r) => !cmd.order!.includes(r))];
+  const deps = cmd.deps;
   const engine = new DeployEngine(
     backend,
     lockManager() as never,
     {
       buildGraph: vi.fn(() => ({})),
-      getExecutionLevels: vi.fn(() => (ordered === undefined ? [declared] : ordered.map((r) => [r]))),
-      // MBT: each resource waits for the one before it in the model's order.
-      getDirectDependencies: vi.fn((_dag: unknown, id: string) => {
-        const at = ordered?.indexOf(id) ?? -1;
-        return at > 0 ? [ordered![at - 1]!] : [];
-      }),
+      getExecutionLevels: vi.fn(() =>
+        deps === undefined
+          ? [declared]
+          : [declared.filter((r) => (deps[r] ?? []).length === 0), declared.filter((r) => (deps[r] ?? []).length > 0)].filter((l) => l.length > 0)
+      ),
+      getDirectDependencies: vi.fn((_dag: unknown, id: string) => deps?.[id] ?? []),
     } as never,
     {
       calculateDiff: vi.fn((currentState: StackState) => {
@@ -442,7 +460,7 @@ async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'de
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     } as never,
-    { concurrency: cmd.order === undefined ? 3 : 1, noRollback: true },
+    { concurrency: deps === undefined ? 3 : declared.length, noRollback: true },
     REGION
   );
   await engine.deploy(STACK, template);
@@ -472,8 +490,11 @@ async function rollback(world: World, proc: RunProc) {
  * drives, with the stack's synthesized template. No record, nothing to do, as
  * the command skips such a stack.
  */
-async function destroy(world: World, proc: RunProc, failDeleteOf: readonly string[] = []) {
+async function destroy(world: World, proc: RunProc, failDeleteOf: readonly string[] = [], failRecordDelete = false) {
   journalHooks.provider = providerFor(world, proc, undefined, 'plain', failDeleteOf);
+  // The destroy's journal delete is best-effort; the record's delete starts
+  // with the ledger's (state-record.ts deleteState), which fails it closed.
+  if (failRecordDelete) proc.failDeleteOf = ['rollback-journal.json', 'create-tokens.json'];
   const backend = backendFor(world, proc);
   const loaded = await backend.getState(STACK, REGION);
   if (loaded === null) {
@@ -522,6 +543,7 @@ export async function runCommand(world: World, cmd: Cmd, index: number): Promise
     finalSave: false,
     onDeath: killed,
   };
+  cmd.onProc?.(proc);
   // Process memory a real `kill -9` loses with the process.
   resetIdempotencyTokensForTests();
   const signals = {
@@ -535,7 +557,7 @@ export async function runCommand(world: World, cmd: Cmd, index: number): Promise
       ? deploy(world, proc, cmd)
       : cmd.kind === 'rollback'
         ? rollback(world, proc)
-        : destroy(world, proc, cmd.failDeleteOf)
+        : destroy(world, proc, cmd.failDeleteOf, cmd.failRecordDelete)
   ).then(
     () => 'ok' as const,
     (error: unknown) => {
