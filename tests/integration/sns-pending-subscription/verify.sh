@@ -65,6 +65,10 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
 TOPIC_NAME="cdkd-sns-pending-sub-topic"
+# Per-run subscription endpoints (read at synth by the stack): a pending
+# subscription survives destroy for up to 3 days, and a re-run subscribing the
+# same endpoint with different attributes would be refused (issue #7715).
+export CDKD_PENDING_RUN_ID="r$(date +%s)$$"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below

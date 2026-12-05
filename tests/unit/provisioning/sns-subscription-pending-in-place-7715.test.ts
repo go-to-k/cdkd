@@ -24,16 +24,17 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
+const childLogger = vi.hoisted(() => ({
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  child: vi.fn(function (this: unknown) {
+    return this;
+  }),
+}));
+
 vi.mock('../../../src/utils/logger.js', () => {
-  const childLogger = {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    child: vi.fn(function (this: unknown) {
-      return this;
-    }),
-  };
   return {
     getLogger: () => ({
       child: () => childLogger,
@@ -189,6 +190,71 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
     expect(isRetryableTransientError(error, 'Rate exceeded')).toBe(false);
     expect(setCalls()).toEqual([]);
     expect(replaced()).toBe(false);
+  });
+
+  it('a drift revert needing that re-creation gets the revert refusal, not the deploy remedy', async () => {
+    const props = {
+      TopicArn: TOPIC_ARN,
+      Protocol: 'firehose',
+      Endpoint: 'arn:aws:firehose:us-east-1:123456789012:deliverystream/s',
+    };
+    respond(pending({ ...props, SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r' }));
+    await expect(provider.update('Sub', SUB_ARN, TYPE, props, props, REVERT)).rejects.toThrow(
+      /a drift revert never replaces a resource/
+    );
+    expect(setCalls()).toEqual([]);
+    expect(replaced()).toBe(false);
+  });
+
+  it('warns that the policy stays cleared when a call after the clear fails', async () => {
+    childLogger.warn.mockClear();
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof GetSubscriptionAttributesCommand) {
+        return Promise.resolve({
+          Attributes: pending({ FilterPolicy: '{"a":["x"]}', FilterPolicyScope: 'MessageAttributes' }),
+        });
+      }
+      if (
+        command instanceof SetSubscriptionAttributesCommand &&
+        command.input.AttributeName === 'FilterPolicyScope'
+      ) {
+        return Promise.reject(new Error('Rate exceeded'));
+      }
+      return Promise.resolve({});
+    });
+    await expect(
+      provider.update(
+        'Sub',
+        SUB_ARN,
+        TYPE,
+        { ...BASE, FilterPolicy: { a: { b: ['x'] } }, FilterPolicyScope: 'MessageBody' },
+        { ...BASE }
+      )
+    ).rejects.toThrow(/Failed to update SNS subscription Sub \(attribute FilterPolicyScope\)/);
+    expect(setCalls()).toEqual([
+      ['FilterPolicy', ''],
+      ['FilterPolicyScope', 'MessageBody'],
+    ]);
+    expect(childLogger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/FilterPolicy was cleared before this failure/)
+    );
+  });
+
+  it('does not warn about a cleared policy when the failing call came before any clear', async () => {
+    childLogger.warn.mockClear();
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof GetSubscriptionAttributesCommand) {
+        return Promise.resolve({ Attributes: pending() });
+      }
+      if (command instanceof SetSubscriptionAttributesCommand) return Promise.reject(new Error('denied'));
+      return Promise.resolve({});
+    });
+    await expect(
+      provider.update('Sub', SUB_ARN, TYPE, { ...BASE, RawMessageDelivery: true }, { ...BASE })
+    ).rejects.toThrow(/Failed to update SNS subscription Sub/);
+    expect(childLogger.warn).not.toHaveBeenCalledWith(
+      expect.stringMatching(/FilterPolicy was cleared/)
+    );
   });
 
   it('still replaces on a create-only field differing from AWS: the new endpoint is a new subscription', async () => {

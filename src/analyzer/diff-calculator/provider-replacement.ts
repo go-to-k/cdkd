@@ -19,7 +19,10 @@ type ProviderReplacementPlanner = (
 /**
  * go-to-k/cdkd#6509: an SNS subscription's attribute plan, shared with the
  * provider. The deploy plans against the attributes AWS holds; this predicts
- * from the state record, as every other diff verdict does.
+ * from the state record, as every other diff verdict does. The record cannot
+ * tell a `PendingConfirmation` subscription, whose policy-and-scope change the
+ * deploy applies in place (go-to-k/cdkd#7715), so that one case over-reports
+ * a replacement.
  */
 const snsSubscriptionReplacement: ProviderReplacementPlanner = (recorded, desired) => {
   const plan = planSubscriptionAttributes(recordedSubscriptionAttributes(recorded), desired);

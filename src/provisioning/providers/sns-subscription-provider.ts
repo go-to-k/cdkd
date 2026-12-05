@@ -344,6 +344,9 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       return this.replace(logicalId, physicalId, resourceType, properties, context);
     }
     const mask = maskerOrIdentity(context?.maskSecrets);
+    // go-to-k/cdkd#7715: a pending subscription's policy-and-scope change
+    // clears the held policy first; a later call failing leaves it unfiltered.
+    let policyCleared = false;
     for (const [name, value] of plan) {
       try {
         await this.snsClient.send(
@@ -353,7 +356,14 @@ export class SNSSubscriptionProvider implements ResourceProvider {
             AttributeValue: wireAttributeValue(name, value),
           })
         );
+        if (name === 'FilterPolicy') policyCleared = value === '';
       } catch (error) {
+        if (policyCleared) {
+          this.logger.warn(
+            `SNS subscription ${logicalId}: its FilterPolicy was cleared before this failure, so it ` +
+              `filters nothing until a re-run sets the new policy`
+          );
+        }
         throw this.wrapMaskedAwsCallError(
           mask,
           error,
@@ -450,7 +460,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     // plans the same change against the state record.
     const pendingConfirmation = current['PendingConfirmation'] === 'true';
     const planned = planSubscriptionAttributes(current, properties, { pendingConfirmation });
-    if (planned.kind === 'replace' && pendingConfirmation) {
+    // A drift revert keeps its own refusal (`update()`), which names the revert.
+    if (planned.kind === 'replace' && pendingConfirmation && !isDriftRevert(context)) {
       throw markNonRetryable(
         new ProvisioningError(
           `Cannot update SNS subscription ${logicalId}: ${planned.reason}, so it must be ` +

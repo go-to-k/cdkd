@@ -20,6 +20,10 @@ export class SnsPendingSubscriptionStack extends cdk.Stack {
     super(scope, id, props);
 
     const update = (process.env['CDKD_TEST_UPDATE'] ?? '').split(',').includes('pending-attrs');
+    // Per-run endpoints: a pending subscription outlives `destroy` for up to 3
+    // days, and a re-run's Subscribe of the same endpoint with different
+    // attributes would be refused ("already exists with different attributes").
+    const runId = process.env['CDKD_PENDING_RUN_ID'] ?? 'local';
 
     const topic = new sns.Topic(this, 'PendingSubTopic', {
       topicName: 'cdkd-sns-pending-sub-topic',
@@ -31,7 +35,7 @@ export class SnsPendingSubscriptionStack extends cdk.Stack {
     // policy, set scope, set policy on a pending subscription).
     topic.addSubscription(
       new subs.EmailSubscription(
-        'cdkd-integ-nobody@example.com',
+        `cdkd-integ-nobody+${runId}@example.com`,
         update
           ? {
               filterPolicyWithMessageBody: {
@@ -52,7 +56,7 @@ export class SnsPendingSubscriptionStack extends cdk.Stack {
     // #7715 update: a DeliveryPolicy member removed (the issue's repro) and
     // RawMessageDelivery turned on.
     topic.addSubscription(
-      new subs.UrlSubscription('https://example.com/cdkd-integ-7715', {
+      new subs.UrlSubscription(`https://example.com/cdkd-integ-7715/${runId}`, {
         protocol: sns.SubscriptionProtocol.HTTPS,
         rawMessageDelivery: update,
         deliveryPolicy: {

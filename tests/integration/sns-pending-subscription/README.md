@@ -6,7 +6,7 @@ in `PendingConfirmation` state.
 
 ## Scenario
 
-An email subscription to `cdkd-integ-nobody@example.com` is never confirmed
+An email subscription to `cdkd-integ-nobody+<run id>@example.com` is never confirmed
 (example.com is an RFC 2606 reserved domain), so it stays in
 `PendingConfirmation` forever. SNS rejects `Unsubscribe` on any pending
 subscription ("Cannot unsubscribe a subscription that is pending
