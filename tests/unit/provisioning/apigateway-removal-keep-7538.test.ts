@@ -419,11 +419,40 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
           FAILED,
           replay({ ...STAGE_BASE, CanarySetting: { PercentTraffic: 25 } })
         );
-        // No empty deploymentId: API Gateway refuses it.
+        // No empty deploymentId: API Gateway refuses it, so it stays, said aloud.
         expect(patches('UpdateStageCommand')).toEqual([
           [{ op: 'replace', path: '/canarySettings/useStageCache', value: 'false' }],
         ]);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]?.[0])).toContain('no DeploymentId');
+      });
+
+      it('a rollback revert restores an observed DeploymentId the failed deploy changed', async () => {
+        await provider.update(
+          'Stage',
+          'live',
+          STAGE,
+          { ...STAGE_BASE, CanarySetting: { PercentTraffic: 25, UseStageCache: true } },
+          FAILED,
+          replay({ ...STAGE_BASE, CanarySetting: { ...FAILED.CanarySetting, DeploymentId: 'dep-1' } })
+        );
+        expect(patches('UpdateStageCommand')).toEqual([
+          [{ op: 'replace', path: '/canarySettings/deploymentId', value: 'dep-1' }],
+        ]);
         expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('a rollback revert whose snapshot holds an unusable canary block keeps and warns', async () => {
+        await provider.update(
+          'Stage',
+          'live',
+          STAGE,
+          RESTORED,
+          FAILED,
+          replay({ ...STAGE_BASE, CanarySetting: '{{resolve:ssm:/canary}}' })
+        );
+        expect(patches('UpdateStageCommand')).toEqual([]);
+        expect(warn).toHaveBeenCalledTimes(2);
       });
 
       it('a rollback revert with no snapshot, or an unusable member, keeps and warns', async () => {
