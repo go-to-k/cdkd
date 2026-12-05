@@ -367,7 +367,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         // automatic rollback restores the old one, or nothing runs again.
         if (policyCleared) {
           this.logger.warn(
-            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again (a rollback restores the previous policy, a re-run sets the new one)`
+            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again (\`cdkd rollback --revert-failed\` restores the previous policy, a re-run sets the new one)`
           );
         }
         throw this.wrapMaskedAwsCallError(

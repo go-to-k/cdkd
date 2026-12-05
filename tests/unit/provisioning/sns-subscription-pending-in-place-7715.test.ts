@@ -250,7 +250,7 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
     const cleared = warns.filter((w) => /FilterPolicy was cleared/.test(w));
     expect(cleared).toHaveLength(1);
     expect(cleared[0]).toMatch(
-      /FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again \(a rollback restores the previous policy, a re-run sets the new one\)/
+      /FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again \(`cdkd rollback --revert-failed` restores the previous policy, a re-run sets the new one\)/
     );
   });
 
