@@ -44,7 +44,12 @@ bug-hunt sweep.
    `logs/` → `data/` (tag unchanged). Assert the new prefix reached AWS via an
    in-place `PutBucketReplication` (the source bucket was **not** replaced — same
    `CreationDate`) and the tag filter is still present, then `cdkd drift` clean
-   again on the updated state (issue #1530).
+   again on the updated state (issue #1530). The same phase empties
+   `TargetObjectKeyFormat.PartitionedPrefix` to `{}` and asserts the block
+   still reaches AWS (issue #7774).
+2b. **Re-deploy** with `CDKD_TEST_BLOCKED_EMPTY=true` too — the log bucket
+   declares `BlockedEncryptionTypes: {}`, which CloudFormation refuses. Assert
+   the deploy exits non-zero with cdkd's refusal (issue #7775).
 3. **Destroy** — assert both buckets are gone, the replica KMS key is
    `PendingDeletion` (a KMS key cannot be deleted synchronously, so that IS the
    terminal state of a deleted key — not an orphan), and the cdkd state file is

@@ -10,6 +10,7 @@ import { replayWarn } from '../../config-shape.js';
 import { parseVersioning, sendVersioning } from './apply-core.js';
 import {
   type ParsedBucketEncryption,
+  effectiveBucketEncryption,
   parseBucketEncryption,
   sendBucketEncryption,
 } from './apply-lifecycle.js';
@@ -88,7 +89,7 @@ export function parseConfiguration(
     'ServerSideEncryptionConfiguration'
   );
   if (!skipDiffManaged && normalizedEncryption !== undefined) {
-    plan.encryption = parseBucketEncryption(normalizedEncryption);
+    plan.encryption = parseBucketEncryption(normalizedEncryption, replayOnUnusable);
   }
   return plan;
 }
@@ -128,8 +129,9 @@ export async function applyConfiguration(
   // `effectiveProperties` overrides for anything a replay downgrade SKIPPED
   // (issue #1612). This method only runs the versioning applier on the CREATE
   // path — `update()` passes `skipDiffManaged` and lets `applySubConfigDiffs`
-  // own it — so an override recorded here always means a replayed create
-  // where NOTHING was applied and the key must be DROPPED, never retained.
+  // own it — so an override recorded here always means a replayed create,
+  // which has no previous side to retain: a SKIPPED block's key is DROPPED,
+  // and a NARROWED one records what the bucket holds (`BucketEncryption`, #7775).
   const overrides = new Map<string, unknown>();
   // Issue #1605: this method is reached by the reverse-replacement create as
   // well as the template one, and its versioning read is a refusal. Its
@@ -169,6 +171,14 @@ export async function applyConfiguration(
 
   if (plan.encryption !== undefined) {
     await sendBucketEncryption.call(this, bucketName, plan.encryption);
+    // A replayed create left an empty BlockedEncryptionTypes out (#7775):
+    // record the block the new bucket holds.
+    const kept = await effectiveBucketEncryption(
+      properties['BucketEncryption'],
+      () => this.readEncryption(bucketName),
+      (m) => this.logger.warn(m)
+    );
+    if (kept !== undefined) overrides.set('BucketEncryption', kept);
   }
   return overrides;
 }

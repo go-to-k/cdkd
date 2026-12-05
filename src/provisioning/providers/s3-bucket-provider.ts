@@ -429,9 +429,11 @@ export class S3BucketProvider implements ResourceProvider {
   }
   applyBucketEncryption(
     bucketName: string,
-    encryptionConfig: { ServerSideEncryptionConfiguration: Array<Record<string, unknown>> }
+    encryptionConfig: { ServerSideEncryptionConfiguration: Array<Record<string, unknown>> },
+    // The state-replay downgrade (issue #1605).
+    onUnusable?: (message: string) => void
   ): Promise<void> {
-    return applyBucketEncryption.call(this, bucketName, encryptionConfig);
+    return applyBucketEncryption.call(this, bucketName, encryptionConfig, onUnusable);
   }
   applyLoggingConfiguration(
     bucketName: string,

@@ -33,7 +33,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 984;
+export const MAX_NESTED_UNMEASURED = 982;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -1199,7 +1199,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AnalyticsConfigurations.*.TagFilters.*': UNMEASURED_NESTED,
     'BucketEncryption': UNMEASURED_NESTED,
     'BucketEncryption.ServerSideEncryptionConfiguration.*': '#7683',
-    'BucketEncryption.ServerSideEncryptionConfiguration.*.BlockedEncryptionTypes': UNMEASURED_NESTED,
     'BucketEncryption.ServerSideEncryptionConfiguration.*.ServerSideEncryptionByDefault': '#7683',
     'CorsConfiguration': UNMEASURED_NESTED,
     'CorsConfiguration.CorsRules.*': '#7683',
@@ -1219,7 +1218,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'LifecycleConfiguration.Rules.*.Transitions.*': '#7683',
     'LoggingConfiguration': '#7683',
     'LoggingConfiguration.TargetObjectKeyFormat': UNMEASURED_NESTED,
-    'LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix': UNMEASURED_NESTED,
+    'LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix': '#7774',
     'MetadataConfiguration': UNMEASURED_NESTED,
     'MetadataConfiguration.AnnotationTableConfiguration': UNMEASURED_NESTED,
     'MetadataConfiguration.JournalTableConfiguration.RecordExpiration': UNMEASURED_NESTED,

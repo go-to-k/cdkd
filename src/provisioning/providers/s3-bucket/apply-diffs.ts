@@ -27,6 +27,7 @@ import { metadataConfigurationRefusal } from './metadata.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { recordLifecycleWrite } from './lifecycle-baseline.js';
 import { restoredAccelerateConfiguration } from './accelerate-restore.js';
+import { effectiveBucketEncryption } from './apply-lifecycle.js';
 
 /**
  * Apply the diff between previous and new sub-configs, issuing Put / Delete
@@ -341,7 +342,16 @@ export async function applySubConfigDiffs(
         | undefined,
       'ServerSideEncryptionConfiguration'
     ),
-    async (cfg) => this.applyBucketEncryption(bucketName, cfg),
+    async (cfg) => {
+      await this.applyBucketEncryption(bucketName, cfg, applierWarn);
+      // The replay downgrade left an empty BlockedEncryptionTypes out (#7775).
+      const kept = await effectiveBucketEncryption(
+        cfg,
+        () => this.readEncryption(bucketName),
+        (m) => this.logger.warn(m)
+      );
+      if (kept !== undefined) overrides.set('BucketEncryption', kept);
+    },
     async () => {
       // Same as OwnershipControls above, and this is the arm with teeth: a
       // Delete here silently downgrades a declared `aws:kms` default to the
