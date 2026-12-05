@@ -34,7 +34,7 @@ export interface TraceFile {
   traces: Trace[];
 }
 
-export function loadTraces(model: 'journal' | 'segments' | 'traits'): TraceFile {
+export function loadTraces(model: 'journal' | 'segments' | 'traits' | 'dag'): TraceFile {
   const url = new URL(`../../fixtures/tla-mbt/${model}.json`, import.meta.url);
   return JSON.parse(readFileSync(url, 'utf8')) as TraceFile;
 }
@@ -49,7 +49,7 @@ export function traceTitle(t: Trace, k: number): string {
  * the harness (an S3 write or an AWS call, the anchor a crash point is placed
  * after); `abstract` ones have no step of their own (the reason is the value).
  */
-export const VOCABULARY: Record<'journal' | 'segments' | 'traits', Record<string, string>> = {
+export const VOCABULARY: Record<'journal' | 'segments' | 'traits' | 'dag', Record<string, string>> = {
   journal: {
     Init: 'abstract: an empty stack, no record, no journal, no ledger',
     DeployStart: 'starts a `DeployEngine.deploy` (--no-rollback): its read of the journal writes nothing',
@@ -85,6 +85,35 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits', Record<string
     Interrupt: 'Ctrl-C (SIGINT) after the run completed the steps before it',
     Rerun: 'a new `cdkd rollback` run',
   },
+  dag: {
+    Init: 'abstract: nodes a, b, c are R0, R1 (reads R0), R2 at concurrency 2; nothing created, nothing saved',
+    Dispatch: 'abstract: the executor starts a node (its create call is the next scheduled point)',
+    Skip: 'abstract: a node whose dependency failed is never started',
+    CallOK: 'effect: the scheduled point of the create call returning its id',
+    Complete: 'abstract: with no post-create await (Window = FALSE) the node completes in the turn its call returned',
+    'Fail:called': 'abstract: the create call already returned (failWithId): it threw then',
+    'Fail:made': 'effect: the create call returning, failing with the id it made (failWithId)',
+    'Fail:none': 'effect: the create call returning, failing with nothing made (failNoId)',
+    SaveStart: 'abstract: a save starts (its scheduled point is its landing)',
+    'SaveEnd:ok': 'effect: the scheduled point of a state.json save landing',
+    'SaveEnd:fail': 'effect: the scheduled point of a state.json save, refused',
+    Drain: 'abstract: no node left to run',
+    EngineFinish: 'abstract: the engine exits through its own path (its journal write is no scheduled point)',
+    'TailCheck:resave': 'abstract: a re-save of what a failed save left behind starts (#7700)',
+    'TailCheck:final': 'abstract: on to the final save',
+    'ResaveDone:final': 'abstract: the re-save landed; on to the final save',
+    'ResaveDone:journal': 'abstract: the re-save failed too: the run journals its ops and throws',
+    'FinalSave:ok': 'effect: the scheduled point of the final state.json save landing',
+    'FinalSave:fail': 'effect: the scheduled point of the final state.json save, refused',
+    Sigint1: "effect: the engine's own SIGINT handler (deploy-flow.ts)",
+    Sigint2: "effect: the CLI's second Ctrl+C: the force-quit flush starts",
+    FlushWaitDone: 'abstract: the flush stops waiting for the save chain',
+    FlushWrite: "effect: the flush's journal write (its first segment); none when it has nothing to journal",
+    'FlushRecheck:add': "effect: the flush's journal amend (or its first segment's write, when its first pass had nothing)",
+    'FlushRecheck:done': 'abstract: the re-check finds nothing new; the process exits',
+    FQExit: 'abstract: the process exits after the flush',
+    Done: 'abstract: stuttering after the exit',
+  },
   // The traits model's labels are generated (`Step:<phase>:<op>:<resource>:<outcome>`): see TRAITS_LABEL.
   traits: {},
 };
@@ -100,6 +129,6 @@ export const TRAITS_LABEL =
   /^(Init:(deploy|rbRev|rbFail|rbLost|rbLate)|EnvTick|Finish|Step:(fwd|rb|destroy|replace):(cr|crLate|del|delOld|upd|rp|pre|preR|fwdRep|fwdFail|fwdLost|fwdLate|rvLost):[PCF]:(ok|retry|conflict-retry|fail-(perm|refused|transient|conflict|lost)))$/;
 
 /** Whether `label` is one the model's mapper knows. */
-export function knownLabel(model: 'journal' | 'segments' | 'traits', label: string): boolean {
+export function knownLabel(model: 'journal' | 'segments' | 'traits' | 'dag', label: string): boolean {
   return model === 'traits' ? TRAITS_LABEL.test(label) : Object.hasOwn(VOCABULARY[model], label);
 }

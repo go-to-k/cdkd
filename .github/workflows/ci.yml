@@ -584,7 +584,8 @@ jobs:
   # dependency. A few minutes, in parallel with check-build-test.
   #
   # `run.sh bugs` (every bug-reproducing and assumption config) is NOT run.
-  # The `-prefix` witnesses of the journal, segments and traits models are:
+  # The `-prefix` witnesses of the journal, segments and traits models, and
+  # dag/S10-prefix, are:
   # `run.sh mbt all check` model-checks each one again to compare its
   # counterexample with the committed MBT trace.
   tla-models:

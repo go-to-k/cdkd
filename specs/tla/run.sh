@@ -158,12 +158,15 @@ trace() {
 # traces the MBT tests replay on the real code, and the CI config whose state
 # graph each one's coverage sample is drawn from. Its witnesses are every
 # `-prefix` config of the model in BUG_CONFIGS.
-MBT_MODELS="journal segments traits"
+MBT_MODELS="journal segments traits dag"
+# The dag model is replayed for its save-chain tail only (#7700): its witnesses are these.
+MBT_DAG_WITNESSES="S10-prefix"
 mbt_coverage_config() {
   case "$1" in
     journal) echo P5 ;;      # NextD: deploys, rollbacks, destroys, kills, a failing delete
     segments) echo S-7746 ;;
     traits) echo R-7632 ;;   # R with the read-side refusal enabled: every trait
+    dag) echo S10 ;;         # the success path's tail: re-save, takeOver, final save, force-quit
     *) echo "no MBT for model: $1" >&2; return 1 ;;
   esac
 }
@@ -176,8 +179,11 @@ mbt_raw() {
   for entry in $BUG_CONFIGS; do
     cfg=${entry%%:*} inv=${entry#*:}
     case "$cfg" in "$model"/*-prefix) ;; *) continue ;; esac
+    if [ "$model" = dag ]; then case " $MBT_DAG_WITNESSES " in *" ${cfg#*/} "*) ;; *) continue ;; esac; fi
     # One worker: the BFS counterexample is then the same on every run.
-    out="$(TLC_WORKERS=1 tlc "$HERE/$model" "${cfg#*/}.cfg" "$mod" -deadlock -tool -fp 0 2>&1)" || true
+    local dl=-deadlock
+    [ "$model" = dag ] && dl=""
+    out="$(TLC_WORKERS=1 tlc "$HERE/$model" "${cfg#*/}.cfg" "$mod" $dl -tool -fp 0 2>&1)" || true
     if ! printf '%s\n' "$out" | grep -qx "Invariant $inv is violated."; then
       printf '%s\n' "$out" >&2
       echo "mbt: $cfg did not violate $inv" >&2
@@ -187,7 +193,9 @@ mbt_raw() {
   done
   cfg="$(mbt_coverage_config "$model")"
   local dump=".mbt-$cfg.dot"
-  if ! out="$(tlc "$HERE/$model" "$cfg.cfg" "$mod" -deadlock -fp 0 -dump dot,actionlabels "$dump" 2>&1)" ||
+  local dl=-deadlock
+  [ "$model" = dag ] && dl=""
+  if ! out="$(tlc "$HERE/$model" "$cfg.cfg" "$mod" $dl -fp 0 -dump dot,actionlabels "$dump" 2>&1)" ||
     ! printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
     printf '%s\n' "$out" >&2
     rm -f "$HERE/$model/$dump" "$HERE/$model/.mbt-${cfg}_liveness.dot"

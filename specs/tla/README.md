@@ -148,7 +148,7 @@ S3 calls on `rollback-journal.json` / `create-tokens.json` and the provider
 calls at their boundaries, and write a `*Trace.tla` mapping each event to the
 model's action.
 
-## Model-based testing (journal, segments, traits)
+## Model-based testing (journal, segments, traits, dag)
 
 TLC enumerates interleavings that a random property test reaches only by
 luck: an interrupt between two particular steps, a kill before a pop, a
@@ -267,23 +267,29 @@ realized by a trace that took its path, witnesses included, except the named
 ones. Labels no provider call stands for are never counted: the Init, a free
 AWS tick, and a pre-flight that passes.
 
-**A measured limit: #7700.** Removing the `stateBehind` re-save before the
-force-quit flush's takeOver (execute.ts) leaves every MBT test green. The class
-lives in the DAG model, whose `dag/S10` / `S10-prefix` (`SuccessTail`,
-`GuardStateBehind`) model the success path's tail: a re-save, the flush's
-takeOver, a final save that may fail, and a force-quit between any two. The
-journal model has no force-quit flush or takeOver; its `Crash` is `kill -9`,
-and a record lost to it is the accepted risk. Its ledger also names every
-create of a token type, so a refused per-resource save alone
-(execute.ts:218-237) cannot violate any of its invariants. Adding a
-save-failure action to the journal model would therefore give a `-prefix`
-config nothing to violate. Closing it needs one of two things:
-
-- the force-quit flush, takeOver and a failing final save in the journal
-  model (a port of S10's `SuccessTail`), mapped in the harness as a SIGINT
-  and a rejected state PUT; or
-- MBT for the DAG model's S10 configs, which are out of this layer's scope
-  today.
+- `mbt-dag.test.ts`, on the save-chain harness
+  (`_save-chain-harness.ts`), for the DAG model's save-chain tail only
+  (#7700). It replays the `dag/S10-prefix` witness and a coverage sample of
+  `dag/S10`.
+  - Nodes a, b, c are R0, R1 (reads R0) and R2, at concurrency 2. Each
+    create's outcome and each save's comes from the trace.
+  - The property test's fast-check scheduler is replaced by the trace. Each
+    step that is a scheduled point of the code is released in the model's
+    order: a create call returning, a `state.json` save landing, the
+    force-quit flush's journal write or amend. A SIGINT runs the engine's own
+    handler, and a force-quit starts the CLI's flush.
+  - After every step, the records in the last saved `state.json` and the ids
+    the journal names must equal the model's `persisted` and `journal`.
+  - At the model's exit, NoLostLearnedResource must hold. A final save the
+    model fails ends its run, so the code's later saves meet the same
+    refusal.
+  - Code-order filters remove model interleavings the code cannot take:
+    - `same-turn`: a dispatch or save start the code makes in the turn that
+      enabled it;
+    - `call-completes-at-once`: with no post-create await, a returned create
+      completes in the same turn.
+  - Removing the `stateBehind` re-save (execute.ts) fails the witness and five
+    coverage traces.
 
 **What each technique covers.**
 

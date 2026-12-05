@@ -10,7 +10,7 @@ import { knownLabel, loadTraces } from '../deployment/_mbt.js';
 import { parseState, parseValue } from '../../../scripts/tla-mbt.ts';
 
 describe('tla-mbt fixtures', () => {
-  it.each(['journal', 'segments', 'traits'] as const)('%s.json parses and names known labels only', (model) => {
+  it.each(['journal', 'segments', 'traits', 'dag'] as const)('%s.json parses and names known labels only', (model) => {
     const file = loadTraces(model);
     expect(file.model).toBe(model);
     expect(file.generatedBy).toBe(`specs/tla/run.sh mbt ${model}`);

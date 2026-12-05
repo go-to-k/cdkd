@@ -200,7 +200,61 @@ const LABELLERS: Record<string, Labeller> = {
     return action;
   },
   segments: (action, before) => (before === undefined ? 'Init' : action),
+  // The DAG model's save-chain tail (configs S10 / S10-prefix): outcomes from the state change.
+  dag: (action, before, after) => {
+    if (before === undefined) return 'Init';
+    const set = (v: TlaValue | undefined): string => JSON.stringify(v);
+    switch (action) {
+      case 'Fail': {
+        const n = dagNode(before, after, 'st');
+        if (mapOf(before['ph'])[n] === 'called' || mapOf(before['ph'])[n] === 'recorded') return 'Fail:called';
+        return mapOf(after['aws'])[n] === true ? 'Fail:made' : 'Fail:none';
+      }
+      case 'SaveEnd':
+        return after['saveFailed'] === true ? 'SaveEnd:fail' : 'SaveEnd:ok';
+      case 'TailCheck':
+        return after['run'] === 'resave' ? 'TailCheck:resave' : 'TailCheck:final';
+      case 'ResaveDone':
+        return after['run'] === 'done' ? 'ResaveDone:journal' : 'ResaveDone:final';
+      case 'FinalSave': {
+        const mem = Object.keys(mapOf(before['mem'])).filter((n) => mapOf(before['mem'])[n] === true).sort();
+        return set([...listOf(after['persisted'])].map(String).sort()) === set(mem) ? 'FinalSave:ok' : 'FinalSave:fail';
+      }
+      case 'FlushRecheck':
+        return after['exited'] === true ? 'FlushRecheck:done' : 'FlushRecheck:add';
+      default:
+        return action;
+    }
+  },
 };
+
+/**
+ * Whether the code has a dispatch or a save start to make in this turn: a
+ * node ready under the concurrency (MC.tla's `Deps_chain`: b reads a; C = 2),
+ * or a queued save with none in flight.
+ */
+function sameTurnPending(st: TlaState): boolean {
+  const node = mapOf(st['st']);
+  const deps: Record<string, string[]> = { a: [], b: ['a'], c: [] };
+  const running = Object.values(node).filter((v) => v === 'running').length;
+  const anyFailed = Object.values(node).some((v) => v === 'failed');
+  const ready =
+    st['run'] === 'exec' &&
+    st['exited'] !== true &&
+    st['interrupted'] !== true &&
+    !anyFailed &&
+    running < 2 &&
+    Object.keys(node).some((n) => node[n] === 'pending' && (deps[n] ?? []).every((d) => node[d] === 'completed'));
+  const save = st['exited'] !== true && st['queued'] === true && st['saving'] !== true;
+  return ready || save;
+}
+
+/** The node a dag step acted on: the one whose `field` changed. */
+export function dagNode(before: TlaState, after: TlaState, field: string): string {
+  const b = mapOf(before[field]);
+  const a = mapOf(after[field]);
+  return Object.keys(a).find((n) => JSON.stringify(a[n]) !== JSON.stringify(b[n])) ?? '';
+}
 
 // --------------------------------------------------------------- filters
 /**
@@ -226,6 +280,25 @@ const mapOf = (v: TlaValue | undefined): Record<string, TlaValue> =>
   v !== undefined && typeof v === 'object' && !Array.isArray(v) ? v : {};
 
 const FILTERS: Record<string, StepFilter> = {
+  dag: {
+    reasons: {
+      'same-turn':
+        "CODE ORDER: a dispatch or a save start the code makes in the turn that enabled it (the executor's dispatch loop and the save chain's `then` run with no I/O between), taken after another step (a signal, a create's return): DagExecutor.dispatch and saveStateAfterResource (A1)",
+      'call-completes-at-once':
+        "CODE ORDER: a create whose call returned (CallOK) then waits while other steps run before it completes or fails; with no post-create await (Window = FALSE) the code records and completes it in the same turn (A1: no I/O between)",
+    },
+    // `auto`: the node whose create call just returned, until it completes or fails.
+    step: (auto, label, before, after) => {
+      if (sameTurnPending(before) && !['Dispatch', 'SaveStart', 'Skip'].includes(label)) return { reject: 'same-turn' };
+      if (auto !== '') {
+        const n = label === 'Complete' ? dagNode(before, after, 'st') : label.startsWith('Fail') ? dagNode(before, after, 'st') : '';
+        if (n !== auto) return { reject: 'call-completes-at-once' };
+        return { auto: '' };
+      }
+      if (label === 'CallOK') return { auto: dagNode(before, after, 'ph') };
+      return { auto: '' };
+    },
+  },
   journal: {
     reasons: {
       'destroy-tokens-last':
