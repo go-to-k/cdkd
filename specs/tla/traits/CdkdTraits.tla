@@ -39,7 +39,7 @@
    Paths (one per run):
      fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
-              (plan.ts:103 sortRollbackCreates), best-effort continue
+              (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-completed.ts:950); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:356,
               replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget

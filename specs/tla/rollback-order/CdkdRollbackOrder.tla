@@ -30,17 +30,17 @@
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:116 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:223, replay-revert.ts:78;
+                  (replay-reverse-replacement.ts:223, replay-revert.ts:79;
                   every revert here succeeds, so the #7724 guard that keeps
                   the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
-                  one -- a "renamed" reversal (plan.ts:141), which the replay
+                  one -- a "renamed" reversal (plan.ts:144), which the replay
                   may split into two steps (replay-completed.ts:649)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
-       "create"   CREATE; the rollback deletes it (plan.ts:219)
+       "create"   CREATE; the rollback deletes it (plan.ts:222)
      edge[<<r, d>>] (d < r), the edge KINDS:
        "ref"     Ref / Fn::GetAtt in the old and the new template: recorded
                  in the record's `dependencies`, carries d's physical id (r at
@@ -218,7 +218,7 @@ FwdDeps(r) == Nearest(r, FwdDepsF, Changed)
 CurDeps(r) == IF r \in SetOf(done) THEN NewDeps(r)
               ELSE IF kind[r] = "create" THEN {} ELSE OldDeps(r)
 PrevDeps(r) == OldDeps(r)                         \* op.previousState.dependencies
-RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:186
+RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:189
 \* opReach (op-reach@f51e8739d:25): an op's deps are its old and current records', a
 \* non-op's its current record's.
 OpReach(S, r) ==
@@ -397,7 +397,7 @@ PlanBefore7556 ==
   Exec(1, {}, <<>>, StepOne) \o [i \in 1..Len(cs) |-> Act("delete", cs[i])]
 
 \* ------------------------------------------- the one replay order (#7556)
-\* replay-order.ts:85 orderReplaySteps over plan.ts:94 replaySteps's base order;
+\* replay-order.ts:85 orderReplaySteps over plan.ts:97 replaySteps's base order;
 \* edges replay-order.ts:231 (1), :259 (3), :281 (4); RKahn replay-order.ts:341;
 \* executed by replay-completed.ts:610.
 UParts(r) ==
