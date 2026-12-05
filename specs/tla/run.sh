@@ -19,7 +19,7 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
 journal/P2 journal/P2d journal/P4 journal/P24x journal/P5
 dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/D1 dag/D2 dag/L1 dag/L2
-traits/R traits/R-7632 traits/R-7723 traits/R-7725
+traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7747
 rollback-order/O3 rollback-order/O3n rollback-order/O4
 rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5"
 
@@ -31,13 +31,15 @@ rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
 journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource dag/S10-prefix:NoLostLearnedResource traits/R-prefix:P2 traits/R-7619-prefix:RefusedReplacementKeepsOld traits/R-7653-prefix:P2
-traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy
+traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
+CI_CONFIGS="$CI_CONFIGS segments/S-7746"
+BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
@@ -54,6 +56,7 @@ module_for() {
     rollback-order) echo CdkdRollbackOrder.tla ;;
     observed-restore) echo CdkdObservedRestore.tla ;;
     create-settle) echo CdkdCreateSettle.tla ;;
+    segments) echo CdkdSegments.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

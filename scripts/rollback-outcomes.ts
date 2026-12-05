@@ -121,7 +121,8 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   'delete': {
     pipeline: 'completed',
     forward: 'completed CREATE',
-    replay: 'deletes the resource; drops the record',
+    replay:
+      'deletes the resource; drops the record. Kept instead while a resource whose revert failed still uses it: the op fails and the journal stays when a re-run can revert that resource (go-to-k/cdkd#7736); a warned keep, recorded, when that resource is a settled skip (a later attempt\'s record, or a revert refused for good over a copy lost before the deploy, go-to-k/cdkd#7747)',
     callers: {
       auto: { decision: 'drop', recordMatchesAws: true },
       cli: { decision: 'drop', recordMatchesAws: true },
@@ -161,7 +162,8 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   'revert': {
     pipeline: 'completed',
     forward: 'completed in-place UPDATE',
-    replay: 'updates the resource back to the previous properties; restores the previous record',
+    replay:
+      'updates the resource back to the previous properties; restores the previous record. A revert AWS refuses for good because its previous properties name a copy no record holds (lost before the deploy) is settled as a recorded skip (warned, names `cdkd deploy`): the record stays as the deploy left it (go-to-k/cdkd#7747)',
     callers: {
       auto: { decision: 'drop', recordMatchesAws: true },
       cli: { decision: 'drop', recordMatchesAws: true },

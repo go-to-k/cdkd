@@ -257,7 +257,12 @@ export async function reduceRollbackJournalToFailedOperations(
 export async function popRollbackJournalSegment(
   this: S3StateBackend,
   stackName: string,
-  region: string
+  region: string,
+  /**
+   * go-to-k/cdkd#7746: the ids the popped segment's replay moved, carried onto
+   * the nearest older segment in this same write (evidence, then pop: one PUT).
+   */
+  restoredMoves?: Record<string, Record<string, string>>
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -266,6 +271,27 @@ export async function popRollbackJournalSegment(
   }
   const popped = journal.segments.pop()!;
   carrySupersededIds(popped, journal.segments[journal.segments.length - 1]);
+  const older = journal.segments[journal.segments.length - 1];
+  if (older !== undefined) {
+    const carried: Record<string, Record<string, string>> = Object.fromEntries([
+      ...Object.entries(popped.restoredMoves ?? {}),
+      ...Object.entries(restoredMoves ?? {}),
+    ]);
+    if (Object.keys(carried).length > 0) {
+      // Prototype-free maps: a key is only ever data (go-to-k/cdkd#7746).
+      const merged = new Map<string, Map<string, string>>();
+      for (const source of [older.restoredMoves ?? {}, carried]) {
+        for (const [logicalId, pairs] of Object.entries(source)) {
+          const into = merged.get(logicalId) ?? new Map<string, string>();
+          for (const [from, to] of Object.entries(pairs)) into.set(from, to);
+          merged.set(logicalId, into);
+        }
+      }
+      older.restoredMoves = Object.fromEntries(
+        [...merged].map(([logicalId, pairs]) => [logicalId, Object.fromEntries(pairs)])
+      );
+    }
+  }
   if (journal.segments.length === 0) {
     await this.deleteRollbackJournal(stackName, region);
     return 0;

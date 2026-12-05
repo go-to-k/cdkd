@@ -152,6 +152,17 @@ export function orderReplaySteps(
           walled: true,
         });
       }
+    } else if (
+      (action === 'skip-mismatch' || action === 'skip-absent') &&
+      op.changeType === 'UPDATE'
+    ) {
+      // go-to-k/cdkd#7746: a record that no longer matches this op as the
+      // plan reads it (or none, `skip-absent`) may still be its old copy restored (by a newer
+      // segment's replay, its ids moved since): the replay reads it again with
+      // the moves it has by then, and rebuilds its move. Its readers wait for
+      // that step, which itself waits for what its old record reaches, as an
+      // op already at its old configuration does.
+      nodeOf(op, 'all', { write: true, oldReady: true, leaveNew: true, walled: true });
     } else {
       nodeOf(op, 'all', { walled: true });
     }

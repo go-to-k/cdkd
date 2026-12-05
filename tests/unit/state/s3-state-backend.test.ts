@@ -2627,6 +2627,32 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(body.segments[0].reason).toBe('interrupted');
   });
 
+  // go-to-k/cdkd#7746: the evidence, then the pop, in ONE write.
+  it('popRollbackJournalSegment carries the moves onto the older segment in the same write', async () => {
+    const two = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        { ...segment('interrupted'), restoredMoves: { R1: { 'r1-a': 'r1-x' } } },
+        segment('no-rollback-failure'),
+      ],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.popRollbackJournalSegment('S', 'us-east-1', { R0: { 'r0-b': 'r0-bprime' } });
+    const puts = s3Client.send.mock.calls
+      .map((c: unknown[]) => c[0])
+      .filter((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand[];
+    expect(puts).toHaveLength(1);
+    const body = JSON.parse(puts[0]!.input.Body as string);
+    expect(body.segments).toHaveLength(1);
+    expect(body.segments[0].restoredMoves).toEqual({
+      R1: { 'r1-a': 'r1-x' },
+      R0: { 'r0-b': 'r0-bprime' },
+    });
+  });
+
   // go-to-k/cdkd#4584: `cdkd destroy` strips the journaled orphans it settled
   // from whichever segment holds them.
   describe('dropRollbackJournalFailedOperations (go-to-k/cdkd#4584)', () => {

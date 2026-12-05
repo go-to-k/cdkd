@@ -257,9 +257,17 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
   // still uses it, and no re-run reverts that one: kept, recorded, warned.
   const settled = readers?.settled ?? [];
   if (settled.length > 0) {
+    // Worded by why each reader was settled: a later attempt's record, or a
+    // revert refused for good over a copy lost before the deploy (#7747).
+    const lost = new Set(readers?.settledLost ?? []);
+    const why = settled.every((id) => lost.has(id))
+      ? 'whose previous configuration names a copy lost before this deploy'
+      : settled.some((id) => lost.has(id))
+        ? "left as a later attempt's or naming a copy lost before this deploy"
+        : "left as a later attempt's";
     logger.warn(
       safeMsg`  Rollback: keeping created ${shownLogicalId(op.logicalId)} (${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}): ` +
-        safeMsg`${settled.map(shownLogicalId).join(', ')}, left as a later attempt's, still ${settled.length === 1 ? 'uses' : 'use'} it. It stays in state; ` +
+        safeMsg`${settled.map(shownLogicalId).join(', ')}, ${why}, still ${settled.length === 1 ? 'uses' : 'use'} it. It stays in state; ` +
         safeMsg`the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} decides what it keeps.`
     );
     s.result.warnings++;
@@ -271,7 +279,9 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       resourceType: op.resourceType,
       ...(deleteProvisionedBy && { provisionedBy: deleteProvisionedBy }),
       reason:
-        'Kept: a resource a later attempt recorded still uses it, so the rollback did not delete it.',
+        lost.size > 0
+          ? 'Kept: a resource whose revert names a copy lost before this deploy still uses it, so the rollback did not delete it.'
+          : 'Kept: a resource a later attempt recorded still uses it, so the rollback did not delete it.',
     });
     return;
   }

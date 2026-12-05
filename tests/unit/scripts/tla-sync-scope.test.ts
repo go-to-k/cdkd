@@ -50,7 +50,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
   const globs = includeGlobs().map((g) => ({ glob: g, re: globToRegExp(g) }));
   const covered = (path: string): boolean => globs.some((g) => g.re.test(path));
 
-  it('finds the seven models and their cited files', () => {
+  it('finds the eight models and their cited files', () => {
     expect(models.map((p) => relative(SPECS, p)).sort()).toEqual([
       'create-settle/CdkdCreateSettle.tla',
       'dag/CdkdDag.tla',
@@ -58,6 +58,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'lock/CdkdLock.tla',
       'observed-restore/CdkdObservedRestore.tla',
       'rollback-order/CdkdRollbackOrder.tla',
+      'segments/CdkdSegments.tla',
       'traits/CdkdTraits.tla',
     ]);
   });

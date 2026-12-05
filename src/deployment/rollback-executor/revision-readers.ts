@@ -6,7 +6,7 @@ import {
   createOnlyChangeRequiresReplacement,
   withSpecReplacementPaths,
 } from '../../provisioning/create-only-properties.js';
-import { deepEqual, isReplacementOp } from './plan/classify.js';
+import { deepEqual, isReplacementOp, type ReplayMoves } from './plan/classify.js';
 import {
   mentionsMask,
   mentionsMaskedIdSegment,
@@ -239,6 +239,15 @@ function movableToken(value: unknown): value is string {
   );
 }
 
+/**
+ * go-to-k/cdkd#7747: whether `text` names `value` as a whole token, and
+ * `value` is distinctive enough to be an id ({@link movableToken}): a short or
+ * common literal (`default`, a bare number) never matches.
+ */
+export function namesMovableToken(text: string, value: string): boolean {
+  return movableToken(value) && occurrences(text, value).length > 0;
+}
+
 /** The outcome of {@link noteReversalMove}, for the replay to act on. */
 export type ReversalMove = 'none' | 'moved' | 'unmatchable';
 
@@ -451,6 +460,25 @@ function movesFor(
 }
 
 /**
+ * go-to-k/cdkd#7746: what the replay's moves say, for the classifier: a
+ * record's properties with the moved ids applied, where an id moved to, and
+ * whether an id is one something moved to.
+ */
+export function replayMovesOf(moves: RevisionMoves): ReplayMoves {
+  return {
+    withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
+    movedTo: (id) => {
+      for (const pairs of moves.values()) {
+        const to = pairs.get(id);
+        if (to !== undefined) return to;
+      }
+      return undefined;
+    },
+    isMoveTarget: (id) => [...moves.values()].some((pairs) => [...pairs.values()].includes(id)),
+  };
+}
+
+/**
  * go-to-k/cdkd#7725: the properties a re-create of `record` (a deleted old
  * copy, from a failed delete-first replacement's journaled record) sends:
  * every value a reversal of one of its dependencies moved, replaced by the id
@@ -525,7 +553,7 @@ export function withRevisionReaderProperties(
   ) {
     return op;
   }
-  return {
+  const substituted: CompletedOperation = {
     ...op,
     previousState: {
       ...op.previousState,
@@ -533,6 +561,22 @@ export function withRevisionReaderProperties(
       ...(observed !== undefined && { observedProperties: observed }),
     },
   };
+  journaledPrevious.set(substituted, op.previousState);
+  return substituted;
+}
+
+/** The old record each substituted copy was made from (go-to-k/cdkd#7746). */
+const journaledPrevious = new WeakMap<CompletedOperation, ResourceState>();
+
+/**
+ * go-to-k/cdkd#7746: `op`'s old record as journaled, before
+ * {@link withRevisionReaderProperties} replaced its moved values. An arm that
+ * writes no configuration to AWS (a re-adopt) records this one, so the reader
+ * sweep sees the moved values it still holds and updates AWS with them, rather
+ * than state recording ids AWS was never sent.
+ */
+export function journaledPreviousState(op: CompletedOperation): ResourceState | undefined {
+  return journaledPrevious.get(op) ?? op.previousState;
 }
 
 /**
@@ -614,4 +658,24 @@ export function movedOutputs(
     );
   }
   return after;
+}
+
+/**
+ * go-to-k/cdkd#7746: `moves` as the journal stores them (a segment's
+ * `restoredMoves`): logical id -> { from: to }.
+ */
+export function movesRecord(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): Record<string, Record<string, string>> {
+  return Object.fromEntries([...moves].map(([id, pairs]) => [id, Object.fromEntries(pairs)]));
+}
+
+/** go-to-k/cdkd#7746: add a segment's journaled `restoredMoves` to `moves`. */
+export function addRestoredMoves(
+  moves: RevisionMoves,
+  restored: Record<string, Record<string, string>> | undefined
+): void {
+  for (const [logicalId, pairs] of Object.entries(restored ?? {})) {
+    moves.set(logicalId, new Map([...(moves.get(logicalId) ?? []), ...Object.entries(pairs)]));
+  }
 }

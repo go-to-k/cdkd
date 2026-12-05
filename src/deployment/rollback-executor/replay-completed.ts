@@ -3,7 +3,7 @@
  * `rollback-executor.ts` (go-to-k/cdkd#5835).
  */
 
-import { ownRecord } from './replay-failed-checks.js';
+import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
@@ -18,7 +18,6 @@ import type {
   StackOrphanRecord,
   SupersededResourceRecord,
 } from '../../types/state.js';
-import { carryLogOnlyValues, type RecordedSecretValues } from '../secret-redaction.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
 import {
@@ -36,37 +35,34 @@ import {
 import {
   partitionOps,
   classifyRollbackOp,
-  resolveReplacementOldType,
-  withPreviousPolicies,
-  unroutableReplacementError,
   markDeleteFirstBlocked,
   renamedReverseReplacement,
   replaySteps,
   revertReferences,
 } from './plan.js';
 import { isReplacementOp } from './plan/classify.js';
-import { createOpMasker, addRecordNames } from './names.js';
-import {
-  safe,
-  shownLogicalId,
-  rollbackFailedLine,
-  maskedRollbackEventError,
-  recordRollbackSkip,
-} from './messages.js';
-import type { ReplayOpScope } from './replay-scope.js';
-import { replayDelete, replayOrphanFlag, replayOrphanRetain } from './replay-orphan-delete.js';
-import { replayReadopt, replayRevert } from './replay-revert.js';
-import { replayReverseReplacement } from './replay-reverse-replacement.js';
+import { safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
   noteReversalMove,
   noteRevisionMove,
   readersToRepoint,
   readersLeftOnOldRevision,
+  replayMovesOf,
   revertMayMoveRevision,
   withRevisionReaderProperties,
   type RevisionMoves,
 } from './revision-readers.js';
+import {
+  noteEarlierReplayCopy,
+  settleLostCopyRevert,
+  stringDependencies,
+  type LateFailedOpsRun,
+} from './replay-completed-settle.js';
+
+export type { LateFailedOpsRun } from './replay-completed-settle.js';
+import { replaySingle } from './replay-single.js';
+export { replaySingle } from './replay-single.js';
 
 /**
  * Replay a list of completed operations against `stateResources` (mutated in
@@ -259,6 +255,8 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
   // go-to-k/cdkd#7292: what each completed revert of a revision type moved.
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
+  // go-to-k/cdkd#7746: what the replay's moves say, for the classifier.
+  const movedView: ReplayMoves = replayMovesOf(revisionMoves);
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
   const regenerated = new Map<string, Set<string>>();
@@ -289,6 +287,8 @@ export async function replayRollbackUnbound(
   // Skipped because a later attempt owns their record (`skip-mismatch`): the
   // skip settles them, so no re-run reverts them (go-to-k/cdkd#7724 review).
   const settledSkips = new Set<CompletedOperation>();
+  // go-to-k/cdkd#7747: readers whose revert was settled as unrecoverable.
+  const settledLostIds = new Set<string>();
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /**
@@ -307,9 +307,11 @@ export async function replayRollbackUnbound(
   function newCopyReaders(target: CompletedOperation): NewCopyReaders {
     const blocking = failedReadersOf(target);
     if (blocking.length > 0) keptForReaders.add(target);
+    const settled = settledReadersOf(target);
     return {
       blocking,
-      settled: settledReadersOf(target),
+      settled,
+      settledLost: settled.filter((id) => settledLostIds.has(id)),
       recordSuperseded: options.onSuperseded,
     };
   }
@@ -380,9 +382,10 @@ export async function replayRollbackUnbound(
     const replayed = withRevisionReaderProperties(op, revisionMoves);
     const action =
       op.changeType === 'UPDATE'
-        ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds)
+        ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds, movedView)
         : '';
     const reverses = REVERSAL_ACTIONS.has(action);
+    noteEarlierReplayCopy(op, action, forwardRecord, stateResources, orphanLogicalIds, ctx);
     // An earlier rollback already reversed it under a new id (neither the old
     // copy's nor the failed deploy's): the moves live only in memory, so a
     // re-run rebuilds them, or a reader whose revert failed then would be
@@ -420,10 +423,32 @@ export async function replayRollbackUnbound(
       options.onRolledBackCreate,
       deferral,
       movedIdCleanups,
-      () => newCopyReaders(op)
+      () => newCopyReaders(op),
+      movedView,
+      // go-to-k/cdkd#7747: a revert AWS refused for good because its old
+      // configuration names a copy no record holds any more (one lost before
+      // the deploy) can never succeed: every re-run would repeat it. It is
+      // settled as unrecoverable, decided before any failure is recorded.
+      (error) => {
+        const settled = settleLostCopyRevert(
+          op,
+          action,
+          error,
+          replayed,
+          stateResources,
+          { ctx, stackName, result },
+          operations
+        );
+        if (settled) settledLostIds.add(op.logicalId);
+        return settled;
+      }
     );
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
+      if (settledLostIds.has(op.logicalId)) {
+        supersededSkips.add(op);
+        settledSkips.add(op);
+      }
       // A record a later attempt replaced (a newer segment's replay, a later
       // deploy) is not this op's: no re-run reverts it from here, so its
       // readers' sweep does not wait for one (go-to-k/cdkd#7726's two
@@ -738,243 +763,3 @@ const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
   'reverse-replacement',
   'reverse-replacement-readopt',
 ]);
-
-export async function replaySingle(
-  op: CompletedOperation,
-  stateResources: Record<string, ResourceState>,
-  stackName: string,
-  ctx: RollbackExecutorContext,
-  /**
-   * The caller's resolver, SHARED across every op of the replay (issue #1933).
-   * Constructing one here would cost a fresh secret lookup per op now that the
-   * resolved-value cache lives on the instance — see the construction site in
-   * `replayRollback`.
-   */
-  resolver: ReplayResolvers,
-  orphanLogicalIds: Set<string>,
-  result: RollbackReplayResult,
-  onOrphan: ((record: StackOrphanRecord) => void) | undefined,
-  /** go-to-k/cdkd#4225: the replay's completed writes (`replayRollback`). */
-  inlinePolicyWriters: RollbackInlinePolicyWriters,
-  afterOp?: (logicalId: string) => Promise<void> | void,
-  isInterrupted?: () => boolean,
-  createdInSegment: ReadonlySet<string> = new Set(),
-  onRolledBackCreate?: (create: RolledBackCreate) => void,
-  /** go-to-k/cdkd#5064: see {@link ReplayDeferral}. */
-  deferral?: ReplayDeferral,
-  /** go-to-k/cdkd#6120: the replay's queue of ids a rollback `update()` moved off. */
-  movedIdCleanups?: MovedIdCleanupQueue,
-  /** go-to-k/cdkd#7724: see {@link ReplayOpScope.readersOnNewCopy}. */
-  readersOnNewCopy?: () => NewCopyReaders
-): Promise<void> {
-  const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
-  const { logger } = ctx;
-  /**
-   * This op's `plaintext -> {{resolve:...}}expression` bag, filled by
-   * `resolveReplayProps` on whichever arm runs (issues
-   * [#2038](https://github.com/go-to-k/cdkd/issues/2038) /
-   * [#2031](https://github.com/go-to-k/cdkd/issues/2031)).
-   *
-   * HOISTED above the `try` rather than declared per arm, which is what the
-   * two arms used to do: the shared catch below logs the thrown AWS message and
-   * persists it to the events store, and it cannot see a binding scoped to the
-   * arm that threw. Exactly one arm runs per call, so a single per-op bag is
-   * equivalent to the per-arm ones for every existing reader (`secrets.size`
-   * stays 0 on the arms that resolve nothing, so `redactRollbackRecord` and the
-   * maskers keep their identity behavior).
-   */
-  const secrets: RecordedSecretValues = new Map();
-  // go-to-k/cdkd#1998: see `RollbackExecutorContext.logOnlyNeedlesFor`.
-  const deployBag = ctx.logOnlyNeedlesFor?.(op.logicalId);
-  if (deployBag) carryLogOnlyValues(deployBag, secrets);
-  /**
-   * This op's masker (issue #4037): `secrets` plus the physical ids and derived
-   * names a secret-derived name implies. Every rendered line, error and event
-   * reason below goes through `mask`, the shared catch's included.
-   */
-  const opMasker = createOpMasker(logger, secrets, deployBag);
-  const mask = opMasker.mask;
-  /**
-   * The route a CREATE-rollback arm resolved for this op (issue #1366) —
-   * hoisted so the shared catch's ROLLBACK_RESOURCE_FAILED reports the route
-   * the delete was going to take, which is the one a refusal is about. Stays
-   * `undefined` on the UPDATE / replacement arms, where the catch keeps the
-   * journaled value (those arms resolve their own routing separately). It is
-   * the one field an arm writes, since the arms live in `replay-*.ts`.
-   */
-  const scope: ReplayOpScope = {
-    op,
-    stateResources,
-    stackName,
-    ctx,
-    resolver,
-    orphanLogicalIds,
-    result,
-    onOrphan,
-    onRolledBackCreate,
-    inlinePolicyWriters,
-    afterOp,
-    isInterrupted,
-    action,
-    logger,
-    secrets,
-    opMasker,
-    mask,
-    createdInSegment,
-    createRollbackRoute: undefined,
-    deferral,
-    movedIdCleanups,
-    readersOnNewCopy,
-  };
-
-  // go-to-k/cdkd#4408: the op completed when it replaced or dropped the
-  // record, or found it already reverted. Anything else (a throw before the
-  // record moved, a skip that left the deploy's record) leaves it unsettled.
-  const recordBefore = ownRecord(stateResources, op.logicalId);
-  try {
-    // The three records this op can render an id of, as they stand: the op's
-    // own, its previous state, and the live one. Inside the `try`, since they
-    // are journal- or state-sourced and the shared catch counts a bad one.
-    addRecordNames(opMasker, op, stateResources[op.logicalId]);
-    switch (action) {
-      case 'unrecoverable-delete': {
-        logger.warn(
-          `  Rollback: Cannot restore deleted resource ${safe(op.logicalId)} (${safe(op.resourceType)}) — resource has already been deleted`
-        );
-        recordRollbackSkip(
-          scope,
-          op,
-          'The failed deploy deleted this resource, and a rollback cannot re-create a deleted resource.'
-        );
-        return;
-      }
-
-      case 'skip-already-done': {
-        logger.debug(`  Rollback: ${safe(op.logicalId)} already reverted, skipping`);
-        return;
-      }
-
-      case 'skip-mismatch': {
-        logger.warn(
-          `  Rollback: Skipping ${safe(op.logicalId)} — its physical id changed since the failed deploy ` +
-            `(replaced by a later attempt); manual attention may be required`
-        );
-        recordRollbackSkip(
-          scope,
-          op,
-          'Its physical id changed since the failed deploy (replaced by a later attempt), so the rollback left it as it is; manual attention may be required.'
-        );
-        return;
-      }
-
-      case 'skip-absent': {
-        logger.warn(
-          `  Rollback: Cannot restore ${safe(op.logicalId)} — resource no longer in state, skipping`
-        );
-        recordRollbackSkip(
-          scope,
-          op,
-          'The resource is no longer in state, so the rollback had nothing to restore.'
-        );
-        return;
-      }
-
-      case 'refuse-replacement-routing': {
-        // Issue #2668. THROWN, not warned-and-skipped: `replaySingle`'s per-op
-        // catch counts a failure, which keeps the segment (a warning would pop
-        // it and discard the only record of this op). Nothing was called in
-        // AWS and state is untouched. `markNonRetryable`: the verdict is read
-        // off the journal alone, so no retry can change it.
-        const routing = resolveReplacementOldType(op);
-        throw unroutableReplacementError(
-          op,
-          routing.ok ? 'its old type could not be routed' : routing.reason,
-          ctx
-        );
-      }
-
-      case 'orphan-flag':
-        return await replayOrphanFlag(scope);
-
-      case 'orphan-retain':
-        return await replayOrphanRetain(scope);
-
-      case 'delete':
-      case 'delete-with-final-snapshot':
-        return await replayDelete(scope);
-
-      case 'reverse-replacement-readopt':
-        return await replayReadopt(scope);
-
-      case 'reverse-replacement':
-        return await replayReverseReplacement(scope);
-
-      case 'revert':
-        return await replayRevert(scope);
-
-      case 'restore-policies': {
-        // go-to-k/cdkd#6101: the forward changed only the record's template
-        // policies and called no provider, so the reversal calls none either.
-        // The rest of the record stays as the deploy left it (a read-version
-        // refresh among it), as the forward's own arm left it.
-        stateResources[op.logicalId] = withPreviousPolicies(
-          stateResources[op.logicalId]!,
-          op.previousState!
-        );
-        logger.info(
-          safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}) DeletionPolicy / UpdateReplacePolicy restored in state (no AWS call)`
-        );
-        await afterOp?.(op.logicalId);
-        ctx.recordEvent?.({
-          eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
-          stackName,
-          operation: 'UPDATE',
-          logicalId: op.logicalId,
-          resourceType: op.resourceType,
-          ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-        });
-        return;
-      }
-    }
-  } catch (rollbackError) {
-    // Best-effort: warn and continue with remaining rollbacks.
-    //
-    // Issue #2031: masked with THIS op's re-resolved bag. `resolveReplayProps`
-    // hands the provider PLAINTEXT, and an AWS validation error routinely quotes
-    // the offending property value back, so this line — at DEFAULT verbosity —
-    // was the GHSA-p5qg-v9gv-hc7w fence missing on the rollback path.
-    // The id is named only when plain, described otherwise: the text after it
-    // can name a `cdkd` command on the same line — every refusal this module
-    // builds does (go-to-k/cdkd#4214).
-    logger.warn(rollbackFailedLine('', op, rollbackError, mask));
-    logger.warn('  Continuing with remaining rollback operations...');
-    result.failures++;
-    const failedRoute = scope.createRollbackRoute ?? op.provisionedBy;
-    ctx.recordEvent?.({
-      eventType: 'ROLLBACK_RESOURCE_FAILED',
-      stackName,
-      operation: op.changeType,
-      logicalId: op.logicalId,
-      resourceType: op.resourceType,
-      ...(failedRoute && { provisionedBy: failedRoute }),
-      error: maskedRollbackEventError(rollbackError, mask),
-    });
-  } finally {
-    inlinePolicyWriters.noteOutcome(
-      op,
-      action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
-    );
-  }
-}
-
-/** What a {@link replayRollbackUnbound} `lateFailedOps.run` reports back. */
-export interface LateFailedOpsRun {
-  /** Stopped by Ctrl-C: the replay stops too. */
-  interrupted: boolean;
-  /** The re-creates that moved an id (noted in the shared moves map). */
-  movedUpstreams: readonly string[];
-}
-
-function stringDependencies(deps: unknown): string[] {
-  return Array.isArray(deps) ? deps.filter((d): d is string => typeof d === 'string') : [];
-}
