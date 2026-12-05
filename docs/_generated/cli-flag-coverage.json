@@ -3690,6 +3690,7 @@
     "--db-snapshot-identifier",
     "--db-subnet-group-name",
     "--dbi-resource-id",
+    "--dead-letter-config",
     "--decode",
     "--default-action",
     "--default-actions",

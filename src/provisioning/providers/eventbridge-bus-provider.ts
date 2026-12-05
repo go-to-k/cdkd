@@ -56,7 +56,6 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { withRemovalDefaults } from '../update-removal.js';
-import { isDriftRevert } from '../revert-no-replace.js';
 import {
   declaredMemberDocument,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -76,12 +75,13 @@ import {
  *
  * `cdkd drift --revert` later round-trips that placeholder back through
  * `update()`. `UpdateEventBus` reads `DeadLetterConfig: { Arn: '' }` as
- * "remove the DLQ", so this Class 2 sanitiser drops the placeholder before
- * it reaches the API: empty-string / null / undefined `Arn` returns
+ * "remove the DLQ", so this Class 2 sanitiser never passes the placeholder
+ * through as a value: empty-string / null / undefined `Arn` returns
  * `undefined` (caller treats this as "do not send the DeadLetterConfig
- * field"); a real ARN passes through unchanged. A template REMOVAL (issue
- * #1160) or a template `DeadLetterConfig: {}` after a real ARN (issue #7773)
- * sends that clear on purpose instead (`applyUpdate`).
+ * field"); a real ARN passes through unchanged. `applyUpdate` sends the clear
+ * on purpose, only when the previous side holds a real ARN: a template REMOVAL
+ * (issue #1160), a template `DeadLetterConfig: {}` (issue #7773), or a
+ * `drift --revert` to a baseline with no DLQ (issue #7779).
  */
 function sanitizeDeadLetterConfig(value: unknown): { Arn: string } | undefined {
   if (value === null || value === undefined) return undefined;
@@ -496,10 +496,13 @@ export class EventBridgeBusProvider implements ResourceProvider {
           updateParams.DeadLetterConfig = dlcUpdate;
         } else if (
           // Issue #7773: a DeadLetterConfig DECLARED with no usable Arn (`{}`)
-          // after a real ARN clears the DLQ, as CloudFormation does. Not on
-          // `drift --revert`, whose previous bag is the live readback: there an
-          // empty Arn is the readback placeholder, never sent (see the sanitiser).
-          !isDriftRevert(context) &&
+          // after a real ARN clears the DLQ, as CloudFormation does. Issue
+          // #7779: so does `drift --revert`, whose desired bag is the recorded
+          // readback (`{ Arn: '' }` is written only by a SUCCESSFUL describe of
+          // a bus with no DLQ, so it means "no DLQ", never "unread") and whose
+          // previous bag is the live readback: a DLQ attached out of band is
+          // removed. Either way the clear goes out only when the previous side
+          // holds a real ARN, so a bus with no DLQ is never sent one.
           declaresNoDeadLetterQueue(properties['DeadLetterConfig']) &&
           sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
         ) {

@@ -57,11 +57,10 @@ describe('EventBridgeBusProvider read-update round-trip', () => {
     //
     // cdkd drift --revert later round-trips that placeholder back
     // through update(). `UpdateEventBus` reads `DeadLetterConfig: { Arn: '' }`
-    // as "remove the DLQ", so the placeholder must never be sent as one. The
-    // fix sanitises at the wire layer in update() (and create()): the
-    // empty-Arn placeholder is dropped before reaching UpdateEventBusCommand.
-    // Only a template REMOVAL (issue #1160) or a template `{}` (issue #7773)
-    // sends that clear, never the revert below.
+    // as "remove the DLQ", so the placeholder is never passed through as a
+    // value: it reaches the wire only as the deliberate clear, when the live
+    // side holds a real ARN (issue #7779; `eventbridge-bus-removal-1160`).
+    // Here the live bus has no DLQ either, so nothing DLQ-shaped is sent.
 
     // Build observed snapshot directly (matches what readCurrentState
     // would produce for a bus with no DLC; readCurrentState is
@@ -74,11 +73,11 @@ describe('EventBridgeBusProvider read-update round-trip', () => {
       Tags: [] as Array<{ Key: string; Value: string }>,
     };
 
-    // Force the dlc branch to fire by passing a different "old"
-    // (otherwise dlcChanged is false and we'd never observe the bug).
+    // A drifted Description forces an UpdateEventBus call; the live bus
+    // still has no DLQ.
     const previous = {
       ...observed,
-      DeadLetterConfig: { Arn: 'arn:aws:sqs:us-east-1:0:dlq' },
+      Description: 'drifted',
     };
 
     mockSend.mockResolvedValue({ Arn: BUS_ARN }); // covers all sends
@@ -88,22 +87,11 @@ describe('EventBridgeBusProvider read-update round-trip', () => {
       desiredFromAwsReadback: true,
     });
 
-    // Assert: no UpdateEventBusCommand was sent with the empty-Arn
-    // placeholder DeadLetterConfig (the API's remove-the-DLQ shape).
-    const updateCalls = mockSend.mock.calls.filter(
-      (c) => c[0] instanceof UpdateEventBusCommand
-    );
-    for (const call of updateCalls) {
-      const input = call[0].input as {
-        DeadLetterConfig?: { Arn?: string };
-      };
-      if (input.DeadLetterConfig !== undefined) {
-        // If DeadLetterConfig is present in the request, its Arn must
-        // be a real (non-empty) ARN.
-        expect(input.DeadLetterConfig.Arn).not.toBe('');
-        expect(input.DeadLetterConfig.Arn).not.toBeUndefined();
-      }
-    }
+    const updateInputs = mockSend.mock.calls
+      .filter((c) => c[0] instanceof UpdateEventBusCommand)
+      .map((c) => (c[0] as UpdateEventBusCommand).input);
+    expect(updateInputs).toHaveLength(1);
+    expect(updateInputs[0]!.DeadLetterConfig).toBeUndefined();
   });
 
   it('Class 2 — create() also sanitises the DeadLetterConfig {Arn:""} placeholder', async () => {
