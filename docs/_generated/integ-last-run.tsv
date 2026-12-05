@@ -620,7 +620,7 @@ vpc-lambda	2026-11-29T01:27:38Z	PASS	823	verify.sh	rc ok, orph clean; at f8cf77d
 vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full sweep
 vpc-nat-gateway	2026-11-29T05:09:30Z	PASS	2037	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
-wafv2	2026-12-03T15:38:23Z	PASS	386	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
 wafv2-sets-update	2026-11-29T07:35:33Z	PASS	161	verify.sh	#7262 sha ea8dcb434 (rebased onto #7259); rc ok, orph clean (verify.sh asserts)
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep
 wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

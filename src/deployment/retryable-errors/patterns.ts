@@ -803,6 +803,26 @@ const OTHER_TRANSIENT_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   // has one or more subscribers ...") is a dependency refusal and stays
   // unmatched. Issue #6944.
   'This resource was modified concurrently',
+  // WAFv2 `WAFUnavailableEntityException`: a CreateWebACL / UpdateWebACL whose
+  // rules reference an IPSet, RegexPatternSet or RuleGroup created moments
+  // earlier is refused with "AWS WAF couldn’t retrieve the resource that you
+  // requested. Retry your request." (HTTP 400). cdkd creates the referenced set
+  // and the web ACL in one deploy, so the web ACL's call lands inside the
+  // window. Measured 2026-12-05 (us-east-1) through the SDK: 10 of 10 creates
+  // sent right after the referenced sets were refused; re-sent every 150 ms,
+  // 3 of them were accepted within 1.9 s, and 3 of 3 updates adding a
+  // just-created IPSet within 1.6 s. CloudFormation deploys the same
+  // template. A reference to an entity that does not exist is a different
+  // exception (`WAFNonexistentItemException`: "... because your resource
+  // doesn’t exist.") and stays unmatched, so only a real propagation window
+  // spends the bounded exponential budget. The anchor starts after the
+  // apostrophe: AWS sends a curly one. The SDK's own documentation of the
+  // exception is worded differently ("WAF couldn’t retrieve a resource that
+  // you specified ...") and says propagation can take "from a few seconds to a
+  // number of minutes"; the anchor and the 47 s budget rest on the text
+  // Create/UpdateWebACL actually returned and the measured sub-2 s window.
+  // Issue #7731.
+  'retrieve the resource that you requested. Retry your request',
 ];
 
 /**

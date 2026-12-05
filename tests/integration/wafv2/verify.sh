@@ -20,6 +20,13 @@
 #   2  CDKD_TEST_WAF_UPDATE=true: data protection changed, the DDoS mode
 #      unchanged. UpdateWebACL replaces the web ACL whole, so the unchanged
 #      OnSourceDDoSProtectionConfig must still read ALWAYS_ON (re-sent)
+#      Issue #7731 (a post-fix FUNCTIONAL check, not a regression pin): the
+#      same deploy creates a RegexPatternSet that a new web ACL rule
+#      references; the rule must reach the web ACL, and a NOTE counts cdkd's
+#      WAFUnavailableEntityException retries. Pre-fix cdkd passed this shape
+#      3/3 (measured 2026-12-05): Cloud Control reports the set's SUCCESS on
+#      its 3rd poll, ~3 s after submit, past AWS's ~1.9 s window. The unit
+#      file wafv2-unavailable-entity-retry-7731.test.ts is the proof.
 #   3  CDKD_TEST_WAF_REMOVAL=true: both dropped from the template. Data
 #      protection is cleared and the DDoS mode leaves ALWAYS_ON (whole
 #      replacement)
@@ -87,6 +94,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 WEB_ACL_NAME="cdkd-test-webacl-${ACCOUNT_ID}"
 IP_SET_NAME="cdkd-test-blocked-ips-${ACCOUNT_ID}"
+REGEX_SET_NAME="cdkd-test-update-regex-${ACCOUNT_ID}"
+DEPLOY_LOG_7731="${TMPDIR:-/tmp}/cdkd-7731-waf-update.$$.log"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -94,11 +103,12 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 # id and a fresh lock token, so a name alone is resolved through list + get.
 # The CLI does not paginate WAFv2 lists (100 per page), so NextMarker is
 # followed: on a shared account the entity can sit past the first page.
-sweep_waf() { # usage: sweep_waf <web-acl|ip-set> <name>
+sweep_waf() { # usage: sweep_waf <web-acl|ip-set|regex-pattern-set> <name>
   local kind="$1" name="$2" list_key listing id="" token marker="" pages=0
   case "${kind}" in
     web-acl) list_key="WebACLs" ;;
     ip-set) list_key="IPSets" ;;
+    regex-pattern-set) list_key="RegexPatternSets" ;;
   esac
   while [ "${pages}" -lt 50 ]; do
     pages=$((pages + 1))
@@ -137,7 +147,8 @@ cleanup() {
   # ACL references cannot be deleted. The association goes with its stage.
   sweep_waf web-acl "${WEB_ACL_NAME}"
   sweep_waf ip-set "${IP_SET_NAME}"
-  rm -f "${STATE_TMP_IN:-}" "${STATE_TMP_OUT:-}"
+  sweep_waf regex-pattern-set "${REGEX_SET_NAME}"
+  rm -f "${STATE_TMP_IN:-}" "${STATE_TMP_OUT:-}" "${DEPLOY_LOG_7731:-}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     # state.json is gated on the destroy SUCCEEDING: it is the only pointer to
     # resources a failed destroy left behind.
@@ -282,12 +293,31 @@ drift_clean "template-baseline drift clean with the #2762 members"
 
 # --- Phase 2: update ---------------------------------------------------------
 echo "==> Phase 2: redeploy with CDKD_TEST_WAF_UPDATE=true (data protection changed)"
+# `--verbose` so the #7731 retry lines (debug level) reach the log; `pipefail`
+# keeps the deploy's own exit code.
 CDKD_TEST_WAF_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --yes
+  --yes --verbose 2>&1 | tee "${DEPLOY_LOG_7731}"
 
 assert_sdk_route
+# Issue #7731 functional check: the rule referencing the set created in this
+# same deploy reached the web ACL. The retry count is informational only.
+assert_acl "RegexSetReferenceRule references the just-created set" \
+  '[.Rules[] | select(.Name == "RegexSetReferenceRule") | .Statement.RegexPatternSetReferenceStatement.ARN | test("/regexpatternset/'"${REGEX_SET_NAME}"'/")] | first' 'true'
+RETRIES_7731="$(grep -cE 'Retrying WebAcl in .*(WAFUnavailableEntityException|retrieve the resource that you requested)' "${DEPLOY_LOG_7731}" || true)"
+echo "    NOTE: #7731 WebAcl retries after WAFUnavailableEntityException: ${RETRIES_7731} (the window is timing-dependent; 0 means AWS accepted the first UpdateWebACL)"
+REGEX_SET_PHYSICAL_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+  | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::WAFv2::RegexPatternSet") | .value.physicalId] | first // empty')"
+case "${REGEX_SET_PHYSICAL_ID}" in
+  *"|"*) REGEX_SET_ID="$(printf '%s' "${REGEX_SET_PHYSICAL_ID}" | cut -d'|' -f2)" ;;
+  arn:*) REGEX_SET_ID="${REGEX_SET_PHYSICAL_ID##*/}" ;;
+  *) REGEX_SET_ID="" ;;
+esac
+if [ -z "${REGEX_SET_ID}" ]; then
+  echo "FAIL: cannot read the regex pattern set id from its state physical id '${REGEX_SET_PHYSICAL_ID}'" >&2
+  exit 1
+fi
 assert_acl "DataProtections count after update" '(.DataProtectionConfig.DataProtections | length)' '1'
 assert_acl "DataProtections[0] action after update" \
   '.DataProtectionConfig.DataProtections[0].Action' '"SUBSTITUTION"'
@@ -313,6 +343,11 @@ if [ "${DDOS_MODE}" = '"ALWAYS_ON"' ]; then
 fi
 echo "    ok: ALBLowReputationMode left ALWAYS_ON (now ${DDOS_MODE})"
 assert_acl "AnalyticsConfig reset to the scope default" '.AnalyticsConfig' 'null'
+assert_acl "RegexSetReferenceRule dropped" '[.Rules[] | select(.Name == "RegexSetReferenceRule")] | length' '0'
+assert_gone "regex pattern set ${REGEX_SET_NAME} survived its removal from the template" \
+  aws wafv2 get-regex-pattern-set --scope REGIONAL --region "${REGION}" \
+  --name "${REGEX_SET_NAME}" --id "${REGEX_SET_ID}"
+echo "    ok: regex pattern set gone"
 drift_clean "drift clean after the removal" CDKD_TEST_WAF_REMOVAL=true
 
 # --- Phase 3b: drift --revert (go-to-k/cdkd#6986) -----------------------------
