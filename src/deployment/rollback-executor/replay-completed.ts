@@ -352,7 +352,9 @@ export async function replayRollbackUnbound(
       noteRevisionMove(revisionMoves, op, stateResources, forward);
       if (reverses) await repointReaders(op, forwardRecord);
       else if (reversedEarlier && typeof op.physicalId === 'string') {
-        // The failed deploy's copy is the op's own id.
+        // The failed deploy's copy is the op's own id. Its attributes (an ARN a
+        // reader took by `Fn::GetAtt`) are not in the op, so only id moves
+        // are rebuilt; a reader left on that ARN shows as its own failed row.
         await repointReaders(op, { ...forwardRecord, physicalId: op.physicalId });
       }
     }
