@@ -7,6 +7,7 @@ import {
   NoSuchResource,
   type DistributionConfig,
 } from '@aws-sdk/client-cloudfront';
+import { DISTRIBUTION_LIST_ORDER } from './shared.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   type ResourceImportInput,
@@ -133,22 +134,20 @@ export function getDriftUnknownPaths(
 }
 
 /**
- * Plain-string arrays that are semantically UNORDERED sets, per
- * {@link ResourceProvider.getDriftUnorderedPaths}.
- *
- * `GeoRestriction.Locations` is a set of ISO country codes — the
- * CloudFront API reference documents no ordering semantics and the
- * service does not echo the submitted order back (observed live in the
- * `s3-cloudfront` integ, 2026-08-09: a template `[JP, US]` allowlist
- * read back as `[US, JP]`), so a positional compare fires guaranteed
- * phantom drift on any multi-country restriction.
+ * The `unordered` rows of {@link DISTRIBUTION_LIST_ORDER} as drift paths, per
+ * {@link ResourceProvider.getDriftUnorderedPaths}: element markers dropped
+ * (the walk gives an element its list's path) and each claimed LEAF-ONLY
+ * (`[]`), so an unordered list never reaches an ordered one inside its
+ * elements (an origin group's `Members`).
  */
 export function getDriftUnorderedPaths(
   this: CloudFrontDistributionProvider,
   resourceType: string
 ): string[] {
   if (resourceType !== 'AWS::CloudFront::Distribution') return [];
-  return ['DistributionConfig.Restrictions.GeoRestriction.Locations'];
+  return Object.entries(DISTRIBUTION_LIST_ORDER)
+    .filter(([, row]) => row.order === 'unordered')
+    .map(([path]) => `${path.replaceAll('[]', '')}[]`);
 }
 
 /**

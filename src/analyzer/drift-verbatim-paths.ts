@@ -1,4 +1,5 @@
 import { nullPrototypeRecord } from '../utils/own-keys.js';
+import { sortPolicyValues } from './drift-unordered-policy-normalize.js';
 
 /**
  * Top-level properties whose readback echoes the template VERBATIM: the
@@ -107,8 +108,11 @@ export function isOmittedVersionDefault(
  *
  * Every fold below is symmetric and applies on both baselines. The template-only
  * baseline is where they matter (the observed baseline captured AWS's own
- * spelling). What stays compared strictly, as AWS keeps it as sent (same
- * measurement): the order of `Action` / `Resource` / Condition values and of
+ * spelling). Each fold form also sorts the IAM-grammar set lists (`Action` /
+ * `Resource` / `Principal.<key>` / Condition values) through the shared
+ * `sortPolicyValues`: IAM, S3, SQS and SNS return a `Principal.Service` list in
+ * a varying order (go-to-k/cdkd#7761), so a document differing by a fold AND a
+ * reorder is one value too. What stays compared strictly: the order of
  * statements, a `"Sid": ""`, a Sid-less statement (no Sid is added), and a
  * Condition value's one-element list against its scalar (go-to-k/cdkd#6842).
  *
@@ -213,7 +217,7 @@ function statementFieldForm(field: readonly string[], value: unknown): unknown {
   }
   if (rest.length > 0) return value;
   if (POLICY_LIST_KEYS.has(head)) {
-    return second === undefined ? unwrapOneElementList(value) : value;
+    return second === undefined ? sortPolicyValues(unwrapOneElementList(value)) : value;
   }
   if (head === 'Effect') {
     // M3: S3 (`PutBucketPolicy`) accepts `"Effect": "allow"` and returns
@@ -227,9 +231,9 @@ function statementFieldForm(field: readonly string[], value: unknown): unknown {
     }
     if (third !== undefined) return value;
     const unwrapped = unwrapOneElementList(value);
-    if (second !== 'AWS') return unwrapped;
+    if (second !== 'AWS') return sortPolicyValues(unwrapped);
     return Array.isArray(unwrapped)
-      ? unwrapped.map(accountPrincipalForm)
+      ? sortPolicyValues(unwrapped.map(accountPrincipalForm), accountSortKey)
       : accountPrincipalForm(unwrapped);
   }
   if (head === 'Condition') {
@@ -243,9 +247,21 @@ function statementFieldForm(field: readonly string[], value: unknown): unknown {
         ? mapRecord(value, (k, v) => statementFieldForm([head, second, k], v))
         : value;
     }
-    return conditionValueForm(value);
+    return sortPolicyValues(conditionValueForm(value));
   }
   return value;
+}
+
+/**
+ * The sort key of an `AWS` principal in its fold form: a marked bare account
+ * id and an account's root ARN both key as the 12-digit id, so the pair the
+ * account fold reads as equal ({@link policyFoldLeafEqual}) sorts to the same
+ * position on both sides.
+ */
+function accountSortKey(value: string): string {
+  if (value.startsWith(BARE_ACCOUNT_MARK)) return value.slice(BARE_ACCOUNT_MARK.length);
+  const root = ACCOUNT_ROOT_PRINCIPAL.exec(value);
+  return root !== null ? root[1]! : value;
 }
 
 /**

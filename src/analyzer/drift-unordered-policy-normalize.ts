@@ -1,71 +1,45 @@
 /**
- * Order-insensitive comparison of a policy document whose service returns its
- * unordered lists in a varying order (go-to-k/cdkd#7264).
- *
- * CloudWatch Logs returns a policy's multi-value lists in either order from
- * one read to the next, measured in us-east-1 on both of its policy stores:
- *
- * - `AWS::Logs::ResourcePolicy` `PolicyDocument`, a JSON STRING: after one
- *   `PutResourcePolicy`, `DescribeResourcePolicies` returned a two-element
- *   `Principal.Service` list in the template's order on some reads and sorted
- *   on others within 40 s, and Cloud Control's `GetResource` serves the same
- *   document. The comparator compares a string as a string, and the order
- *   passes in `drift-normalize.ts` never look inside one.
- * - `AWS::Logs::LogGroup` `ResourcePolicyDocument`, an OBJECT: Cloud Control
- *   read a two-service list in either order (3 of 9 reads one way, 6 the
- *   other, the `logs-resource-policy-drift-order` integ). The order passes
- *   sort only tag lists and id / ARN lists, and service principals and
- *   `logs:` actions are neither.
- *
- * Either way the deploy-time baseline held one order and a later read the
- * other, so `cdkd drift` reported the unchanged policy as drifted, and
- * `--revert` could not make it stable.
+ * Order-insensitive comparison of the unordered lists of an IAM policy
+ * document, for EVERY policy document the drift comparator meets
+ * (go-to-k/cdkd#7264, #7761).
  *
  * In IAM policy grammar the values of `Action` / `NotAction` / `Resource` /
  * `NotResource`, of each `Principal` / `NotPrincipal` key, and of a Condition
  * key (values ORed) are sets, so two orders of one list are the same policy.
- * {@link canonicalPolicy} takes either form — a string is parsed, an object is
- * taken in its JSON form — and sorts exactly those lists (the statements' own
- * order, and every other list, stays as written); {@link policiesEqual}
- * compares the two sides' canonical forms through that one helper. A principal
- * or action added or removed still differs; so does a duplicate value, since a
- * list is never de-duplicated.
+ * Services return them in a varying order from one read to the next, so a
+ * positional comparison reports an unchanged policy as drifted, and
+ * `--revert` cannot make it stable (the next read may flip it again).
+ * Measured instances:
  *
- * Scope is a measured per-type list ({@link unorderedPolicyDriftKeys}), like
- * `drift-verbatim-paths.ts`'s, whose services were measured to keep the
- * `Action` / `Resource` / Condition order as sent (go-to-k/cdkd#6852) and
- * whose reorders stay compared strictly. `AWS::Logs::Destination`
- * `DestinationPolicy` is not listed either: two `Principal.AWS` account ids
- * came back in the submitted order on 16 of 16 reads, through both
- * `DescribeDestinations` and Cloud Control. Add a row only after a measured
- * readback that reorders.
+ * - go-to-k/cdkd#7264: CloudWatch Logs, both on `AWS::Logs::ResourcePolicy`
+ *   `PolicyDocument` (a JSON string) and `AWS::Logs::LogGroup`
+ *   `ResourcePolicyDocument` (an object), a two-service `Principal.Service`.
+ * - go-to-k/cdkd#7761: IAM's `GetRole` on an `AWS::IAM::Role`
+ *   `AssumeRolePolicyDocument`, a two-service `Principal.Service` in both
+ *   orders across four back-to-back reads — a service go-to-k/cdkd#6852 had
+ *   measured to keep the order as sent.
  *
- * The comparison runs on canonical copies only: the comparator skips the key
- * when the canonical forms are equal, and on a difference it reports,
- * `--revert`s and `--accept`s the ORIGINAL values. A side that does not parse,
- * or is not a policy document (no `Statement`), is compared as before.
+ * A measured per-type list (the #7264 shape) therefore cannot close the class:
+ * a reorder is intermittent, so a measurement that sees none proves nothing,
+ * and the next unlisted holder phantom-drifts until a user hits it. Sorting a
+ * set list cannot hide a change either — an element added, removed or
+ * changed, and a duplicate (a list is never de-duplicated), still differ.
+ * So the rule is decided by SHAPE, not by type: wherever two values the
+ * comparator compares are both policy documents ({@link isPolicyDocument}), in
+ * either form (a JSON string the comparator parses, or an object) and at any
+ * depth (an inline `Policies[].PolicyDocument` included), it compares their
+ * {@link canonicalPolicyDocument} copies. The statements' own order, and every
+ * other list, stays as written.
+ *
+ * The verbatim-echo folds (`drift-verbatim-paths.ts`) sort the same lists
+ * through the same helper ({@link sortPolicyValues}), so a document differing
+ * by a fold AND a reorder is still one value.
+ *
+ * Comparison only: a difference is reported, `--revert`ed and `--accept`ed
+ * with the ORIGINAL values.
  */
 
 import { hasPlainPrototype, nullPrototypeRecord } from '../utils/own-keys.js';
-
-/**
- * Top-level properties, per resource type, holding a policy document (a JSON
- * string or an object) whose service returns its unordered lists in a
- * varying order.
- */
-const UNORDERED_POLICY_DRIFT_KEYS: Readonly<Record<string, readonly string[]>> = {
-  'AWS::Logs::ResourcePolicy': ['PolicyDocument'],
-  'AWS::Logs::LogGroup': ['ResourcePolicyDocument'],
-};
-
-const NONE: readonly string[] = [];
-
-/** The unordered-policy top-level keys of `resourceType`, or none. */
-export function unorderedPolicyDriftKeys(resourceType: string | undefined): readonly string[] {
-  return resourceType !== undefined && Object.hasOwn(UNORDERED_POLICY_DRIFT_KEYS, resourceType)
-    ? UNORDERED_POLICY_DRIFT_KEYS[resourceType]!
-    : NONE;
-}
 
 const UNORDERED_LIST_KEYS = new Set(['Action', 'NotAction', 'Resource', 'NotResource']);
 const PRINCIPAL_KEYS = new Set(['Principal', 'NotPrincipal']);
@@ -73,10 +47,42 @@ const PRINCIPAL_KEYS = new Set(['Principal', 'NotPrincipal']);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && hasPlainPrototype(value);
 
-/** A list of strings sorted; anything else (a scalar, a mixed list) as it is. */
-function sortedStringList(value: unknown): unknown {
-  if (!Array.isArray(value) || !value.every((el) => typeof el === 'string')) return value;
-  return [...(value as string[])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+const isStatement = (value: unknown): boolean =>
+  isRecord(value) && typeof value['Effect'] === 'string';
+
+/**
+ * True when `value` is an IAM policy document: an object whose own
+ * `Statement` is one statement or a non-empty list of them, each an object
+ * with a string `Effect`. The `Effect` requirement keeps out other grammars
+ * with a `Statement` member (a WAFv2 rule's `Statement` has none).
+ */
+export function isPolicyDocument(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value) || !Object.hasOwn(value, 'Statement')) return false;
+  const statement = value['Statement'];
+  return Array.isArray(statement)
+    ? statement.length > 0 && statement.every(isStatement)
+    : isStatement(statement);
+}
+
+/**
+ * A list of scalars (strings, numbers, booleans) sorted (a copy) by
+ * `sortKey` for a string, by its JSON form otherwise, ties by the JSON form;
+ * anything else (a scalar, a list holding an object or `null`) as it is. The
+ * one sort both the document comparison and the verbatim folds use. A list is
+ * never de-duplicated.
+ */
+export function sortPolicyValues(value: unknown, sortKey?: (s: string) => string): unknown {
+  const isScalar = (el: unknown): el is string | number | boolean =>
+    typeof el === 'string' || typeof el === 'number' || typeof el === 'boolean';
+  if (!Array.isArray(value) || value.length < 2 || !value.every(isScalar)) return value;
+  const keyed = (value as Array<string | number | boolean>).map((el) => {
+    const json = JSON.stringify(el);
+    return { el, json, k: typeof el === 'string' ? (sortKey ? sortKey(el) : el) : json };
+  });
+  keyed.sort((a, b) =>
+    a.k < b.k ? -1 : a.k > b.k ? 1 : a.json < b.json ? -1 : a.json > b.json ? 1 : 0
+  );
+  return keyed.map((e) => e.el);
 }
 
 function mapRecord(
@@ -91,12 +97,12 @@ function mapRecord(
 function canonicalStatement(statement: unknown): unknown {
   if (!isRecord(statement)) return statement;
   return mapRecord(statement, (key, member) => {
-    if (UNORDERED_LIST_KEYS.has(key)) return sortedStringList(member);
+    if (UNORDERED_LIST_KEYS.has(key)) return sortPolicyValues(member);
     if (PRINCIPAL_KEYS.has(key))
-      return isRecord(member) ? mapRecord(member, (_k, v) => sortedStringList(v)) : member;
+      return isRecord(member) ? mapRecord(member, (_k, v) => sortPolicyValues(v)) : member;
     if (key === 'Condition' && isRecord(member)) {
       return mapRecord(member, (_op, block) =>
-        isRecord(block) ? mapRecord(block, (_k, v) => sortedStringList(v)) : block
+        isRecord(block) ? mapRecord(block, (_k, v) => sortPolicyValues(v)) : block
       );
     }
     return member;
@@ -104,60 +110,14 @@ function canonicalStatement(statement: unknown): unknown {
 }
 
 /**
- * Serialize with every object's keys in sorted order, so two forms of one
- * document key the same way whatever order or whitespace they used.
+ * A copy of a policy document with the unordered IAM-grammar lists of each
+ * statement sorted; the statements' order and every other member unchanged.
  */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const bag = value as Record<string, unknown>;
-    const entries = Object.keys(bag)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k])}`);
-    return `{${entries.join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
-/**
- * The document in its JSON form: a string parsed, an object round-tripped
- * through JSON (what state persists: an `undefined` member gone, a `Date` its
- * ISO string, an own `__proto__` key kept). `undefined` when it is neither.
- */
-function jsonDocument(value: unknown): unknown {
-  try {
-    if (typeof value === 'string') return JSON.parse(value) as unknown;
-    if (isRecord(value)) return JSON.parse(JSON.stringify(value)) as unknown;
-  } catch {
-    // Not JSON (or not serializable): no document.
-  }
-  return undefined;
-}
-
-/**
- * The canonical serialization of a policy document — a JSON string or an
- * object — with its unordered IAM-grammar lists sorted; `undefined` when
- * `value` is not a JSON object with a `Statement`.
- */
-export function canonicalPolicy(value: unknown): string | undefined {
-  const document = jsonDocument(value);
-  if (!isRecord(document) || !Object.hasOwn(document, 'Statement')) return undefined;
-  return canonicalJson(
-    mapRecord(document, (key, member) => {
-      if (key !== 'Statement') return member;
-      return Array.isArray(member) ? member.map(canonicalStatement) : canonicalStatement(member);
-    })
-  );
-}
-
-/**
- * True when both values are policy documents equal up to the order of their
- * unordered lists (and JSON formatting), in the SAME form (two strings or two
- * objects). False otherwise — including a string against an object, and a side
- * that is no policy document — which leaves the plain comparison to decide.
- */
-export function policiesEqual(a: unknown, b: unknown): boolean {
-  if ((typeof a === 'string') !== (typeof b === 'string')) return false;
-  const left = canonicalPolicy(a);
-  return left !== undefined && left === canonicalPolicy(b);
+export function canonicalPolicyDocument(
+  document: Record<string, unknown>
+): Record<string, unknown> {
+  return mapRecord(document, (key, member) => {
+    if (key !== 'Statement') return member;
+    return Array.isArray(member) ? member.map(canonicalStatement) : canonicalStatement(member);
+  });
 }

@@ -525,7 +525,7 @@ s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean
 s3-asset-deploy	2026-11-29T12:58:24Z	PASS	54	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-bucket-policy-existing	2026-11-29T14:33:06Z	PASS	125	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-cloudfront	2026-12-05T08:34:16Z	PASS	296	verify.sh	PR #7752 sha 0c4c0ba0d (#7741); rc=0, orph clean
+s3-cloudfront	2026-12-05T13:45:11Z	PASS	406	verify.sh	PR #7763 sha 4da4200b8 (#7761); rc=0, orph clean
 s3-directory-bucket	2026-12-03T13:10:28Z	PASS	215	verify.sh	rc ok, orph clean (#7640 b3)
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep

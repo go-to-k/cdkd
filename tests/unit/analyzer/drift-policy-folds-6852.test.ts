@@ -4,9 +4,11 @@
  * return for what a template sent (measured 2026-11-23, us-east-1, plain
  * APIs), and nothing else. Each fold has a positive case (both directions)
  * and the boundary pairs that must stay different; the preserved-as-sent
- * behaviors (order, `"Sid": ""`, no Sid added) are pinned as negatives; a
- * seeded property test runs random statement pairs against an independent
- * oracle that knows only these folds.
+ * behaviors (statement order, `"Sid": ""`, no Sid added) are pinned as
+ * negatives. The set lists (`Action` / `Resource` / each principal key /
+ * Condition values) compare unordered since go-to-k/cdkd#7761. A seeded
+ * property test runs random statement pairs against an independent oracle
+ * that knows only these folds and that sort.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
@@ -74,7 +76,6 @@ describe.each(SHAPES)('M1 one-element list vs scalar (%s)', (_label, shape) => {
   );
   it.each([
     ['a two-element list vs a scalar', 'x:Y', ['x:Y', 'x:Z']],
-    ['a two-element list reordered', ['x:Y', 'x:Z'], ['x:Z', 'x:Y']],
     ['an empty list vs a scalar', 'x:Y', []],
     ['a one-element list of another value', 'x:Y', ['x:Z']],
   ])('reports %s', (_l, a, b) => {
@@ -83,6 +84,15 @@ describe.each(SHAPES)('M1 one-element list vs scalar (%s)', (_label, shape) => {
         BUCKET_POLICY,
         policy(shape({ ...base, Action: a })),
         policy(shape({ ...base, Action: b }))
+      )
+    ).toBe(true);
+  });
+  it('equates a two-element list reordered (#7761)', () => {
+    expect(
+      sameBothWays(
+        BUCKET_POLICY,
+        policy(shape({ ...base, Action: ['x:Y', 'x:Z'] })),
+        policy(shape({ ...base, Action: ['x:Z', 'x:Y'] }))
       )
     ).toBe(true);
   });
@@ -122,11 +132,17 @@ describe.each(SHAPES)('M2 bare account id vs its root ARN, Principal.AWS only (%
     ['a bare id under Service', 'Service', ACCOUNT, `arn:aws:iam::${ACCOUNT}:root`],
     ['a bare id under Federated', 'Federated', ACCOUNT, `arn:aws:iam::${ACCOUNT}:root`],
     ['a bare id under CanonicalUser', 'CanonicalUser', ACCOUNT, `arn:aws:iam::${ACCOUNT}:root`],
-    ['two ids reordered', 'AWS', [ACCOUNT, OTHER_ACCOUNT], [OTHER_ACCOUNT, ACCOUNT]],
   ])('reports %s', (_label, key, a, b) => {
     expect(differsBothWays(ROLE, withPrincipal(key, 'Principal', a), withPrincipal(key, 'Principal', b))).toBe(
       true
     );
+  });
+  it('equates two ids reordered, and a reordered bare id against its root ARN (#7761)', () => {
+    const w = (v: unknown) => withPrincipal('AWS', 'Principal', v);
+    expect(sameBothWays(ROLE, w([ACCOUNT, OTHER_ACCOUNT]), w([OTHER_ACCOUNT, ACCOUNT]))).toBe(true);
+    expect(
+      sameBothWays(ROLE, w([OTHER_ACCOUNT, ACCOUNT]), w([`arn:aws:iam::${ACCOUNT}:root`, OTHER_ACCOUNT]))
+    ).toBe(true);
   });
   it('does not equate a bare id with a root ARN outside a Principal position', () => {
     const resource = (v: string) => trust(shape({ ...base, Resource: v }));
@@ -164,6 +180,7 @@ describe.each(SHAPES)('M4 Condition number / boolean vs its String() form (%s)',
     [true, 'true'],
     [0, '0'],
     [[1.2, false], ['1.2', 'false']],
+    [[1.2, 2], ['2', '1.2']],
   ])('equates %j with %j', (a, b) => {
     expect(sameBothWays(BUCKET_POLICY, cond(a), cond(b))).toBe(true);
   });
@@ -174,7 +191,7 @@ describe.each(SHAPES)('M4 Condition number / boolean vs its String() form (%s)',
     [false, '0'],
     [1, 'true'],
     [1.2, ['1.2']],
-    [[1.2, 2], ['2', '1.2']],
+    [[1.2, 2], ['2', '1.3']],
   ])('reports %j vs %j', (a, b) => {
     expect(differsBothWays(BUCKET_POLICY, cond(a), cond(b))).toBe(true);
   });
@@ -245,7 +262,7 @@ describe('partition spelling of a root ARN', () => {
   });
 });
 
-describe('preserved as sent: kept strict (measured 2026-11-23)', () => {
+describe('set lists compare unordered (#7761)', () => {
   it.each([
     ['Action order', { ...base, Action: ['a:A', 'a:B'] }, { ...base, Action: ['a:B', 'a:A'] }],
     ['Resource order', { ...base, Resource: ['r1', 'r2'] }, { ...base, Resource: ['r2', 'r1'] }],
@@ -254,6 +271,13 @@ describe('preserved as sent: kept strict (measured 2026-11-23)', () => {
       { ...base, Condition: { StringEquals: { k: ['a', 'b'] } } },
       { ...base, Condition: { StringEquals: { k: ['b', 'a'] } } },
     ],
+  ])('equates %s', (_label, a, b) => {
+    expect(sameBothWays(BUCKET_POLICY, policy([a]), policy([b]))).toBe(true);
+  });
+});
+
+describe('preserved as sent: kept strict (measured 2026-11-23)', () => {
+  it.each([
     ['an empty Sid vs none', { ...base, Sid: '' }, base],
     ['a numeric Sid vs none', { ...base, Sid: '1' }, base],
   ])('reports %s', (_label, a, b) => {
@@ -302,7 +326,7 @@ describe('a reported difference carries the original values', () => {
  * An independent oracle applies only the four folds. Both directions must
  * hold: "no drift" if and only if oracle-equal.
  */
-describe('property: policy statements equal if and only if equal under the four folds', () => {
+describe('property: policy statements equal if and only if equal under the four folds and the set sort', () => {
   function rng(seed: number): () => number {
     let s = seed >>> 0;
     return () => {
@@ -367,9 +391,15 @@ describe('property: policy statements equal if and only if equal under the four 
     }
     return out;
   }
-  /** The oracle: the four folds, written independently of the comparator. */
+  /**
+   * The oracle: the four folds, then a sort of each set list (#7761), written
+   * independently of the comparator. An account fold maps to `ACCT:<id>`
+   * before the sort, so a bare id and its root ARN sort alike.
+   */
   function canon(s: Bag): string {
-    const one = (v: unknown) => (Array.isArray(v) && v.length === 1 ? v[0] : v);
+    const sorted = (v: unknown) =>
+      Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...(v as string[])].sort() : v;
+    const one = (v: unknown) => sorted(Array.isArray(v) && v.length === 1 ? v[0] : v);
     const out: Bag = {};
     for (const [key, v] of Object.entries(s)) {
       if (key === 'Effect') out[key] = (v as string).toLowerCase();
@@ -382,13 +412,13 @@ describe('property: policy statements equal if and only if equal under the four 
               ? x.replace(/^arn:aws:iam::(\d{12}):root$/, 'ACCT:$1').replace(/^(\d{12})$/, 'ACCT:$1')
               : x;
           const u = one(pv);
-          p[k] = Array.isArray(u) ? u.map(acct) : acct(u);
+          p[k] = Array.isArray(u) ? sorted(u.map(acct)) : acct(u);
         }
         out[key] = p;
       } else if (key === 'Condition') {
         const k = (v as Record<string, Bag>)['NumericLessThan']!['k'];
         const str = (x: unknown) => (typeof x === 'string' ? x : String(x));
-        out[key] = { NumericLessThan: { k: Array.isArray(k) ? k.map(str) : str(k) } };
+        out[key] = { NumericLessThan: { k: Array.isArray(k) ? sorted(k.map(str)) : str(k) } };
       } else out[key] = v;
     }
     return JSON.stringify(Object.keys(out).sort().map((k) => [k, out[k]]));

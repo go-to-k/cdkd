@@ -80,8 +80,14 @@ export class S3CloudFrontStack extends cdk.Stack {
       // Before that fix the header was silently dropped on create and WIPED
       // on update by the #1371 required-field fill; verify.sh asserts it
       // reaches AWS in Phase 1 AND survives the Phase 1.5 merge update.
+      // go-to-k/cdkd#7761: CloudFront returns an origin's headers in a varying
+      // order, so three of them make verify.sh's repeated drift reads see it.
       fallbackOrigin: new origins.HttpOrigin('fallback.example.com', {
-        customHeaders: { 'X-Cdkd-Test-Header': 'cdkd-integ' },
+        customHeaders: {
+          'X-Cdkd-Test-Header': 'cdkd-integ',
+          'X-Cdkd-Zed': 'z',
+          'X-Cdkd-Alpha': 'a',
+        },
       }),
       fallbackStatusCodes: [500, 502, 503, 504],
     });
@@ -182,6 +188,13 @@ export class S3CloudFrontStack extends cdk.Stack {
             id: 'legacy-custom',
             domainName: 'legacy.example.com',
             customOriginConfig: { originProtocolPolicy: 'https-only' },
+            // go-to-k/cdkd#7761: the measured instance (a legacy distribution's
+            // origin headers, read back in a varying order).
+            originCustomHeaders: [
+              { headerName: 'X-B', headerValue: 'b' },
+              { headerName: 'X-A', headerValue: 'a' },
+              { headerName: 'X-M', headerValue: 'm' },
+            ],
           },
         ],
         defaultCacheBehavior: {
@@ -215,6 +228,26 @@ export class S3CloudFrontStack extends cdk.Stack {
       },
     });
     new cdk.CfnOutput(this, 'LegacyDistributionId', { value: legacyDistribution.ref });
+
+    // go-to-k/cdkd#7761: IAM returns a trust policy's Principal.Service list in
+    // a varying order (6 of 6 GetRole reads differed from the order sent), and
+    // drift compared it by position. One statement holding the list (the L2
+    // CompositePrincipal writes a statement per service). Nothing assumes it.
+    const edgeRole = new iam.CfnRole(this, 'EdgeTrustRole', {
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: {
+              Service: ['lambda.amazonaws.com', 'edgelambda.amazonaws.com', 'states.amazonaws.com'],
+            },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      },
+    });
+    new cdk.CfnOutput(this, 'EdgeTrustRoleName', { value: edgeRole.ref });
 
     // Tag the distribution end-to-end so the cdkd `Tags` backfill (#609)
     // is exercised against real AWS — the property was SDK-unwired

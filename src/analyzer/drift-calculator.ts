@@ -35,7 +35,7 @@ import {
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
-import { policiesEqual, unorderedPolicyDriftKeys } from './drift-unordered-policy-normalize.js';
+import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
   canonicalPolicyFoldForm,
@@ -113,9 +113,9 @@ export interface PropertyDrift {
  * `options.resourceType` keeps that type's ORDER-SIGNIFICANT id/ARN lists
  * (Lambda `Layers`, go-to-k/cdkd#6761) out of the id/ARN sort, on both sides.
  * A caller comparing a resource type should always pass it: without it a
- * reordered list compares equal. It also names the type's policy documents
- * whose unordered lists are compared order-insensitively
- * (`unorderedPolicyDriftKeys`, go-to-k/cdkd#7264).
+ * reordered list compares equal. Two IAM policy documents, of any type, in
+ * either form and at any depth, compare with their unordered lists as sets
+ * (`deepEqual`, go-to-k/cdkd#7264, #7761).
  */
 export function calculateResourceDrift(
   stateProperties: Record<string, unknown>,
@@ -158,15 +158,8 @@ export function calculateResourceDrift(
   // (FunctionArn, RevisionId, ...) that the provider's wire-layer strip
   // doesn't bother filtering. Union-walk only makes sense one level
   // deeper, on map-shaped values (Environment.Variables, etc.).
-  const policyKeys = unorderedPolicyDriftKeys(options?.resourceType);
   for (const key of Object.keys(stateProperties)) {
     if (isIgnoredPath(key, ignore)) continue;
-    // go-to-k/cdkd#7264: a policy (string or object) whose service reorders its
-    // unordered lists between reads. Compared on canonical copies; a difference
-    // still reports (and reverts / accepts) the original values below.
-    if (policyKeys.includes(key) && policiesEqual(stateProperties[key], awsProperties[key])) {
-      continue;
-    }
     diffAt(key, stateProperties[key], awsProperties[key], drifts, ignore, union, unionPaths);
   }
   return drifts;
@@ -263,7 +256,8 @@ function diffAt(
   out: PropertyDrift[],
   ignorePaths: readonly string[],
   unionWalkObjects: boolean,
-  unionWalkPaths: readonly string[]
+  unionWalkPaths: readonly string[],
+  shadow?: { readonly state: unknown; readonly aws: unknown }
 ): void {
   // Compared and DESCENDED in JSON form (issue #3121 follow-up): a `Date` the
   // raw SDK readback carries now survives the canonicalizers by identity, and
@@ -282,6 +276,15 @@ function diffAt(
     awsForm = asStatementList(awsForm, stateForm);
   }
   if (deepEqual(stateForm, awsForm)) return;
+  // go-to-k/cdkd#7761: below two policy documents the walk carries their
+  // canonical copies (set lists sorted) as a SHADOW, and a child whose shadows
+  // are equal is no drift, so a real change beside a reorder reports only
+  // itself. The pushed values stay the originals.
+  if (shadow === undefined && isPolicyDocument(stateForm) && isPolicyDocument(awsForm)) {
+    shadow = { state: canonicalPolicyDocument(stateForm), aws: canonicalPolicyDocument(awsForm) };
+  } else if (shadow !== undefined && deepEqual(shadow.state, shadow.aws)) {
+    return;
+  }
   // go-to-k/cdkd#6852: inside a verbatim-echo document's `Statement`, the
   // spellings a service returns for what the template sent (a one-element
   // list as its scalar, an account id as its root ARN, `Effect` case, a
@@ -347,7 +350,8 @@ function diffAt(
         out,
         ignorePaths,
         unionWalkObjects,
-        unionWalkPaths
+        unionWalkPaths,
+        shadow === undefined ? undefined : childShadow(shadow, key)
       );
     }
     return;
@@ -412,8 +416,16 @@ function deepEqual(
     return a.every((v, i) => deepEqual(v, b[i], stringLeafEqual));
   }
 
-  const aObj = a as Record<string, unknown>;
-  const bObj = b as Record<string, unknown>;
+  let aObj = a as Record<string, unknown>;
+  let bObj = b as Record<string, unknown>;
+  // go-to-k/cdkd#7264, #7761: two IAM policy documents (a parsed JSON string
+  // lands here too, via jsonDocumentStringsEqual) compare with their
+  // unordered lists sorted: services return a Principal list in a varying
+  // order. Decided by shape, for every type; the copies are compared only.
+  if (isPolicyDocument(aObj) && isPolicyDocument(bObj)) {
+    aObj = canonicalPolicyDocument(aObj);
+    bObj = canonicalPolicyDocument(bObj);
+  }
   const aKeys = definedKeys(aObj);
   if (aKeys.length !== definedKeys(bObj).length) return false;
   for (const key of aKeys) {
@@ -656,6 +668,18 @@ function policyFoldsEqual(
     canonicalPolicyFoldForm(path, awsForm, verbatimKeys),
     policyFoldLeafEqual
   );
+}
+
+/** The shadow pair one key down (a side that is no object yields `undefined`). */
+function childShadow(
+  shadow: { readonly state: unknown; readonly aws: unknown },
+  key: string
+): { readonly state: unknown; readonly aws: unknown } | undefined {
+  const at = (v: unknown): unknown =>
+    v !== null && typeof v === 'object' && !Array.isArray(v)
+      ? (v as Record<string, unknown>)[key]
+      : undefined;
+  return { state: at(shadow.state), aws: at(shadow.aws) };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

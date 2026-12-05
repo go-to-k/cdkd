@@ -379,6 +379,67 @@ if [ "${BP_CLEAN}" != "1" ] || [ "${BP_DRIFTED}" != "0" ]; then
 fi
 echo "    OK: S3::BucketPolicy reports clean on a fresh deploy — OAI principal phantom drift (#872) CLOSED"
 
+# --- Assertion: repeated drift reads stay clean in any list order (#7761) ---
+# IAM returns the EdgeTrustRole trust policy's Principal.Service list, and
+# CloudFront an origin's custom headers, in a varying order (us-east-1,
+# 2026-12-05: 6 of 6 GetRole reads of three services differed from the order
+# sent; 6 of 8 GetDistributionConfig reads reordered three headers). Before
+# the fix drift compared both lists by position, so a read whose order
+# differed from the deploy-time baseline reported drift. Five reads of three
+# three-element lists make an all-clean pre-fix run vanishingly unlikely. Each
+# list's orders are collected per list, the role's starting from its recorded
+# baseline and each header list's from its declared (sent) order; a run where every list kept one order (so no reorder was compared)
+# proves nothing and FAILs.
+EDGE_ROLE=$(echo "${STATE}" | jq -r '.outputs.EdgeTrustRoleName // empty')
+if [ -z "${EDGE_ROLE}" ] || [ -z "${LEGACY_ID}" ]; then
+  echo "FAIL: #7761 premise: no EdgeTrustRoleName output (got '${EDGE_ROLE}') or no legacy distribution" >&2
+  exit 1
+fi
+echo "==> Reading cdkd drift five times: the role and both distributions stay clean whatever order AWS returns (#7761)"
+ROLE_BASELINE=$(echo "${STATE}" | jq -c '[.resources | to_entries[] | select(.key == "EdgeTrustRole") | (.value.observedProperties // .value.properties).AssumeRolePolicyDocument.Statement[0].Principal.Service] | .[0] // empty')
+ROLE_SEEN="${ROLE_BASELINE}"$'\n'
+# The declared (sent) header order counts as one order for each distribution,
+# as the role's recorded baseline does: an AWS fixed order that differs from
+# the sent one is then a second order.
+SENT_HDR_JQ='[.resources | to_entries[] | select(.value.resourceType == "AWS::CloudFront::Distribution" and .value.physicalId == $id) | .value.properties.DistributionConfig.Origins[] | select((.OriginCustomHeaders // []) | length > 1) | [.OriginCustomHeaders[].HeaderName]] | select(length > 0)'
+L2_SENT=$(echo "${STATE}" | jq -c --arg id "${DIST_ID}" "${SENT_HDR_JQ}")
+LEGACY_SENT=$(echo "${STATE}" | jq -c --arg id "${LEGACY_ID}" "${SENT_HDR_JQ}")
+L2_SEEN="${L2_SENT}"$'\n'
+LEGACY_SEEN="${LEGACY_SENT}"$'\n'
+for i in 1 2 3 4 5; do
+  ROLE_ORDER=$(aws iam get-role --role-name "${EDGE_ROLE}" --query 'Role.AssumeRolePolicyDocument.Statement[0].Principal.Service' --output json </dev/null | jq -c .)
+  HDR_ORDER=$(aws cloudfront get-distribution-config --id "${DIST_ID}" --region "${REGION}" --output json </dev/null \
+    | jq -c '[.DistributionConfig.Origins.Items[] | select(.CustomHeaders.Quantity > 1) | [.CustomHeaders.Items[].HeaderName]]')
+  LEGACY_HDR_ORDER=$(aws cloudfront get-distribution-config --id "${LEGACY_ID}" --region "${REGION}" --output json </dev/null \
+    | jq -c '[.DistributionConfig.Origins.Items[] | select(.CustomHeaders.Quantity > 1) | [.CustomHeaders.Items[].HeaderName]]')
+  ROLE_SEEN="${ROLE_SEEN}${ROLE_ORDER}"$'\n'
+  L2_SEEN="${L2_SEEN}${HDR_ORDER}"$'\n'
+  LEGACY_SEEN="${LEGACY_SEEN}${LEGACY_HDR_ORDER}"$'\n'
+  set +e
+  DRIFT_JSON=$(node "${LOCAL_DIST}" drift "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --json 2>/dev/null)
+  set -e
+  BAD=$(echo "${DRIFT_JSON}" | jq -c '[.[].drifted[] | select(.type == "AWS::CloudFront::Distribution" or .type == "AWS::IAM::Role") | {logicalId, paths: [.changes[].path]}]')
+  ROLE_CLEAN=$(echo "${DRIFT_JSON}" | jq '[.[].clean[] | select(.logicalId == "EdgeTrustRole")] | length')
+  DISTS_CLEAN=$(echo "${DRIFT_JSON}" | jq '[.[].clean[] | select(.type == "AWS::CloudFront::Distribution")] | length')
+  if [ "${BAD}" != "[]" ] || [ "${ROLE_CLEAN}" != "1" ] || [ "${DISTS_CLEAN}" != "2" ]; then
+    echo "FAIL: drift read ${i} reported ${BAD} (EdgeTrustRole clean matches=${ROLE_CLEAN}, distributions clean=${DISTS_CLEAN} of 2); a list AWS returned in another order read as drift (#7761). Live orders just before it: role=${ROLE_ORDER} l2=${HDR_ORDER} legacy=${LEGACY_HDR_ORDER}" >&2
+    exit 1
+  fi
+  echo "    read ${i} clean (role ${ROLE_ORDER}, L2 headers ${HDR_ORDER}, legacy headers ${LEGACY_HDR_ORDER})"
+done
+distinct() { printf '%s' "$1" | sort -u | grep -c . || true; }
+ROLE_N=$(distinct "${ROLE_SEEN}")
+L2_N=$(distinct "${L2_SEEN}")
+LEGACY_N=$(distinct "${LEGACY_SEEN}")
+if [ -z "${ROLE_BASELINE}" ] || { [ "${ROLE_N}" -lt 2 ] && [ "${L2_N}" -lt 2 ] && [ "${LEGACY_N}" -lt 2 ]; }; then
+  echo "FAIL: #7761 arm is vacuous: no list was read in a second order (role baseline '${ROLE_BASELINE}', orders seen: role ${ROLE_N}, L2 headers ${L2_N}, legacy headers ${LEGACY_N})" >&2
+  exit 1
+fi
+echo "    OK: orders seen over five reads: role ${ROLE_N} (with its baseline), L2 headers ${L2_N}, legacy headers ${LEGACY_N} (each with its sent order); every drift read clean (#7761)"
+
 # --- Assertion: cdkd drift DETECTS an out-of-band console-style change ---
 # Mutate the distribution Comment via update-distribution (the console path)
 # and assert cdkd drift now exits 1 and names the changed key.
@@ -650,6 +711,7 @@ echo "    OK: legacy CloudFront distribution is gone (#7741)"
 # and the public key only once the key group is gone (#5393 arm).
 assert_gone "CloudFront key group ${KG_ID} still exists after destroy" aws cloudfront get-key-group --id "${KG_ID}"
 assert_gone "CloudFront public key ${PK_ID} still exists after destroy" aws cloudfront get-public-key --id "${PK_ID}"
+assert_gone "IAM role ${EDGE_ROLE} still exists after destroy (#7761)" aws iam get-role --role-name "${EDGE_ROLE}"
 echo "    OK: CloudFront key group and public key are gone"
 
 # go-to-k/cdkd#6854: the two log buckets.

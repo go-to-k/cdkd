@@ -55,7 +55,7 @@
  * object shape — which is what `AWS::S3::BucketPolicy` and the other
  * `PolicyDocument`-typed properties carry in cdkd state. (The ORDER of a string
  * policy's unordered lists is compared on parsed copies, never re-serialized,
- * for the types `drift-unordered-policy-normalize.ts` declares, go-to-k/cdkd#7264.)
+ * on every policy document, `drift-unordered-policy-normalize.ts`, go-to-k/cdkd#7264, #7761.)
  *
  * The two rewrite walks rebuild onto a NULL-prototype record and return a
  * non-plain object by identity, for the reason `drift-normalize.ts`'s header

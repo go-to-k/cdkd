@@ -2947,9 +2947,9 @@ describe('CloudFrontDistributionProvider', () => {
     });
 
     it('declares GeoRestriction.Locations as an unordered set (CloudFront does not preserve submission order)', () => {
-      expect(provider.getDriftUnorderedPaths('AWS::CloudFront::Distribution')).toEqual([
-        'DistributionConfig.Restrictions.GeoRestriction.Locations',
-      ]);
+      expect(provider.getDriftUnorderedPaths('AWS::CloudFront::Distribution')).toContain(
+        'DistributionConfig.Restrictions.GeoRestriction.Locations[]'
+      );
       expect(provider.getDriftUnorderedPaths('AWS::S3::Bucket')).toEqual([]);
     });
 
