@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import {
   AuthenticationMethod,
   ConfluentSchemaRegistry,
@@ -56,6 +57,12 @@ import {
  * `ProvisionedPollerConfig: {}`); cdkd used to leave all three live. It also
  * declares `MaximumRetryAttempts` / `MaximumRecordAgeInSeconds` as -1, which AWS
  * accepts on leaving provisioned mode; with the kept 3 / 3600 it refuses (#7301).
+ * The UPDATE / REMOVAL phases turn `BisectBatchOnFunctionError` on; DEFAULTS
+ * declares it `false`, and CDKD_TEST_ESM_BISECT_7727=drop omits it instead,
+ * which CloudFormation fails and cdkd must refuse (go-to-k/cdkd#7727).
+ * CDKD_TEST_ESM_ROLLBACK_7727 (on the Phase 1 env) enters provisioned mode with
+ * Bisect, retry 3 and record age 3600 beside an always-failing queue, so the
+ * automatic rollback must leave provisioned mode again (go-to-k/cdkd#7727).
  *
  * Issue #5356, in every phase: a declared `MaximumBatchingWindowInSeconds: 0`
  * (cdkd dropped it on create, leaving AWS's 500 ms default, which reads back
@@ -159,6 +166,31 @@ export class LambdaEsmSelfManagedKafkaStack extends cdk.Stack {
     if (isDefaults) {
       cfnEsm.addPropertyOverride('MaximumRetryAttempts', -1);
       cfnEsm.addPropertyOverride('MaximumRecordAgeInSeconds', -1);
+    }
+    // go-to-k/cdkd#7727 (CloudFormation A/B): Bisect is on while provisioned
+    // mode is (UPDATE / REMOVAL; Lambda needs a finite retry count beside it,
+    // which those phases hold). Leaving provisioned mode with Bisect removed
+    // fails in CloudFormation, which sends no Bisect, and Lambda refuses to
+    // leave provisioned mode while it is on; cdkd refuses it before any call
+    // (CDKD_TEST_ESM_BISECT_7727=drop). The DEFAULTS phase declares `false`, the
+    // remedy both accept.
+    if (isUpdate && !isDefaults) cfnEsm.addPropertyOverride('BisectBatchOnFunctionError', true);
+    if (isDefaults && process.env.CDKD_TEST_ESM_BISECT_7727 !== 'drop') {
+      cfnEsm.addPropertyOverride('BisectBatchOnFunctionError', false);
+    }
+    // go-to-k/cdkd#7727, the restore direction (CDKD_TEST_ESM_ROLLBACK_7727 on
+    // the Phase 1 env): the mapping enters provisioned mode with Bisect on and a
+    // finite retry count / record age, then a sibling queue whose create always
+    // fails (SQS refuses a retention under 60 s) triggers the automatic
+    // rollback. Its replay leaves provisioned mode, which Lambda accepts only
+    // with Bisect false and both numerics at -1 in the same call.
+    if (!isUpdate && process.env.CDKD_TEST_ESM_ROLLBACK_7727 === 'true') {
+      cfnEsm.addPropertyOverride('ProvisionedPollerConfig', { MinimumPollers: 1, MaximumPollers: 2 });
+      cfnEsm.addPropertyOverride('BisectBatchOnFunctionError', true);
+      cfnEsm.addPropertyOverride('MaximumRetryAttempts', 3);
+      cfnEsm.addPropertyOverride('MaximumRecordAgeInSeconds', 3600);
+      const fail = new sqs.CfnQueue(this, 'Fail7727', { messageRetentionPeriod: 10 });
+      fail.addDependency(cfnEsm);
     }
 
     // Issue #3850: the L1 interface may not know the member, so an override.

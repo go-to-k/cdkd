@@ -17,6 +17,11 @@
 # Phases:
 #   1. Deploy. Assert the ESM exists and AWS reports the endpoints under the
 #      SDK enum key with both broker strings.
+#   1r. CDKD_TEST_ESM_ROLLBACK_7727=true: enter provisioned mode with Bisect on,
+#      retry 3 and record age 3600 beside a queue that fails to create. Assert
+#      the automatic rollback leaves provisioned mode (PPC absent, Bisect false,
+#      -1 / -1) on the same UUID (go-to-k/cdkd#7727: the replay sent no reset
+#      and Lambda refused it).
 #   2. Re-deploy with CDKD_TEST_UPDATE=true (batchSize 10 -> 20, provisioned
 #      mode, and a schema registry ADDED to SelfManagedKafkaEventSourceConfig).
 #      Assert the UUID is unchanged (in-place UpdateEventSourceMapping, no
@@ -28,11 +33,17 @@
 #      The MaximumRetryAttempts / MaximumRecordAgeInSeconds Phase 2 added leave
 #      too: assert AWS keeps 3 / 3600, as CloudFormation does, and cdkd names
 #      them as kept (issue #1160).
+#   2c-. The same DEFAULTS deploy with CDKD_TEST_ESM_BISECT_7727=drop: the
+#      BisectBatchOnFunctionError: true Phase 2 added leaves together with the
+#      poller config. Assert the deploy FAILS naming the declared-false remedy
+#      and AWS keeps provisioned mode and Bisect (go-to-k/cdkd#7727:
+#      CloudFormation fails this update; cdkd warned "kept" and AWS refused).
 #   2c. Re-deploy with CDKD_TEST_ESM_DEFAULTS=true too: batchSize, the poller
 #      config and the LoggingConfig leave the template. Assert AWS reset them
 #      as CloudFormation does: BatchSize 100, no poller config, no LoggingConfig
 #      (issue #1160). It declares MaximumRetryAttempts / MaximumRecordAgeInSeconds
-#      as -1 too, a shape AWS accepts when leaving provisioned mode (issue #7301).
+#      as -1 too, a shape AWS accepts when leaving provisioned mode (issue #7301),
+#      and BisectBatchOnFunctionError: false, the #7727 remedy: assert it reads false.
 #   2d. Re-deploy with CDKD_TEST_ESM_TOPIC=true too: the topic changes, which
 #      UpdateEventSourceMapping cannot carry and CloudFormation refuses. Assert
 #      the deploy FAILS naming Topics, and AWS keeps the mapping and its topic
@@ -297,6 +308,56 @@ wait_settled() { # usage: wait_settled [uuid]; defaults to the first mapping
   [ -z "${settled}" ] && { echo "FAIL: ESM ${uuid} never reached Enabled/Disabled (last State=${state})" >&2; return 1; }
   echo "    ESM settled (State=${state})"
 }
+# --- Phase 1r: automatic rollback out of provisioned mode (go-to-k/cdkd#7727)
+# The deploy puts the mapping in provisioned mode with Bisect on, retry 3 and
+# record age 3600, then a sibling queue fails to create. The rollback replays
+# the Phase 1 record, which declares none of them. Lambda refuses to leave
+# provisioned mode while Bisect is on or either numeric is finite (measured), so
+# before the fix the replay failed and the mapping stayed provisioned.
+echo "==> Phase 1r: CDKD_TEST_ESM_ROLLBACK_7727=true (enter provisioned mode beside a failing queue; the rollback must leave it)"
+wait_settled || { echo "FAIL: waiting for ESM ${UUID_P1} to settle failed" >&2; exit 1; }
+RB_LOG="$(mktemp)"
+RB_RC=0
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_ESM_DEFAULTS -u CDKD_TEST_ESM_TOPIC -u CDKD_TEST_ESM_MODE CDKD_TEST_ESM_ROLLBACK_7727=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${RB_LOG}" 2>&1 || RB_RC=$?
+if [ "${RB_RC}" = "0" ]; then
+  echo "FAIL: the Phase 1r deploy succeeded; its queue (retention 10 s) must fail to create" >&2
+  tail -n 40 "${RB_LOG}" >&2
+  rm -f "${RB_LOG}"
+  exit 1
+fi
+RB_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${RB_LOG}")"
+# Discriminating, since the end state equals Phase 1's: the queue's create is
+# what failed, and the replay reverted the mapping's forward update.
+if ! grep -qF 'Failed to create SQS queue Fail7727' <<<"${RB_PLAIN}"; then
+  echo "FAIL: the Phase 1r deploy failed (exit ${RB_RC}) without the Fail7727 queue's create failure" >&2
+  tail -n 40 "${RB_LOG}" >&2
+  rm -f "${RB_LOG}"
+  exit 1
+fi
+if ! grep -qE 'Rollback: .?FnKafkaEventSource[A-Za-z0-9]*.? restored successfully' <<<"${RB_PLAIN}"; then
+  echo "FAIL: the Phase 1r rollback did not restore the Kafka mapping (go-to-k/cdkd#7727)" >&2
+  grep -F 'Rollback' <<<"${RB_PLAIN}" >&2 || true
+  rm -f "${RB_LOG}"
+  exit 1
+fi
+if grep -qF 'Rollback failed for' "${RB_LOG}"; then
+  echo "FAIL: the automatic rollback out of provisioned mode failed (go-to-k/cdkd#7727)" >&2
+  grep -F 'Rollback failed for' "${RB_LOG}" >&2
+  rm -f "${RB_LOG}"
+  exit 1
+fi
+rm -f "${RB_LOG}"
+wait_settled || { echo "FAIL: waiting for ESM ${UUID_P1} to settle failed" >&2; exit 1; }
+RB_P1="$(aws lambda get-event-source-mapping --uuid "${UUID_P1}" --region "${REGION}" --output json \
+  | jq -r '"\(.ProvisionedPollerConfig // "ABSENT") \(.BisectBatchOnFunctionError) \(.MaximumRetryAttempts) \(.MaximumRecordAgeInSeconds)"')"
+if [ "$(esm_uuid)" != "${UUID_P1}" ] || [ "${RB_P1}" != "ABSENT false -1 -1" ]; then
+  echo "FAIL: after the rollback, ESM reads PPC / Bisect / retry / age '${RB_P1}', expected 'ABSENT false -1 -1' on ${UUID_P1} (go-to-k/cdkd#7727)" >&2
+  exit 1
+fi
+echo "    OK: the rollback left provisioned mode (Bisect false, retry and record age -1)"
+
 echo "==> Phase 2: wait for the ESM to settle, then re-deploy with CDKD_TEST_UPDATE=true (batchSize 10 -> 20)"
 wait_settled || { echo "FAIL: waiting for ESM ${UUID_P1} to settle failed" >&2; exit 1; }
 wait_settled "${QUEUE_UUID_P1}" || { echo "FAIL: waiting for ESM ${QUEUE_UUID_P1} to settle failed" >&2; exit 1; }
@@ -365,6 +426,14 @@ if [ "${RETRY_P2}" != "3 3600" ]; then
 fi
 echo "    OK: the added MaximumRetryAttempts / MaximumRecordAgeInSeconds reached AWS"
 
+# The Bisect this phase turned on, the baseline Phase 2c- / 2c remove (#7727).
+BISECT_P2="$(esm_json | jq -r '.BisectBatchOnFunctionError')"
+if [ "${BISECT_P2}" != "true" ]; then
+  echo "FAIL: after update, BisectBatchOnFunctionError read '${BISECT_P2}', expected 'true' (go-to-k/cdkd#7727 baseline)" >&2
+  exit 1
+fi
+echo "    OK: BisectBatchOnFunctionError true reached AWS"
+
 # Belt-and-braces only, for the reason Phase 1.5 gives: the baseline is the
 # readback captured by this same deploy. The AWS assertions above are the proof.
 DRIFT_RC=0
@@ -432,6 +501,43 @@ if [ "${MIN_POLLERS_P3}" != "1" ] || [ "${BATCH_P3}" != "20" ] || [ "${LOG_P3}" 
 fi
 echo "    OK: the schema registry was removed; provisioned mode, batchSize 20 and the LoggingConfig stayed"
 
+# --- Phase 2c-: Bisect removed while leaving provisioned mode (go-to-k/cdkd#7727)
+# CloudFormation A/B: it sent `ProvisionedPollerConfig: {}` and no Bisect, and
+# Lambda refused ("BisectBatchOnFunctionError is only available for
+# provisioned mode"), failing the update. cdkd used to warn that the value was
+# kept and then hit the same refusal. It must now refuse before any call,
+# naming the declared-false remedy Phase 2c deploys.
+echo "==> Phase 2c-: re-deploy with CDKD_TEST_ESM_DEFAULTS=true CDKD_TEST_ESM_BISECT_7727=drop (must be refused)"
+BISECT_LOG="$(mktemp)"
+BISECT_RC=0
+env -u CDKD_TEST_ESM_TOPIC -u CDKD_TEST_ESM_MODE CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true CDKD_TEST_ESM_BISECT_7727=drop \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${BISECT_LOG}" 2>&1 || BISECT_RC=$?
+if [ "${BISECT_RC}" = "0" ]; then
+  echo "FAIL: removing Bisect while leaving provisioned mode deployed (exit 0); CloudFormation fails it (go-to-k/cdkd#7727)" >&2
+  tail -n 40 "${BISECT_LOG}" >&2
+  rm -f "${BISECT_LOG}"
+  exit 1
+fi
+if ! grep -qF 'BisectBatchOnFunctionError: true cannot be removed in the same update that leaves provisioned mode' "${BISECT_LOG}" \
+  || ! grep -qF 'Declare BisectBatchOnFunctionError: false in this update instead' "${BISECT_LOG}"; then
+  # The remedy names only Bisect here: this template already declares
+  # MaximumRetryAttempts / MaximumRecordAgeInSeconds -1 (the #7301 shape), and
+  # Phase 2c deploys exactly that remedy.
+  echo "FAIL: the Phase 2c- deploy failed (exit ${BISECT_RC}) without cdkd's refusal naming the remedy (go-to-k/cdkd#7727)" >&2
+  tail -n 40 "${BISECT_LOG}" >&2
+  rm -f "${BISECT_LOG}"
+  exit 1
+fi
+rm -f "${BISECT_LOG}"
+wait_settled || { echo "FAIL: waiting for ESM ${UUID_P1} to settle failed" >&2; exit 1; }
+BISECT_P3B="$(esm_json | jq -r '"\(.BisectBatchOnFunctionError) \(.ProvisionedPollerConfig.MinimumPollers // "")"')"
+if [ "$(esm_uuid)" != "${UUID_P1}" ] || [ "${BISECT_P3B}" != "true 1" ]; then
+  echo "FAIL: after the refused Bisect removal, AWS holds Bisect / MinimumPollers '${BISECT_P3B}', expected 'true 1' on ESM ${UUID_P1}" >&2
+  exit 1
+fi
+echo "    OK: the Bisect removal was refused naming the remedy; AWS kept provisioned mode and Bisect"
+
 # --- Phase 2c: remove batchSize, the poller config and the LoggingConfig -----
 # The mapping still holds the MaximumRetryAttempts / MaximumRecordAgeInSeconds
 # Phase 2b kept. AWS accepted clearing the poller config with `{}` while they
@@ -460,7 +566,12 @@ if [ "${RETRY_P4}" != "-1 -1" ]; then
   echo "FAIL: after declaring them -1 while leaving provisioned mode, MaximumRetryAttempts / MaximumRecordAgeInSeconds read '${RETRY_P4}', expected '-1 -1' (issue #7301)" >&2
   exit 1
 fi
-echo "    OK: BatchSize reset to 100; the poller config and the LoggingConfig were cleared; the retry settings read -1 / -1"
+BISECT_P4="$(printf '%s' "${ESM_P4}" | jq -r '.BisectBatchOnFunctionError')"
+if [ "${BISECT_P4}" != "false" ]; then
+  echo "FAIL: after declaring BisectBatchOnFunctionError false while leaving provisioned mode, it reads '${BISECT_P4}' (go-to-k/cdkd#7727)" >&2
+  exit 1
+fi
+echo "    OK: BatchSize reset to 100; the poller config and the LoggingConfig were cleared; the retry settings read -1 / -1; Bisect reads false"
 
 # --- Phase 2d: a Topics change is refused (issue #5356) ----------------------
 # UpdateEventSourceMapping takes no Topics and CloudFormation refuses the change

@@ -11834,6 +11834,7 @@
         "kinesis-stream-mode-switch",
         "lambda-config-field-removal",
         "lambda-destinations",
+        "lambda-esm-self-managed-kafka",
         "lambda-event-invoke-config-update",
         "lambda-url-authtype-replay",
         "local-aws-emulator",
@@ -12126,6 +12127,9 @@
         "lambda-destinations": [
           "l2",
           "literal"
+        ],
+        "lambda-esm-self-managed-kafka": [
+          "l1"
         ],
         "lambda-event-invoke-config-update": [
           "l1",

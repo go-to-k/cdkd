@@ -76,7 +76,7 @@ export interface CombinedRow {
 }
 
 /** Exactly the number of `UNMEASURED_COMBINED` rows below; only ever lowered. */
-export const MAX_COMBINED_UNMEASURED = 1;
+export const MAX_COMBINED_UNMEASURED = 0;
 
 /** This file, as a failure message names it. */
 export const COMBINED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-combined-removals.ts';
@@ -358,14 +358,6 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     'FileSystemPolicy+BypassPolicyLockoutSafetyCheck': {
       evidence: `${BY_DESIGN}the flag rides only PutFileSystemPolicy, and the removed policy is deleted instead`,
       skips: ['PutFileSystemPolicyCommand ["FileSystemId"] "fs-12345678"'],
-    },
-  },
-  'AWS::Lambda::EventSourceMapping': {
-    // go-to-k/cdkd#7727: the Kafka Bisect reset is skipped when provisioned
-    // mode is removed in the same update, on an unmeasured assumption.
-    'ProvisionedPollerConfig+BisectBatchOnFunctionError': {
-      evidence: UNMEASURED_COMBINED,
-      skips: ['UpdateEventSourceMappingCommand ["BisectBatchOnFunctionError"] false'],
     },
   },
 };
