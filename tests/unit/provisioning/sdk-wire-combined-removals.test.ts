@@ -133,14 +133,22 @@ describe('skippedResetUnits', () => {
   });
 });
 
-// Every resource type a wire suite probes, read from the case sources: the
-// suites' case lists live in several test files, some of them under vi.mock.
+// Every resource type a wire suite probes, read from the case sources (the
+// `sdk-wire-cases*.ts` lists and the cases the `sdk-wire-coverage*.test.ts`
+// suites define inline), from code lines only: the lists live in several test
+// files, some of them under vi.mock, so no one process holds them all. Other
+// `sdk-wire-*` files name types they never pass to `describeWireCases`.
 const casedTypes = (): Set<string> => {
   const dir = fileURLToPath(new URL('.', import.meta.url));
   const types = new Set<string>();
-  for (const file of readdirSync(dir).filter((f) => /^sdk-wire-.*\.ts$/.test(f))) {
+  const sources = readdirSync(dir).filter((f) =>
+    /^sdk-wire-(cases.*\.ts|coverage.*\.test\.ts)$/.test(f)
+  );
+  for (const file of sources) {
+    // A property on a line of its own, indented by spaces alone: a comment
+    // line, which starts `//` or `*`, never matches.
     for (const m of readFileSync(join(dir, file), 'utf8').matchAll(
-      /resourceType: '(AWS::\w+::\w+)'/g
+      /^ *resourceType: '(AWS::\w+::\w+)',$/gm
     )) {
       types.add(m[1]!);
     }
@@ -160,9 +168,8 @@ describe('the combined-removal ledger', () => {
         expect(row.evidence, `${type} ${key}`).toMatch(
           new RegExp(`^(#[1-9]\\d*|${UNMEASURED_COMBINED}|${BY_DESIGN}\\S.{20,})$`)
         );
-        // Every row pins what it skips, each member once.
+        // Every row pins what it skips.
         expect(row.skips.length, `${type} ${key}`).toBeGreaterThan(0);
-        expect(new Set(row.skips).size, `${type} ${key}`).toBe(row.skips.length);
       }
     }
   });
@@ -176,6 +183,10 @@ describe('the combined-removal ledger', () => {
     expect(unpinnedCombinedRemovals(type, { [key]: [...pinned, extra] })).toEqual({
       [key]: [extra],
     });
+    // A multiset: a pinned member skipped one more time is a surplus skip.
+    expect(unpinnedCombinedRemovals(type, { [key]: [...pinned, pinned[0]!] })).toEqual({
+      [key]: [pinned[0]],
+    });
     // A pair with no row: every member it skips.
     expect(unpinnedCombinedRemovals(type, { 'Name+Mode2': [extra] })).toEqual({
       'Name+Mode2': [extra],
@@ -186,11 +197,20 @@ describe('the combined-removal ledger', () => {
     const type = 'AWS::EFS::FileSystem';
     const key = 'FileSystemPolicy+BypassPolicyLockoutSafetyCheck';
     const pinned = COMBINED_REMOVALS[type]![key]!.skips;
-    expect(staleCombinedRemovals(type, new Map([[key, new Set(pinned)]]))).toEqual({});
+    const seen = (units: readonly string[], n: number) =>
+      new Map([[key, new Map(units.map((u) => [u, n]))]]);
+    expect(staleCombinedRemovals(type, seen(pinned, 1))).toEqual({});
     expect(staleCombinedRemovals(type, new Map())).toEqual({ [key]: [...pinned] });
-    expect(staleCombinedRemovals(type, new Map([[key, new Set<string>()]]))).toEqual({
-      [key]: [...pinned],
-    });
+    expect(staleCombinedRemovals(type, seen([], 1))).toEqual({ [key]: [...pinned] });
+    // A member pinned twice that no bag skips twice any more is stale once.
+    const twice = { ...COMBINED_REMOVALS[type]![key]!, skips: [...pinned, ...pinned] };
+    COMBINED_REMOVALS[type]![key] = twice;
+    try {
+      expect(staleCombinedRemovals(type, seen(pinned, 1))).toEqual({ [key]: [...pinned] });
+      expect(staleCombinedRemovals(type, seen(pinned, 2))).toEqual({});
+    } finally {
+      COMBINED_REMOVALS[type]![key] = { ...twice, skips: pinned };
+    }
   });
 
   it('lists only resource types a wire suite probes', () => {
@@ -198,6 +218,8 @@ describe('the combined-removal ledger', () => {
     // stay forever.
     const cased = casedTypes();
     expect(cased.has('AWS::SNS::Subscription')).toBe(true);
+    // Named only by a read-refuse test, which runs no wire case.
+    expect(cased.has('AWS::EC2::SubnetNetworkAclAssociation')).toBe(false);
     for (const type of Object.keys(COMBINED_REMOVALS)) expect(cased.has(type), type).toBe(true);
   });
 

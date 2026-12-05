@@ -68,7 +68,10 @@ export type CombinedEvidence =
 /** A ledger row: why the pair skips, and exactly the members it skips. */
 export interface CombinedRow {
   evidence: CombinedEvidence;
-  /** The skipped members (`skippedResetUnits`, de-duplicated), across every bag. */
+  /**
+   * The skipped members (`skippedResetUnits`), a multiset: each member as
+   * many times as the bag skipping it most often skips it.
+   */
   skips: readonly string[];
 }
 
@@ -186,10 +189,18 @@ export function skippedResetUnits(runs: CombinedRuns): string[] {
   );
 }
 
+/** How many times each member occurs in `units`. */
+function counted(units: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const unit of units) out.set(unit, (out.get(unit) ?? 0) + 1);
+  return out;
+}
+
 /**
  * The flagged pairs of `resourceType` this file does not account for: a pair
- * with no row (all its members), or a row's pair skipping members it does not
- * pin (those members).
+ * with no row (all its members), or a row's pair skipping a member more times
+ * than the row pins it (each surplus occurrence). `skips` is a multiset: a
+ * member pinned once and skipped twice is a second skip.
  */
 export function unpinnedCombinedRemovals(
   resourceType: string,
@@ -198,26 +209,48 @@ export function unpinnedCombinedRemovals(
   const rows = COMBINED_REMOVALS[resourceType] ?? {};
   const out: Record<string, string[]> = {};
   for (const [key, units] of Object.entries(flagged)) {
-    const pinned = Object.hasOwn(rows, key) ? new Set(rows[key]!.skips) : new Set<string>();
-    const extra = [...new Set(units)].filter((unit) => !pinned.has(unit));
+    const pinned = counted(Object.hasOwn(rows, key) ? rows[key]!.skips : []);
+    const extra = [...counted(units)].flatMap(([unit, n]) =>
+      Array<string>(Math.max(0, n - (pinned.get(unit) ?? 0))).fill(unit)
+    );
     if (extra.length > 0) out[key] = extra;
   }
   return out;
 }
 
 /**
- * The rows of `resourceType` no bag needs any more, given every member each
- * pair skipped (`seen`): a row whose pair nobody flags (all its pins), or
- * pinned members nobody skips.
+ * Fold one bag's flagged pairs into `seen`: per pair, each member's highest
+ * count in any one bag.
+ */
+export function noteCombinedRemovals(
+  seen: Map<string, Map<string, number>>,
+  flagged: Readonly<Record<string, readonly string[]>>
+): void {
+  for (const [key, units] of Object.entries(flagged)) {
+    const most = seen.get(key) ?? new Map<string, number>();
+    for (const [unit, n] of counted(units)) most.set(unit, Math.max(n, most.get(unit) ?? 0));
+    seen.set(key, most);
+  }
+}
+
+/**
+ * The rows of `resourceType` no bag needs any more, given each pair's member
+ * counts (`noteCombinedRemovals`): a row whose pair nobody flags (all its
+ * pins), or pinned occurrences no bag reaches.
  */
 export function staleCombinedRemovals(
   resourceType: string,
-  seen: ReadonlyMap<string, ReadonlySet<string>>
+  seen: ReadonlyMap<string, ReadonlyMap<string, number>>
 ): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [key, row] of Object.entries(COMBINED_REMOVALS[resourceType] ?? {})) {
-    const stale = row.skips.filter((unit) => !seen.get(key)?.has(unit));
-    if (stale.length > 0 || !seen.has(key)) out[key] = stale.length > 0 ? stale : ['(no members)'];
+    const most = seen.get(key);
+    const stale = [...counted(row.skips)].flatMap(([unit, n]) =>
+      Array<string>(Math.max(0, n - (most?.get(unit) ?? 0))).fill(unit)
+    );
+    if (stale.length > 0 || most === undefined) {
+      out[key] = stale.length > 0 ? stale : ['(no members)'];
+    }
   }
   return out;
 }

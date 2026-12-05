@@ -24,6 +24,7 @@ import {
 import {
   COMBINED_REMOVAL_LEDGER_FILE,
   combinedRemovalKey,
+  noteCombinedRemovals,
   skippedResetUnits,
   staleCombinedRemovals,
   unpinnedCombinedRemovals,
@@ -1605,7 +1606,7 @@ export function describeWireCases(cases: TypeCase[]): void {
     const repeatedSeen = new Set<string>();
     const resetsSeen = new Set<string>();
     const nestedSeen = new Set<string>();
-    const combinedSeen = new Map<string, Set<string>>();
+    const combinedSeen = new Map<string, Map<string, number>>();
     const unwiredSeen = new Set<string>();
     let bagsProbed = 0;
     it('its bags carry every handledProperties entry not exempted', () => {
@@ -1769,11 +1770,7 @@ export function describeWireCases(cases: TypeCase[]): void {
       ).toEqual([]);
       // A combined removal must not skip a reset the solo removal targets,
       // beyond the members its row pins (#7683, the shape of #7677).
-      for (const [key, units] of Object.entries(rest.combinedRemovals)) {
-        const seen = combinedSeen.get(key) ?? new Set<string>();
-        for (const unit of units) seen.add(unit);
-        combinedSeen.set(key, seen);
-      }
+      noteCombinedRemovals(combinedSeen, rest.combinedRemovals);
       const unpinned = unpinnedCombinedRemovals(t.resourceType, rest.combinedRemovals);
       expect(
         Object.keys(unpinned),
