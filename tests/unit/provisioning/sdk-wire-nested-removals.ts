@@ -33,7 +33,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 982;
+export const MAX_NESTED_UNMEASURED = 981;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -101,7 +101,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ApiGateway::Stage': {
     'AccessLogSetting': UNMEASURED_NESTED,
-    'CanarySetting': UNMEASURED_NESTED,
+    'CanarySetting': '#7776',
     'CanarySetting.StageVariableOverrides': UNMEASURED_NESTED,
     'MethodSettings.*': UNMEASURED_NESTED,
     'Variables': UNMEASURED_NESTED,
