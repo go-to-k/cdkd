@@ -245,9 +245,9 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   a SUCCESS.
 - **A lane that fixes a full-suite flake merges FIRST**, and the others rebase
   onto it. A RED check may be a peer's just-merged content: fetch, rebase,
-  re-run. A GREEN one may predate a peer's new ratchet (no up-to-date branch is
-  required): with `baseRefOid` behind `origin/main`, `vp test run` the PR merged
-  onto it first (#5685).
+  re-run. A GREEN one may predate a peer's new ratchet or changed behaviour (no
+  up-to-date branch is required): with `baseRefOid` behind `origin/main`, `vp
+  test run` the PR merged onto it first (#5685; #7755's test broke on #7751's).
 
 - **Merge the release PR from `<MAIN_CHECKOUT>`**, or any tree whose branch
   delta against `origin/main` is empty: `integ-destroy-gate` judges the TREE's

@@ -225,7 +225,9 @@ A subagent's Bash bypasses the PreToolUse hooks.
   tree.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
   `bash -c`: zsh passes an unquoted `$files` as ONE argument. Quote gotchas.md's
-  EMPTY-list bullet into the prompt. Before EVERY push it also runs every
+  EMPTY-list bullet into the prompt, and have the lane quote it into each
+  reviewer's prompt (#7683 run: a spec reviewer's empty zsh glob ran the full
+  suite). Before EVERY push the lane also runs every
   `tests/unit/scripts/*.test.ts` fence (over 20 files, so `rx -- vp test run
   <files>`): `--changed` never selects a fence that READS files rather than
   imports them (#7538).
