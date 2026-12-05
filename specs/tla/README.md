@@ -312,6 +312,30 @@ AWS tick, and a pre-flight that passes.
   pre-fix counterexamples as regressions, and a deterministic sample of
   every label and label pair.
 
+**When one technique misses, the next step.** Each of these happened while
+building the layers above, and the step in brackets is what closed it.
+
+- A new model invariant gets a property-test twin, citing `CdkdX.tla:<line>`.
+- A property test finds a bug outside a model's abstraction. Fix the code
+  AND extend the model, with a `-prefix` config that violates on the pre-fix
+  behavior, then run TLC on the fix itself (TLC found a hole in #7704's first
+  fix that the property test passed).
+- TLC reaches a shape the property test does not, such as an interrupt at
+  one exact step. Replay it through MBT (`run.sh mbt`); never narrow a
+  generator to hide it (#7746 hid behind one).
+- A mutation survives MBT. The model lacks that shape: extend the model
+  (rbLate for `heldFromSweep`, `dag/S10w` for #7525's window) instead of
+  calling the shape unreachable. A filter cites the code that makes a
+  behavior impossible; a harness limitation is labelled as one and tracked
+  (#7759).
+- A fake throws what the real code receives: a `ProvisioningError` wrapping
+  the AWS error, a Cloud Control error with `ccErrorCode`. A fix that
+  classifies AWS errors also gets an integ fixture on real AWS (#7747's
+  bare-error fake passed every unit test while the fix never fired in
+  production; `rollback-lost-copy-settle` now proves it).
+- Every fix is probed by mutation: with it reverted, its property test and
+  its MBT traces must both fail.
+
 ## Keeping models and code in sync
 
 Trace validation only sees the paths its harness drives. The `tla-sync`
