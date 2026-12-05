@@ -181,7 +181,15 @@ describe('Step Functions removed LoggingConfiguration.Level resets to OFF (go-to
     it.each([
       ['no snapshot', undefined],
       ['an unusable snapshot', { LoggingConfiguration: { Level: 'LOUD' } }],
-      ['a redacted snapshot', { LoggingConfiguration: '***' }],
+      [
+        'a snapshot naming a redacted log group',
+        {
+          LoggingConfiguration: {
+            Level: 'ALL',
+            Destinations: [{ CloudWatchLogsLogGroup: { LogGroupArn: '***' } }],
+          },
+        },
+      ],
     ])('a restored record without Level and %s sends the declared OFF', async (_label, observed) => {
       const input = await run(
         { ...BASE, LoggingConfiguration: LEVEL_REMOVED },
