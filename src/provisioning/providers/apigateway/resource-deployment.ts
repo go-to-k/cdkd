@@ -544,7 +544,10 @@ export async function deleteDeployment(
       // as a kept canary is detached, then the delete re-sent once.
       const refusal = stageReferenceRefusal(error, 'canary');
       if (refusal === undefined) throw error;
-      remedy = stageReferenceRemedy(referent, refusal);
+      remedy = stageReferenceRemedy(referent, refusal, {
+        stackDestroy: context?.stackDestroy === true,
+        ...(context?.maskSecrets !== undefined && { maskSecrets: context.maskSecrets }),
+      });
       // A failing detach leaves the original refusal to be reported.
       const detached = await detachStackStages(this.apiGatewayClient, referent, this.logger).catch(
         () => {

@@ -315,55 +315,51 @@ function computeNatHeldAddressEdges(
   return adder.edges;
 }
 
-/** A string `CanarySetting.DeploymentId` of `bag`, if any. */
-function canaryDeploymentId(bag: Record<string, unknown> | undefined): string | undefined {
+/** Whether `bag` holds a `CanarySetting` block. */
+function hasCanary(bag: Record<string, unknown> | undefined): boolean {
   const canary: unknown = bag?.['CanarySetting'];
-  if (typeof canary !== 'object' || canary === null || Array.isArray(canary)) return undefined;
-  const id: unknown = (canary as Record<string, unknown>)['DeploymentId'];
-  return typeof id === 'string' && id !== '' ? id : undefined;
+  return typeof canary === 'object' && canary !== null && !Array.isArray(canary);
 }
 
 /**
- * An API Gateway stage can hold a canary on a deployment its record no longer
- * names (go-to-k/cdkd#7784): a template that drops `CanarySetting.DeploymentId`
+ * An API Gateway stage can hold a canary on a deployment its record does not
+ * name (go-to-k/cdkd#7784): a template that drops `CanarySetting.DeploymentId`
  * while the block stays keeps the live canary (as CloudFormation does,
- * #7776), so only the record's OBSERVED side names the deployment, and no
- * recorded dependency orders the two. API Gateway refuses to delete a
- * deployment a stage's canary points at ("Active stages with canary settings
- * pointing to this deployment must be moved or deleted"), so a stage is
- * deleted before every deployment of the same REST API that its declared or
- * observed canary names. An edge that would close a cycle is skipped.
+ * #7776), and a deploy whose cleanup then fails never re-captures the
+ * stage's observed side, so NO recorded value names the deployment. API
+ * Gateway refuses to delete a deployment a stage's canary points at ("Active
+ * stages with canary settings pointing to this deployment must be moved or
+ * deleted"), so a stage holding any canary (declared or observed) is deleted
+ * before every deployment of the same REST API in the delete: a stage never
+ * has to outlive a deployment, so the over-approximation costs only
+ * parallelism. An edge that would close a cycle is skipped.
  */
 function computeStageCanaryEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource>,
   existing: readonly ImplicitDeleteEdge[]
 ): ImplicitDeleteEdge[] {
-  const deployments = new Map<string, string[]>(); // `<restApiId> <deploymentId>` -> logical ids
-  const stages: Array<{ id: string; keys: string[] }> = [];
+  const deployments = new Map<string, string[]>(); // restApiId -> logical ids
+  const stages: Array<{ id: string; restApiId: string }> = [];
   for (const [id, r] of Object.entries(resources)) {
     if (typeof r !== 'object' || r === null) continue;
     const restApiId: unknown = r.properties?.['RestApiId'];
     if (typeof restApiId !== 'string') continue;
     if (r.resourceType === 'AWS::ApiGateway::Deployment') {
-      if (typeof r.physicalId !== 'string') continue;
-      const key = `${restApiId} ${r.physicalId}`;
-      deployments.set(key, [...(deployments.get(key) ?? []), id]);
-    } else if (r.resourceType === 'AWS::ApiGateway::Stage') {
-      const ids = new Set(
-        [canaryDeploymentId(r.properties), canaryDeploymentId(r.observedProperties)].filter(
-          (d): d is string => d !== undefined
-        )
-      );
-      if (ids.size > 0) stages.push({ id, keys: [...ids].map((d) => `${restApiId} ${d}`) });
+      deployments.set(restApiId, [...(deployments.get(restApiId) ?? []), id]);
+    } else if (
+      r.resourceType === 'AWS::ApiGateway::Stage' &&
+      (hasCanary(r.properties) || hasCanary(r.observedProperties))
+    ) {
+      stages.push({ id, restApiId });
     }
   }
   // No pair, no work: an ordinary delete pays nothing for this.
   if (stages.length === 0 || deployments.size === 0) return [];
   const adder = cycleSafeEdgeAdder(context, existing);
   for (const stage of stages) {
-    for (const key of stage.keys) {
-      for (const deploymentId of deployments.get(key) ?? []) adder.add(stage.id, deploymentId);
+    for (const deploymentId of deployments.get(stage.restApiId) ?? []) {
+      adder.add(stage.id, deploymentId);
     }
   }
   return adder.edges;

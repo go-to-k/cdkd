@@ -61,8 +61,10 @@ import type { Construct } from 'constructs';
  *   `MemberCanaryStage` keeps its CanarySetting block but drops DeploymentId,
  *   and `MemberCanaryDeployment` leaves the stack. CloudFormation reports the
  *   delete done and leaves the deployment serving the canary; cdkd refuses
- *   it with a working remedy, and the destroy that follows deletes the stage
- *   before the deployment (go-to-k/cdkd#7784).
+ *   it with a working remedy (go-to-k/cdkd#7784).
+ * - Phase 2g (CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL=true, with 2f): the remedy,
+ *   `MemberCanaryStage`'s CanarySetting block removed; cdkd detaches the canary
+ *   (read live: the record names no deployment) and deletes the deployment.
  *
  * go-to-k/cdkd#7602: the phase-1 Description embeds a
  * `{{resolve:secretsmanager:...}}` reference to a generated secret. Phase 2
@@ -84,6 +86,9 @@ export class ApigwStagePropsStack extends cdk.Stack {
     // go-to-k/cdkd#7784 (phase 2f): the member stage drops its canary
     // DeploymentId AND that deployment leaves the stack.
     const memberCanaryGone = certGone && process.env.CDKD_TEST_MEMBER_CANARY_REMOVAL === 'true';
+    // Phase 2g: the remedy — the member stage's CanarySetting block removed.
+    const memberCanaryBlockGone =
+      memberCanaryGone && process.env.CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL === 'true';
 
     const api = new apigateway.CfnRestApi(this, 'Api', {
       name: 'cdkd-stage-props-api',
@@ -241,10 +246,12 @@ export class ApigwStagePropsStack extends cdk.Stack {
       restApiId: api.ref,
       stageName: 'member',
       deploymentId: deployment.ref,
-      canarySetting: {
-        percentTraffic: 10,
-        ...(memberCanaryDeployment && { deploymentId: memberCanaryDeployment.ref }),
-      },
+      ...(!memberCanaryBlockGone && {
+        canarySetting: {
+          percentTraffic: 10,
+          ...(memberCanaryDeployment && { deploymentId: memberCanaryDeployment.ref }),
+        },
+      }),
     });
 
     new cdk.CfnOutput(this, 'RestApiId', { value: api.ref });

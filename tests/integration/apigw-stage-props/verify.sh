@@ -34,7 +34,9 @@
 #      stage keeps its canary block but drops DeploymentId, and that
 #      deployment leaves the stack. The delete is refused (exit 2) with a
 #      remedy that never asks for an empty id; the deployment and canary stay.
-#      Phase 3's destroy then succeeds first time (#7784).
+#   2g. (CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL=true too): the remedy, the
+#      block removed. cdkd detaches the canary (read live) and deletes the
+#      deployment; exit 0. Phase 3's destroy then succeeds first time (#7784).
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
@@ -549,10 +551,28 @@ if [ "$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" 
 fi
 echo "    canary deployment delete refused with a working remedy; deployment and canary kept (issue #7784)"
 
+# --- Phase 2g: the remedy — remove the member stage's CanarySetting block (#7784)
+# The record names no canary deployment (the stage's in-place update rebuilt
+# it before any readback), so cdkd reads the stage live on the refusal and
+# detaches it. Before #7784 the same refusal repeated forever.
+echo "==> Phase 2g: re-deploy removing the member stage's CanarySetting block (expect exit 0, deployment deleted)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true CDKD_TEST_CERT_REMOVAL=true \
+  CDKD_TEST_MEMBER_CANARY_REMOVAL=true CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL: issue #7784 — removing the CanarySetting block (the remedy) did not let the deploy succeed" >&2; exit 1; }
+assert_gone "issue #7784 — canary deployment ${MEMBER_DEP} still exists after the remedy" \
+  aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${MEMBER_DEP}"
+if [ -n "$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" --stage-name member \
+  | jq -r '.canarySettings.deploymentId // empty')" ]; then
+  echo "FAIL: issue #7784 — stage member still has a canary after the remedy" >&2
+  exit 1
+fi
+echo "    remedy applied: canary detached, deployment deleted (issue #7784)"
+
 # --- Phase 3: destroy ---------------------------------------------------------
-# go-to-k/cdkd#7784: the state still holds the refused deployment, which only
-# the member stage's OBSERVED canary names. Before the fix destroy deleted it
-# beside that stage and API Gateway refused it, so the first destroy failed.
+# go-to-k/cdkd#7784: a destroy must succeed the first time. (Its stage-before-
+# canary-deployment order is pinned by unit tests: phase 2g has already
+# deleted the member canary's deployment here.)
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
   || { echo "FAIL: issue #7784 — the first destroy failed (a canary deployment deleted before the stage that points at it?)" >&2; exit 1; }

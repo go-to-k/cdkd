@@ -8,11 +8,13 @@ import type { StackState } from '../../../src/types/state.js';
 
 /**
  * go-to-k/cdkd#7784: a stage whose template dropped CanarySetting.DeploymentId
- * keeps its live canary (#7776), so only its OBSERVED side names the canary's
- * deployment. A destroy deleted that deployment beside the stage, and API
- * Gateway refused it ("Active stages with canary settings pointing to this
- * deployment must be moved or deleted"; measured, us-east-1). The stage now
- * goes first.
+ * keeps its live canary (#7776). The deploy that also removes the canary's
+ * deployment fails in cleanup, so the stage's record never re-captures an
+ * observed side: NO recorded value names that deployment. A destroy deleted it
+ * beside the stage, and API Gateway refused it ("Active stages with canary
+ * settings pointing to this deployment must be moved or deleted"; measured,
+ * us-east-1). A stage holding any canary now goes before every deployment of
+ * its REST API.
  */
 const api = (id = 'api-1') => ({ RestApiId: id });
 
@@ -40,46 +42,41 @@ const canaryEdges = (resources: Record<string, DeleteOrderingResource>) =>
   computeImplicitDeleteEdges(resources).filter((e) => e.before === 'Stage' || e.before === 'Other');
 
 describe('computeImplicitDeleteEdges: stage before its canary deployment (#7784)', () => {
-  it('orders the stage before a deployment only its observed canary names', () => {
-    expect(
-      canaryEdges(
-        stack({ CanarySetting: { PercentTraffic: 10 } }, { CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 } })
-      )
-    ).toEqual([{ before: 'Stage', after: 'D2' }]);
-  });
-
-  it('also from a declared canary DeploymentId (a record with no observed side)', () => {
-    expect(canaryEdges(stack({ CanarySetting: { DeploymentId: 'dep-2' } }, undefined))).toEqual([
+  it('orders a stage whose canary names no deployment (the record #7784 leaves) before every deployment of its API', () => {
+    // D1 is the stage's recorded dependency already, so only D2 is new.
+    expect(canaryEdges(stack({ CanarySetting: { PercentTraffic: 10 } }, undefined))).toEqual([
       { before: 'Stage', after: 'D2' },
     ]);
   });
 
-  it('adds nothing for another REST API, an unknown deployment, no canary, or one already ordered', () => {
+  it('also from an observed-only canary (a block the template removed, kept by #7538)', () => {
+    expect(canaryEdges(stack({}, { CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 } }))).toEqual([
+      { before: 'Stage', after: 'D2' },
+    ]);
+  });
+
+  it('adds nothing for a stage without a canary, or for another REST API', () => {
+    expect(canaryEdges(stack({}, {}))).toEqual([]);
+    expect(canaryEdges(stack({}, undefined))).toEqual([]);
     const otherApi = {
       Other: {
         resourceType: 'AWS::ApiGateway::Stage',
         physicalId: 's2',
-        properties: { RestApiId: 'api-2' },
-        observedProperties: { CanarySetting: { DeploymentId: 'dep-2' } },
+        properties: { RestApiId: 'api-2', CanarySetting: { PercentTraffic: 5 } },
       },
     };
-    expect(canaryEdges(stack({}, { CanarySetting: { DeploymentId: 'dep-9' } }, otherApi))).toEqual([]);
-    expect(canaryEdges(stack({}, {}))).toEqual([]);
-    // dep-1 is the stage's recorded dependency already.
-    expect(canaryEdges(stack({}, { CanarySetting: { DeploymentId: 'dep-1' } }))).toEqual([]);
+    expect(canaryEdges(stack({}, {}, otherApi))).toEqual([]);
   });
 
   it('skips an edge that would close a cycle', () => {
-    const resources = stack({}, { CanarySetting: { DeploymentId: 'dep-2' } });
+    const resources = stack({ CanarySetting: { PercentTraffic: 10 } }, undefined);
     resources['D2'] = { ...resources['D2']!, dependencies: ['Api', 'Stage'] };
     expect(canaryEdges(resources)).toEqual([]);
   });
 
   it('cdkd destroy builds the edge from a state record (the measured repro: first destroy refused)', () => {
-    const resources = stack(
-      { CanarySetting: { PercentTraffic: 10 } },
-      { CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 } }
-    );
+    // As the failed deploy leaves it: the declared block, no observed side.
+    const resources = stack({ CanarySetting: { PercentTraffic: 10 } }, undefined);
     const state = {
       version: 18,
       stackName: 'S',
@@ -98,7 +95,7 @@ describe('computeImplicitDeleteEdges: stage before its canary deployment (#7784)
   });
 
   it('only between resources in the delete set (a kept stage orders nothing)', () => {
-    const resources = stack({}, { CanarySetting: { DeploymentId: 'dep-2' } });
+    const resources = stack({ CanarySetting: { PercentTraffic: 10 } }, undefined);
     const { Stage, ...deleting } = resources;
     expect(Stage).toBeDefined();
     expect(computeImplicitDeleteEdges(deleting, resources).filter((e) => e.after === 'D2')).toEqual([]);
