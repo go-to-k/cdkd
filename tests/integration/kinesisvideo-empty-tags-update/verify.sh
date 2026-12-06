@@ -183,7 +183,7 @@ channel_field() { # usage: channel_field <query under ChannelInfo>; strict, no f
 assert_empty_tags_premise() { # $1 = phase label
   local type id model premise
   for pair in "AWS::KinesisVideo::Stream:${STREAM_LOGICAL}" "AWS::KinesisVideo::SignalingChannel:${CHANNEL_LOGICAL}"; do
-    type="${pair%%:*}"
+    type="${pair%:*}"
     STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
     id="$(read_state "s['resources']['${pair##*:}']['physicalId']")"
     model="$(aws cloudcontrol get-resource --type-name "${type}" --identifier "${id}" \
@@ -241,7 +241,7 @@ echo "==> Phase 3: change both out of band (retention 36 h, TTL 90 s), then drif
 aws kinesisvideo update-data-retention --region "${REGION}" --stream-name "${STREAM_NAME}" \
   --current-version "$(stream_field Version)" --operation DECREASE_DATA_RETENTION \
   --data-retention-change-in-hours 12 >/dev/null
-aws kinesisvideo update-signaling-channel --region "${REGION}" --channel-name "${CHANNEL_NAME}" \
+aws kinesisvideo update-signaling-channel --region "${REGION}" --channel-arn "${CHANNEL_ARN}" \
   --current-version "$(channel_field Version)" \
   --single-master-configuration MessageTtlSeconds=90 >/dev/null
 [ "$(stream_field DataRetentionInHours)" = "36" ] ||
