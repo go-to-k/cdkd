@@ -91,11 +91,10 @@ describe('computeImplicitDeleteEdges: stage before its canary deployment (#7784)
       lastModified: 0,
     } as unknown as StackState;
     const logger = { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const { executionLevels } = buildDeleteGraph(state, logger as never);
-    const level = (id: string) => executionLevels.findIndex((l) => l.includes(id));
-    // Creation-order levels, walked backwards by destroy: the stage sits above D2.
-    expect(level('D2')).toBeGreaterThanOrEqual(0);
-    expect(level('Stage')).toBeGreaterThan(level('D2'));
+    const { dagBuilder, graph } = buildDeleteGraph(state, logger as never);
+    // Destroy walks event-driven over these edges (a level index would order
+    // the two by accident): the stage directly depends on D2, so goes first.
+    expect(dagBuilder.getDirectDependencies(graph, 'Stage')).toContain('D2');
   });
 
   it('only between resources in the delete set (a kept stage orders nothing)', () => {
