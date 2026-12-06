@@ -1,15 +1,19 @@
 /**
  * go-to-k/cdkd#7683: `REQUIRED_MEMBERS_ONLY` in the nested-removal ledger is
- * DERIVED from the committed schema fixtures, never hand-trusted. A struct
- * is required-only when the fixture declares members under it
- * (`nestedPropertyPaths`) and lists every one of them in `nestedRequired`:
- * no member removal then leaves a template CloudFormation accepts, so the
+ * DERIVED, never hand-trusted. A row takes it only when BOTH hold:
+ *
+ * - the committed schema fixture declares members under the struct
+ *   (`nestedPropertyPaths`) and lists every one of them in `nestedRequired`;
+ * - CloudFormation was MEASURED to enforce the type's nested `required`
+ *   lists (`CFN_ENFORCED_TYPES`, src/provisioning/nested-required.ts). A
+ *   schema's `required` alone is a declaration CloudFormation often ignores.
+ *
+ * Then no member removal leaves a template CloudFormation accepts, so the
  * one-member A/B of the ledger header has nothing to measure.
  *
- * Both directions hold: every `REQUIRED_MEMBERS_ONLY` row is required-only,
- * and no `UNMEASURED_NESTED` row is (so a required-only struct lands on the
- * right marker). A `'#<issue>'` row may be required-only: schema-required is
- * a declaration, and a measured row stands on its measurement.
+ * Both directions hold: every `REQUIRED_MEMBERS_ONLY` row passes the rule,
+ * and no `UNMEASURED_NESTED` row does (so such a struct lands on the right
+ * marker). A `'#<issue>'` row is not checked: it stands on its measurement.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
@@ -18,6 +22,7 @@ import {
   REQUIRED_MEMBERS_ONLY,
   UNMEASURED_NESTED,
 } from './sdk-wire-nested-removals.js';
+import { CFN_ENFORCED_TYPES } from '../../../src/provisioning/nested-required.js';
 
 interface NestedSchema {
   properties?: string[];
@@ -46,8 +51,9 @@ function schemaOf(resourceType: string): NestedSchema | undefined {
 }
 
 /**
- * Whether the fixture declares the ledger key's struct with at least one
- * member and every member required. A struct the fixture does not declare
+ * Whether CloudFormation enforces the type's nested `required` lists and the
+ * fixture declares the ledger key's struct with at least one member, every
+ * member required. A struct the fixture does not declare
  * (no fixture, an unknown top level, a map key, a free-form object) is not.
  * Nor is a MAP of structs (`Record<string, ParameterConstraints>`): the
  * extractor files its entries' members under the map's own path, but the
@@ -55,7 +61,9 @@ function schemaOf(resourceType: string): NestedSchema | undefined {
  */
 function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
   const schema = schemaOf(resourceType);
-  if (!schema) return false;
+  if (!schema || !CFN_ENFORCED_TYPES.has(resourceType)) return false;
+  // No typed paths (a legacy fixture): a map cannot be told from a struct, so fail closed.
+  if (Object.keys(schema.propertyTypes ?? {}).length === 0) return false;
   const typed = key.replaceAll('.*', '[]');
   if (!key.endsWith('*') && schema.propertyTypes?.[`${typed}[]`] !== undefined) return false;
   const segs = key.split('.').filter((s) => s !== '*');
@@ -87,15 +95,16 @@ describe('nested-removal ledger: REQUIRED_MEMBERS_ONLY is derived from the schem
     expect(rows.filter((r) => r.evidence === UNMEASURED_NESTED).length).toBeGreaterThan(0);
   });
 
-  it('marks REQUIRED_MEMBERS_ONLY only on a struct the schema declares with every member required', () => {
+  it('marks REQUIRED_MEMBERS_ONLY only on an enforced type whose struct has only required members', () => {
     const wrong = rows
       .filter((r) => r.evidence === REQUIRED_MEMBERS_ONLY && !isRequiredOnlyStruct(r.type, r.key))
       .map((r) => `${r.type} ${r.key}`);
     expect(
       wrong,
       'these structs have an optional member (or no declared members, or are a map) in their ' +
-        "schema fixture: measure a member's removal and cite `'#<issue>'` (the ledger header's " +
-        `A/B), never ${REQUIRED_MEMBERS_ONLY}`
+        'schema fixture, or CloudFormation is not measured to enforce their type (CFN_ENFORCED_TYPES): ' +
+        "measure a member's removal and cite `'#<issue>'` (the ledger header's A/B), never " +
+        REQUIRED_MEMBERS_ONLY
     ).toEqual([]);
   });
 
@@ -105,8 +114,9 @@ describe('nested-removal ledger: REQUIRED_MEMBERS_ONLY is derived from the schem
       .map((r) => `${r.type} ${r.key}`);
     expect(
       missed,
-      'the schema fixture declares every member of these structs required, so no one-member ' +
-        `removal is measurable: mark them ${REQUIRED_MEMBERS_ONLY} and move both exact counts`
+      'the schema fixture declares every member of these structs required and CloudFormation ' +
+        'enforces their type, so no one-member removal is measurable: mark them ' +
+        `${REQUIRED_MEMBERS_ONLY} and move both exact counts`
     ).toEqual([]);
   });
 });
