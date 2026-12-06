@@ -25,6 +25,8 @@ interface NestedSchema {
   nestedPropertyPaths?: Record<string, string[]>;
   /** Dotted struct path, list indices dropped -> its required members. */
   nestedRequired?: Record<string, string[]>;
+  /** Path, a collection's entries spelled `[]` -> the `type` names it admits. */
+  propertyTypes?: Record<string, string>;
 }
 
 const schemas = new Map<string, NestedSchema | undefined>();
@@ -47,10 +49,15 @@ function schemaOf(resourceType: string): NestedSchema | undefined {
  * Whether the fixture declares the ledger key's struct with at least one
  * member and every member required. A struct the fixture does not declare
  * (no fixture, an unknown top level, a map key, a free-form object) is not.
+ * Nor is a MAP of structs (`Record<string, ParameterConstraints>`): the
+ * extractor files its entries' members under the map's own path, but the
+ * ledger key names the map (no trailing `*`), whose key removal is measurable.
  */
 function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
   const schema = schemaOf(resourceType);
   if (!schema) return false;
+  const typed = key.replaceAll('.*', '[]');
+  if (!key.endsWith('*') && schema.propertyTypes?.[`${typed}[]`] !== undefined) return false;
   const segs = key.split('.').filter((s) => s !== '*');
   const [top, ...rest] = segs;
   if (!top || !(schema.properties ?? []).includes(top)) return false;
@@ -86,8 +93,9 @@ describe('nested-removal ledger: REQUIRED_MEMBERS_ONLY is derived from the schem
       .map((r) => `${r.type} ${r.key}`);
     expect(
       wrong,
-      'these structs have an optional member (or no declared members) in their schema fixture: ' +
-        `mark them ${UNMEASURED_NESTED} until measured, never ${REQUIRED_MEMBERS_ONLY}`
+      'these structs have an optional member (or no declared members, or are a map) in their ' +
+        "schema fixture: measure a member's removal and cite `'#<issue>'` (the ledger header's " +
+        `A/B), never ${REQUIRED_MEMBERS_ONLY}`
     ).toEqual([]);
   });
 

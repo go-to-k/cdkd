@@ -50,7 +50,7 @@ type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBER
 export const MAX_NESTED_UNMEASURED = 737;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a fixture-derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 244;
+export const MAX_NESTED_REQUIRED_ONLY = 243;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -84,7 +84,9 @@ export function unrecordedNestedRemovalMessage(
     `and ${NESTED_REMOVAL_LEDGER_FILE} has no row for it. Measure what CloudFormation does when ` +
     'a member is removed (deploy with it set, deploy with it removed, read the live value) and ' +
     "what the API does with the request cdkd sends, then add `'<Parent.Path>': '#<issue>'` under " +
-    'the type (go-to-k/cdkd#7683).'
+    'the type (go-to-k/cdkd#7683). A struct the schema fixture declares with every member required ' +
+    'has no such template: mark it REQUIRED_MEMBERS_ONLY and raise MAX_NESTED_REQUIRED_ONLY instead ' +
+    '(sdk-wire-nested-removals-required-only.test.ts decides which structs qualify).'
   );
 }
 
@@ -141,7 +143,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ApiGatewayV2::Route': {
     'RequestModels': UNMEASURED_NESTED,
-    'RequestParameters': REQUIRED_MEMBERS_ONLY,
+    'RequestParameters': '#5004',
     'RequestParameters.route.request.querystring.a': UNMEASURED_NESTED,
     'RequestParameters.route.request.querystring.b': UNMEASURED_NESTED,
   },
