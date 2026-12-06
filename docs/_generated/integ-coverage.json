@@ -224,6 +224,7 @@
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
         "apigw-gateway-response",
+        "apigw-parallel-deployments",
         "apigw-restapi-spec",
         "apigw-stage-api-replacement",
         "apigw-stage-props",
@@ -245,6 +246,10 @@
           "literal"
         ],
         "apigw-gateway-response": [
+          "literal"
+        ],
+        "apigw-parallel-deployments": [
+          "l1",
           "literal"
         ],
         "apigw-restapi-spec": [
@@ -284,6 +289,7 @@
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
         "apigw-gateway-response",
+        "apigw-parallel-deployments",
         "apigw-restapi-spec",
         "apigw-stage-api-replacement",
         "apigw-stage-props",
@@ -307,6 +313,10 @@
           "literal"
         ],
         "apigw-gateway-response": [
+          "literal"
+        ],
+        "apigw-parallel-deployments": [
+          "l1",
           "literal"
         ],
         "apigw-restapi-spec": [
@@ -380,6 +390,7 @@
       "integs": [
         "apigw-cloudwatch-role-redeploy",
         "apigw-gateway-response",
+        "apigw-parallel-deployments",
         "apigw-restapi-spec",
         "apigw-stage-api-replacement",
         "apigw-stage-props",
@@ -402,6 +413,10 @@
           "literal"
         ],
         "apigw-gateway-response": [
+          "literal"
+        ],
+        "apigw-parallel-deployments": [
+          "l1",
           "literal"
         ],
         "apigw-restapi-spec": [
