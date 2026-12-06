@@ -87,6 +87,23 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 # ---------------------------------------------------------------------------
+# `--query` under `--output text` runs PER PAGE (testing.md): a `length(...)`
+# prints one number per page and `| [0]` one id (or `None`) per page. Count, or
+# pick from, the ROWS of a plain projection instead: the pages concatenate.
+count_rows() { # usage: count_rows "<text output of a projection>"
+  local n=0 tok
+  for tok in $1; do [ "${tok}" = "None" ] || n=$((n + 1)); done
+  echo "${n}"
+}
+only_row() { # usage: only_row "<what>" "<text output>" -- the single row, or FAIL
+  local n tok
+  n="$(count_rows "$2")"
+  if [ "${n}" != "1" ]; then
+    echo "FAIL: expected exactly one ${1}, found ${n}: $2" >&2
+    exit 1
+  fi
+  for tok in $2; do [ "${tok}" = "None" ] || { echo "${tok}"; return 0; }; done
+}
 
 cd "$(dirname "$0")"
 
@@ -120,11 +137,11 @@ cleanup() {
   fi
 
   local api_id
-  api_id="$(aws apigateway get-rest-apis --region "${REGION}" \
-    --query "items[?name=='${API_NAME}'].id | [0]" --output text 2>/dev/null)"
-  if [ -n "${api_id}" ] && [ "${api_id}" != "None" ]; then
+  for api_id in $(aws apigateway get-rest-apis --region "${REGION}" \
+    --query "items[?name=='${API_NAME}'].id" --output text 2>/dev/null); do
+    [ "${api_id}" = "None" ] && continue
     aws apigateway delete-rest-api --region "${REGION}" --rest-api-id "${api_id}" >/dev/null 2>&1
-  fi
+  done
 
   for cert_id in $(aws apigateway get-client-certificates --region "${REGION}" \
     --query "items[?starts_with(description, '${CERT_DESCRIPTION}')].clientCertificateId" --output text 2>/dev/null); do
@@ -181,12 +198,8 @@ echo "==> Phase 1: deploy (AccessLogSetting + CanarySetting + ClientCertificateI
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-API_ID="$(aws apigateway get-rest-apis --region "${REGION}" \
-  --query "items[?name=='${API_NAME}'].id | [0]" --output text)"
-if [ -z "${API_ID}" ] || [ "${API_ID}" = "None" ]; then
-  echo "FAIL: could not resolve REST API id for '${API_NAME}'" >&2
-  exit 1
-fi
+API_ID="$(only_row "REST API named ${API_NAME}" "$(aws apigateway get-rest-apis --region "${REGION}" \
+  --query "items[?name=='${API_NAME}'].id" --output text)")"
 
 STAGE_JSON="$(aws apigateway get-stage --region "${REGION}" \
   --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
@@ -487,8 +500,8 @@ echo "    drift clean after the certificate removal"
 # (undeclaredEmptyObservedKeys), so tagging an untagged stage is not drift.
 # Phase 2's clean drift, with that tag in place, is the negative control.
 echo "==> Phase 2b: out-of-band ApiKeyRequired on the method + the stage's declared tag changed (expect drift on both)"
-ROOT_ID="$(aws apigateway get-resources --region "${REGION}" --rest-api-id "${API_ID}" \
-  --query "items[?path=='/'].id | [0]" --output text)"
+ROOT_ID="$(only_row "root resource of ${API_ID}" "$(aws apigateway get-resources --region "${REGION}" --rest-api-id "${API_ID}" \
+  --query "items[?path=='/'].id" --output text)")"
 aws apigateway update-method --region "${REGION}" --rest-api-id "${API_ID}" \
   --resource-id "${ROOT_ID}" --http-method GET \
   --patch-operations op=replace,path=/apiKeyRequired,value=true >/dev/null
@@ -590,20 +603,23 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
   || { echo "FAIL: destroy failed" >&2; exit 1; }
 
 API_LEFT="$(aws apigateway get-rest-apis --region "${REGION}" \
-  --query "length(items[?name=='${API_NAME}'])" --output text)"
+  --query "items[?name=='${API_NAME}'].id" --output text)"
+API_LEFT="$(count_rows "${API_LEFT}")"
 if [ "${API_LEFT}" != "0" ]; then
   echo "FAIL: REST API still present after destroy (count=${API_LEFT})" >&2
   exit 1
 fi
 CERT_LEFT="$(aws apigateway get-client-certificates --region "${REGION}" \
-  --query "length(items[?starts_with(description, '${CERT_DESCRIPTION}')])" --output text)"
+  --query "items[?starts_with(description, '${CERT_DESCRIPTION}')].clientCertificateId" --output text)"
+CERT_LEFT="$(count_rows "${CERT_LEFT}")"
 if [ "${CERT_LEFT}" != "0" ]; then
   echo "FAIL: client certificate still present after destroy (count=${CERT_LEFT})" >&2
   exit 1
 fi
 LG_LEFT="$(aws logs describe-log-groups --region "${REGION}" \
   --log-group-name-prefix "${LOG_GROUP_NAME}" \
-  --query "length(logGroups[?logGroupName=='${LOG_GROUP_NAME}'])" --output text)"
+  --query "logGroups[?logGroupName=='${LOG_GROUP_NAME}'].logGroupName" --output text)"
+LG_LEFT="$(count_rows "${LG_LEFT}")"
 if [ "${LG_LEFT}" != "0" ]; then
   echo "FAIL: log group still present after destroy (count=${LG_LEFT})" >&2
   exit 1

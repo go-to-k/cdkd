@@ -49,6 +49,23 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 # ---------------------------------------------------------------------------
+# `--query` under `--output text` runs PER PAGE (testing.md): a `length(...)`
+# prints one number per page and `| [0]` one id (or `None`) per page. Count, or
+# pick from, the ROWS of a plain projection instead: the pages concatenate.
+count_rows() { # usage: count_rows "<text output of a projection>"
+  local n=0 tok
+  for tok in $1; do [ "${tok}" = "None" ] || n=$((n + 1)); done
+  echo "${n}"
+}
+only_row() { # usage: only_row "<what>" "<text output>" -- the single row, or FAIL
+  local n tok
+  n="$(count_rows "$2")"
+  if [ "${n}" != "1" ]; then
+    echo "FAIL: expected exactly one ${1}, found ${n}: $2" >&2
+    exit 1
+  fi
+  for tok in $2; do [ "${tok}" = "None" ] || { echo "${tok}"; return 0; }; done
+}
 cd "$(dirname "$0")"
 
 STACK="CdkdApigwParallelDeploymentsExample"
@@ -89,12 +106,10 @@ echo "==> Deploy (${EXPECTED_DEPLOYMENTS} deployments of one REST API, released 
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   || { echo "FAIL: issue #7793 — the deploy failed (a concurrent CreateDeployment refused with ConflictException and not retried?)" >&2; exit 1; }
 
-API_ID="$(aws apigateway get-rest-apis --region "${REGION}" \
-  --query "items[?name=='${API_NAME}'].id | [0]" --output text)"
-[ -n "${API_ID}" ] && [ "${API_ID}" != "None" ] || { echo "FAIL: REST API ${API_NAME} not found after deploy" >&2; exit 1; }
-DEPLOYMENTS="$(aws apigateway get-deployments --region "${REGION}" --rest-api-id "${API_ID}" \
-  --query "length(items[?starts_with(description, 'cdkd-7793-parallel-')])" --output text)"
-DEPLOYMENTS="${DEPLOYMENTS//[[:space:]]/}"
+API_ID="$(only_row "REST API named ${API_NAME}" "$(aws apigateway get-rest-apis --region "${REGION}" \
+  --query "items[?name=='${API_NAME}'].id" --output text)")"
+DEPLOYMENTS="$(count_rows "$(aws apigateway get-deployments --region "${REGION}" --rest-api-id "${API_ID}" \
+  --query "items[?starts_with(description, 'cdkd-7793-parallel-')].id" --output text)")"
 if [ "${DEPLOYMENTS}" != "${EXPECTED_DEPLOYMENTS}" ]; then
   echo "FAIL: issue #7793 — ${DEPLOYMENTS} of ${EXPECTED_DEPLOYMENTS} deployments exist on ${API_ID}" >&2
   exit 1
