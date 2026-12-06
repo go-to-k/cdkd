@@ -200,7 +200,7 @@ Each is the shape a fixture must take; the named test blocks a wrong change.
 - **A secret-seeding fixture sweeps S3 OBJECT VERSIONS and asserts zero** —
   versioning is on, so `aws s3 rm` writes a DELETE MARKER and every prior version
   stays readable, a disclosure outliving the run
-  ([#2096](https://github.com/go-to-k/cdkd/issues/2096)). Sweep the PREFIX, never
+  (#2096). Sweep the PREFIX, never
   a key list (`rollback-journal.json`, `lock.json` and `deployments/**` hold
   copies too), plus the two SIBLING prefixes that are not descendants: a
   nested-stack child at `cdkd/<Parent>~<Child>/<region>/`, and the shared exports
@@ -211,13 +211,14 @@ Each is the shape a fixture must take; the named test blocks a wrong change.
   `s3_assert_versions_swept` — a sweep living only in `cleanup` never runs on the
   normal path, and a noncurrent-only teardown leaves the delete marker.
   (`integ-secret-fixture-sweep.test.ts`, `integ-s3-versions-helper.test.ts`.)
-  Two shell shapes make such a sweep silently PARTIAL while the run still exits
-  0, and neither is linted: **`out=$(aws ...)` strips the trailing newline**, so
+  Three unlinted shell shapes misread AWS while the run still exits 0:
+  **`out=$(aws ...)` strips the trailing newline**, so
   a `printf '%s' | tr | while read` loop skips the LAST field — use
-  `printf '%s\n'` AND `|| [ -n "${key}" ]`; and **`length(...)` under
+  `printf '%s\n'` AND `|| [ -n "${key}" ]`; **`length(...)` under
   `--output text`** applies `--query` PER PAGE, so a >1000-entry listing prints
-  one number per page — count ROWS of a projection instead, for ANY filtered
-  count.
+  one number per page — count ROWS of a projection instead; and **`--output
+  json` prints NOTHING for a `{}` result** — default the capture to `{}`
+  (#7782).
 
 ### Conventions no lint can enforce
 
