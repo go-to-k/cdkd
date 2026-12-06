@@ -111,16 +111,20 @@ cleanup() {
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdKinesisVideo?*)
-      if aws kinesisvideo describe-stream --stream-name "${STREAM_NAME}" --region "${REGION}" >/dev/null 2>&1; then
+      # DeleteStream is asynchronous: a DELETING stream is already gone for this sweep.
+      STREAM_ROW="$(aws kinesisvideo describe-stream --stream-name "${STREAM_NAME}" --region "${REGION}" \
+        --query '[StreamInfo.Status, StreamInfo.StreamARN, StreamInfo.Version]' --output text 2>/dev/null)"
+      if [ -n "${STREAM_ROW}" ] && [ "$(printf '%s' "${STREAM_ROW}" | cut -f1)" != "DELETING" ]; then
         if [ "${PRE_RUN}" = "1" ]; then
           LEFT_BY_PREFIX="${LEFT_BY_PREFIX} stream:${STREAM_NAME}"
         else
-          VER="$(aws kinesisvideo describe-stream --stream-name "${STREAM_NAME}" --region "${REGION}" --query 'StreamInfo.Version' --output text 2>/dev/null)"
-          aws kinesisvideo delete-stream --stream-arn "$(aws kinesisvideo describe-stream --stream-name "${STREAM_NAME}" --region "${REGION}" --query 'StreamInfo.StreamARN' --output text)" \
-            --current-version "${VER}" --region "${REGION}" >/dev/null 2>&1 || echo "WARN: could not delete stream ${STREAM_NAME}" >&2
+          aws kinesisvideo delete-stream --stream-arn "$(printf '%s' "${STREAM_ROW}" | cut -f2)" \
+            --current-version "$(printf '%s' "${STREAM_ROW}" | cut -f3)" --region "${REGION}" >/dev/null 2>&1 || echo "WARN: could not delete stream ${STREAM_NAME}" >&2
         fi
       fi
-      if aws kinesisvideo describe-signaling-channel --channel-name "${CHANNEL_NAME}" --region "${REGION}" >/dev/null 2>&1; then
+      CHANNEL_STATUS="$(aws kinesisvideo describe-signaling-channel --channel-name "${CHANNEL_NAME}" --region "${REGION}" \
+        --query 'ChannelInfo.ChannelStatus' --output text 2>/dev/null)"
+      if [ -n "${CHANNEL_STATUS}" ] && [ "${CHANNEL_STATUS}" != "DELETING" ]; then
         if [ "${PRE_RUN}" = "1" ]; then
           LEFT_BY_PREFIX="${LEFT_BY_PREFIX} signaling-channel:${CHANNEL_NAME}"
         else
@@ -290,6 +294,25 @@ echo "    drift --revert restored 48 h / TTL 120 s; drift no longer reports eith
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
+# Both deletes are asynchronous: wait out DELETING (bounded) before the strict probe.
+status_or_gone() { # usage: status_or_gone <query> aws ...; prints the status, GONE on not-found, FAILs otherwise
+  local q="$1" out
+  shift
+  if out="$("$@" --query "${q}" --output text 2>&1)"; then
+    printf '%s' "${out}"
+  elif grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    printf 'GONE'
+  else
+    echo "FAIL: probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+}
+for _ in $(seq 1 60); do
+  S1="$(status_or_gone 'StreamInfo.Status' aws kinesisvideo describe-stream --stream-name "${STREAM_NAME}" --region "${REGION}")"
+  S2="$(status_or_gone 'ChannelInfo.ChannelStatus' aws kinesisvideo describe-signaling-channel --channel-name "${CHANNEL_NAME}" --region "${REGION}")"
+  [ "${S1}" = "DELETING" ] || [ "${S2}" = "DELETING" ] || break
+  sleep 5
+done
 assert_gone "stream ${STREAM_NAME} still exists after destroy" \
   aws kinesisvideo describe-stream --stream-name "${STREAM_NAME}" --region "${REGION}"
 assert_gone "signaling channel ${CHANNEL_NAME} still exists after destroy" \
