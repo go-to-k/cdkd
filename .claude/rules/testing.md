@@ -211,7 +211,7 @@ Each is the shape a fixture must take; the named test blocks a wrong change.
   `s3_assert_versions_swept` — a sweep living only in `cleanup` never runs on the
   normal path, and a noncurrent-only teardown leaves the delete marker.
   (`integ-secret-fixture-sweep.test.ts`, `integ-s3-versions-helper.test.ts`.)
-  Three unlinted shell shapes misread AWS while the run still exits 0:
+  Three unlinted shell shapes misread AWS while the `aws` call exits 0:
   **`out=$(aws ...)` strips the trailing newline**, so
   a `printf '%s' | tr | while read` loop skips the LAST field — use
   `printf '%s\n'` AND `|| [ -n "${key}" ]`; **`length(...)` under

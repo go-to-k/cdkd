@@ -27,8 +27,8 @@ and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase (#5475) → FULL suite on rx, whose
 file-reading fences (the 1000-line cap) `--changed` skips (#7481) → integ → marker.
-A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**` one, even unpushed, takes
-ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
+A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**`
+one, even unpushed, takes ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the
 live fixture's `dist/`), no rebase or install, never the live fixture's
 directory, and stage only its own test files (the integ's ledger row lands
@@ -45,8 +45,8 @@ EXERCISES (a code path its run takes, not merely a file it loads; #4683):
 re-run it on the rebased head (#3726). With the marker still set, a commit
 that only MOVES that code is no such change — proven by
 `git show -M --color=always --color-moved=dimmed-zebra <sha>` showing no
-non-dimmed `+`/`-` line beyond import/export plumbing: merge over it (#6019). A split of a file
-THIS branch changes stales the marker and re-runs (ship.md §9, #5873).
+non-dimmed `+`/`-` line beyond import/export plumbing: merge over it (#6019).
+A split of a file THIS branch changes stales the marker and re-runs (ship.md §9, #5873).
 
 - **DECLARE the tree final to whoever is still editing it.** The one
   exception to §8-h's "nits
