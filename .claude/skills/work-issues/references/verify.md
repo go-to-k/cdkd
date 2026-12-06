@@ -27,8 +27,8 @@ and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase (#5475) → FULL suite on rx, whose
 file-reading fences (the 1000-line cap) `--changed` skips (#7481) → integ → marker.
-A UNIT-test-only fix round may overlap an integ in the integ's tree, whoever runs either; a `src/**` one, even unpushed, takes
-ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
+A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**`
+one, even unpushed, takes ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the
 live fixture's `dist/`), no rebase or install, never the live fixture's
 directory, and stage only its own test files (the integ's ledger row lands
@@ -45,9 +45,8 @@ EXERCISES (a code path its run takes, not merely a file it loads; #4683):
 re-run it on the rebased head (#3726). With the marker still set, a commit
 that only MOVES that code is no such change — proven by
 `git show -M --color=always --color-moved=dimmed-zebra <sha>` showing no
-non-dimmed `+`/`-` line beyond import/export plumbing, never by its
-`refactor(...)` title: merge over it (#6019). A split of a file
-THIS branch changes stales the marker and re-runs (ship.md §9, #5873).
+non-dimmed `+`/`-` line beyond import/export plumbing: merge over it (#6019).
+A split of a file THIS branch changes stales the marker and re-runs (ship.md §9, #5873).
 
 - **DECLARE the tree final to whoever is still editing it.** The one
   exception to §8-h's "nits
@@ -141,8 +140,9 @@ deterministic by shrinking that wait with a per-type `--resource-timeout
 '<Type>=<n>m'` on the fixture's command (per-type only: a global value shrinks
 the competing resource's budget too), plus a verdict that the shrink took
 effect (#5975). An AWS-side window no flag shrinks goes to the maintainer via
-`AskUserQuestion` with the GREEN counts; a unit-test proof only on their answer
-(#7731: 0/3 per shape). A NEEDLE (hint, retry regex,
+`AskUserQuestion` with the GREEN counts (#7731), offering a
+unit-test proof AND a probabilistic arm with its measured pre-fix red rate
+up front (#7793). A NEEDLE (hint, retry regex,
 fixture refusal grep) is copied from cdkd's red output on EACH route, never
 reasoned nor the `aws` CLI's (#5680); a refusal the
 log tail lacks is the failed resource's `error.message` / `awsErrorCode` in

@@ -40,8 +40,7 @@ branch, and §9 puts it back untouched (`references/launch-mode.md`).
 
 ```bash
 git status --porcelain   # empty FIRST: `git switch` carries changes over
-git fetch origin && git switch -c <branch> origin/main   # unchained, a failed
-                         # fetch still branches off a stale origin/main
+git fetch origin && git switch -c <branch> origin/main
 ```
 
 **A STACKED lane** (needing an unmerged lane's branch) branches off that branch;
@@ -109,7 +108,7 @@ mechanics. Make the unit test **fail without the fix and pass with it**. An
 integ-found regression is bisected on that test (`git bisect run`), not on
 AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
-lines gets a sibling module BEFORE you grow it (#6108, #6255).
+lines gets a sibling module BEFORE you grow it (#6255).
 
 **Classify the bug before closing the design.** A value or shape mismatch
 gets the unit test alone. A BEHAVIORAL one — ordering, timing, a crash or
@@ -142,8 +141,9 @@ teardown): work inside it, or re-install one calling the original
 on a KNOWN-dirty case before trusting a zero; deploy each type CDK-DEFAULT, no
 optional names (#6676: a named DataSync task hid `Name: ""`). Watch for newest-N
 not the RANGE, one global needle where each subject spells its own, and
-`--query 'length(...)'` (per PAGE). A #7683 struct whose ONLY member is optional
-is v2 `{}`; dropping it measures the top-level row (#7770).
+`--query 'length(...)'` (per PAGE). #7683 A/Bs remove ONE member per v2 step:
+CFn rolls back the whole update on one refusal (#7777). A struct whose ONLY
+member is optional is v2 `{}`, as dropping it measures the top-level row (#7770).
 
 ### 5-e. Mutation probes
 
