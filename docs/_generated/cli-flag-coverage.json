@@ -2820,6 +2820,7 @@
     {
       "flag": "--state-prefix",
       "integs": [
+        "apigw-vpclink-integration-target",
         "cdk-cross-account-lookup-role",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
