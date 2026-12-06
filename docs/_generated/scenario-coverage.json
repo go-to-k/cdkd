@@ -2131,6 +2131,11 @@
       "scenarios": []
     },
     {
+      "name": "kinesisvideo-empty-tags-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "kms-encryption",
       "annotated": true,
       "scenarios": []
@@ -4869,6 +4874,7 @@
     "iot-topic-rule-role",
     "kinesis-esm-filter",
     "kinesis-stream-mode-switch",
+    "kinesisvideo-empty-tags-update",
     "lakeformation-role-switch",
     "lambda-accelerator-config",
     "lambda-alias-provisioned-concurrency",

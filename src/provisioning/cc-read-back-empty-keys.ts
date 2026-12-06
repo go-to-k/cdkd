@@ -26,6 +26,10 @@ import type { JsonPatchOp } from './json-patch-generator.js';
  *   without one reads back `"Description": ""`, which Cloud Control's model
  *   validation refuses against the schema pattern (`#/Description: failed
  *   validation constraint for keyword [pattern]`), go-to-k/cdkd#7262.
+ * - `AWS::KinesisVideo::SignalingChannel` and `AWS::KinesisVideo::Stream`
+ *   `Tags`: a channel or stream created without tags reads back `"Tags": []`,
+ *   which Cloud Control's model validation refuses (`#/Tags: expected minimum
+ *   item count: 1, found: 0`), go-to-k/cdkd#7798.
  *
  * A type joins by measurement, never by reading its schema: a key is listed
  * only once its empty read-back was seen refused.
@@ -33,6 +37,8 @@ import type { JsonPatchOp } from './json-patch-generator.js';
 export const CC_READ_BACK_EMPTY_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::DataSync::Task': ['Name', 'Schedule'],
   'AWS::ImageBuilder::InfrastructureConfiguration': ['ResourceTags'],
+  'AWS::KinesisVideo::SignalingChannel': ['Tags'],
+  'AWS::KinesisVideo::Stream': ['Tags'],
   'AWS::WAFv2::IPSet': ['Description'],
   'AWS::WAFv2::RegexPatternSet': ['Description'],
   'AWS::WAFv2::RuleGroup': ['Description'],

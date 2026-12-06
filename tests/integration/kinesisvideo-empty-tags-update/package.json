@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-kinesisvideo-empty-tags-update",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd Kinesis Video stream and signaling channel without Tags: in-place update and drift revert (issue #7798)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.269.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

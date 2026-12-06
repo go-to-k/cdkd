@@ -13658,6 +13658,8 @@
     "AWS::IoT::TopicRule",
     "AWS::KMS::Grant",
     "AWS::KMS::ReplicaKey",
+    "AWS::KinesisVideo::SignalingChannel",
+    "AWS::KinesisVideo::Stream",
     "AWS::LakeFormation::Resource",
     "AWS::Lambda::Alias",
     "AWS::Lambda::CapacityProvider",

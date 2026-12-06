@@ -179,6 +179,20 @@ _revert_identity_probe() {
       cls=unique; val="$(_revert_identity_aws autoscaling describe-auto-scaling-groups --region "${region}" --auto-scaling-group-names "${pid}" --query 'AutoScalingGroups[0].CreatedTime')" || rc=$? ;;
     AWS::ImageBuilder::InfrastructureConfiguration)
       cls=unique; val="$(_revert_identity_aws imagebuilder get-infrastructure-configuration --region "${region}" --infrastructure-configuration-arn "${pid}" --query 'infrastructureConfiguration.dateCreated')" || rc=$? ;;
+    AWS::KinesisVideo::Stream)
+      # physicalId is the stream name (a stream ARN is accepted too); a
+      # re-create under the same name gets a new CreationTime.
+      case "${pid}" in
+        arn:*) val="$(_revert_identity_aws kinesisvideo describe-stream --region "${region}" --stream-arn "${pid}" --query 'StreamInfo.CreationTime')" || rc=$? ;;
+        *) val="$(_revert_identity_aws kinesisvideo describe-stream --region "${region}" --stream-name "${pid}" --query 'StreamInfo.CreationTime')" || rc=$? ;;
+      esac
+      cls=unique ;;
+    AWS::KinesisVideo::SignalingChannel)
+      case "${pid}" in
+        arn:*) val="$(_revert_identity_aws kinesisvideo describe-signaling-channel --region "${region}" --channel-arn "${pid}" --query 'ChannelInfo.CreationTime')" || rc=$? ;;
+        *) val="$(_revert_identity_aws kinesisvideo describe-signaling-channel --region "${region}" --channel-name "${pid}" --query 'ChannelInfo.CreationTime')" || rc=$? ;;
+      esac
+      cls=unique ;;
     AWS::Logs::LogGroup)
       cls=unique; val="$(_revert_identity_aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${pid}" --query "logGroups[?logGroupName=='${pid}'].creationTime | [0]" | grep -vx None | head -n 1)" || rc=$? ;;
     # --- gen-id -----------------------------------------------------------
