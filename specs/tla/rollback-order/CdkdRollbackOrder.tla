@@ -62,7 +62,7 @@
 
    FORWARD.  The deploy completes changed resources in any order the DAG
    allows: a node waits for the nearest changed resources behind its NEW
-   template dependencies, through unchanged ones (execute.ts:396,
+   template dependencies, through unchanged ones (execute.ts:402,
    dependencies.ts:44).  It may fail at any point; completed = any
    downward-closed set in any topological order.
 
@@ -142,7 +142,7 @@
          (#6591), no moved revision (#7292), no Retain, no orphan flag, no
          nested stack, no interrupt: their reorders are identities here.
      A3  A failed deploy journals no DELETE op: template removals run only in
-         the post-success cleanup pass (execute.ts:282), and a journaled one
+         the post-success cleanup pass (execute.ts:286), and a journaled one
          classifies 'unrecoverable-delete' (classify.ts:372).
      A4  `revertReferences` is walked in ascending id order (the code walks
          the old record's dependency list order).

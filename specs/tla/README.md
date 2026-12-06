@@ -198,7 +198,7 @@ tests and the check in `tla-models`, adding about 10 s.
 The first run corrected the model, not the code. CdkdJournal's `SaveState`
 wrote every op's record in one step (`st' = mem`). The per-resource save
 snapshots the records when it starts and lands later (`saveChain`,
-execute.ts:244-264), so an op that completed after the snapshot waits for the
+execute.ts:248-268), so an op that completed after the snapshot waits for the
 next save. `SaveState` now writes the ops completed up to some op `k` (each
 op carries its completion index `n`). The configs' verdicts are unchanged.
 

@@ -30,7 +30,7 @@
 (*     (constant Reports) reports it to the CreatedResourceSink the moment *)
 (*     the create call returns (provisioning/created-resource-sink.ts).    *)
 (*  A4 S3 state writes are whole-object overwrites, may fail (warn only,   *)
-(*     execute.ts:255-261). The pre-rollback save is assumed to succeed    *)
+(*     execute.ts:259-265). The pre-rollback save is assumed to succeed    *)
 (*     (the journal written beside it names every op anyway). With         *)
 (*     SuccessTail, the success path's end is modelled step by step: the   *)
 (*     re-save of records a failed save left behind (GuardStateBehind),    *)
@@ -89,7 +89,7 @@ VARIABLES
   reg,       \* flusher registered (force-quit-journal.ts:84)
   journal,   \* ids journaled WITH a physical id
   persisted, \* ids in state.json on S3
-  queued,    \* queuedSave !== undefined (execute.ts:163)
+  queued,    \* queuedSave !== undefined (execute.ts:167)
   saving,    \* a savePartialState in flight on the chain
   snap,      \* the records the in-flight save carries
   regress,   \* a save wrote fewer records than the last one (history)
@@ -187,7 +187,7 @@ Fail(n) ==
   /\ UNCHANGED <<saveFailed, ph, mem, compl, sigs, fq, reg, journal, persisted, queued, saving,
                  snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* saveStateAfterResource (execute.ts:244-264): join a queued save or queue one.
+\* saveStateAfterResource (execute.ts:248-268): join a queued save or queue one.
 Enqueue == queued' = TRUE
 
 \* create.ts:411 newResources[id] = ...; create.ts:444 clearCreatedReport().
@@ -224,10 +224,10 @@ PostRecordFail(n) ==
                  run, exited, snapKnown, exitKind>>
 
 -----------------------------------------------------------------------------
-(* Save chain (execute.ts:156-264) *)
+(* Save chain (execute.ts:160-268) *)
 
 \* Chain starts the queued save: queuedSave = undefined, then build the
-\* state from LIVE newResources (execute.ts:254-257, 177-192).
+\* state from LIVE newResources (execute.ts:258-261, 181-196).
 SaveStart ==
   /\ Live /\ queued /\ ~saving
   /\ queued' = FALSE /\ saving' = TRUE
@@ -260,9 +260,9 @@ Drain ==
 
 Succeeded == ~interrupted /\ ~AnyFailed
 
-\* execute.ts:449-453 await saveChain; then on failure/interrupt the
-\* pre-rollback save of newResources (execute.ts:516-557), takeOver
-\* (execute.ts:563) and the journal write (rollback-after-failure.ts:150-183),
+\* execute.ts:455-459 await saveChain; then on failure/interrupt the
+\* pre-rollback save of newResources (execute.ts:522-563), takeOver
+\* (execute.ts:569) and the journal write (rollback-after-failure.ts:150-183),
 \* synchronous up to trackJournalWrite (journal-write.ts:100). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
@@ -281,7 +281,7 @@ EngineFinish ==
   /\ exitKind' = "engine"
 
 
-\* SuccessTail: the success path past the DAG (execute.ts:708-751, the outputs resolved).
+\* SuccessTail: the success path past the DAG (execute.ts:714-757, the outputs resolved).
 \* GuardStateBehind (#7700's fix): with a record the last save left out, one
 \* more save of the live records runs while the flush is still registered;
 \* without it (main before #7700), takeOver unregisters the flush at once.
@@ -444,7 +444,7 @@ ConcurrencyBound == Cardinality(Running) <= C
 \* P3a dag-executor.ts:24-30 "no new dispatch after first failure".
 NoDispatchAfterFailure == ~dispAfterFail
 
-\* P3b force-quit-journal.ts:5-12 / execute.ts:516-519: at exit, every
+\* P3b force-quit-journal.ts:5-12 / execute.ts:522-525: at exit, every
 \* resource made in AWS is in state.json or in the journal with its id.
 \* Weak form: once a force-quit flush started, only what had returned
 \* in-process at its snapshot must be recorded (A7).
@@ -459,7 +459,7 @@ Learned == {n \in Nodes : aws[n] /\ (ph[n] # "idle" \/ compl[n] \/ failedId[n])}
 NoLostLearnedResource ==
   exited => (Learned \cup snapKnown) \subseteq (persisted \cup journal)
 
-\* P5 execute.ts:156 serialized saves never persist an older record set.
+\* P5 execute.ts:160 serialized saves never persist an older record set.
 SaveMonotone == ~regress
 
 \* P4 every run terminates.

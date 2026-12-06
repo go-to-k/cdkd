@@ -83,8 +83,10 @@
             only under replayingState, appconfig-environment-provider.ts:257
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, :195 (or one kept by an earlier deploy, :150, and on the
-            referent's refused delete, stage-referent-detach.ts), is detached
-            instead: the model has no referent --,
+            referent's refused delete, stage-referent-detach.ts, which also
+            drops P from a capture still pending, dropPendingObservedKey in
+            stack-records-scope.ts, #7784), is detached instead: the model
+            has no referent --,
             pipes/removal-restore.ts:113 -- P leaves the diff; a KMS key
             this deploy deletes is detached, :105, and one a later deploy
             deletes on the key's delete path, key-referent-detach.ts --,

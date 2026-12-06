@@ -29,8 +29,8 @@
      Release        lock-manager/release.ts:68   DELETE lock IfMatch:<held etag>, skip if lost
      ForceUnlock    lock-manager/release.ts:288  DELETE lock, unconditional
      ReadState      state/s3-state-backend/state-record.ts:221 GET state
-     Save           deployment/deploy-engine/execute.ts:957  PUT state IfMatch:<currentEtag>
-     RetryRead/Save deployment/deploy-engine/execute.ts:973 -> state/state-save-conflict.ts:39
+     Save           deployment/deploy-engine/execute.ts:963  PUT state IfMatch:<currentEtag>
+     RetryRead/Save deployment/deploy-engine/execute.ts:979 -> state/state-save-conflict.ts:39
                     RetryMode "own" (main since #7523's fix): readOwnStateWrite
                     (state/s3-state-backend/state-record.ts:367) GETs the body only
                     when this process has landed a write, and the retry PUTs only
