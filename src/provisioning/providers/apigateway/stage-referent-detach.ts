@@ -177,6 +177,22 @@ export async function detachStackStages(
   return stages.length;
 }
 
+/**
+ * Whether a stage record of THIS stack, on the referent's REST API, declares a
+ * CanarySetting block: the only holder the template advice can reach (a
+ * nested child's stage is outside {@link getStackRecords}).
+ */
+function stackDeclaresCanaryOn(referent: StageReferent & { kind: 'canary' }): boolean {
+  const view = getStackRecords();
+  if (view === undefined) return false;
+  for (const [, record] of view.live()) {
+    if (record.resourceType !== 'AWS::ApiGateway::Stage') continue;
+    if (record.properties?.['RestApiId'] !== referent.restApiId) continue;
+    if (isPlainObjectBlock(record.properties['CanarySetting'])) return true;
+  }
+  return false;
+}
+
 /** The refusal's text, extended with who holds the referent and what to do. */
 export function stageReferenceRemedy(
   referent: StageReferent,
@@ -205,8 +221,10 @@ export function stageReferenceRemedy(
   const byHand =
     `find the stage whose canarySettings.deploymentId is this deployment (${find.render()}) ` +
     `and clear its canarySettings (${clear.render()}, with STAGE_NAME replaced)`;
-  // A destroy deletes the stage too: no template edit can help it.
-  if (options.stackDestroy === true) {
+  // A destroy deletes the stage too, and a stage outside this stack (a nested
+  // stack's, another stack's) is detached by no edit of this template: only
+  // the commands help either.
+  if (options.stackDestroy === true || !stackDeclaresCanaryOn(referent)) {
     return `${notDetached} ${byHand[0]!.toUpperCase()}${byHand.slice(1)}, then re-run.`;
   }
   return (

@@ -36,7 +36,7 @@
 #      remedy that never asks for an empty id; the deployment and canary stay.
 #   2g. (CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL=true too): the remedy, the
 #      block removed. cdkd detaches the canary (read live) and deletes the
-#      deployment; exit 0. Phase 3's destroy then succeeds first time (#7784).
+#      deployment; exit 0; the recorded baseline holds no canary (#7784).
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
@@ -577,13 +577,17 @@ case "${MEMBER_OBSERVED}" in
 esac
 echo "    remedy applied: canary detached, deployment deleted, baseline holds no canary (issue #7784)"
 
+# go-to-k/cdkd#7602: phases 2f-2g wrote events and the journal (2f on the
+# refused-delete path) with the secret-bearing description still kept.
+assert_secret_never_persisted "phases 2f-2g"
+
 # --- Phase 3: destroy ---------------------------------------------------------
-# go-to-k/cdkd#7784: a destroy must succeed the first time. (Its stage-before-
-# canary-deployment order is pinned by unit tests: phase 2g has already
-# deleted the member canary's deployment here.)
+# Phase 2g already deleted the member canary's deployment, so this destroy
+# does not exercise #7784's stage-before-canary-deployment order: unit tests
+# pin that (implicit-delete-deps-stage-canary-7784.test.ts).
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
-  || { echo "FAIL: issue #7784 — the first destroy failed (a canary deployment deleted before the stage that points at it?)" >&2; exit 1; }
+  || { echo "FAIL: destroy failed" >&2; exit 1; }
 
 API_LEFT="$(aws apigateway get-rest-apis --region "${REGION}" \
   --query "length(items[?name=='${API_NAME}'])" --output text)"
@@ -627,6 +631,11 @@ echo "    description secret gone"
 
 # --- Teardown + VERSION sweep, ON THE SUCCESS PATH (#2096, #7602) -------------
 echo "==> Final teardown + state-version sweep"
+# API Gateway created the canary's access-log group (outside the stack) while
+# the main stage logged with a canary: prove it exists, so the gone-check
+# after cleanup cannot pass vacuously.
+aws logs describe-log-streams --region "${REGION}" --log-group-name "${CANARY_LOG_GROUP_NAME}" >/dev/null \
+  || { echo "FAIL: canary access-log group ${CANARY_LOG_GROUP_NAME} does not exist before cleanup (the gone-check below would be vacuous)" >&2; exit 1; }
 cleanup
 # API Gateway creates the canary's access-log group itself; the stack never
 # owns it (CloudFormation leaves it too), so cleanup deletes it.

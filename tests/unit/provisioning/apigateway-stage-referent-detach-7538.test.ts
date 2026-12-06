@@ -297,6 +297,21 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
       });
     });
 
+    it('with no stage of this stack declaring a canary on that API (a nested child holds it), names the commands, not the block removal (#7784)', async () => {
+      const { view } = bag({
+        OtherApi: { ...stage('s5', { CanarySetting: { PercentTraffic: 5 } }, {}), properties: { RestApiId: 'api-2', CanarySetting: { PercentTraffic: 5 } } } as ResourceState,
+      });
+      mockSend.mockRejectedValueOnce(refused());
+      const failure = await withStackRecords(view, () =>
+        new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' })
+      ).then(
+        () => undefined,
+        (error: unknown) => (error as Error).message
+      );
+      expect(failure).toMatch(/aws apigateway update-stage --rest-api-id api-1 --stage-name STAGE_NAME/);
+      expect(failure).not.toMatch(/remove the CanarySetting block/);
+    });
+
     it('a destroy-time refusal names the commands, never a template edit (#7784)', async () => {
       mockSend.mockRejectedValueOnce(refused());
       const failure = await withStackRecords(bag({}).view, () =>
