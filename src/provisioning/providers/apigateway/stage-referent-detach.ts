@@ -130,13 +130,24 @@ export function stageReferenceRemedy(
 ): string {
   const holder =
     refusal.stageName !== undefined ? `stage ${refusal.stageName}` : 'a stage with a canary';
-  const what =
-    referent.kind === 'certificate'
-      ? `clientCertificateId (aws apigateway update-stage --patch-operations op=replace,path=/clientCertificateId,value=)`
-      : `canarySettings (aws apigateway update-stage --patch-operations op=remove,path=/canarySettings)`;
-  return (
+  const notDetached =
     `${holder} still references it, and cdkd did not detach it (it detaches only a stage of ` +
-    `this stack whose template removed the setting). Clear that stage's ${what}, or declare ` +
-    `the empty value in its template, then re-run.`
+    `this stack whose template removed the setting).`;
+  if (referent.kind === 'certificate') {
+    return (
+      `${notDetached} Clear that stage's clientCertificateId (aws apigateway update-stage ` +
+      `--patch-operations op=replace,path=/clientCertificateId,value=), or declare the empty ` +
+      `value in its template, then re-run.`
+    );
+  }
+  // go-to-k/cdkd#7784: never an empty canary deployment id, which API Gateway
+  // refuses ("Deployment id must be non-empty"). CloudFormation instead
+  // reports this delete done and leaves the deployment live, still serving
+  // canary traffic: the orphan #7538 already departs from CloudFormation to avoid.
+  return (
+    `${notDetached} In that stage's template, declare CanarySetting.DeploymentId to a ` +
+    `deployment that stays in the stack, or remove the CanarySetting block (cdkd then ` +
+    `detaches it), then re-run. A stage outside this stack: clear its canarySettings ` +
+    `(aws apigateway update-stage --patch-operations op=remove,path=/canarySettings).`
   );
 }

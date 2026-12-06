@@ -110,6 +110,8 @@ export interface DeleteOrderingResource {
   resourceType: string;
   physicalId?: string;
   properties?: Record<string, unknown>;
+  /** What cdkd last read from AWS, when the record holds it. */
+  observedProperties?: Record<string, unknown>;
   dependencies?: readonly string[];
 }
 
@@ -210,6 +212,7 @@ export function computeImplicitDeleteEdges(
   const edges = computeAlarmRuleEdges(resources);
   edges.push(...computeCustomResourceRuntimeEdges(resources, context, edges));
   edges.push(...computeNatHeldAddressEdges(resources, context, edges));
+  edges.push(...computeStageCanaryEdges(resources, context, edges));
   return edges;
 }
 
@@ -308,6 +311,60 @@ function computeNatHeldAddressEdges(
   const adder = cycleSafeEdgeAdder(context, existing);
   for (const natId of natGateways) {
     for (const addressId of addresses) adder.add(natId, addressId);
+  }
+  return adder.edges;
+}
+
+/** A string `CanarySetting.DeploymentId` of `bag`, if any. */
+function canaryDeploymentId(bag: Record<string, unknown> | undefined): string | undefined {
+  const canary: unknown = bag?.['CanarySetting'];
+  if (typeof canary !== 'object' || canary === null || Array.isArray(canary)) return undefined;
+  const id: unknown = (canary as Record<string, unknown>)['DeploymentId'];
+  return typeof id === 'string' && id !== '' ? id : undefined;
+}
+
+/**
+ * An API Gateway stage can hold a canary on a deployment its record no longer
+ * names (go-to-k/cdkd#7784): a template that drops `CanarySetting.DeploymentId`
+ * while the block stays keeps the live canary (as CloudFormation does,
+ * #7776), so only the record's OBSERVED side names the deployment, and no
+ * recorded dependency orders the two. API Gateway refuses to delete a
+ * deployment a stage's canary points at ("Active stages with canary settings
+ * pointing to this deployment must be moved or deleted"), so a stage is
+ * deleted before every deployment of the same REST API that its declared or
+ * observed canary names. An edge that would close a cycle is skipped.
+ */
+function computeStageCanaryEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const deployments = new Map<string, string[]>(); // `<restApiId> <deploymentId>` -> logical ids
+  const stages: Array<{ id: string; keys: string[] }> = [];
+  for (const [id, r] of Object.entries(resources)) {
+    if (typeof r !== 'object' || r === null) continue;
+    const restApiId: unknown = r.properties?.['RestApiId'];
+    if (typeof restApiId !== 'string') continue;
+    if (r.resourceType === 'AWS::ApiGateway::Deployment') {
+      if (typeof r.physicalId !== 'string') continue;
+      const key = `${restApiId} ${r.physicalId}`;
+      deployments.set(key, [...(deployments.get(key) ?? []), id]);
+    } else if (r.resourceType === 'AWS::ApiGateway::Stage') {
+      const ids = new Set(
+        [canaryDeploymentId(r.properties), canaryDeploymentId(r.observedProperties)].filter(
+          (d): d is string => d !== undefined
+        )
+      );
+      if (ids.size > 0) stages.push({ id, keys: [...ids].map((d) => `${restApiId} ${d}`) });
+    }
+  }
+  // No pair, no work: an ordinary delete pays nothing for this.
+  if (stages.length === 0 || deployments.size === 0) return [];
+  const adder = cycleSafeEdgeAdder(context, existing);
+  for (const stage of stages) {
+    for (const key of stage.keys) {
+      for (const deploymentId of deployments.get(key) ?? []) adder.add(stage.id, deploymentId);
+    }
   }
   return adder.edges;
 }

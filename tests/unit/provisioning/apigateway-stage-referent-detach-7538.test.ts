@@ -214,5 +214,29 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
       ).rejects.toThrow(/a stage with a canary still references it.*op=remove,path=\/canarySettings/);
       expect(sentNames()).toEqual(['DeleteDeploymentCommand']);
     });
+
+    it('a stage whose template keeps the block but drops DeploymentId stays attached; the remedy never asks for an empty id (#7784)', async () => {
+      // CloudFormation reports this delete done and leaves the deployment live,
+      // still serving canary traffic; cdkd refuses instead (maintainer decision).
+      const { records, view } = bag({
+        Canary: stage(
+          'live',
+          { CanarySetting: { PercentTraffic: 10 } },
+          { CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 } }
+        ),
+      });
+      mockSend.mockRejectedValueOnce(refused());
+      const failure = await withStackRecords(view, () =>
+        new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' })
+      ).then(
+        () => undefined,
+        (error: unknown) => (error as Error).message
+      );
+      expect(failure).toMatch(/declare CanarySetting\.DeploymentId to a deployment that stays in the stack/);
+      expect(failure).toMatch(/remove the CanarySetting block \(cdkd then detaches it\)/);
+      expect(failure).not.toMatch(/empty/i);
+      expect(sentNames()).toEqual(['DeleteDeploymentCommand']);
+      expect(records['Canary']!.observedProperties).toHaveProperty('CanarySetting.DeploymentId', 'dep-2');
+    });
   });
 });
