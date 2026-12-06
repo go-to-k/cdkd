@@ -14,6 +14,7 @@ import {
 } from '@aws-sdk/client-eventbridge';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -56,7 +57,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { withRemovalDefaults } from '../update-removal.js';
-import { isDriftRevert } from '../revert-no-replace.js';
+import { declaresNoDeadLetterQueue, sanitizeDeadLetterConfig } from './eventbridge-bus-dlq.js';
 import {
   declaredMemberDocument,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -64,44 +65,6 @@ import {
   settleDeclaredMember,
   warnUnsettledMember,
 } from '../settle-after-own-write.js';
-
-/**
- * Sanitise a CFn-shape `DeadLetterConfig` (object with optional `Arn`) for
- * the EventBridge `CreateEventBus` / `UpdateEventBus` API.
- *
- * `readCurrentState` always-emits `DeadLetterConfig: { Arn: '' }` on buses
- * without a DLQ — the comparator's top-level walk is state-keys-only, so
- * the placeholder is required to detect a console-side DLQ attach (state
- * `{Arn:''}` vs AWS `{Arn:'real-arn'}`).
- *
- * `cdkd drift --revert` later round-trips that placeholder back through
- * `update()`. `UpdateEventBus` reads `DeadLetterConfig: { Arn: '' }` as
- * "remove the DLQ", so this Class 2 sanitiser drops the placeholder before
- * it reaches the API: empty-string / null / undefined `Arn` returns
- * `undefined` (caller treats this as "do not send the DeadLetterConfig
- * field"); a real ARN passes through unchanged. A template REMOVAL (issue
- * #1160) or a template `DeadLetterConfig: {}` after a real ARN (issue #7773)
- * sends that clear on purpose instead (`applyUpdate`).
- */
-function sanitizeDeadLetterConfig(value: unknown): { Arn: string } | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value !== 'object') return undefined;
-  const arn = (value as Record<string, unknown>)['Arn'];
-  if (typeof arn !== 'string' || arn.length === 0) return undefined;
-  return { Arn: arn };
-}
-
-/**
- * `true` for a `DeadLetterConfig` declared with its `Arn` left out or empty
- * (`{}`, `{ Arn: '' }`): the template asks for no DLQ (issue #7773). Any other
- * shape the sanitiser drops (a string, an array, a non-string `Arn`) is
- * malformed, not a request to clear, so it stays a no-op.
- */
-function declaresNoDeadLetterQueue(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const arn = (value as Record<string, unknown>)['Arn'];
-  return arn === undefined || arn === null || arn === '';
-}
 
 /**
  * The `PutPermission` `Policy` document for a declared EventBus `Policy`
@@ -496,14 +459,27 @@ export class EventBridgeBusProvider implements ResourceProvider {
           updateParams.DeadLetterConfig = dlcUpdate;
         } else if (
           // Issue #7773: a DeadLetterConfig DECLARED with no usable Arn (`{}`)
-          // after a real ARN clears the DLQ, as CloudFormation does. Not on
-          // `drift --revert`, whose previous bag is the live readback: there an
-          // empty Arn is the readback placeholder, never sent (see the sanitiser).
-          !isDriftRevert(context) &&
+          // after a real ARN clears the DLQ, as CloudFormation does. Issue
+          // #7779: so does `drift --revert`, whose desired bag is the recorded
+          // readback (`{ Arn: '' }` is written only by a SUCCESSFUL describe of
+          // a bus with no DLQ, and the capture after cdkd's own write settles a
+          // DECLARED DLQ before recording one, in `readCurrentState`) and whose
+          // previous bag is the live readback: a DLQ attached out of band is
+          // removed. Either way the clear goes out only when the previous side
+          // holds a real ARN, so a bus with no DLQ is never sent one.
           declaresNoDeadLetterQueue(properties['DeadLetterConfig']) &&
           sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
         ) {
-          updateParams.DeadLetterConfig = { Arn: '' };
+          if (context?.declaredSetProperties?.has('DeadLetterConfig') === true) {
+            // A baseline captured before that settle can record no DLQ while
+            // the template declares one: never clear it (the revert's re-read
+            // then reports the path as not applied).
+            this.logger.warn(
+              safeMsg`${logicalId} (${resourceType}): the drift baseline records no DeadLetterConfig while the template declares one, so the revert leaves the live dead-letter queue in place; run ${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} on the stack to re-capture the baseline.`
+            );
+          } else {
+            updateParams.DeadLetterConfig = { Arn: '' };
+          }
         }
       } else if (
         // Issue #1160: a DeadLetterConfig the previous template declared and
@@ -831,8 +807,10 @@ export class EventBridgeBusProvider implements ResourceProvider {
    * ({@link settleDeclaredMember}); still none after the schedule, the
    * declared policy is recorded. Settled means every declared statement reads
    * back: a sibling `AWS::Events::EventBusPolicy` adds its own statements to
-   * the same document, and those never hold the capture. Every other read
-   * takes the first answer.
+   * the same document, and those never hold the capture. A declared
+   * `DeadLetterConfig` ARN is settled the same way (issue #7779): a baseline
+   * recording no DLQ would let `drift --revert` clear the declared one. Every
+   * other read takes the first answer.
    */
   async readCurrentState(
     physicalId: string,
@@ -842,9 +820,31 @@ export class EventBridgeBusProvider implements ResourceProvider {
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     const result = await this.readBus(physicalId);
-    const declared =
-      context?.afterOwnWrite === true ? declaredMemberDocument(properties?.['Policy']) : undefined;
-    if (declared === undefined || typeof result !== 'object') return result;
+    if (context?.afterOwnWrite !== true || typeof result !== 'object') return result;
+    // Issue #7779: `drift --revert` clears a live DLQ the baseline records as
+    // `{ Arn: '' }`, so a capture that has not caught up with a DECLARED DLQ
+    // must not record "none": settle it like `Policy`.
+    const declaredDlq = sanitizeDeadLetterConfig(properties?.['DeadLetterConfig'])?.Arn;
+    if (declaredDlq !== undefined) {
+      const readArn = (result['DeadLetterConfig'] as { Arn: string }).Arn;
+      const settledDlq = await settleDeclaredMember<string>(
+        readArn === '' ? 'absent' : { value: readArn },
+        async () => {
+          const resp = await this.eventBridgeClient.send(
+            new DescribeEventBusCommand({ Name: physicalId })
+          );
+          return resp.DeadLetterConfig?.Arn ? { value: resp.DeadLetterConfig.Arn } : 'absent';
+        },
+        (value) => value === declaredDlq,
+        declaredDlq,
+        this.ownWriteRereadDelaysMs,
+        () =>
+          warnUnsettledMember(this.logger, logicalId, 'AWS::Events::EventBus', 'DeadLetterConfig')
+      );
+      if (typeof settledDlq === 'object') result['DeadLetterConfig'] = { Arn: settledDlq.value };
+    }
+    const declared = declaredMemberDocument(properties?.['Policy']);
+    if (declared === undefined) return result;
     const settled = await settleDeclaredMember(
       result['Policy'] === undefined ? 'absent' : { value: result['Policy'] },
       async () => {

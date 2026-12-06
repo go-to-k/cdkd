@@ -875,6 +875,32 @@ export function declaredEmptyProperties(properties: unknown): ReadonlySet<string
 }
 
 /**
+ * The top-level keys `properties` (a record's template side) declares with a
+ * value: at least one non-empty leaf (a non-blank string, a number or a
+ * boolean) anywhere inside (`UpdateContext.declaredSetProperties`,
+ * go-to-k/cdkd#7779). `''`, `{}`, `[]`, `{ Arn: '' }` and `null` are not in
+ * it; a mask, a dynamic reference or an intrinsic object is (each holds a
+ * non-empty string), so a provider reading it errs toward NOT clearing.
+ */
+export function declaredSetProperties(properties: unknown): ReadonlySet<string> {
+  const out = new Set<string>();
+  if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+    return out;
+  }
+  const hasValue = (v: unknown): boolean => {
+    if (typeof v === 'string') return v.trim() !== '';
+    if (typeof v === 'number' || typeof v === 'boolean') return true;
+    if (Array.isArray(v)) return v.some(hasValue);
+    if (typeof v === 'object' && v !== null) return Object.values(v).some(hasValue);
+    return false;
+  };
+  for (const [key, value] of Object.entries(properties as Record<string, unknown>)) {
+    if (hasValue(value)) out.add(key);
+  }
+  return out;
+}
+
+/**
  * The top-level keys `properties` (a record's template side) declares as the
  * boolean `true`: `true` or the string `'true'`
  * (`UpdateContext.declaredTrueProperties`, go-to-k/cdkd#5707). Anything else,

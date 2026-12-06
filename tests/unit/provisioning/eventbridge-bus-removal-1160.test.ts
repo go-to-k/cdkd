@@ -224,7 +224,11 @@ describe('EventBridgeBusProvider declared-empty DeadLetterConfig (issue #7773)',
       expect(updateInputs()).toEqual([{ Name: NAME, DeadLetterConfig: { Arn: '' } }]);
     });
 
-    it('never clears on drift --revert, whose previous bag is the live readback', async () => {
+    it('clears an out-of-band DLQ on drift --revert to a baseline with none (issue #7779)', async () => {
+      // The desired bag is the recorded readback (no DLQ), the previous bag
+      // the live readback (a DLQ attached outside cdkd). Measured before the
+      // fix: the revert sent nothing and its re-read reported "not applied by
+      // AWS" at DeadLetterConfig.Arn, exit 2.
       await provider.update(
         'Bus',
         NAME,
@@ -234,8 +238,90 @@ describe('EventBridgeBusProvider declared-empty DeadLetterConfig (issue #7773)',
         { removedProperties: new Set(), desiredFromAwsReadback: true }
       );
 
-      expect(updateInputs()).toEqual([{ Name: NAME, Description: 'baseline' }]);
+      expect(updateInputs()).toEqual([
+        { Name: NAME, Description: 'baseline', DeadLetterConfig: { Arn: '' } },
+      ]);
     });
+  });
+
+  it('drift --revert puts back a baseline DLQ swapped out of band', async () => {
+    const OTHER = 'arn:aws:sqs:us-east-1:111122223333:other';
+    await provider.update(
+      'Bus',
+      NAME,
+      TYPE,
+      { Name: NAME, DeadLetterConfig: { Arn: DLQ } },
+      { Name: NAME, DeadLetterConfig: { Arn: OTHER } },
+      { removedProperties: new Set(), desiredFromAwsReadback: true }
+    );
+
+    expect(updateInputs()).toEqual([{ Name: NAME, DeadLetterConfig: { Arn: DLQ } }]);
+  });
+
+  it.each([
+    ['the declared queue', DLQ],
+    ['a different queue', 'arn:aws:sqs:us-east-1:111122223333:other'],
+  ])(
+    'drift --revert never clears a DLQ the template declares, live on %s (an old baseline records none)',
+    async (_label, live) => {
+      // A baseline captured before the after-write settle can hold `{ Arn: '' }`
+      // while the template declares a queue (`declaredSetProperties`).
+      const warn = (provider as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger
+        .warn;
+      warn.mockClear();
+      await provider.update(
+        'Bus',
+        NAME,
+        TYPE,
+        { Name: NAME, Description: 'baseline', DeadLetterConfig: { Arn: '' } },
+        { Name: NAME, Description: 'drifted', DeadLetterConfig: { Arn: live } },
+        {
+          removedProperties: new Set(),
+          desiredFromAwsReadback: true,
+          declaredSetProperties: new Set(['Name', 'DeadLetterConfig']),
+        }
+      );
+
+      expect(updateInputs()).toEqual([{ Name: NAME, Description: 'baseline' }]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(
+        warn.mock.calls.some((c) =>
+          String(c[0]).includes('cdkd state refresh-observed') &&
+          String(c[0]).includes('DeadLetterConfig')
+        )
+      ).toBe(true);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes(live))).toBe(false);
+    }
+  );
+
+  it('drift --revert still clears when the template declares other members but no DLQ', async () => {
+    await provider.update(
+      'Bus',
+      NAME,
+      TYPE,
+      { Name: NAME, DeadLetterConfig: { Arn: '' } },
+      { Name: NAME, DeadLetterConfig: { Arn: DLQ } },
+      {
+        removedProperties: new Set(),
+        desiredFromAwsReadback: true,
+        declaredSetProperties: new Set(['Name', 'Description']),
+      }
+    );
+
+    expect(updateInputs()).toEqual([{ Name: NAME, DeadLetterConfig: { Arn: '' } }]);
+  });
+
+  it('drift --revert sends no DeadLetterConfig when neither side has a DLQ', async () => {
+    await provider.update(
+      'Bus',
+      NAME,
+      TYPE,
+      { Name: NAME, Description: 'baseline', DeadLetterConfig: { Arn: '' } },
+      { Name: NAME, Description: 'drifted', DeadLetterConfig: { Arn: '' } },
+      { removedProperties: new Set(), desiredFromAwsReadback: true }
+    );
+
+    expect(updateInputs()).toEqual([{ Name: NAME, Description: 'baseline' }]);
   });
 
   it('sends no DeadLetterConfig when the previous value set no DLQ either', async () => {

@@ -38,7 +38,11 @@ import {
   unsettledItemsOf,
   withoutUnsettledProperties,
 } from '../../../state/unsettled-properties.js';
-import { declaredEmptyProperties, declaredTrueProperties } from './baseline-keys.js';
+import {
+  declaredEmptyProperties,
+  declaredSetProperties,
+  declaredTrueProperties,
+} from './baseline-keys.js';
 import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules.js';
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
 import { keepBaselineAtUncertifiedPaths } from './revert-live-values.js';
@@ -179,6 +183,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             // observed baseline the desired bag is built on `properties`,
             // so the set constrains only observed-baseline records.
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
+            // go-to-k/cdkd#7779: which members the template declares with a
+            // value, so a revert never clears one an older baseline records
+            // as unset.
+            declaredSetProperties: declaredSetProperties(stateResource.properties),
             // go-to-k/cdkd#6641: a group's revert never revokes a rule a
             // standalone rule record of the stack holds by id.
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {

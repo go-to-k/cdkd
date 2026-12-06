@@ -24,6 +24,7 @@ export {
   undeclaredEmptyComparedDriftKeys,
   preFixBaselineUncomparedDriftKeys,
   declaredEmptyProperties,
+  declaredSetProperties,
   declaredTrueProperties,
 } from './drift/baseline-keys.js';
 export {
