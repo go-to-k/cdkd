@@ -1,5 +1,11 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
-import { UpdateResourceCommand, GetResourceCommand } from '@aws-sdk/client-cloudcontrol';
+import {
+  UpdateResourceCommand,
+  GetResourceCommand,
+  type UpdateResourceCommandOutput,
+} from '@aws-sdk/client-cloudcontrol';
+import { sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
+import type { JsonPatchOp } from '../json-patch-generator.js';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import {
@@ -15,6 +21,38 @@ import type { CcProtectionEntry } from '../cc-protection-properties.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { describePollFailure } from './poll-failure.js';
+
+/**
+ * Send a protection flip's one-op patch. Cloud Control applies it on top of
+ * the read model, so a key that model spells empty is refused by the same
+ * model validation an update meets (go-to-k/cdkd#7799): re-sent once without
+ * it. The patch declares nothing else, so the desired bag is empty.
+ */
+function sendProtectionPatch(
+  provider: CloudControlProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  patch: JsonPatchOp[]
+): Promise<UpdateResourceCommandOutput> {
+  return sendWithEmptyKeyRetry({
+    patch,
+    desired: {},
+    send: (ops) =>
+      provider.cloudControlClient.send(
+        new UpdateResourceCommand({
+          TypeName: resourceType,
+          Identifier: physicalId,
+          PatchDocument: JSON.stringify(ops),
+        })
+      ),
+    readLiveModel: () => provider.readCcResourceModel(resourceType, physicalId),
+    onRetry: ({ key, constraint }) =>
+      provider.logger.debug(
+        safeMsg`${logicalId}: Cloud Control refused the read-back empty ${key} (${constraint}); re-sending the protection patch with remove /${key} (go-to-k/cdkd#7799)`
+      ),
+  });
+}
 
 /**
  * Set a registry-declared deletion-protection property to its "off" value
@@ -40,14 +78,8 @@ export async function disableCcProtection(
     `Disabling ${protectionProperty} on ${logicalId} (${resourceType}) before delete (--remove-protection)`
   );
   try {
-    const patch = [{ op: 'add', path: `/${protectionProperty}`, value: entry.offValue }];
-    const response = await this.cloudControlClient.send(
-      new UpdateResourceCommand({
-        TypeName: resourceType,
-        Identifier: physicalId,
-        PatchDocument: JSON.stringify(patch),
-      })
-    );
+    const patch = [{ op: 'add' as const, path: `/${protectionProperty}`, value: entry.offValue }];
+    const response = await sendProtectionPatch(this, logicalId, physicalId, resourceType, patch);
     if (!response.ProgressEvent?.RequestToken) {
       this.logger.warn(
         `Could not disable ${protectionProperty} on ${logicalId}: no request token received; proceeding with delete`
@@ -205,14 +237,8 @@ export async function reEnableCcProtection(
   resourceType: string,
   entry: CcProtectionEntry
 ): Promise<void> {
-  const patch = [{ op: 'add', path: `/${entry.property}`, value: entry.onValue }];
-  const response = await this.cloudControlClient.send(
-    new UpdateResourceCommand({
-      TypeName: resourceType,
-      Identifier: physicalId,
-      PatchDocument: JSON.stringify(patch),
-    })
-  );
+  const patch = [{ op: 'add' as const, path: `/${entry.property}`, value: entry.onValue }];
+  const response = await sendProtectionPatch(this, logicalId, physicalId, resourceType, patch);
   const token = response.ProgressEvent?.RequestToken;
   if (!token) {
     throw new Error(`Cloud Control returned no request token for the ${entry.property} patch`);
