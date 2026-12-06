@@ -16,6 +16,7 @@ apigateway	2026-12-06T04:32:03Z	PASS	135	verify.sh	PR #7792 sha 9c2447a97 regres
 apigatewayv2-update-removal	2026-11-29T14:43:49Z	FAIL	17	verify.sh	env: account API Gateway cloudwatchRoleArn unset (precondition)
 apigw-cloudwatch-role-redeploy	2026-11-29T10:44:20Z	PASS	267	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
+apigw-parallel-deployments	2026-12-06T06:20:33Z	PASS	45	verify.sh	3/3 PASS, rc ok, orph clean
 apigw-restapi-spec	2026-11-29T10:15:05Z	PASS	398	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 apigw-stage-props	2026-12-06T04:32:03Z	PASS	497	verify.sh	PR #7792 sha 9c2447a97 #7784 kept-canary remedy 2f-2g; #7793 Deployment-in-progress retry; rc ok, orph clean
