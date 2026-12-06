@@ -57,6 +57,13 @@ import type { Construct } from 'constructs';
  *   delete is refused while the stage references it; cdkd detaches the stage
  *   and deletes again (go-to-k/cdkd#7538).
  *
+ * - Phase 2f (CDKD_TEST_MEMBER_CANARY_REMOVAL=true, with all of the above):
+ *   `MemberCanaryStage` keeps its CanarySetting block but drops DeploymentId,
+ *   and `MemberCanaryDeployment` leaves the stack. CloudFormation reports the
+ *   delete done and leaves the deployment serving the canary; cdkd refuses
+ *   it with a working remedy, and the destroy that follows deletes the stage
+ *   before the deployment (go-to-k/cdkd#7784).
+ *
  * go-to-k/cdkd#7602: the phase-1 Description embeds a
  * `{{resolve:secretsmanager:...}}` reference to a generated secret. Phase 2
  * removes it and AWS keeps the resolved text, so every later readback holds
@@ -74,6 +81,9 @@ export class ApigwStagePropsStack extends cdk.Stack {
     const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
     const referentsGone = isRemoval && process.env.CDKD_TEST_REFERENT_REMOVAL === 'true';
     const certGone = referentsGone && process.env.CDKD_TEST_CERT_REMOVAL === 'true';
+    // go-to-k/cdkd#7784 (phase 2f): the member stage drops its canary
+    // DeploymentId AND that deployment leaves the stack.
+    const memberCanaryGone = certGone && process.env.CDKD_TEST_MEMBER_CANARY_REMOVAL === 'true';
 
     const api = new apigateway.CfnRestApi(this, 'Api', {
       name: 'cdkd-stage-props-api',
@@ -215,6 +225,26 @@ export class ApigwStagePropsStack extends cdk.Stack {
       ...(canaryDeployment && {
         canarySetting: { percentTraffic: 5, deploymentId: canaryDeployment.ref },
       }),
+    });
+
+    // go-to-k/cdkd#7784: a third stage whose canary keeps its block while its
+    // DeploymentId and that deployment leave the stack in phase 2f.
+    let memberCanaryDeployment: apigateway.CfnDeployment | undefined;
+    if (!memberCanaryGone) {
+      memberCanaryDeployment = new apigateway.CfnDeployment(this, 'MemberCanaryDeployment', {
+        restApiId: api.ref,
+        description: 'cdkd-7784-member-canary',
+      });
+      memberCanaryDeployment.addDependency(method);
+    }
+    new apigateway.CfnStage(this, 'MemberCanaryStage', {
+      restApiId: api.ref,
+      stageName: 'member',
+      deploymentId: deployment.ref,
+      canarySetting: {
+        percentTraffic: 10,
+        ...(memberCanaryDeployment && { deploymentId: memberCanaryDeployment.ref }),
+      },
     });
 
     new cdk.CfnOutput(this, 'RestApiId', { value: api.ref });

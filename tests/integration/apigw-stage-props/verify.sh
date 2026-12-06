@@ -30,6 +30,11 @@
 #      while the stage references it; cdkd detaches the stage and deletes
 #      again (#7538): the deploy succeeds, the certificate is gone, the stage
 #      holds none.
+#   2f. MEMBER CANARY (CDKD_TEST_MEMBER_CANARY_REMOVAL=true too): a third
+#      stage keeps its canary block but drops DeploymentId, and that
+#      deployment leaves the stack. The delete is refused (exit 2) with a
+#      remedy that never asks for an empty id; the deployment and canary stay.
+#      Phase 3's destroy then succeeds first time (#7784).
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
@@ -511,9 +516,46 @@ esac
 # go-to-k/cdkd#7602: every later deploy re-read the stage with the secret kept.
 assert_secret_never_persisted "phases 2c-2e"
 
+# --- Phase 2f: a kept canary's DeploymentId dropped AND its deployment removed (#7784)
+# CloudFormation reports this deploy done and leaves the deployment live,
+# still serving the stage's canary traffic (real A/B, go-to-k/cdkd#7784). cdkd
+# refuses the delete instead (maintainer decision), with a remedy that works:
+# before #7784 it asked for an empty deployment id, which API Gateway refuses.
+echo "==> Phase 2f: re-deploy dropping the member stage's canary DeploymentId and removing that deployment (expect exit 2)"
+MEMBER_DEP="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name member | jq -r '.canarySettings.deploymentId // empty')"
+[ -n "${MEMBER_DEP}" ] || { echo "FAIL: issue #7784 baseline — stage member has no canary deployment" >&2; exit 1; }
+P2F_RC=0
+P2F_OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true CDKD_TEST_CERT_REMOVAL=true \
+  CDKD_TEST_MEMBER_CANARY_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || P2F_RC=$?
+if [ "${P2F_RC}" != "2" ]; then
+  echo "FAIL: issue #7784 — the phase-2f deploy exited ${P2F_RC}, expected 2 (the canary deployment's delete refused): ${P2F_OUT}" >&2
+  exit 1
+fi
+case "${P2F_OUT}" in
+  *"declare CanarySetting.DeploymentId to a deployment that stays in the stack"*) ;;
+  *) echo "FAIL: issue #7784 — the refusal names no working remedy: ${P2F_OUT}" >&2; exit 1 ;;
+esac
+case "${P2F_OUT}" in
+  *"empty value"*) echo "FAIL: issue #7784 — the canary remedy still asks for an empty value: ${P2F_OUT}" >&2; exit 1 ;;
+esac
+aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${MEMBER_DEP}" >/dev/null \
+  || { echo "FAIL: issue #7784 — the canary deployment ${MEMBER_DEP} is gone, though the stage still serves it" >&2; exit 1; }
+if [ "$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" --stage-name member \
+  | jq -r '.canarySettings.deploymentId // empty')" != "${MEMBER_DEP}" ]; then
+  echo "FAIL: issue #7784 — stage member's canary moved off ${MEMBER_DEP}" >&2
+  exit 1
+fi
+echo "    canary deployment delete refused with a working remedy; deployment and canary kept (issue #7784)"
+
 # --- Phase 3: destroy ---------------------------------------------------------
+# go-to-k/cdkd#7784: the state still holds the refused deployment, which only
+# the member stage's OBSERVED canary names. Before the fix destroy deleted it
+# beside that stage and API Gateway refused it, so the first destroy failed.
 echo "==> Phase 3: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+  || { echo "FAIL: issue #7784 — the first destroy failed (a canary deployment deleted before the stage that points at it?)" >&2; exit 1; }
 
 API_LEFT="$(aws apigateway get-rest-apis --region "${REGION}" \
   --query "length(items[?name=='${API_NAME}'])" --output text)"
