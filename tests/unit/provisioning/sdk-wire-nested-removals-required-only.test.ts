@@ -1,0 +1,104 @@
+/**
+ * go-to-k/cdkd#7683: `REQUIRED_MEMBERS_ONLY` in the nested-removal ledger is
+ * DERIVED from the committed schema fixtures, never hand-trusted. A struct
+ * is required-only when the fixture declares members under it
+ * (`nestedPropertyPaths`) and lists every one of them in `nestedRequired`:
+ * no member removal then leaves a template CloudFormation accepts, so the
+ * one-member A/B of the ledger header has nothing to measure.
+ *
+ * Both directions hold: every `REQUIRED_MEMBERS_ONLY` row is required-only,
+ * and no `UNMEASURED_NESTED` row is (so a required-only struct lands on the
+ * right marker). A `'#<issue>'` row may be required-only: schema-required is
+ * a declaration, and a measured row stands on its measurement.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vite-plus/test';
+import {
+  NESTED_REMOVALS,
+  REQUIRED_MEMBERS_ONLY,
+  UNMEASURED_NESTED,
+} from './sdk-wire-nested-removals.js';
+
+interface NestedSchema {
+  properties?: string[];
+  /** Top level -> every dotted member path beneath it, list indices dropped. */
+  nestedPropertyPaths?: Record<string, string[]>;
+  /** Dotted struct path, list indices dropped -> its required members. */
+  nestedRequired?: Record<string, string[]>;
+}
+
+const schemas = new Map<string, NestedSchema | undefined>();
+
+function schemaOf(resourceType: string): NestedSchema | undefined {
+  if (!schemas.has(resourceType)) {
+    const file = new URL(
+      `../../fixtures/cfn-schemas/${resourceType.replaceAll('::', '-')}.json`,
+      import.meta.url
+    );
+    schemas.set(
+      resourceType,
+      existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as NestedSchema) : undefined
+    );
+  }
+  return schemas.get(resourceType);
+}
+
+/**
+ * Whether the fixture declares the ledger key's struct with at least one
+ * member and every member required. A struct the fixture does not declare
+ * (no fixture, an unknown top level, a map key, a free-form object) is not.
+ */
+function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
+  const schema = schemaOf(resourceType);
+  if (!schema) return false;
+  const segs = key.split('.').filter((s) => s !== '*');
+  const [top, ...rest] = segs;
+  if (!top || !(schema.properties ?? []).includes(top)) return false;
+  const all = schema.nestedPropertyPaths?.[top] ?? [];
+  const rel = rest.join('.');
+  const prefix = rel ? `${rel}.` : '';
+  const members = all
+    .filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('.'))
+    .map((p) => p.slice(prefix.length));
+  if (members.length === 0) return false;
+  const required = new Set(schema.nestedRequired?.[segs.join('.')] ?? []);
+  return members.every((m) => required.has(m));
+}
+
+const rows = Object.entries(NESTED_REMOVALS).flatMap(([type, structs]) =>
+  Object.entries(structs).map(([key, evidence]) => ({ type, key, evidence }))
+);
+
+describe('nested-removal ledger: REQUIRED_MEMBERS_ONLY is derived from the schema fixtures', () => {
+  it('parses the whole ledger, and the derivation separates both kinds of struct', () => {
+    // A literal, not read from the ledger: a parse that drops rows fails here.
+    expect(rows.length).toBeGreaterThanOrEqual(1000);
+    const derived = rows.map((r) => isRequiredOnlyStruct(r.type, r.key));
+    expect(derived.filter(Boolean).length).toBeGreaterThan(0);
+    expect(derived.filter((d) => !d).length).toBeGreaterThan(0);
+    expect(rows.filter((r) => r.evidence === REQUIRED_MEMBERS_ONLY).length).toBeGreaterThan(0);
+    expect(rows.filter((r) => r.evidence === UNMEASURED_NESTED).length).toBeGreaterThan(0);
+  });
+
+  it('marks REQUIRED_MEMBERS_ONLY only on a struct the schema declares with every member required', () => {
+    const wrong = rows
+      .filter((r) => r.evidence === REQUIRED_MEMBERS_ONLY && !isRequiredOnlyStruct(r.type, r.key))
+      .map((r) => `${r.type} ${r.key}`);
+    expect(
+      wrong,
+      'these structs have an optional member (or no declared members) in their schema fixture: ' +
+        `mark them ${UNMEASURED_NESTED} until measured, never ${REQUIRED_MEMBERS_ONLY}`
+    ).toEqual([]);
+  });
+
+  it('leaves no required-only struct under UNMEASURED_NESTED', () => {
+    const missed = rows
+      .filter((r) => r.evidence === UNMEASURED_NESTED && isRequiredOnlyStruct(r.type, r.key))
+      .map((r) => `${r.type} ${r.key}`);
+    expect(
+      missed,
+      'the schema fixture declares every member of these structs required, so no one-member ' +
+        `removal is measurable: mark them ${REQUIRED_MEMBERS_ONLY} and move both exact counts`
+    ).toEqual([]);
+  });
+});

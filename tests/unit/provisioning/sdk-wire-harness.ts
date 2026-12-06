@@ -1869,7 +1869,8 @@ export function describeWireCases(cases: TypeCase[]): void {
       expect(
         stale,
         `${t.resourceType}: no bag removes a member of these any more; delete their rows from ` +
-          `${NESTED_REMOVAL_LEDGER_FILE} and lower MAX_NESTED_UNMEASURED for each unmeasured one`
+          `${NESTED_REMOVAL_LEDGER_FILE} and lower MAX_NESTED_UNMEASURED / MAX_NESTED_REQUIRED_ONLY ` +
+            'for each row carrying that marker'
       ).toEqual([]);
     });
 
