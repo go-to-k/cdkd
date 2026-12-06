@@ -171,7 +171,7 @@ export async function detachStackStages(
     log.warn(
       `${stage.logicalId} (AWS::ApiGateway::Stage): detached its ${key} so the ` +
         `${referent.kind === 'certificate' ? 'client certificate' : 'canary deployment'} ` +
-        `removed from the stack can be deleted (its template had already removed the reference).`
+        `removed from the stack can be deleted (its template declares none).`
     );
   }
   return stages.length;
@@ -187,7 +187,7 @@ export function stageReferenceRemedy(
     refusal.stageName !== undefined ? `stage ${refusal.stageName}` : 'a stage with a canary';
   const notDetached =
     `${holder} still references it, and cdkd did not detach it (it detaches only a stage of ` +
-    `this stack whose template removed the setting).`;
+    `this stack whose template declares none).`;
   if (referent.kind === 'certificate') {
     return (
       `${notDetached} Clear that stage's clientCertificateId (aws apigateway update-stage ` +
@@ -201,10 +201,10 @@ export function stageReferenceRemedy(
   // canary traffic: the orphan #7538 already departs from CloudFormation to avoid.
   const aws = pasteableAwsCommand(options.maskSecrets);
   const find = aws`aws apigateway get-stages --rest-api-id ${referent.restApiId}`;
-  const clear = aws`aws apigateway update-stage --rest-api-id ${referent.restApiId} --stage-name <stage> --patch-operations op=remove,path=/canarySettings`;
+  const clear = aws`aws apigateway update-stage --rest-api-id ${referent.restApiId} --stage-name STAGE_NAME --patch-operations op=remove,path=/canarySettings`;
   const byHand =
     `find the stage whose canarySettings.deploymentId is this deployment (${find.render()}) ` +
-    `and clear its canarySettings (${clear.render()})`;
+    `and clear its canarySettings (${clear.render()}, with STAGE_NAME replaced)`;
   // A destroy deletes the stage too: no template edit can help it.
   if (options.stackDestroy === true) {
     return `${notDetached} ${byHand[0]!.toUpperCase()}${byHand.slice(1)}, then re-run.`;

@@ -567,7 +567,15 @@ if [ -n "$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID
   echo "FAIL: issue #7784 — stage member still has a canary after the remedy" >&2
   exit 1
 fi
-echo "    remedy applied: canary detached, deployment deleted (issue #7784)"
+# The stage's readback was taken by its update BEFORE the detach; the drain
+# must not put the detached canary back into the recorded baseline.
+MEMBER_OBSERVED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet \
+  | jq -c '.resources.MemberCanaryStage.observedProperties // "absent"')"
+case "${MEMBER_OBSERVED}" in
+  *CanarySetting*) echo "FAIL: issue #7784 — the recorded baseline still holds the detached canary: ${MEMBER_OBSERVED}" >&2; exit 1 ;;
+  '"absent"') echo "FAIL: issue #7784 — the member stage record has no observed baseline to check" >&2; exit 1 ;;
+esac
+echo "    remedy applied: canary detached, deployment deleted, baseline holds no canary (issue #7784)"
 
 # --- Phase 3: destroy ---------------------------------------------------------
 # go-to-k/cdkd#7784: a destroy must succeed the first time. (Its stage-before-

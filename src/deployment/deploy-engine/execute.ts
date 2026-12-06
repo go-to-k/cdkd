@@ -40,7 +40,11 @@ import { hasPending, nearestMemberDependencies } from './dependencies.js';
 import { orderInlinePolicyWriters } from '../inline-policy-claims.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import type { CompletedOperation, FailedOperation } from '../rollback-executor.js';
-import { deployStackRecordsView, type InFlightWrite } from '../stack-records-scope.js';
+import {
+  deployStackRecordsView,
+  dropPendingObservedKey,
+  type InFlightWrite,
+} from '../stack-records-scope.js';
 import { resolveOutputs } from './outputs.js';
 import { withTemplateDependencies } from './record-shape.js';
 import { type ReportedCreateToSettle, recordUnsettledMarks } from './execute/helpers.js';
@@ -303,7 +307,9 @@ async function executeDeploymentBody(
     // run's create answered, so an attach to it needs no compare read.
     (logicalId) =>
       engine.replacementRun.updateWasReplaced.get(logicalId) === true ||
-      completedOperations.some((op) => op.logicalId === logicalId && op.changeType === 'CREATE')
+      completedOperations.some((op) => op.logicalId === logicalId && op.changeType === 'CREATE'),
+    // go-to-k/cdkd#7784: a detach drops the key from a pending readback too.
+    (logicalId, key) => dropPendingObservedKey(engine.observedCapture, logicalId, key)
   );
   engine.replacementRun.deferredReplacedDeletes = new Map();
   // go-to-k/cdkd#5111: a deferred delete records its old resource here, so the

@@ -308,7 +308,7 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
         (error: unknown) => (error as Error).message
       );
       expect(failure).toMatch(/aws apigateway get-stages --rest-api-id api-1/);
-      expect(failure).toMatch(/aws apigateway update-stage --rest-api-id api-1 --stage-name <stage> --patch-operations op=remove,path=\/canarySettings/);
+      expect(failure).toMatch(/aws apigateway update-stage --rest-api-id api-1 --stage-name STAGE_NAME --patch-operations op=remove,path=\/canarySettings/);
       expect(failure).not.toMatch(/In that stage's template|CanarySetting\.DeploymentId/);
       expect(failure).not.toMatch(/empty/i);
     });

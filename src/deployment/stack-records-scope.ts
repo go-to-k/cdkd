@@ -163,18 +163,56 @@ function movedIdWriter(
   };
 }
 
-/** {@link StackRecordsView.recordObservedDropped} over `records`. */
+/**
+ * {@link StackRecordsView.recordObservedDropped} over `records`, and over the
+ * readback still pending for the record (`pendingKeyDropped`): an update of
+ * this deploy rebuilt the record without an observed side and started a
+ * capture whose result the deploy's drain installs, so dropping the key from
+ * the record alone would let that readback put the detached value back
+ * (go-to-k/cdkd#7784).
+ */
 function observedDropper(
-  records: Record<string, ResourceState>
+  records: Record<string, ResourceState>,
+  pendingKeyDropped?: (logicalId: string, key: string) => void
 ): NonNullable<StackRecordsView['recordObservedDropped']> {
   return (logicalId, key) => {
     if (!Object.hasOwn(records, logicalId)) return false;
+    pendingKeyDropped?.(logicalId, key);
     const record = records[logicalId]!;
     if (record.observedProperties === undefined) return true;
     const { [key]: _dropped, ...rest } = record.observedProperties;
     records[logicalId] = { ...record, observedProperties: rest };
     return true;
   };
+}
+
+/**
+ * go-to-k/cdkd#7784: make `logicalId`'s pending readback (the deploy's
+ * observed-capture task) resolve without `key`, so the drain does not install
+ * a value a detach just removed. A bag the masked-baseline re-capture built
+ * (`recaptured`, #3595) keeps its link to the baseline it came from.
+ */
+export function dropPendingObservedKey(
+  capture: {
+    readonly observedCaptureTasks: Map<string, Promise<Record<string, unknown> | undefined>>;
+    readonly recapturedBaselines: WeakMap<object, object>;
+  },
+  logicalId: string,
+  key: string
+): void {
+  const { observedCaptureTasks: tasks, recapturedBaselines: recaptured } = capture;
+  const task = tasks.get(logicalId);
+  if (task === undefined) return;
+  tasks.set(
+    logicalId,
+    task.then((observed) => {
+      if (observed === undefined || !Object.hasOwn(observed, key)) return observed;
+      const { [key]: _dropped, ...rest } = observed;
+      const from = recaptured.get(observed);
+      if (from !== undefined) recaptured.set(rest, from);
+      return rest;
+    })
+  );
 }
 
 /** {@link StackRecordsView.recordObservedEntriesDropped} over `records`. */
@@ -299,7 +337,8 @@ export function deployStackRecordsView(
   deleting: ReadonlySet<string>,
   unsettled: (logicalId: string) => boolean = () => false,
   inFlight?: () => Iterable<InFlightWrite>,
-  writtenFresh?: (logicalId: string) => boolean
+  writtenFresh?: (logicalId: string) => boolean,
+  pendingObservedKeyDropped?: (logicalId: string, key: string) => void
 ): StackRecordsView {
   const settled = (): Array<[string, ResourceState]> =>
     Object.entries(records).filter(([lid]) => !unsettled(lid));
@@ -310,7 +349,7 @@ export function deployStackRecordsView(
     // SAME bag, and must not inherit the deploy's matches (it re-reads).
     runKey: {},
     recordMovedId: movedIdWriter(records),
-    recordObservedDropped: observedDropper(records),
+    recordObservedDropped: observedDropper(records, pendingObservedKeyDropped),
     recordObservedEntriesDropped: observedEntriesDropper(records),
     live: settled,
     retainedLeaving: (lid) =>
