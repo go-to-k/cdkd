@@ -32,7 +32,10 @@
  *   A/B above, which removes one optional member while the struct stays, has
  *   no template CloudFormation accepts. The schema declaration alone is not
  *   enough: CloudFormation ignores it on many types, and there the removal is
- *   measurable. `sdk-wire-nested-removals-required-only.test.ts` derives the
+ *   measurable. `CFN_ENFORCED_TYPES` was measured on a CREATE with a nested
+ *   block emptied; this marker assumes the same schema check refuses an
+ *   UPDATE dropping one member. A row where it does not: measure it and move
+ *   it to `'#<issue>'`. `sdk-wire-nested-removals-required-only.test.ts` derives the
  *   rule in both directions (every such row passes it, no `UNMEASURED_NESTED`
  *   row does), so the marker is never a judgement call; a map of structs, or
  *   a fixture with no typed paths, never passes. `MAX_NESTED_REQUIRED_ONLY` is
