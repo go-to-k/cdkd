@@ -502,6 +502,8 @@ export async function updateInIdLogScope(
       if (split.reimport !== undefined) {
         await this.reimportApiGatewayV2(logicalId, physicalId, resourceType, split.reimport);
         reimported = true;
+        // The reimport wrote to AWS: a later read (#7799's retry) reads afresh.
+        liveModelRead = undefined;
       } else if (patch.length === 0) {
         // Only the write-only re-add touched the import keys: nothing changed.
         this.logger.debug(`No property changes detected for ${logicalId}, skipping update`);
