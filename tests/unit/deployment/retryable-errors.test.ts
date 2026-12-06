@@ -2144,6 +2144,33 @@ describe('API Gateway v2 per-API mutation contention (#1607)', () => {
   });
 });
 
+describe('API Gateway (REST) per-API deployment contention (#7793)', () => {
+  // Verbatim from a measured CreateDeployment refusal (us-east-1, three
+  // concurrent creates on one REST API), as the provider's wrap carries it.
+  const aws =
+    'Another Deployment is in progress for rest api with id s0nvqfav71 . Please try again later.';
+  const wrapped = `Failed to create API Gateway Deployment CanaryDeployment: ConflictException: ${aws}`;
+
+  it.each([aws, wrapped])('classifies the deployment-in-progress 409 as retryable', (m) => {
+    expect(isRetryableTransientError(new Error(m), m)).toBe(true);
+  });
+
+  it('keeps the pattern out of the dense IAM-propagation cadence', () => {
+    expect(isIamPropagationError(wrapped)).toBe(false);
+  });
+
+  it('leaves the "already exists" ConflictException non-retryable', () => {
+    const exists = Object.assign(new Error('Method already exists for this resource'), {
+      name: 'ConflictException',
+    });
+    expect(isRetryableTransientError(exists, exists.message)).toBe(false);
+    const statusCode = Object.assign(new Error('Response already exists for this resource'), {
+      name: 'ConflictException',
+    });
+    expect(isRetryableTransientError(statusCode, statusCode.message)).toBe(false);
+  });
+});
+
 describe('EventBridge (eventsv2) per-bus Subscriber contention (#6944)', () => {
   // The inner `CREATE failed ...` message cut from the first live failure's
   // log line (2026-11-24, ap-northeast-1, cdkd 0.368.1): one of three

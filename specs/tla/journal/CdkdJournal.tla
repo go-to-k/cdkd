@@ -36,9 +36,9 @@
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
                     create-token-ledger.ts:661, generated-name-guard.ts:40) -> constant WriteAhead
      Create/Update execute/provision-node.ts (provider call; record into newResources)
-     SaveState     execute.ts:244-264  per-resource save, async, best-effort
-     Fail          execute.ts:492      a provider op fails
-     FailSave      execute.ts:520-557  pre-rollback save of newResources
+     SaveState     execute.ts:248-268  per-resource save, async, best-effort
+     Fail          execute.ts:498      a provider op fails
+     FailSave      execute.ts:526-563  pre-rollback save of newResources
      FailJournal   execute/rollback-after-failure.ts:173-183 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:840  success save; deploy-flow.ts:818 stamps the segments read
@@ -189,7 +189,7 @@ Update(r) ==
                  crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 \* The per-resource save snapshots the records when it STARTS and lands later
-\* (execute.ts:244-264 `saveChain`, not awaited by the ops): it writes the
+\* (execute.ts:248-268 `saveChain`, not awaited by the ops): it writes the
 \* records of the ops completed up to its snapshot (op `n` = k, in completion
 \* order: at least one op since the last save landed), so an op completed
 \* after the snapshot waits for the next save.  Found by trace validation
@@ -207,13 +207,13 @@ SaveState ==
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-Fail ==           \* execute.ts:492
+Fail ==           \* execute.ts:498
   /\ pc = "run" /\ todo /= {}
   /\ pc' = "failSave"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailSave ==       \* execute.ts:520-557
+FailSave ==       \* execute.ts:526-563
   /\ pc = "failSave"
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "failJournal" /\ rec' = TRUE
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,

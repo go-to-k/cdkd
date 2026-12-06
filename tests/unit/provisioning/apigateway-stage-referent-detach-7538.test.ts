@@ -214,5 +214,118 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
       ).rejects.toThrow(/a stage with a canary still references it.*op=remove,path=\/canarySettings/);
       expect(sentNames()).toEqual(['DeleteDeploymentCommand']);
     });
+
+    it('a stage whose template keeps the block but drops DeploymentId stays attached; the remedy never asks for an empty id (#7784)', async () => {
+      // CloudFormation reports this delete done and leaves the deployment live,
+      // still serving canary traffic; cdkd refuses instead (maintainer decision).
+      const { records, view } = bag({
+        Canary: stage(
+          'live',
+          { CanarySetting: { PercentTraffic: 10 } },
+          { CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 } }
+        ),
+      });
+      mockSend.mockRejectedValueOnce(refused());
+      const failure = await withStackRecords(view, () =>
+        new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' })
+      ).then(
+        () => undefined,
+        (error: unknown) => (error as Error).message
+      );
+      expect(failure).toMatch(/declare CanarySetting\.DeploymentId to a deployment that stays in the stack/);
+      expect(failure).toMatch(/remove the CanarySetting block \(cdkd then detaches it\)/);
+      expect(failure).not.toMatch(/empty/i);
+      expect(sentNames()).toEqual(['DeleteDeploymentCommand']);
+      expect(records['Canary']!.observedProperties).toHaveProperty('CanarySetting.DeploymentId', 'dep-2');
+    });
+
+    describe('a stage whose record names no canary deployment: a live read decides (#7784)', () => {
+      // The re-run that removes the CanarySetting block: the in-place update
+      // rebuilt the record with no observed side yet, so nothing recorded
+      // names dep-2.
+      const removedBlock = () => bag({ Member: { ...stage('member', {}, {}), observedProperties: undefined } as ResourceState });
+      const del = (view: ReturnType<typeof bag>['view'], context?: Record<string, unknown>) =>
+        withStackRecords(view, () =>
+          new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' }, context as never)
+        );
+
+      it('detaches a stage whose live canary points at the deployment, then deletes again', async () => {
+        const { records, view } = removedBlock();
+        mockSend
+          .mockRejectedValueOnce(refused())
+          .mockResolvedValueOnce({ canarySettings: { deploymentId: 'dep-2', percentTraffic: 10 } })
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce({});
+        await del(view);
+        expect(sentNames()).toEqual([
+          'DeleteDeploymentCommand',
+          'GetStageCommand',
+          'UpdateStageCommand',
+          'DeleteDeploymentCommand',
+        ]);
+        expect(mockSend.mock.calls[1]?.[0]).toMatchObject({ input: { restApiId: 'api-1', stageName: 'member' } });
+        expect(mockSend.mock.calls[2]?.[0]).toMatchObject({
+          input: { stageName: 'member', patchOperations: [{ op: 'remove', path: '/canarySettings' }] },
+        });
+        expect(records['Member']).toBeDefined();
+      });
+
+      it('leaves a stage whose live canary points elsewhere, or that has none', async () => {
+        for (const live of [{ canarySettings: { deploymentId: 'dep-9' } }, {}]) {
+          mockSend.mockReset();
+          mockSend.mockRejectedValueOnce(refused()).mockResolvedValueOnce(live);
+          await expect(del(removedBlock().view)).rejects.toThrow(/a stage with a canary still references it/);
+          expect(sentNames()).toEqual(['DeleteDeploymentCommand', 'GetStageCommand']);
+        }
+      });
+
+      it('a failed live read detaches nothing (fail-closed) and says so', async () => {
+        mockSend.mockRejectedValueOnce(refused()).mockRejectedValueOnce(new Error('AccessDenied'));
+        await expect(del(removedBlock().view)).rejects.toThrow(/a stage with a canary still references it/);
+        expect(sentNames()).toEqual(['DeleteDeploymentCommand', 'GetStageCommand']);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read its live canary'));
+      });
+
+      it('never reads a stage that declares its canary, or one of another REST API', async () => {
+        const { view } = bag({
+          Declared: stage('live', { CanarySetting: { PercentTraffic: 10 } }, {}),
+          OtherApi: { ...stage('s5', {}, {}), properties: { RestApiId: 'api-2' } } as ResourceState,
+        });
+        mockSend.mockRejectedValueOnce(refused());
+        await expect(del(view)).rejects.toThrow(/still references it/);
+        expect(sentNames()).toEqual(['DeleteDeploymentCommand']);
+      });
+    });
+
+    it('with no stage of this stack declaring a canary on that API (a nested child holds it), names the commands, not the block removal (#7784)', async () => {
+      const { view } = bag({
+        OtherApi: { ...stage('s5', { CanarySetting: { PercentTraffic: 5 } }, {}), properties: { RestApiId: 'api-2', CanarySetting: { PercentTraffic: 5 } } } as ResourceState,
+      });
+      mockSend.mockRejectedValueOnce(refused());
+      const failure = await withStackRecords(view, () =>
+        new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' })
+      ).then(
+        () => undefined,
+        (error: unknown) => (error as Error).message
+      );
+      expect(failure).toMatch(/aws apigateway update-stage --rest-api-id api-1 --stage-name STAGE_NAME/);
+      expect(failure).not.toMatch(/remove the CanarySetting block/);
+    });
+
+    it('a destroy-time refusal names the commands, never a template edit (#7784)', async () => {
+      mockSend.mockRejectedValueOnce(refused());
+      const failure = await withStackRecords(bag({}).view, () =>
+        new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' }, {
+          stackDestroy: true,
+        } as never)
+      ).then(
+        () => undefined,
+        (error: unknown) => (error as Error).message
+      );
+      expect(failure).toMatch(/aws apigateway get-stages --rest-api-id api-1/);
+      expect(failure).toMatch(/aws apigateway update-stage --rest-api-id api-1 --stage-name STAGE_NAME --patch-operations op=remove,path=\/canarySettings/);
+      expect(failure).not.toMatch(/In that stage's template|CanarySetting\.DeploymentId/);
+      expect(failure).not.toMatch(/empty/i);
+    });
   });
 });

@@ -462,6 +462,11 @@
       "scenarios": []
     },
     {
+      "name": "apigw-parallel-deployments",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "apigw-restapi-spec",
       "annotated": false,
       "scenarios": []
@@ -4672,6 +4677,7 @@
     "acm-certificate",
     "alb-listener-rule-update",
     "apigatewayv2-update-removal",
+    "apigw-parallel-deployments",
     "apigw-restapi-spec",
     "apigw-stage-api-replacement",
     "apigw-stage-props",

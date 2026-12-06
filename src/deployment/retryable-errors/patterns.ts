@@ -785,6 +785,16 @@ const OTHER_TRANSIENT_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   // resources on each run, which is the signature of contention rather than of
   // a bad request. Issue #1607.
   'Unable to complete operation due to concurrent modification',
+  // The REST API (v1) twin, for deployments: API Gateway runs one deployment
+  // per REST API at a time, so sibling `AWS::ApiGateway::Deployment`s of one
+  // API created in parallel collide with `ConflictException: Another
+  // Deployment is in progress for rest api with id <id> . Please try again
+  // later.` Measured (us-east-1): 3 concurrent CreateDeployment calls hit it
+  // in 3 of 4 rounds; CloudFormation creates such a stack fine. The refused
+  // call made nothing, so a re-send cannot orphan a deployment. The MESSAGE,
+  // never the name: API Gateway also answers ConflictException for "already
+  // exists" (shared.ts `isMethodAlreadyExists`). Issue #7793.
+  'Another Deployment is in progress for rest api',
   // EventBridge (the `eventsv2` API behind `AWS::EventsV2::*`) can refuse a
   // `CreateSubscriber` that overlaps another one on the same event bus with an
   // HTTP 409 asking for a retry ("This resource was modified concurrently.

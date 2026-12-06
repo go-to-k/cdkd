@@ -30,6 +30,13 @@
 #      while the stage references it; cdkd detaches the stage and deletes
 #      again (#7538): the deploy succeeds, the certificate is gone, the stage
 #      holds none.
+#   2f. MEMBER CANARY (CDKD_TEST_MEMBER_CANARY_REMOVAL=true too): a third
+#      stage keeps its canary block but drops DeploymentId, and that
+#      deployment leaves the stack. The delete is refused (exit 2) with a
+#      remedy that never asks for an empty id; the deployment and canary stay.
+#   2g. (CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL=true too): the remedy, the
+#      block removed. cdkd detaches the canary (read live) and deletes the
+#      deployment; exit 0; the recorded baseline holds no canary (#7784).
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
@@ -80,6 +87,23 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 # ---------------------------------------------------------------------------
+# `--query` under `--output text` runs PER PAGE (testing.md): a `length(...)`
+# prints one number per page and `| [0]` one id (or `None`) per page. Count, or
+# pick from, the ROWS of a plain projection instead: the pages concatenate.
+count_rows() { # usage: count_rows "<text output of a projection>"
+  local n=0 tok
+  for tok in $1; do [ "${tok}" = "None" ] || n=$((n + 1)); done
+  echo "${n}"
+}
+only_row() { # usage: only_row "<what>" "<text output>" -- the single row, or FAIL
+  local n tok
+  n="$(count_rows "$2")"
+  if [ "${n}" != "1" ]; then
+    echo "FAIL: expected exactly one ${1}, found ${n}: $2" >&2
+    exit 1
+  fi
+  for tok in $2; do [ "${tok}" = "None" ] || { echo "${tok}"; return 0; }; done
+}
 
 cd "$(dirname "$0")"
 
@@ -89,6 +113,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 API_NAME="cdkd-stage-props-api"
 STAGE_NAME="live"
 LOG_GROUP_NAME="cdkd-stage-props-logs"
+# Created by API Gateway for the canary's access logs, outside the stack.
+CANARY_LOG_GROUP_NAME="${LOG_GROUP_NAME}/Canary"
 CERT_DESCRIPTION="cdkd-stage-props-cert"
 DESC_SECRET_NAME="cdkd-stage-props-desc-secret" # #7602
 # go-to-k/cdkd#7602: the template resolves a secret into a Stage property, so
@@ -111,11 +137,11 @@ cleanup() {
   fi
 
   local api_id
-  api_id="$(aws apigateway get-rest-apis --region "${REGION}" \
-    --query "items[?name=='${API_NAME}'].id | [0]" --output text 2>/dev/null)"
-  if [ -n "${api_id}" ] && [ "${api_id}" != "None" ]; then
+  for api_id in $(aws apigateway get-rest-apis --region "${REGION}" \
+    --query "items[?name=='${API_NAME}'].id" --output text 2>/dev/null); do
+    [ "${api_id}" = "None" ] && continue
     aws apigateway delete-rest-api --region "${REGION}" --rest-api-id "${api_id}" >/dev/null 2>&1
-  fi
+  done
 
   for cert_id in $(aws apigateway get-client-certificates --region "${REGION}" \
     --query "items[?starts_with(description, '${CERT_DESCRIPTION}')].clientCertificateId" --output text 2>/dev/null); do
@@ -124,6 +150,7 @@ cleanup() {
   done
 
   aws logs delete-log-group --region "${REGION}" --log-group-name "${LOG_GROUP_NAME}" >/dev/null 2>&1
+  aws logs delete-log-group --region "${REGION}" --log-group-name "${CANARY_LOG_GROUP_NAME}" >/dev/null 2>&1
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}" \
     --force-delete-without-recovery >/dev/null 2>&1
   # A forced delete completes asynchronously: wait until the name is free, or
@@ -171,12 +198,8 @@ echo "==> Phase 1: deploy (AccessLogSetting + CanarySetting + ClientCertificateI
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-API_ID="$(aws apigateway get-rest-apis --region "${REGION}" \
-  --query "items[?name=='${API_NAME}'].id | [0]" --output text)"
-if [ -z "${API_ID}" ] || [ "${API_ID}" = "None" ]; then
-  echo "FAIL: could not resolve REST API id for '${API_NAME}'" >&2
-  exit 1
-fi
+API_ID="$(only_row "REST API named ${API_NAME}" "$(aws apigateway get-rest-apis --region "${REGION}" \
+  --query "items[?name=='${API_NAME}'].id" --output text)")"
 
 STAGE_JSON="$(aws apigateway get-stage --region "${REGION}" \
   --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
@@ -477,8 +500,8 @@ echo "    drift clean after the certificate removal"
 # (undeclaredEmptyObservedKeys), so tagging an untagged stage is not drift.
 # Phase 2's clean drift, with that tag in place, is the negative control.
 echo "==> Phase 2b: out-of-band ApiKeyRequired on the method + the stage's declared tag changed (expect drift on both)"
-ROOT_ID="$(aws apigateway get-resources --region "${REGION}" --rest-api-id "${API_ID}" \
-  --query "items[?path=='/'].id | [0]" --output text)"
+ROOT_ID="$(only_row "root resource of ${API_ID}" "$(aws apigateway get-resources --region "${REGION}" --rest-api-id "${API_ID}" \
+  --query "items[?path=='/'].id" --output text)")"
 aws apigateway update-method --region "${REGION}" --rest-api-id "${API_ID}" \
   --resource-id "${ROOT_ID}" --http-method GET \
   --patch-operations op=replace,path=/apiKeyRequired,value=true >/dev/null
@@ -508,25 +531,95 @@ esac
 # go-to-k/cdkd#7602: every later deploy re-read the stage with the secret kept.
 assert_secret_never_persisted "phases 2c-2e"
 
+# --- Phase 2f: a kept canary's DeploymentId dropped AND its deployment removed (#7784)
+# CloudFormation reports this deploy done and leaves the deployment live,
+# still serving the stage's canary traffic (real A/B, go-to-k/cdkd#7784). cdkd
+# refuses the delete instead (maintainer decision), with a remedy that works:
+# before #7784 it asked for an empty deployment id, which API Gateway refuses.
+echo "==> Phase 2f: re-deploy dropping the member stage's canary DeploymentId and removing that deployment (expect exit 2)"
+MEMBER_DEP="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name member | jq -r '.canarySettings.deploymentId // empty')"
+[ -n "${MEMBER_DEP}" ] || { echo "FAIL: issue #7784 baseline — stage member has no canary deployment" >&2; exit 1; }
+P2F_RC=0
+P2F_OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true CDKD_TEST_CERT_REMOVAL=true \
+  CDKD_TEST_MEMBER_CANARY_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || P2F_RC=$?
+if [ "${P2F_RC}" != "2" ]; then
+  echo "FAIL: issue #7784 — the phase-2f deploy exited ${P2F_RC}, expected 2 (the canary deployment's delete refused): ${P2F_OUT}" >&2
+  exit 1
+fi
+case "${P2F_OUT}" in
+  *"declare CanarySetting.DeploymentId to a deployment that stays in the stack"*) ;;
+  *) echo "FAIL: issue #7784 — the refusal names no working remedy: ${P2F_OUT}" >&2; exit 1 ;;
+esac
+case "${P2F_OUT}" in
+  *"empty value"*) echo "FAIL: issue #7784 — the canary remedy still asks for an empty value: ${P2F_OUT}" >&2; exit 1 ;;
+esac
+aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${MEMBER_DEP}" >/dev/null \
+  || { echo "FAIL: issue #7784 — the canary deployment ${MEMBER_DEP} is gone, though the stage still serves it" >&2; exit 1; }
+if [ "$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" --stage-name member \
+  | jq -r '.canarySettings.deploymentId // empty')" != "${MEMBER_DEP}" ]; then
+  echo "FAIL: issue #7784 — stage member's canary moved off ${MEMBER_DEP}" >&2
+  exit 1
+fi
+echo "    canary deployment delete refused with a working remedy; deployment and canary kept (issue #7784)"
+
+# --- Phase 2g: the remedy — remove the member stage's CanarySetting block (#7784)
+# The record names no canary deployment (the stage's in-place update rebuilt
+# it before any readback), so cdkd reads the stage live on the refusal and
+# detaches it. Before #7784 the same refusal repeated forever.
+echo "==> Phase 2g: re-deploy removing the member stage's CanarySetting block (expect exit 0, deployment deleted)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true CDKD_TEST_CERT_REMOVAL=true \
+  CDKD_TEST_MEMBER_CANARY_REMOVAL=true CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL: issue #7784 — removing the CanarySetting block (the remedy) did not let the deploy succeed" >&2; exit 1; }
+assert_gone "issue #7784 — canary deployment ${MEMBER_DEP} still exists after the remedy" \
+  aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${MEMBER_DEP}"
+if [ -n "$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" --stage-name member \
+  | jq -r '.canarySettings.deploymentId // empty')" ]; then
+  echo "FAIL: issue #7784 — stage member still has a canary after the remedy" >&2
+  exit 1
+fi
+# The stage's readback was taken by its update BEFORE the detach; the drain
+# must not put the detached canary back into the recorded baseline.
+MEMBER_OBSERVED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet \
+  | jq -c '.resources.MemberCanaryStage.observedProperties // "absent"')"
+case "${MEMBER_OBSERVED}" in
+  *CanarySetting*) echo "FAIL: issue #7784 — the recorded baseline still holds the detached canary: ${MEMBER_OBSERVED}" >&2; exit 1 ;;
+  '"absent"') echo "FAIL: issue #7784 — the member stage record has no observed baseline to check" >&2; exit 1 ;;
+esac
+echo "    remedy applied: canary detached, deployment deleted, baseline holds no canary (issue #7784)"
+
+# go-to-k/cdkd#7602: phases 2f-2g wrote events and the journal (2f on the
+# refused-delete path) with the secret-bearing description still kept.
+assert_secret_never_persisted "phases 2f-2g"
+
 # --- Phase 3: destroy ---------------------------------------------------------
+# Phase 2g already deleted the member canary's deployment, so this destroy
+# does not exercise #7784's stage-before-canary-deployment order: unit tests
+# pin that (implicit-delete-deps-stage-canary-7784.test.ts).
 echo "==> Phase 3: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+  || { echo "FAIL: destroy failed" >&2; exit 1; }
 
 API_LEFT="$(aws apigateway get-rest-apis --region "${REGION}" \
-  --query "length(items[?name=='${API_NAME}'])" --output text)"
+  --query "items[?name=='${API_NAME}'].id" --output text)"
+API_LEFT="$(count_rows "${API_LEFT}")"
 if [ "${API_LEFT}" != "0" ]; then
   echo "FAIL: REST API still present after destroy (count=${API_LEFT})" >&2
   exit 1
 fi
 CERT_LEFT="$(aws apigateway get-client-certificates --region "${REGION}" \
-  --query "length(items[?starts_with(description, '${CERT_DESCRIPTION}')])" --output text)"
+  --query "items[?starts_with(description, '${CERT_DESCRIPTION}')].clientCertificateId" --output text)"
+CERT_LEFT="$(count_rows "${CERT_LEFT}")"
 if [ "${CERT_LEFT}" != "0" ]; then
   echo "FAIL: client certificate still present after destroy (count=${CERT_LEFT})" >&2
   exit 1
 fi
 LG_LEFT="$(aws logs describe-log-groups --region "${REGION}" \
   --log-group-name-prefix "${LOG_GROUP_NAME}" \
-  --query "length(logGroups[?logGroupName=='${LOG_GROUP_NAME}'])" --output text)"
+  --query "logGroups[?logGroupName=='${LOG_GROUP_NAME}'].logGroupName" --output text)"
+LG_LEFT="$(count_rows "${LG_LEFT}")"
 if [ "${LG_LEFT}" != "0" ]; then
   echo "FAIL: log group still present after destroy (count=${LG_LEFT})" >&2
   exit 1
@@ -535,11 +628,35 @@ echo "    REST API, client certificate, and log group all gone"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
-assert_gone "secret ${DESC_SECRET_NAME} still exists after destroy" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}"
+# Secrets Manager keeps a deleted secret describable for minutes (seen: ~5 min
+# visible, then a DeletedDate, then NotFound), so poll, bounded; gone_probe
+# still hard-FAILs on any error that is not a not-found.
+SECRET_GONE=0
+for _ in $(seq 1 60); do
+  if gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}"; then
+    SECRET_GONE=1
+    break
+  fi
+  sleep 10
+done
+if [ "${SECRET_GONE}" != "1" ]; then
+  echo "FAIL: secret ${DESC_SECRET_NAME} still exists 10 minutes after destroy" >&2
+  exit 1
+fi
+echo "    description secret gone"
 
 # --- Teardown + VERSION sweep, ON THE SUCCESS PATH (#2096, #7602) -------------
 echo "==> Final teardown + state-version sweep"
+# API Gateway created the canary's access-log group (outside the stack) while
+# the main stage logged with a canary: prove it exists, so the gone-check
+# after cleanup cannot pass vacuously.
+aws logs describe-log-streams --region "${REGION}" --log-group-name "${CANARY_LOG_GROUP_NAME}" >/dev/null \
+  || { echo "FAIL: canary access-log group ${CANARY_LOG_GROUP_NAME} does not exist before cleanup (the gone-check below would be vacuous)" >&2; exit 1; }
 cleanup
+# API Gateway creates the canary's access-log group itself; the stack never
+# owns it (CloudFormation leaves it too), so cleanup deletes it.
+assert_gone "canary access-log group ${CANARY_LOG_GROUP_NAME} still exists after cleanup" \
+  aws logs describe-log-streams --region "${REGION}" --log-group-name "${CANARY_LOG_GROUP_NAME}"
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "apigw-stage-props state teardown"
