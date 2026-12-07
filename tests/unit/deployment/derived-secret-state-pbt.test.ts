@@ -274,7 +274,10 @@ function caseArb(maxDepth: number): fc.Arbitrary<Case> {
         .map(([d, parts]) => ({ 'Fn::Join': [d, parts] })),
       fc
         .tuple(splitDelimiterArb, rec('condStr'))
-        .map(([d, v]) => ({ 'Fn::Select': [0, { 'Fn::Split': [d, v] }] }))
+        .map(([d, v]) => ({ 'Fn::Select': [0, { 'Fn::Split': [d, v] }] })),
+      // A cross-stack read in a condition is recorded in `imports` like any
+      // other (its name redacted with the condition pass's bag).
+      rec('condStr').map((v) => ({ 'Fn::ImportValue': { 'Fn::Join': ['', ['pbt-', v]] } }))
     ),
     cond: fc.oneof(
       { depthSize: 'medium', withCrossShrink: true, maxDepth },
