@@ -31,6 +31,7 @@ import {
   flattenDerivedSecretText,
 } from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { secretNameNeedlesOf } from '../../../src/deployment/secret-name-needles.js';
 
 const JSON_SECRET = '{"username":"admin","password":"hunter22zz"}';
 const SHORT_SECRET = 'k7-m3';
@@ -260,5 +261,44 @@ describe('I: a pass that consumed no secret walks nothing (go-to-k/cdkd#7844 rev
   it('derivesTransformedSecret and the last persist pass return before reading the value', () => {
     expect(derivesTransformedSecret(untouchable, new Map())).toBe(false);
     expect(flattenDerivedSecretText(untouchable, new Map())).toBe(untouchable);
+  });
+});
+
+describe('H: a resource NAMED from a split piece prints its id masked (go-to-k/cdkd#7844 review)', () => {
+  const PIECE_NAME = 'hunter22zz';
+  const queueUrl = `https://sqs.us-east-1.amazonaws.com/123456789012/${PIECE_NAME}`;
+
+  it('during the deploy that resolved it (the piece is a log-only needle of its bag)', async () => {
+    const bag = new Map<string, string>();
+    const resolved = (await new IntrinsicFunctionResolver('us-east-1').resolve(
+      { QueueName: piece(JSON_REF, '"', 7) },
+      {
+        template: { Resources: {} } as unknown as CloudFormationTemplate,
+        resources: {},
+        parameters: {},
+        recordedSecretValues: bag,
+        secretNameNeedles: () => undefined,
+      } as ResolverContext
+    )) as Record<string, unknown>;
+    expect(resolved['QueueName']).toBe(PIECE_NAME);
+    const needles = secretNameNeedlesOf(
+      'Q',
+      { resourceType: 'AWS::SQS::Queue', physicalId: queueUrl, properties: resolved },
+      bag
+    );
+    expect([...(needles ?? [])].some((n) => n.includes(PIECE_NAME))).toBe(true);
+  });
+
+  it('from state, where the name persists as the mask', () => {
+    const needles = secretNameNeedlesOf(
+      'Q',
+      {
+        resourceType: 'AWS::SQS::Queue',
+        physicalId: queueUrl,
+        properties: { QueueName: SECRET_MASK },
+      },
+      new Map()
+    );
+    expect([...(needles ?? [])].some((n) => n.includes(PIECE_NAME))).toBe(true);
   });
 });
