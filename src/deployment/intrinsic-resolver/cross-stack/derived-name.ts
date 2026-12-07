@@ -1,14 +1,15 @@
 import { markNonRetryable } from '../../retryable-errors.js';
 import { declaresNoEcho } from '../../noecho-declared.js';
-import { derivesTransformedSecret } from '../../secret-redaction/derived-secret-leaves.js';
-import { readsNoEchoSource } from '../../secret-redaction/noecho-leaves.js';
+import { valueCarriesSecretText } from '../../secret-redaction/derived-secret-leaves.js';
 import type { ResolverContext } from '../support.js';
 
 /**
- * go-to-k/cdkd#7844: refuse a cross-stack read whose NAME operand an
- * intrinsic DERIVED from a secret (a `Fn::Split` piece, a `Fn::Base64`
- * encoding of a `{{resolve:...}}` value), decided by the resolver's
- * provenance stamps. The name is recorded in state (`imports[].exportName`,
+ * go-to-k/cdkd#7844: refuse a cross-stack read whose NAME operand carries a
+ * secret's text (`valueCarriesSecretText`): a `Fn::Split` piece / `Fn::Base64`
+ * encoding of a `{{resolve:...}}` value, decided by the resolver's provenance
+ * stamps, or a `NoEcho` parameter. A public-domain lookup over either (an
+ * `Fn::FindInMap` key, `Fn::GetAZs`, `Fn::Cidr`) and an `Fn::If` branch the
+ * verdict did not select are not. The name is recorded in state (`imports[].exportName`,
  * `outputReads[]`) for the producer's delete guard, where no needle can
  * spell a piece; a name that IS a whole secret is redacted by its value as
  * before. A name READING a `NoEcho` parameter (whole or embedded) is refused
@@ -21,9 +22,16 @@ export function refuseSecretDerivedName(
   node: unknown,
   context: ResolverContext
 ): void {
-  const secrets = context.recordedSecretValues;
-  const derived = secrets !== undefined && derivesTransformedSecret(node, secrets);
-  if (!derived && !readsNoEchoParameter(node, context)) return;
+  if (
+    !valueCarriesSecretText(
+      node,
+      context.recordedSecretValues,
+      noEchoParametersOf(context),
+      context.conditions
+    )
+  ) {
+    return;
+  }
   throw markNonRetryable(
     new Error(
       `${intrinsic}: the ${operand} is derived from a secret (a NoEcho parameter, or an ` +
@@ -34,13 +42,22 @@ export function refuseSecretDerivedName(
   );
 }
 
-/** Does `node` read a `NoEcho` parameter the template declares? */
-function readsNoEchoParameter(node: unknown, context: ResolverContext): boolean {
-  const declared = context.template?.Parameters;
-  if (declared === null || typeof declared !== 'object') return false;
-  const parameters = new Set<string>();
-  for (const [name, definition] of Object.entries(declared)) {
-    if (declaresNoEcho(definition)) parameters.add(name);
+/** The `NoEcho` parameters `context.template` declares, memoized per template. */
+function noEchoParametersOf(context: ResolverContext): ReadonlySet<string> {
+  const template = context.template;
+  if (template === undefined) return EMPTY;
+  const known = namesByTemplate.get(template);
+  if (known !== undefined) return known;
+  const names = new Set<string>();
+  const declared = template.Parameters;
+  if (declared !== null && typeof declared === 'object') {
+    for (const [name, definition] of Object.entries(declared)) {
+      if (declaresNoEcho(definition)) names.add(name);
+    }
   }
-  return parameters.size > 0 && readsNoEchoSource(node, { parameters });
+  namesByTemplate.set(template, names);
+  return names;
 }
+
+const EMPTY: ReadonlySet<string> = new Set();
+const namesByTemplate = new WeakMap<object, ReadonlySet<string>>();

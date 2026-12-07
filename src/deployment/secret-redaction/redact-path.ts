@@ -1,5 +1,5 @@
 import { referencesConsumedBy } from './consumed-references.js';
-import { derivesTransformedSecret } from './derived-secret-leaves.js';
+import { derivesTransformedSecret, holdsDerivedSecret } from './derived-secret-leaves.js';
 import { maskWholeValue } from './noecho-leaves.js';
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import {
@@ -438,7 +438,7 @@ export function redactByPath(
     // A readback element equal to an all-text template element is that
     // element (go-to-k/cdkd#7291), wherever AWS put it.
     const keep = templateLiteralElementKeeper(source, rules, secrets);
-    const derivedElement = source.some((element) => derivesTransformedSecret(element, secrets));
+    const derivedElement = source.some((element) => holdsDerivedSecret(element, secrets));
     const key = identityKeyFor(bag, source);
     if (key !== undefined) {
       const sourceIndexById = new Map<string, number>();

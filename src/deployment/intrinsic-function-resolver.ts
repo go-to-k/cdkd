@@ -477,8 +477,13 @@ export class IntrinsicFunctionResolver {
         const resolved = await this.resolveValue(value, context);
         // go-to-k/cdkd#7844: text this call derived from a secret is a
         // needle of the pass wherever else it lands (an attribute echo).
-        recordDerivedSecretText(value, resolved, secrets, outermost, () =>
-          noEchoParameterValues(context)
+        recordDerivedSecretText(
+          value,
+          resolved,
+          secrets,
+          outermost,
+          () => noEchoParameterValues(context),
+          context.template
         );
         return resolved;
       });

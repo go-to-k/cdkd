@@ -120,6 +120,23 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
 }
 
 /**
+ * Does the template node hold, at any depth (a list element, an object member
+ * such as a tag's `Value`), a call {@link derivesTransformedSecret} answers
+ * for? The list arms of the persist walk ask it of an element a readback list
+ * may carry unpaired (go-to-k/cdkd#7844 review).
+ */
+export function holdsDerivedSecret(node: unknown, secrets: RecordedSecretValues): boolean {
+  if (!hasSecretStamps(secrets)) return false;
+  const walk = (n: unknown): boolean => {
+    if (n === null || typeof n !== 'object') return false;
+    if (Array.isArray(n)) return n.some(walk);
+    if (intrinsicKeyOf(n) !== undefined) return derivesTransformedSecret(n, secrets);
+    return Object.values(n).some(walk);
+  };
+  return walk(node);
+}
+
+/**
  * The `transforms` intrinsics whose result is made OF the secret's own text
  * (a piece, an encoding). The others draw their result from a public domain
  * (an AZ name, a CIDR block, a mapping value): their result never carries the
@@ -199,7 +216,8 @@ export function recordDerivedSecretText(
   result: unknown,
   secrets: RecordedSecretValues,
   outermost: boolean,
-  noEchoParameters: () => ReadonlyMap<string, readonly string[]> = () => new Map()
+  noEchoParameters: () => ReadonlyMap<string, readonly string[]> = () => new Map(),
+  template?: object
 ): void {
   if (!outermost) return;
   const stamped = hasSecretStamps(secrets);
@@ -230,9 +248,15 @@ export function recordDerivedSecretText(
       (plaintext) =>
         plaintext === undefined || plaintext.includes(leaf) || sharesFloorRun(leaf, plaintext)
     );
-  // Text the template itself spells inside `node` is public: a leaf inside
-  // it (`host.example` split off `host.example-<secret>`) is no needle.
-  const literals = templateLiteralsOf(node);
+  // Text the TEMPLATE spells is public: a leaf inside any of its literals (a
+  // sibling `User: admin` beside a split-out `admin`, `host.example` split off
+  // `host.example-<secret>`) is no needle, or that public text would be
+  // masked wherever it stands. The node's own literals cover a caller with
+  // no template.
+  const literals = [
+    ...templateLiteralsOf(node),
+    ...(template === undefined ? [] : wholeTemplateLiteralsOf(template)),
+  ];
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
       if (
@@ -258,6 +282,17 @@ function containsIntrinsic(node: unknown, key: string): boolean {
   if (intrinsicKeyOf(node) === key) return true;
   return Object.values(node).some((n) => containsIntrinsic(n, key));
 }
+
+/** {@link templateLiteralsOf} of a whole template, memoized per template object. */
+function wholeTemplateLiteralsOf(template: object): readonly string[] {
+  const known = literalsByTemplate.get(template);
+  if (known !== undefined) return known;
+  const literals = templateLiteralsOf(template);
+  literalsByTemplate.set(template, literals);
+  return literals;
+}
+
+const literalsByTemplate = new WeakMap<object, readonly string[]>();
 
 /** Every template string in `node`, with its `{{resolve:...}}` tokens cut out. */
 function templateLiteralsOf(node: unknown): string[] {
@@ -388,4 +423,68 @@ export function derivedSecretLeavesOf(record: {
       coordinate.every((segment) => typeof segment === 'string' || typeof segment === 'number')
   );
   return ok ? (field as (string | number)[][]) : undefined;
+}
+
+/**
+ * Does the VALUE of `node` carry a secret's text (go-to-k/cdkd#7844, the
+ * cross-stack read-name refusal)? A `Fn::Split` / `Fn::Base64` that consumed a
+ * secret reference, or a `Ref` / `Fn::Sub` placeholder of a `NoEcho`
+ * parameter, reached through calls that pass text on. A public-domain call
+ * (`Fn::GetAZs`, `Fn::Cidr`, `Fn::FindInMap` but its `DefaultValue`, the
+ * condition functions) stops the walk: its value is not the input's text. An
+ * `Fn::If` with a known verdict reads only its selected branch.
+ */
+export function valueCarriesSecretText(
+  node: unknown,
+  secrets: RecordedSecretValues | undefined,
+  noEchoParameters: ReadonlySet<string>,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): boolean {
+  const walk = (n: unknown): boolean => {
+    if (n === null || typeof n !== 'object') return false;
+    if (Array.isArray(n)) return n.some(walk);
+    const key = intrinsicKeyOf(n);
+    const record = n as Record<string, unknown>;
+    if (key === undefined) return Object.values(record).some(walk);
+    const args = record[key];
+    if (key === 'Ref') return typeof args === 'string' && noEchoParameters.has(args);
+    if (key === 'Fn::GetAtt' || key === 'Condition') return false;
+    if (SECRET_TEXT_INTRINSICS.has(key) && secrets !== undefined) {
+      if (secretReferencesConsumedBy(secrets, n).size > 0) return true;
+    }
+    if (key === 'Fn::FindInMap') {
+      const options = Array.isArray(args) ? args[3] : undefined;
+      return (
+        options !== null &&
+        typeof options === 'object' &&
+        walk((options as Record<string, unknown>)['DefaultValue'])
+      );
+    }
+    if (PUBLIC_DOMAIN_INTRINSICS.has(key)) return false;
+    if (key === 'Fn::If' && Array.isArray(args) && args.length === 3) {
+      const name = args[0];
+      const verdict =
+        typeof name === 'string' && conditions !== undefined && Object.hasOwn(conditions, name)
+          ? conditions[name]
+          : undefined;
+      if (verdict !== undefined) return walk(verdict ? args[1] : args[2]);
+      return walk(args[1]) || walk(args[2]);
+    }
+    if (key === 'Fn::Sub') {
+      const [text, variables] = Array.isArray(args) ? args : [args, undefined];
+      const bound =
+        variables !== null && typeof variables === 'object' && !Array.isArray(variables)
+          ? (variables as Record<string, unknown>)
+          : {};
+      if (typeof text === 'string') {
+        for (const match of text.matchAll(/\$\{([^}!][^}]*)\}/g)) {
+          const name = match[1]!.trim();
+          if (!Object.hasOwn(bound, name) && noEchoParameters.has(name)) return true;
+        }
+      }
+      return Object.values(bound).some(walk);
+    }
+    return walk(args);
+  };
+  return walk(node);
 }
