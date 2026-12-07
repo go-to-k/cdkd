@@ -11,8 +11,10 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 //     `Resolved Fn::Split` line, and a resource consuming a piece had it in the
 //     clear in its provider's masker, its error and its event.
 //
-// Both record LOG-ONLY needles, so the state the deploy persists is
-// byte-identical to the same deploy without `NoEcho`.
+// Both record LOG-ONLY needles, which no persist walk reads. Since
+// go-to-k/cdkd#7844 what is persisted for a split leaf is decided by
+// provenance instead (the positional `NoEcho` arm, and the persist-only
+// derived text that masks a piece's echo): see (b)'s persist assertion.
 const logLines = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
   const capture = (...args: unknown[]): void => {

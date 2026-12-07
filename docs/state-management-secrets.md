@@ -263,6 +263,15 @@ stack treats the parameter as `NoEcho`, whatever the child template declares.
 **An `Export.Name` holds a `NoEcho` value.** The export is not published, and
 the deploy warns.
 
+**A cross-stack read's name carries a secret.** cdkd records the export name of
+every `Fn::ImportValue`, and the stack and output names of every
+`Fn::GetStackOutput`, in the consumer's state. A name that reads a `NoEcho`
+parameter, or holds an `Fn::Split` piece or `Fn::Base64` encoding of a
+`{{resolve:...}}` value, would be stored in plain text there, so cdkd refuses
+the read. A name chosen through a lookup over such a value (an `Fn::FindInMap`
+key, `Fn::GetAZs`, `Fn::Cidr`) or in an `Fn::If` branch the condition did not
+select is not refused.
+
 **Values that still reach the record in plain text:**
 
 - a value shorter than 4 characters, or a number, that lands somewhere the

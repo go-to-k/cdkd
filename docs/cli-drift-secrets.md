@@ -106,7 +106,7 @@ How drift reports it depends on where the mask came from:
 | Source of the mask | Effect on drift |
 | --- | --- |
 | A `NoEcho` custom-resource response value used in a property | Listed as `noEchoParameter` |
-| A value an intrinsic derives from a secret: an `Fn::Split` piece, a `Fn::Join` / `Fn::Sub` over one, the `Fn::Base64` encoding of a secret such as a `UserData` script | Listed as `derivedSecret` |
+| A value an intrinsic derives from a secret: an `Fn::Split` piece, a `Fn::Join` / `Fn::Sub` over one, the `Fn::Base64` encoding of a secret such as a `UserData` script | Listed as `derivedSecret` where the record names the position (`derivedSecretLeaves`), else drifted on every run |
 | A `NoEcho` template parameter | Listed as `noEchoParameter` |
 | A secret AWS returns in a property the template does not set, including one the template removed and AWS kept | Listed as `maskedEcho` |
 
@@ -115,11 +115,11 @@ second row: drift does not read it back and does not compare it.
 
 ### A mask that is reported as drift on every run
 
-This applies to the second row in a record whose property carries no
-masked-property fingerprint (one an older cdkd wrote, until a `cdkd deploy`
-saves it again). It also applies to a custom-resource value in a record that
-an older cdkd wrote, until a `cdkd deploy` that changes something in the
-stack saves the record again. State holds the mask and AWS
+This applies to the second row in a record whose position is not recorded as
+derived (one a cdkd before go-to-k/cdkd#7844 wrote, until a `cdkd deploy` saves
+it again, and an `Fn::Base64` mask written that way). It also applies to a
+custom-resource value in a record that an older cdkd wrote, until a `cdkd
+deploy` that changes something in the stack saves the record again. State holds the mask and AWS
 holds the real value, so the two never match. The report prints `***` on both
 sides:
 
@@ -143,8 +143,8 @@ The two flags treat the masked property like this:
 
 For a custom-resource value, deploy a change to the stack once: the save
 names the position, and the property is then listed as not compared. For a
-derived secret, a `cdkd deploy` writes the fingerprint and the property is
-then listed as `derivedSecret`.
+derived secret, a `cdkd deploy` that writes the record records the position
+(`derivedSecretLeaves`), and the property is then listed as `derivedSecret`.
 
 When `--revert` refused because AWS reports nothing at the property, the
 custom resource has to supply the value again. Change a property of the custom
