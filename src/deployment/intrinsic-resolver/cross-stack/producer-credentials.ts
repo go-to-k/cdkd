@@ -151,8 +151,8 @@ export function recordCredentialNeedlesOfState(
  * Record the value an exports-index entry MARKED as holding one of its
  * producer's credentials ({@link ExportIndexEntry.credential}, written by the
  * producer's deploy, go-to-k/cdkd#7831) as LOG-ONLY needles: each non-empty
- * string leaf that is not a dynamic reference or the mask, whole. Reads
- * nothing; an unmarked entry (one an older binary wrote) records nothing here.
+ * string leaf, whole (the producer judged the value to hold a credential, not
+ * which part of it). Reads nothing; an unmarked entry (one an older binary wrote) records nothing here.
  */
 export function recordMarkedExportNeedles(
   context: ResolverContext,
@@ -161,7 +161,5 @@ export function recordMarkedExportNeedles(
   if (entry.credential !== true) return;
   const bag = producerCredentialBagOf(context);
   if (bag === undefined) return;
-  for (const leaf of nonEmptyLeavesOf(entry.value)) {
-    if (leaf !== '***' && !leaf.includes('{{resolve:')) recordLogOnlyValue(bag, leaf);
-  }
+  for (const leaf of nonEmptyLeavesOf(entry.value)) recordLogOnlyValue(bag, leaf);
 }

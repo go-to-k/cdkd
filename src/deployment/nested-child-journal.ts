@@ -959,13 +959,12 @@ export async function revertNestedChildFromJournal(args: {
     // Only what was PERSISTED is published: the index must not serve outputs
     // the child's record does not hold.
     if (restoring && saver.persisted() && restoredOutputs && ctx.exportIndexStore) {
-      const restored = nextState();
       await ctx.exportIndexStore.updateForStack(
         childStackName,
         region,
-        importableOutputs(restored),
+        importableOutputs(nextState()),
         // go-to-k/cdkd#7831: marks an export holding one of its credentials.
-        restored
+        nextState()
       );
     }
     if (warnings > 0) {

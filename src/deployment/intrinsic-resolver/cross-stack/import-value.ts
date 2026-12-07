@@ -4,7 +4,7 @@ import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolve
 import { displayLeaf, displayMasked, logOperand } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import type { ExportIndexStore } from '../../../state/export-index-store.js';
+import type { ExportIndexEntry, ExportIndexStore } from '../../../state/export-index-store.js';
 import { importableOutputKeys, type StackState } from '../../../types/state.js';
 import { sameRegion } from '../../../utils/aws-partition.js';
 import { type ResolverContext, carriesDynamicReference, quotedRender } from '../support.js';
@@ -296,27 +296,26 @@ export async function resolveImportValue(
         // resolves hit the O(1) path. Best-effort — index write failures
         // are logged and don't fail the resolve.
         if (context.exportIndex) {
-          context.exportIndex
-            .patchEntry(exportName, {
-              value,
-              producerStack: refStack,
-              producerRegion: lookupRegion,
-              // go-to-k/cdkd#7831: marked as the producer's deploy marks it.
-              ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
-            })
-            .catch((err) => {
-              resolver.logger.debug(
-                // The FIFTH site of the class issue
-                // [#2827](https://github.com/go-to-k/cdkd/issues/2827)
-                // enumerates as four, found by sweeping the file rather than
-                // the issue's list: same shape as the four warns, one level
-                // quieter. An index write failure quotes the KEY it could
-                // not write, which is built from the export name.
-                `Failed to patch exports index for ` +
-                  `${quotedRender(logOperand(resolver, exportName, context, { render: 'plain' }), "'", 'an export whose name is not a plain identifier')}: ` +
-                  `${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
-              );
-            });
+          const scanned: ExportIndexEntry = {
+            value,
+            producerStack: refStack,
+            producerRegion: lookupRegion,
+            // go-to-k/cdkd#7831: marked as the producer's deploy marks it.
+            ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
+          };
+          context.exportIndex.patchEntry(exportName, scanned).catch((err) => {
+            resolver.logger.debug(
+              // The FIFTH site of the class issue
+              // [#2827](https://github.com/go-to-k/cdkd/issues/2827)
+              // enumerates as four, found by sweeping the file rather than
+              // the issue's list: same shape as the four warns, one level
+              // quieter. An index write failure quotes the KEY it could
+              // not write, which is built from the export name.
+              `Failed to patch exports index for ` +
+                `${quotedRender(logOperand(resolver, exportName, context, { render: 'plain' }), "'", 'an export whose name is not a plain identifier')}: ` +
+                `${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
+            );
+          });
         }
         recordImport(resolver, context, exportName, refStack, lookupRegion);
         found = { value, refStack, lookupRegion, state };
