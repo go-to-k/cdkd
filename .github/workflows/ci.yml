@@ -341,7 +341,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
         # EXPERIMENT (do not merge): forks vs vitest-pool-fastforks, both on Node 26.
-        pool: [forks, fastforks]
+        pool: [n24forks, forks, fastforks]
     steps:
       # `fetch-depth: 0` is load-bearing: suites that compare this branch
       # against `origin/main` cannot resolve that ref at the default depth 1,
@@ -403,6 +403,7 @@ jobs:
         run: |
           set -o pipefail
           NODE26=$(vp env exec --node 26.14.0 node -p process.execPath)
+          if [ "${{ matrix.pool }}" = n24forks ]; then NODE26=$(vp env exec --node 24.22.1 node -p process.execPath); fi
           "$NODE26" -v
           if [ "${{ matrix.pool }}" = fastforks ]; then export FASTFORKS=1; fi
           start=$(date +%s)
