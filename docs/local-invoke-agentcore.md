@@ -85,7 +85,7 @@ requirements.
 | `--no-verify-auth` | off | Skip JWT verification. |
 | `--sigv4` | off | Sign `POST /invocations` with AWS SigV4. |
 | `--timeout <ms>` | `120000` | Per-request timeout. |
-| `--platform <platform>` | `linux/arm64` | `linux/amd64` or `linux/arm64`. |
+| `--platform <platform>` | the runtime's architecture | `linux/amd64` or `linux/arm64`. |
 | `--assume-role [arn]` | off | Run the agent under the runtime's execution role. |
 | `--no-assume-role` | — | Explicitly keep your own credentials. |
 | `--emulate-role-via <arn>` | — | Role to emulate the execution role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
@@ -99,8 +99,12 @@ Notes on these flags:
   combined with `--bearer-token`.
 - `--timeout` applies to one `POST /invocations`, to one `POST /mcp`, and to
   a whole `/ws` session.
-- The default platform is arm64 because deployed AgentCore runtimes are
-  arm64.
+- Without `--platform`, the platform follows the runtime's
+  `CpuConfigurations` `Architecture`: `X86_64` runs as `linux/amd64`, and
+  `ARM64` runs as `linux/arm64`. A runtime that declares no architecture runs
+  as `linux/arm64`, the AWS default. An architecture that is not a literal
+  value also runs as `linux/arm64`, with a warning. The image is built for
+  the same platform.
 - `--no-pull` has no effect when the image is built locally, and `--no-build`
   has none when the image is pulled.
 - `--ecr-role-arn` is for an image in another account's ECR registry.
@@ -315,8 +319,8 @@ throws show `<cross-stack value withheld>` in its place.
 A source-code runtime, which the template expresses as `CodeConfiguration`,
 runs your bundle exactly as it is. The AWS managed runtime does the same.
 Neither one runs `pip install` or `npm install`, so the dependencies must
-already be inside the bundle. For a Python agent, that means arm64 wheels
-installed into the bundle directory, for example with
+already be inside the bundle. For a Python agent, that means wheels for the
+runtime's architecture (arm64 unless it declares `X86_64`), installed into the bundle directory, for example with
 `uv pip install --target`.
 
 A bundle that declares dependencies without including them fails locally with

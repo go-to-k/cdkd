@@ -1504,4 +1504,47 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
 
     });
   });
+
+  // Issue #7857: `--platform` had a commander default of linux/arm64, so an
+  // X86_64 runtime ran as arm64 unless the flag was passed by hand.
+  describe('docker run --platform follows the runtime CpuConfigurations (issue #7857)', () => {
+    const withCpu = (cpu: unknown): void => {
+      mocks.synthesize.mockImplementation(async () => {
+        const stack = makeAgentStack();
+        const props = (stack.template.Resources['EchoAgent'] as { Properties: Record<string, unknown> })
+          .Properties;
+        if (cpu !== undefined) props['CpuConfigurations'] = cpu;
+        return { stacks: [stack], assemblyDir: 'cdk.out' };
+      });
+    };
+    const runPlatform = (): unknown =>
+      (mocks.runDetached.mock.calls[0]?.[0] as { platform?: string } | undefined)?.platform;
+
+    it.each([
+      ['X86_64', 'linux/amd64', [{ Architecture: 'X86_64' }]],
+      ['ARM64', 'linux/arm64', [{ Architecture: 'ARM64' }]],
+      ['absent', 'linux/arm64', undefined],
+    ])('%s without --platform runs %s', async (_label, expected, cpu) => {
+      withCpu(cpu);
+      const r = await runAgentCore(['AgentStack:EchoAgent', '--no-pull']);
+
+      expect(r.error).toBeUndefined();
+      expect(runPlatform()).toBe(expected);
+    });
+
+    it('an explicit --platform wins over the template', async () => {
+      withCpu([{ Architecture: 'X86_64' }]);
+      await runAgentCore(['AgentStack:EchoAgent', '--no-pull', '--platform', 'linux/arm64']);
+
+      expect(runPlatform()).toBe('linux/arm64');
+    });
+
+    it('an unresolved Architecture runs as linux/arm64 and says so', async () => {
+      withCpu([{ Architecture: { Ref: 'ArchParam' } }]);
+      const r = await runAgentCore(['AgentStack:EchoAgent', '--no-pull']);
+
+      expect(runPlatform()).toBe('linux/arm64');
+      expect(r.stderr).toContain('CpuConfigurations Architecture is not a literal');
+    });
+  });
 });

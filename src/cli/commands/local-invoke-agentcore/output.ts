@@ -122,3 +122,42 @@ export function emitA2aResult(result: A2aInvokeResult): void {
 export function platformToArchitecture(platform: string): 'x86_64' | 'arm64' {
   return platform === 'linux/amd64' ? 'x86_64' : 'arm64';
 }
+
+/** Where {@link resolveAgentCorePlatform} took the platform from. */
+export type AgentCorePlatformSource = 'flag' | 'template' | 'default' | 'unresolved';
+
+/**
+ * The docker `--platform` for an AgentCore runtime (issue go-to-k/cdkd#7857).
+ * An explicit `--platform` always wins. Otherwise the runtime's own
+ * `CpuConfigurations[0].Architecture` decides: `X86_64` -> `linux/amd64`,
+ * `ARM64` -> `linux/arm64`. Absent, it is `linux/arm64`, the AWS default for
+ * a runtime that declares none. A value that is not a literal (an intrinsic,
+ * or a string this mapping does not know) also falls back to `linux/arm64`,
+ * reported as `unresolved` so the caller can say so.
+ */
+export function resolveAgentCorePlatform(
+  explicit: string | undefined,
+  resource: { Properties?: Record<string, unknown> } | undefined
+): { platform: string; source: AgentCorePlatformSource } {
+  if (explicit !== undefined) return { platform: explicit, source: 'flag' };
+  const cpu = resource?.Properties?.['CpuConfigurations'];
+  if (cpu === undefined) return { platform: 'linux/arm64', source: 'default' };
+  // `CpuConfigurations` itself an intrinsic (e.g. `Fn::If`) is not a list.
+  if (!Array.isArray(cpu)) return { platform: 'linux/arm64', source: 'unresolved' };
+  // An empty list takes the AWS default.
+  if (cpu.length === 0) return { platform: 'linux/arm64', source: 'default' };
+  const first: unknown = cpu[0];
+  if (first === null || typeof first !== 'object' || Array.isArray(first)) {
+    return { platform: 'linux/arm64', source: 'unresolved' };
+  }
+  // The entry itself an intrinsic (`{ "Fn::If": [...] }`) carries no literal arch.
+  if (Object.keys(first).some((k) => k === 'Ref' || k.startsWith('Fn::'))) {
+    return { platform: 'linux/arm64', source: 'unresolved' };
+  }
+  const arch = (first as Record<string, unknown>)['Architecture'];
+  // An entry without `Architecture` takes the AWS default too.
+  if (arch === undefined) return { platform: 'linux/arm64', source: 'default' };
+  if (arch === 'X86_64') return { platform: 'linux/amd64', source: 'template' };
+  if (arch === 'ARM64') return { platform: 'linux/arm64', source: 'template' };
+  return { platform: 'linux/arm64', source: 'unresolved' };
+}

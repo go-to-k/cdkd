@@ -17,8 +17,13 @@ export interface LocalInvokeAgentCoreOptions {
   pull: boolean;
   build: boolean;
   containerHost: string;
-  /** `--platform <linux/amd64|linux/arm64>`. Defaults to AgentCore's required arm64. */
-  platform: string;
+  /**
+   * `--platform <linux/amd64|linux/arm64>`. `undefined` when not passed: the
+   * runtime's `CpuConfigurations[0].Architecture` then decides (`X86_64` ->
+   * `linux/amd64`, `ARM64` / absent / unresolvable -> `linux/arm64`); see
+   * `resolveAgentCorePlatform` (issue go-to-k/cdkd#7857).
+   */
+  platform?: string;
   /**
    * `--ws`: use the HTTP-protocol agent's bidirectional `/ws` WebSocket
    * endpoint (on 8080) instead of `POST /invocations` — send `--event` as the

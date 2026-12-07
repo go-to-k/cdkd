@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   parseTimeoutMs,
   platformToArchitecture,
+  resolveAgentCorePlatform,
   buildMcpRequest,
   buildA2aRequest,
   wrapWsOnMessage,
@@ -73,6 +74,56 @@ describe('platformToArchitecture (`--platform` -> CDK architecture)', () => {
     // for any other value a programmatic caller might pass.
     expect(platformToArchitecture('anything-else')).toBe('arm64');
     expect(platformToArchitecture('')).toBe('arm64');
+  });
+});
+
+describe('resolveAgentCorePlatform (issue #7857)', () => {
+  const runtime = (cpu?: unknown): { Properties: Record<string, unknown> } => ({
+    Properties: cpu === undefined ? {} : { CpuConfigurations: cpu },
+  });
+
+  it('an explicit --platform always wins', () => {
+    expect(resolveAgentCorePlatform('linux/arm64', runtime([{ Architecture: 'X86_64' }]))).toEqual(
+      { platform: 'linux/arm64', source: 'flag' }
+    );
+    expect(resolveAgentCorePlatform('linux/amd64', runtime([{ Architecture: 'ARM64' }]))).toEqual(
+      { platform: 'linux/amd64', source: 'flag' }
+    );
+  });
+
+  it('X86_64 -> linux/amd64, ARM64 -> linux/arm64', () => {
+    expect(resolveAgentCorePlatform(undefined, runtime([{ Architecture: 'X86_64' }]))).toEqual({
+      platform: 'linux/amd64',
+      source: 'template',
+    });
+    expect(resolveAgentCorePlatform(undefined, runtime([{ Architecture: 'ARM64' }]))).toEqual({
+      platform: 'linux/arm64',
+      source: 'template',
+    });
+  });
+
+  it('absent CpuConfigurations / empty list / entry without Architecture -> linux/arm64', () => {
+    for (const r of [runtime(), runtime([]), runtime([{}]), undefined, {}]) {
+      expect(resolveAgentCorePlatform(undefined, r)).toEqual({
+        platform: 'linux/arm64',
+        source: 'default',
+      });
+    }
+  });
+
+  it('an unresolvable value -> linux/arm64, reported as unresolved', () => {
+    for (const cpu of [
+      [{ Architecture: { Ref: 'ArchParam' } }],
+      [{ Architecture: 'x86_64-typo' }],
+      [{ 'Fn::If': ['Cond', { Architecture: 'X86_64' }, { Architecture: 'ARM64' }] }],
+      { 'Fn::If': ['Cond', [{ Architecture: 'X86_64' }], { Ref: 'AWS::NoValue' }] },
+      ['X86_64'],
+    ]) {
+      expect(resolveAgentCorePlatform(undefined, runtime(cpu))).toEqual({
+        platform: 'linux/arm64',
+        source: 'unresolved',
+      });
+    }
   });
 });
 

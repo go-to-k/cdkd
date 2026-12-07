@@ -44,7 +44,7 @@ import {
   resolveAssumeRoleArn,
   assumeAgentCoreExecutionRole,
 } from './env.js';
-import { platformToArchitecture } from './output.js';
+import { platformToArchitecture, resolveAgentCorePlatform } from './output.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { withDeployedStackName } from '../local-state-source.js';
 
@@ -73,7 +73,10 @@ export async function resolveAgentCoreImage(
   loaded?: LocalStateRecord
 ): Promise<string> {
   const logger = getLogger();
-  const architecture = platformToArchitecture(options.platform);
+  // An explicit `--platform` wins; otherwise the runtime's CpuConfigurations (#7857).
+  const architecture = platformToArchitecture(
+    resolveAgentCorePlatform(options.platform, resolved.resource).platform
+  );
 
   if (resolved.codeArtifact) {
     return resolveAgentCoreCodeImage(

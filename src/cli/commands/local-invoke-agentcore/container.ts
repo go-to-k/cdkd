@@ -30,6 +30,7 @@ import {
   resolveFromS3BucketIntrinsic,
   buildAgentCoreImageContext,
 } from './image.js';
+import { resolveAgentCorePlatform } from './output.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 
 /**
@@ -142,6 +143,23 @@ export async function bootAgentCoreContainer(args: {
   // for the S3 download).
   await resolveFromS3BucketIntrinsic(resolved, stateProvider, loadedState, imageContext, options);
 
+  // One platform for the image build AND `docker run`: an explicit `--platform`
+  // wins, otherwise the runtime's CpuConfigurations decides (issue #7857).
+  // Resolved per boot, so a `--watch` rebuild follows an edited Architecture.
+  const { platform, source: platformSource } = resolveAgentCorePlatform(
+    options.platform,
+    resolved.resource
+  );
+  if (platformSource === 'unresolved') {
+    logger.warn(
+      `AgentCore runtime ${resolved.logicalId}: CpuConfigurations Architecture is not a literal ` +
+        `X86_64 / ARM64, so the container runs as ${platform} (the AWS default). ` +
+        'Pass --platform linux/amd64 for an X86_64 runtime.'
+    );
+  } else if (platformSource === 'template') {
+    logger.debug(`Platform ${platform} from the runtime's CpuConfigurations Architecture.`);
+  }
+
   const image = await resolveAgentCoreImage(resolved, options, assemblyDir, loadedState);
 
   const { env: dockerEnv, sensitiveEnvKeys } = await buildContainerEnv(
@@ -181,7 +199,7 @@ export async function bootAgentCoreContainer(args: {
       cmd: [],
       hostPort,
       host: containerHost,
-      platform: options.platform,
+      platform,
       name: containerName,
       ...(containerPort !== undefined && { containerPort }),
       // Keep decrypted SecureString SSM env values off the `docker run` argv.
