@@ -56,7 +56,7 @@ type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBER
 export const MAX_NESTED_UNMEASURED = 736;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 149;
+export const MAX_NESTED_REQUIRED_ONLY = 148;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -266,6 +266,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AuthorizerConfiguration.CustomJWTAuthorizer': UNMEASURED_NESTED,
     'AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration': UNMEASURED_NESTED,
     'AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments.*': REQUIRED_MEMBERS_ONLY,
+    'AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.*': '#7855',
+    'AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.*.S3': '#7855',
     'AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.*.SecretsManager': REQUIRED_MEMBERS_ONLY,
     'AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.*': REQUIRED_MEMBERS_ONLY,
     'AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.*.AuthorizingClaimMatchValue': REQUIRED_MEMBERS_ONLY,
@@ -279,7 +281,9 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint.ManagedVpcResource': UNMEASURED_NESTED,
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint.ManagedVpcResource.Tags': UNMEASURED_NESTED,
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint.SelfManagedLatticeResource': UNMEASURED_NESTED,
-    'CapacityProviderConfiguration': REQUIRED_MEMBERS_ONLY,
+    'CapacityProviderConfiguration': '#7855',
+    'CapacityProviderConfiguration.OperatingSystemConfiguration': '#7855',
+    'CapacityProviderConfiguration.OperatingSystemConfiguration.Linux': '#7855',
     'EnvironmentVariables': UNMEASURED_NESTED,
     'FilesystemConfigurations.*': UNMEASURED_NESTED,
     'FilesystemConfigurations.*.CapacityProviderVolume': REQUIRED_MEMBERS_ONLY,
