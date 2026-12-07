@@ -106,6 +106,7 @@ export {
   carryLogOnlyValues,
   carryLogOnlyValuesCarriedBy,
   recordLogOnlySplitFragments,
+  recordPersistedSecretSplitFragments,
   shareLogOnlyValues,
   recordLogOnlyParameterValue,
   literalSplitDelimitersOf,

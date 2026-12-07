@@ -209,6 +209,42 @@ export function recordLogOnlySplitFragments(
 }
 
 /**
+ * Record, as LOG-ONLY needles of `bag`, each piece of `text` split by
+ * `delimiter` that holds part of one of `bag`'s PERSISTED plaintexts (a
+ * resolved `{{resolve:...}}` value, keyed to its expression), at or above
+ * {@link MIN_NEEDLE_LENGTH} (go-to-k/cdkd#7839). Such a piece is masked on
+ * the `Fn::Split` line by its position twin (#3100) only, so a provider line
+ * masked with the bag printed it. Only a bag that already holds a pair takes
+ * these, so whether it is maskable never changes; a sub-floor piece is left
+ * to the twin and the marks (#7284), as no substring mask could hide it.
+ */
+export function recordPersistedSecretSplitFragments(
+  bag: RecordedSecretValues,
+  text: string,
+  delimiter: string,
+  printed?: readonly string[]
+): void {
+  if (delimiter === '' || bag.size === 0) return;
+  const plain = text.split(delimiter);
+  const splits: Array<readonly string[]> = [plain];
+  if (
+    printed !== undefined &&
+    (printed.length !== plain.length || printed.some((piece, i) => piece !== plain[i]))
+  ) {
+    splits.push(printed);
+  }
+  for (const needle of [...bag.keys()]) {
+    for (const pieces of splits) {
+      for (const fragment of fragmentsOfNeedleIn(text, delimiter, needle, pieces)) {
+        if (fragment !== needle && fragment.length >= MIN_NEEDLE_LENGTH) {
+          recordLogOnlyValue(bag, fragment);
+        }
+      }
+    }
+  }
+}
+
+/**
  * The parts of `needle`'s occurrences in `text` that fall in each piece of
  * `pieces` (by default `text.split(delimiter)`; any split of `text` whose
  * pieces are consecutive and separated by one `delimiter`). An occurrence is

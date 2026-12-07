@@ -43,6 +43,7 @@ import {
   crossStackSourceKey,
   hasLogOnlyValues,
   recordLogOnlySplitFragments,
+  recordPersistedSecretSplitFragments,
 } from '../secret-redaction.js';
 
 export type ParameterSpans = NonNullable<IntrinsicLeafResolution['parameterSpans']>;
@@ -683,6 +684,17 @@ export async function resolveSplit(
   // print-only corpus by this call's line alone: it must not rely on some
   // earlier resolution having recorded them.
   let lineContext = context;
+  // go-to-k/cdkd#7839: a piece of a `{{resolve:...}}` value the pass's bag
+  // holds is masked on this line by its position twin only; recorded so the
+  // provider's lines under the bag mask it too.
+  if (context.recordedSecretValues) {
+    recordPersistedSecretSplitFragments(
+      context.recordedSecretValues,
+      resolvedValue,
+      String(delimiter),
+      result
+    );
+  }
   if (hasLogOnlyNeedles(resolver, context)) {
     if (context.recordedSecretValues) {
       recordLogOnlySplitFragments(
