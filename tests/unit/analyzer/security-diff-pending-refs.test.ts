@@ -198,6 +198,33 @@ describe('what the review of go-to-k/cdkd#7804 found', () => {
     }
   );
 
+  // A literal equal to the stale value reads as the reference beside it, so
+  // the table prints no row the verdict did not count.
+  it('a literal equal to the stale ARN adds no table row', async () => {
+    const oldDoc = { Version: '2012-10-17', Statement: [st('sqs:SendMessage', Q)] };
+    const added = st('sqs:ListQueues', '*');
+    const newDoc = {
+      Version: '2012-10-17',
+      Statement: [st('sqs:SendMessage', Q), st('sqs:SendMessage', Q), added],
+    };
+    const template = {
+      Version: '2012-10-17',
+      Statement: [
+        st('sqs:SendMessage', Q),
+        st('sqs:SendMessage', { 'Fn::GetAtt': ['Q', 'Arn'] }),
+        added,
+      ],
+    };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [qReplaced, policyRow(oldDoc, newDoc, template)],
+      records: records(oldDoc),
+    });
+    expect(result.broadening).toBe(true);
+    expect(result.rendered).toContain('sqs:ListQueues');
+    expect(result.rendered).not.toContain('CURQ');
+  });
+
   // The new side shown as an intrinsic must not stop the old side's earlier
   // secret (which the mask no longer knows) from being withheld.
   it('withholds the old secret when the new side is shown as an intrinsic', async () => {
