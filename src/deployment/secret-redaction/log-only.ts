@@ -225,8 +225,14 @@ export function recordPersistedSecretSplitFragments(
   printed?: readonly string[]
 ): void {
   if (delimiter === '' || bag.size === 0) return;
-  const splits: Array<readonly string[]> = [text.split(delimiter)];
-  if (printed !== undefined) splits.push(printed);
+  const plain = text.split(delimiter);
+  const splits: Array<readonly string[]> = [plain];
+  if (
+    printed !== undefined &&
+    (printed.length !== plain.length || printed.some((piece, i) => piece !== plain[i]))
+  ) {
+    splits.push(printed);
+  }
   for (const needle of [...bag.keys()]) {
     for (const pieces of splits) {
       for (const fragment of fragmentsOfNeedleIn(text, delimiter, needle, pieces)) {

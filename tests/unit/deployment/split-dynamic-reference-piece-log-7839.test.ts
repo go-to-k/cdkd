@@ -98,6 +98,34 @@ describe('a Fn::Split piece of a dynamic-reference secret (go-to-k/cdkd#7839)', 
     });
   }
 
+  // A nested child splitting a parameter its parent resolved from the
+  // reference: the `Ref` copies the parent's pair into the child's own bag
+  // (`recordInheritedParameterSecrets`), so the child's provider masks it too.
+  it('masks the piece in a nested child splitting a parent-resolved parameter', async () => {
+    const inherited = new Map([[SECRET, reference]]);
+    const ctx: ResolverContext = {
+      template: { Parameters: { P: { Type: 'String' } }, Resources: {} } as unknown as CloudFormationTemplate,
+      resources: {},
+      parameters: { P: SECRET },
+      recordedSecretValues: new Map(),
+      inheritedSecrets: inherited,
+      secretNameNeedles: () => undefined,
+    };
+    const run = await runStackBuffered(async () => {
+      const resolved = await new IntrinsicFunctionResolver('us-east-1').resolve(
+        { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'P' }] }] },
+        ctx
+      );
+      withCurrentResourceSecrets(ctx.recordedSecretValues!, () =>
+        getLogger().child('Provider7839').debug(`Creating with ${JSON.stringify(resolved)}`)
+      );
+    });
+    expect([...ctx.recordedSecretValues!.keys()]).toEqual([SECRET]);
+    const provider = run.lines.find((l) => l.includes('[Provider7839]'));
+    expect(provider).toContain('Creating with "***"');
+    expect(run.lines.join('\n')).not.toContain('pieceonevalue7839');
+  });
+
   it('records nothing for a split of text holding no secret', async () => {
     const { lines, ctx } = await resolveAndPrint({
       'Fn::Join': [
