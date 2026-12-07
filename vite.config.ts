@@ -140,8 +140,10 @@ export default defineConfig({
     // Node 26 + this pool (go-to-k/cdkd#7803; 9-20% of that from the pool
     // alone across three runs). It needs Node ^26.11 (`.node-version`); on an
     // older Node it warns and runs `forks`, so a contributor on Node 24 still
-    // gets a correct, slower run.
-    pool: fastForks(),
+    // gets a correct, slower run. GitHub Actions refuses instead: a silent
+    // fallback there would lose the speed-up with every check still green.
+    // Keyed on `GITHUB_ACTIONS`, not `CI`, which the remote-exec VMs set too.
+    pool: fastForks({ fallback: process.env.GITHUB_ACTIONS ? 'error' : 'forks' }),
     maxWorkers: process.env.CI ? undefined : Math.max(4, Math.floor(availableParallelism() / 2)),
     coverage: {
       provider: 'v8',

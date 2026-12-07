@@ -34,8 +34,10 @@
  *   heartbeat), nor with `CDKD_TEST_WATCHDOG=0`.
  * - Overlapping `concurrent` tests share one slot: the first to finish moves it
  *   to the between-tests bound, and the label names the latest to start.
- * - It needs the `forks` pool (vitest's default, which `vite.config.ts`
- *   keeps): under `threads` the kill would stop the whole run.
+ * - It needs a pool that runs one test file per child process at a time:
+ *   `forks`, or the `fastForks()` pool `vite.config.ts` sets (a fresh
+ *   environment per file in a reused process). Under `threads` the kill would
+ *   stop the whole run.
  */
 import inspector from 'node:inspector';
 import { Worker } from 'node:worker_threads';
@@ -144,7 +146,9 @@ function beat(state: WatchdogState): void {
 }
 
 /**
- * Start the watchdog once per process (setup files re-run per test file) and
+ * Start the watchdog once per `process` object — per child process under
+ * `forks`, per file under `fastForks()`, whose environments each get their own
+ * (setup files re-run per test file) — and
  * arm it around every test of the importing file.
  */
 export function installEventLoopWatchdog(): void {

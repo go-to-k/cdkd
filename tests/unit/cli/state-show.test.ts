@@ -149,7 +149,11 @@ function makeState(overrides: Partial<StackState> = {}): { state: StackState } {
  * depth `JSON.parse` accepts (measured to 10,000,000 levels), so there the arm is
  * unreachable from stored bytes and only a non-JSON value reaches it: the helper
  * then returns a BigInt, which keeps the catch exercised rather than skipped.
+ * The fallback is gated on the major so an older runtime whose stack limit
+ * moved out of the probed range still FAILS rather than quietly switching.
  */
+const STRINGIFY_IS_ITERATIVE = Number(process.versions.node.split('.')[0]) >= 26;
+
 function unstringifiableFromParsedJson(): unknown {
   for (const depth of [4_000, 8_000, 16_000, 32_000]) {
     // No guard around the parse: the input is balanced and `JSON.parse` does not
@@ -160,6 +164,13 @@ function unstringifiableFromParsedJson(): unknown {
     } catch {
       return parsed;
     }
+  }
+  if (!STRINGIFY_IS_ITERATIVE) {
+    throw new Error(
+      'premise broken: no nesting depth both parses and refuses to stringify, so this ' +
+        'suite can no longer reach `formatAttributeValue`\'s serialization catch from ' +
+        'stored bytes'
+    );
   }
   const bigint = { deep: 1n };
   expect(() => JSON.stringify(bigint)).toThrow(TypeError);
@@ -831,7 +842,7 @@ describe('cdkd state show', () => {
     expect(out).toContain('Resources (1):');
   });
 
-  it('names a value `JSON.stringify` refuses (from stored bytes where the runtime allows it)', async () => {
+  it('names a value `JSON.stringify` refuses (from stored bytes before Node 26, a BigInt on 26+)', async () => {
     // On a runtime whose `JSON.stringify` recurses (Node 24), a deeply nested
     // value that `JSON.parse` accepted refuses to stringify, which makes this
     // arm reachable from STORED BYTES; on Node 26 the helper falls back to a
