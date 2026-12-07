@@ -73,7 +73,9 @@ script becomes a Vite+ task in `vite.config.ts`.
 
 release-please runs as a GitHub Action. Pushes to `main` create or update one
 standing `chore(release): <ver>` PR; merging THAT PR cuts the tag, the GitHub
-release and the npm publish. An ordinary `feat:` / `fix:` merge publishes
+release and an npm STAGED publish. The version is not installable until the
+maintainer approves it with 2FA on npmjs.com, so a release is done only after
+that approval; an agent cannot approve it. An ordinary `feat:` / `fix:` merge publishes
 nothing, so do not wait for a version bump after a merge, and **never merge the
 release PR unless the maintainer asked for a release** — that standing rule is
 the real protection, not a gate.

@@ -23,6 +23,12 @@ name: Release
 # OIDC token npm accepts — the push-a-probe-branch route that exfiltrated
 # HashiCorp's release keys in 2026-12.
 #
+# The job STAGES the version (`npm stage publish`); it is not installable until
+# a maintainer approves it on npmjs.com (Staged Packages tab, or
+# `npm stage approve`) with 2FA, which no OIDC or GitHub token can do. That is
+# the step a stolen GitHub credential cannot take: a merged malicious release
+# still waits for a human. The trusted publisher allows stage only.
+#
 # Known behavior: the release PR is created with GITHUB_TOKEN, and a
 # `pull_request` CI run IS created for it — held at `action_required` until a
 # maintainer approves it, then green (measured 2026-09-05 on
@@ -148,5 +154,21 @@ jobs:
       - name: Build
         run: vp run build
 
-      - name: Publish to npm
-        run: npm publish
+      - name: Require an npm CLI that can stage
+        run: |
+          set -eu
+          v=$(npm -v)
+          if [ "$(printf '%s\n' 11.15.0 "$v" | sort -V | head -n1)" != "11.15.0" ]; then
+            echo "::error::npm $v cannot run npm stage publish (needs >= 11.15.0)."
+            exit 1
+          fi
+
+      - name: Stage on npm
+        run: npm stage publish
+
+      - name: Ask for approval
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          echo "### ${TAG_NAME} is staged on npm" >> "$GITHUB_STEP_SUMMARY"
+          echo "Approve it with 2FA on npmjs.com (package page → Staged Packages) or run \`npm stage approve\`. It is not installable until then." >> "$GITHUB_STEP_SUMMARY"
