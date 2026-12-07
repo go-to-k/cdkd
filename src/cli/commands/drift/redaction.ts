@@ -37,6 +37,7 @@ import {
   maskAtCoordinates,
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
+import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -116,16 +117,14 @@ export function partitionNoEchoParameterChanges(
 }
 
 /**
- * Split off the changes whose ONLY difference is a mask the deploy wrote into
- * `properties` because the value was DERIVED from a secret
- * (go-to-k/cdkd#7844: an `Fn::Split` piece, an `Fn::Base64` encoding): the
- * mask stands for a value no expression can re-derive, so the position is
- * UNKNOWN, never drift. Such a mask is told from a `NoEcho` one (partitioned
- * before this) by the record itself: its property carries a masked-property
- * fingerprint entry (`maskedPropertyFingerprints`, go-to-k/cdkd#4451, a
- * refused one included), which the deploy writes for exactly the properties
- * it persists as the mask, and the no-change comparison reads the same field. Reported as
- * `notCompared: derivedSecret` by PATH, and neither side is printed.
+ * Split off the changes whose ONLY difference is a mask at a coordinate the
+ * record's `derivedSecretLeaves` names (go-to-k/cdkd#7844): the deploy wrote
+ * it because an intrinsic DERIVED the value from a secret (an `Fn::Split`
+ * piece, an `Fn::Base64` encoding), decided by provenance when the record was
+ * written, so the position is UNKNOWN, never drift. Every other mask (a
+ * legacy `Fn::Base64` one, a custom resource's `NoEcho` value, an uncertified
+ * position) keeps its own class. Reported as `notCompared: derivedSecret` by
+ * PATH, and neither side is printed.
  */
 export function partitionDerivedSecretChanges(
   changes: PropertyDrift[],
@@ -138,19 +137,9 @@ export function partitionDerivedSecretChanges(
   return { kept, derivedSecretPaths: paths };
 }
 
-/** The mask leaves of `record.properties` under a fingerprinted property. */
+/** The record's `derivedSecretLeaves` (go-to-k/cdkd#7844), copied. */
 function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][] {
-  const fingerprints = record.maskedPropertyFingerprints as Record<string, unknown> | undefined;
-  if (fingerprints === undefined) return [];
-  return maskedLeafCoordinatesOf(record.properties ?? {})
-    .filter((coordinate) => {
-      const head = coordinate[0];
-      if (typeof head !== 'string' || !Object.hasOwn(fingerprints, head)) return false;
-      // A REFUSED entry too: the deploy still wrote that property as the mask
-      // (its template text holds a needle, so no hash is kept).
-      return typeof fingerprints[head] === 'string';
-    })
-    .map((coordinate) => [...coordinate]);
+  return (derivedSecretLeavesOf(record) ?? []).map((coordinate) => [...coordinate]);
 }
 
 /** {@link noEchoPathsClause} for the derived-secret masks (go-to-k/cdkd#7844). */

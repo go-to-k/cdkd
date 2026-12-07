@@ -212,7 +212,7 @@ const PIECE = 'pieceonevalue7844';
 const LAMBDA_TYPE = 'AWS::Lambda::Function';
 
 /** What a deploy writes for `PIECE: Fn::Select [0, Fn::Split ['-', <secret ref>]]`. */
-function lambdaResource(): ResourceState {
+function lambdaResource(derived = true): ResourceState {
   const bag = {
     FunctionName: 'fn',
     Environment: { Variables: { PIECE: SECRET_MASK, PLAIN: 'ok' } },
@@ -222,7 +222,8 @@ function lambdaResource(): ResourceState {
     resourceType: LAMBDA_TYPE,
     properties: structuredClone(bag),
     observedProperties: structuredClone(bag),
-    // What the deploy stamps on a property it persists as the mask.
+    // What the deploy writes for a mask it derived by provenance.
+    ...(derived && { derivedSecretLeaves: [['Environment', 'Variables', 'PIECE']] }),
     maskedPropertyFingerprints: { Environment: `sha256:${'a'.repeat(64)}` },
   };
 }
@@ -284,6 +285,18 @@ describe('cdkd drift over a leaf masked as derived from a secret (go-to-k/cdkd#7
     expect(error).toBeUndefined();
     expect(output).toContain('no drift detected');
     expect(exitSpy).not.toHaveBeenCalled();
+    expect(printed(output)).not.toContain(PIECE);
+  });
+
+  it('a fingerprinted mask with no derived coordinate keeps its class (a legacy Fn::Base64 mask): drift', async () => {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource(false) }));
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => awsEnv() });
+
+    const { output } = await runDrift(['TestStack']);
+
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(output).toMatch(/[-+] Environment\.Variables\.PIECE/);
     expect(printed(output)).not.toContain(PIECE);
   });
 

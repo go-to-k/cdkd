@@ -1,4 +1,5 @@
 import { isMaskLeaf, holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { SecretsRunState } from './masking.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -561,6 +562,7 @@ export function applyNoEchoPersist(
   markEmpty = false
 ): ResourceState {
   scrubbed = withNoEchoItemsMasked(run, deps, logicalId, scrubbed);
+  scrubbed = withDerivedSecretLeaves(record, scrubbed, templateProps, secrets);
   const sources = noEchoPositionSources(run, resources);
   if (sources === undefined) return scrubbed;
   const leaves = noEchoLeavesFor(
@@ -615,6 +617,27 @@ export function applyNoEchoPersist(
   }
   warnNoEchoPhysicalId(run, deps, logicalId, record, secrets);
   return next;
+}
+
+/**
+ * go-to-k/cdkd#7844: a record this deploy WROTE from `templateProps` records
+ * where its masks stand for a value an intrinsic derived from a secret
+ * (`derivedSecretLeaves`, read by `cdkd drift`); any other record keeps the
+ * field it has (it describes the bag it holds).
+ */
+function withDerivedSecretLeaves(
+  record: ResourceState,
+  scrubbed: ResourceState,
+  templateProps: Record<string, unknown> | undefined,
+  secrets: RecordedSecretValues | undefined
+): ResourceState {
+  if (templateProps === undefined || secrets === undefined) return scrubbed;
+  if (!isWrittenFromDeployedTemplate(record.properties)) return scrubbed;
+  const leaves = derivedSecretCoordinatesOf(templateProps, record.properties, secrets);
+  if (leaves.length > 0) return { ...scrubbed, derivedSecretLeaves: leaves };
+  if (scrubbed.derivedSecretLeaves === undefined) return scrubbed;
+  const { derivedSecretLeaves: _dropped, ...rest } = scrubbed;
+  return rest;
 }
 
 /**

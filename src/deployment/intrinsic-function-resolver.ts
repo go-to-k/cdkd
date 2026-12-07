@@ -1,4 +1,5 @@
 import {
+  consumptionDepth,
   consumptionScopeOpenFor,
   withConsumptionScope,
 } from './secret-redaction/consumed-references.js';
@@ -470,11 +471,15 @@ export class IntrinsicFunctionResolver {
       !consumptionScopeOpenFor(value)
     ) {
       const secrets = context.recordedSecretValues;
+      // The OUTERMOST call: its result is what a template position holds.
+      const outermost = consumptionDepth() === 0;
       return withConsumptionScope(value, async () => {
         const resolved = await this.resolveValue(value, context);
         // go-to-k/cdkd#7844: text this call derived from a secret is a
         // needle of the pass wherever else it lands (an attribute echo).
-        recordDerivedSecretText(value, resolved, secrets, () => noEchoParameterValues(context));
+        recordDerivedSecretText(value, resolved, secrets, outermost, () =>
+          noEchoParameterValues(context)
+        );
         return resolved;
       });
     }
@@ -837,6 +842,20 @@ export class IntrinsicFunctionResolver {
 
 /** The `NoEcho` parameters `context.template` declares, with their bound string values. */
 function noEchoParameterValues(context: ResolverContext): Map<string, string[]> {
+  // Memoized per (context, parameter bag): asked after every outermost call.
+  const memo = noEchoValuesMemo.get(context);
+  if (memo !== undefined && memo.parameters === context.parameters) return memo.values;
+  const values = computeNoEchoParameterValues(context);
+  noEchoValuesMemo.set(context, { parameters: context.parameters, values });
+  return values;
+}
+
+const noEchoValuesMemo = new WeakMap<
+  ResolverContext,
+  { parameters: ResolverContext['parameters']; values: Map<string, string[]> }
+>();
+
+function computeNoEchoParameterValues(context: ResolverContext): Map<string, string[]> {
   const out = new Map<string, string[]>();
   const declared = context.template?.Parameters;
   if (declared === null || typeof declared !== 'object') return out;

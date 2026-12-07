@@ -250,7 +250,9 @@ export function redactByPath(
   // secret (a split piece, an encoding) holds no token to persist and no text
   // a needle spells: masked whole, by the resolver's provenance stamps.
   if (isPlainObject(source) && derivesTransformedSecret(source, secrets)) {
-    return maskWholeValue(bag);
+    // A derived LIST persists as ONE mask (review round 1): a list of masks
+    // would keep the piece count, and the fingerprint carries the compare.
+    return Array.isArray(bag) ? SECRET_MASK : maskWholeValue(bag);
   }
   if ((typeof bag === 'string' || Array.isArray(bag)) && isPlainObject(source)) {
     // A nested-stack child leaf spelled `{Ref: <Param>}` that this resource's

@@ -49,6 +49,19 @@ export function withConsumptionScope<T>(node: object, fn: () => Promise<T>): Pro
   return path.run([...(path.getStore() ?? []), node], fn);
 }
 
+/**
+ * How many intrinsic calls are on the path (go-to-k/cdkd#7844): `1` inside the
+ * OUTERMOST call of a value, the one whose result a template position holds.
+ */
+export function consumptionDepth(): number {
+  return path.getStore()?.length ?? 0;
+}
+
+/** Did the pass owning `secrets` consume any SECRET reference at all? */
+export function hasSecretStamps(secrets: RecordedSecretValues): boolean {
+  return (secretStamps.get(secrets)?.size ?? 0) > 0;
+}
+
 /** Is `node` the innermost object on the path (its scope already open)? */
 export function consumptionScopeOpenFor(node: object): boolean {
   const nodes = path.getStore();

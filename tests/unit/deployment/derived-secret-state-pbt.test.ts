@@ -23,10 +23,10 @@
  *   secret, raw or base64-decoded.
  * RedeployNoOp -> the second deploy of an unchanged template calls no
  *   provider create / update and saves no changed record.
- * MaskClassified -> every mask the create wrote into a record's `properties`
- *   sits at a `noEchoLeaves` coordinate or under a fingerprinted property,
- *   the two marks `cdkd drift` reads to report it not compared rather than
- *   drifted (`partitionDerivedSecretChanges`), and the no-change skip reads.
+ * DerivedLeavesMasked -> every `derivedSecretLeaves` coordinate the create
+ *   wrote holds the mask in `properties`, so `cdkd drift`
+ *   (`partitionDerivedSecretChanges`) never skips a real comparison; the
+ *   per-source cases pin that each derived position is recorded.
  *
  * Replay a failure with the printed `{ seed, path, endOnFailure: true }`.
  * CDKD_PBT_SEED explores another seed and CDKD_PBT_RUNS sets the run count.
@@ -35,12 +35,11 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import { SECRET_OPERAND_ROLES } from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
 import {
-  isMarkedCoordinate,
-  maskedLeafCoordinatesOf,
-  noEchoLeavesOf,
-} from '../../../src/deployment/secret-redaction/noecho-leaves.js';
+  SECRET_OPERAND_ROLES,
+  derivedSecretLeavesOf,
+} from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
+import { isWhollyMask } from '../../../src/deployment/secret-redaction/noecho-leaves.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { credentialFor, dispatchedIntrinsics, floorRunsOf, intrinsicsOf } from './_credential-log-harness.js';
@@ -545,23 +544,31 @@ function recordsOf(state: StackState | null): string {
   );
 }
 
-/** Mask leaves of a saved record's `properties` that neither mark classifies. */
-function unclassifiedMasks(state: StackState | null): string[] {
+/**
+ * Each `derivedSecretLeaves` coordinate of a saved record that does NOT hold
+ * the mask in `properties`: `cdkd drift` would skip a real comparison there.
+ */
+function unmaskedDerivedLeaves(state: StackState | null): string[] {
   const out: string[] = [];
   for (const [id, record] of Object.entries(state?.resources ?? {})) {
-    const fingerprints = (record.maskedPropertyFingerprints ?? {}) as Record<string, unknown>;
-    const noEcho = noEchoLeavesOf(record) ?? [];
-    for (const coordinate of maskedLeafCoordinatesOf(record.properties ?? {})) {
-      const head = String(coordinate[0]);
-      const fingerprint = Object.hasOwn(fingerprints, head) ? fingerprints[head] : undefined;
-      // A refused entry too: the property was still written as the mask.
-      const fingerprinted = typeof fingerprint === 'string';
-      if (!fingerprinted && !isMarkedCoordinate(coordinate, noEcho)) {
-        out.push(`${id}.${coordinate.join('.')}`);
+    for (const coordinate of derivedSecretLeavesOf(record) ?? []) {
+      let cursor: unknown = record.properties;
+      for (const segment of coordinate) {
+        cursor =
+          cursor !== null && typeof cursor === 'object'
+            ? (cursor as Record<string | number, unknown>)[segment]
+            : undefined;
       }
+      if (!isWhollyMask(cursor)) out.push(`${id}.${coordinate.join('.')}`);
     }
   }
   return out;
+}
+
+/** The `derivedSecretLeaves` of a saved record, as dotted paths. */
+function derivedPathsOf(state: StackState | null, id: string): string[] {
+  const record = state?.resources[id];
+  return (record === undefined ? [] : (derivedSecretLeavesOf(record) ?? [])).map((c) => c.join('.'));
 }
 
 interface CaseOutcome {
@@ -571,8 +578,10 @@ interface CaseOutcome {
   readonly createError?: string;
   readonly leaks: Leak[];
   readonly redeploy?: { creates: number; updates: number; before: string; after: string };
-  /** Mask leaves the create wrote that no mark classifies. */
+  /** `derivedSecretLeaves` coordinates the create wrote that hold no mask. */
   readonly unclassified: string[];
+  /** R's `derivedSecretLeaves` after the create, as dotted paths. */
+  readonly derivedPaths: string[];
 }
 
 async function runCase(c: Case): Promise<CaseOutcome> {
@@ -580,7 +589,8 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   const first = await h.deploy(templateOf(c, 'one'));
   const created = first.ok;
   let redeploy: CaseOutcome['redeploy'];
-  const unclassified = created ? unclassifiedMasks(h.state()) : [];
+  const unclassified = created ? unmaskedDerivedLeaves(h.state()) : [];
+  const derivedPathsOfCreate = created ? derivedPathsOf(h.state(), 'R') : [];
   if (created) {
     const before = recordsOf(h.state());
     const creates = h.provider.create.mock.calls.length;
@@ -602,6 +612,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   return {
     wrote,
     unclassified,
+    derivedPaths: created ? derivedPathsOfCreate : [],
     created,
     ...(!created && { createError: causeChain(first.error) }),
     leaks: leaksIn(h.artifacts),
@@ -665,6 +676,12 @@ describe('each source, bare and transformed, persists no secret text (go-to-k/cd
       expect(outcome.createError).toBeUndefined();
       expect(outcome.leaks).toEqual([]);
       expect(outcome.unclassified).toEqual([]);
+      // Each derived position is recorded for drift; the bare reference
+      // (a token) is not. A `NoEcho` value's positions are `noEchoLeaves`.
+      if (source.kind === 'dynamic-reference') expect(outcome.derivedPaths).toEqual(
+        expect.arrayContaining(['Piece0', 'Piece1', 'Whole', 'Joined', 'Subbed', 'EncodedPiece'])
+      );
+      expect(outcome.derivedPaths).not.toContain('Bare');
       expect(outcome.redeploy!.creates + outcome.redeploy!.updates, 'the redeploy sends nothing').toBe(0);
       expect(outcome.redeploy!.after).toBe(outcome.redeploy!.before);
     });
@@ -687,7 +704,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
           throw new Error(`secret text persisted:\n${JSON.stringify(outcome.leaks, null, 2)}`);
         }
         if (outcome.unclassified.length > 0) {
-          throw new Error(`a mask no drift mark classifies: ${outcome.unclassified.join(', ')}`);
+          throw new Error(`a derived coordinate holds no mask: ${outcome.unclassified.join(', ')}`);
         }
         if (outcome.redeploy !== undefined) {
           createdCases += 1;
