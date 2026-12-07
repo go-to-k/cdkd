@@ -122,7 +122,8 @@ describe('Route53Provider', () => {
             Features: {
               ChangeHistory: {
                 Status: 'ENABLED',
-                RetentionStartsAt: new Date('2026-12-01T00:00:00.000Z'),
+                // The millisecond text CloudFormation served for an ADVANCED zone (measured).
+                RetentionStartsAt: new Date('2026-12-07T08:44:27.718Z'),
               },
             },
           },
@@ -134,7 +135,25 @@ describe('Route53Provider', () => {
           'HostedZoneFeatures.ChangeHistory'
         );
 
-        expect(result).toEqual({ Status: 'ENABLED', RetentionStartsAt: '2026-12-01T00:00:00.000Z' });
+        expect(result).toStrictEqual({
+          Status: 'ENABLED',
+          RetentionStartsAt: '2026-12-07T08:44:27.718Z',
+        });
+      });
+
+      it('returns {Status: DISABLED} with no RetentionStartsAt key when change history is off (issue #7822)', async () => {
+        mockSend.mockResolvedValueOnce({
+          HostedZone: { Features: { ChangeHistory: { Status: 'DISABLED' } } },
+        });
+
+        const result = await provider.getAttribute(
+          'Z1234567890',
+          'AWS::Route53::HostedZone',
+          'HostedZoneFeatures.ChangeHistory'
+        );
+
+        expect(result).toStrictEqual({ Status: 'DISABLED' });
+        expect(Object.hasOwn(result as object, 'RetentionStartsAt')).toBe(false);
       });
 
       it('returns undefined for HostedZoneFeatures.ChangeHistory when AWS reports none (issue #7822)', async () => {
