@@ -45,9 +45,6 @@ export type {
 } from './evidence-rows.ts';
 
 /** Account-level service roles a probe may not create (go-to-k/cdkd#7083). */
-const APPSTREAM_ROLE = cannotProbe(
-  'AppStream refuses a fleet create unless the account-level service role AmazonAppStreamServiceAccess exists ("your service role ... is invalid"), and creating that role is an account-level change'
-);
 const WORKSPACES_ROLE = cannotProbe(
   'WorkSpaces refuses to register a directory unless the account-level role workspaces_DefaultRole exists, and creating that role is an account-level change'
 );
@@ -398,8 +395,6 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::AmplifyUIBuilder::Component#Tags', update('cc-measured', 7083)],
   ['AWS::AmplifyUIBuilder::Form#Tags', update('cc-measured', 7083)],
   ['AWS::AmplifyUIBuilder::Theme#Tags', update('cc-measured', 7083)],
-  // Write-only, and deprecated in the registry schema (ignored by the service): the update applies under the same id.
-  ['AWS::BedrockAgentCore::Dataset#SchemaType', update('cc-measured', 7083)],
   ['AWS::CleanRooms::ConfiguredTable#AllowedColumns', update('cc-measured', 7083)],
   // Applied with the SelectedAnalysisMethods that MULTIPLE requires.
   ['AWS::CleanRooms::ConfiguredTable#AnalysisMethod', update('cc-measured', 7083)],
@@ -843,8 +838,6 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
     'AWS::SageMaker::ModelPackage#AdditionalInferenceSpecificationsToAdd.*.Containers.*.ImageDigest',
     update('cfn-measured', 7083),
   ],
-  ['AWS::AppStream::StackFleetAssociation#FleetName', APPSTREAM_ROLE],
-  ['AWS::AppStream::StackFleetAssociation#StackName', APPSTREAM_ROLE],
   // CloudFormation A/B (slice 5 of #7083), each image a private ECR image built
   // on the EMR base under two tags: UPDATE_COMPLETE under the same application
   // id, reading back the new ImageUri. EMR Serverless takes either the

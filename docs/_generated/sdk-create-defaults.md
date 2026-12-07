@@ -22,7 +22,7 @@ can say what CloudFormation sends).
 - Create operations audited: 163
 - Required members CloudFormation also requires: 177
 - Sites: 138 (constant 14, derived 86, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
-- Measured-half candidates: 247
+- Measured-half candidates: 248
 
 ## Sites
 
@@ -202,6 +202,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.LaunchTemplate` | LaunchTemplate | (documented) |  |
 | AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.MaxInstanceLifetime` | MaxInstanceLifetime | (documented) |  |
 | AWS::CertificateManager::Certificate | `RequestCertificate.CertificateAuthorityArn` | CertificateAuthorityArn | (documented) |  |
+| AWS::CertificateManager::Certificate | `RequestCertificate.CertificateUsage` | CertificateUsage | (documented) |  |
 | AWS::CertificateManager::Certificate | `RequestCertificate.KeyAlgorithm` | KeyAlgorithm | (documented) |  |
 | AWS::CertificateManager::Certificate | `RequestCertificate.ValidationMethod` | ValidationMethod | (documented) |  |
 | AWS::CloudTrail::Trail | `CreateTrail.EnableLogFileValidation` | EnableLogFileValidation | (documented) |  |

@@ -6,7 +6,8 @@
  * where AWS refuses the change and loses no data.
  *
  * Every row here was measured on go-to-k/cdkd#7083, and its comment says why
- * neither `replace` nor `update` describes the whole property. The spec is not
+ * neither `replace` nor `update` describes the whole property, except a row
+ * whose comment says it is not yet measured. The spec is not
  * trusted on its own: on #7070, 12 of 14 probed rows updated in place. A new
  * candidate (after a spec update) is measured and recorded in
  * `REPLACEMENT_EVIDENCE` as `replace` or `update`, or lands here with such a
@@ -15,6 +16,10 @@
  * an unsettled candidate. Read by that test and the generator only.
  */
 export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new Set([
+  // NOT yet measured: a new candidate of @aws-cdk/aws-service-spec 0.1.239
+  // (a new service). It keeps the in-place update until an A/B records a
+  // `replace` or `update` row in `REPLACEMENT_EVIDENCE` (go-to-k/cdkd#7821).
+  'AWS::APIPortal::Product#ApiSelectionConfiguration.ApiSelectionMode',
   // Measured on #7083 (Cloud Control): a member change applies in place
   // (SMB MountOptions Version AUTOMATIC -> SMB3), while DataSync refuses an
   // NFS -> SMB switch ("Cannot switch protocol from NFS to SMB"), and only
@@ -51,12 +56,6 @@ export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new S
   // that, and Cloud Control's update was not measured.
   'AWS::Route53RecoveryControl::SafetyRule#ControlPanelArn',
   'AWS::Route53RecoveryControl::SafetyRule#RuleConfig',
-  // Measured on #7083: its one member, NonFilterableMetadataKeys, is
-  // create-only in the schema, so the diff replaces on it through that
-  // nested path; CloudFormation replaced the index on such a change (new
-  // ARN). As for EKS KubernetesNetworkConfig, neither `replace` nor `update`
-  // describes the whole property, so it stays here.
-  'AWS::S3Vectors::Index#MetadataConfiguration',
   // Measured on #7083: TtlDuration applies in place under CloudFormation, and
   // a StorageType change replaces through the schema's nested create-only
   // paths (CloudFormation: "requires replacing"). As for EKS

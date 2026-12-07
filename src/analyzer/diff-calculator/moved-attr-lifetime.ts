@@ -229,6 +229,9 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     CurrentState: status('an operational state'),
     LastModifiedTime: UPDATE_TIME,
   },
+  'AWS::Route53::HostedZone': {
+    'HostedZoneFeatures.ChangeHistory': status('a change-history status and retention start'),
+  },
   'AWS::S3::Bucket': {
     'MetadataTableConfiguration.S3TablesDestination.TableArn': staysUsable(
       'deleting a metadata configuration leaves its table in the table bucket'

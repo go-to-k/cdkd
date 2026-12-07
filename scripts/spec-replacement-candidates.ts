@@ -65,6 +65,8 @@ export const SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA: ReadonlyMap<string, keyof typeo
   ['AWS::NimbleStudio::LaunchProfile', 'no-registry-schema'],
   ['AWS::NimbleStudio::StreamingImage', 'no-registry-schema'],
   ['AWS::NimbleStudio::StudioComponent', 'no-registry-schema'],
+  ['AWS::ODB::AutonomousDatabase', 'no-registry-schema'],
+  ['AWS::ODB::AutonomousDatabaseBackup', 'no-registry-schema'],
   ['AWS::OpsWorks::App', 'no-registry-schema'],
   ['AWS::OpsWorks::ElasticLoadBalancerAttachment', 'no-registry-schema'],
   ['AWS::OpsWorks::Instance', 'no-registry-schema'],
