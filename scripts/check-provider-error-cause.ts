@@ -492,6 +492,9 @@ class ParseFailure extends Error {}
  * analysis reads nothing else off the `SourceFile` — the reported file name is
  * the caller's `fileName`, never `source.fileName`. Only successful parses are
  * cached, so a file that fails to parse fails, under its own name, every time.
+ * Two family members with byte-identical text now share ONE AST, so the
+ * node-keyed maps below see one copy of them; identical bodies judge
+ * identically, so no verdict depends on there being two.
  */
 const parsedByText = new Map<string, ts.SourceFile>();
 
