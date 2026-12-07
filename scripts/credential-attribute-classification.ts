@@ -56,6 +56,7 @@ const POLICY = 'resilience policy targets (RTO, RPO, SLO)';
 const OPAQUE_TAGS = 'resource tags';
 const OPAQUE_MODEL = 'Bedrock flow / prompt configuration (model parameters, schemas, node wiring)';
 const OPAQUE_STATUS = 'status or error details the service reports';
+const SELECTOR = 'an empty marker object that selects one option of a union (no fields, no value)';
 
 export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeClassification> =
   new Map([
@@ -76,6 +77,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::Amplify::Domain.CertificateRecord',
       not('the ACM validation CNAME record Amplify asks you to publish; no proof secret'),
     ],
+    ['AWS::AmplifyGen3::IntegrationConnection.ConnectionId', not(ID)],
     [
       'AWS::ApiGateway::ApiKey.APIKeyId',
       not(
@@ -85,6 +87,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::ApiGateway::Authorizer.AuthorizerId', not(ID)],
     ['AWS::ApiGateway::ClientCertificate.ClientCertificateId', not(ID)],
     ['AWS::ApiGatewayV2::Authorizer.AuthorizerId', not(ID)],
+    ['AWS::APIPortal::Portal.EndpointConfiguration.CertificateArn', not(ARN)],
     ['AWS::AppConfig::ConfigurationProfile.KmsKeyArn', not(ARN)],
     ['AWS::AppConfig::ExperimentDefinition.Control.Key', not("the control variant's key name")],
     ['AWS::AppFabric::AppAuthorization.AppAuthorizationArn', not(ARN)],
@@ -223,6 +226,22 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::BedrockAgentCore::PaymentConnector.AuthorizationUrl', credential(AUTHURL)],
     ['AWS::BedrockAgentCore::PaymentCredentialProvider.CredentialProviderArn', not(ARN)],
     [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.AmazonPayConfiguration.AuthorizationTokenArn',
+      not(ARN),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.AmazonPayConfiguration.AuthorizationTokenArn.SecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.AmazonPayConfiguration.AuthorizationTokenJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.AmazonPayConfiguration.AuthorizationTokenSource',
+      not(SOURCE),
+    ],
+    [
       'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.CoinbaseCdpConfiguration.ApiKeyId',
       not("the Coinbase CDP API key's id; the key secret is stored apart, behind ApiKeySecretArn"),
     ],
@@ -256,6 +275,44 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ],
     [
       'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.CoinbaseCdpConfiguration.WalletSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.PayPalConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.PayPalConfiguration.ClientSecretArn.SecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.PayPalConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.PayPalConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.StripeConfiguration.PublishableKey',
+      not(
+        "Stripe's publishable key, which Stripe issues for client-side code; the secret restricted key is stored apart, behind RestrictedKeyArn"
+      ),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.StripeConfiguration.RestrictedKeyArn',
+      not(ARN),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.StripeConfiguration.RestrictedKeyArn.SecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.StripeConfiguration.RestrictedKeyJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::BedrockAgentCore::PaymentCredentialProvider.ProviderConfigurationOutput.StripeConfiguration.RestrictedKeySource',
       not(SOURCE),
     ],
     [
@@ -318,6 +375,688 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       credential("the app client's OAuth client secret"),
     ],
     ['AWS::Config::AggregationAuthorization.AggregationAuthorizationArn', not(ARN)],
+    ['AWS::CredentialBroker::CredentialProvider.CredentialProviderArn', not(ARN)],
+    ['AWS::CredentialBroker::CredentialProvider.CredentialProviderIdentifier', not(ID)],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.ApiKeyConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.ApiKeyConfiguration.ApiKeySecretOutput',
+      not('a struct naming where the API key secret lives (ARN, JSON key, source), not the key'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.ApiKeyConfiguration.ApiKeySecretOutput.ApiKeySecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.ApiKeyConfiguration.ApiKeySecretOutput.ApiKeySecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.ApiKeyConfiguration.ApiKeySecretOutput.ApiKeySecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.EncryptionConfiguration.CustomerManaged.KmsKeyIdentifier',
+      not(ID),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProvider',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenContent',
+      not('which token kind the exchange sends as the actor token, not a token'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes',
+      not('OAuth scope names'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProvider',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenContent',
+      not('which token kind the exchange sends as the actor token, not a token'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes',
+      not('OAuth scope names'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProvider',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenContent',
+      not('which token kind the exchange sends as the actor token, not a token'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes',
+      not('OAuth scope names'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProvider',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenContent',
+      not('which token kind the exchange sends as the actor token, not a token'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes',
+      not('OAuth scope names'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProvider',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenContent',
+      not('which token kind the exchange sends as the actor token, not a token'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes',
+      not('OAuth scope names'),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration',
+      not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.RequesterClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.ClientAuthenticationConfiguration',
+      not(
+        'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
+      ),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.ClientAuthenticationConfiguration.ClientAuthenticationMethod',
+      not(ENUM),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.ClientAuthenticationConfiguration.ClientSecretArn',
+      not(ARN),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.ClientAuthenticationConfiguration.ClientSecretJsonKey',
+      not(JSONKEY),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.ClientAuthenticationConfiguration.ClientSecretSource',
+      not(SOURCE),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.OauthDiscovery',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.OauthDiscovery.AuthorizationServerMetadata',
+      not("the provider's public OAuth discovery metadata"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.OauthDiscovery.AuthorizationServerMetadata.AuthorizationEndpoint',
+      not("the provider's public authorize endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
+      not("the provider's public token endpoint URL"),
+    ],
+    ['AWS::CredentialBroker::CredentialProviderPool.CredentialProviderPoolArn', not(ARN)],
+    ['AWS::CredentialBroker::CredentialProviderPool.CredentialProviderPoolIdentifier', not(ID)],
     [
       'AWS::CustomerProfiles::Recommender.LatestRecommenderUpdate.RecommenderConfig.EventsConfig.EventParametersList[].EventValueThreshold',
       not(NUMBER),
@@ -525,6 +1264,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the cluster CA's public certificate (kubeconfig certificate-authority-data)"),
     ],
     ['AWS::EKS::Cluster.EncryptionConfigKeyArn', not(ARN)],
+    ['AWS::ElasticLoadBalancingProxy::CertificateAssociation.CertificateId', not(ID)],
     ['AWS::ElasticLoadBalancingV2::TrustStore.NumberOfCaCertificates', not(NUMBER)],
     ['AWS::EMRContainers::Endpoint.AuthProxyUrl', not("the managed endpoint's proxy URL")],
     [
@@ -534,9 +1274,14 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::EMRContainers::Endpoint.CertificateAuthority.CertificateArn', not(ARN)],
     ['AWS::EMRContainers::Endpoint.CertificateAuthority.CertificateData', not(CERT)],
     ['AWS::Events::Connection.SecretArn', not(ARN)],
+    ['AWS::EventsV2::EventSource.Details.WebhookDetails.SecretArn', not(ARN)],
     [
       'AWS::EVS::Environment.Credentials',
       not("a list of secret ARNs for the environment's credentials, not the credentials"),
+    ],
+    [
+      'AWS::FSx::ClusterPeer.AuthenticationStatus',
+      not('a struct of the authentication state and method in use'),
     ],
     ['AWS::EVS::Environment.Credentials[].SecretArn', not(ARN)],
     ['AWS::Glue::ConnectionType.ConnectionTypeArn', not(ARN)],
@@ -597,6 +1342,19 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::NetworkManager::Connection.ConnectionId', not(ID)],
     ['AWS::NimbleStudio::StreamingImage.EncryptionConfiguration.KeyArn', not(ARN)],
     ['AWS::NimbleStudio::StreamingImage.EncryptionConfiguration.KeyType', not(ENUM)],
+    [
+      'AWS::ODB::AutonomousDatabase.ConnectionStringDetails',
+      not(
+        'Oracle connect descriptors (host, port, service name, TLS settings); no user or password'
+      ),
+    ],
+    [
+      'AWS::ODB::AutonomousDatabase.ConnectionUrls',
+      not(
+        'Autonomous Database tool URLs (APEX, ORDS, SQL Developer Web, ...); no embedded credential'
+      ),
+    ],
+    ['AWS::ODB::AutonomousDatabase.PrivateEndpoint', not(IP)],
     ['AWS::ODB::CloudAutonomousVmCluster.ExadataStorageInTBsLowestScaledValue', not(NUMBER)],
     ['AWS::ODB::CloudAutonomousVmCluster.MaxAcdsLowestScaledValue', not(NUMBER)],
     ['AWS::ODB::OdbPeeringConnection.OdbPeeringConnectionArn', not(ARN)],
@@ -787,6 +1545,70 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       credential("the signals' Data, free text a signaller chose; unsure, so held as a credential"),
     ],
     ['AWS::CloudHSM::Cluster.<map>@SubnetMapping', not('Availability Zone to subnet id map')],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.EncryptionConfiguration.ServiceManaged',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.IamIdentityCenter',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.NoClient',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.IamIdentityCenter',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.NoClient',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.IamIdentityCenter',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.NoClient',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.IamIdentityCenter',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.NoClient',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.CredentialProviderSelf',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.SubjectTokenSource.IamIdentityCenter',
+      not(SELECTOR),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.<json>@ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeRequesterConfiguration.NoClient',
+      not(SELECTOR),
+    ],
     [
       'AWS::DevOpsAgent::Service.<map>@AccessibleResources[]',
       not('resource identifiers the agent may access'),

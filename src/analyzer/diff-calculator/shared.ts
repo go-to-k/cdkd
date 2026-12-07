@@ -411,6 +411,9 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
       'TargetParameters',
     ]),
   }),
+  'AWS::Route53::HostedZone': Object.freeze({
+    'HostedZoneFeatures.ChangeHistory': new Set(['HostedZoneFeatures']),
+  }),
   'AWS::S3::Bucket': Object.freeze({
     'MetadataTableConfiguration.S3TablesDestination.TableArn': new Set([
       'MetadataTableConfiguration',

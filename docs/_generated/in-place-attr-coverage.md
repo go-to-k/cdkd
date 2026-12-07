@@ -10,10 +10,10 @@ unlisted: true
 
 Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#7001](https://github.com/go-to-k/cdkd/issues/7001)). A moving attribute needs its row in `src/analyzer/diff-calculator/shared.ts`, or a reader of it keeps the old value after the deploy.
 
-Source: `@aws-cdk/aws-service-spec` 0.1.236; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.239; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-- SDK-provider types: **134**, pairs classified by hand: **394** (moving: **86**)
-- Cloud Control types: **1581**, pairs: **5541** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 636, `primary-identifier` 568, `arn-template` 124, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 81, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **95**; in the baseline: **1485**
+- SDK-provider types: **134**, pairs classified by hand: **394** (moving: **87**)
+- Cloud Control types: **1617**, pairs: **5781** — by rule: `no-in-place-update` 996, `creation-timestamp` 396, `own-identity` 657, `primary-identifier` 581, `arn-template` 125, `update-timestamp` 385, `creator` 26, `owner-account` 30, `identifier-arn-member` 87, `update-marker` 144, `parent-fixed` 2, `operational-status` 659; by hand: **94**; in the baseline: **1599**
 
 ## SDK-provider types (hand classification)
 
@@ -224,7 +224,6 @@ Source: `@aws-cdk/aws-service-spec` 0.1.236; create-only properties from the liv
 ### `AWS::DocDB::DBInstance`
 
 - `Endpoint`: never — derived from the create-only identifier
-- `Id`: never — the physical id, which an in-place update keeps
 - `Port`: never — the cluster's port; only the cluster's own update moves it
 
 ### `AWS::DynamoDB::GlobalTable`
@@ -701,6 +700,7 @@ Source: `@aws-cdk/aws-service-spec` 0.1.236; create-only properties from the liv
 
 ### `AWS::Route53::HostedZone`
 
+- `HostedZoneFeatures.ChangeHistory`: moved by `HostedZoneFeatures` — unmeasured, taken conservatively: the change-history status UpdateHostedZoneFeatures may move
 - `Id`: never — an id AWS mints at create, fixed for the resource life
 - `NameServers`: never — the delegation set is assigned at create
 
@@ -827,7 +827,6 @@ Source: `@aws-cdk/aws-service-spec` 0.1.236; create-only properties from the liv
 - `AWS::Chime::ChannelFlow` `ChannelFlowId`: never — measured (cdkd-probe-7007-s4b): Name in place left it 1109d9cb...
 - `AWS::Chime::VoiceConnector` `VoiceConnectorId`: never — measured (cdkd-probe-7007-s4b): Name in place left it dv56tpxjyzqla7zpqp6swq
 - `AWS::CloudFront::StreamingDistribution` `DomainName`: never — the `d....cloudfront.net` host assigned at create
-- `AWS::CloudWatch::MetricDataQueryDefinition` `Id`: never — measured (cdkd-probe-7007-135937-mdq): Path in place left it 365aa80b-3b8c-429e-88ff-138229c0e9e8
 - `AWS::CodeStarConnections::SyncConfiguration` `OwnerId`: moved by `RepositoryLinkId` — the owner of the repository the link points at
 - `AWS::CodeStarConnections::SyncConfiguration` `ProviderType`: moved by `RepositoryLinkId` — the provider of the repository the link points at
 - `AWS::CodeStarConnections::SyncConfiguration` `RepositoryName`: moved by `RepositoryLinkId` — the name of the repository the link points at
@@ -918,9 +917,17 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | Type | Attributes |
 | --- | --- |
 | `AWS::AIOps::InvestigationGroup` | `LastModifiedAt`, `LastModifiedBy` |
+| `AWS::APIPortal::DiscoveryConfiguration` | `DiscoveryConfigurationStatus`, `UpdatedAt` |
+| `AWS::APIPortal::ManagedApi` | `UpdatedAt` |
+| `AWS::APIPortal::OrganizationDiscoveryConfiguration` | `DiscoveryConfigurationStatus`, `UpdatedAt` |
+| `AWS::APIPortal::Portal` | `PublishStatus`, `UpdatedAt` |
+| `AWS::APIPortal::Product` | `UpdatedAt` |
+| `AWS::APIPortal::ProductApiPage` | `Status`, `UpdatedAt` |
+| `AWS::APIPortal::ProductPage` | `UpdatedAt` |
 | `AWS::ARCRegionSwitch::Plan` | `Version` |
 | `AWS::AccessAnalyzer::ArchiveRule` | `UpdatedAt` |
 | `AWS::AccountAccess::Application` | `Status`, `UpdatedAt` |
+| `AWS::AgentRegistry::Publisher` | `Status`, `UpdatedAt` |
 | `AWS::AgentRegistry::Registry` | `AutoDetectionStatus`, `Status`, `UpdatedAt` |
 | `AWS::AgentRegistry::RegistryRecord` | `Status`, `UpdatedAt` |
 | `AWS::AmazonMQ::Broker` | `ConfigurationRevision`, `EngineVersionCurrent` |
@@ -1084,6 +1091,8 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::Connect::TrafficDistributionGroup` | `Status` |
 | `AWS::Connect::Vocabulary` | `LastModifiedTime`, `State` |
 | `AWS::ControlTower::LandingZone` | `DriftStatus`, `Status` |
+| `AWS::CredentialBroker::CredentialProvider` | `Status`, `UpdatedAt` |
+| `AWS::CredentialBroker::CredentialProviderPool` | `Status`, `UpdatedAt` |
 | `AWS::CustomerProfiles::CalculatedAttributeDefinition` | `LastUpdatedAt`, `Status` |
 | `AWS::CustomerProfiles::Domain` | `LastUpdatedAt`, `RuleBasedMatching.Status` |
 | `AWS::CustomerProfiles::DomainObjectType` | `LastUpdatedAt` |
@@ -1161,6 +1170,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::EC2::TransitGatewayPolicyTableEntry` | `State` |
 | `AWS::EC2::VPCEncryptionControl` | `ResourceExclusions.EgressOnlyInternetGateway.State`, `ResourceExclusions.EgressOnlyInternetGateway.StateMessage`, `ResourceExclusions.ElasticFileSystem.State`, `ResourceExclusions.ElasticFileSystem.StateMessage`, `ResourceExclusions.InternetGateway.State`, `ResourceExclusions.InternetGateway.StateMessage`, `ResourceExclusions.Lambda.State`, `ResourceExclusions.Lambda.StateMessage`, `ResourceExclusions.NatGateway.State`, `ResourceExclusions.NatGateway.StateMessage`, `ResourceExclusions.VirtualPrivateGateway.State`, `ResourceExclusions.VirtualPrivateGateway.StateMessage`, `ResourceExclusions.VpcLattice.State`, `ResourceExclusions.VpcLattice.StateMessage`, `ResourceExclusions.VpcPeering.State`, `ResourceExclusions.VpcPeering.StateMessage`, `State`, `StateMessage` |
 | `AWS::EC2::VPCEndpointService` | `PrivateDnsNameConfiguration.State` |
+| `AWS::EC2::VPCPeeringConnection` | `MultipathResilienceStatus` |
 | `AWS::EC2::VerifiedAccessEndpoint` | `LastUpdatedTime`, `Status` |
 | `AWS::EC2::VerifiedAccessGroup` | `LastUpdatedTime` |
 | `AWS::EC2::VerifiedAccessInstance` | `LastUpdatedTime` |
@@ -1180,6 +1190,8 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::ElastiCache::Snapshot` | `SnapshotStatus` |
 | `AWS::ElastiCache::User` | `Status` |
 | `AWS::ElastiCache::UserGroup` | `Status` |
+| `AWS::ElasticLoadBalancingProxy::CertificateAssociation` | `Status` |
+| `AWS::ElasticLoadBalancingProxy::Proxy` | `Status` |
 | `AWS::ElasticLoadBalancingV2::TrustStore` | `Status` |
 | `AWS::EntityResolution::IdMappingWorkflow` | `UpdatedAt` |
 | `AWS::EntityResolution::IdNamespace` | `UpdatedAt` |
@@ -1194,6 +1206,9 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::EventsV2::Subscriber` | `LastModifiedTime` |
 | `AWS::FMS::ApplicationsList` | `LastUpdateTime` |
 | `AWS::FMS::ProtocolsList` | `LastUpdateTime` |
+| `AWS::FSx::ClusterPeer` | `AuthenticationStatus`, `Status` |
+| `AWS::FSx::SnapmirrorRelationship` | `State` |
+| `AWS::FSx::StorageVirtualMachinePeer` | `State` |
 | `AWS::FinSpace::Environment` | `Status` |
 | `AWS::FraudDetector::Detector` | `DetectorVersionId`, `LastUpdatedTime` |
 | `AWS::FraudDetector::EntityType` | `LastUpdatedTime` |
@@ -1231,7 +1246,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::IdentityStore::User` | `UpdatedAt`, `UpdatedBy`, `UserStatus` |
 | `AWS::ImageBuilder::Image` | `LatestVersion`, `LatestVersion.Arn`, `LatestVersion.Major`, `LatestVersion.Minor`, `LatestVersion.Patch` |
 | `AWS::InspectorV2::CodeSecurityIntegration` | `LastUpdatedAt`, `Status`, `StatusReason` |
-| `AWS::InspectorV2::Connector` | `EnablementStatus`, `EnablementStatusReason`, `Health`, `LastUpdatedAt`, `ProviderConfiguration.Azure.ScopeConfiguration.ContainerImageScanning.State`, `ProviderConfiguration.Azure.ScopeConfiguration.ContainerImageScanning.StateReason`, `ProviderConfiguration.Azure.ScopeConfiguration.ServerlessScanning.State`, `ProviderConfiguration.Azure.ScopeConfiguration.ServerlessScanning.StateReason`, `ProviderConfiguration.Azure.ScopeConfiguration.VmScanning.State`, `ProviderConfiguration.Azure.ScopeConfiguration.VmScanning.StateReason` |
+| `AWS::InspectorV2::Connector` | `EnablementStatus`, `EnablementStatusReason`, `Health`, `LastUpdatedAt`, `ProviderConfiguration.Azure.ScopeConfiguration.ContainerImageScanning.State`, `ProviderConfiguration.Azure.ScopeConfiguration.ContainerImageScanning.StateReason`, `ProviderConfiguration.Azure.ScopeConfiguration.ServerlessScanning.State`, `ProviderConfiguration.Azure.ScopeConfiguration.ServerlessScanning.StateReason`, `ProviderConfiguration.Azure.ScopeConfiguration.VmScanning.State`, `ProviderConfiguration.Azure.ScopeConfiguration.VmScanning.StateReason`, `ProviderConfiguration.Gcp.ScopeConfiguration.ContainerImageScanning.State`, `ProviderConfiguration.Gcp.ScopeConfiguration.ContainerImageScanning.StateReason`, `ProviderConfiguration.Gcp.ScopeConfiguration.ServerlessScanning.State`, `ProviderConfiguration.Gcp.ScopeConfiguration.ServerlessScanning.StateReason`, `ProviderConfiguration.Gcp.ScopeConfiguration.VmScanning.State`, `ProviderConfiguration.Gcp.ScopeConfiguration.VmScanning.StateReason` |
 | `AWS::Interconnect::Connection` | `State` |
 | `AWS::InternetMonitor::Monitor` | `ModifiedAt`, `ProcessingStatus`, `ProcessingStatusInfo` |
 | `AWS::Invoicing::InvoiceUnit` | `LastModified` |
@@ -1265,6 +1280,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::IoTWireless::MulticastGroup` | `Status` |
 | `AWS::IoTWireless::WirelessDeviceImportTask` | `Status`, `StatusReason` |
 | `AWS::Kinesis::Channel` | `ChannelStatus` |
+| `AWS::Kinesis::Queue` | `QueueStatus` |
 | `AWS::KinesisAnalyticsV2::Snapshot` | `SnapshotStatus` |
 | `AWS::Lambda::CapacityProvider` | `State` |
 | `AWS::Lambda::Runtime` | `LastModified`, `State` |
@@ -1355,6 +1371,8 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::NetworkManager::Link` | `State` |
 | `AWS::NetworkManager::Site` | `State` |
 | `AWS::NetworkManager::SiteToSiteVpnAttachment` | `LastModificationErrors`, `State`, `UpdatedAt` |
+| `AWS::NetworkManager::SseConnect` | `PartnerLinkStatus`, `State` |
+| `AWS::NetworkManager::SseConnectTransitGatewayAttachment` | `State`, `UpdatedAt` |
 | `AWS::NetworkManager::TransitGatewayPeering` | `LastModificationErrors`, `State` |
 | `AWS::NetworkManager::TransitGatewayRouteTableAttachment` | `LastModificationErrors`, `State`, `UpdatedAt` |
 | `AWS::NetworkManager::VpcAttachment` | `LastModificationErrors`, `State`, `UpdatedAt` |
@@ -1370,6 +1388,8 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::Notifications::NotificationHub` | `NotificationHubStatusSummary` |
 | `AWS::NotificationsContacts::EmailContact` | `EmailContact.Status`, `EmailContact.UpdateTime` |
 | `AWS::NovaAct::WorkflowDefinition` | `Status` |
+| `AWS::ODB::AutonomousDatabase` | `DataSafeStatus`, `DatabaseManagementStatus`, `OperationsInsightsStatus`, `RefreshableStatus`, `Status`, `StatusReason` |
+| `AWS::ODB::AutonomousDatabaseBackup` | `DbVersion`, `Status` |
 | `AWS::OSIS::PipelineEndpoint` | `Status` |
 | `AWS::ObservabilityAdmin::DatasetIntegration` | `UpdatedAt` |
 | `AWS::ObservabilityAdmin::OrganizationTelemetryRule` | `RegionStatuses` |
@@ -1384,7 +1404,9 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::Omics::Workflow` | `Status` |
 | `AWS::Omics::WorkflowVersion` | `Status` |
 | `AWS::OpenSearch::DataSource` | `Status` |
+| `AWS::OpenSearchMemory::Space` | `Status` |
 | `AWS::OpenSearchService::Domain` | `ServiceSoftwareOptions.UpdateStatus` |
+| `AWS::OpenSearchService::ReplicationPeer` | `Status` |
 | `AWS::Organizations::Account` | `State`, `Status` |
 | `AWS::Outposts::Outpost` | `LifeCycleStatus` |
 | `AWS::PCS::Cluster` | `ErrorInfo`, `Status` |
@@ -1466,6 +1488,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::Route53::TrafficPolicyInstance` | `State` |
 | `AWS::Route53GlobalResolver::AccessSource` | `Status`, `UpdatedAt` |
 | `AWS::Route53GlobalResolver::AccessToken` | `Status`, `UpdatedAt` |
+| `AWS::Route53GlobalResolver::CoreNetworkEndpoint` | `Status`, `UpdatedAt` |
 | `AWS::Route53GlobalResolver::DnsView` | `Status`, `UpdatedAt` |
 | `AWS::Route53GlobalResolver::FirewallDomainList` | `Status`, `StatusMessage`, `UpdatedAt` |
 | `AWS::Route53GlobalResolver::FirewallRule` | `Status`, `UpdatedAt` |
@@ -1519,6 +1542,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::SageMaker::Hub` | `HubStatus`, `LastModifiedTime` |
 | `AWS::SageMaker::InferenceComponent` | `FailureReason`, `InferenceComponentStatus`, `LastModifiedTime`, `RuntimeConfig.PlacementStatus` |
 | `AWS::SageMaker::InferenceExperiment` | `EndpointMetadata.EndpointStatus`, `LastModifiedTime`, `Status` |
+| `AWS::SageMaker::InferenceRouter` | `LastModifiedTime`, `Status` |
 | `AWS::SageMaker::MlflowApp` | `LastModifiedTime`, `MlflowVersion`, `Status` |
 | `AWS::SageMaker::ModelCard` | `LastModifiedTime`, `ModelCardProcessingStatus`, `ModelCardVersion` |
 | `AWS::SageMaker::ModelPackage` | `ModelPackageStatus` |
@@ -1593,14 +1617,19 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | --- | --- |
 | `AWS::ACMPCA::CertificateAuthority` | 1 |
 | `AWS::ACMPCA::CertificateAuthorityActivation` | 1 |
+| `AWS::APIPortal::Portal` | 10 |
+| `AWS::APIPortal::ProductApiPage` | 7 |
 | `AWS::APS::Scraper` | 1 |
 | `AWS::ARCRegionSwitch::Plan` | 4 |
 | `AWS::AWSExternalAnthropic::Workspace` | 1 |
-| `AWS::AgentRegistry::RegistryRecord` | 3 |
+| `AWS::AgentRegistry::RegistryRecord` | 5 |
 | `AWS::AmazonMQ::Broker` | 9 |
 | `AWS::AmazonMQ::Configuration` | 1 |
 | `AWS::Amplify::App` | 2 |
 | `AWS::Amplify::Domain` | 2 |
+| `AWS::AmplifyGen3::App` | 10 |
+| `AWS::AmplifyGen3::Environment` | 4 |
+| `AWS::AmplifyGen3::NetworkConnector` | 1 |
 | `AWS::ApiGateway::DomainName` | 4 |
 | `AWS::ApiGateway::DomainNameV2` | 1 |
 | `AWS::ApiGatewayV2::DomainName` | 2 |
@@ -1670,7 +1699,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::BedrockAgentCore::Harness` | 4 |
 | `AWS::BedrockAgentCore::HarnessEndpoint` | 1 |
 | `AWS::BedrockAgentCore::OAuth2CredentialProvider` | 5 |
-| `AWS::BedrockAgentCore::PaymentConnector` | 3 |
+| `AWS::BedrockAgentCore::PaymentConnector` | 4 |
 | `AWS::BedrockAgentCore::PaymentCredentialProvider` | 1 |
 | `AWS::BedrockAgentCore::PaymentManager` | 1 |
 | `AWS::BedrockAgentCore::RuntimeEndpoint` | 2 |
@@ -1752,6 +1781,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Connect::Queue` | 2 |
 | `AWS::Connect::QuickConnect` | 2 |
 | `AWS::Connect::RoutingProfile` | 1 |
+| `AWS::Connect::Rule` | 1 |
 | `AWS::Connect::SecurityProfile` | 1 |
 | `AWS::Connect::TaskTemplate` | 1 |
 | `AWS::Connect::TestCase` | 1 |
@@ -1761,6 +1791,8 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Connect::View` | 3 |
 | `AWS::Connect::Workspace` | 1 |
 | `AWS::ControlTower::LandingZone` | 1 |
+| `AWS::CredentialBroker::CredentialProvider` | 3 |
+| `AWS::CredentialBroker::CredentialProviderPool` | 2 |
 | `AWS::CustomerProfiles::CalculatedAttributeDefinition` | 1 |
 | `AWS::CustomerProfiles::Domain` | 2 |
 | `AWS::CustomerProfiles::ObjectType` | 1 |
@@ -1834,6 +1866,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::EC2::VerifiedAccessEndpoint` | 3 |
 | `AWS::EC2::VerifiedAccessGroup` | 1 |
 | `AWS::EC2::VerifiedAccessInstance` | 1 |
+| `AWS::ECR::PublicPremiumRepository` | 1 |
 | `AWS::ECS::Daemon` | 2 |
 | `AWS::ECS::ExpressGatewayService` | 17 |
 | `AWS::ECS::Gateway` | 3 |
@@ -1851,6 +1884,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::ElasticBeanstalk::ConfigurationTemplate` | 1 |
 | `AWS::ElasticBeanstalk::Environment` | 1 |
 | `AWS::ElasticLoadBalancing::LoadBalancer` | 6 |
+| `AWS::ElasticLoadBalancingProxy::Proxy` | 9 |
 | `AWS::ElasticLoadBalancingV2::ListenerRule` | 1 |
 | `AWS::ElasticLoadBalancingV2::TrustStore` | 1 |
 | `AWS::Elasticsearch::Domain` | 2 |
@@ -1858,13 +1892,18 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Events::ApiDestination` | 1 |
 | `AWS::Events::Connection` | 4 |
 | `AWS::Events::Endpoint` | 1 |
-| `AWS::EventsV2::EventSource` | 1 |
+| `AWS::EventsV2::EventSource` | 3 |
 | `AWS::EventsV2::Subscriber` | 1 |
 | `AWS::Evidently::Segment` | 1 |
+| `AWS::FSx::ClusterPeer` | 4 |
 | `AWS::FSx::DataRepositoryAssociation` | 1 |
 | `AWS::FSx::FileCache` | 8 |
+| `AWS::FSx::SnapmirrorPolicy` | 2 |
+| `AWS::FSx::SnapmirrorRelationship` | 8 |
 | `AWS::FSx::Snapshot` | 1 |
+| `AWS::FSx::SnapshotPolicy` | 2 |
 | `AWS::FSx::StorageVirtualMachine` | 1 |
+| `AWS::FSx::StorageVirtualMachinePeer` | 2 |
 | `AWS::FSx::Volume` | 2 |
 | `AWS::FinSpace::Environment` | 3 |
 | `AWS::FraudDetector::Detector` | 3 |
@@ -1928,6 +1967,8 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Kendra::QuerySuggestionsBlockList` | 2 |
 | `AWS::Kendra::Thesaurus` | 2 |
 | `AWS::Kinesis::Channel` | 1 |
+| `AWS::Kinesis::Queue` | 1 |
+| `AWS::LakeFormation::DataLakeSettings` | 2 |
 | `AWS::Lambda::RuntimeAlias` | 1 |
 | `AWS::Lambda::RuntimeVersion` | 3 |
 | `AWS::Lambda::Version` | 1 |
@@ -2009,6 +2050,8 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::NimbleStudio::Studio` | 3 |
 | `AWS::NimbleStudio::StudioComponent` | 1 |
 | `AWS::Notifications::EventRule` | 1 |
+| `AWS::ODB::AutonomousDatabase` | 31 |
+| `AWS::ODB::AutonomousDatabaseBackup` | 7 |
 | `AWS::ODB::CloudAutonomousVmCluster` | 26 |
 | `AWS::ODB::CloudExadataInfrastructure` | 17 |
 | `AWS::ODB::CloudVmCluster` | 13 |
@@ -2096,6 +2139,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Route53::TrafficPolicy` | 1 |
 | `AWS::Route53::TrafficPolicyInstance` | 1 |
 | `AWS::Route53GlobalResolver::AccessToken` | 2 |
+| `AWS::Route53GlobalResolver::CoreNetworkEndpoint` | 1 |
 | `AWS::Route53GlobalResolver::FirewallDomainList` | 1 |
 | `AWS::Route53GlobalResolver::FirewallRule` | 1 |
 | `AWS::Route53GlobalResolver::GlobalResolver` | 3 |
@@ -2134,6 +2178,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::SSO::Instance` | 1 |
 | `AWS::SageMaker::App` | 1 |
 | `AWS::SageMaker::Domain` | 5 |
+| `AWS::SageMaker::EndpointPolicy` | 1 |
 | `AWS::SageMaker::ExperimentTrialComponent` | 1 |
 | `AWS::SageMaker::Extension` | 1 |
 | `AWS::SageMaker::ImageVersion` | 4 |

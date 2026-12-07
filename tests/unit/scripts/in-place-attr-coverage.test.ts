@@ -562,14 +562,14 @@ describe('the #7007 rules, on real spec inputs', () => {
   it('primary-identifier settles a template-less ARN on an unversioned type with an in-place name (#7007 part 5)', () => {
     // Measured: BCM Dashboard / CloudWatch MetricDataQueryDefinition /
     // InspectorV2 Filter renames kept the ARN.
-    for (const type of [
-      'AWS::BCM::Dashboard',
-      'AWS::CloudWatch::MetricDataQueryDefinition',
-      'AWS::InspectorV2::Filter',
-    ]) {
+    for (const type of ['AWS::BCM::Dashboard', 'AWS::InspectorV2::Filter']) {
       expect(real(type).arnTemplate, type).toBeUndefined();
       expect(classifyByRule(real(type), 'Arn'), type).toBe('primary-identifier');
     }
+    // The spec gained an ARN template for MetricDataQueryDefinition (0.1.239),
+    // whose placeholder is no own-id name; primary-identifier still settles it.
+    const mdq = real('AWS::CloudWatch::MetricDataQueryDefinition');
+    expect(classifyByRule(mdq, 'Arn')).toBe('primary-identifier');
     const t = (attributes: string[]): TypeInput => ({
       type: 'AWS::X::Widget',
       attributes,

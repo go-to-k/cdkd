@@ -13,7 +13,7 @@
     "cfnSame": 1,
     "unmeasured": 0,
     "unmapped": 0,
-    "candidates": 247
+    "candidates": 248
   },
   "types": [
     {
@@ -3605,6 +3605,15 @@
       "operation": "RequestCertificate",
       "member": "CertificateAuthorityArn",
       "cfnProperty": "CertificateAuthorityArn",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CertificateManager::Certificate RequestCertificate.CertificateUsage",
+      "type": "AWS::CertificateManager::Certificate",
+      "operation": "RequestCertificate",
+      "member": "CertificateUsage",
+      "cfnProperty": "CertificateUsage",
       "cfnDefault": "(documented)",
       "settled": ""
     },
