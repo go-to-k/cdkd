@@ -7,8 +7,8 @@
     "no-ref": 40,
     "not-a-segment": 7,
     "physical-id": 6,
-    "unverified": 33,
-    "gap": 1
+    "unverified": 34,
+    "gap": 0
   },
   "types": [
     {
@@ -1063,7 +1063,8 @@
         "ConnectInstanceId",
         "IntegrationArn"
       ],
-      "status": "gap"
+      "status": "unverified",
+      "detail": "docs: no page published yet (2026-12-08); not measured (needs an Amazon Connect instance onboarded to Outbound Campaigns)"
     },
     {
       "resourceType": "AWS::ControlTower::EnabledControl",
