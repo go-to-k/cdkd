@@ -117,7 +117,7 @@ cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, or
 cross-region-state-bucket	2026-11-29T13:01:40Z	PASS	33	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-cfn-fallback	2026-11-29T12:37:40Z	PASS	116	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
-cross-stack-export-in-use	2026-11-29T10:18:47Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
+cross-stack-export-in-use	2026-12-07T18:08:37Z	PASS	191	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 cross-stack-references	2026-12-01T19:30:56Z	PASS	45	standard	rc ok, orph clean, #7528 @5f4dcc7ea
 cross-stack-replace-consumer-rollback	2026-12-05T09:41:38Z	PASS	181	verify.sh	rc ok, orph clean
 cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)
@@ -152,7 +152,7 @@ destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clea
 diff-fail-on-destructive	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
-diff-prefix-migration	2026-11-29T23:13:18Z	PASS	200	verify.sh	rc ok, orph clean
+diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2026-11-29T12:47:49Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 dlm-lifecycle-policy	2026-12-07T06:48:21Z	PASS	165	verify.sh	rc ok, orph clean; event-based policy arm on #7811 699ff70df
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -488,7 +488,7 @@ rename-refactor	2026-11-29T12:33:51Z	PASS	113	verify.sh	rc ok, orph clean; #7208
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
 replace-delete-first-failed-rollback	2026-12-05T09:41:38Z	PASS	190	verify.sh	rc ok, orph clean
 replace-predelete-snapshot-failed-rollback	2026-11-29T11:39:12Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
-replace-resource-flag	2026-11-29T12:41:26Z	PASS	83	verify.sh	rc ok, orph clean; #7208 full sweep
+replace-resource-flag	2026-12-07T18:08:37Z	PASS	85	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, own bucket, orph clean
 replace-snapshot-failed-rollback	2026-11-29T09:09:34Z	PASS	1601	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-squatter-refusal	2026-11-29T12:45:47Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 replaced-delete-failed-rollback	2026-11-29T11:27:59Z	PASS	212	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -520,7 +520,7 @@ rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, o
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-11-29T11:35:04Z	PASS	159	verify.sh	rc ok, orph clean; #7208 full sweep
-route53	2026-12-03T15:38:23Z	PASS	611	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+route53	2026-12-07T18:08:37Z	PASS	581	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean; Phase 2.6z diff of record rename beside zone replacement WILL_REPLACE
 route53-drift-import	2026-11-29T12:33:53Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
@@ -584,7 +584,7 @@ sns-sqs-event	2026-11-29T10:34:40Z	PASS	370	verify.sh	rc ok, orph clean; #7208 f
 sns-sqs-policy-rename	2026-11-30T15:36:39Z	PASS	145	verify.sh	us-east-1; #7394 PR #7417
 sns-subscription-filter	2026-11-30T06:58:07Z	PASS	421	verify.sh	rc ok, orph clean (#7360 revert remedy wording)
 sns-subscription-replay-policy	2026-12-03T19:15:51Z	PASS	76	verify.sh	#7538 batch 11: ReplayPolicy removal cleared in place (same ARN); RED probe at phase 3 ARN assertion; destroy 0 errors, 0 orphans
-sns-subscription-update	2026-12-04T15:32:38Z	PASS	220	verify.sh	rc ok, orph clean; scope-less policy after a dropped MessageBody filter filters attributes (#7677)
+sns-subscription-update	2026-12-07T18:08:37Z	PASS	205	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 sns-topic-attr-removal	2026-11-29T12:42:46Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 sqs-esm-max-concurrency	2026-12-02T05:09:11Z	PASS	185	verify.sh	rc ok, orph clean; KMS keys PendingDeletion
