@@ -100,6 +100,15 @@ export const IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   // whose trust policy genuinely lacks the principal burns only the bounded
   // IAM-propagation retries before surfacing.
   'Budgets permission required to assume [ExecutionRole',
+  // DLM's wording of the same race (issue #7808): `CreateLifecyclePolicy` sent
+  // ~0.02s after the same-stack `ExecutionRoleArn` role was created is refused
+  // with "InvalidRequestException (400, Code AccessDenied): The selected IAM
+  // role does not have permission to perform one or more of the requested
+  // actions." Measured 3 runs of 3 on cdkd, where CloudFormation succeeds. A
+  // refused create materializes no policy, so the outer retry cannot mint a
+  // second one. Anchored on DLM's own sentence; a role that genuinely lacks
+  // the permissions burns only the bounded IAM-propagation retries.
+  'The selected IAM role does not have permission to perform one or more of the requested actions',
   // Glue Crawler / Job / Trigger create validates that the Glue service can
   // assume the same-stack IAM role at create time. cdkd's fast SDK path issues
   // the Crawler create only ~1s after the role's CREATE, before IAM finishes
