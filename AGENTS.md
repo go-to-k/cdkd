@@ -51,6 +51,9 @@ error names the cause and the next step, and a schema bump migrates users' S3
 state automatically (nothing puts it back). When two conflict, record at the
 site which gave way and why.
 
+**Any fix, skill or not, asks if its cause is a class**; a recurrence or a
+review's sibling proves one (work-issues `implement.md` §5-b).
+
 ## Rules you cannot recover from
 
 - **Never commit or push to `main`.** Every change arrives through a PR. The
@@ -97,7 +100,7 @@ site which gave way and why.
 - **Run `/check` before every commit — it opens with a four-axis self-review —
   `/check-docs` whenever the commit touches `src/**`, `docs/**`, `README.md`,
   `AGENTS.md` or `.claude/rules/**`, and `/verify-pr` before opening a PR**
-  (each a `.claude/skills/<name>/SKILL.md`, followable by hand). Not enforced;
+  (each a `.claude/skills/<name>/SKILL.md`). Not enforced;
   skipping them is how main goes red.
 - **Cost is not a tiebreaker for verification depth** on a `src/**` change:
   tokens, wall-clock or "probably fine" never justify the weaker one; unsure
@@ -146,10 +149,8 @@ site which gave way and why.
     audit.
   - **State** — **WAITING (on: ...)** with the signal armed before the line is
     written, or **STOPPED**, legitimate only when the work is finished.
-  - **Session close** — **CLOSEABLE** or **NOT CLOSEABLE (blocker)**. CLOSEABLE
-    requires a clean tree, no open PR from this session, no background work, no
-    AWS leftovers, every TODO filed, and zero `Session-fit: now`. NOT CLOSEABLE
-    is a to-do list, not a stopping point.
+  - **Session close** — **CLOSEABLE** (every field of the template's checklist
+    clear) or **NOT CLOSEABLE (blocker)**, a to-do list, not a stopping point.
   - `now` is the default; `next` needs external input, or work that is genuinely
     cold AND heavy. Classify at the moment of deferral, in the issue body.
   - Field semantics, scales and templates:
