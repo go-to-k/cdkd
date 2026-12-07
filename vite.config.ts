@@ -4,13 +4,20 @@ import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin, type ViteBuilder } from 'vite-plus';
-import { fastForks } from 'vitest-pool-fastforks';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as {
   version: string;
 };
+// The test pool loads a native addon, so it is imported only when vitest runs
+// this config (`VITEST` is set before the config loads). `vp build`, which the
+// npm release job runs with publish credentials, never loads it.
+const testPool = process.env.VITEST
+  ? (await import('vitest-pool-fastforks')).fastForks({
+      fallback: process.env.GITHUB_ACTIONS ? 'error' : 'forks',
+    })
+  : undefined;
 const sourceOnlyIgnorePatterns = ['**/*', '!src', '!src/**'];
 
 // The repo's format settings: `vp fmt` (src/) takes them as-is, and the docs
@@ -143,7 +150,7 @@ export default defineConfig({
     // gets a correct, slower run. GitHub Actions refuses instead: a silent
     // fallback there would lose the speed-up with every check still green.
     // Keyed on `GITHUB_ACTIONS`, not `CI`, which the remote-exec VMs set too.
-    pool: fastForks({ fallback: process.env.GITHUB_ACTIONS ? 'error' : 'forks' }),
+    pool: testPool,
     maxWorkers: process.env.CI ? undefined : Math.max(4, Math.floor(availableParallelism() / 2)),
     coverage: {
       provider: 'v8',
