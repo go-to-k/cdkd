@@ -20,13 +20,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, afterEach, describe, expect, it } from 'vite-plus/test';
 
 import {
   analyzeFile,
   auditExemptions,
   buildReport,
   main,
+  runCritic,
   runSelfProbes,
   type SelfProbeOutcome,
   type SiteVerdict,
@@ -49,6 +50,12 @@ afterEach(() => {
   }
 });
 
+let probeBase: string | undefined;
+
+afterAll(() => {
+  if (probeBase) rmSync(probeBase, { recursive: true, force: true });
+});
+
 function scratch(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   scratchDirs.push(dir);
@@ -61,7 +68,14 @@ function scratch(prefix: string): string {
  * directory, both required), laid out the way `buildReport` resolves them.
  */
 function copyTree(): string {
-  const root = join(scratch('cdkd-mask-probe-'), 'provisioning');
+  // ONE location for every copy, emptied first: the companion-masker pass
+  // parses each group file under its ABSOLUTE path (the name is part of what it
+  // resolves imports against), so a copy at a fresh path per probe would miss
+  // the critic's parse memo for every group file. Emptying it first means no
+  // file a previous probe added or mutated survives into the next copy.
+  probeBase ??= mkdtempSync(join(tmpdir(), 'cdkd-mask-probe-'));
+  const root = join(probeBase, 'provisioning');
+  rmSync(root, { recursive: true, force: true });
   cpSync(PROVIDERS_DIR, join(root, 'providers'), { recursive: true });
   cpSync(COMPOSITE_ID, join(root, 'composite-id.ts'));
   cpSync(CLOUD_CONTROL_FILE, join(root, 'cloud-control-provider.ts'));
@@ -139,8 +153,17 @@ function run(
   };
 }
 
+/**
+ * The failure probes run the CLI IN-PROCESS: `runCritic` is `main` with the
+ * default self-probe runner and its output captured, so every probe still goes
+ * through the whole entrypoint over a fresh copy of the tree read from disk,
+ * while the critic's parse and analysis memos carry across probes (only the
+ * files a probe changed are re-analysed). What only a real process can show —
+ * the symlinked entrypoint, the `--json` channel split, the self-probe count
+ * in the binary — is still taken by `run()`, which spawns the script.
+ */
 function runCheck(dir: string): { status: number | null; stderr: string; stdout: string } {
-  return run([`--providers-dir=${dir}`]);
+  return runCritic([`--providers-dir=${dir}`]);
 }
 
 /** Verdicts `analyzeFile` gives a synthetic source. */
@@ -1248,8 +1271,9 @@ describe('provider secret-mask critic — floors', () => {
  * `failures.push(...runSelfProbes())` and NOTHING spawned the binary to check
  * it. Deleting that one line left the CLI at exit 0 with a byte-identical
  * success line while every test here stayed green, because the suite called the
- * EXPORT directly. Every other failure channel already had a `runCheck()` spawn
- * probe; self-probes were the only one without.
+ * EXPORT directly. Every other failure channel already had a `runCheck()`
+ * probe through `main` (a spawn then; in-process through the same `main` since
+ * the probes stopped spawning); self-probes were the only one without.
  *
  * A second, independent guard does exist and is deliberately not removed by
  * these tests: `auditExemptions` reads each site's VERDICT, so an

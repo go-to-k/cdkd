@@ -27,6 +27,7 @@ import {
   buildReport,
   CAUSE_COMPOSERS,
   EXEMPTIONS,
+  runCritic,
   runSelfProbes,
 } from '../../../scripts/check-provider-error-cause.ts';
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.ts';
@@ -35,7 +36,7 @@ const REPO_ROOT = resolve(import.meta.dirname, '../../..');
 const SCRIPT = join(REPO_ROOT, 'scripts/check-provider-error-cause.ts');
 const SRC_DIR = join(REPO_ROOT, 'src');
 const PROVIDERS = 'provisioning/providers';
-// Every probe below copies the whole of `src/` and spawns the critic over it.
+// Every probe below copies the whole of `src/` and runs the critic over it.
 const SPAWN_TIMEOUT_MS = CONTENDED_CASE_TIMEOUT_MS;
 
 const scratchDirs: string[] = [];
@@ -90,7 +91,12 @@ function run(args: readonly string[], script = SCRIPT): RunResult {
   return proc;
 }
 
-const runCheck = (root: string) => run([`--root=${root}`]);
+// The probes run the CLI IN-PROCESS (`runCritic` is `main` with its output
+// captured): each probe still scans a whole fresh copy of `src/` from disk, but
+// the critic's parse and analysis memos carry across probes, so only the files
+// a probe mutated (and their split-provider families) are re-analysed. The
+// entrypoint block below still spawns the real script.
+const runCheck = (root: string): RunResult => runCritic([`--root=${root}`]);
 
 describe('provider error-cause critic — the real tree', () => {
   const report = buildReport(SRC_DIR);
@@ -263,6 +269,19 @@ describe('provider error-cause critic — the DERIVED error-class table', () => 
        }`
     );
     expect(sites.map((s) => s.verdict)).toEqual(['dropped']);
+  });
+
+  it('re-analyses an identical source under a DIFFERENT table, never reusing the first verdict', () => {
+    // `analyzeFile` memoises per source; the table is part of that key. The
+    // same name and text, judged against a table that knows the class and one
+    // that does not, must disagree.
+    const text = `function f() {
+         try { go(); } catch (error) { throw new TableOnlyError('m'); }
+       }`;
+    expect(analyzeFile('table-key.ts', text, new Map([['ProvisioningError', 4]]))).toEqual([]);
+    expect(
+      analyzeFile('table-key.ts', text, new Map([['TableOnlyError', 1]])).map((s) => s.verdict)
+    ).toEqual(['dropped']);
   });
 
   it('ignores a class that does not descend from CdkdError', () => {
@@ -844,6 +863,24 @@ describe('provider error-cause critic — probes against the REAL src/ tree', ()
     expect(stderr).toContain('(helper)');
   }, SPAWN_TIMEOUT_MS);
 
+  // The split-provider FAMILY, on real code, through a file whose text does not
+  // change: only `create.ts` is edited, to hand its caught value to a helper in
+  // `adopt.ts` that never threads it. `adopt.ts`'s verdict moves with its
+  // FAMILY, so this is also what pins the critic's analysis memo to the family's
+  // texts and not the file's alone (a stale entry would keep `adopt.ts` green).
+  it('FAILS when a sibling file starts handing a caught value to an unchanged helper file', () => {
+    const dir = copySrcTree();
+    mutate(
+      dir,
+      `${PROVIDERS}/s3-bucket/create.ts`,
+      '    } catch (err) {\n',
+      '    } catch (err) {\n      this.refuseAmbiguousCreateAdopt(logicalId, resourceType, bucketName, region, err, false);\n'
+    );
+    const { status, stderr } = runCheck(dir);
+    expect(status).toBe(1);
+    expect(stderr).toMatch(/s3-bucket\/adopt\.ts:\d+: ProvisioningError .*\(helper\)/);
+  }, SPAWN_TIMEOUT_MS);
+
   // BLOCKER 2's shape, on real code: a file-local ProvisioningError subclass.
   it('FAILS when a provider-LOCAL error subclass drops its cause', () => {
     const dir = copySrcTree();
@@ -996,13 +1033,13 @@ describe('provider error-cause critic — probes against the REAL src/ tree', ()
   }, SPAWN_TIMEOUT_MS);
 
   it('refuses an EMPTY --root= rather than walking the cwd', () => {
-    const proc = run(['--root=']);
+    const proc = runCritic(['--root=']);
     expect(proc.status).toBe(2);
     expect(proc.stderr).toContain('--root= requires a value');
   }, SPAWN_TIMEOUT_MS);
 
   it('rejects an unrecognized argument instead of silently doing nothing', () => {
-    const proc = run(['--providers-dir=/tmp']);
+    const proc = runCritic(['--providers-dir=/tmp']);
     expect(proc.status).toBe(2);
     expect(proc.stderr).toContain('Unrecognized argument');
   }, SPAWN_TIMEOUT_MS);
