@@ -49,8 +49,10 @@ export function pendingReferenceSides(
         // An `Fn::If` that chose a statement or a list: walk the branch whose
         // shape the resolved value has, so the references inside it still show.
         const branches = Object.hasOwn(tpl, 'Fn::If') ? ifBranches(tpl['Fn::If']) : [];
-        const branch = branches.find((b) => sameShape(b, resolved));
-        return branch === undefined ? resolved : walk(branch, resolved);
+        // Two branches of the same shape cannot say which one the condition
+        // chose, so the resolved form stays.
+        const matching = branches.filter((b) => sameShape(b, resolved));
+        return matching.length === 1 ? walk(matching[0], resolved) : resolved;
       }
       if (resolved === undefined) return tpl;
       const key = JSON.stringify(resolved);

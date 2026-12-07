@@ -219,6 +219,31 @@ describe('what the review of go-to-k/cdkd#7804 found', () => {
     expect(result.rendered).toContain('${Q.Arn}');
   });
 
+  it('an Fn::If whose two branches share a shape keeps the resolved statement', async () => {
+    const Y = 'arn:aws:sqs:us-east-1:123456789012:YQ';
+    const oldDoc = { Version: '2012-10-17', Statement: [st('sqs:SendMessage', Y)] };
+    const newDoc = { Version: '2012-10-17', Statement: [st('sqs:*', Y)] };
+    const template = {
+      Version: '2012-10-17',
+      Statement: [
+        {
+          'Fn::If': [
+            'C',
+            st('sqs:*', { 'Fn::GetAtt': ['Q', 'Arn'] }),
+            st('sqs:*', { 'Fn::GetAtt': ['Y', 'Arn'] }),
+          ],
+        },
+      ],
+    };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [qReplaced, policyRow(oldDoc, newDoc, template)],
+      records: records(oldDoc),
+    });
+    expect(result.rendered).toContain('YQ');
+    expect(result.rendered).not.toContain('${Q.Arn}');
+  });
+
   // The verdict reads the resolved values, never the display copies: here the
   // display shows `Effect` as an intrinsic, which the classifier cannot read as
   // Allow.
