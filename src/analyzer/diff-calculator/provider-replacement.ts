@@ -5,6 +5,7 @@ import {
   recordedSubscriptionAttributes,
 } from '../../provisioning/providers/sns-subscription/attribute-plan.js';
 import { normalizeRecordName } from '../../provisioning/providers/route53/record-name.js';
+import { isCertainReplacement } from '../replacement-certainty.js';
 
 /**
  * Why a type's SDK provider carries out this UPDATE by re-creating the
@@ -133,19 +134,19 @@ export function providerReplacementReason(
 
 /**
  * Drop the mark from a change the engine replaces anyway (a create-only
- * property, a promoted replacement): it is a replacement already, and the
- * provider's `update()` never runs for it. Run after the replacement passes.
+ * property): it is a replacement already, and the provider's `update()` never
+ * runs for it. Run after the replacement passes.
+ *
+ * Only a CERTAIN replacement supersedes it. A propagated ceiling (a reader of
+ * a replaced or updated resource) is replaced only if its value moves; if it
+ * does not, `update()` runs and re-creates the resource anyway, so dropping
+ * the mark would turn a certain replacement into a "may" (go-to-k/cdkd#7851).
+ * A `NoEcho` promotion is never replaced on (go-to-k/cdkd#7316 review).
  */
 export function dropSupersededProviderReplacements(changes: Map<string, ResourceChange>): void {
   for (const change of changes.values()) {
     if (change.providerReplacement === undefined) continue;
-    // A `NoEcho` promotion's ceiling is never replaced on (`destructiveImpactOf`
-    // skips it), so it supersedes nothing (go-to-k/cdkd#7316 review).
-    if (
-      (change.propertyChanges ?? []).some(
-        (pc) => pc.requiresReplacement && pc.noEchoPromoted !== true
-      )
-    ) {
+    if ((change.propertyChanges ?? []).some(isCertainReplacement)) {
       delete change.providerReplacement;
     }
   }

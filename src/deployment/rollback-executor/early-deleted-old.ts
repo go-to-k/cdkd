@@ -58,7 +58,14 @@ export function earlyDeleteWhen(kind: 'before-create' | 'during-deploy'): string
  * `--recreate-via-*` target, deleted first unless its replacement takes
  * another name, which only the deploy's name probe learns.
  */
-export type PlannedEarlyDelete = 'before-create' | 'during-deploy' | 'recreate';
+export type PlannedEarlyDelete =
+  | 'before-create'
+  | 'during-deploy'
+  | 'recreate'
+  // go-to-k/cdkd#7851: a provider replacement beside a replacement ceiling --
+  // the deploy replaces create-first instead if the ceiling's value moves.
+  | 'may-before-create'
+  | 'may-during-deploy';
 
 /** The consequence, worded as the rollback words it, for the plan's lines. */
 export const PLANNED_EARLY_DELETE_CONSEQUENCE =
@@ -66,6 +73,17 @@ export const PLANNED_EARLY_DELETE_CONSEQUENCE =
 
 /** The plan's clause: when the deploy deletes the old resource, and what a rollback then lacks. */
 export function plannedEarlyDeleteNote(kind: PlannedEarlyDelete): string {
+  if (kind === 'may-before-create' || kind === 'may-during-deploy') {
+    const when =
+      kind === 'may-during-deploy'
+        ? 'before the deploy succeeds'
+        : 'before creating its replacement';
+    return (
+      `the deploy deletes the old resource ${when} unless a value marked ` +
+      `"may require replacement" moves (then it creates the replacement first), ` +
+      `and if it deletes first, ${PLANNED_EARLY_DELETE_CONSEQUENCE}`
+    );
+  }
   const when =
     kind === 'during-deploy'
       ? 'deletes the old resource before the deploy succeeds'

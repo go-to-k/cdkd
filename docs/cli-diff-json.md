@@ -161,6 +161,7 @@ state, which the deploy deletes (its `logicalId` is the replaced resource's).
 | `before-create` | Before its replacement is created (an SNS subscription its provider re-creates) |
 | `during-deploy` | Before the deploy succeeds (a renamed Route 53 record set, in the batch that creates the new one) |
 | `recreate` | Before its replacement is created, unless the replacement takes another name (a `--recreate-via-*` target; the deploy's approval prompt only) |
+| `may-before-create` / `may-during-deploy` | As above, unless a value marked "may require replacement" moves, when the deploy creates the replacement first |
 
 A failed deploy's rollback re-creates such a resource from its recorded
 properties only. See
