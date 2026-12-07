@@ -11,8 +11,10 @@
  *
  * SOURCE: `@aws-cdk/aws-service-spec` (the pinned devDependency
  * `gen-getatt-attributes.ts` reads). Every attribute path whose last name
- * segment matches {@link CREDENTIAL_NAME_PATTERN} (the attribute name, and
- * each struct member of its value), and every free-form map / json value,
+ * segment matches {@link CREDENTIAL_NAME_PATTERN} or {@link URL_NAME_PATTERN}
+ * (the attribute name, and each struct member of its value), or whose spec
+ * documentation matches {@link CREDENTIAL_DOC_PATTERN}, and every free-form
+ * map / json value,
  * must carry a reviewed row in
  * `CREDENTIAL_ATTRIBUTE_CLASSIFICATION`; the run THROWS on a path with no row
  * and on a row the spec no longer yields. CI runs the writer through
@@ -55,6 +57,39 @@ const PRINT_WIDTH = 100;
 export const CREDENTIAL_NAME_PATTERN =
   /pass|secret|token|key|cred|value|private|auth|cert|signature|connection/i;
 
+/**
+ * A name segment for a URL, which may carry its secret in the query or path:
+ * an Amplify `WebhookUrl` (`?id=…&token=…`), an EventBridge event source's
+ * `WebhookUrl`, a pending OAuth consent link (go-to-k/cdkd#7823). Most such
+ * URLs are plain endpoints, so most rows say `not`; a URL is still reviewed
+ * one by one, since nothing in the name tells the two apart. `uri` not after
+ * `sec` keeps `SecurityGroup*` out.
+ */
+export const URL_NAME_PATTERN = /url|(?<!sec)uri|webhook/i;
+
+/**
+ * Spec documentation that says the value must be held as a secret ("Treat the
+ * URL as a credential", go-to-k/cdkd#7823): such a path needs a row whatever
+ * its name. Narrow on purpose: words like "credential" or "token" in a
+ * description mostly describe the resource ("the ARN of the secret"), not the
+ * value.
+ */
+export const CREDENTIAL_DOC_PATTERN =
+  /\bas (?:an? )?(?:credential|secret|password)s?\b|\b(?:is|are) (?:an? )?(?:secret|sensitive)\b/i;
+
+/**
+ * Whether a path, by its last name segment or its spec documentation, may
+ * hold a credential and so needs a reviewed row.
+ */
+export function needsCredentialReview(path: string, documentation?: string): boolean {
+  const leaf = path.slice(path.lastIndexOf('.') + 1);
+  return (
+    CREDENTIAL_NAME_PATTERN.test(leaf) ||
+    URL_NAME_PATTERN.test(leaf) ||
+    (documentation !== undefined && CREDENTIAL_DOC_PATTERN.test(documentation))
+  );
+}
+
 export interface DeriveCredentialOptions {
   classification?: ReadonlyMap<string, AttributeClassification>;
   /** Struct definitions by `$id`; an empty map is a deliberate "no structs". */
@@ -62,8 +97,8 @@ export interface DeriveCredentialOptions {
 }
 
 /**
- * Every `Type.path` whose last segment matches {@link CREDENTIAL_NAME_PATTERN},
- * and every free-form map / json value (`Type.<map>@path`),
+ * Every `Type.path` {@link needsCredentialReview} names, and every free-form
+ * map / json value (`Type.<map>@path`),
  * sorted, plus the `$ref`s the struct walk could not resolve (a walk that saw
  * nothing must fail closed, not pass).
  */
@@ -87,10 +122,11 @@ export function matchedCredentialPaths(
         name
       );
       for (const ref of shape.unresolved) unresolved.push(`${type}.${name} ($ref ${ref})`);
+      const attributeDoc = (entry as { documentation?: unknown } | undefined)?.documentation;
+      const docs = new Map(shape.memberDocs);
+      if (typeof attributeDoc === 'string') docs.set(name, attributeDoc);
       for (const path of [name, ...shape.members]) {
-        if (CREDENTIAL_NAME_PATTERN.test(path.slice(path.lastIndexOf('.') + 1))) {
-          matched.add(`${type}.${path}`);
-        }
+        if (needsCredentialReview(path, docs.get(path))) matched.add(`${type}.${path}`);
       }
       // A free-form map / json value has keys no name check can see: it needs
       // a row whatever its name, as in `gen-getatt-attributes.ts`.

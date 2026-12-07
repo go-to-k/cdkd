@@ -57,6 +57,12 @@ const OPAQUE_TAGS = 'resource tags';
 const OPAQUE_MODEL = 'Bedrock flow / prompt configuration (model parameters, schemas, node wiring)';
 const OPAQUE_STATUS = 'status or error details the service reports';
 const SELECTOR = 'an empty marker object that selects one option of a union (no fields, no value)';
+const URL =
+  'an endpoint, console or sign-in URL: it locates the resource; access is authorized separately';
+const CONFIGURL =
+  'a URL that is public by design (an OAuth callback or discovery URL, an issuer, an instance)';
+const LOCATIONURI = 'a storage location URI (a host and path), no credential in it';
+const IMAGEURI = 'a container image or repository URI';
 
 export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeClassification> =
   new Map([
@@ -66,6 +72,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the CA's certificate signing request (public key plus subject)"),
     ],
     ['AWS::ACMPCA::CertificateAuthorityActivation.CompleteCertificateChain', not(CERT)],
+    ['AWS::AmazonMQ::Broker.ConsoleURLs', not(URL)],
     ['AWS::Amplify::Domain.Certificate', not(STRUCT)],
     ['AWS::Amplify::Domain.Certificate.CertificateArn', not(ARN)],
     ['AWS::Amplify::Domain.Certificate.CertificateType', not(ENUM)],
@@ -76,6 +83,13 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::Amplify::Domain.CertificateRecord',
       not('the ACM validation CNAME record Amplify asks you to publish; no proof secret'),
+    ],
+    ['AWS::Amplify::Webhook.WebhookId', not(ID)],
+    [
+      'AWS::Amplify::Webhook.WebhookUrl',
+      credential(
+        'the webhook URL carries `id` and `token` query parameters: whoever holds it starts a build'
+      ),
     ],
     ['AWS::AmplifyGen3::IntegrationConnection.ConnectionId', not(ID)],
     [
@@ -88,17 +102,27 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::ApiGateway::ClientCertificate.ClientCertificateId', not(ID)],
     ['AWS::ApiGatewayV2::Authorizer.AuthorizerId', not(ID)],
     ['AWS::APIPortal::Portal.EndpointConfiguration.CertificateArn', not(ARN)],
+    ['AWS::APIPortal::ProductApiPage.DisplayContent.ApiUrl', not(URL)],
     ['AWS::AppConfig::ConfigurationProfile.KmsKeyArn', not(ARN)],
     ['AWS::AppConfig::ExperimentDefinition.Control.Key', not("the control variant's key name")],
     ['AWS::AppFabric::AppAuthorization.AppAuthorizationArn', not(ARN)],
     ['AWS::AppFabric::AppAuthorization.AppAuthorizationIdentifier', not(ID)],
     ['AWS::AppFlow::ConnectorProfile.CredentialsArn', not(ARN)],
+    ['AWS::AppRunner::Service.ServiceUrl', not(URL)],
     ['AWS::AppRunner::VpcIngressConnection.VpcIngressConnectionArn', not(ARN)],
+    [
+      'AWS::AppStream::ImageBuilder.StreamingUrl',
+      credential(
+        'a signed streaming-session link: whoever opens it before it expires gets a session on the image builder'
+      ),
+    ],
     ['AWS::AppSync::ApiKey.ApiKey', credential('the x-api-key value itself')],
     [
       'AWS::AppSync::ApiKey.ApiKeyId',
       credential("CloudFormation's other attribute for the same x-api-key value (#6238)"),
     ],
+    ['AWS::AppSync::GraphQLApi.GraphQLUrl', not(URL)],
+    ['AWS::AppSync::GraphQLApi.RealtimeUrl', not(URL)],
     ['AWS::Bedrock::AutomatedReasoningPolicy.KmsKeyArn', not(ARN)],
     ['AWS::Bedrock::FlowVersion.CustomerEncryptionKeyArn', not(ARN)],
     [
@@ -131,6 +155,8 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::BedrockAgentCore::ApiKeyCredentialProvider.ApiKeySecretArn.SecretArn', not(ARN)],
     ['AWS::BedrockAgentCore::ApiKeyCredentialProvider.ApiKeySecretJsonKey', not(JSONKEY)],
     ['AWS::BedrockAgentCore::ApiKeyCredentialProvider.CredentialProviderArn', not(ARN)],
+    ['AWS::BedrockAgentCore::ConsentPortal.PortalUrl', not(URL)],
+    ['AWS::BedrockAgentCore::Gateway.GatewayUrl', not(URL)],
     ['AWS::BedrockAgentCore::GatewayTarget.AuthorizationData', not(STRUCT)],
     ['AWS::BedrockAgentCore::GatewayTarget.AuthorizationData.Oauth2', not(STRUCT)],
     [
@@ -141,6 +167,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::BedrockAgentCore::GatewayTarget.PrivateEndpointManagedResources',
       not("the managed VPC endpoint resources' ids"),
     ],
+    ['AWS::BedrockAgentCore::OAuth2CredentialProvider.CallbackUrl', not(CONFIGURL)],
     ['AWS::BedrockAgentCore::OAuth2CredentialProvider.ClientSecretArn', not(ARN)],
     ['AWS::BedrockAgentCore::OAuth2CredentialProvider.ClientSecretArn.SecretArn', not(ARN)],
     ['AWS::BedrockAgentCore::OAuth2CredentialProvider.ClientSecretJsonKey', not(JSONKEY)],
@@ -150,6 +177,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::BedrockAgentCore::OAuth2CredentialProvider.Oauth2ProviderConfigOutput.CertificateConfigurations',
       not(STRUCT),
+    ],
+    [
+      'AWS::BedrockAgentCore::OAuth2CredentialProvider.Oauth2ProviderConfigOutput.CertificateConfigurations[].S3.Uri',
+      not('the S3 location of a PEM certificate, not its content'),
     ],
     [
       'AWS::BedrockAgentCore::OAuth2CredentialProvider.Oauth2ProviderConfigOutput.CertificateConfigurations[].SecretsManager',
@@ -178,6 +209,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::BedrockAgentCore::OAuth2CredentialProvider.Oauth2ProviderConfigOutput.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
       not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::BedrockAgentCore::OAuth2CredentialProvider.Oauth2ProviderConfigOutput.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
     ],
     [
       'AWS::BedrockAgentCore::OAuth2CredentialProvider.Oauth2ProviderConfigOutput.OnBehalfOfTokenExchangeConfig',
@@ -355,7 +390,9 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ],
     ['AWS::Cassandra::Type.KeyspaceArn', not(ARN)],
     ['AWS::CE::AnomalyMonitor.DimensionalValueCount', not(NUMBER)],
+    ['AWS::CertificateManager::AcmeEndpoint.EndpointUrl', not(URL)],
     ['AWS::CertificateManager::Certificate.CertificateArn', not(ARN)],
+    ['AWS::CloudFormation::ModuleVersion.DocumentationUrl', not('a documentation page link')],
     ['AWS::CloudFormation::Stack.Outputs[].OutputKey', not("a nested stack output's logical name")],
     [
       'AWS::CloudFormation::Stack.Outputs[].OutputValue',
@@ -365,11 +402,24 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ],
     ['AWS::CloudFront::ConnectionFunction.ConnectionFunctionArn', not(ARN)],
     ['AWS::CloudFront::TrustStore.NumberOfCaCertificates', not(NUMBER)],
+    ['AWS::CloudWatch::Domain.CustomEndpointUrls', not(URL)],
+    ['AWS::CloudWatch::Domain.DomainEndpointUrl', not(URL)],
+    ['AWS::CloudWatch::DomainForOrganization.CustomEndpointUrls', not(URL)],
+    ['AWS::CloudWatch::DomainForOrganization.DomainEndpointUrl', not(URL)],
     ['AWS::CodeArtifact::Domain.EncryptionKey', not('the KMS key ARN, not key material')],
+    ['AWS::CodeCommit::Repository.CloneUrlHttp', not(URL)],
+    ['AWS::CodeCommit::Repository.CloneUrlSsh', not(URL)],
     ['AWS::CodeConnections::Connection.ConnectionArn', not(ARN)],
     ['AWS::CodeConnections::Connection.ConnectionStatus', not(STATUS)],
+    [
+      'AWS::CodePipeline::Webhook.Url',
+      credential(
+        'the webhook URL carries the trigger token in its query (`?t=`); with `UNAUTHENTICATED` authentication it alone starts the pipeline'
+      ),
+    ],
     ['AWS::CodeStarConnections::Connection.ConnectionArn', not(ARN)],
     ['AWS::CodeStarConnections::Connection.ConnectionStatus', not(STATUS)],
+    ['AWS::Cognito::UserPool.ProviderURL', not(CONFIGURL)],
     [
       'AWS::Cognito::UserPoolClient.ClientSecret',
       credential("the app client's OAuth client secret"),
@@ -400,6 +450,14 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration',
       not(STRUCT),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.AllowedSessionBindingUrls',
+      not(CONFIGURL),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.CallbackUrls',
+      not(CONFIGURL),
     ],
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.EncryptionConfiguration.CustomerManaged.KmsKeyIdentifier',
@@ -444,6 +502,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the provider's public token endpoint URL"),
     ],
     [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.AtlassianConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
+    ],
+    [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.ClientAuthenticationConfiguration',
       not(
         'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
@@ -480,6 +542,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
       not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
     ],
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration',
@@ -574,6 +640,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the provider's public token endpoint URL"),
     ],
     [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
+    ],
+    [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration',
       not(STRUCT),
     ],
@@ -666,6 +736,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the provider's public token endpoint URL"),
     ],
     [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GithubConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
+    ],
+    [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.ClientAuthenticationConfiguration',
       not(
         'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
@@ -702,6 +776,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
       not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.GoogleConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
     ],
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.ClientAuthenticationConfiguration',
@@ -742,6 +820,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the provider's public token endpoint URL"),
     ],
     [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.LinkedinConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
+    ],
+    [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.ClientAuthenticationConfiguration',
       not(
         'a struct naming where the client secret lives (ARN, JSON key, source) and the auth method, not the secret'
@@ -778,6 +860,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
       not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
     ],
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration',
@@ -872,6 +958,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the provider's public token endpoint URL"),
     ],
     [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
+    ],
+    [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration',
       not(STRUCT),
     ],
@@ -962,6 +1052,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
       not("the provider's public token endpoint URL"),
+    ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
     ],
     [
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration',
@@ -1055,42 +1149,66 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.OauthDiscovery.AuthorizationServerMetadata.TokenEndpoint',
       not("the provider's public token endpoint URL"),
     ],
+    [
+      'AWS::CredentialBroker::CredentialProvider.ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SlackConfiguration.OauthDiscovery.DiscoveryUrl',
+      not(CONFIGURL),
+    ],
     ['AWS::CredentialBroker::CredentialProviderPool.CredentialProviderPoolArn', not(ARN)],
     ['AWS::CredentialBroker::CredentialProviderPool.CredentialProviderPoolIdentifier', not(ID)],
+    [
+      'AWS::CustomerProfiles::EventStream.DestinationDetails.Uri',
+      not('the destination stream ARN'),
+    ],
     [
       'AWS::CustomerProfiles::Recommender.LatestRecommenderUpdate.RecommenderConfig.EventsConfig.EventParametersList[].EventValueThreshold',
       not(NUMBER),
     ],
     ['AWS::DataSync::LocationAzureBlob.CmkSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationAzureBlob.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationAzureBlob.ManagedSecretConfig', not(SECRETSTRUCT)],
     ['AWS::DataSync::LocationAzureBlob.ManagedSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationEFS.LocationUri', not(LOCATIONURI)],
+    ['AWS::DataSync::LocationFSxLustre.LocationUri', not(LOCATIONURI)],
+    ['AWS::DataSync::LocationFSxONTAP.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationFSxONTAP.Protocol.SMB.CmkSecretConfig.SecretArn', not(ARN)],
     ['AWS::DataSync::LocationFSxONTAP.Protocol.SMB.ManagedSecretConfig', not(SECRETSTRUCT)],
     ['AWS::DataSync::LocationFSxONTAP.Protocol.SMB.ManagedSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationFSxOpenZFS.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationFSxWindows.CmkSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationFSxWindows.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationFSxWindows.ManagedSecretConfig', not(SECRETSTRUCT)],
     ['AWS::DataSync::LocationFSxWindows.ManagedSecretConfig.SecretArn', not(ARN)],
     ['AWS::DataSync::LocationHDFS.CmkSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationHDFS.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationHDFS.ManagedSecretConfig', not(SECRETSTRUCT)],
     ['AWS::DataSync::LocationHDFS.ManagedSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationNFS.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationObjectStorage.CmkSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationObjectStorage.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationObjectStorage.ManagedSecretConfig', not(SECRETSTRUCT)],
     ['AWS::DataSync::LocationObjectStorage.ManagedSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationS3.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationSMB.CmkSecretConfig.SecretArn', not(ARN)],
+    ['AWS::DataSync::LocationSMB.LocationUri', not(LOCATIONURI)],
     ['AWS::DataSync::LocationSMB.ManagedSecretConfig', not(SECRETSTRUCT)],
     ['AWS::DataSync::LocationSMB.ManagedSecretConfig.SecretArn', not(ARN)],
     ['AWS::DataZone::Connection.ConnectionId', not(ID)],
     ['AWS::DataZone::DataSource.ConnectionId', not(ID)],
+    ['AWS::DataZone::Domain.PortalUrl', not(URL)],
+    ['AWS::DAX::Cluster.ClusterDiscoveryEndpointURL', not(URL)],
     [
       'AWS::Deadline::Fleet.Capabilities.Attributes[].Values',
       not('fleet capability attribute values'),
     ],
+    ['AWS::Deadline::Monitor.Url', not(URL)],
     ['AWS::DevOpsAgent::PrivateConnection.CertificateExpiryTime', not(TIME)],
     [
       'AWS::DevOpsAgent::Service.AdditionalServiceDetails.AzureIdentity.WebIdentityTokenAudiences',
       not('the audience strings a web identity token is issued for, not a token'),
     ],
     ['AWS::DevOpsAgent::Service.AdditionalServiceDetails.GitHub.AuthMode', not(ENUM)],
+    ['AWS::DevOpsAgent::Service.AdditionalServiceDetails.GitHub.TargetUrl', not(CONFIGURL)],
+    ['AWS::DevOpsAgent::Service.AdditionalServiceDetails.GitLab.TargetUrl', not(CONFIGURL)],
     ['AWS::DevOpsAgent::Service.AdditionalServiceDetails.GitLab.TokenType', not(ENUM)],
     ['AWS::DevOpsAgent::Service.AdditionalServiceDetails.MCPServer.ApiKeyHeader', not(HEADER)],
     ['AWS::DevOpsAgent::Service.AdditionalServiceDetails.MCPServer.AuthorizationMethod', not(ENUM)],
@@ -1106,6 +1224,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::DevOpsAgent::Service.AdditionalServiceDetails.MCPServerSplunk.AuthorizationMethod',
       not(ENUM),
     ],
+    ['AWS::DevOpsAgent::Service.AdditionalServiceDetails.ServiceNow.InstanceUrl', not(CONFIGURL)],
     ['AWS::DirectConnect::Connection.ConnectionArn', not(ARN)],
     ['AWS::DirectConnect::Connection.ConnectionId', not(ID)],
     ['AWS::DirectConnect::Connection.ConnectionState', not(STATUS)],
@@ -1232,6 +1351,8 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::EC2::VPCEndpointConnectionNotification.VPCEndpointConnectionNotificationId', not(ID)],
     ['AWS::EC2::VPCEndpointService.PrivateDnsNameConfiguration.Value', credential(VERIFY)],
     ['AWS::EC2::VPNConnection.VpnConnectionId', not(ID)],
+    ['AWS::ECR::PublicPremiumRepository.RepositoryUri', not(IMAGEURI)],
+    ['AWS::ECR::Repository.RepositoryUri', not(IMAGEURI)],
     [
       'AWS::ECS::ExpressGatewayService.ActiveConfigurations[].PrimaryContainer.Environment[].Value',
       not(
@@ -1259,13 +1380,17 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not(NUMBER),
     ],
     ['AWS::ECS::ExpressGatewayService.ECSManagedResourceArns.IngressPath.CertificateArn', not(ARN)],
+    ['AWS::EKS::Capability.Configuration.ArgoCd.ServerUrl', not(URL)],
     [
       'AWS::EKS::Cluster.CertificateAuthorityData',
       not("the cluster CA's public certificate (kubeconfig certificate-authority-data)"),
     ],
     ['AWS::EKS::Cluster.EncryptionConfigKeyArn', not(ARN)],
+    ['AWS::EKS::Cluster.OpenIdConnectIssuerUrl', not(CONFIGURL)],
+    ['AWS::ElasticBeanstalk::Environment.EndpointURL', not(URL)],
     ['AWS::ElasticLoadBalancingProxy::CertificateAssociation.CertificateId', not(ID)],
     ['AWS::ElasticLoadBalancingV2::TrustStore.NumberOfCaCertificates', not(NUMBER)],
+    ['AWS::EMR::Studio.Url', not(URL)],
     ['AWS::EMRContainers::Endpoint.AuthProxyUrl', not("the managed endpoint's proxy URL")],
     [
       'AWS::EMRContainers::Endpoint.CertificateAuthority',
@@ -1273,12 +1398,22 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ],
     ['AWS::EMRContainers::Endpoint.CertificateAuthority.CertificateArn', not(ARN)],
     ['AWS::EMRContainers::Endpoint.CertificateAuthority.CertificateData', not(CERT)],
+    ['AWS::EMRContainers::Endpoint.ServerUrl', not(URL)],
     ['AWS::Events::Connection.SecretArn', not(ARN)],
+    ['AWS::Events::Endpoint.EndpointUrl', not(URL)],
     ['AWS::EventsV2::EventSource.Details.WebhookDetails.SecretArn', not(ARN)],
+    [
+      'AWS::EventsV2::EventSource.Details.WebhookDetails.WebhookUrl',
+      credential(
+        'the spec says to treat the URL as a credential: whoever holds it posts events into the event source'
+      ),
+    ],
     [
       'AWS::EVS::Environment.Credentials',
       not("a list of secret ARNs for the environment's credentials, not the credentials"),
     ],
+    ['AWS::FinSpace::Environment.EnvironmentUrl', not(URL)],
+    ['AWS::FinSpace::Environment.SageMakerStudioDomainUrl', not(URL)],
     [
       'AWS::FSx::ClusterPeer.AuthenticationStatus',
       not('a struct of the authentication state and method in use'),
@@ -1295,6 +1430,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not('agent addresses and port ranges'),
     ],
     ['AWS::IAM::AccessKey.SecretAccessKey', credential('the IAM secret access key')],
+    ['AWS::ImageBuilder::Image.ImageUri', not(IMAGEURI)],
     ['AWS::InspectorV2::CodeSecurityIntegration.AuthorizationUrl', credential(AUTHURL)],
     ['AWS::Interconnect::Connection.ConnectionId', not(ID)],
     [
@@ -1306,6 +1442,12 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::IoT::DomainConfiguration.ServerCertificates[].ServerCertificateStatusDetail',
       not(STATUS),
+    ],
+    ['AWS::IoTFleetHub::Application.ApplicationUrl', not(URL)],
+    ['AWS::IoTSiteWise::Portal.PortalStartUrl', not(URL)],
+    [
+      'AWS::IVS::Channel.PlaybackUrl',
+      not('a playback URL; a private channel needs a separately signed playback token'),
     ],
     [
       'AWS::IVS::IngestConfiguration.StreamKey',
@@ -1321,9 +1463,13 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ],
     ['AWS::KMS::Key.KeyId', not(ID)],
     ['AWS::KMS::ReplicaKey.KeyId', not(ID)],
+    ['AWS::Lambda::RuntimeVersion.ResolvedUri', not(IMAGEURI)],
+    ['AWS::Lambda::Url.FunctionUrl', not(URL)],
     ['AWS::Lambda::WebFunctionEndpoint.RegionalEndpoints{}.AuthType', not(ENUM)],
     ['AWS::LicenseManager::ReportGenerator.S3Location.KeyPrefix', not(S3PREFIX)],
+    ['AWS::Lightsail::Bucket.Url', not(URL)],
     ['AWS::Lightsail::Certificate.CertificateArn', not(ARN)],
+    ['AWS::Lightsail::Container.Url', not(URL)],
     ['AWS::Lightsail::Instance.PrivateIpAddress', not(IP)],
     ['AWS::Lightsail::Instance.SshKeyName', not(NAME)],
     ['AWS::Lightsail::KeyPair.KeyPairArn', not(ARN)],
@@ -1335,13 +1481,36 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ],
     ['AWS::MediaConnect::DestinationEndpoint.ConnectionState', not(STATUS)],
     ['AWS::MediaConnect::SourceEndpoint.ConnectionState', not(STATUS)],
+    [
+      'AWS::MediaLive::Input.DestinationUrls',
+      not('PUSH input destinations; the input security group admits a push, not the URL'),
+    ],
+    [
+      'AWS::MediaLive::Input.SourceUrls',
+      not('PULL source URLs; source credentials are separate username / password fields'),
+    ],
     ['AWS::MediaLive::Node.ConnectionState', not(STATUS)],
+    ['AWS::MediaLive::SignalMap.LastSuccessfulMonitorDeployment.DetailsUri', not(URL)],
+    ['AWS::MediaLive::SignalMap.MonitorDeployment.DetailsUri', not(URL)],
+    ['AWS::MediaPackage::OriginEndpoint.Url', not(URL)],
+    ['AWS::MediaPackageV2::Channel.IngestEndpoints[].Url', not(URL)],
+    ['AWS::MediaPackageV2::Channel.IngestEndpointUrls', not(URL)],
+    ['AWS::MediaPackageV2::OriginEndpoint.DashManifestUrls', not(URL)],
+    ['AWS::MediaPackageV2::OriginEndpoint.HlsManifestUrls', not(URL)],
+    ['AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifestUrls', not(URL)],
+    ['AWS::MediaPackageV2::OriginEndpoint.MssManifestUrls', not(URL)],
+    [
+      'AWS::MPA::IdentitySource.IdentitySourceParameters.IamIdentityCenter.ApprovalPortalUrl',
+      not(URL),
+    ],
+    ['AWS::MWAA::Environment.WebserverUrl', not(URL)],
     ['AWS::NeptuneGraph::GraphSnapshot.KmsKeyIdentifier', not(ID)],
     ['AWS::NeptuneGraph::PrivateGraphEndpoint.PrivateGraphEndpointIdentifier', not(ID)],
     ['AWS::NetworkManager::Connection.ConnectionArn', not(ARN)],
     ['AWS::NetworkManager::Connection.ConnectionId', not(ID)],
     ['AWS::NimbleStudio::StreamingImage.EncryptionConfiguration.KeyArn', not(ARN)],
     ['AWS::NimbleStudio::StreamingImage.EncryptionConfiguration.KeyType', not(ENUM)],
+    ['AWS::NimbleStudio::Studio.StudioUrl', not(URL)],
     [
       'AWS::ODB::AutonomousDatabase.ConnectionStringDetails',
       not(
@@ -1354,15 +1523,30 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
         'Autonomous Database tool URLs (APEX, ORDS, SQL Developer Web, ...); no embedded credential'
       ),
     ],
+    ['AWS::ODB::AutonomousDatabase.ConnectionUrls.ApexUrl', not(URL)],
+    ['AWS::ODB::AutonomousDatabase.ConnectionUrls.GraphStudioUrl', not(URL)],
+    ['AWS::ODB::AutonomousDatabase.ConnectionUrls.MachineLearningNotebookUrl', not(URL)],
+    ['AWS::ODB::AutonomousDatabase.ConnectionUrls.MongoDbUrl', not(URL)],
+    ['AWS::ODB::AutonomousDatabase.ConnectionUrls.OrdsUrl', not(URL)],
+    ['AWS::ODB::AutonomousDatabase.ConnectionUrls.SqlDevWebUrl', not(URL)],
+    ['AWS::ODB::AutonomousDatabase.OciUrl', not(URL)],
     ['AWS::ODB::AutonomousDatabase.PrivateEndpoint', not(IP)],
+    ['AWS::ODB::AutonomousDatabase.ServiceConsoleUrl', not(URL)],
     ['AWS::ODB::CloudAutonomousVmCluster.ExadataStorageInTBsLowestScaledValue', not(NUMBER)],
     ['AWS::ODB::CloudAutonomousVmCluster.MaxAcdsLowestScaledValue', not(NUMBER)],
+    ['AWS::ODB::CloudAutonomousVmCluster.OciUrl', not(URL)],
+    ['AWS::ODB::CloudExadataInfrastructure.OciUrl', not(URL)],
+    ['AWS::ODB::CloudVmCluster.OciUrl', not(URL)],
+    ['AWS::ODB::OdbNetwork.OciVcnUrl', not(URL)],
     ['AWS::ODB::OdbPeeringConnection.OdbPeeringConnectionArn', not(ARN)],
     ['AWS::ODB::OdbPeeringConnection.OdbPeeringConnectionId', not(ID)],
+    ['AWS::Omics::SequenceStore.S3Uri', not(LOCATIONURI)],
     ['AWS::OpenSearchServerless::Collection.KmsKeyArn', not(ARN)],
     ['AWS::OpenSearchService::Domain.AdvancedSecurityOptions.AnonymousAuthDisableDate', not(TIME)],
     ['AWS::OpsWorks::Instance.PrivateDnsName', not(IP)],
     ['AWS::OpsWorks::Instance.PrivateIp', not(IP)],
+    ['AWS::OSIS::Pipeline.IngestEndpointUrls', not(URL)],
+    ['AWS::OSIS::PipelineEndpoint.IngestEndpointUrl', not(URL)],
     ['AWS::PaymentCryptography::Key.KeyIdentifier', not(ID)],
     ['AWS::PaymentCryptography::Key.KeyOrigin', not(ENUM)],
     ['AWS::PaymentCryptography::Key.KeyState', not(STATUS)],
@@ -1403,6 +1587,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::RedshiftServerless::Workgroup.Workgroup.Endpoint.VpcEndpoints[].NetworkInterfaces[].PrivateIpAddress',
       not(IP),
     ],
+    ['AWS::RefactorSpaces::Application.ProxyUrl', not(URL)],
     ['AWS::ResilienceHubV2::Service.EffectivePolicyValues', not(POLICY)],
     ['AWS::ResilienceHubV2::Service.EffectivePolicyValues.AvailabilitySlo.Value', not(POLICY)],
     ['AWS::ResilienceHubV2::Service.EffectivePolicyValues.MultiAzDrApproach.Value', not(POLICY)],
@@ -1427,6 +1612,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       not("the create call's idempotency token, which authorizes nothing"),
     ],
     ['AWS::RTBFabric::ResponderGateway.CertificateAssociationStatus', not(STATUS)],
+    ['AWS::S3::Bucket.WebsiteURL', not(URL)],
     [
       'AWS::S3ObjectLambda::AccessPoint.Alias.Value',
       not('the access point alias, a bucket-style name'),
@@ -1435,6 +1621,10 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::S3Tables::Table.VersionToken',
       not('an optimistic-concurrency version marker, which authorizes nothing'),
     ],
+    ['AWS::SageMaker::Domain.Url', not(URL)],
+    ['AWS::SageMaker::PartnerApp.BaseUrl', not(URL)],
+    ['AWS::SageMaker::Space.Url', not(URL)],
+    ['AWS::SecurityAgent::Integration.TargetUrl', not(CONFIGURL)],
     ['AWS::SecurityAgent::PrivateConnection.CertificateExpiryTime', not(TIME)],
     ['AWS::SecurityAgent::TargetDomain.VerificationDetails.DnsTxt.Token', credential(VERIFY)],
     ['AWS::SecurityAgent::TargetDomain.VerificationDetails.HttpRoute.Token', credential(VERIFY)],
@@ -1454,6 +1644,13 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::SES::EmailIdentity.DkimDNSTokenValue2', not(DKIM)],
     ['AWS::SES::EmailIdentity.DkimDNSTokenValue3', not(DKIM)],
     [
+      'AWS::SMSVOICE::RegistrationAttachment.UploadedAttachmentUrl',
+      credential(
+        'may be a pre-signed link to the uploaded registration document; unsure, so held as a credential'
+      ),
+    ],
+    ['AWS::SQS::Queue.QueueUrl', not(URL)],
+    [
       'AWS::SSM::Parameter.Value',
       not(
         "a String / StringList parameter's value (CloudFormation creates no SecureString). The provider records the RESOLVED value, so a secret reaches it only from a NoEcho parameter, a dynamic reference or another credential, whose own masking covers it"
@@ -1472,11 +1669,13 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::Transfer::HostKey.SecretId',
       not('the ARN of the secret that holds the host key, not the key'),
     ],
+    ['AWS::VerifiedPermissions::IdentitySource.Details.DiscoveryUrl', not(CONFIGURL)],
     [
       'AWS::VerifiedPermissions::PolicyStore.EncryptionState.KmsEncryptionState.Key',
       not('the KMS key ARN, not key material'),
     ],
     ['AWS::VpcLattice::DomainVerification.TxtMethodConfig.value', credential(VERIFY)],
+    ['AWS::Wisdom::Content.LinkOutUri', not('a link to the content source')],
     ['AWS::WorkSpaces::ConnectionAlias.Associations[].ConnectionIdentifier', not(ID)],
     ['AWS::WorkSpaces::ConnectionAlias.ConnectionAliasState', not(STATUS)],
     // Free-form map / json values (`<map>@path` / `<json>@path`): keys no name

@@ -8,20 +8,25 @@
  * Read through `isSecretValuedAttribute` in `stringify.ts`.
  */
 export const CREDENTIAL_GETATT_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Amplify::Webhook': ['WebhookUrl'],
+  'AWS::AppStream::ImageBuilder': ['StreamingUrl'],
   'AWS::AppSync::ApiKey': ['ApiKey', 'ApiKeyId'],
   'AWS::BedrockAgentCore::GatewayTarget': ['AuthorizationData.Oauth2.AuthorizationUrl'],
   'AWS::BedrockAgentCore::PaymentConnector': ['AuthorizationUrl'],
   'AWS::CloudFormation::WaitCondition': ['Data'],
+  'AWS::CodePipeline::Webhook': ['Url'],
   'AWS::Cognito::UserPoolClient': ['ClientSecret'],
   'AWS::DevOpsAgent::Service': ['AdditionalServiceDetails.MCPServerSigV4.CustomHeaders'],
   'AWS::EC2::IpamExternalResourceVerificationToken': ['TokenValue'],
   'AWS::EC2::VPCEndpointService': ['PrivateDnsNameConfiguration.Value'],
+  'AWS::EventsV2::EventSource': ['Details.WebhookDetails.WebhookUrl'],
   'AWS::IAM::AccessKey': ['SecretAccessKey'],
   'AWS::IVS::IngestConfiguration': ['StreamKey'],
   'AWS::IVS::StreamKey': ['Value'],
   'AWS::InspectorV2::CodeSecurityIntegration': ['AuthorizationUrl'],
   'AWS::ManagedBlockchain::Accessor': ['BillingToken'],
   'AWS::Route53GlobalResolver::AccessToken': ['Value'],
+  'AWS::SMSVOICE::RegistrationAttachment': ['UploadedAttachmentUrl'],
   'AWS::SecurityAgent::TargetDomain': [
     'VerificationDetails.DnsTxt.Token',
     'VerificationDetails.HttpRoute.Token',

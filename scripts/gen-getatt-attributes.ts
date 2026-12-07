@@ -192,6 +192,11 @@ export interface ValueShape {
   opaque: string[];
   /** `$ref` ids with no type definition: a walk that saw nothing. */
   unresolved: string[];
+  /**
+   * Each member path's spec `documentation`, where the struct gives one (a
+   * member reached at two places is listed at both).
+   */
+  memberDocs?: Map<string, string>;
 }
 
 /**
@@ -234,6 +239,9 @@ export function describeValueShape(
     for (const name of objectKeys(definition.properties)) {
       const memberPath = `${path}.${name}`;
       shape.members.push(memberPath);
+      const doc = (definition.properties as Record<string, { documentation?: unknown }>)[name]
+        ?.documentation;
+      if (typeof doc === 'string') (shape.memberDocs ??= new Map()).set(memberPath, doc);
       describeValueShape(
         fieldType(definition.properties, name),
         typeDefinitions,
