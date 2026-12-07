@@ -1021,6 +1021,11 @@ describe('a refresh PR carrying decisions cannot pass ci-ok (issue #3005)', () =
         const kept: string[] = [];
         for (let i = 0; i < tokens.length; i++) {
           const token = tokens[i]!;
+          // A reporter choice selects no file, so it is dropped like a
+          // redirection — but only in the attached `--flag=value` form: a
+          // detached `--reporter json` leaves `json` behind, which then reads
+          // as the filter it would be.
+          if (/^--(reporter|outputFile(\.\w+)?)=\S+$/.test(token)) continue;
           if (!/[<>]/.test(token)) {
             kept.push(token);
             continue;

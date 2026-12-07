@@ -26,6 +26,11 @@ paths:
   module a `vi.mock` factory replaces, so a `logger.ts` edit reaches 2,667
   files instead of 805 and an `aws-clients.ts` edit 2,507 instead of 1,342.
   Measured in #7494.
+- **`--shard` splits by recorded duration, not file count**
+  (`tests/balanced-sequencer.ts`, weights in `tests/unit-timings.json`): a few
+  files run for minutes, and vitest's equal-count split stacked them on one
+  shard. Refresh the weights with `vp run gen:unit-timings` (reads the latest
+  main CI run's `unit-timings-*` artifacts); stale weights only unbalance.
 - **`os.tmpdir()` is a per-run directory**: `tests/run-tmpdir-setup.ts` points
   `TMPDIR` at `cdkd-vitest-*` and removes it when the run ends normally, so a
   forgotten `mkdtempSync` cleanup does not pile up in the user's temp directory.
