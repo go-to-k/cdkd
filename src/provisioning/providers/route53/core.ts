@@ -320,6 +320,20 @@ export async function getHostedZoneAttribute(
       const response = await this.getClient().send(new GetHostedZoneCommand({ Id: physicalId }));
       return response.DelegationSet?.NameServers ?? [];
     }
+    case 'HostedZoneFeatures.ChangeHistory': {
+      // GetHostedZone answers it as `HostedZone.Features.ChangeHistory`
+      // ({ Status, RetentionStartsAt }); the SDK models the timestamp as a
+      // Date, the CloudFormation attribute carries it as an ISO string.
+      const response = await this.getClient().send(new GetHostedZoneCommand({ Id: physicalId }));
+      const history = response.HostedZone?.Features?.ChangeHistory;
+      if (!history) return undefined;
+      return {
+        ...(history.Status !== undefined && { Status: history.Status }),
+        ...(history.RetentionStartsAt !== undefined && {
+          RetentionStartsAt: new Date(history.RetentionStartsAt).toISOString(),
+        }),
+      };
+    }
     default:
       return undefined;
   }
