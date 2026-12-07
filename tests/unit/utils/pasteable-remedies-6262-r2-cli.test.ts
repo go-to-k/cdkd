@@ -119,6 +119,7 @@ import { createOrphanCommand } from '../../../src/cli/commands/orphan.js';
 import { createStateMigrateCommand } from '../../../src/cli/commands/state-migrate.js';
 import { createApprovalPrompter } from '../../../src/cli/commands/require-approval.js';
 import { printDestroySummary } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 
 /**
  * go-to-k/cdkd#6262, round 2, `src/cli/**` lane: every `cdkd ...` remedy a CLI
@@ -489,7 +490,10 @@ describe('orphan.ts', () => {
     const { plain, emulated } = await bothWaysAsync(run);
     expect(plain).toContain("Run 'cdkd orphan' once per stack.");
     expect(emulated).toContain(`Run 'cdkd orphan ${WITH}' once per stack.`);
-  });
+    // The first orphan run initialises the command's whole path (~0.6 s alone),
+    // CPU-bound work that an 8-worker remote-exec shard slowed past the 5 s
+    // default in 1 of 7 runs.
+  }, CONTENDED_CASE_TIMEOUT_MS);
 });
 
 describe('state-migrate.ts', () => {
