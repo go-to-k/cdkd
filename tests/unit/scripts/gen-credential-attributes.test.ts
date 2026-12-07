@@ -435,38 +435,40 @@ describe('committed unreviewed-path baseline', () => {
     );
   });
 
-  it('never grew: each committed version, and the working tree, lists nothing the one before did not', () => {
+  it('never grew: the working tree and HEAD list nothing main did not', () => {
+    const git = (...args: string[]): string | undefined => {
+      try {
+        return execFileSync('git', args, {
+          cwd: repoRoot,
+          encoding: 'utf-8',
+          maxBuffer: 64 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+      } catch {
+        return undefined;
+      }
+    };
     const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
       encoding: 'utf-8',
     }).trim();
     const file = relative(repoRoot, BASELINE_FILE);
-    // Oldest first, along the first-parent line (a PR's merge ref puts main
-    // first, so the PR's own change is the last step).
-    const commits = execFileSync(
-      'git',
-      ['log', '--first-parent', '--reverse', '--format=%H', '--', file],
-      { cwd: repoRoot, encoding: 'utf-8' }
-    )
-      .split('\n')
-      .filter(Boolean);
-    const versions = commits.flatMap((sha) => {
-      let text: string;
-      try {
-        text = execFileSync('git', ['show', `${sha}:${file}`], {
-          cwd: repoRoot,
-          encoding: 'utf-8',
-          maxBuffer: 64 * 1024 * 1024,
-        });
-      } catch {
-        return []; // the commit deleted the file
-      }
-      return [{ at: sha, keys: parseBaseline(text) }];
+    // Main only changes through PRs, so checking each PR against the main it
+    // merges into covers the whole history without walking it. On CI's merge
+    // ref the merge base is main's tip and HEAD is the merge.
+    const base = git('merge-base', 'HEAD', 'origin/main')?.trim();
+    const versions = [
+      { at: `merge base ${base ?? '(none)'}`, rev: base },
+      { at: 'HEAD', rev: 'HEAD' },
+    ].flatMap(({ at, rev }) => {
+      const text = rev === undefined ? undefined : git('show', `${rev}:${file}`);
+      return text === undefined ? [] : [{ at, keys: parseBaseline(text) }];
     });
     versions.push({ at: 'working tree', keys: parseBaseline(readFileSync(BASELINE_FILE, 'utf8')) });
     // At least one committed version, or nothing was compared. A tree that
     // ships the file only as an uncommitted patch over a base without it (the
     // remote runner) has none; CI checks out full history, so there it must.
     if (process.env['GITHUB_ACTIONS'] === 'true') {
+      expect(base).toBeDefined();
       expect(versions.length).toBeGreaterThanOrEqual(2);
     }
     for (let i = 1; i < versions.length; i++) {
