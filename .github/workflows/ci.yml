@@ -400,7 +400,7 @@ jobs:
       - name: unit tests
         run: |
           set -o pipefail
-          vp run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee /tmp/unit-test.log
+          vp run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=/tmp/timings-${{ matrix.shard }}.json 2>&1 | tee /tmp/unit-test.log
           # Matched by CONTENT, not by line start, and not by a digit-free gap.
           # Under CI the summary is ANSI coloured -- the real bytes are
           # `\e[2m Test Files \e[22m \e[1m\e[32m845 passed` -- so a
@@ -424,6 +424,13 @@ jobs:
       # by accident: the generated-matrix step there ran AFTER the suite and
       # reds on any tracked change or untracked file. That step now runs on a
       # tree no test has touched, so the guard lives here, after each shard.
+      - name: upload timings (EXPERIMENT, do not merge)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: timings-${{ matrix.shard }}
+          path: /tmp/timings-${{ matrix.shard }}.json
+
       - name: the suite left the working tree clean
         run: |
           dirty=$(git status --porcelain --untracked-files=all)
