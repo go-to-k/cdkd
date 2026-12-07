@@ -164,6 +164,11 @@ export interface ScrubStackResult {
    */
   outputs?: Record<string, unknown> | undefined;
   /**
+   * Whether a value holds one of this record's credentials
+   * (go-to-k/cdkd#7831), for the exports-index step's `credential` marker.
+   */
+  holdsCredential?: ((value: unknown) => boolean) | undefined;
+  /**
    * How to SHOW an export name this stack publishes (issue #2667 review).
    *
    * An export name is a key of `state.outputs`, and a key holding secret

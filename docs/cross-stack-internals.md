@@ -50,6 +50,12 @@ means, and how to resolve one — see
 │         "value": "arn:aws:s3:::my-bucket",                   │
 │         "producerStack": "Producer",                         │
 │         "producerRegion": "us-east-1"                        │
+│       },                                                     │
+│       "ApiKey": {                                            │
+│         "value": "da2-...",                                  │
+│         "producerStack": "Producer",                         │
+│         "producerRegion": "us-east-1",                       │
+│         "credential": true                                   │
 │       }                                                      │
 │     },                                                       │
 │     "lastModified": 1234567890                               │
@@ -63,9 +69,16 @@ means, and how to resolve one — see
   outputs and imports. Always written / read with optimistic locking.
   Strong-reference safety checks read from here directly.
 
-- **`exports.json` (per-region, index)** is a derived view used only as
-  a performance hint for `Fn::ImportValue` resolution. Resolves in O(1)
-  per lookup. Rebuildable from state.json at any time.
+- **`exports.json` (per-region, index)** is a derived view: a performance
+  hint for `Fn::ImportValue` resolution (O(1) per lookup), rebuildable from
+  state.json at any time. It also carries one masking fact:
+  `credential: true` on an entry whose value holds one of the producer's
+  credentials (go-to-k/cdkd#7831), judged when the entry is written (the
+  producer's deploy, a rebuild, the scan arm's patch, `cdkd scrub`'s
+  convergence) from the producer's record and from the credentials its
+  outputs pass imported (a re-export). A consumer records a marked value as a
+  log-only needle with no read of the producer's state. The field is optional;
+  an entry without it is unmarked, never refused.
 
 The asymmetry matches user priorities: deploy speed must be fast
 (perf-hot via index), destroy correctness must be safe (canonical scan
@@ -416,7 +429,11 @@ resolveImportValue(exportName):
       if local exports exportName: entry = local's export
     if entry and entry.producerStack != context.stackName:
       recordImport(exportName, entry.producerStack, entry.producerRegion)
+      if entry.credential:                             ← #7831, no read
+        record entry.value's leaves as log-only needles
       return reresolve(entry.value, entry.producerRegion)  ← O(1) hot path
+             // reresolve also judges a producer state it holds or reads
+             // anyway (scan arm, the #4819 physical-id read)
     // else fall through to scan (cache miss or self-ref)
 
   allStacks = await stateBackend.listStacks()          ← O(N) cold path

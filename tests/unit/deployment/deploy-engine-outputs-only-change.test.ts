@@ -38,7 +38,17 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
     // ...except `${LateValue}`, a placeholder standing for a value the template
     // does not spell (go-to-k/cdkd#7037: a template's own text is public, so
     // the late-needle case below needs a carrier that is not template text).
-    resolve: vi.fn().mockImplementation((props: unknown) => {
+    // go-to-k/cdkd#7831 review: `{ 'Fn::ImportValue': 'Key7831' }` stands for a
+    // marked import: it serves the key and records it as a log-only needle of
+    // the context's print-only bag, as `recordMarkedExportNeedles` does.
+    resolve: vi.fn().mockImplementation(async (props: unknown, ctx?: { printingSecrets?: Map<string, string> }) => {
+      if (JSON.stringify(props) === JSON.stringify({ 'Fn::ImportValue': 'Key7831' })) {
+        const { recordLogOnlyValue } = await import(
+          '../../../src/deployment/secret-redaction/log-only.js'
+        );
+        if (ctx?.printingSecrets) recordLogOnlyValue(ctx.printingSecrets, 'imported-key-7831-abcdefghij');
+        return 'imported-key-7831-abcdefghij';
+      }
       const sub = (v: unknown): unknown =>
         v !== null && typeof v === 'object' && !Array.isArray(v)
           ? JSON.stringify(v) === JSON.stringify({ 'Fn::Sub': '${LateValue}' })
@@ -210,6 +220,21 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     );
   }
 
+  it('hands the index the credentials the outputs pass imported, so a re-export is marked (#7831)', async () => {
+    mockStateBackend.getState.mockResolvedValue({ state: makeState({}), etag: 'etag-old' });
+    const template: CloudFormationTemplate = {
+      Resources: { BucketA: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'bucket-a' } } },
+      Outputs: {
+        ReKey: { Value: { 'Fn::ImportValue': 'Key7831' }, Export: { Name: 'producer:ReKey' } },
+      },
+    };
+    await makeEngine().deploy(stackName, template);
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledTimes(1);
+    const call = mockExportIndexStore.updateForStack.mock.calls[0]!;
+    expect(call[2]).toEqual({ 'producer:ReKey': 'imported-key-7831-abcdefghij' });
+    expect(call[4]).toEqual(['imported-key-7831-abcdefghij']);
+  });
+
   it('persists a newly-added Export and updates the exports index (no resource diff)', async () => {
     // State has no outputs yet; the template now declares an Output with an
     // Export — the classic "downstream stack started referencing me" case.
@@ -247,8 +272,10 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       'producer-stack',
       'us-east-1',
       { 'producer:BucketArn': 'arn:aws:s3:::bucket-a' },
-      // go-to-k/cdkd#7831: the saved record, which judges the credential marker.
-      expect.objectContaining({ stackName: 'producer-stack' })
+      // go-to-k/cdkd#7831: the SAVED post-deploy record, which judges the
+      // credential marker: it holds this deploy's outputs, never the prior record's.
+      expect.objectContaining({ stackName: 'producer-stack', outputs: saved.outputs }),
+      expect.any(Array)
     );
 
     // The returned display outputs reflect the freshly-resolved value.
@@ -310,7 +337,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       'producer-stack',
       'us-east-1',
       {},
-      expect.objectContaining({ stackName: 'producer-stack' })
+      expect.objectContaining({ stackName: 'producer-stack' }),
+      expect.any(Array)
     );
   });
 
@@ -452,7 +480,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       'producer-stack',
       'us-east-1',
       {},
-      expect.objectContaining({ stackName: 'producer-stack' })
+      expect.objectContaining({ stackName: 'producer-stack' }),
+      expect.any(Array)
     );
   });
 
@@ -491,7 +520,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       'producer-stack',
       'us-east-1',
       {},
-      expect.objectContaining({ stackName: 'producer-stack' })
+      expect.objectContaining({ stackName: 'producer-stack' }),
+      expect.any(Array)
     );
     });
 
@@ -547,7 +577,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
         'producer:Api': 'api-v1',
         'producer:Added': 'added',
         },
-        expect.objectContaining({ stackName: 'producer-stack' })
+        expect.objectContaining({ stackName: 'producer-stack' }),
+        expect.any(Array)
       );
     });
 
@@ -631,7 +662,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
         {
         A: 'a',
         },
-        expect.objectContaining({ stackName: 'producer-stack' })
+        expect.objectContaining({ stackName: 'producer-stack' }),
+        expect.any(Array)
       );
     });
 
@@ -857,7 +889,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       'us-east-1',
       { 'producer:BucketArn': 'arn:aws:s3:::bucket-a' },
       // go-to-k/cdkd#7831: the saved record, which judges the credential marker.
-      expect.objectContaining({ stackName: 'producer-stack' })
+      expect.objectContaining({ stackName: 'producer-stack' }),
+      expect.any(Array)
     );
   });
 
@@ -909,7 +942,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       'producer-stack',
       'us-east-1',
       {},
-      expect.objectContaining({ stackName: 'producer-stack' })
+      expect.objectContaining({ stackName: 'producer-stack' }),
+      expect.any(Array)
     );
   });
 
@@ -945,7 +979,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       {
       Foo: 'foo-value',
       },
-      expect.objectContaining({ stackName: 'producer-stack' })
+      expect.objectContaining({ stackName: 'producer-stack' }),
+      expect.any(Array)
     );
   });
 
@@ -976,7 +1011,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       'producer-stack',
       'us-east-1',
       {},
-      expect.objectContaining({ stackName: 'producer-stack' })
+      expect.objectContaining({ stackName: 'producer-stack' }),
+      expect.any(Array)
     );
   });
 

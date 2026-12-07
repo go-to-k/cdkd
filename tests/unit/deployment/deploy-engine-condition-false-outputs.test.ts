@@ -228,7 +228,8 @@ describe('DeployEngine - condition-false Outputs are skipped (#1028)', () => {
       'us-east-1',
       { 'prod:TopicArn': { Ref: 'ProdOnly' } },
       // go-to-k/cdkd#7831: the saved record, which judges the credential marker.
-      expect.objectContaining({ stackName, exportNames: ['prod:TopicArn'] })
+      expect.objectContaining({ stackName, exportNames: ['prod:TopicArn'] }),
+      expect.any(Array)
     );
     expect(result.outputs).toEqual({
       ProdTopicArn: { Ref: 'ProdOnly' },
@@ -264,7 +265,8 @@ describe('DeployEngine - condition-false Outputs are skipped (#1028)', () => {
       stackName,
       'us-east-1',
       {},
-      expect.objectContaining({ stackName })
+      expect.objectContaining({ stackName }),
+      expect.any(Array)
     );
   });
 

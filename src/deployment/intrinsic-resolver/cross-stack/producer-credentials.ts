@@ -72,7 +72,7 @@ function recordHeldNeedles(
  *
  * LOG-ONLY: the value served, and what any bag persists, are unchanged.
  *
- READS only for the diff pass (the caller opted in with
+ * READS only for the diff pass (the caller opted in with
  * `producerCredentialSink`): one GET of the producer's state per producer,
  * memoized per pass bag (`readProducerStateOnce`'s scope). Every other pass
  * judges only a state the caller holds (the `Fn::ImportValue` scan arm,

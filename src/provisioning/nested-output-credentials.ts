@@ -55,9 +55,17 @@ function stringLeavesOf(value: unknown): string[] {
  * equal to one, or embedding one of at least {@link EMBEDDED_CREDENTIAL_FLOOR}
  * characters. The state's needles are computed once, so a caller judging every
  * export of a record walks the record once (go-to-k/cdkd#7831).
+ *
+ * `alsoHeld` adds credentials the record does not hold but its outputs may
+ * carry: what the stack's outputs pass read from ANOTHER stack and recorded
+ * as log-only needles (a re-exported `Fn::ImportValue` of a credential,
+ * go-to-k/cdkd#7831 review).
  */
-export function credentialValueJudgeOf(state: unknown): (value: unknown) => boolean {
-  const needles = [...new Set(displaySecretSegmentsOfState(state))].filter(
+export function credentialValueJudgeOf(
+  state: unknown,
+  alsoHeld: Iterable<string> = []
+): (value: unknown) => boolean {
+  const needles = [...new Set([...displaySecretSegmentsOfState(state), ...alsoHeld])].filter(
     (needle) => needle !== ''
   );
   if (needles.length === 0) return () => false;

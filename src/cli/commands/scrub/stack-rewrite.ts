@@ -1,4 +1,5 @@
 import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
 import { withoutLapsedStaleShapeStamp } from '../../../deployment/intrinsic-resolver/getatt-stale-shape.js';
 import { isSupersededResourceRecord } from '../../../deployment/superseded-resources.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -432,6 +433,7 @@ export async function scrubStackRewritePass({
       // is what this run leaves — including on a RE-RUN over already-scrubbed
       // state, which is the case the index step exists to finish.
       outputs: state.outputs,
+      holdsCredential: credentialValueJudgeOf(state),
       exportNameDisplay: exportNameDisplayOver(outputSecrets),
       resolveRecordedExpressions,
       holdsRecordedPlaintext,
@@ -985,6 +987,7 @@ export async function scrubStackRewritePass({
     ...(malformedOrphanRows ? { malformedOrphanRows } : {}),
     ...(malformedResourceRows ? { malformedResourceRows } : {}),
     outputs: newOutputs,
+    holdsCredential: credentialValueJudgeOf(state),
     exportNameDisplay: exportNameDisplayOver(
       outputSecrets,
       droppedDisplayCorpus,

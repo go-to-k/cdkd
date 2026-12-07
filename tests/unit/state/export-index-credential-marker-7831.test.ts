@@ -9,6 +9,8 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import type { S3Client } from '@aws-sdk/client-s3';
 import { ExportIndexStore, type ExportIndexFile } from '../../../src/state/export-index-store.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { repairExportIndexForStack } from '../../../src/cli/commands/scrub/export-index.js';
+import { credentialValueJudgeOf } from '../../../src/provisioning/nested-output-credentials.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const l = {
@@ -151,5 +153,63 @@ describe('exports-index credential marker (go-to-k/cdkd#7831)', () => {
       producerRegion: 'us-east-1',
     });
     expect(puts[0]!.exports['KeyOut']?.credential).toBe(true);
+  });
+});
+
+describe('cdkd scrub re-judges a converged entry\'s marker (go-to-k/cdkd#7831 review)', () => {
+  const REF = '{{resolve:secretsmanager:scrubbed-7831:SecretString:k}}';
+
+  async function converge(
+    entryMarked: boolean,
+    stateValue: string,
+    holdsCredential: ((value: unknown) => boolean) | undefined
+  ): Promise<unknown> {
+    const patchEntry = vi.fn(async () => true);
+    const store = {
+      readPersistedEntries: vi.fn(
+        async () =>
+          new Map([
+            [
+              'KeyOut',
+              {
+                value: KEY,
+                producerStack: 'P',
+                producerRegion: 'us-east-1',
+                ...(entryMarked && { credential: true as const }),
+              },
+            ],
+          ])
+      ),
+      patchEntry,
+    } as unknown as ExportIndexStore;
+    await repairExportIndexForStack(store, 'P', 'us-east-1', { KeyOut: stateValue }, {
+      dryRun: false,
+      holdsCredential,
+    });
+    expect(patchEntry).toHaveBeenCalledTimes(1);
+    return (patchEntry.mock.calls[0] as unknown[])[1];
+  }
+
+  it('drops the old marker when the scrubbed value no longer holds a credential', async () => {
+    expect(await converge(true, REF, credentialValueJudgeOf(producerState))).toEqual({
+      value: REF,
+      producerStack: 'P',
+      producerRegion: 'us-east-1',
+    });
+  });
+
+  it('keeps it when the scrubbed value still embeds one', async () => {
+    expect(await converge(true, `${REF}-${KEY}`, credentialValueJudgeOf(producerState))).toEqual({
+      value: `${REF}-${KEY}`,
+      producerStack: 'P',
+      producerRegion: 'us-east-1',
+      credential: true,
+    });
+  });
+
+  it('marks an unmarked entry whose scrubbed value embeds one', async () => {
+    expect(
+      (await converge(false, `${REF}-${KEY}`, credentialValueJudgeOf(producerState))) as object
+    ).toHaveProperty('credential', true);
   });
 });

@@ -175,7 +175,16 @@ export async function repairExportIndexForStack(
   stackName: string,
   producerRegion: string,
   outputs: Record<string, unknown> | undefined,
-  opts: { dryRun: boolean; onWriteAttempt?: () => void }
+  opts: {
+    dryRun: boolean;
+    onWriteAttempt?: () => void;
+    /**
+     * Whether a value holds one of the producer's credentials, judged from its
+     * record (go-to-k/cdkd#7831): a converged entry's `credential` marker is
+     * judged again for its NEW value, never carried from the old one.
+     */
+    holdsCredential?: ((value: unknown) => boolean) | undefined;
+  }
 ): Promise<ExportIndexRepairPlan & { unwritten: string[] }> {
   const entries = await store.readPersistedEntries();
   if (!entries) return { examined: [], findings: [], unwritten: [] };
@@ -213,11 +222,16 @@ export async function repairExportIndexForStack(
     // Reported BEFORE the write, so a write that fails still has its region's
     // superseded versions purged (go-to-k/cdkd#2624).
     opts.onWriteAttempt?.();
-    const written = await store.patchEntry(
-      finding.exportName,
-      { ...entry, value: finding.stateValue },
-      { requireOwner: { producerStack: stackName, producerRegion } }
-    );
+    // go-to-k/cdkd#7831: the marker is the NEW value's, judged again.
+    const { credential: _carried, ...owner } = entry;
+    const converged: ExportIndexEntry = {
+      ...owner,
+      value: finding.stateValue,
+      ...(opts.holdsCredential?.(finding.stateValue) === true && { credential: true as const }),
+    };
+    const written = await store.patchEntry(finding.exportName, converged, {
+      requireOwner: { producerStack: stackName, producerRegion },
+    });
     if (!written) unwritten.push(finding.exportName);
   }
   return { ...plan, unwritten };

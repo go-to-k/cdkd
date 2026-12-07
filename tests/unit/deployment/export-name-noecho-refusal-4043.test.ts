@@ -167,7 +167,9 @@ describe('secretBearingExportNameWarning - never prints the NoEcho value (go-to-
 function harness(
   parameters: Record<string, string>,
   inheritedSecrets?: RecordedSecretValues,
-  extraOptions: Record<string, unknown> = {}
+  extraOptions: Record<string, unknown> = {},
+  /** go-to-k/cdkd#7831: the exports index's `lookup`, for an output importing one. */
+  indexLookup: (name: string) => Promise<unknown> = async () => undefined
 ) {
   const props = { Name: '/app/param', Type: 'String', Value: { Ref: 'ResourceOnly' } };
   const provider = {
@@ -228,7 +230,12 @@ function harness(
     } as never,
     { dryRun: false, parameters, ...(inheritedSecrets && { inheritedSecrets }), ...extraOptions },
     'us-east-1',
-    { updateForStack, prefetch: vi.fn().mockResolvedValue(undefined) } as never
+    {
+      updateForStack,
+      prefetch: vi.fn().mockResolvedValue(undefined),
+      lookup: vi.fn(indexLookup),
+      patchEntry: vi.fn().mockResolvedValue(true),
+    } as never
   );
   return { engine, saveState, updateForStack, props };
 }
@@ -260,8 +267,15 @@ async function deployed(noEcho: boolean, outputs: Record<string, unknown>) {
   const indexed = h.updateForStack.mock.calls.map((call) => call[2] as Record<string, unknown>);
   // go-to-k/cdkd#7831: each index write is handed the saved record, which
   // judges the credential marker.
+  // The SAVED post-deploy record: it carries the outputs this deploy indexed,
+  // which the pre-deploy record (none here) does not.
   for (const call of h.updateForStack.mock.calls) {
     expect(call[3]).toMatchObject({ stackName: 's', resources: expect.any(Object) });
+    const record = call[3] as StackState;
+    for (const name of Object.keys(call[2] as Record<string, unknown>)) {
+      expect(Object.hasOwn(record.outputs, name)).toBe(true);
+    }
+    expect(Array.isArray(call[4])).toBe(true);
   }
   return { states, last, indexed, lines: logLines.join('\n') };
 }
@@ -791,5 +805,30 @@ describe('noEchoParameterExportNameWarning (go-to-k/cdkd#4657)', () => {
     const message = noEchoParameterExportNameWarning('Out-leakyKey77', ['A', 'B'], pass);
     expect(message).toContain('Output Out-*** has an Export.Name that reads the NoEcho template parameters A, B');
     expect(message).not.toContain('leakyKey77');
+  });
+});
+
+// go-to-k/cdkd#7831 review: a stack re-exporting a credential it imported. Its
+// outputs pass records the marked import into its print-only bag, and the
+// changes path hands those needles to the index, which marks the re-export.
+describe('a re-exported credential import (go-to-k/cdkd#7831)', () => {
+  const KEY = 'imported-credential-7831-abcdefgh';
+  it('hands the outputs pass\'s imported credentials to the index write', async () => {
+    const h = harness({ Secret: 'x', ResourceOnly: RESOURCE_ONLY }, undefined, {}, async (name) =>
+      name === 'k-7831'
+        ? { value: KEY, producerStack: 'a', producerRegion: 'us-east-1', credential: true }
+        : undefined
+    );
+    await h.engine.deploy(
+      's',
+      templateOf(
+        false,
+        { ReKey: { Value: { 'Fn::ImportValue': 'k-7831' }, Export: { Name: 're-7831' } } },
+        h.props
+      )
+    );
+    const call = h.updateForStack.mock.calls.at(-1)!;
+    expect(call[2]).toEqual({ 're-7831': KEY });
+    expect(call[4]).toContain(KEY);
   });
 });

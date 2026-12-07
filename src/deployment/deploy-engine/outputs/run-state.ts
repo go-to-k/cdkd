@@ -4,6 +4,7 @@ import type { BuildResolverContextFn } from '../resolver-context.js';
 import type { NoEchoPositionSourcesFn } from '../noecho.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import type { RecordedSecretValues } from '../../secret-redaction.js';
+import { logOnlyValuesOf } from '../../secret-redaction/log-only.js';
 
 /**
  * What `resolveOutputs` / `handleOutputResolutionFailure` read
@@ -48,6 +49,14 @@ export class OutputsRunState {
    * save, the exports index and the deploy summary all run after that copy.
    */
   outputsPassSecretMaps: RecordedSecretValues[] = [];
+  /**
+   * The outputs pass's PRINT-ONLY bag(s), one per `resolveOutputs` call this
+   * deploy (go-to-k/cdkd#7831 review): its log-only needles include each
+   * credential an output read from another stack (a marked `Fn::ImportValue`),
+   * which the exports index judges this stack's own exports against, so a
+   * re-export stays marked. Read only by {@link importedCredentialNeedles}.
+   */
+  outputsPrintingBags: RecordedSecretValues[] = [];
   /**
    * UNRESOLVED template `Outputs` values, keyed by output name (issue #1910) —
    * the outputs' POSITION source, the sibling of `perResourceTemplateProps` for
@@ -132,4 +141,9 @@ export class OutputsRunState {
    * (unredacted), for the no-change path's outputs share of the migration.
    */
   resolvedOutputsBag: Record<string, unknown> | undefined = undefined;
+
+  /** The log-only needles of every {@link outputsPrintingBags} entry. */
+  importedCredentialNeedles(): string[] {
+    return this.outputsPrintingBags.flatMap((bag) => [...(logOnlyValuesOf.get(bag) ?? [])]);
+  }
 }

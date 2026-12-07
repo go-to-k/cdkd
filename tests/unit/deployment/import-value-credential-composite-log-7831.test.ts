@@ -93,12 +93,13 @@ function backend(producerRegion = 'us-east-1'): S3StateBackend {
 function index(producerRegion = 'us-east-1', marked = true): ExportIndexStore {
   return {
     lookup: vi.fn(async (name: string) =>
-      name === 'KeyExport' || name === 'TopicExport'
+      name === 'KeyExport' || name === 'TopicExport' || name === 'UserExport'
         ? {
-            value: name === 'KeyExport' ? API_KEY : TOPIC_ARN,
+            value:
+              name === 'KeyExport' ? API_KEY : name === 'UserExport' ? `user:${API_KEY}` : TOPIC_ARN,
             producerStack: 'Producer',
             producerRegion,
-            ...(name === 'KeyExport' && marked && { credential: true }),
+            ...(name !== 'TopicExport' && marked && { credential: true }),
           }
         : undefined
     ),
@@ -285,7 +286,12 @@ describe('a producer credential read across stacks (go-to-k/cdkd#7831)', () => {
   });
 
   it('masks a credential a cross-region index entry serves (no same-region producer)', async () => {
-    const ctx = context({ exportIndex: index('eu-west-1'), stateBackend: backend('eu-west-1') });
+    // A comparison pass, so the re-resolution reads nothing: the marker alone masks it.
+    const ctx = context({
+      exportIndex: index('eu-west-1'),
+      stateBackend: backend('eu-west-1'),
+      skipDynamicReferences: true,
+    });
     const value = await new IntrinsicFunctionResolver('us-east-1').resolve(
       composite('Fn::Join', { 'Fn::ImportValue': 'KeyExport' }),
       ctx
@@ -345,5 +351,63 @@ describe('a producer credential read across stacks (go-to-k/cdkd#7831)', () => {
       await resolver.resolve({ 'Fn::ImportValue': 'KeyExport' }, ctx);
       expect((ctx.stateBackend!.getState as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
     });
+  });
+});
+
+describe('marked values beyond a whole credential (go-to-k/cdkd#7831 review)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('records into a command\'s secretNameSink, never the pass bags', async () => {
+    const sink: Bag = new Map();
+    const printing: Bag = new Map();
+    const ctx = context({
+      exportIndex: index(),
+      secretNameSink: sink,
+      printingSecrets: printing,
+      skipDynamicReferences: true,
+    });
+    await new IntrinsicFunctionResolver('us-east-1').resolve(
+      { 'Fn::ImportValue': 'KeyExport' },
+      ctx
+    );
+    expect([...(logOnlyValuesOf.get(sink) ?? [])]).toEqual([API_KEY]);
+    expect(logOnlyValuesOf.get(printing)).toBeUndefined();
+    expect(logOnlyValuesOf.get(ctx.recordedSecretValues as Bag)).toBeUndefined();
+  });
+
+  it('masks a marked value that EMBEDS a credential (`user:<key>`), whole', async () => {
+    const ctx = context({ exportIndex: index(), skipDynamicReferences: true });
+    await new IntrinsicFunctionResolver('us-east-1').resolve(
+      composite('Fn::Join', { 'Fn::ImportValue': 'UserExport' }),
+      ctx
+    );
+    expect(lines().find((l) => l.startsWith('Resolved Fn::Join:'))).toBe(
+      'Resolved Fn::Join: prefix-***'
+    );
+    expect(reads(ctx)).toBe(0);
+  });
+
+  const selectKey = {
+    'Fn::Join': [
+      '',
+      ['x-', { 'Fn::Select': [1, { 'Fn::Split': [':', { 'Fn::ImportValue': 'UserExport' }] }] }],
+    ],
+  };
+
+  it('a comparison pass masks the part Fn::Select / Fn::Split extracts from a marked value', async () => {
+    // The marker's needle is the whole `user:<key>` leaf, and an `Fn::Split` of
+    // a whole needle records each piece (go-to-k/cdkd#3100's whole-source arm),
+    // so the extracted `<key>` is masked with no producer read.
+    const ctx = context({ exportIndex: index(), skipDynamicReferences: true });
+    await new IntrinsicFunctionResolver('us-east-1').resolve(selectKey, ctx);
+    expect(lines().find((l) => l.startsWith('Resolved Fn::Join:'))).toBe('Resolved Fn::Join: x-***');
+    expect(lines().join('\n')).not.toContain(API_KEY);
+    expect(reads(ctx)).toBe(0);
+  });
+
+  it('a provisioning pass masks that extracted part (the #4819 read judges the key itself)', async () => {
+    const ctx = context({ exportIndex: index() });
+    await new IntrinsicFunctionResolver('us-east-1').resolve(selectKey, ctx);
+    expect(lines().find((l) => l.startsWith('Resolved Fn::Join:'))).toBe('Resolved Fn::Join: x-***');
   });
 });

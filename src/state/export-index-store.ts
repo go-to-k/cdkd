@@ -357,13 +357,17 @@ export class ExportIndexStore {
    *
    * `producerState` is the record these outputs were saved with: each entry
    * whose value holds one of its credentials is marked
-   * ({@link ExportIndexEntry.credential}). Judged in memory; no read.
+   * ({@link ExportIndexEntry.credential}). `importedCredentials` are the
+   * credentials the outputs pass read from other stacks (a re-export of a
+   * marked import); a value holding one is marked too. Judged in memory; no
+   * read.
    */
   async updateForStack(
     stackName: string,
     producerRegion: string,
     outputs: Record<string, unknown>,
-    producerState?: unknown
+    producerState?: unknown,
+    importedCredentials: Iterable<string> = []
   ): Promise<void> {
     // No-op short-circuit at the unconditional-skip level is unsafe:
     // a stack that previously published outputs (and so has entries
@@ -378,8 +382,7 @@ export class ExportIndexStore {
     // v4 users (1 listStacks + N parallel GETs + 1 PUT) but happens
     // exactly once per bucket lifetime — same trade-off CFn's
     // internal ListExports index makes.
-    const holdsCredential =
-      producerState === undefined ? () => false : credentialValueJudgeOf(producerState);
+    const holdsCredential = credentialValueJudgeOf(producerState, importedCredentials);
     await this.enqueueWrite('update', () =>
       this.applyStackUpdate(stackName, producerRegion, outputs, holdsCredential)
     );

@@ -557,8 +557,10 @@ export async function deployWithoutChanges(
                 ...refreshedState,
                 outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),
               }),
-              // go-to-k/cdkd#7831: marks an export holding one of its credentials.
-              refreshedState
+              // go-to-k/cdkd#7831: marks an export holding one of its credentials,
+              // or one its outputs read from another stack (a re-export).
+              refreshedState,
+              engine.outputsRun.importedCredentialNeedles()
             );
           }
         } else if (observedRefresh) {

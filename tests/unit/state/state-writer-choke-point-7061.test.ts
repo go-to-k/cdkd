@@ -308,7 +308,7 @@ const SITES: Record<string, Site> = {
     why: "publishes the child's outputs the revert restored from its journal, copied from state at rest",
     count: 1,
   },
-  ['src/cli/commands/scrub/export-index.ts#repairExportIndexForStack#{ ...entry, value: finding.stateValue }']: {
+  ['src/cli/commands/scrub/export-index.ts#repairExportIndexForStack#converged']: {
     kind: 'carry',
     why: "re-publishes the value the producer's state record holds",
     count: 1,
