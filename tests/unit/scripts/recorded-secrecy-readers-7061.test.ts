@@ -1278,7 +1278,14 @@ function cachedRecordFieldTextReads(
     const otherKey = `${deep ? 'shallow' : 'deep'}|${file}|${seedKey}`;
     const other = recordFieldTextCache.get(otherKey);
     if (other === undefined || other.text !== text) {
-      recordFieldTextCache.set(otherKey, { text, result: recordFieldTextReadsIn(file, text, !deep, seeds, program) });
+      // Best effort: a reach that throws here is left uncached, so the scan
+      // that asks for it reaches the same throw itself, and a scan that never
+      // asks (a shallow-only probe) cannot fail on the other reach's error.
+      try {
+        recordFieldTextCache.set(otherKey, { text, result: recordFieldTextReadsIn(file, text, !deep, seeds, program) });
+      } catch {
+        // Deliberately uncached; see above.
+      }
     }
   }
   return result;
@@ -1638,6 +1645,9 @@ describe(
     // ...and an UNCHANGED file is scanned again when the marker names change:
     // another module binding a marker under a name `name-change.ts` already
     // compares turns that comparison into a hand test with no edit to the file.
+    // (`generatedMove` is a function LOCAL there; the fence matches names
+    // without scope, the documented over-approximation this relies on. A
+    // scope-aware fence would need another name for this memo pin.)
     expect(violations({}, { 'src/zz-probe-memo.ts': "export const generatedMove = '***';" })).toContain(
       `hand test: ${NAME}#checkedReplacementNameChange#change === generatedMove`
     );
