@@ -197,15 +197,41 @@ export function recordLogOnlySplitFragments(
   for (const bag of from) {
     if (bag === undefined) continue;
     // A snapshot: `to` is usually one of `from`, and a fragment recorded
-    // mid-walk must not be re-scanned as a needle of this call. The bag's
-    // PERSISTED plaintexts (a `{{resolve:...}}` value, keyed to its
-    // expression) count too (go-to-k/cdkd#7839): their position twins mask
-    // the `Fn::Split` line alone, and a piece reaching a provider line under
-    // the bag printed.
-    for (const needle of [...(logOnlyValuesOf.get(bag) ?? []), ...bag.keys()]) {
+    // mid-walk must not be re-scanned as a needle of this call.
+    for (const needle of [...(logOnlyValuesOf.get(bag) ?? [])]) {
       for (const pieces of splits) {
         for (const fragment of fragmentsOfNeedleIn(text, delimiter, needle, pieces)) {
           if (fragment !== needle) recordLogOnlyValue(to, fragment);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Record, as LOG-ONLY needles of `bag`, each piece of `text` split by
+ * `delimiter` that holds part of one of `bag`'s PERSISTED plaintexts (a
+ * resolved `{{resolve:...}}` value, keyed to its expression), at or above
+ * {@link MIN_NEEDLE_LENGTH} (go-to-k/cdkd#7839). Such a piece is masked on
+ * the `Fn::Split` line by its position twin (#3100) only, so a provider line
+ * masked with the bag printed it. Only a bag that already holds a pair takes
+ * these, so whether it is maskable never changes; a sub-floor piece is left
+ * to the twin and the marks (#7284), as no substring mask could hide it.
+ */
+export function recordPersistedSecretSplitFragments(
+  bag: RecordedSecretValues,
+  text: string,
+  delimiter: string,
+  printed?: readonly string[]
+): void {
+  if (delimiter === '' || bag.size === 0) return;
+  const splits: Array<readonly string[]> = [text.split(delimiter)];
+  if (printed !== undefined) splits.push(printed);
+  for (const needle of [...bag.keys()]) {
+    for (const pieces of splits) {
+      for (const fragment of fragmentsOfNeedleIn(text, delimiter, needle, pieces)) {
+        if (fragment !== needle && fragment.length >= MIN_NEEDLE_LENGTH) {
+          recordLogOnlyValue(bag, fragment);
         }
       }
     }
