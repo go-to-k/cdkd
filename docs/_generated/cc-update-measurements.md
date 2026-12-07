@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **216**
-- clean: **157**
-- refuses: **17**
+- Types: **234**
+- clean: **173**
+- refuses: **19**
 - no-mutable-property: **42**
 - not-measured: **0**
 
@@ -95,6 +95,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::BedrockAgentCore::PolicyEngine | clean | Description (UpdatePolicyEngine) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::RuntimeEndpoint | clean | Description (UpdateAgentRuntimeEndpoint) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::WorkloadIdentity | clean | AllowedResourceOauth2ReturnUrls (UpdateWorkloadIdentity) |  | #7213 | 2026-11-29 |  |
+| AWS::Cassandra::Table | clean | DefaultTimeToLive, PointInTimeRecoveryEnabled (UpdateTable): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::Chatbot::SlackChannelConfiguration | clean | LoggingLevel (UpdateSlackChannelConfiguration) |  | #7213 | 2026-11-29 |  |
 | AWS::CloudFront::CachePolicy | clean | Comment (deploy) and DefaultTTL / HeadersConfig (drift --revert) (UpdateCachePolicy) |  | #7212 | 2026-11-28 |  |
 | AWS::CloudFront::Function | clean | FunctionConfig.Comment (UpdateFunction + PublishFunction) |  | #6676 | 2026-11-20 |  |
@@ -109,6 +110,11 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::CloudWatch::AlarmMuteRule | clean | Description (PutAlarmMuteRule) |  | #7213 | 2026-11-29 | measured with one alarm: the handler fails the create of a rule with no MuteTargets (NullPointerException) |
 | AWS::CloudWatch::CompositeAlarm | clean | AlarmDescription (PutCompositeAlarm) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudWatch::Dashboard | clean | DashboardBody (PutDashboard) |  | #6676 | 2026-11-20 |  |
+| AWS::CloudWatch::InsightRule | clean | RuleBody, RuleState (PutInsightRule): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::CloudWatch::MetricStream | clean | IncludeFilters, OutputFormat (PutMetricStream): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::CodeArtifact::Domain | clean | PermissionsPolicyDocument (PutDomainPermissionsPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::CodeArtifact::PackageGroup | clean | Description, OriginConfiguration (UpdatePackageGroup): drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::CodeArtifact::Repository | clean | Description, Upstreams, ExternalConnections, PermissionsPolicyDocument (UpdateRepository): drift --revert; Description also by deploy |  | #7798 | 2026-12-06 |  |
 | AWS::CodeBuild::Fleet | clean | OverflowBehavior (UpdateFleet) |  | #7213 | 2026-11-29 |  |
 | AWS::CodeBuild::ReportGroup | clean | ExportConfig (UpdateReportGroup) |  | #7213 | 2026-11-29 |  |
 | AWS::CodeBuild::SourceCredential | clean | Token (ImportSourceCredentials) |  | #7213 | 2026-11-29 | the token is write-only, so the revert is vacuous |
@@ -187,6 +193,8 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::ImageBuilder::InfrastructureConfiguration | refuses | Description (UpdateInfrastructureConfiguration) | `cc-read-back-empty-keys` | #6569 | 2026-11-18 | Read-back empty ResourceTags |
 | AWS::IoT::TopicRule | clean | TopicRulePayload.Description (ReplaceTopicRule) |  | #6676 | 2026-11-20 |  |
 | AWS::Kinesis::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
+| AWS::KinesisVideo::SignalingChannel | refuses | MessageTtlSeconds (UpdateSignalingChannel) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A channel created without Tags reads back `Tags: []`; an UpdateResource of MessageTtlSeconds is refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`), and the same patch plus `remove /Tags` succeeds |
+| AWS::KinesisVideo::Stream | refuses | DataRetentionInHours (UpdateDataRetention) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A stream created without Tags reads back `Tags: []`, refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`) on a deploy and on drift --revert; CloudFormation updates the same stream |
 | AWS::Lambda::Alias | clean | Description (UpdateAlias) |  | #7213 | 2026-11-29 |  |
 | AWS::Lambda::CapacityProvider | clean | CapacityProviderScalingConfig.MaxVCpuCount (UpdateCapacityProvider) |  | #6676 | 2026-11-20 |  |
 | AWS::Lambda::CodeSigningConfig | clean | Description (UpdateCodeSigningConfig) |  | #7213 | 2026-11-29 |  |
@@ -195,6 +203,10 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::Lambda::Runtime | clean | Description (UpdateRuntime) |  | #6676 | 2026-11-20 |  |
 | AWS::Lambda::Version | clean | FunctionScalingConfig.MaxExecutionEnvironments (PutFunctionScalingConfig) |  | #6676 | 2026-11-20 |  |
 | AWS::Lambda::WebFunction | no-mutable-property | none: FunctionName createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
+| AWS::Location::GeofenceCollection | clean | Description (UpdateGeofenceCollection): drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::Location::PlaceIndex | clean | Description, DataSourceConfiguration (UpdatePlaceIndex): drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::Location::RouteCalculator | clean | Description (UpdateRouteCalculator): drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::Location::Tracker | clean | Description, PositionFiltering (UpdateTracker): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::Logs::Destination | clean | DestinationPolicy (PutDestinationPolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::Logs::LogStream | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::Logs::MetricFilter | clean | FilterPattern (PutMetricFilter) |  | #7213 | 2026-11-29 |  |
@@ -217,13 +229,17 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::Route53::HealthCheck | clean | HealthCheckConfig.ResourcePath (UpdateHealthCheck) |  | #7213 | 2026-11-29 |  |
 | AWS::Route53::KeySigningKey | clean | Status (ActivateKeySigningKey / DeactivateKeySigningKey) |  | #7213 | 2026-11-29 |  |
 | AWS::S3::AccessPoint | clean | Policy action list (PutAccessPointPolicy) |  | #6676 | 2026-11-20 |  |
+| AWS::S3Tables::TableBucketPolicy | clean | ResourcePolicy (PutTableBucketPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::S3Vectors::VectorBucketPolicy | clean | Policy (PutVectorBucketPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::SES::ConfigurationSet | clean | SendingOptions.SendingEnabled (PutConfigurationSetSendingOptions) |  | #6676 | 2026-11-20 | Drift revert also covered ReputationOptions (PutConfigurationSetReputationOptions) |
 | AWS::SES::ConfigurationSetEventDestination | clean | EventDestination.Enabled (UpdateConfigurationSetEventDestination) |  | #7213 | 2026-11-29 |  |
+| AWS::SES::ContactList | clean | Description, Topics (UpdateContactList): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::SES::DedicatedIpPool | clean | ScalingMode (PutDedicatedIpPoolScalingAttributes) |  | #7213 | 2026-11-29 | STANDARD to MANAGED; AWS refuses MANAGED to STANDARD whatever sends it, so the revert of that direction fails on the template's own value |
 | AWS::SES::EmailIdentity | clean | MailFromAttributes (PutEmailIdentityMailFromAttributes) |  | #6676 | 2026-11-20 |  |
 | AWS::SES::ReceiptFilter | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::SES::ReceiptRule | clean | Rule.Enabled (UpdateReceiptRule) |  | #7213 | 2026-11-29 |  |
 | AWS::SES::ReceiptRuleSet | no-mutable-property | none: RuleSetName is its only property and createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::SES::Template | clean | Template.SubjectPart (UpdateTemplate): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::SES::VdmAttributes | clean | DashboardAttributes.EngagementMetrics (PutAccountVdmAttributes) |  | #7213 | 2026-11-29 |  |
 | AWS::SMSVOICE::ProtectConfiguration | clean | CountryRuleSet.SMS (UpdateProtectConfigurationCountryRuleSet) |  | #6676 | 2026-11-20 | UpdateProtectConfiguration (DeletionProtectionEnabled) not probed |
 | AWS::SSM::Document | clean | Content (drift --revert) (UpdateDocument, UpdateMethod NewVersion) |  | #7212 | 2026-11-28 |  |
@@ -256,5 +272,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::WAFv2::RegexPatternSet | refuses | RegularExpressionList (UpdateRegexPatternSet) | `cc-read-back-empty-keys` | #7262 | 2026-11-29 | A set created without a Description reads back `Description: ""`, refused by Cloud Control model validation (schema pattern) |
 | AWS::WAFv2::RuleGroup | refuses | Rules[0].Statement.GeoMatchStatement.CountryCodes (UpdateRuleGroup) | `cc-read-back-empty-keys` | #7262 | 2026-11-29 | A rule group created without a Description reads back `Description: ""`, refused by Cloud Control model validation (schema pattern) |
 | AWS::WAFv2::WebACLAssociation | no-mutable-property | none: both properties createOnly |  | #6676 | 2026-11-20 |  |
+| AWS::XRay::Group | clean | FilterExpression, InsightsConfiguration (UpdateGroup): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::XRay::ResourcePolicy | clean | PolicyDocument (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
+| AWS::XRay::SamplingRule | clean | SamplingRule.FixedRate, ReservoirSize, URLPath (UpdateSamplingRule): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 
