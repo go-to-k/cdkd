@@ -9,22 +9,12 @@ import {
 
 const ROOT = '/repo';
 
-/** A sequencer over a fake vitest context: only what shard() / sort() read. */
-function sequencer(
-  shard: { index: number; count: number } | undefined,
-  cached: Record<string, { duration: number; failed: boolean }> = {}
-): BalancedSequencer {
-  const ctx = {
-    config: { root: ROOT, shard },
-    cache: {
-      getTestSpecificationResult: (spec: TestSpecification) => cached[spec.moduleId.slice(ROOT.length + 1)],
-    },
-  };
-  return new BalancedSequencer(ctx as never);
+/** A sequencer over a fake vitest context: only what shard() reads. */
+function sequencer(shard: { index: number; count: number } | undefined): BalancedSequencer {
+  return new BalancedSequencer({ config: { root: ROOT, shard } } as never);
 }
 
-const spec = (path: string, groupOrder = 0): TestSpecification =>
-  ({ moduleId: `${ROOT}/${path}`, project: { name: '', config: { sequence: { groupOrder } } } }) as never;
+const spec = (path: string): TestSpecification => ({ moduleId: `${ROOT}/${path}` }) as TestSpecification;
 
 describe('assignShards', () => {
   it('puts every path in exactly one shard, the same way on every call', () => {

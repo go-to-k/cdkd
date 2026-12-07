@@ -16,7 +16,8 @@
  * every file without the shards talking to each other.
  *
  * Only the SPLIT changes; vitest's own `sort()` still orders each shard's
- * files. Running the heaviest files first was tried and reverted: on an
+ * files (by cached duration, else by file size). Ordering them by the
+ * RECORDED durations, heaviest first, was tried and reverted: on an
  * 8-worker remote-exec VM it started every multi-minute file at once, and
  * five ordinary tests then hit their 5 s timeout on every run (#7817).
  *
