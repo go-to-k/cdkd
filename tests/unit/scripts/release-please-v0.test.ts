@@ -141,6 +141,9 @@ describe('release-please v0 fence', () => {
     expect(publish.if).toBe("${{ needs.release-please.outputs.release_created == 'true' }}");
     // npm OIDC trusted publishing needs the id-token permission on THIS job.
     expect(publish.permissions?.['id-token']).toBe('write');
+    // The main-only environment the npm trusted publisher names; without it
+    // a pushed branch could edit this file and publish.
+    expect(publish.environment).toBe('npm-publish');
 
     const steps: Array<{ run?: string; name?: string }> = publish.steps;
     const guard = steps.find((s) => s.run?.includes('"$MAJOR" != "0"'));
