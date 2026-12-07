@@ -121,7 +121,7 @@ cross-stack-export-in-use	2026-11-29T10:18:47Z	PASS	167	verify.sh	rc ok, orph cl
 cross-stack-references	2026-12-01T19:30:56Z	PASS	45	standard	rc ok, orph clean, #7528 @5f4dcc7ea
 cross-stack-replace-consumer-rollback	2026-12-05T09:41:38Z	PASS	181	verify.sh	rc ok, orph clean
 cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)
-custom-resource-getatt-data	2026-12-07T16:01:02Z	PASS	345	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
+custom-resource-getatt-data	2026-12-07T16:37:31Z	PASS	346	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-nested	2026-12-04T19:47:19Z	PASS	1513	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -435,7 +435,7 @@ no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-11-29T12:42:58Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
-noecho-parameter-masking	2026-12-07T16:01:02Z	PASS	1340	verify.sh	rc ok, orph clean, own bucket (#7847)
+noecho-parameter-masking	2026-12-07T16:37:31Z	PASS	1343	verify.sh	rc ok, orph clean, own bucket (#7847)
 noecho-restapi-body-mac	2026-11-29T20:15:47Z	PASS	160	verify.sh	#7330 2e217ae71 rc ok, orph clean
 opensearch-domain-getatt	2026-11-28T21:12:32Z	PASS	2010	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 orphan-getatt-takeover	2026-11-29T11:20:49Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -560,9 +560,9 @@ sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-12-07T16:01:02Z	PASS	195	verify.sh	rc ok, orph clean (#7847)
+secret-substring-literal	2026-12-07T16:37:31Z	PASS	195	verify.sh	rc ok, orph clean (#7847)
 secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
-secrets-dynamic-ref	2026-12-07T16:01:02Z	PASS	773	verify.sh	rc ok, orph clean, own bucket (#7847 Base64 twin)
+secrets-dynamic-ref	2026-12-07T16:37:31Z	PASS	776	verify.sh	rc ok, orph clean, own bucket (#7847 Base64 twin)
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 secretsmanager-update-value-source	2026-11-29T13:49:37Z	PASS	123	verify.sh	rc ok, orph clean; #7208 full sweep
