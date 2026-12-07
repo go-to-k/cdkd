@@ -81,7 +81,7 @@ export function plannedEarlyDeleteNote(kind: PlannedEarlyDelete): string {
     return (
       `the deploy deletes the old resource ${when} unless a value marked ` +
       `"may require replacement" moves (then it creates the replacement first), ` +
-      `and if it does, ${PLANNED_EARLY_DELETE_CONSEQUENCE}`
+      `and if it deletes first, ${PLANNED_EARLY_DELETE_CONSEQUENCE}`
     );
   }
   const when =
