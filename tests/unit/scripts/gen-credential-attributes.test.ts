@@ -15,6 +15,7 @@ import {
   OUT_FILE,
   allAttributePaths,
   deriveCredentialAttributes,
+  generate,
   matchedCredentialPaths,
   parseBaseline,
   reconcileBaseline,
@@ -329,6 +330,16 @@ describe('the unreviewed-path baseline (go-to-k/cdkd#7838)', () => {
     }
   });
 
+  it('emits a plain-named path its row calls a credential', () => {
+    expect(
+      deriveCredentialAttributes([resource], {
+        classification: new Map([['AWS::X::Y.Address', credential()]]),
+        typeDefinitions: noStructs,
+        baseline: new Set(['AWS::X::Y.Arn']),
+      })
+    ).toEqual(new Map([['AWS::X::Y', ['Address']]]));
+  });
+
   it('demands a row for every struct member a new attribute carries', () => {
     const typeDefinitions = new Map<string, SpecTypeDefinition>([
       ['1', { $id: '1', properties: { Endpoint: str } }],
@@ -406,19 +417,22 @@ function grownEntries(older: ReadonlySet<string>, newer: ReadonlySet<string>): s
 
 describe('committed unreviewed-path baseline', () => {
   it('is fresh against the installed spec and classification (the `--check` predicate)', () => {
-    const { resources, typeDefinitions } = loadSpec();
-    const baseline = parseBaseline(readFileSync(BASELINE_FILE, 'utf8'));
-    // Every path the spec yields has a row or a baseline line.
-    deriveCredentialAttributes(resources, { typeDefinitions, baseline });
-    const { stale, kept } = reconcileBaseline(
-      allAttributePaths(resources, typeDefinitions),
-      CREDENTIAL_ATTRIBUTE_CLASSIFICATION,
-      baseline
-    );
+    const committed = readFileSync(BASELINE_FILE, 'utf8');
+    // Throws unless every path the spec yields has a row or a baseline line.
+    const { stale, kept, renderedBaseline } = generate(loadSpec(), committed);
     expect(stale).toEqual([]);
-    expect(readFileSync(BASELINE_FILE, 'utf8')).toBe(renderBaseline(kept));
+    expect(committed).toBe(renderedBaseline);
     // A truncated or emptied baseline would pass the subset checks below.
     expect(kept.length).toBeGreaterThan(1000);
+  });
+
+  it('a run over the real spec fails, naming the path, once a baseline line is missing', () => {
+    const committed = readFileSync(BASELINE_FILE, 'utf8');
+    const line = '\n  AppName\n';
+    expect(committed).toContain(`AWS::Amplify::App\n  AppId${line}`);
+    expect(() => generate(loadSpec(), committed.replace(line, '\n'))).toThrow(
+      'AWS::Amplify::App.AppName is an attribute path no one has reviewed: add a CREDENTIAL_ATTRIBUTE_CLASSIFICATION row'
+    );
   });
 
   it('never grew: each committed version, and the working tree, lists nothing the one before did not', () => {
@@ -461,10 +475,13 @@ describe('committed unreviewed-path baseline', () => {
 });
 
 describe('the reviewed classification', () => {
-  it('covers exactly what the installed spec matches, each row with a reason', () => {
+  it('covers every path the installed spec matches and names only paths it yields, each row with a reason', () => {
     const { resources, typeDefinitions } = loadSpec();
     const { matched } = matchedCredentialPaths(resources, typeDefinitions);
-    expect([...CREDENTIAL_ATTRIBUTE_CLASSIFICATION.keys()].sort()).toEqual(matched);
+    const keys = new Set(CREDENTIAL_ATTRIBUTE_CLASSIFICATION.keys());
+    expect(matched.filter((key) => !keys.has(key))).toEqual([]);
+    const all = new Set(allAttributePaths(resources, typeDefinitions));
+    expect([...keys].filter((key) => !all.has(key))).toEqual([]);
     for (const [key, row] of CREDENTIAL_ATTRIBUTE_CLASSIFICATION) {
       expect(row.reason.trim(), key).not.toBe('');
     }

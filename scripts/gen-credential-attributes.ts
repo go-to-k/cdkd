@@ -308,15 +308,24 @@ export function deriveCredentialAttributes(
   const resources = [...specResources];
   const classification = options.classification ?? CREDENTIAL_ATTRIBUTE_CLASSIFICATION;
   const { matched, unresolved } = matchedCredentialPaths(resources, options.typeDefinitions);
+  const matchedSet = new Set(matched);
+  const all = allAttributePaths(resources, options.typeDefinitions);
   const problems: string[] = [];
   const table = new Map<string, Set<string>>();
-  for (const key of matched) {
+  for (const key of all) {
     const row = classification.get(key);
     if (!row) {
-      problems.push(
-        `${key} reads like it may hold a credential: add a CREDENTIAL_ATTRIBUTE_CLASSIFICATION ` +
-          "row (scripts/credential-attribute-classification.ts) saying 'credential' or 'not', and why"
-      );
+      if (matchedSet.has(key)) {
+        problems.push(
+          `${key} reads like it may hold a credential: add a CREDENTIAL_ATTRIBUTE_CLASSIFICATION ` +
+            "row (scripts/credential-attribute-classification.ts) saying 'credential' or 'not', and why"
+        );
+      } else if (options.baseline && !options.baseline.has(key)) {
+        problems.push(
+          `${key} is an attribute path no one has reviewed: add a CREDENTIAL_ATTRIBUTE_CLASSIFICATION ` +
+            "row (scripts/credential-attribute-classification.ts) saying 'credential' or 'not', and why"
+        );
+      }
       continue;
     }
     if (row.verdict !== 'credential') continue;
@@ -332,17 +341,8 @@ export function deriveCredentialAttributes(
     }
     paths.add(path.replace(/^<(?:map|json)>@/, '').replace(/\[\]/g, ''));
   }
-  const matchedSet = new Set(matched);
-  if (options.baseline) {
-    for (const key of allAttributePaths(resources, options.typeDefinitions)) {
-      if (matchedSet.has(key) || classification.has(key) || options.baseline.has(key)) continue;
-      problems.push(
-        `${key} is an attribute path no one has reviewed: add a CREDENTIAL_ATTRIBUTE_CLASSIFICATION ` +
-          "row (scripts/credential-attribute-classification.ts) saying 'credential' or 'not', and why"
-      );
-    }
-  }
-  for (const key of [...classification.keys()].filter((k) => !matchedSet.has(k)).sort()) {
+  const allSet = new Set(all);
+  for (const key of [...classification.keys()].filter((k) => !allSet.has(k)).sort()) {
     problems.push(
       `CREDENTIAL_ATTRIBUTE_CLASSIFICATION row ${key} no longer names a spec attribute`
     );
@@ -412,20 +412,53 @@ function writeAtomic(file: string, content: string): void {
   renameSync(tmp, file);
 }
 
-function main(): void {
-  const { resources, typeDefinitions, version } = loadSpec();
-  // A missing baseline fails closed: rebuilding it from the spec would freeze
-  // every path a bump added as "reviewed".
-  const baseline = parseBaseline(readFileSync(BASELINE_FILE, 'utf8'));
-  const table = deriveCredentialAttributes(resources, { typeDefinitions, baseline });
+/**
+ * One run over a spec and the committed baseline text: the module, the
+ * baseline with its stale entries dropped, and those entries. Throws where
+ * {@link deriveCredentialAttributes} does, with the baseline applied.
+ */
+export function generate(
+  spec: {
+    resources: readonly SpecResource[];
+    typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>;
+    version: string;
+  },
+  baselineText: string,
+  classification: ReadonlyMap<string, AttributeClassification> = CREDENTIAL_ATTRIBUTE_CLASSIFICATION
+): {
+  table: Map<string, string[]>;
+  rendered: string;
+  renderedBaseline: string;
+  stale: string[];
+  kept: string[];
+} {
+  const { resources, typeDefinitions, version } = spec;
+  const baseline = parseBaseline(baselineText);
+  const table = deriveCredentialAttributes(resources, { classification, typeDefinitions, baseline });
   if (table.size === 0) throw new Error(`${SPEC_PACKAGE} ${version}: derived an empty table`);
-  const rendered = renderCredentialAttributesModule(table, version);
   const { stale, kept } = reconcileBaseline(
     allAttributePaths(resources, typeDefinitions),
-    CREDENTIAL_ATTRIBUTE_CLASSIFICATION,
+    classification,
     baseline
   );
-  const renderedBaseline = renderBaseline(kept);
+  return {
+    table,
+    rendered: renderCredentialAttributesModule(table, version),
+    renderedBaseline: renderBaseline(kept),
+    stale,
+    kept,
+  };
+}
+
+function main(): void {
+  // A missing baseline fails closed (readFileSync throws): rebuilding it from
+  // the spec would freeze every path a bump added as "reviewed".
+  const spec = loadSpec();
+  const { version } = spec;
+  const { table, rendered, renderedBaseline, stale, kept } = generate(
+    spec,
+    readFileSync(BASELINE_FILE, 'utf8')
+  );
   if (process.argv.includes('--check')) {
     const problems: string[] = [];
     if (readOrEmpty(OUT_FILE) !== rendered) {
