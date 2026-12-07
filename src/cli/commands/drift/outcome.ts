@@ -117,12 +117,9 @@ export type NotComparedCause =
    */
   | 'maskedEcho'
   /**
-   * The record holds the mask, in a FINGERPRINTED property
-   * (`maskedPropertyFingerprints`), where the deploy persisted a value an
-   * intrinsic DERIVED from a secret (go-to-k/cdkd#7844: an `Fn::Split` piece,
-   * an `Fn::Base64` encoding), and the ONLY difference found there is that
-   * mask. Exit 0, like `noEchoParameter`: masked by design, so no re-run can
-   * clear it.
+   * A mask in a FINGERPRINTED property: a value an intrinsic DERIVED from a
+   * secret (go-to-k/cdkd#7844), the ONLY difference found. Exit 0, like
+   * `noEchoParameter`.
    */
   | 'derivedSecret'
   /**
@@ -287,12 +284,7 @@ export type DriftOutcome =
        * means none.
        */
       maskedEchoPaths?: string[];
-      /**
-       * The comparator paths split off as masks of a value DERIVED from a
-       * secret (go-to-k/cdkd#7844, `partitionDerivedSecretChanges`). Never in
-       * `changes`; `runRevert` sends the LIVE subtree at each, as for
-       * `noEchoParameterPaths`. Paths only. Optional: absent means none.
-       */
+      /** go-to-k/cdkd#7844: as `noEchoParameterPaths`, for a `derivedSecret` mask. */
       derivedSecretPaths?: string[];
       /**
        * Can `secrets` NOT name every value this resource's positions hold? True
