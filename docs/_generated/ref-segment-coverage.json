@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 351,
+    "types": 352,
     "mapped": 64,
     "compound": 201,
     "no-ref": 40,
     "not-a-segment": 7,
     "physical-id": 6,
     "unverified": 33,
-    "gap": 0
+    "gap": 1
   },
   "types": [
     {
@@ -1055,6 +1055,15 @@
       ],
       "status": "compound",
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20)"
+    },
+    {
+      "resourceType": "AWS::ConnectCampaignsV2::InstanceIntegration",
+      "tier": 2,
+      "primaryIdentifier": [
+        "ConnectInstanceId",
+        "IntegrationArn"
+      ],
+      "status": "gap"
     },
     {
       "resourceType": "AWS::ControlTower::EnabledControl",
