@@ -154,7 +154,7 @@ diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph 
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-prefix-migration	2026-11-29T23:13:18Z	PASS	200	verify.sh	rc ok, orph clean
 diff-superseded-old-copy	2026-11-29T12:47:49Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
-dlm-lifecycle-policy	2026-12-03T10:42:06Z	PASS	145	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
+dlm-lifecycle-policy	2026-12-07T06:33:42Z	FAIL	100	verify.sh	EventPolicy create exhausted 26 IAM-propagation retries (47.75s budget) on #7811 d429bb007; cleanup clean, 0 orphans
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-03T13:10:28Z	PASS	255	verify.sh	rc ok, orph clean (#7640 b3)
 docdb-neptune	2026-12-03T13:10:28Z	PASS	5192	verify.sh	rc ok, orph clean (#7640 b3)
