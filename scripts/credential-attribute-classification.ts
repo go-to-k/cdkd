@@ -1,8 +1,8 @@
 /**
  * The reviewed classification behind `scripts/gen-credential-attributes.ts`
  * (go-to-k/cdkd#7391): every `Fn::GetAtt` attribute path in
- * `@aws-cdk/aws-service-spec` whose last name segment matches
- * `CREDENTIAL_NAME_PATTERN`, keyed `Type.path`, judged `credential` (the
+ * `@aws-cdk/aws-service-spec` whose last name segment or documentation
+ * `needsCredentialReview` names, keyed `Type.path`, judged `credential` (the
  * value authenticates a caller or decrypts data) or `not`, with the reason.
  *
  * Judged from the spec's documentation strings and the service's API
@@ -1381,6 +1381,8 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ],
     ['AWS::ECS::ExpressGatewayService.ECSManagedResourceArns.IngressPath.CertificateArn', not(ARN)],
     ['AWS::EKS::Capability.Configuration.ArgoCd.ServerUrl', not(URL)],
+    ['AWS::EKS::CertificateAuthority.ScheduledEvents.FinalAutoActivation', not(TIME)],
+    ['AWS::EKS::CertificateAuthority.ScheduledEvents.FirstAutoActivation', not(TIME)],
     [
       'AWS::EKS::Cluster.CertificateAuthorityData',
       not("the cluster CA's public certificate (kubeconfig certificate-authority-data)"),
@@ -1678,6 +1680,18 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::Wisdom::Content.LinkOutUri', not('a link to the content source')],
     ['AWS::WorkSpaces::ConnectionAlias.Associations[].ConnectionIdentifier', not(ID)],
     ['AWS::WorkSpaces::ConnectionAlias.ConnectionAliasState', not(STATUS)],
+    [
+      'AWS::WorkSpaces::Directory.RegistrationCode',
+      not(
+        'locates the directory for the WorkSpaces client and is sent to users in the invitation email; each user still signs in with their own directory credentials (#7829)'
+      ),
+    ],
+    [
+      'AWS::WorkSpacesThinClient::Environment.ActivationCode',
+      credential(
+        'the device activation code: whoever holds it registers a device to the environment (#7829)'
+      ),
+    ],
     // Free-form map / json values (`<map>@path` / `<json>@path`): keys no name
     // check can see, so each one is judged as a whole.
     ['AWS::ARCRegionSwitch::Plan.<map>@HealthChecksForPlan', not('health check ids by plan step')],

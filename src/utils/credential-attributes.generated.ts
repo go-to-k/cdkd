@@ -33,4 +33,5 @@ export const CREDENTIAL_GETATT_ATTRIBUTES: Readonly<Record<string, readonly stri
   ],
   'AWS::ServiceCatalog::CloudFormationProvisionedProduct': ['Outputs'],
   'AWS::VpcLattice::DomainVerification': ['TxtMethodConfig.value'],
+  'AWS::WorkSpacesThinClient::Environment': ['ActivationCode'],
 };
