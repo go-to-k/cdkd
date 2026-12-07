@@ -2,6 +2,8 @@ import {
   consumptionScopeOpenFor,
   withConsumptionScope,
 } from './secret-redaction/consumed-references.js';
+import { declaresNoEcho } from './noecho-declared.js';
+import { recordDerivedSecretText } from './secret-redaction/derived-secret-leaves.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import {
   displayScopeOpenFor,
@@ -467,7 +469,14 @@ export class IntrinsicFunctionResolver {
       isIntrinsicCallShape(value) &&
       !consumptionScopeOpenFor(value)
     ) {
-      return withConsumptionScope(value, () => this.resolveValue(value, context));
+      const secrets = context.recordedSecretValues;
+      return withConsumptionScope(value, async () => {
+        const resolved = await this.resolveValue(value, context);
+        // go-to-k/cdkd#7844: text this call derived from a secret is a
+        // needle of the pass wherever else it lands (an attribute echo).
+        recordDerivedSecretText(value, resolved, secrets, () => noEchoParameterValues(context));
+        return resolved;
+      });
     }
     // go-to-k/cdkd#7077: the display scope a log operand's provenance is read
     // from (`display-taint.ts`); opened only when the template has a tainted
@@ -824,6 +833,22 @@ export class IntrinsicFunctionResolver {
   evaluateConditions(context: ResolverContext): Promise<Record<string, boolean>> {
     return evaluateTemplateConditions(this, context);
   }
+}
+
+/** The `NoEcho` parameters `context.template` declares, with their bound string values. */
+function noEchoParameterValues(context: ResolverContext): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const declared = context.template?.Parameters;
+  if (declared === null || typeof declared !== 'object') return out;
+  for (const [name, definition] of Object.entries(declared)) {
+    if (!declaresNoEcho(definition)) continue;
+    const bound = context.parameters?.[name];
+    const values = (Array.isArray(bound) ? bound : [bound]).filter(
+      (v): v is string => typeof v === 'string' && v !== ''
+    );
+    if (values.length > 0) out.set(name, values);
+  }
+  return out;
 }
 
 /** One key naming an intrinsic call, generically: `Ref`, `Condition`, or `Fn::*`. */

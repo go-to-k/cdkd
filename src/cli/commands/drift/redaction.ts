@@ -37,7 +37,6 @@ import {
   maskAtCoordinates,
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
-import { REFUSED_FINGERPRINT } from '../../../deployment/masked-property-fingerprints.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -123,9 +122,9 @@ export function partitionNoEchoParameterChanges(
  * mask stands for a value no expression can re-derive, so the position is
  * UNKNOWN, never drift. Such a mask is told from a `NoEcho` one (partitioned
  * before this) by the record itself: its property carries a masked-property
- * fingerprint (`maskedPropertyFingerprints`, go-to-k/cdkd#4451), which the
- * deploy writes for exactly the properties it persists as the mask, and the
- * no-change comparison reads the same field. Reported as
+ * fingerprint entry (`maskedPropertyFingerprints`, go-to-k/cdkd#4451, a
+ * refused one included), which the deploy writes for exactly the properties
+ * it persists as the mask, and the no-change comparison reads the same field. Reported as
  * `notCompared: derivedSecret` by PATH, and neither side is printed.
  */
 export function partitionDerivedSecretChanges(
@@ -147,8 +146,9 @@ function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][
     .filter((coordinate) => {
       const head = coordinate[0];
       if (typeof head !== 'string' || !Object.hasOwn(fingerprints, head)) return false;
-      const fingerprint = fingerprints[head];
-      return typeof fingerprint === 'string' && fingerprint !== REFUSED_FINGERPRINT;
+      // A REFUSED entry too: the deploy still wrote that property as the mask
+      // (its template text holds a needle, so no hash is kept).
+      return typeof fingerprints[head] === 'string';
     })
     .map((coordinate) => [...coordinate]);
 }

@@ -41,7 +41,6 @@ import {
   maskedLeafCoordinatesOf,
   noEchoLeavesOf,
 } from '../../../src/deployment/secret-redaction/noecho-leaves.js';
-import { REFUSED_FINGERPRINT } from '../../../src/deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { credentialFor, dispatchedIntrinsics, floorRunsOf, intrinsicsOf } from './_credential-log-harness.js';
@@ -380,7 +379,9 @@ function harness(): Harness {
       return Promise.resolve(
         type === 'AWS::SNS::Topic'
           ? { physicalId, attributes: { Arn: SRC_ARN, TopicName: 'src-topic' } }
-          : { physicalId, attributes: {} }
+          : // Attributes echo the properties sent, as an SSM parameter's
+            // `Value` does (the integ arm of go-to-k/cdkd#7844 found it).
+            { physicalId, attributes: structuredClone(props) }
       );
     }),
     update: vi.fn(
@@ -553,7 +554,8 @@ function unclassifiedMasks(state: StackState | null): string[] {
     for (const coordinate of maskedLeafCoordinatesOf(record.properties ?? {})) {
       const head = String(coordinate[0]);
       const fingerprint = Object.hasOwn(fingerprints, head) ? fingerprints[head] : undefined;
-      const fingerprinted = typeof fingerprint === 'string' && fingerprint !== REFUSED_FINGERPRINT;
+      // A refused entry too: the property was still written as the mask.
+      const fingerprinted = typeof fingerprint === 'string';
       if (!fingerprinted && !isMarkedCoordinate(coordinate, noEcho)) {
         out.push(`${id}.${coordinate.join('.')}`);
       }

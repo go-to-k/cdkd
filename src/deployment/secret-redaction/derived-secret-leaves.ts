@@ -1,5 +1,8 @@
 import { secretReferencesConsumedBy } from './consumed-references.js';
-import type { RecordedSecretValues } from './pairs.js';
+import { recordDerivedMaskOnlyValue } from './mask-only.js';
+import { resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
+import { MIN_NEEDLE_LENGTH, isDynamicReferenceString } from './rules.js';
+import { readsNoEchoSource } from './noecho-leaves.js';
 
 /**
  * go-to-k/cdkd#7844: which persisted leaves hold text DERIVED from a secret,
@@ -106,4 +109,96 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
     return Object.values(node).some(walk);
   };
   return walk(source);
+}
+
+/**
+ * The `transforms` intrinsics whose result is made OF the secret's own text
+ * (a piece, an encoding). The others draw their result from a public domain
+ * (an AZ name, a CIDR block, a mapping value): registering that as a needle
+ * would mask the same public value at every other position of the resource.
+ */
+const SECRET_TEXT_INTRINSICS: ReadonlySet<string> = new Set(['Fn::Split', 'Fn::Base64']);
+
+/**
+ * After the resolver resolved the intrinsic call `node` to `result`: when
+ * `node` itself DERIVED text from a secret (a `transforms` call that consumed
+ * one), every string leaf of `result` becomes a DERIVED mask-only needle of
+ * the pass (`recordDerivedMaskOnlyValue`, as `Fn::Base64` records its
+ * encoding). The position arm above masks the leaf the template places; this
+ * masks the same text wherever else it lands by VALUE: a provider's
+ * `attributes` (an SSM parameter's `Value` echo), a readback the walk cannot
+ * position, a log line. A leaf under the needle floor is left to the position
+ * arm. The integ arm of go-to-k/cdkd#7844 found the attribute echo.
+ */
+export function recordDerivedSecretText(
+  node: object,
+  result: unknown,
+  secrets: RecordedSecretValues,
+  noEchoParameters: () => ReadonlyMap<string, readonly string[]> = () => new Map()
+): void {
+  const key = intrinsicKeyOf(node);
+  if (key === undefined || !Object.hasOwn(SECRET_OPERAND_ROLES, key)) return;
+  if (!SECRET_TEXT_INTRINSICS.has(key)) return;
+  const consumed = secretReferencesConsumedBy(secrets, node);
+  // A `NoEcho` parameter's value is a secret source too: its piece echoed in
+  // an attribute is masked the same way (the position arm is `noEchoLeaves`).
+  const noEcho = noEchoParameters();
+  const readNoEcho =
+    noEcho.size > 0 && readsNoEchoSource(node, { parameters: new Set(noEcho.keys()) })
+      ? [...noEcho.values()].flat()
+      : [];
+  if (consumed.size === 0 && readNoEcho.length === 0) return;
+  // A `Fn::Split` piece is a needle only where it carries the secret's text
+  // (a run of it at the needle floor, or the whole of a shorter one): the
+  // other pieces hold text the template or another input supplied. An
+  // unknown plaintext (a conflicting pair) counts every piece.
+  const plaintexts = [
+    ...[...consumed].map((token) => resolvedPlaintextOf(secrets, token)),
+    ...readNoEcho,
+  ];
+  const carriesSecretText = (piece: string): boolean =>
+    key === 'Fn::Base64' ||
+    plaintexts.some(
+      (plaintext) =>
+        plaintext === undefined || plaintext.includes(piece) || sharesFloorRun(piece, plaintext)
+    );
+  // Text the template itself spells inside `node` is public: a piece of it
+  // (`host.example` split off `host.example-<secret>`) is no needle, or every
+  // leaf holding that text would be masked and its property refused a
+  // fingerprint.
+  const literals = templateLiteralsOf(node);
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') {
+      if (
+        value !== '' &&
+        !isDynamicReferenceString(value) &&
+        !literals.some((literal) => literal.includes(value)) &&
+        carriesSecretText(value)
+      ) {
+        recordDerivedMaskOnlyValue(secrets, value);
+      }
+    } else if (Array.isArray(value)) value.forEach(walk);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(result);
+}
+
+/** Every template string in `node`, with its `{{resolve:...}}` tokens cut out. */
+function templateLiteralsOf(node: unknown): string[] {
+  const out: string[] = [];
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') out.push(...value.split(/\{\{resolve:[^}]*\}\}/));
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(node);
+  return out.filter((text) => text !== '');
+}
+
+/** Does `text` hold a `MIN_NEEDLE_LENGTH`-character run of `secret`? */
+function sharesFloorRun(text: string, secret: string): boolean {
+  for (let i = 0; i + MIN_NEEDLE_LENGTH <= secret.length; i++) {
+    if (text.includes(secret.slice(i, i + MIN_NEEDLE_LENGTH))) return true;
+  }
+  return false;
 }
