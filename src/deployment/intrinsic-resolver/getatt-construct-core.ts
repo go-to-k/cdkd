@@ -750,7 +750,7 @@ export async function constructAttributeForCoreTypes(
     if (history !== undefined) return history;
     return refuse(
       'GetHostedZone reports no Features.ChangeHistory for the hosted zone',
-      'Check the hosted zone in the console, or reference the attribute from a later deploy.'
+      'AWS does not report change history for this hosted zone; remove the reference to this attribute.'
     );
   }
   return NOT_CONSTRUCTED;
