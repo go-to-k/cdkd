@@ -40,6 +40,7 @@ entry has a `cause` field holding one of the names below.
 | [`unresolvedToken`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`noEchoParameter`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`maskedEcho`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
+| [`derivedSecret`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 
 The last column applies to a run without `--accept` or `--revert`, and only
 when nothing drifted. A run that found drift exits `1` whatever else it
@@ -143,8 +144,8 @@ cdkd state show MyStack --json
 
 ### `unresolvedToken`, `noEchoParameter` and `maskedEcho`: permanent causes
 
-These three do not change the exit code, because nothing you run can clear
-them.
+These four (with `derivedSecret`) do not change the exit code, because
+nothing you run can clear them.
 
 - **`unresolvedToken`**: state holds `{{resolve:...}}` text that cdkd does not
   resolve as a reference. See
@@ -158,6 +159,10 @@ them.
   the template REMOVED while it held a secret, whose value AWS keeps: it stays
   `***` until the template sets the property again. CloudFormation does not
   compare a property the template does not set either.
+- **`derivedSecret`**: state holds `***` for a value an intrinsic derived from
+  a secret (an `Fn::Split` piece, an `Fn::Base64` encoding), which no
+  `{{resolve:...}}` string can stand for. See
+  [Redacted (`NoEcho`) baselines](cli-drift-secrets.md#redacted-noecho-baselines).
 
 In every case every other property of the resource is compared.
 

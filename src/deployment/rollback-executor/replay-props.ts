@@ -407,7 +407,8 @@ export function refuseMaskedReplayBaseline(
       `update (change one of its properties, e.g. a nonce), so its handler runs again and ` +
       `supplies the real value — an ordinary re-deploy leaves the resource unchanged, so the ` +
       `handler does not run and the mask stays. (2) The Fn::Base64 encoding of a secret value ` +
-      `(a {{resolve:...}} dynamic reference under Fn::Base64, such as EC2 UserData), which ` +
+      `(a {{resolve:...}} dynamic reference under Fn::Base64, such as EC2 UserData), or another ` +
+      `value an intrinsic derives from one (an Fn::Split piece), which ` +
       `cdkd never records: restore the property with a ${proseQuoted(cdkdRemedy('cdkd deploy'))} that changes this ` +
       `resource, which sends it the encoded value again — a re-deploy that leaves this ` +
       `resource unchanged sends it nothing. Every rollback to such a baseline refuses, so to ` +

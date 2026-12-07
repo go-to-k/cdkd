@@ -11,8 +11,10 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 //     `Resolved Fn::Split` line, and a resource consuming a piece had it in the
 //     clear in its provider's masker, its error and its event.
 //
-// Both record LOG-ONLY needles, so the state the deploy persists is
-// byte-identical to the same deploy without `NoEcho`.
+// Both record LOG-ONLY needles, which no persist walk reads. Since
+// go-to-k/cdkd#7844 what is persisted for a split leaf is decided by
+// provenance instead (the positional `NoEcho` arm, and the persist-only
+// derived text that masks a piece's echo): see (b)'s persist assertion.
 const logLines = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
   const capture = (...args: unknown[]): void => {
@@ -102,13 +104,15 @@ describe('(b) Fn::Split over a NoEcho value records its pieces as log-only needl
       `rejected '${SECRET_MASK}' and '${SECRET_MASK}'`
     );
     // go-to-k/cdkd#4043: the WHOLE value is a mask-only map entry (the value
-    // arm); the pieces stay LOG-ONLY, so a bare piece is not a needle of the
-    // persist walk. The engine masks a split leaf by template POSITION
-    // instead (the positional arm, pinned through the engine below).
+    // arm); the pieces stay LOG-ONLY, so a bare piece is no map entry. The
+    // engine masks a split leaf by template POSITION (the positional arm,
+    // pinned through the engine below), and since go-to-k/cdkd#7844 the
+    // persist walk's last pass also masks a piece WHEREVER it lands (a
+    // provider's attribute echo), by the pass's persist-only derived text.
     expect([...bag.entries()]).toEqual([[NOECHO, SECRET_MASK]]);
     expect(redactSecretsForState({ A: FIRST, B: [FIRST, SECOND] }, bag)).toEqual({
-      A: FIRST,
-      B: [FIRST, SECOND],
+      A: SECRET_MASK,
+      B: [SECRET_MASK, SECRET_MASK],
     });
     expect(redactSecretsForState({ W: NOECHO }, bag)).toEqual({ W: SECRET_MASK });
   });

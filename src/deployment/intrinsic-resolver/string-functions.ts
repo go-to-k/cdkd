@@ -675,8 +675,10 @@ export async function resolveSplit(
   // go-to-k/cdkd#4049: a piece holding part of a LOG-ONLY needle (a `NoEcho`
   // parameter's value) becomes a log-only needle itself, recorded BEFORE the
   // debug line below so that line masks it, and into the pass's bag so the
-  // provider's masker and the error / event masking do too. LOG-ONLY, so
-  // nothing persisted moves. The print-only corpus's pieces go into that
+  // provider's masker and the error / event masking do too. LOG-ONLY, so no
+  // persist walk reads them; what is persisted for a split leaf is decided by
+  // provenance (go-to-k/cdkd#7844, `derived-secret-leaves.ts`: the position
+  // arm and the persist-only derived text). The print-only corpus's pieces go into that
   // corpus alone, as `resolveBase64` records its encodings.
   //
   // A context with no pass bag (an inherited-only one) records nothing it

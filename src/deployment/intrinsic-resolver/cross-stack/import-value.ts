@@ -10,6 +10,7 @@ import { sameRegion } from '../../../utils/aws-partition.js';
 import { type ResolverContext, carriesDynamicReference, quotedRender } from '../support.js';
 import { crossStackSourceKey } from '../../secret-redaction.js';
 import { reresolveCrossStackValue } from './reresolve.js';
+import { refuseSecretDerivedName } from './derived-name.js';
 import { recordMarkedExportNeedles } from './producer-credentials.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
 
@@ -79,6 +80,7 @@ export async function resolveImportValue(
       new Error(`Fn::ImportValue: export name must resolve to a string, got ${typeof exportName}`)
     );
   }
+  refuseSecretDerivedName('Fn::ImportValue', 'export name', importValueArg, context);
 
   // Check if we have a state backend
   if (!context.stateBackend) {

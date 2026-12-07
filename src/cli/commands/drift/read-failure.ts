@@ -5,7 +5,7 @@
 import { refusedBaselineRemedy } from '../refused-baseline-remedy.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { NotComparedCause } from './outcome.js';
-import { maskedEchoPathsClause, noEchoPathsClause } from './redaction.js';
+import { derivedSecretPathsClause, maskedEchoPathsClause, noEchoPathsClause } from './redaction.js';
 
 /**
  * One-line human phrasing for a {@link NotComparedCause}, used per entry in the
@@ -55,6 +55,9 @@ export function notComparedReason(cause: NotComparedCause, record?: ResourceStat
       `AWS echoes a secret into a property the template does not set${maskedEchoPathsClause(record)}, ` +
       'which its state holds only as the redaction mask, so that value was not compared — ' +
       'every other property was (permanent by design)',
+    derivedSecret:
+      `its state holds a value derived from a secret (an Fn::Split piece, an Fn::Base64 encoding) only as the redaction mask${derivedSecretPathsClause(record)}, ` +
+      'so that value was not compared — every other property was (permanent by design)',
     uncertifiedBaseline:
       'its recorded baseline holds the redaction mask at a position cdkd could not pair ' +
       'with the secret reference there, so that position was not compared — every other ' +

@@ -37,6 +37,7 @@ import {
   maskAtCoordinates,
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
+import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -113,6 +114,37 @@ export function partitionNoEchoParameterChanges(
     baseline
   );
   return { kept, noEchoParameterPaths: paths };
+}
+
+/**
+ * Split off the changes whose ONLY difference is a mask at a coordinate the
+ * record's `derivedSecretLeaves` names (go-to-k/cdkd#7844): the deploy wrote
+ * it because an intrinsic DERIVED the value from a secret (an `Fn::Split`
+ * piece, an `Fn::Base64` encoding), decided by provenance when the record was
+ * written, so the position is UNKNOWN, never drift. Every other mask (a
+ * legacy `Fn::Base64` one, a custom resource's `NoEcho` value, an uncertified
+ * position) keeps its own class. Reported as `notCompared: derivedSecret` by
+ * PATH, and neither side is printed.
+ */
+export function partitionDerivedSecretChanges(
+  changes: PropertyDrift[],
+  record: ResourceState,
+  baseline: Record<string, unknown>
+): { kept: PropertyDrift[]; derivedSecretPaths: string[] } {
+  const properties = record.properties ?? {};
+  const marked = derivedSecretCoordinatesOf(record);
+  const { kept, paths } = partitionMarkedMaskChanges(changes, marked, properties, baseline);
+  return { kept, derivedSecretPaths: paths };
+}
+
+/** The record's `derivedSecretLeaves` (go-to-k/cdkd#7844), copied. */
+function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][] {
+  return (derivedSecretLeavesOf(record) ?? []).map((coordinate) => [...coordinate]);
+}
+
+/** {@link noEchoPathsClause} for the derived-secret masks (go-to-k/cdkd#7844). */
+export function derivedSecretPathsClause(record: ResourceState | undefined): string {
+  return pathsClause(record === undefined ? undefined : derivedSecretCoordinatesOf(record));
 }
 
 /**

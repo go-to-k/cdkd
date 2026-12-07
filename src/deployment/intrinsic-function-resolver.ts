@@ -1,7 +1,10 @@
 import {
+  consumptionDepth,
   consumptionScopeOpenFor,
   withConsumptionScope,
 } from './secret-redaction/consumed-references.js';
+import { declaresNoEcho } from './noecho-declared.js';
+import { recordDerivedSecretText } from './secret-redaction/derived-secret-leaves.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import {
   displayScopeOpenFor,
@@ -467,7 +470,23 @@ export class IntrinsicFunctionResolver {
       isIntrinsicCallShape(value) &&
       !consumptionScopeOpenFor(value)
     ) {
-      return withConsumptionScope(value, () => this.resolveValue(value, context));
+      const secrets = context.recordedSecretValues;
+      // The OUTERMOST call: its result is what a template position holds.
+      const outermost = consumptionDepth() === 0;
+      return withConsumptionScope(value, async () => {
+        const resolved = await this.resolveValue(value, context);
+        // go-to-k/cdkd#7844: text this call derived from a secret is a
+        // needle of the pass wherever else it lands (an attribute echo).
+        recordDerivedSecretText(
+          value,
+          resolved,
+          secrets,
+          outermost,
+          () => noEchoParameterValues(context),
+          context.template
+        );
+        return resolved;
+      });
     }
     // go-to-k/cdkd#7077: the display scope a log operand's provenance is read
     // from (`display-taint.ts`); opened only when the template has a tainted
@@ -824,6 +843,38 @@ export class IntrinsicFunctionResolver {
   evaluateConditions(context: ResolverContext): Promise<Record<string, boolean>> {
     return evaluateTemplateConditions(this, context);
   }
+}
+
+/** The `NoEcho` parameters `context.template` declares, with their bound string values. */
+function noEchoParameterValues(context: ResolverContext): Map<string, string[]> {
+  // Memoized per (context, parameter bag): asked after every outermost call.
+  const memo = noEchoValuesMemo.get(context);
+  if (memo !== undefined && memo.parameters === context.parameters) return memo.values;
+  const values = computeNoEchoParameterValues(context);
+  noEchoValuesMemo.set(context, { parameters: context.parameters, values });
+  return values;
+}
+
+const noEchoValuesMemo = new WeakMap<
+  ResolverContext,
+  { parameters: ResolverContext['parameters']; values: Map<string, string[]> }
+>();
+
+function computeNoEchoParameterValues(context: ResolverContext): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const declared = context.template?.Parameters;
+  if (declared === null || typeof declared !== 'object') return out;
+  for (const [name, definition] of Object.entries(declared)) {
+    if (!declaresNoEcho(definition)) continue;
+    const parameters = context.parameters;
+    const bound =
+      parameters !== undefined && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
+    const values = (Array.isArray(bound) ? bound : [bound]).filter(
+      (v): v is string => typeof v === 'string' && v !== ''
+    );
+    if (values.length > 0) out.set(name, values);
+  }
+  return out;
 }
 
 /** One key naming an intrinsic call, generically: `Ref`, `Condition`, or `Fn::*`. */

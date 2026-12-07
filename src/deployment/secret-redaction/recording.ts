@@ -5,6 +5,7 @@ import {
   sharePairTable,
 } from './pairs.js';
 import { carryLogOnlyValues, shareLogOnlyValues } from './log-only.js';
+import { carrySecretConsumption, shareSecretConsumption } from './consumed-references.js';
 import {
   carryMaskOnlyMarks,
   carryPublicProofs,
@@ -60,6 +61,7 @@ export const RECORDING_KINDS = [
   'reference-provenance',
   'physical-name-copies',
   'public-proofs',
+  'secret-consumption',
 ] as const;
 
 export type RecordingKind = (typeof RECORDING_KINDS)[number];
@@ -163,6 +165,7 @@ const SCOPE_SHARERS: Readonly<
     physicalNameCopiesOf.set(scope, sideSetOf(physicalNameCopiesOf, pass));
   },
   'public-proofs': sharePublicProofs,
+  'secret-consumption': shareSecretConsumption,
 };
 
 /** Is `secrets` a live scope's map (never a pass to persist with)? */
@@ -209,6 +212,7 @@ const FOLD_CARRIERS: Readonly<
     }
   },
   'public-proofs': carryPublicProofs,
+  'secret-consumption': carrySecretConsumption,
 };
 
 /**

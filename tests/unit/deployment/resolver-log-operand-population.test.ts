@@ -116,6 +116,9 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'resolvedList.length': COUNT,
   'getatt-construct-compute.ts: attempts': COUNT,
   'getatt-construct-compute.ts: attempt': COUNT,
+  // go-to-k/cdkd#7844: the cross-stack read-name refusal.
+  'derived-name.ts: intrinsic': 'the literal intrinsic name of the refused read',
+  'derived-name.ts: operand': 'the literal operand name (`export name`, `StackName`, `OutputName`)',
   'getatt-construct-core.ts: attempt': COUNT,
   'intrinsic-function-resolver.ts: pending': COUNT,
   '(concurrentDrainCap.ms ?? DRAIN_AFTER_REJECTION_MS) / 1000': COUNT,

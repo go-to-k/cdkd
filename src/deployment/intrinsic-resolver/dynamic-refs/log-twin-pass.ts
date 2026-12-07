@@ -398,7 +398,11 @@ export async function resolveDynamicReferencesWithLogTwin(
         // than exactly this one, makes the pass incomplete.
         const [delegated] = foreign.substitutions;
         if (context?.recordedSecretValues)
-          noteReferenceConsumed(context.recordedSecretValues, fullMatch);
+          noteReferenceConsumed(
+            context.recordedSecretValues,
+            fullMatch,
+            !(foreign.substitutions.length === 1 && delegated!.secret === false)
+          );
         substitutions.push({
           token: fullMatch,
           value: foreign.result,
@@ -508,7 +512,7 @@ export async function resolveDynamicReferencesWithLogTwin(
           cached.secret && cached.value ? SECRET_MASK : cached.value
         );
         if (context?.recordedSecretValues)
-          noteReferenceConsumed(context.recordedSecretValues, fullMatch);
+          noteReferenceConsumed(context.recordedSecretValues, fullMatch, cached.secret);
         substitutions.push({ token: fullMatch, value: cached.value, secret: cached.secret });
         continue;
       }
@@ -817,7 +821,7 @@ export async function resolveDynamicReferencesWithLogTwin(
       result = result.replace(fullMatch, () => resolved);
       twin = twin.replace(fullMatch, () => (isSecret && resolved ? SECRET_MASK : resolved));
       if (context?.recordedSecretValues)
-        noteReferenceConsumed(context.recordedSecretValues, fullMatch);
+        noteReferenceConsumed(context.recordedSecretValues, fullMatch, isSecret);
       substitutions.push({ token: fullMatch, value: resolved, secret: isSecret });
     } catch (err) {
       // No bag means the caller did not opt in: keep the pre-#3181 abort.

@@ -1,4 +1,6 @@
 import { referencesConsumedBy } from './consumed-references.js';
+import { derivesTransformedSecret, holdsDerivedSecret } from './derived-secret-leaves.js';
+import { maskWholeValue } from './noecho-leaves.js';
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import {
   type PathSourceRules,
@@ -244,6 +246,14 @@ export function redactByPath(
   // {@link rerenderedSourceLiteral}.
   const rerendered = rerenderedSourceLiteral(bag, source, secrets, rules);
   if (rerendered !== undefined) return rerendered;
+  // go-to-k/cdkd#7844: a leaf whose resolution DERIVED new text from a
+  // secret (a split piece, an encoding) holds no token to persist and no text
+  // a needle spells: masked whole, by the resolver's provenance stamps.
+  if (isPlainObject(source) && derivesTransformedSecret(source, secrets)) {
+    // A derived LIST persists as ONE mask (review round 1): a list of masks
+    // would keep the piece count, and the fingerprint carries the compare.
+    return Array.isArray(bag) ? SECRET_MASK : maskWholeValue(bag);
+  }
   if ((typeof bag === 'string' || Array.isArray(bag)) && isPlainObject(source)) {
     // A nested-stack child leaf spelled `{Ref: <Param>}` that this resource's
     // resolution read with an inherited secret in it (issue #2349): persisted
@@ -428,6 +438,7 @@ export function redactByPath(
     // A readback element equal to an all-text template element is that
     // element (go-to-k/cdkd#7291), wherever AWS put it.
     const keep = templateLiteralElementKeeper(source, rules, secrets);
+    const derivedElement = source.some((element) => holdsDerivedSecret(element, secrets));
     const key = identityKeyFor(bag, source);
     if (key !== undefined) {
       const sourceIndexById = new Map<string, number>();
@@ -508,6 +519,9 @@ export function redactByPath(
             bagIsSameGeneration
           );
         }
+        // go-to-k/cdkd#7844: an element no position pairs, beside a source
+        // element DERIVED from a secret, may be that piece: no scan spells it.
+        if (derivedElement) return maskWholeValue(item);
         return unpaired !== undefined
           ? unpaired(item)
           : redactForState(item, { provenance: 'value-scan', secrets });
@@ -546,6 +560,9 @@ export function redactByPath(
     // index): an element holding the text of a secret the source consumed is
     // placed by its recorded spans or masked, never left to the value scan,
     // which cannot see a 1-3 character secret (go-to-k/cdkd#7050).
+    // go-to-k/cdkd#7844: a list no position pairs (a readback may be
+    // reordered) with an element DERIVED from a secret is masked whole.
+    if (derivedElement) return maskWholeValue(bag);
     const unpaired = placeUnpairedListElements(source, secrets, rules, listValueScan(secrets));
     if (keep !== undefined) {
       const rest = unpaired ?? listValueScan(secrets);

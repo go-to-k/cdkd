@@ -371,6 +371,19 @@ export interface ResourceState {
   observedMaskedLeaves?: (string | number)[][] | undefined;
 
   /**
+   * go-to-k/cdkd#7844: the coordinates in `properties` (and the same paths of
+   * `observedProperties`) a deploy persisted as `***` because an intrinsic
+   * DERIVED their value from a secret (an `Fn::Split` piece, an `Fn::Base64`
+   * encoding), decided by the resolver's provenance stamps when the record was
+   * written from its template. `cdkd drift` reports a difference that is only
+   * the mask at such a coordinate as not compared (`derivedSecret`, exit 0);
+   * every other mask keeps its own class. ABSENT means none known (an older
+   * binary ignores the field and reports such a mask as drift, its pre-fix
+   * behaviour), so no schema bump. Read through `derivedSecretLeavesOf`.
+   */
+  derivedSecretLeaves?: (string | number)[][] | undefined;
+
+  /**
    * No bump (go-to-k/cdkd#4656): the `noEchoLeaves` coordinates a `NoEcho`
    * PARAMETER serves at which this resource's provider has been seen to ECHO
    * the value exactly. It is derived from the provider's echo behaviour, never
