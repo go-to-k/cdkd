@@ -27,6 +27,12 @@
 #      literal as the state side (issue #7351), `--revert` restores it.
 #   4c. An observed copy already re-spelled as the reference is reported as the
 #      literal (not `***`) and `state refresh-observed` rewrites it (#7353).
+#   7844. SplitParam / PieceParam hold `Fn::Split` pieces of the whole secret
+#      string: state holds them only as `***` (properties AND observed), AWS
+#      holds the real value, and the generated password is absent from
+#      state.json after every phase that writes it (deploy, unchanged deploy,
+#      drift --revert, refresh-observed); the unchanged deploy sends nothing
+#      and drift reports no change there (go-to-k/cdkd#7844).
 #   5. Destroy; assert the secret and parameter are gone, the state file is
 #      removed and the state bucket's object versions are swept (the seeded
 #      state held the secret's username token; the secret is generated).
@@ -83,6 +89,8 @@ LITERAL="engine aurora-postgresql"
 # Recorded after Phase 1 so cleanup can force-delete by id (the names are generated).
 SECRET_ID=""
 PARAM_NAME=""
+SPLIT_PARAM_NAME=""
+PIECE_PARAM_NAME=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -102,9 +110,11 @@ cleanup() {
     aws secretsmanager delete-secret --secret-id "${SECRET_ID}" \
       --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  if [ -n "${PARAM_NAME}" ]; then
-    aws ssm delete-parameter --name "${PARAM_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-  fi
+  for name in "${PARAM_NAME}" "${SPLIT_PARAM_NAME}" "${PIECE_PARAM_NAME}"; do
+    if [ -n "${name}" ]; then
+      aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1 || true
+    fi
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -238,6 +248,34 @@ assert_diff_reports_param() { # usage: assert_diff_reports_param "<phase>"
     exit 1
   fi
 }
+# go-to-k/cdkd#7844: the generated password, read fresh and never echoed, must
+# not appear in state.json. The grep is the sentinel: `-q`, no output.
+assert_password_absent() { # usage: assert_password_absent "<phase>"
+  local password state
+  password="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" \
+    --query SecretString --output text | jq -r '.password')" || { echo "FAIL: $1 could not read the generated password" >&2; exit 1; }
+  assert_nonempty "$1 generated password" "${password}"
+  state="$(state_json)" || { echo "FAIL: $1 could not read state.json" >&2; exit 1; }
+  if grep -qF -- "${password}" <<<"${state}"; then
+    echo "FAIL: $1 state.json holds the generated password (a Fn::Split piece of the secret, issue #7844)" >&2
+    exit 1
+  fi
+}
+# Each split-piece record holds the mask in properties, and in observedProperties when present.
+assert_pieces_masked() { # usage: assert_pieces_masked "<phase>"
+  local id state obs
+  state="$(state_json)" || { echo "FAIL: $1 could not read state.json" >&2; exit 1; }
+  for id in SplitParam PieceParam; do
+    assert_eq "$1 ${id} properties.Value" "***" "$(jq -r ".resources.${id}.properties.Value // \"\"" <<<"${state}")"
+    obs="$(jq -r ".resources.${id}.observedProperties.Value // \"\"" <<<"${state}")"
+    if [ -n "${obs}" ]; then
+      assert_eq "$1 ${id} observedProperties.Value" "***" "${obs}"
+    fi
+  done
+}
+ssm_live() { # usage: ssm_live <name> <Value|Version>; the value is never printed by a caller
+  aws ssm get-parameter --name "$1" --region "${REGION}" --query "Parameter.$2" --output text
+}
 param_live_description() {
   aws ssm describe-parameters --parameter-filters "Key=Name,Values=${PARAM_NAME}" \
     --region "${REGION}" --query 'Parameters[0].Description' --output text
@@ -277,6 +315,23 @@ assert_eq "Phase 1 live SSM Description" "${LITERAL}" "$(param_live_description)
 VERSION_1="$(param_live_version)"
 assert_nonempty "Phase 1 live SSM parameter Version" "${VERSION_1}"
 echo "    Description stored as the literal; Value still a secret reference; password not in state"
+
+# go-to-k/cdkd#7844: the split pieces.
+SPLIT_PARAM_NAME="$(jq -r '.resources.SplitParam.physicalId // ""' <<<"$(state_json)")"
+PIECE_PARAM_NAME="$(jq -r '.resources.PieceParam.physicalId // ""' <<<"$(state_json)")"
+assert_nonempty "Phase 1 SplitParam physicalId" "${SPLIT_PARAM_NAME}"
+assert_nonempty "Phase 1 PieceParam physicalId" "${PIECE_PARAM_NAME}"
+assert_pieces_masked "Phase 1 (issue #7844)"
+assert_password_absent "Phase 1 (issue #7844)"
+# AWS received the real value, not the mask: the rejoined pieces are as long
+# as the secret string (compared by length, never printed).
+SPLIT_LIVE_LEN="$(ssm_live "${SPLIT_PARAM_NAME}" Value | tr -d '\n' | wc -c | tr -d ' ')"
+SECRET_LEN="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" \
+  --query SecretString --output text | tr -d '\n' | wc -c | tr -d ' ')"
+assert_eq "Phase 1 SplitParam live value length (the real rejoined pieces)" "${SECRET_LEN}" "${SPLIT_LIVE_LEN}"
+SPLIT_VERSION_1="$(ssm_live "${SPLIT_PARAM_NAME}" Version)"
+PIECE_VERSION_1="$(ssm_live "${PIECE_PARAM_NAME}" Version)"
+echo "    split pieces stored as the mask; AWS holds the real value; password not in state"
 
 # --- Phase 2: diff is clean --------------------------------------------------
 echo "==> Phase 2: cdkd diff reports no change"
@@ -320,6 +375,11 @@ if ! grep -qE '^ +Updated: 0$' <<<"${PHASE4_OUT}"; then
   exit 1
 fi
 echo "    deploy rewrote the record without an AWS update (Version ${VERSION_1}, summary Updated 0)"
+assert_eq "Phase 4 SplitParam live Version (an unchanged piece was re-sent)" "${SPLIT_VERSION_1}" "$(ssm_live "${SPLIT_PARAM_NAME}" Version)"
+assert_eq "Phase 4 PieceParam live Version (an unchanged piece was re-sent)" "${PIECE_VERSION_1}" "$(ssm_live "${PIECE_PARAM_NAME}" Version)"
+assert_pieces_masked "Phase 4"
+assert_password_absent "Phase 4"
+assert_diff_clean "Phase 4 (issue #7844, the masked pieces)"
 
 # --- Phase 4b: the drift report shows the literal (issue #7351) ---------------
 # The report re-spelled the declared literal as `engine aurora-{{resolve:...}}ql`
@@ -341,6 +401,10 @@ assert_eq "Phase 4b live SSM Description (after --revert)" "${LITERAL}" "$(param
 DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
 assert_eq "Phase 4b drift exit code after --revert (clean)" "0" "${DRIFT_RC}"
+# go-to-k/cdkd#7844: the masked pieces never read as drift (the clean exit
+# above), and the baseline --revert wrote keeps them masked.
+assert_pieces_masked "Phase 4b (after --revert)"
+assert_password_absent "Phase 4b (after --revert)"
 echo "    drift reported the literal, --revert restored it, drift is clean"
 
 # --- Phase 4c: an observed baseline already re-spelled recovers (issue #7353) --
@@ -363,6 +427,8 @@ assert_eq "Phase 4c live SSM Description (after --revert)" "${LITERAL}" "$(param
 seed_observed_mangled
 node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_eq "Phase 4c observed Description (after refresh-observed)" "${LITERAL}" "$(param_field .observedProperties.Description)"
+assert_pieces_masked "Phase 4c (after refresh-observed)"
+assert_password_absent "Phase 4c (after refresh-observed)"
 echo "    the re-spelled observed copy was reported as the literal and refreshed to it"
 
 # --- Phase 5: destroy --------------------------------------------------------
@@ -389,6 +455,8 @@ if [ "${DELETED_DATE}" != "GONE" ]; then
   assert_gone "secret ${SECRET_ID} still exists after force delete" aws secretsmanager describe-secret --secret-id "${SECRET_ID}" --region "${REGION}"
 fi
 assert_gone "SSM parameter ${PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
+assert_gone "SSM parameter ${SPLIT_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${SPLIT_PARAM_NAME}" --region "${REGION}"
+assert_gone "SSM parameter ${PIECE_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PIECE_PARAM_NAME}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
