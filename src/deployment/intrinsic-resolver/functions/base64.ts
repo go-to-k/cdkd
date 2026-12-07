@@ -2,7 +2,6 @@ import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolve
 import { logOperand } from '../masking-display.js';
 import {
   hasLogOnlyNeedles,
-  isRecordedSecretForLog,
   logTextOfLeaf,
   maskNeedlesForLog,
   maskNeedlesOfBags,
@@ -142,13 +141,11 @@ export async function resolveBase64(
   // go-to-k/cdkd#7847: the position twin is looked up by VALUE, so an input
   // the template spells (a literal equal to a piece some write of this pass
   // masked, `admin` split out of a JSON secret) took the mask too. An input
-  // composed only of template text is public by provenance: only a whole
-  // recorded secret, or the needle mask, decides it. Its log line keeps the
-  // twin.
+  // composed only of template text is public by provenance: only the needle
+  // mask decides it (a whole recorded secret at any length, an embedded one
+  // from the floor). Its log line keeps the twin.
   const inputLogText = logTextOfLeaf(resolver, resolvedValue, context);
-  const positioned = composedOfTemplateText(value)
-    ? isRecordedSecretForLog(resolver, resolvedValue, context)
-    : inputLogText !== resolvedValue;
+  const positioned = !composedOfTemplateText(value) && inputLogText !== resolvedValue;
   if (
     context.recordedSecretValues &&
     (positioned || maskNeedlesForLog(resolver, resolvedValue, context) !== resolvedValue)
