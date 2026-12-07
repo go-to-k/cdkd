@@ -198,6 +198,51 @@ describe('what the review of go-to-k/cdkd#7804 found', () => {
     }
   );
 
+  it('an Fn::If around one statement still shows its reference as the intrinsic', async () => {
+    const deny = { ...st('sqs:DeleteQueue', '*'), Effect: 'Deny' };
+    const oldDoc = { Version: '2012-10-17', Statement: [deny] };
+    const newDoc = { Version: '2012-10-17', Statement: [deny, st('sqs:*', Q)] };
+    const template = {
+      Version: '2012-10-17',
+      Statement: [
+        deny,
+        { 'Fn::If': ['C', st('sqs:*', { 'Fn::GetAtt': ['Q', 'Arn'] }), { Ref: 'AWS::NoValue' }] },
+      ],
+    };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [qReplaced, policyRow(oldDoc, newDoc, template)],
+      records: records(oldDoc),
+    });
+    expect(result.broadening).toBe(true);
+    expect(result.rendered).not.toContain('CURQ');
+    expect(result.rendered).toContain('${Q.Arn}');
+  });
+
+  // The verdict reads the resolved values, never the display copies: here the
+  // display shows `Effect` as an intrinsic, which the classifier cannot read as
+  // Allow.
+  it('the verdict is not taken from the display copies', async () => {
+    const oldDoc = { Version: '2012-10-17', Statement: [st('sqs:SendMessage', 'arn:aws:sqs:::other')] };
+    const newDoc = {
+      Version: '2012-10-17',
+      Statement: [st('sqs:SendMessage', 'arn:aws:sqs:::other'), st('sqs:*', '*')],
+    };
+    const template = {
+      Version: '2012-10-17',
+      Statement: [
+        st('sqs:SendMessage', 'arn:aws:sqs:::other'),
+        { ...st('sqs:*', '*'), Effect: { 'Fn::Select': [0, ['Allow', { Ref: 'Q' }]] } },
+      ],
+    };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [qReplaced, policyRow(oldDoc, newDoc, template)],
+      records: records(oldDoc),
+    });
+    expect(result.broadening).toBe(true);
+  });
+
   // A literal equal to the stale value reads as the reference beside it, so
   // the table prints no row the verdict did not count.
   it('a literal equal to the stale ARN adds no table row', async () => {

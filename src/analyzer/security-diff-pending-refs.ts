@@ -44,7 +44,14 @@ export function pendingReferenceSides(
       // Only a value the intrinsic resolved to as a whole leaf is replaced: one
       // that resolved to a list or object (an `Fn::If` choosing a statement
       // list) keeps its resolved form, whose rows the table can still read.
-      if (!readsChanging(tpl) || isContainer(resolved)) return resolved;
+      if (!readsChanging(tpl)) return resolved;
+      if (isContainer(resolved)) {
+        // An `Fn::If` that chose a statement or a list: walk the branch whose
+        // shape the resolved value has, so the references inside it still show.
+        const branches = Object.hasOwn(tpl, 'Fn::If') ? ifBranches(tpl['Fn::If']) : [];
+        const branch = branches.find((b) => sameShape(b, resolved));
+        return branch === undefined ? resolved : walk(branch, resolved);
+      }
       if (resolved === undefined) return tpl;
       const key = JSON.stringify(resolved);
       if (!shownAs.has(key)) shownAs.set(key, tpl);
@@ -81,6 +88,15 @@ function isIntrinsic(value: unknown): value is Record<string, unknown> {
   if (!isPlainObject(value)) return false;
   const keys = Object.keys(value);
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
+}
+
+function ifBranches(args: unknown): unknown[] {
+  return Array.isArray(args) && args.length === 3 ? [args[1], args[2]] : [];
+}
+
+function sameShape(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length;
+  return isPlainObject(a) && isPlainObject(b) && !isIntrinsic(a) && sameKeys(a, b);
 }
 
 function isContainer(value: unknown): boolean {
