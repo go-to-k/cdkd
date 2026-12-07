@@ -40,6 +40,7 @@ import {
   withCcReadBackEmptyKeyRemovals,
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
+import { sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   apiGatewayV2DefinitionObject,
   isApiGatewayV2Import,
@@ -501,6 +502,8 @@ export async function updateInIdLogScope(
       if (split.reimport !== undefined) {
         await this.reimportApiGatewayV2(logicalId, physicalId, resourceType, split.reimport);
         reimported = true;
+        // The reimport wrote to AWS: a later read (#7799's retry) reads afresh.
+        liveModelRead = undefined;
       } else if (patch.length === 0) {
         // Only the write-only re-add touched the import keys: nothing changed.
         this.logger.debug(`No property changes detected for ${logicalId}, skipping update`);
@@ -547,14 +550,26 @@ export async function updateInIdLogScope(
     if (reRegistered !== undefined) {
       progressEvent = reRegistered;
     } else if (!(reimported && patch.length === 0)) {
-      // Start resource update
-      const updateResponse = await this.cloudControlClient.send(
-        new UpdateResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-          PatchDocument: JSON.stringify(patch),
-        })
-      );
+      // Start resource update. go-to-k/cdkd#7799: a synchronous model-validation
+      // refusal of a key the read model holds empty is re-sent once with the
+      // key removed; the live read happens only after that refusal.
+      const updateResponse = await sendWithEmptyKeyRetry({
+        patch,
+        desired: cleanProperties,
+        readLiveModel,
+        send: (ops) =>
+          this.cloudControlClient.send(
+            new UpdateResourceCommand({
+              TypeName: resourceType,
+              Identifier: physicalId,
+              PatchDocument: JSON.stringify(ops),
+            })
+          ),
+        onRetry: ({ key, constraint }) =>
+          idLog.debug(
+            `${logicalId}: Cloud Control refused the read-back empty ${key} (${constraint}); re-sending the update with remove /${key} (go-to-k/cdkd#7799)`
+          ),
+      });
 
       if (!updateResponse.ProgressEvent?.RequestToken) {
         throw new ProvisioningError(
