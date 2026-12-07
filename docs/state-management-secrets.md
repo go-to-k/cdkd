@@ -31,6 +31,7 @@ already hold them, use [`cdkd scrub`](cli-scrub.md). This page is part of
 | A template parameter declared `NoEcho: true` | `***` |
 | A custom resource response declared `NoEcho` | `***` |
 | The `Fn::Base64` encoding of a secret reference, such as EC2 `UserData` | `***` |
+| A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***` |
 | A value in which two secret values overlap, so no single reference renders it | `***` |
 
 A reference can be resolved again on the next deploy, so storing it costs
