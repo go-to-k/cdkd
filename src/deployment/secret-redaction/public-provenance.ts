@@ -59,66 +59,7 @@ export function composedOfTemplateText(node: unknown): boolean {
   return COMPOSING_INTRINSICS.has(key) && composedOfTemplateText(args);
 }
 
-/**
- * Intrinsics whose result is a FUNCTION of their operands alone: no condition
- * verdict, mapping, account or AZ list outside the property's own text.
- */
-const SELF_CONTAINED_INTRINSICS: ReadonlySet<string> = new Set([
-  'Fn::Join',
-  'Fn::Select',
-  'Fn::Split',
-  'Fn::Base64',
-  'Fn::Sub',
-  'Fn::Cidr',
-]);
-
-/** Pseudo parameters fixed for one stack's record (its region, account, name). */
-const STACK_FIXED_PSEUDO_PARAMETERS: ReadonlySet<string> = new Set([
-  'AWS::Region',
-  'AWS::AccountId',
-  'AWS::Partition',
-  'AWS::URLSuffix',
-  'AWS::StackName',
-  'AWS::StackId',
-]);
-
-/**
- * Is the value `node` resolves to FIXED by the node's own text (literals and
- * stack-fixed pseudo parameters through {@link SELF_CONTAINED_INTRINSICS})?
- * Then an unchanged node (its masked-property fingerprint) proves an unchanged
- * value. Narrower than {@link composedOfTemplateText}: an `Fn::If` verdict, a
- * mapping value or an AZ list can move while the node's text does not.
- *
- * go-to-k/cdkd#7847 review round 1: the diff reads a mask an older cdkd wrote
- * over such a value (an `Fn::Base64` of a literal) as unchanged, so the first
- * deploy after the upgrade sends nothing.
- */
-export function fixedByTemplateText(node: unknown): boolean {
-  if (typeof node === 'string') return dynamicReferenceTokens(node).length === 0;
-  if (node === null || typeof node !== 'object') return true;
-  if (Array.isArray(node)) return node.every(fixedByTemplateText);
-  const key = dispatchedIntrinsicKeyOf(node);
-  if (key === undefined) return Object.values(node).every(fixedByTemplateText);
-  const args = (node as Record<string, unknown>)[key];
-  if (key === 'Ref') return typeof args === 'string' && STACK_FIXED_PSEUDO_PARAMETERS.has(args);
-  if (key === 'Fn::Sub')
-    return subPlaceholdersAre(args, STACK_FIXED_PSEUDO_PARAMETERS, fixedByTemplateText);
-  return SELF_CONTAINED_INTRINSICS.has(key) && fixedByTemplateText(args);
-}
-
 function subComposedOfTemplateText(args: unknown): boolean {
-  return subPlaceholdersAre(args, undefined, composedOfTemplateText);
-}
-
-/**
- * An `Fn::Sub` whose text holds no reference, each placeholder a bound
- * variable `operand` accepts or a pseudo parameter (`pseudo`, else any).
- */
-function subPlaceholdersAre(
-  args: unknown,
-  pseudo: ReadonlySet<string> | undefined,
-  operand: (node: unknown) => boolean
-): boolean {
   const [text, variables] = Array.isArray(args) ? args : [args, undefined];
   if (typeof text !== 'string' || dynamicReferenceTokens(text).length > 0) return false;
   const bound =
@@ -129,9 +70,8 @@ function subPlaceholdersAre(
     const name = match[1]!.trim();
     if (Object.hasOwn(bound, name)) continue;
     if (!PSEUDO_PARAMETER.test(name) || name.includes('.')) return false;
-    if (pseudo !== undefined && !pseudo.has(name)) return false;
   }
-  return Object.values(bound).every(operand);
+  return Object.values(bound).every(composedOfTemplateText);
 }
 
 /**

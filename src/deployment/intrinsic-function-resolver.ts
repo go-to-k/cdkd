@@ -870,6 +870,14 @@ const noEchoValuesMemo = new WeakMap<
  * literal is: text either spells is no derived secret text.
  */
 function publicParameterValues(context: ResolverContext): readonly string[] {
+  // The candidates are memoized; the secret test reads the bag NOW, since a
+  // secret the pass records later may equal one (review round 2).
+  const secrets = context.recordedSecretValues;
+  const candidates = publicParameterCandidates(context);
+  return secrets === undefined ? candidates : candidates.filter((value) => !secrets.has(value));
+}
+
+function publicParameterCandidates(context: ResolverContext): readonly string[] {
   const memo = publicValuesMemo.get(context);
   if (memo !== undefined && memo.parameters === context.parameters) return memo.values;
   const values: string[] = [];
@@ -882,7 +890,6 @@ function publicParameterValues(context: ResolverContext): readonly string[] {
         parameters !== undefined && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
       for (const value of Array.isArray(bound) ? bound : [bound]) {
         if (typeof value !== 'string' || value === '') continue;
-        if (context.recordedSecretValues?.has(value) === true) continue;
         values.push(value);
       }
     }

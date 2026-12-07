@@ -29,8 +29,6 @@ import {
   type PublicReferenceOf,
 } from '../../deployment/masked-property-fingerprints/public-references.js';
 import type { ResourceState } from '../../types/state.js';
-import { fixedByTemplateText } from '../../deployment/secret-redaction/public-provenance.js';
-import { dispatchedIntrinsicKeyOf } from '../../deployment/secret-redaction/dispatched-intrinsic.js';
 
 /**
  * `desired` with each position the RECORD holds `***` masked too, for every
@@ -96,31 +94,11 @@ export async function maskUnmovedRedactionMasks(
     // A desired value already carrying a mask is the `NoEcho` comparison's,
     // unless the record masked the key WHOLE: a nested child's read of a
     // masked parameter plans as `a-***` against a stored `***` (#7050 review).
-    const maskedWhole = isMaskLeaf(current[key]);
-    if (holdsMaskLeaf(desired[key]) && !maskedWhole) continue;
+    if (holdsMaskLeaf(desired[key]) && !isMaskLeaf(current[key])) continue;
     // A desired side already masked wherever the record is (a `NoEcho`
     // comparison's `***` its value MAC proved) leaves nothing to mask, nor to
     // warn of (#7050 review).
     if (equalJson(maskedWhere(current[key], desired[key]), desired[key])) continue;
-    // go-to-k/cdkd#7847 review round 1: a WHOLE mask an older cdkd wrote over
-    // an `Fn::Base64` its template text alone fixes (over-masked by the
-    // value-keyed twin) stands for an unchanged value while that text's
-    // fingerprint holds: no input exists to move. Read as unchanged, or the
-    // first deploy after the upgrade sends it (an EC2 `UserData` stops and
-    // starts the instance). The record keeps the mask until a real change
-    // rewrites it. Only `Fn::Base64`, the over-masked shape: any other mask
-    // over template text (a custom resource's `ServiceToken`) is compared.
-    if (maskedWhole && isTemplateTextEncoding(rawDesired[key])) {
-      const fingerprint = fingerprints.get(key);
-      if (
-        fingerprint !== undefined &&
-        fingerprint !== REFUSED_FINGERPRINT &&
-        maskedPropertyFingerprint(rawDesired[key]) === fingerprint
-      ) {
-        (out ??= { ...desired })[key] = SECRET_MASK;
-      }
-      continue;
-    }
     // The template's value spells a reference, or reads one through a
     // parameter or attribute: either way the fingerprints below are the proof.
     if (
@@ -203,16 +181,6 @@ export async function maskUnmovedRedactionMasks(
     (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
   }
   return out ?? desired;
-}
-
-/** An `Fn::Base64` call whose value its template text alone fixes (go-to-k/cdkd#7847). */
-function isTemplateTextEncoding(value: unknown): boolean {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    dispatchedIntrinsicKeyOf(value) === 'Fn::Base64' &&
-    fixedByTemplateText(value)
-  );
 }
 
 /** Does the template value read a parameter, an attribute or an import (an intrinsic call)? */

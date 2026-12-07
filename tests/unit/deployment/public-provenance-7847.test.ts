@@ -20,12 +20,8 @@ import {
 import {
   composedOfTemplateText,
   echoesPublicProperty,
-  fixedByTemplateText,
 } from '../../../src/deployment/secret-redaction/public-provenance.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { ResourceState } from '../../../src/types/state.js';
-import { maskUnmovedRedactionMasks } from '../../../src/analyzer/diff-calculator/redaction-masks.js';
-import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
 import {
   DISPATCH_ORDER,
   dispatchedIntrinsicKeyOf,
@@ -207,56 +203,6 @@ describe('dispatchedIntrinsicKeyOf (go-to-k/cdkd#7847 review)', () => {
   });
 });
 
-describe('fixedByTemplateText (go-to-k/cdkd#7847 review round 1)', () => {
-  it.each<[string, unknown, boolean]>([
-    ['a literal', 'abc', true],
-    ['a Join over literals', { 'Fn::Join': ['-', ['a', 'b']] }, true],
-    ['a Sub over the region', { 'Fn::Sub': '${AWS::Region}-x' }, true],
-    ['a Sub over notification ARNs', { 'Fn::Sub': '${AWS::NotificationARNs}' }, false],
-    ['the stack name', { Ref: 'AWS::StackName' }, true],
-    ['a parameter', { Ref: 'Plain' }, false],
-    ['an If (its verdict can move)', { 'Fn::If': ['C', 'a', 'b'] }, false],
-    ['a mapping lookup (the mapping can move)', { 'Fn::FindInMap': ['M', 'a', 'b'] }, false],
-    ['an AZ list', { 'Fn::GetAZs': '' }, false],
-    ['a multi-key Sub over a parameter', { 'Fn::Sub': '${Plain}', Note: 'x' }, false],
-    ['a dynamic reference', '{{resolve:ssm:/p}}', false],
-  ])('%s', (_label, node, expected) => {
-    expect(fixedByTemplateText(node)).toBe(expected);
-  });
-});
-
-describe('a mask an older cdkd wrote over a template-text Fn::Base64 (go-to-k/cdkd#7847 review round 1)', () => {
-  const template = { 'Fn::Base64': 'admin' };
-  const record = (fingerprint: string): ResourceState =>
-    ({
-      physicalId: 'p',
-      resourceType: 'AWS::SSM::Parameter',
-      properties: { Enc: '***', Token: '***' },
-      maskedPropertyFingerprints: { Enc: fingerprint, Token: maskedPropertyFingerprint('arn:new') },
-    }) as unknown as ResourceState;
-  const plan = (fingerprint: string, raw: unknown): Promise<Record<string, unknown>> =>
-    maskUnmovedRedactionMasks(
-      record(fingerprint),
-      { Enc: raw, Token: 'arn:new' },
-      { Enc: '***', Token: '***' },
-      { Enc: b64('admin'), Token: 'arn:new' },
-      Object.assign(async () => undefined, {})
-    );
-
-  it('is unchanged while the fingerprint of its text holds', async () => {
-    expect((await plan(maskedPropertyFingerprint(template), template))['Enc']).toBe('***');
-  });
-
-  it('is a change once the text moved', async () => {
-    const moved = { 'Fn::Base64': 'admin-2' };
-    expect((await plan(maskedPropertyFingerprint(template), moved))['Enc']).toBe(b64('admin'));
-  });
-
-  it('only for an Fn::Base64: a masked literal (a ServiceToken) is compared', async () => {
-    expect((await plan(maskedPropertyFingerprint(template), template))['Token']).toBe('arn:new');
-  });
-});
-
 describe('a public parameter value is no derived secret text (go-to-k/cdkd#7847 review round 1)', () => {
   const password = { 'Fn::Select': [7, { 'Fn::Split': ['"', JSON_REF] }] };
   async function derivedWith(inherited: boolean): Promise<ReadonlySet<string>> {
@@ -269,6 +215,18 @@ describe('a public parameter value is no derived secret text (go-to-k/cdkd#7847 
 
   it('in a top-level stack, a piece its value spells is public', async () => {
     expect([...(await derivedWith(false))]).not.toContain('hunter22zz');
+  });
+
+  it('a parameter equal to a secret the pass records LATER is not public (review round 2)', async () => {
+    const ctx = contextFor();
+    ctx.parameters = { Plain: '{"username":"admin","password":"hunter22zz"}' };
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    // A first derived value: the public-parameter list is read here, before
+    // the JSON secret is recorded.
+    await resolver.resolve({ 'Fn::Base64': TINY_REF }, ctx);
+    await resolver.resolve(password, ctx);
+    expect(ctx.recordedSecretValues.has(ctx.parameters['Plain'] as string), 'premise').toBe(true);
+    expect([...derivedSecretTextOf(ctx.recordedSecretValues)]).toContain('hunter22zz');
   });
 
   it('in a nested child (an inherited bag), its parameters are not public', async () => {

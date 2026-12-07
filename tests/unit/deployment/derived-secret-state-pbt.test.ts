@@ -46,7 +46,7 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { credentialFor, dispatchedIntrinsics, floorRunsOf } from './_credential-log-harness.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
-import { maskedPropertyFingerprintsFor } from '../../../src/deployment/masked-property-fingerprints/records.js';
+import { REFUSED_FINGERPRINT } from '../../../src/deployment/masked-property-fingerprints/core.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const quiet = (): Record<string, unknown> => ({
@@ -1018,46 +1018,58 @@ describe('public text beside a secret persists as sent (go-to-k/cdkd#7847)', () 
     expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
   });
 
-  it('a mask an older cdkd wrote over such an encoding is no UPDATE after the upgrade (review round 1)', async () => {
-    // The record an older cdkd wrote: `***` at each over-masked encoding, with
-    // the masked-property fingerprint of its template value. Sending the
-    // encoding again would stop / start an EC2 instance for its `UserData`.
+  /**
+   * The record the pre-#7847 binary wrote for the over-masked encodings:
+   * `***`, with the refused fingerprint it stamps on a key whose template
+   * value holds text a secret also spells (or, from a pre-#4451 writer, no
+   * fingerprint at all).
+   */
+  function oldBinaryRecord(h: Harness, fingerprint: 'refused' | 'none'): void {
+    for (const id of ['R', 'R2']) {
+      const record = h.state()!.resources[id]!;
+      record.properties = { ...record.properties, Enc: '***', EncSelect: '***', EncSub: '***' };
+      const rest = { ...(record.maskedPropertyFingerprints ?? {}) };
+      for (const key of ['Enc', 'EncSelect', 'EncSub']) {
+        if (fingerprint === 'refused') rest[key] = REFUSED_FINGERPRINT;
+        else delete rest[key];
+      }
+      record.maskedPropertyFingerprints = rest;
+    }
+  }
+
+  it('an older binary over-mask: one UPDATE per resource after the upgrade, then a no-op (review round 2)', async () => {
     const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['json-base64']!) };
     const h = harness();
     expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
-    for (const id of ['R', 'R2']) {
-      const record = h.state()!.resources[id]!;
-      const legacy = { ...record.properties, Enc: '***', EncSelect: '***', EncSub: '***' };
-      record.properties = legacy;
-      record.maskedPropertyFingerprints = {
-        ...(record.maskedPropertyFingerprints ?? {}),
-        ...maskedPropertyFingerprintsFor(legacy, templateOf(c, 'one').Resources[id]!.Properties!),
-      };
-    }
-    const kept = (): unknown =>
-      ['R', 'R2'].map((id) => {
-        const record = h.state()!.resources[id]!;
-        return [record.properties, record.maskedPropertyFingerprints];
-      });
-    const before = JSON.stringify(kept());
-    const updates = h.provider.update.mock.calls.length;
-    const creates = h.provider.create.mock.calls.length;
+    oldBinaryRecord(h, 'refused');
+    const updatesOf = (): string[] => h.provider.update.mock.calls.map((call) => String(call[0]));
+    const before = updatesOf().length;
     expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
-    expect(h.provider.update.mock.calls.length - updates, 'provider updates').toBe(0);
-    expect(h.provider.create.mock.calls.length - creates, 'provider creates').toBe(0);
-    // Nothing was sent, so the record keeps its mask (and its fingerprint)
-    // until a real change; only the input fingerprints are backfilled (#4543).
-    expect(JSON.stringify(kept())).toBe(before);
-    // A real edit of that text is still sent, and rewrites the record.
+    // The accepted cost: the encoding is sent once (an EC2 `UserData` may
+    // stop and start its instance), and the record is unmasked.
+    expect(updatesOf().slice(before).sort()).toEqual(['R', 'R2']);
+    expect(h.state()!.resources['R']!.properties['Enc']).toBe(b64('admin'));
+    const after = updatesOf().length;
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    expect(updatesOf().length - after, 'the second deploy is a no-op').toBe(0);
+  });
+
+  it('an older binary over-mask with no fingerprint and an edit: the edit is sent (review round 2)', async () => {
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['json-base64']!) };
+    const h = harness();
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    oldBinaryRecord(h, 'none');
     const edited: Case = {
       ...c,
       properties: { ...structuredClone(c.properties), Enc: { 'Fn::Base64': 'admin-2' } },
     };
-    const sentBefore = h.provider.update.mock.calls.length;
+    const before = h.provider.update.mock.calls.length;
     expect((await h.deploy(templateOf(edited, 'one'))).ok).toBe(true);
-    expect(h.provider.update.mock.calls.length - sentBefore).toBe(2);
+    expect(h.provider.update.mock.calls.length - before).toBe(2);
+    expect(h.sent('R')?.['Enc']).toBe(b64('admin-2'));
     expect(h.state()!.resources['R']!.properties['Enc']).toBe(b64('admin-2'));
   });
+
 
   it('a multi-key intrinsic is read as the resolver dispatches it, by every walker (review round 1)', async () => {
     const sm = '{{resolve:secretsmanager:pbt-7844-a}}';
