@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { type SiteRow, loadReport } from '../../../scripts/gen-provider-replace-branches.ts';
+import { type LoadedReport, type SiteRow, loadReport } from '../../../scripts/gen-provider-replace-branches.ts';
 import {
   EXCEPTIONS,
   FLOORS,
@@ -33,6 +33,12 @@ import {
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.ts';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
+
+// The replace-branch walk over every provider is this file's one heavy input:
+// walk the real tree once and hand the same result to both real-tree cases.
+// Neither mutates it (the SNS case maps the rows into a new array).
+let realReport: LoadedReport | undefined;
+const loadRealReport = (): LoadedReport => (realReport ??= loadReport());
 const GATE_FILE = 'src/deployment/deploy-engine/replacement/delete-replaced.ts';
 
 const GATE_SOURCE = `
@@ -214,7 +220,7 @@ describe('replaced-delete-deferral: unreached replace rows do not cover their fu
     'scanTree: an SNS replace row the deploy no longer reaches leaves its this.delete( an own-delete site',
     () => {
       const sns = 'src/provisioning/providers/sns-subscription-provider.ts';
-      const rows = loadReport().report.sites.map((r) =>
+      const rows = loadRealReport().report.sites.map((r) =>
         r.file === sns ? { ...r, triggers: [{ property: 'TopicArn', verdict: 'replacement' as const }] } : r
       );
       const scan = scanTree(REPO_ROOT, rows);
@@ -287,7 +293,9 @@ describe('replaced-delete-deferral: the real tree', () => {
   it(
     'every site is reviewed, no exception is stale, and every shape is at its floor',
     () => {
-      const scan = scanTree();
+      // The same path as the CI check (`scanTree()`), including its refusal of
+      // an unresolved walk; only the walk itself is the shared one.
+      const scan = scanTree(REPO_ROOT, undefined, loadRealReport);
       expect(audit(scan.sites)).toEqual([]);
       expect(floorFailures(scan)).toEqual([]);
       for (const shape of SHAPES) {

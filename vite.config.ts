@@ -106,6 +106,11 @@ export default defineConfig({
   },
 
   test: {
+    // TypeScript through an external ESM re-export instead of Vitest's CJS
+    // interop Proxy, whose trap on every `ts.*` access slowed the scripts' AST
+    // walkers ~5x (the slowest script suites); see tests/typescript-v6-binding.mjs.
+    alias: [{ find: /^typescript-v6$/, replacement: resolve(__dirname, 'tests/typescript-v6-binding.mjs') }],
+    server: { deps: { external: [/tests\/typescript-v6-binding\.mjs$/] } },
     globals: true,
     environment: 'node',
     setupFiles: ['./tests/setup.ts'],

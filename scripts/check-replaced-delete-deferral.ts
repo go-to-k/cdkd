@@ -98,7 +98,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // `typescript-v6` is an npm alias of typescript@6 (see gen-property-coverage.ts).
 import ts from 'typescript-v6';
-import { loadReport, type SiteRow } from './gen-provider-replace-branches.ts';
+import { type LoadedReport, loadReport, type SiteRow } from './gen-provider-replace-branches.ts';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -884,8 +884,15 @@ export interface TreeScan {
   readonly ownDeleteCalls: number;
 }
 
-/** The scan of the real tree under `root`. */
-export function scanTree(root: string = REPO_ROOT, rows?: readonly SiteRow[]): TreeScan {
+/**
+ * The scan of the real tree under `root`. `load` is the replace-branch walk
+ * (the costly part); a test passes a memoised `loadReport` to walk once per file.
+ */
+export function scanTree(
+  root: string = REPO_ROOT,
+  rows?: readonly SiteRow[],
+  load: () => LoadedReport = loadReport
+): TreeScan {
   const rel = (path: string): string => relative(root, path).split(sep).join('/');
   const files = listTs(join(root, 'src')).map((path) => ({ file: rel(path), text: readFileSync(path, 'utf8') }));
   const sites: Site[] = [];
@@ -907,7 +914,7 @@ export function scanTree(root: string = REPO_ROOT, rows?: readonly SiteRow[]): T
   }
   let replaceRows = rows;
   if (replaceRows === undefined) {
-    const loaded = loadReport();
+    const loaded = load();
     // A provider the walk could not resolve would drop out of the shape silently.
     if (loaded.unresolved.length > 0) {
       throw new Error(`the replace-branch walk could not resolve: ${loaded.unresolved.join(', ')}`);
