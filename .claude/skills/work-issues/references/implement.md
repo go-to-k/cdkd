@@ -77,10 +77,11 @@ done                                                               # RIGHT
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).
-- **A RECURRENCE closes the CLASS, not a second instance** — the issue names
-  `recurrence of #N`, or `gh issue list --state all --search '<root-cause
-  concept>'` finds a closed one (`filing.md`). Both instances share a mechanism
-  (e.g. a match by VALUE that ignores where the value came from), so a fix
+- **A RECURRENCE, or a sibling the fix or its review turns up, closes the
+  CLASS** — the issue names `recurrence of #N`, or `gh issue list --state all
+  --search '<root-cause concept>'` finds a closed one (`filing.md`). A
+  name/doc pattern deciding what is covered is a hand list: the check is a
+  ratchet over every new input. Instances share a mechanism, so a fix
   keyed on this instance's shape leaves the third open. The PR owes three
   things, named in its body:
   1. **The mechanism changed**, so the class cannot occur: decide on the
