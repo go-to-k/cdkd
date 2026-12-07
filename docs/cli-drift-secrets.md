@@ -142,8 +142,9 @@ The two flags treat the masked property like this:
 
 For a custom-resource value, deploy a change to the stack once: the save
 names the position, and the property is then listed as not compared. For a
-derived secret, a `cdkd deploy` that writes the record records the position
-(`derivedSecretLeaves`), and the property is then listed as `derivedSecret`.
+derived secret, deploy a change to the resource once: the save records the
+position (`derivedSecretLeaves`), and the property is then listed as
+`derivedSecret`.
 
 When `--revert` refused because AWS reports nothing at the property, the
 custom resource has to supply the value again. Change a property of the custom

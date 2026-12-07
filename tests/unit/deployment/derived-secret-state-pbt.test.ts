@@ -440,18 +440,20 @@ function templateOf(c: Case, sibling: string, extra?: unknown): CloudFormationTe
       Src: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: 'src-topic' } },
       R: {
         Type: 'AWS::SSM::Parameter',
+        Properties: { ...structuredClone(c.properties), Sibling: sibling },
+        DependsOn: ['Src'],
+      },
+      // A second reader, provisioned after R: the successful update that adds
+      // a derived value, then the update that fails, so R's successful update
+      // is rolled back (the replay restore). R's baseline replays only where
+      // it holds no mask (a mask refuses the replay, `refuseMaskedReplayBaseline`).
+      R2: {
+        Type: 'AWS::SSM::Parameter',
         Properties: {
           ...structuredClone(c.properties),
           Sibling: sibling,
           ...(extra !== undefined && { Extra: structuredClone(extra) }),
         },
-        DependsOn: ['Src'],
-      },
-      // A second reader, provisioned after R: its update is the one that
-      // fails, so R's successful update is rolled back (the replay restore).
-      R2: {
-        Type: 'AWS::SSM::Parameter',
-        Properties: { ...structuredClone(c.properties), Sibling: sibling },
         DependsOn: ['R'],
       },
     },
@@ -763,6 +765,8 @@ interface CaseOutcome {
   readonly derivedPaths: string[];
   /** Public values the create persisted other than as sent (NoPublicMask). */
   readonly maskedPublic: string[];
+  /** The R/R2 step's rollback replayed R's update (a second `update` call for R). */
+  readonly replayedR: boolean;
 }
 
 async function runCase(c: Case): Promise<CaseOutcome> {
@@ -770,6 +774,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   const first = await h.deploy(templateOf(c, 'one'));
   const created = first.ok;
   let redeploy: CaseOutcome['redeploy'];
+  let replayedR = false;
   const unclassified = created ? unmaskedDerivedLeaves(h.state()) : [];
   const derivedPathsOfCreate = created ? derivedPathsOf(h.state(), 'R') : [];
   const maskedPublic = created ? maskedPublicValues(c, h) : [];
@@ -784,11 +789,16 @@ async function runCase(c: Case): Promise<CaseOutcome> {
       before,
       after: recordsOf(h.state()),
     };
-    // A SUCCESSFUL update that sends a new derived value (the update save).
+    // A SUCCESSFUL update that sends a new derived value to R2 (the update save).
     await h.deploy(templateOf(c, 'two', EXTRA));
     // Both readers edited; R's update succeeds and R2's FAILS: the journal,
     // and the rollback replay that restores R.
+    const rUpdates = (): number =>
+      h.provider.update.mock.calls.filter((call) => call[0] === 'R').length;
+    const before4 = rUpdates();
     await h.deploy(templateOf(c, 'three', EXTRA), ['R2']);
+    // R's forward update, then the rollback's replay of it.
+    replayedR = rUpdates() - before4 >= 2;
   }
   const wrote = new Set(h.artifacts.written.map((a) => a.where));
   if (h.artifacts.written.some((a) => a.where === 'state.json' && a.json.includes('"observedProperties"'))) {
@@ -796,6 +806,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   }
   return {
     wrote,
+    replayedR,
     maskedPublic,
     unclassified,
     derivedPaths: created ? derivedPathsOfCreate : [],
@@ -889,6 +900,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     const reachedSources = new Map<string, number>();
     let createdCases = 0;
     const reachedShapes = new Map<string, number>();
+    let replayedCases = 0;
     const reachedPaths = new Map<string, number>();
     await fc.assert(
       fc.asyncProperty(caseArb(4), async (c) => {
@@ -906,6 +918,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
         }
         if (outcome.redeploy !== undefined) {
           createdCases += 1;
+          if (outcome.replayedR) replayedCases += 1;
           if (c.shape !== undefined) reachedShapes.set(c.shape, (reachedShapes.get(c.shape) ?? 0) + 1);
           const { creates, updates, before, after } = outcome.redeploy;
           if (creates + updates !== 0 || before !== after) {
@@ -925,6 +938,10 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     for (const s of SOURCES) {
       expect(reachedSources.get(s.id) ?? 0, `${s.id} reached`).toBeGreaterThanOrEqual(10);
     }
+    // The partial-failure step really replays R (the restore path is written).
+    expect(replayedCases, 'cases whose rollback replayed R').toBeGreaterThanOrEqual(
+      Math.floor(NUM_RUNS / 20)
+    );
     for (const shape of Object.keys(OVER_MASK_SHAPES)) {
       expect(reachedShapes.get(shape) ?? 0, `${shape} shape created`).toBeGreaterThanOrEqual(10);
     }

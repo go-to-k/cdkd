@@ -189,6 +189,10 @@ export function recordDerivedSecretText(
   const noEchoNames = new Set(noEcho.keys());
   const readsNoEcho = (n: object): boolean =>
     noEchoNames.size > 0 && readsNoEchoSource(n, { parameters: noEchoNames });
+  // The derived walk runs only for a value that consumed a secret reference
+  // (its outermost call carries the stamp) or reads a `NoEcho` parameter: a
+  // stack that merely DECLARES one walks nothing more per value.
+  if (secretReferencesConsumedBy(secrets, node).size === 0 && !readsNoEcho(node)) return;
   if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   // A leaf is a needle only where it carries the secret's text (a run of it
   // at the needle floor, or the whole of a shorter one): a list's other

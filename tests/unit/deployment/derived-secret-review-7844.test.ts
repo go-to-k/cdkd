@@ -29,7 +29,9 @@ import { markWrittenFromDeployedTemplate } from '../../../src/deployment/masked-
 import {
   derivesTransformedSecret,
   flattenDerivedSecretText,
+  recordDerivedSecretText,
 } from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
+import { derivedSecretTextOf } from '../../../src/deployment/secret-redaction/consumed-references.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import { secretNameNeedlesOf } from '../../../src/deployment/secret-name-needles.js';
 
@@ -273,6 +275,18 @@ describe('I: a pass that consumed no secret walks nothing (go-to-k/cdkd#7844 rev
   it('derivesTransformedSecret and the last persist pass return before reading the value', () => {
     expect(derivesTransformedSecret(untouchable, new Map())).toBe(false);
     expect(flattenDerivedSecretText(untouchable, new Map())).toBe(untouchable);
+  });
+
+  it('a NoEcho parameter declared but not read by the value records nothing and never reads the result', () => {
+    const bag = new Map<string, string>();
+    recordDerivedSecretText(
+      { 'Fn::Split': ['-', 'plain-a-b'] },
+      untouchable,
+      bag,
+      true,
+      () => new Map([['Np', ['np-value-7844']]])
+    );
+    expect(derivedSecretTextOf(bag).size).toBe(0);
   });
 });
 
