@@ -238,6 +238,7 @@ const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([
   ['providers/lambda-event-invoke-config-provider.ts:qualifier !== \'$LATEST\'', 'shapes the request (unqualified for $LATEST), not a response member'],
   ['providers/scheduler-schedule/read-state.ts:response.GroupName !== \'default\'', 'elides the default group unless the record declares it (documented at the site)'],
   ['providers/iam-role-provider.ts:sibling.resourceType !== \'AWS::IAM::Policy\'', 'a template resource type, not an SDK response member'],
+  ['providers/glue/table-read.ts:switch (identity.reason)', 'cdkd\'s own resolveTableIdentity result (glue/names.ts), not an SDK response member: picks the import refusal message'],
   ['providers/apigatewayv2/api.ts:resp.ProtocolType === \'HTTP\'', 'CorsConfiguration exists only on HTTP APIs (AWS refuses it on WEBSOCKET); AWS always reports ProtocolType'],
   ['providers/apigatewayv2/api.ts:resp.ProtocolType === \'WEBSOCKET\'', 'the selection expressions are WEBSOCKET-only; on HTTP they are AWS-managed defaults'],
   ['providers/apigatewayv2/authorizer.ts:resp.AuthorizerType === \'JWT\'', 'JWT and REQUEST are every value the SDK names; each arm reads its own members'],
