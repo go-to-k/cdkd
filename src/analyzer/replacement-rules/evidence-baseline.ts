@@ -5,9 +5,8 @@
  * hand rule decides it. Each keeps today's in-place update, which fails loudly
  * where AWS refuses the change and loses no data.
  *
- * Every row here was measured on go-to-k/cdkd#7083, and its comment says why
- * neither `replace` nor `update` describes the whole property, except a row
- * whose comment says it is not yet measured. The spec is not
+ * Every row here was measured (go-to-k/cdkd#7083, #7821), and its comment says
+ * why neither `replace` nor `update` describes the whole property. The spec is not
  * trusted on its own: on #7070, 12 of 14 probed rows updated in place. A new
  * candidate (after a spec update) is measured and recorded in
  * `REPLACEMENT_EVIDENCE` as `replace` or `update`, or lands here with such a
@@ -16,9 +15,12 @@
  * an unsettled candidate. Read by that test and the generator only.
  */
 export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new Set([
-  // NOT yet measured: a new candidate of @aws-cdk/aws-service-spec 0.1.239
-  // (a new service). It keeps the in-place update until an A/B records a
-  // `replace` or `update` row in `REPLACEMENT_EVIDENCE` (go-to-k/cdkd#7821).
+  // Measured on #7821 (CloudFormation): the registry schema's enum for this
+  // member holds ONE value (CUSTOM), so no change of it can be deployed.
+  // CUSTOM -> RULE_BASED was refused at change-set validation ("RULE_BASED is
+  // not a valid enum value. Supported values: [CUSTOM]"), with the product id
+  // unchanged (czgjt3h1zn). There is no replace or update to record; the
+  // spec's other value (RULE_BASED) is not yet accepted by the service.
   'AWS::APIPortal::Product#ApiSelectionConfiguration.ApiSelectionMode',
   // Measured on #7083 (Cloud Control): a member change applies in place
   // (SMB MountOptions Version AUTOMATIC -> SMB3), while DataSync refuses an
