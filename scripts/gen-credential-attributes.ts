@@ -11,8 +11,9 @@
  *
  * SOURCE: `@aws-cdk/aws-service-spec` (the pinned devDependency
  * `gen-getatt-attributes.ts` reads). Every attribute path whose last name
- * segment matches {@link CREDENTIAL_NAME_PATTERN}, {@link URL_NAME_PATTERN} or
- * {@link ONE_TIME_CODE_NAME_PATTERN} (the attribute name, and each struct member of its value), or whose spec
+ * segment matches {@link CREDENTIAL_NAME_PATTERN}, {@link URL_NAME_PATTERN},
+ * {@link ONE_TIME_CODE_NAME_PATTERN} or {@link ENROLLMENT_CODE_NAME_PATTERN}
+ * (the attribute name, and each struct member of its value), or whose spec
  * documentation matches {@link CREDENTIAL_DOC_PATTERN}, and every free-form
  * map / json value,
  * must carry a reviewed row in
@@ -68,27 +69,39 @@ export const CREDENTIAL_NAME_PATTERN =
 export const URL_NAME_PATTERN = /url|(?<!sec)uri|webhook/i;
 
 /**
- * A name segment for a one-time or enrollment code: a WorkSpaces Thin Client
+ * A name segment for a one-time code: a WorkSpaces Thin Client
  * `ActivationCode` registers a device to the environment (go-to-k/cdkd#7829).
- * Every match needs a row, like the other name arms. `otp` is matched only
- * as a PascalCase word (`Otp` / `OTP` not followed by a lowercase letter, or
- * a leading lowercase `otp`): a case-insensitive `otp` runs across word
- * boundaries in `SnapshotPolicy`, `SpotPrice`, `RootPrefix`, `IoTPolicy` and
- * every other name in the spec that contains it, none of them a code.
+ * Every match needs a row, like the other name arms. `otp` (and `totp` /
+ * `hotp`) is matched only as a word: `Otp` / `OTP`, `Totp` / `Hotp` /
+ * `TOTP`, a leading lowercase `otp` / `totp` / `hotp`, none followed by a
+ * lowercase letter, or a snake_case `_otp_` segment. A case-insensitive `otp`
+ * runs across word boundaries in `SnapshotPolicy`, `SpotPrice`, `RootPrefix`,
+ * `IoTPolicy` and every other name in the spec that contains it, none of
+ * them a code.
  */
 export const ONE_TIME_CODE_NAME_PATTERN =
-  /[Aa]ctivation|ACTIVATION|[Pp]asscode|PASSCODE|O(?:tp|TP)(?![a-z])|^otp(?![a-z])/;
+  /[Aa]ctivation|ACTIVATION|[Pp]asscode|PASSCODE|(?:O(?:tp|TP)|[TH](?:otp|OTP)|^[th]?otp)(?![a-z])|(?:^|_)[th]?otp(?:_|$)/;
+
+/**
+ * A name segment for a code that enrolls or pairs a client or device: a
+ * registration, enrollment or pairing code (go-to-k/cdkd#7829). Only with
+ * `code` after it: `registration` alone names ARNs, ids and states
+ * (`RegistrationArn`, `RegistrationState`), and `key` / `token` / `secret`
+ * already match {@link CREDENTIAL_NAME_PATTERN}.
+ */
+export const ENROLLMENT_CODE_NAME_PATTERN = /(?:registration|enrol{1,2}ment|pairing)_?code/i;
 
 /**
  * Spec documentation that says the value must be held as a secret ("Treat the
- * URL as a credential", go-to-k/cdkd#7823; "treat it as sensitive", "must be
- * kept secret", go-to-k/cdkd#7829): such a path needs a row whatever its name.
- * Narrow on purpose: words like "credential", "secret" or "sensitive" alone in
- * a description mostly describe the resource ("the ARN of the secret",
+ * URL as a credential", go-to-k/cdkd#7823; "treat it as sensitive", "is
+ * confidential", "must be kept secret", "keep your activation code secret",
+ * go-to-k/cdkd#7829): such a path needs a row whatever its name. Narrow on
+ * purpose: words like "credential", "secret" or "sensitive" alone in a
+ * description mostly describe the resource ("the ARN of the secret",
  * "case-sensitive", "sensitive data discovery"), not the value.
  */
 export const CREDENTIAL_DOC_PATTERN =
-  /\bas (?:an? )?(?:credential|secret|password|sensitive)s?\b|\b(?:is|are) (?:an? )?(?:secret|sensitive)\b|\b(?:kept|keep (?:it|this|them|the \w+)) (?:secret|confidential)\b/i;
+  /\bas (?:an? )?(?:credential|secret|password|sensitive|confidential)s?\b|\b(?:is|are) (?:an? )?(?:secret|sensitive|confidential)\b|\b(?:kept|keep (?:it|them|(?:this|the|your) (?:\w+ )?\w+)) (?:secret|confidential)\b/i;
 
 /**
  * Whether a path, by its last name segment or its spec documentation, may
@@ -100,6 +113,7 @@ export function needsCredentialReview(path: string, documentation?: string): boo
     CREDENTIAL_NAME_PATTERN.test(leaf) ||
     URL_NAME_PATTERN.test(leaf) ||
     ONE_TIME_CODE_NAME_PATTERN.test(leaf) ||
+    ENROLLMENT_CODE_NAME_PATTERN.test(leaf) ||
     (documentation !== undefined && CREDENTIAL_DOC_PATTERN.test(documentation))
   );
 }

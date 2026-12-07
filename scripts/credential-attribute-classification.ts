@@ -1681,6 +1681,12 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::WorkSpaces::ConnectionAlias.Associations[].ConnectionIdentifier', not(ID)],
     ['AWS::WorkSpaces::ConnectionAlias.ConnectionAliasState', not(STATUS)],
     [
+      'AWS::WorkSpaces::Directory.RegistrationCode',
+      not(
+        'locates the directory for the WorkSpaces client and is sent to users in the invitation email; each user still signs in with their own directory credentials (#7829)'
+      ),
+    ],
+    [
       'AWS::WorkSpacesThinClient::Environment.ActivationCode',
       credential(
         'the device activation code: whoever holds it registers a device to the environment (#7829)'

@@ -56,22 +56,39 @@ describe('deriveCredentialAttributes', () => {
   });
 
   it('demands a row for an activation code, passcode or OTP name, not for a name that only spells "otp" across words (go-to-k/cdkd#7829)', () => {
+    // Each matches only this arm (no `key`, `secret`, `url`, ... in them).
     const named = [
       'ActivationCode',
       'DevicePasscode',
       'OtpSeed',
       'MfaOTP',
-      'otpUri2',
-      'TotpSecretRef',
+      'otpSeed',
       'Otp',
+      'TotpSeed',
+      'TotpCode',
+      'MfaTotp',
+      'HotpCounter',
+      'MfaTOTP',
+      'totpCode',
+      'user_otp',
+      'mfa_totp_seed',
+      'otp',
     ];
     // Names the real spec carries (or could): `otp` inside them is not a word.
-    const across = ['SnapshotPolicyId', 'SpotPrice', 'RootPrefix', 'IoTPolicy', 'PingSlotPeriod'];
+    const across = [
+      'SnapshotPolicyId',
+      'SpotPrice',
+      'RootPrefix',
+      'IoTPolicy',
+      'PingSlotPeriod',
+      'HotplugEnabled',
+      'user_hotpath',
+      'Hotpot',
+    ];
     const resource = {
       cloudFormationType: 'AWS::X::Y',
       attributes: Object.fromEntries([...named, ...across].map((n) => [n, str])),
     };
-    // `otpUri2` and `TotpSecretRef` also match other arms; the rest only this one.
     expect(matchedCredentialPaths([resource], noStructs).matched).toEqual(
       named.map((n) => `AWS::X::Y.${n}`).sort()
     );
@@ -83,11 +100,34 @@ describe('deriveCredentialAttributes', () => {
     ).toThrow(/AWS::X::Y\.OtpSeed reads like it may hold a credential/);
   });
 
+  it('demands a row for a registration, enrollment or pairing code, not for other registration names (go-to-k/cdkd#7829)', () => {
+    const named = [
+      'RegistrationCode',
+      'EnrollmentCode',
+      'EnrolmentCode',
+      'PairingCode',
+      'DevicePairingCode',
+      'pairing_code',
+    ];
+    const other = ['RegistrationArn', 'RegistrationState', 'RegistrationId', 'PairingMode'];
+    const resource = {
+      cloudFormationType: 'AWS::X::Y',
+      attributes: Object.fromEntries([...named, ...other].map((n) => [n, str])),
+    };
+    expect(matchedCredentialPaths([resource], noStructs).matched).toEqual(
+      named.map((n) => `AWS::X::Y.${n}`).sort()
+    );
+  });
+
   it.each([
     'Treat this value as sensitive.',
     'The code must be kept secret.',
     'Keep the token confidential.',
     'Keep it secret.',
+    'Keep this value secret.',
+    'Keep your activation code secret.',
+    'Treat it as confidential.',
+    'The code is confidential.',
   ])('demands a row for a member documented "%s" (go-to-k/cdkd#7829)', (documentation) => {
     const resource = {
       cloudFormationType: 'AWS::X::Y',
@@ -101,6 +141,8 @@ describe('deriveCredentialAttributes', () => {
     'Follows the format us-east-2a (case-sensitive).',
     'The status of automated sensitive data discovery for the account.',
     'The secret is kept in Secrets Manager.',
+    'Keep track of the secret rotation.',
+    'Confidential computing is enabled.',
   ])('does not demand a row for a member documented "%s"', (documentation) => {
     const resource = {
       cloudFormationType: 'AWS::X::Y',
