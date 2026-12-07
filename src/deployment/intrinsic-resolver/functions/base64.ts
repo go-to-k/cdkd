@@ -20,6 +20,7 @@ import {
   recordLogOnlyValue,
 } from '../../secret-redaction.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
 
 /**
  * Resolve Fn::Base64 intrinsic function
@@ -136,11 +137,18 @@ export async function resolveBase64(
   // mask catch its right half; the line masks the right half whole on a
   // positioned input regardless, since the encoding decodes straight back
   // to the plaintext the input's mask hides.
+  //
+  // go-to-k/cdkd#7847: the position twin is looked up by VALUE, so an input
+  // the template spells (a literal equal to a piece some write of this pass
+  // masked, `admin` split out of a JSON secret) took the mask too. An input
+  // composed only of template text is public by provenance: only the needle
+  // mask decides it (a whole recorded secret at any length, an embedded one
+  // from the floor). Its log line keeps the twin.
   const inputLogText = logTextOfLeaf(resolver, resolvedValue, context);
+  const positioned = !composedOfTemplateText(value) && inputLogText !== resolvedValue;
   if (
     context.recordedSecretValues &&
-    (inputLogText !== resolvedValue ||
-      maskNeedlesForLog(resolver, resolvedValue, context) !== resolvedValue)
+    (positioned || maskNeedlesForLog(resolver, resolvedValue, context) !== resolvedValue)
   ) {
     // DERIVED, so a leaf EMBEDDING the encoding is masked whole too
     // (go-to-k/cdkd#2453).

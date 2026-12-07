@@ -1,4 +1,5 @@
 import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
+import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { recordLogOnlyValue } from './log-only.js';
 import { isPlainObject, isSingleDynamicReferenceToken } from './rules.js';
 import { identityKeyFor } from './identity-keys.js';
@@ -44,11 +45,9 @@ export interface NoEchoPositionSources {
 
 const SUB_VARIABLE = /\$\{([^}!][^}]*)\}/g;
 
+/** As the resolver dispatches it, a multi-key node included (go-to-k/cdkd#7847 review). */
 function intrinsicKeyOf(node: Record<string, unknown>): string | undefined {
-  const keys = Object.keys(node);
-  if (keys.length !== 1) return undefined;
-  const key = keys[0]!;
-  return key === 'Ref' || key.startsWith('Fn::') ? key : undefined;
+  return dispatchedIntrinsicKeyOf(node);
 }
 
 function conditionVerdict(sources: NoEchoPositionSources, name: unknown): boolean | undefined {

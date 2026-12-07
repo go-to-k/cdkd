@@ -23,6 +23,8 @@
  *   secret, raw or base64-decoded.
  * RedeployNoOp -> the second deploy of an unchanged template calls no
  *   provider create / update and saves no changed record.
+ * NoPublicMask -> a property reading no secret source persists as sent, in
+ *   `properties` and its `attributes` echo (no exemption since #7847).
  * DerivedLeavesMasked -> every `derivedSecretLeaves` coordinate the create
  *   wrote holds the mask in `properties`, so `cdkd drift`
  *   (`partitionDerivedSecretChanges`) never skips a real comparison; the
@@ -44,6 +46,7 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { credentialFor, dispatchedIntrinsics, floorRunsOf } from './_credential-log-harness.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { REFUSED_FINGERPRINT } from '../../../src/deployment/masked-property-fingerprints/core.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const quiet = (): Record<string, unknown> => ({
@@ -277,7 +280,34 @@ const OVER_MASK_SHAPES: Readonly<Record<string, Record<string, unknown>>> = {
     Subnet: { 'Fn::Select': [0, { 'Fn::Cidr': [{ 'Fn::Select': [0, { 'Fn::Split': ['-', CIDR_REF] }] }, 2, 8] }] },
     Public: PUBLIC_BLOCK,
   },
+  // go-to-k/cdkd#7847: an encoding of template text a split-out piece spells
+  // (the position twin is keyed by value).
+  'json-base64': {
+    Words: { 'Fn::Split': ['"', JSON_REF] },
+    Enc: { 'Fn::Base64': 'admin' },
+    EncSelect: { 'Fn::Base64': { 'Fn::Select': [0, ['username', 'x']] } },
+    EncSub: { 'Fn::Base64': { 'Fn::Sub': 'admin' } },
+  },
+  // go-to-k/cdkd#7847: a `NoEcho` leaf holding a JSON key (`username`) beside
+  // a public property whose attribute echo embeds it.
+  'noecho-word': {
+    Piece: { 'Fn::Select': [1, { 'Fn::Split': ['"', { 'Fn::Join': ['', [{ Ref: 'Np' }, JSON_REF]] }] }] },
+    Desc: 'admin user, username lookup',
+  },
 };
+
+/** An intrinsic call with a sibling key the resolver ignores (go-to-k/cdkd#7847 review). */
+function withSiblingKey(value: unknown): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  const keys = Object.keys(value);
+  if (keys.length !== 1 || !(keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) return value;
+  return { ...(value as Record<string, unknown>), Note: 'sibling' };
+}
+
+/** Does the case hold a multi-key intrinsic ({@link withSiblingKey})? */
+function holdsMultiKeyIntrinsic(c: Case): boolean {
+  return JSON.stringify(c.properties).includes('"Note":"sibling"');
+}
 
 function caseArb(maxDepth: number): fc.Arbitrary<Case> {
   const sourceArb = fc.constantFrom(...SOURCES);
@@ -337,6 +367,11 @@ function caseArb(maxDepth: number): fc.Arbitrary<Case> {
           .map(([c, a, b]) => ({ 'Fn::If': [c, a, b] })),
       },
       { weight: 2, arbitrary: rec('str').map((v) => ({ 'Fn::Base64': v })) },
+      // go-to-k/cdkd#7847 review: a MULTI-KEY intrinsic. The resolver
+      // dispatches on the key's presence and ignores the sibling, so every
+      // provenance walker must read it as that intrinsic, never as a plain
+      // object whose `Fn::Sub` text or `Ref` name is a literal.
+      { weight: 2, arbitrary: rec('str').map(withSiblingKey) },
       {
         weight: 2,
         arbitrary: fc
@@ -718,7 +753,9 @@ function readsNoSource(value: unknown): boolean {
  * template value reads no secret source persists exactly as it was SENT, in
  * `properties` and in its `attributes` echo, and a literal output persists as
  * written. A derived piece of a secret (a JSON key, `admin`) must not mask a
- * public value that spells the same text.
+ * public value that spells the same text. No exemption (go-to-k/cdkd#7847):
+ * an `Fn::Base64` over such text, and an attribute echoing a public property
+ * beside a `NoEcho` leaf, are covered too.
  */
 function maskedPublicValues(c: Case, h: Harness): string[] {
   const out: string[] = [];
@@ -727,17 +764,9 @@ function maskedPublicValues(c: Case, h: Harness): string[] {
   if (record === undefined || sent === undefined) return out;
   for (const [key, template] of Object.entries(c.properties)) {
     if (!readsNoSource(template) || !Object.hasOwn(sent, key)) continue;
-    // An `Fn::Base64` over text a log-only needle spells is masked by the
-    // pre-existing encoding arm (#2759 / #7839), not by this fix's arms.
-    if (JSON.stringify(template).includes('"Fn::Base64"')) continue;
     const expected = JSON.stringify(sent[key]);
     if (JSON.stringify(record.properties[key]) !== expected) out.push(`properties.${key}`);
-    // An attribute the `NoEcho` arm names (pre-existing, #2449) is masked
-    // by that declaration, not by this fix's arms.
-    const noEchoNamed = (record.noEchoAttributeNames ?? []).includes(key);
-    if (!noEchoNamed && JSON.stringify(record.attributes?.[key]) !== expected) {
-      out.push(`attributes.${key}`);
-    }
+    if (JSON.stringify(record.attributes?.[key]) !== expected) out.push(`attributes.${key}`);
   }
   const outputs = h.state()?.outputs as Record<string, unknown> | undefined;
   if (typeof c.output === 'string' && readsNoSource(c.output) && outputs?.['Out'] !== c.output) {
@@ -901,6 +930,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     let createdCases = 0;
     const reachedShapes = new Map<string, number>();
     let replayedCases = 0;
+    let multiKeyCases = 0;
     const reachedPaths = new Map<string, number>();
     await fc.assert(
       fc.asyncProperty(caseArb(4), async (c) => {
@@ -919,6 +949,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
         if (outcome.redeploy !== undefined) {
           createdCases += 1;
           if (outcome.replayedR) replayedCases += 1;
+          if (holdsMultiKeyIntrinsic(c)) multiKeyCases += 1;
           if (c.shape !== undefined) reachedShapes.set(c.shape, (reachedShapes.get(c.shape) ?? 0) + 1);
           const { creates, updates, before, after } = outcome.redeploy;
           if (creates + updates !== 0 || before !== after) {
@@ -939,6 +970,9 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
       expect(reachedSources.get(s.id) ?? 0, `${s.id} reached`).toBeGreaterThanOrEqual(10);
     }
     // The partial-failure step really replays R (the restore path is written).
+    expect(multiKeyCases, 'created cases holding a multi-key intrinsic').toBeGreaterThanOrEqual(
+      Math.floor(NUM_RUNS / 20)
+    );
     expect(replayedCases, 'cases whose rollback replayed R').toBeGreaterThanOrEqual(
       Math.floor(NUM_RUNS / 20)
     );
@@ -953,4 +987,175 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
       );
     }
   }, SHRINK_BUDGET_MS);
+});
+
+describe('public text beside a secret persists as sent (go-to-k/cdkd#7847)', () => {
+  const base = { output: 'x', conditions: { Gen0: { Condition: 'IsYes' } } };
+  const b64 = (text: string): string => Buffer.from(text).toString('base64');
+  type Rec = NonNullable<ReturnType<Harness['state']>>['resources'][string];
+  /** Deploy `c` once and return R's record. */
+  async function created(c: Case): Promise<Rec> {
+    const h = harness();
+    const run = await h.deploy(templateOf(c, 'one'));
+    expect(run.ok, causeChain(run.error)).toBe(true);
+    return h.state()!.resources['R']!;
+  }
+
+  it('an Fn::Base64 over template text equal to a split-out piece is not masked', async () => {
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['json-base64']!) };
+    const record = await created(c);
+    for (const [key, text] of [
+      ['Enc', 'admin'],
+      ['EncSelect', 'username'],
+      ['EncSub', 'admin'],
+    ] as const) {
+      expect(record.properties[key], key).toBe(b64(text));
+      expect(record.attributes?.[key], key).toBe(b64(text));
+    }
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.maskedPublic).toEqual([]);
+    expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
+  });
+
+  /**
+   * The record the pre-#7847 binary wrote for the over-masked encodings:
+   * `***`, with the refused fingerprint it stamps on a key whose template
+   * value holds text a secret also spells (or, from a pre-#4451 writer, no
+   * fingerprint at all).
+   */
+  function oldBinaryRecord(h: Harness, fingerprint: 'refused' | 'none'): void {
+    for (const id of ['R', 'R2']) {
+      const record = h.state()!.resources[id]!;
+      record.properties = { ...record.properties, Enc: '***', EncSelect: '***', EncSub: '***' };
+      const rest = { ...(record.maskedPropertyFingerprints ?? {}) };
+      for (const key of ['Enc', 'EncSelect', 'EncSub']) {
+        if (fingerprint === 'refused') rest[key] = REFUSED_FINGERPRINT;
+        else delete rest[key];
+      }
+      record.maskedPropertyFingerprints = rest;
+    }
+  }
+
+  it('an older binary over-mask: one UPDATE per resource after the upgrade, then a no-op (review round 2)', async () => {
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['json-base64']!) };
+    const h = harness();
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    oldBinaryRecord(h, 'refused');
+    const updatesOf = (): string[] => h.provider.update.mock.calls.map((call) => String(call[0]));
+    const before = updatesOf().length;
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    // The accepted cost: the encoding is sent once (an EC2 `UserData` may
+    // stop and start its instance), and the record is unmasked.
+    expect(updatesOf().slice(before).sort()).toEqual(['R', 'R2']);
+    expect(h.state()!.resources['R']!.properties['Enc']).toBe(b64('admin'));
+    const after = updatesOf().length;
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    expect(updatesOf().length - after, 'the second deploy is a no-op').toBe(0);
+  });
+
+  it('an older binary over-mask with no fingerprint and an edit: the edit is sent (review round 2)', async () => {
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['json-base64']!) };
+    const h = harness();
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    oldBinaryRecord(h, 'none');
+    const edited: Case = {
+      ...c,
+      properties: { ...structuredClone(c.properties), Enc: { 'Fn::Base64': 'admin-2' } },
+    };
+    const before = h.provider.update.mock.calls.length;
+    expect((await h.deploy(templateOf(edited, 'one'))).ok).toBe(true);
+    expect(h.provider.update.mock.calls.length - before).toBe(2);
+    expect(h.sent('R')?.['Enc']).toBe(b64('admin-2'));
+    expect(h.state()!.resources['R']!.properties['Enc']).toBe(b64('admin-2'));
+  });
+
+
+  it('a multi-key intrinsic is read as the resolver dispatches it, by every walker (review round 1)', async () => {
+    const sm = '{{resolve:secretsmanager:pbt-7844-a}}';
+    const c: Case = {
+      ...base,
+      properties: {
+        NoEchoRef: { Ref: 'Np', Note: 'x' },
+        NoEchoSub: { 'Fn::Sub': 'x-${Np}', Note: 'x' },
+        Piece: { 'Fn::Select': [1, { 'Fn::Split': ['-', sm] }], Note: 'x' },
+        PieceInner: { 'Fn::Select': [1, { 'Fn::Split': ['-', sm], Note: 'x' }] },
+        Encoded: { 'Fn::Base64': sm, Note: 'x' },
+      },
+    };
+    const record = await created(c);
+    for (const key of Object.keys(c.properties)) {
+      expect(record.properties[key], key).toBe('***');
+      expect(record.attributes?.[key], key).toBe('***');
+    }
+    expect(record.noEchoLeaves).toEqual(expect.arrayContaining([['NoEchoRef'], ['NoEchoSub']]));
+    expect(derivedPathsOf({ resources: { R: record } } as unknown as StackState, 'R')).toEqual(
+      expect.arrayContaining(['Piece', 'PieceInner', 'Encoded'])
+    );
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
+  });
+
+  it('a public parameter split beside an encoding of a secret it is joined to stays as sent (review round 1, seed 1)', async () => {
+    const sm = '{{resolve:secretsmanager:pbt-7844-a}}';
+    const c: Case = {
+      ...base,
+      properties: {
+        Public: { 'Fn::Split': ['-', { Ref: 'Plain' }] },
+        Derived: {
+          'Fn::Split': [
+            '-',
+            { 'Fn::Sub': ['${V0}${V1}', { V0: { 'Fn::Join': ['', [{ Ref: 'Plain' }, sm]] }, V1: { 'Fn::Base64': sm } }] },
+          ],
+        },
+      },
+    };
+    const record = await created(c);
+    expect(record.properties['Public']).toEqual(['plain', 'param']);
+    expect(record.properties['Derived']).toBe('***');
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.maskedPublic).toEqual([]);
+  });
+
+  it('an Fn::Base64 over a piece of the secret is still masked', async () => {
+    const c: Case = {
+      ...base,
+      properties: { Enc: { 'Fn::Base64': { 'Fn::Select': [7, { 'Fn::Split': ['"', JSON_REF] }] } } },
+    };
+    const record = await created(c);
+    expect(record.properties['Enc']).toBe('***');
+    expect(record.attributes?.['Enc']).toBe('***');
+    expect((await runCase(c)).leaks).toEqual([]);
+  });
+
+  it('an attribute echoing a public property beside a NoEcho leaf is not named NoEcho', async () => {
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['noecho-word']!) };
+    const record = await created(c);
+    expect(record.noEchoLeaves).toEqual([['Piece']]);
+    expect(record.attributes?.['Desc']).toBe('admin user, username lookup');
+    // The leaf's own echo keeps its mask and its declaration.
+    expect(record.attributes?.['Piece']).toBe('***');
+    expect(record.noEchoAttributeNames).toEqual(['Piece']);
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.maskedPublic).toEqual([]);
+    expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
+  });
+
+  it('an attribute echoing a NoEcho value, or a property holding one, is still named and masked', async () => {
+    const c: Case = {
+      ...base,
+      properties: {
+        Conn: { 'Fn::Join': ['', ['user:', { Ref: 'Np' }]] },
+        Note: { 'Fn::Sub': 'see ${Np} here' },
+      },
+    };
+    const record = await created(c);
+    expect(record.attributes?.['Conn']).toBe('***');
+    expect(record.attributes?.['Note']).toBe('***');
+    expect(record.noEchoAttributeNames).toEqual(['Conn', 'Note']);
+    expect((await runCase(c)).leaks).toEqual([]);
+  });
 });

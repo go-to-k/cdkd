@@ -5,6 +5,7 @@ import {
 } from './secret-redaction/consumed-references.js';
 import { declaresNoEcho } from './noecho-declared.js';
 import { recordDerivedSecretText } from './secret-redaction/derived-secret-leaves.js';
+import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import {
   displayScopeOpenFor,
@@ -483,7 +484,8 @@ export class IntrinsicFunctionResolver {
           secrets,
           outermost,
           () => noEchoParameterValues(context),
-          context.template
+          context.template,
+          () => publicParameterValues(context)
         );
         return resolved;
       });
@@ -860,6 +862,47 @@ const noEchoValuesMemo = new WeakMap<
   { parameters: ResolverContext['parameters']; values: Map<string, string[]> }
 >();
 
+/**
+ * The values of the template's PUBLIC parameters (go-to-k/cdkd#7847 review
+ * round 1): declared without `NoEcho`, bound to plain strings no secret of the
+ * pass equals, in a stack that inherited no secret bag (a nested child's
+ * parameter may carry its parent's secret). Public config, as a template
+ * literal is: text either spells is no derived secret text.
+ */
+function publicParameterValues(context: ResolverContext): readonly string[] {
+  // The candidates are memoized; the secret test reads the bag NOW, since a
+  // secret the pass records later may equal one (review round 2).
+  const secrets = context.recordedSecretValues;
+  const candidates = publicParameterCandidates(context);
+  return secrets === undefined ? candidates : candidates.filter((value) => !secrets.has(value));
+}
+
+function publicParameterCandidates(context: ResolverContext): readonly string[] {
+  const memo = publicValuesMemo.get(context);
+  if (memo !== undefined && memo.parameters === context.parameters) return memo.values;
+  const values: string[] = [];
+  const declared = context.template?.Parameters;
+  if (context.inheritedSecrets === undefined && declared !== null && typeof declared === 'object') {
+    for (const [name, definition] of Object.entries(declared)) {
+      if (declaresNoEcho(definition)) continue;
+      const parameters = context.parameters;
+      const bound =
+        parameters !== undefined && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
+      for (const value of Array.isArray(bound) ? bound : [bound]) {
+        if (typeof value !== 'string' || value === '') continue;
+        values.push(value);
+      }
+    }
+  }
+  publicValuesMemo.set(context, { parameters: context.parameters, values });
+  return values;
+}
+
+const publicValuesMemo = new WeakMap<
+  ResolverContext,
+  { parameters: ResolverContext['parameters']; values: readonly string[] }
+>();
+
 function computeNoEchoParameterValues(context: ResolverContext): Map<string, string[]> {
   const out = new Map<string, string[]>();
   const declared = context.template?.Parameters;
@@ -877,10 +920,11 @@ function computeNoEchoParameterValues(context: ResolverContext): Map<string, str
   return out;
 }
 
-/** One key naming an intrinsic call, generically: `Ref`, `Condition`, or `Fn::*`. */
+/**
+ * An intrinsic call as `resolveValue` dispatches it (`dispatchedIntrinsicKeyOf`):
+ * a multi-key object holding a dispatched key is stamped like a single-key one
+ * (go-to-k/cdkd#7847 review), so the provenance walkers see its consumption.
+ */
 function isIntrinsicCallShape(value: object): boolean {
-  const keys = Object.keys(value);
-  if (keys.length !== 1) return false;
-  const key = keys[0]!;
-  return key === 'Ref' || key === 'Condition' || key.startsWith('Fn::');
+  return dispatchedIntrinsicKeyOf(value) !== undefined;
 }
