@@ -41,6 +41,7 @@ import {
   TEST_ONLY_TAG,
   type AnalysisInput,
   type Finding,
+  type ParseCache,
   type ReachabilityReport,
 } from '../../../scripts/check-local-reachability.ts';
 
@@ -70,12 +71,26 @@ const ANALYZE_TIMEOUT_MS = 60_000;
 
 const REAL_SOURCES = readSourceTree(SRC_ROOT);
 
-function analyze(sources: ReadonlyMap<string, string> = REAL_SOURCES): ReachabilityReport {
+/**
+ * One parse memo for the whole file. Every probe re-analyzes the REAL tree with
+ * one file changed, and parsing ~330 files is nearly all of an analysis; the
+ * memo re-parses only the file whose text differs, so each probe still runs the
+ * real critic over the real graph with its mutation applied. The case "the
+ * memoized parse reports exactly what a fresh parse does" pins that the memo
+ * changes no verdict, and the CLI cases below run the un-memoized path.
+ */
+const PARSE_CACHE: ParseCache = new Map();
+
+function analyze(
+  sources: ReadonlyMap<string, string> = REAL_SOURCES,
+  parseCache: ParseCache = PARSE_CACHE
+): ReachabilityReport {
   const input: AnalysisInput = {
     sources,
     entries: ENTRIES,
     scopeRoot: LOCAL_ROOT,
     repoRoot: REPO_ROOT,
+    parseCache,
   };
   return analyzeReachability(input);
 }
@@ -153,6 +168,25 @@ describe('local reachability critic — the real tree', () => {
     );
     expect(unreferenced?.moduleClass).toBe('unreferenced');
     expect(unreferenced?.loaded).toBe(false);
+  }, ANALYZE_TIMEOUT_MS);
+
+  it('the memoized parse reports exactly what a fresh parse does', () => {
+    // The probes in this file share PARSE_CACHE. Warm it on the real tree, then
+    // analyze a MUTATED tree both ways: the memoized run reuses every entry but
+    // the mutated file's, and must agree with a run that parses everything anew.
+    // The mutation must change the report, or the equality is vacuous.
+    const baseline = analyze();
+    const mutated = withMutation(
+      'src/cli/commands/local-run-task/command.ts',
+      '\n  cleanupEcsRun,\n  createEcsRunState,\n  describeDetachedForwarders,\n  runEcsTask,\n  type EcsRunState,',
+      '\n  type EcsRunState,'
+    );
+    const memoized = analyze(mutated);
+    expect(memoized.findings).not.toEqual(baseline.findings);
+    // An EMPTY memo, filled by the fresh run, proves that run parsed every file.
+    const fresh: ParseCache = new Map();
+    expect(memoized).toEqual(analyze(mutated, fresh));
+    expect(fresh.size).toBe(mutated.size);
   }, ANALYZE_TIMEOUT_MS);
 
   it('splits a module whose live and dead halves sit in one file', () => {
@@ -585,6 +619,9 @@ describe('local reachability critic — CLI and wiring', () => {
       encoding: 'utf8',
       timeout: SPAWN_TIMEOUT_MS,
     });
+  // Two cases read the same `--json` invocation; spawn it once.
+  let jsonRun: ReturnType<typeof run> | undefined;
+  const runJson = () => (jsonRun ??= run(['--json']));
 
   it('exits 0 on the current tree and says what it looked at', () => {
     const proc = run();
@@ -603,7 +640,7 @@ describe('local reachability critic — CLI and wiring', () => {
   }, SPAWN_TIMEOUT_MS);
 
   it('emits json and NOTHING else on stdout, so it survives a pipe', () => {
-    const proc = run(['--json']);
+    const proc = runJson();
     expect(proc.status).toBe(0);
     // No `lastIndexOf('}')` slice: a test that trims trailing text to make the
     // parse succeed PINS the unpipeable output rather than catching it.
@@ -628,7 +665,8 @@ describe('local reachability critic — CLI and wiring', () => {
     // the floor does not already catch, and below the current tree with room
     // for a correct deletion, because a band that reds on one is the same
     // ratchet in the other direction.
-    const proc = run(['--json']);
+    const proc = runJson();
+    expect(proc.status).toBe(0);
     const parsed = JSON.parse(proc.stdout);
     expect(parsed.scopeFiles).toBeGreaterThanOrEqual(45);
     expect(parsed.shimFiles).toBeGreaterThanOrEqual(32);

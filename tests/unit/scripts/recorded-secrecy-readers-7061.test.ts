@@ -426,6 +426,40 @@ function isMarkerFragment(raw: unknown): boolean {
   );
 }
 
+type ModuleBinding = { readonly name: string; readonly init: unknown };
+
+/**
+ * MODULE-level variable bindings of one file (exported or not): a function's
+ * local of the same name is no constant another module can import.
+ */
+function moduleBindings(abs: string, text: string): ModuleBinding[] {
+  const out: ModuleBinding[] = [];
+  for (const stmt of parseOrThrow(abs, text)['body'] as Node[]) {
+    const decl = stmt.type === 'ExportNamedDeclaration' ? (stmt['declaration'] as Node | null) : stmt;
+    if (decl?.type !== 'VariableDeclaration') continue;
+    for (const d of decl['declarations'] as Node[]) {
+      if (!isNode(d['id']) || d['id'].type !== 'Identifier') continue;
+      out.push({ name: d['id']['name'] as string, init: d['init'] });
+    }
+  }
+  return out;
+}
+
+/**
+ * {@link moduleBindings}, memoized by path and reused only for byte-identical
+ * text: a probe re-reads all of `src/` with one module added, and every other
+ * module's bindings are the same. The fixpoint in {@link markerNames} still runs
+ * over the whole set on every call, and only reads the binding inits.
+ */
+const moduleBindingsCache = new Map<string, { text: string; result: readonly ModuleBinding[] }>();
+function cachedModuleBindings(abs: string, text: string): readonly ModuleBinding[] {
+  const hit = moduleBindingsCache.get(abs);
+  if (hit !== undefined && hit.text === text) return hit.result;
+  const result = moduleBindings(abs, text);
+  moduleBindingsCache.set(abs, { text, result });
+  return result;
+}
+
 /**
  * Every module-level name bound under `src/` to a marker: a marker literal, a
  * list or `Set` of them, or another marker name (`export const MASK = SECRET_MASK`,
@@ -463,16 +497,7 @@ function markerNames(extraModules: Readonly<Record<string, string>> = {}): Set<s
     if (rel === HELPER) continue;
     // No text prefilter: a folded constant (`'{{' + 'resolve:'`) spells no marker in its source.
     const text = extraModules[rel] ?? readFileSync(abs, 'utf8');
-    // MODULE-level bindings only (exported or not): a function's local of the
-    // same name is no constant another module can import.
-    for (const stmt of parseOrThrow(abs, text)['body'] as Node[]) {
-      const decl = stmt.type === 'ExportNamedDeclaration' ? (stmt['declaration'] as Node | null) : stmt;
-      if (decl?.type !== 'VariableDeclaration') continue;
-      for (const d of decl['declarations'] as Node[]) {
-        if (!isNode(d['id']) || d['id'].type !== 'Identifier') continue;
-        aliases.push({ name: d['id']['name'] as string, init: d['init'] });
-      }
-    }
+    aliases.push(...cachedModuleBindings(abs, text));
   }
   // A marker constant, a list or Set of them (`MASKS.includes(v)`), or an alias
   // of one: repeat until no binding joins.
@@ -867,11 +892,11 @@ function recordFieldTextReadsIn(
   file: string,
   text: string,
   deep = false,
-  seeds: ReadonlyMap<string, ReadonlySet<number>> = new Map()
+  seeds: ReadonlyMap<string, ReadonlySet<number>> = new Map(),
+  program: Node = parseOrThrow(file, text)
 ): { hits: string[]; outgoing: OutgoingBagCall[] } {
   const out: string[] = [];
   const outgoing: OutgoingBagCall[] = [];
-  const program = parseOrThrow(file, text);
   // One hop through a local copy: `const v = record.attributes.Arn`, a member
   // of one (`const attrs = record.attributes; attrs[k]`), a destructured one
   // (`const { Arn } = record.attributes`) or a `for...of` / `for...in` binding
@@ -1243,8 +1268,19 @@ function cachedRecordFieldTextReads(
   const key = `${deep ? 'deep' : 'shallow'}|${file}|${seedKey}`;
   const hit = recordFieldTextCache.get(key);
   if (hit !== undefined && hit.text === text) return hit.result;
-  const result = recordFieldTextReadsIn(file, text, deep, seeds);
+  const program = parseOrThrow(file, text);
+  const result = recordFieldTextReadsIn(file, text, deep, seeds, program);
   recordFieldTextCache.set(key, { text, result });
+  // Every whole-tree scan starts with an unseeded pass over every file, and
+  // the deep-reach case runs BOTH reaches over the same tree: scan the other
+  // reach's unseeded pass from this parse rather than parsing the file again.
+  if (seedKey === '[]') {
+    const otherKey = `${deep ? 'shallow' : 'deep'}|${file}|${seedKey}`;
+    const other = recordFieldTextCache.get(otherKey);
+    if (other === undefined || other.text !== text) {
+      recordFieldTextCache.set(otherKey, { text, result: recordFieldTextReadsIn(file, text, !deep, seeds, program) });
+    }
+  }
   return result;
 }
 
@@ -1323,6 +1359,22 @@ function deepRecordTextProblems(extra: Record<string, string> = {}): string[] {
   return pinProblems(only, READS_RECORD_TEXT_DEEP, 'deep record text read');
 }
 
+/**
+ * {@link handTestsIn}, memoized by file, text and the marker names it was
+ * given: a probe re-scans every migrated file with one file changed (and a
+ * cross-module probe with a different name set), and every other file's answer
+ * is the same. An entry is reused only for byte-identical text AND names.
+ */
+const handTestsCache = new Map<string, { text: string; result: readonly string[] }>();
+function cachedHandTestsIn(file: string, text: string, names: ReadonlySet<string>): readonly string[] {
+  const key = `${file}|${[...names].sort().join(',')}`;
+  const hit = handTestsCache.get(key);
+  if (hit !== undefined && hit.text === text) return hit.result;
+  const result = handTestsIn(file, text, names);
+  handTestsCache.set(key, { text, result });
+  return result;
+}
+
 let cachedNames: Set<string> | undefined;
 function violations(
   extra: Record<string, string> = {},
@@ -1333,7 +1385,7 @@ function violations(
   const found: string[] = [];
   const files = new Set([...groupFiles(), ...Object.keys(extra)]);
   for (const file of files) {
-    found.push(...handTestsIn(file, extra[file] ?? readFileSync(join(ROOT, file), 'utf8'), names));
+    found.push(...cachedHandTestsIn(file, extra[file] ?? readFileSync(join(ROOT, file), 'utf8'), names));
   }
   const counts = new Map<string, number>();
   for (const key of found) counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -1569,6 +1621,19 @@ describe(
       }
     );
     expect(problems).toEqual([`hand test: ${NAME}#q7#v.startsWith(PROBE_SSM_OPEN)`]);
+  });
+
+  it('probe: a module whose text changed is read again, not answered from the memo', () => {
+    // The same path, first binding a marker and then not: a memo keyed by path
+    // alone would keep the first answer and miss the removal.
+    const file = 'src/zz-probe-memo.ts';
+    expect(markerNames({ [file]: "export const PROBE_MEMO = '{{resolve:';" }).has('PROBE_MEMO')).toBe(true);
+    expect(markerNames({ [file]: "export const PROBE_MEMO = 'arn:';" }).has('PROBE_MEMO')).toBe(false);
+    const NAME_TEXT = real(NAME);
+    expect(violations({ [NAME]: `${NAME_TEXT}\nexport const memo1 = (v: unknown) => v === SECRET_MASK;\n` })).toEqual([
+      `hand test: ${NAME}#memo1#v === SECRET_MASK`,
+    ]);
+    expect(violations({ [NAME]: NAME_TEXT })).toEqual([]);
   });
 
   it("probe: another module's opener constant fails", () => {
