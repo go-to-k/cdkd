@@ -51,9 +51,8 @@ error names the cause and the next step, and a schema bump migrates users' S3
 state automatically (nothing puts it back). When two conflict, record at the
 site which gave way and why.
 
-**Every fix closes its class, skill or not**: fix the mechanism and add a
-check over its whole population (work-issues `implement.md` §5-b); a sibling
-a review turns up is the signal.
+**Any fix, skill or not, asks if its cause is a class**; a recurrence or a
+review's sibling proves one (work-issues `implement.md` §5-b).
 
 ## Rules you cannot recover from
 
@@ -101,7 +100,8 @@ a review turns up is the signal.
 - **Run `/check` before every commit — it opens with a four-axis self-review —
   `/check-docs` whenever the commit touches `src/**`, `docs/**`, `README.md`,
   `AGENTS.md` or `.claude/rules/**`, and `/verify-pr` before opening a PR**
-  (each a `.claude/skills/<name>/SKILL.md`).
+  (each a `.claude/skills/<name>/SKILL.md`). Not enforced;
+  skipping them is how main goes red.
 - **Cost is not a tiebreaker for verification depth** on a `src/**` change:
   tokens, wall-clock or "probably fine" never justify the weaker one; unsure
   means the higher tier. Run every `/pick-integ` integ; a hard-to-reach
