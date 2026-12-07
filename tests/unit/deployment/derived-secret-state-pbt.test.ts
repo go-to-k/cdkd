@@ -71,7 +71,9 @@ vi.mock('../../../src/utils/aws-clients.js', async () => {
         const value =
           id === 'pbt-7844-json'
             ? `{"username":"admin","password":"${secretOf(`sm:${id}`)}"}`
-            : secretOf(`sm:${id}`);
+            : id === 'pbt-7844-cidr'
+              ? `10.0.0.0/16-${secretOf(`sm:${id}`)}`
+              : secretOf(`sm:${id}`);
         return {
           SecretString: value,
           ARN: `arn:aws:secretsmanager:us-east-1:123456789012:secret:${id}-AbCdEf`,
@@ -184,6 +186,13 @@ const SOURCES: readonly Source[] = [
     subText: '{{resolve:secretsmanager:pbt-7844-json}}',
   },
   {
+    id: 'secretsmanager-cidr',
+    kind: 'dynamic-reference',
+    secret: credentialFor('sm:pbt-7844-cidr'),
+    leaf: '{{resolve:secretsmanager:pbt-7844-cidr}}',
+    subText: '{{resolve:secretsmanager:pbt-7844-cidr}}',
+  },
+  {
     id: 'ssm-secure',
     kind: 'dynamic-reference',
     secret: credentialFor('ssm:/pbt-7844/a'),
@@ -225,10 +234,41 @@ const splitDelimiterArb = fc.constantFrom('-', '-', ':', '/', '"');
 interface Case {
   /** The consumer resource's properties. */
   readonly properties: Record<string, unknown>;
+  /** Which {@link OVER_MASK_SHAPES} entry was merged into `properties`, if any. */
+  readonly shape?: string;
   /** One exported output. */
   readonly output: unknown;
   readonly conditions: Record<string, unknown>;
 }
+
+const JSON_REF = '{{resolve:secretsmanager:pbt-7844-json}}';
+const CIDR_REF = '{{resolve:secretsmanager:pbt-7844-cidr}}';
+const PUBLIC_BLOCK = { 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', 2, 8] }] };
+
+/**
+ * Review round 1, item A: shapes in which a value derived from a secret SPELLS
+ * a public sibling's text, so an over-broad needle would mask the sibling
+ * (NoPublicMask). One is merged into a case's properties with some weight.
+ */
+const OVER_MASK_SHAPES: Readonly<Record<string, Record<string, unknown>>> = {
+  // A JSON secret split on `"`: `admin` is a piece AND a sibling literal.
+  'json-word': { Words: { 'Fn::Split': ['"', JSON_REF] }, User: 'admin', Desc: 'admin user, username lookup' },
+  // The reviewer's probe: the password piece beside words its JSON spells.
+  'json-password': {
+    Pw: { 'Fn::Select': [7, { 'Fn::Split': ['"', JSON_REF] }] },
+    Name: '/app/password-rotation',
+  },
+  // A public CIDR block joined to a secret and split out again.
+  'public-element': {
+    Parts: { 'Fn::Split': ['|', { 'Fn::Join': ['|', [PUBLIC_BLOCK, '{{resolve:secretsmanager:pbt-7844-a}}']] }] },
+    Public: PUBLIC_BLOCK,
+  },
+  // A public-domain call (`Fn::Cidr`) over a piece of a secret.
+  'public-domain': {
+    Subnet: { 'Fn::Select': [0, { 'Fn::Cidr': [{ 'Fn::Select': [0, { 'Fn::Split': ['-', CIDR_REF] }] }, 2, 8] }] },
+    Public: PUBLIC_BLOCK,
+  },
+};
 
 function caseArb(maxDepth: number): fc.Arbitrary<Case> {
   const sourceArb = fc.constantFrom(...SOURCES);
@@ -353,11 +393,16 @@ function caseArb(maxDepth: number): fc.Arbitrary<Case> {
   return fc
     .record({
       props: fc.array(fc.oneof(tie.str, tie.list), { minLength: 1, maxLength: 3 }),
-      output: tie.str,
+      output: fc.oneof(tie.str, fc.constantFrom('admin', 'password', '10.0.0.0/24')),
       gen0: tie.cond,
+      shape: fc.option(fc.constantFrom(...Object.keys(OVER_MASK_SHAPES)), { freq: 2 }),
     })
-    .map(({ props, output, gen0 }) => ({
-      properties: Object.fromEntries(props.map((p, i) => [`Prop${i}`, p])),
+    .map(({ props, output, gen0, shape }) => ({
+      properties: {
+        ...Object.fromEntries(props.map((p, i) => [`Prop${i}`, p])),
+        ...(shape !== null && structuredClone(OVER_MASK_SHAPES[shape]!)),
+      },
+      ...(shape !== null && { shape }),
       output,
       conditions: { Gen0: gen0 },
     }));
@@ -669,33 +714,11 @@ function maskedPublicValues(c: Case, h: Harness): string[] {
   const record = h.state()?.resources['R'];
   const sent = h.sent('R');
   if (record === undefined || sent === undefined) return out;
-  // Text a secret-reading property ALSO resolved to: an echo of it cannot be
-  // told from that property's, so it is no public value to assert on.
-  const secretTexts = new Set<string>();
-  const collect = (value: unknown): void => {
-    if (typeof value === 'string') secretTexts.add(value);
-    else if (Array.isArray(value)) value.forEach(collect);
-    else if (value !== null && typeof value === 'object') Object.values(value).forEach(collect);
-  };
-  for (const [key, template] of Object.entries(c.properties)) {
-    if (!readsNoSource(template) && Object.hasOwn(sent, key)) collect(sent[key]);
-  }
-  const shares = (value: unknown): boolean => {
-    let hit = false;
-    const walk = (v: unknown): void => {
-      if (typeof v === 'string') hit ||= secretTexts.has(v);
-      else if (Array.isArray(v)) v.forEach(walk);
-      else if (v !== null && typeof v === 'object') Object.values(v).forEach(walk);
-    };
-    walk(value);
-    return hit;
-  };
   for (const [key, template] of Object.entries(c.properties)) {
     if (!readsNoSource(template) || !Object.hasOwn(sent, key)) continue;
     // An `Fn::Base64` over text a log-only needle spells is masked by the
     // pre-existing encoding arm (#2759 / #7839), not by this fix's arms.
     if (JSON.stringify(template).includes('"Fn::Base64"')) continue;
-    if (shares(sent[key])) continue;
     const expected = JSON.stringify(sent[key]);
     if (JSON.stringify(record.properties[key]) !== expected) out.push(`properties.${key}`);
     // An attribute the `NoEcho` arm names (pre-existing, #2449) is masked
@@ -856,6 +879,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     reachedIntrinsics.clear();
     const reachedSources = new Map<string, number>();
     let createdCases = 0;
+    const reachedShapes = new Map<string, number>();
     const reachedPaths = new Map<string, number>();
     await fc.assert(
       fc.asyncProperty(caseArb(4), async (c) => {
@@ -873,6 +897,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
         }
         if (outcome.redeploy !== undefined) {
           createdCases += 1;
+          if (c.shape !== undefined) reachedShapes.set(c.shape, (reachedShapes.get(c.shape) ?? 0) + 1);
           const { creates, updates, before, after } = outcome.redeploy;
           if (creates + updates !== 0 || before !== after) {
             throw new Error(
@@ -890,6 +915,9 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     }
     for (const s of SOURCES) {
       expect(reachedSources.get(s.id) ?? 0, `${s.id} reached`).toBeGreaterThanOrEqual(10);
+    }
+    for (const shape of Object.keys(OVER_MASK_SHAPES)) {
+      expect(reachedShapes.get(shape) ?? 0, `${shape} shape created`).toBeGreaterThanOrEqual(10);
     }
     expect(createdCases, 'cases whose create succeeded').toBeGreaterThanOrEqual(Math.floor(NUM_RUNS / 4));
     // Every persist path the property guards was written by many cases.
