@@ -4,9 +4,11 @@
  * through `Fn::ImportValue` / `Fn::GetStackOutput` with no needle in the
  * consumer's bag, so the consumer's `deploy --verbose` printed it inside every
  * `Fn::Sub` / `Fn::Join` composing it. The cross-stack read now records the
- * producer's credential (judged from the producer's state, as `cdkd diff`
- * judges it, #7409) as a LOG-ONLY needle of the consumer's log bag: the
- * resolved value, and what the bag's map would persist, are unchanged.
+ * producer's credential as a LOG-ONLY needle of the consumer's log bag, judged
+ * with no extra read: from a producer state the read holds (scan arm,
+ * `Fn::GetStackOutput`, the re-resolution's own read) or from the exports
+ * index entry's `credential` marker the producer's deploy writes. The resolved
+ * value, and what the bag's map would persist, are unchanged.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
@@ -87,7 +89,8 @@ function backend(producerRegion = 'us-east-1'): S3StateBackend {
   } as unknown as S3StateBackend;
 }
 
-function index(producerRegion = 'us-east-1'): ExportIndexStore {
+/** `marked: false` is an entry an older binary wrote, with no `credential` marker. */
+function index(producerRegion = 'us-east-1', marked = true): ExportIndexStore {
   return {
     lookup: vi.fn(async (name: string) =>
       name === 'KeyExport' || name === 'TopicExport'
@@ -95,6 +98,7 @@ function index(producerRegion = 'us-east-1'): ExportIndexStore {
             value: name === 'KeyExport' ? API_KEY : TOPIC_ARN,
             producerStack: 'Producer',
             producerRegion,
+            ...(name === 'KeyExport' && marked && { credential: true }),
           }
         : undefined
     ),
@@ -127,6 +131,18 @@ function composite(fn: 'Fn::Sub' | 'Fn::Join', read: unknown): unknown {
     : { 'Fn::Sub': ['prefix-${V}', { V: read }] };
 }
 
+const reads = (ctx: ResolverContext): number =>
+  (ctx.stateBackend!.getState as ReturnType<typeof vi.fn>).mock.calls.length;
+
+/**
+ * A provisioning pass, and one that resolves no dynamic reference (a deploy's
+ * diff / no-change comparison), where the re-resolution reads no producer state.
+ */
+const PASSES: Record<string, Partial<ResolverContext>> = {
+  provisioning: {},
+  comparison: { skipDynamicReferences: true },
+};
+
 const READS: Record<string, (exportName: string) => unknown> = {
   'Fn::ImportValue': (name) => ({ 'Fn::ImportValue': name }),
   'Fn::GetStackOutput': (name) => ({
@@ -137,11 +153,15 @@ const READS: Record<string, (exportName: string) => unknown> = {
 describe('a producer credential read across stacks (go-to-k/cdkd#7831)', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  for (const [pass, passContext] of Object.entries(PASSES)) {
   for (const [readName, read] of Object.entries(READS)) {
     for (const fn of ['Fn::Sub', 'Fn::Join'] as const) {
       for (const arm of readName === 'Fn::ImportValue' ? ['index', 'scan'] : ['state']) {
-        it(`masks a credential ${readName} (${arm}) an ${fn} embeds`, async () => {
-          const ctx = context(arm === 'index' ? { exportIndex: index() } : {});
+        it(`masks a credential ${readName} (${arm}, ${pass} pass) an ${fn} embeds`, async () => {
+          const ctx = context({
+            ...passContext,
+            ...(arm === 'index' && { exportIndex: index() }),
+          });
           const value = await new IntrinsicFunctionResolver('us-east-1').resolve(
             composite(fn, read('KeyExport')),
             ctx
@@ -156,9 +176,12 @@ describe('a producer credential read across stacks (go-to-k/cdkd#7831)', () => {
           expect([...(logOnlyValuesOf.get(ctx.recordedSecretValues as Bag) ?? [])]).toEqual([
             API_KEY,
           ]);
+          // A marked index hit reads no producer state in a pass that otherwise reads none.
+          if (arm === 'index' && pass === 'comparison') expect(reads(ctx)).toBe(0);
         });
       }
     }
+  }
   }
 
   it('keeps a non-credential export visible and records nothing for it', async () => {
@@ -193,13 +216,72 @@ describe('a producer credential read across stacks (go-to-k/cdkd#7831)', () => {
     expect(logOnlyValuesOf.get(ctx.recordedSecretValues as Bag)).toBeUndefined();
   });
 
-  it('reads the producer state once per run for any number of imports', async () => {
-    const ctx = context({ exportIndex: index() });
+  it('adds no producer read to a pass that made none (go-to-k/cdkd#4852 gate)', async () => {
+    for (const marked of [true, false]) {
+      const ctx = context({ exportIndex: index('us-east-1', marked), skipDynamicReferences: true });
+      const resolver = new IntrinsicFunctionResolver('us-east-1');
+      await resolver.resolve(composite('Fn::Join', { 'Fn::ImportValue': 'KeyExport' }), ctx);
+      await resolver.resolve(composite('Fn::Join', { 'Fn::ImportValue': 'TopicExport' }), ctx);
+      expect(reads(ctx)).toBe(0);
+    }
+  });
+
+  it('an unmarked entry (an older binary) is judged where the re-resolution reads the producer anyway', async () => {
+    const ctx = context({ exportIndex: index('us-east-1', false) });
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     await resolver.resolve(composite('Fn::Join', { 'Fn::ImportValue': 'KeyExport' }), ctx);
-    await resolver.resolve(composite('Fn::Sub', { 'Fn::ImportValue': 'KeyExport' }), ctx);
     await resolver.resolve(composite('Fn::Join', { 'Fn::ImportValue': 'TopicExport' }), ctx);
-    expect((ctx.stateBackend!.getState as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+    expect(lines().find((l) => l.startsWith('Resolved Fn::Join:'))).toBe(
+      'Resolved Fn::Join: prefix-***'
+    );
+    // The #4819 physical-id read, made before this change too: once per run.
+    expect(reads(ctx)).toBe(1);
+  });
+
+  it('an unmarked entry in a pass that reads nothing stays as before (no read, no needle)', async () => {
+    const ctx = context({
+      exportIndex: index('us-east-1', false),
+      skipDynamicReferences: true,
+    });
+    await new IntrinsicFunctionResolver('us-east-1').resolve(
+      composite('Fn::Join', { 'Fn::ImportValue': 'KeyExport' }),
+      ctx
+    );
+    expect(logOnlyValuesOf.get(ctx.recordedSecretValues as Bag)).toBeUndefined();
+    expect(reads(ctx)).toBe(0);
+  });
+
+  it('marks the entry the scan arm patches into the index', async () => {
+    const store = {
+      lookup: vi.fn(async () => undefined),
+      patchEntry: vi.fn(async () => true),
+    } as unknown as ExportIndexStore;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await resolver.resolve({ 'Fn::ImportValue': 'KeyExport' }, context({ exportIndex: store }));
+    await resolver.resolve({ 'Fn::ImportValue': 'TopicExport' }, context({ exportIndex: store }));
+    expect((store.patchEntry as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+      [
+        'KeyExport',
+        { value: API_KEY, producerStack: 'Producer', producerRegion: 'us-east-1', credential: true },
+      ],
+      ['TopicExport', { value: TOPIC_ARN, producerStack: 'Producer', producerRegion: 'us-east-1' }],
+    ]);
+  });
+
+  it('judges a cross-region entry replaced by the same-named producer in this region (#5176)', async () => {
+    // The index's entry came from eu-west-1 and is unmarked; the producer in
+    // this region holds the credential, and its record (read by #5176) judges it.
+    const ctx = context({
+      exportIndex: index('eu-west-1', false),
+      skipDynamicReferences: true,
+    });
+    await new IntrinsicFunctionResolver('us-east-1').resolve(
+      composite('Fn::Join', { 'Fn::ImportValue': 'KeyExport' }),
+      ctx
+    );
+    expect(lines().find((l) => l.startsWith('Resolved Fn::Join:'))).toBe(
+      'Resolved Fn::Join: prefix-***'
+    );
   });
 
   it('masks a credential a cross-region index entry serves (no same-region producer)', async () => {

@@ -8,6 +8,7 @@ import {
 } from '../../secret-redaction.js';
 import type { ResolverContext } from '../support.js';
 import { readProducerStateOnce } from './producer-state.js';
+import type { ExportIndexEntry } from '../../../state/export-index-store.js';
 
 /** The failed reads already reported, per sink (go-to-k/cdkd#7409). */
 const reportedFailures = new WeakMap<object, Set<string>>();
@@ -71,15 +72,19 @@ function recordHeldNeedles(
  *
  * LOG-ONLY: the value served, and what any bag persists, are unchanged.
  *
- * One GET of the producer's state per producer, memoized per engine run
- * (`readProducerStateOnce`'s scope, shared with the physical-id and
- * version-pin reads of `reresolveCrossStackValue`, so a deploy's read is the
- * one those already make); none when the caller passes the state in hand (the
- * `Fn::ImportValue` scan arm, `Fn::GetStackOutput`). Never across an account
- * boundary: a cross-account read passes its state through
+ READS only for the diff pass (the caller opted in with
+ * `producerCredentialSink`): one GET of the producer's state per producer,
+ * memoized per pass bag (`readProducerStateOnce`'s scope). Every other pass
+ * judges only a state the caller holds (the `Fn::ImportValue` scan arm,
+ * `Fn::GetStackOutput`) and reads nothing here: a deploy adds no S3 call for
+ * this (go-to-k/cdkd#4852's gate: a no-change consumer reads no producer
+ * state). A deploy's exports-index hit is covered by the entry's marker
+ * ({@link recordMarkedExportNeedles}) and, where the re-resolution reads the
+ * producer's state anyway, by that read. Never across an account boundary: a
+ * cross-account read passes its state through
  * {@link recordCredentialNeedlesOfState} instead. A record that is absent
  * records nothing, silently; a read that FAILS records nothing (the value
- * prints as before) and calls `onFailure` once per bag and record, so the
+ * prints as before) and calls `onFailure` once per sink and record, so the
  * caller can say so.
  *
  * A leaf holds a credential when it equals one, or embeds one of at least
@@ -91,8 +96,11 @@ export async function recordProducerCredentialNeedles(
   producer: { stackName: string; region: string; state?: StackState | undefined },
   onFailure: () => void
 ): Promise<void> {
-  const bag = producerCredentialBagOf(context);
-  if (bag === undefined) return;
+  if (context.producerCredentialSink === undefined) {
+    recordCredentialNeedlesOfState(context, value, producer.state);
+    return;
+  }
+  const bag = context.producerCredentialSink;
   const leaves = nonEmptyLeavesOf(value);
   if (leaves.length === 0) return;
   const state = await readProducerStateOnce(
@@ -101,7 +109,7 @@ export async function recordProducerCredentialNeedles(
     producer.stackName,
     producer.region,
     () => {
-      // Once per bag (one diff node, one deploy resource) and record, however many reads it served.
+      // Once per sink (one diff node) and record, however many reads it served.
       let seen = reportedFailures.get(bag);
       if (seen === undefined) {
         seen = new Set();
@@ -119,12 +127,12 @@ export async function recordProducerCredentialNeedles(
 }
 
 /**
- * {@link recordProducerCredentialNeedles} for a producer state the caller
- * already read across an ACCOUNT boundary (`Fn::GetStackOutput` with a
- * `RoleArn`, go-to-k/cdkd#7831). Judged from that state alone and never
- * cached: the run's producer-state memo is keyed by stack and region only, so
- * a same-named stack in this account would be served the other account's
- * record. Reads nothing.
+ * {@link recordProducerCredentialNeedles}'s judgement of a producer state the
+ * caller already holds (go-to-k/cdkd#7831), reading nothing: a state in hand,
+ * one the re-resolution read anyway, or one read across an ACCOUNT boundary
+ * (`Fn::GetStackOutput` with a `RoleArn`), which is never cached: the run's
+ * producer-state memo is keyed by stack and region only, so a same-named
+ * stack in this account would be served the other account's record.
  */
 export function recordCredentialNeedlesOfState(
   context: ResolverContext,
@@ -137,4 +145,23 @@ export function recordCredentialNeedlesOfState(
   const leaves = nonEmptyLeavesOf(value);
   if (leaves.length === 0) return;
   recordHeldNeedles(bag, leaves, state);
+}
+
+/**
+ * Record the value an exports-index entry MARKED as holding one of its
+ * producer's credentials ({@link ExportIndexEntry.credential}, written by the
+ * producer's deploy, go-to-k/cdkd#7831) as LOG-ONLY needles: each non-empty
+ * string leaf that is not a dynamic reference or the mask, whole. Reads
+ * nothing; an unmarked entry (one an older binary wrote) records nothing here.
+ */
+export function recordMarkedExportNeedles(
+  context: ResolverContext,
+  entry: Pick<ExportIndexEntry, 'value' | 'credential'>
+): void {
+  if (entry.credential !== true) return;
+  const bag = producerCredentialBagOf(context);
+  if (bag === undefined) return;
+  for (const leaf of nonEmptyLeavesOf(entry.value)) {
+    if (leaf !== '***' && !leaf.includes('{{resolve:')) recordLogOnlyValue(bag, leaf);
+  }
 }

@@ -10,6 +10,8 @@ import { sameRegion } from '../../../utils/aws-partition.js';
 import { type ResolverContext, carriesDynamicReference, quotedRender } from '../support.js';
 import { crossStackSourceKey } from '../../secret-redaction.js';
 import { reresolveCrossStackValue } from './reresolve.js';
+import { recordMarkedExportNeedles } from './producer-credentials.js';
+import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
 
 /**
  * The export `exportName` from `entry.producerStack`'s record in the
@@ -32,12 +34,15 @@ async function sameRegionExportEntry(
       { readOnly: true }
     );
     if (!local || !importableOutputKeys(local.state).includes(exportName)) return undefined;
+    // allow-template-keyed-bag-read: membership was just established by
+    // `importableOutputKeys(local.state).includes(exportName)` above.
+    const value = local.state.outputs[exportName];
     return {
-      // allow-template-keyed-bag-read: membership was just established by
-      // `importableOutputKeys(local.state).includes(exportName)` above.
-      value: local.state.outputs[exportName],
+      value,
       producerStack: entry.producerStack,
       producerRegion: resolver.resolverRegion,
+      // go-to-k/cdkd#7831: judged from the record just read, as its deploy marks it.
+      ...(credentialValueJudgeOf(local.state)(value) && { credential: true as const }),
     };
   } catch (err) {
     resolver.logger.debug(
@@ -170,6 +175,9 @@ export async function resolveImportValue(
     }
     if (entry && (!context.stackName || entry.producerStack !== context.stackName)) {
       recordImport(resolver, context, exportName, entry.producerStack, entry.producerRegion);
+      // go-to-k/cdkd#7831: an export its producer marked as holding a
+      // credential masks this consumer's lines, with no read of its state.
+      recordMarkedExportNeedles(context, entry);
       // NAMES the reference, never the VALUE (issue
       // [#2133](https://github.com/go-to-k/cdkd/issues/2133)). This line used
       // to interpolate `entry.value`, justified by "what the index holds for
@@ -293,6 +301,8 @@ export async function resolveImportValue(
               value,
               producerStack: refStack,
               producerRegion: lookupRegion,
+              // go-to-k/cdkd#7831: marked as the producer's deploy marks it.
+              ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
             })
             .catch((err) => {
               resolver.logger.debug(

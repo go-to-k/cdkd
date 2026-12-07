@@ -223,9 +223,13 @@ describe('DeployEngine - condition-false Outputs are skipped (#1028)', () => {
     // deploy-engine-outputs-export-name-collision ("indexed" is `{}` when the
     // only alias was refused).
     expect(saved.exportNames).toEqual(['prod:TopicArn']);
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(stackName, 'us-east-1', {
-      'prod:TopicArn': { Ref: 'ProdOnly' },
-    });
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      stackName,
+      'us-east-1',
+      { 'prod:TopicArn': { Ref: 'ProdOnly' } },
+      // go-to-k/cdkd#7831: the saved record, which judges the credential marker.
+      expect.objectContaining({ stackName, exportNames: ['prod:TopicArn'] })
+    );
     expect(result.outputs).toEqual({
       ProdTopicArn: { Ref: 'ProdOnly' },
       AlwaysOut: 'always-value',
@@ -256,7 +260,12 @@ describe('DeployEngine - condition-false Outputs are skipped (#1028)', () => {
     // EMPTY — written as `[]`, not omitted — and the index is fed nothing:
     // `AlwaysOut` is a plain Output name, not an export (issue #2193).
     expect(saved.exportNames).toEqual([]);
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(stackName, 'us-east-1', {});
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      stackName,
+      'us-east-1',
+      {},
+      expect.objectContaining({ stackName })
+    );
   });
 
   it('keeps an Output whose condition name is unknown (filterResourcesByCondition parity)', async () => {

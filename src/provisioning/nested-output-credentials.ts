@@ -50,6 +50,22 @@ function stringLeavesOf(value: unknown): string[] {
 }
 
 /**
+ * A judge of output VALUES against one stack state's credentials
+ * ({@link displaySecretSegmentsOfState}): whether a value has a string leaf
+ * equal to one, or embedding one of at least {@link EMBEDDED_CREDENTIAL_FLOOR}
+ * characters. The state's needles are computed once, so a caller judging every
+ * export of a record walks the record once (go-to-k/cdkd#7831).
+ */
+export function credentialValueJudgeOf(state: unknown): (value: unknown) => boolean {
+  const needles = [...new Set(displaySecretSegmentsOfState(state))].filter(
+    (needle) => needle !== ''
+  );
+  if (needles.length === 0) return () => false;
+  return (value) =>
+    stringLeavesOf(value).some((leaf) => needles.some((needle) => holdsCredential(leaf, needle)));
+}
+
+/**
  * Which of `attributes` (a nested row's `Outputs.<Key>`) carry one of the
  * child state's credentials ({@link displaySecretSegmentsOfState}): a string
  * leaf equal to one, or embedding one of at least

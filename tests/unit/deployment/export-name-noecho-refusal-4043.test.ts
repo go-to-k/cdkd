@@ -258,6 +258,11 @@ async function deployed(noEcho: boolean, outputs: Record<string, unknown>) {
   const last = states[states.length - 1]!;
   expect(h.updateForStack).toHaveBeenCalled();
   const indexed = h.updateForStack.mock.calls.map((call) => call[2] as Record<string, unknown>);
+  // go-to-k/cdkd#7831: each index write is handed the saved record, which
+  // judges the credential marker.
+  for (const call of h.updateForStack.mock.calls) {
+    expect(call[3]).toMatchObject({ stackName: 's', resources: expect.any(Object) });
+  }
   return { states, last, indexed, lines: logLines.join('\n') };
 }
 

@@ -556,7 +556,9 @@ export async function deployWithoutChanges(
               importableOutputs({
                 ...refreshedState,
                 outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),
-              })
+              }),
+              // go-to-k/cdkd#7831: marks an export holding one of its credentials.
+              refreshedState
             );
           }
         } else if (observedRefresh) {

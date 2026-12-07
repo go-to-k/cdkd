@@ -56,6 +56,7 @@ import { rebuildClientForBucketRegion } from '../utils/bucket-region-client.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 import { hasReadableExportSet, importableOutputs } from '../types/state.js';
 import { malformedExportSourceWarning } from './malformed-resources-bag.js';
+import { credentialValueJudgeOf } from '../provisioning/nested-output-credentials.js';
 
 /** Schema version for the exports index file. Separate from state.json's version. */
 export const EXPORT_INDEX_VERSION = 1;
@@ -72,7 +73,8 @@ function mapsEqual(a: Map<string, ExportIndexEntry>, b: Map<string, ExportIndexE
     if (!other) return false;
     if (
       other.producerStack !== entry.producerStack ||
-      other.producerRegion !== entry.producerRegion
+      other.producerRegion !== entry.producerRegion ||
+      other.credential !== entry.credential
     ) {
       return false;
     }
@@ -130,6 +132,36 @@ export interface ExportIndexEntry {
   /** The producer's region. May differ from the index's region only on
    *  forward-compat — today, exports are region-scoped so this matches. */
   producerRegion: string;
+  /**
+   * `true` when `value` holds one of the producer's credentials (a credential
+   * attribute such as an AppSync `ApiKey` or an IAM `SecretAccessKey`, judged
+   * from the producer's record as `cdkd diff` judges it; go-to-k/cdkd#7831).
+   * A consumer's `Fn::ImportValue` records the served value as a LOG-ONLY
+   * needle on it, so its `deploy --verbose` lines mask it without reading the
+   * producer's state. Absent otherwise, and on an entry an older binary wrote:
+   * that entry is judged again on its producer's next deploy or the index's
+   * next rebuild. Optional, so no `indexVersion` bump: an older binary keeps
+   * the field it does not read.
+   */
+  credential?: true;
+}
+
+/**
+ * The index entry for `value`, marked when `holdsCredential` judges it to
+ * hold one of the producer's credentials (go-to-k/cdkd#7831).
+ */
+function exportEntry(
+  value: unknown,
+  producerStack: string,
+  producerRegion: string,
+  holdsCredential: (value: unknown) => boolean
+): ExportIndexEntry {
+  return {
+    value,
+    producerStack,
+    producerRegion,
+    ...(holdsCredential(value) && { credential: true as const }),
+  };
 }
 
 /** Internal state for the in-memory cache + load-once memoization. */
@@ -322,11 +354,16 @@ export class ExportIndexStore {
    * still updated locally (so this session sees a consistent view) and
    * a warning is logged. The on-disk index will be repaired by the
    * next successful update or by a rebuild on miss.
+   *
+   * `producerState` is the record these outputs were saved with: each entry
+   * whose value holds one of its credentials is marked
+   * ({@link ExportIndexEntry.credential}). Judged in memory; no read.
    */
   async updateForStack(
     stackName: string,
     producerRegion: string,
-    outputs: Record<string, unknown>
+    outputs: Record<string, unknown>,
+    producerState?: unknown
   ): Promise<void> {
     // No-op short-circuit at the unconditional-skip level is unsafe:
     // a stack that previously published outputs (and so has entries
@@ -341,8 +378,10 @@ export class ExportIndexStore {
     // v4 users (1 listStacks + N parallel GETs + 1 PUT) but happens
     // exactly once per bucket lifetime — same trade-off CFn's
     // internal ListExports index makes.
+    const holdsCredential =
+      producerState === undefined ? () => false : credentialValueJudgeOf(producerState);
     await this.enqueueWrite('update', () =>
-      this.applyStackUpdate(stackName, producerRegion, outputs)
+      this.applyStackUpdate(stackName, producerRegion, outputs, holdsCredential)
     );
   }
 
@@ -671,6 +710,7 @@ export class ExportIndexStore {
         continue;
       }
       const stateModified = state.lastModified ?? 0;
+      const holdsCredential = credentialValueJudgeOf(state);
       // The EXPORTS only (issue #2193), through the one predicate every
       // reader of the bag shares — a pre-v9 record still contributes every
       // key, and its next deploy narrows it.
@@ -681,11 +721,7 @@ export class ExportIndexStore {
           // Keep the newer record; a strictly-older colliding producer loses.
           if (stateModified < (survivorModifiedAt.get(name) ?? 0)) continue;
         }
-        entries.set(name, {
-          value,
-          producerStack: ref.stackName,
-          producerRegion: region,
-        });
+        entries.set(name, exportEntry(value, ref.stackName, region, holdsCredential));
         survivorModifiedAt.set(name, stateModified);
       }
     }
@@ -695,7 +731,8 @@ export class ExportIndexStore {
   private async applyStackUpdate(
     stackName: string,
     producerRegion: string,
-    outputs: Record<string, unknown>
+    outputs: Record<string, unknown>,
+    holdsCredential: (value: unknown) => boolean
   ): Promise<boolean> {
     await this.ensureLoaded();
     if (this.loadState.kind !== 'loaded') return false;
@@ -710,7 +747,7 @@ export class ExportIndexStore {
     // entry still under a name is another stack's.
     for (const [name, value] of Object.entries(outputs)) {
       this.warnOnForeignOverwrite(next.get(name), name, stackName, producerRegion);
-      next.set(name, { value, producerStack: stackName, producerRegion });
+      next.set(name, exportEntry(value, stackName, producerRegion, holdsCredential));
     }
     // Skip the PUT when the resulting map is byte-identical to the
     // loaded map. Eliminates the no-op writes on deploys where outputs

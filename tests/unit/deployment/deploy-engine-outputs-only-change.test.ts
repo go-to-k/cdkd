@@ -243,9 +243,13 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     // Fn::ImportValue resolves O(1) against the export and cannot bind to the
     // plain `BucketArn` output name.
     expect(mockExportIndexStore.updateForStack).toHaveBeenCalledTimes(1);
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {
-      'producer:BucketArn': 'arn:aws:s3:::bucket-a',
-    });
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      'producer-stack',
+      'us-east-1',
+      { 'producer:BucketArn': 'arn:aws:s3:::bucket-a' },
+      // go-to-k/cdkd#7831: the saved record, which judges the credential marker.
+      expect.objectContaining({ stackName: 'producer-stack' })
+    );
 
     // The returned display outputs reflect the freshly-resolved value.
     expect(result.outputs).toEqual({ BucketArn: 'arn:aws:s3:::bucket-a' });
@@ -305,7 +309,8 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
       'producer-stack',
       'us-east-1',
-      {}
+      {},
+      expect.objectContaining({ stackName: 'producer-stack' })
     );
   });
 
@@ -443,7 +448,12 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     });
     expect(saved.exportNames).toEqual([]);
     expect(mockExportIndexStore.updateForStack).toHaveBeenCalledTimes(1);
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {});
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      'producer-stack',
+      'us-east-1',
+      {},
+      expect.objectContaining({ stackName: 'producer-stack' })
+    );
   });
 
   describe('a resolvable Output beside one that keeps failing (issue #2771)', () => {
@@ -477,7 +487,12 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       expect(saved.skippedOutputs).toEqual({
         NeverResolves: skippedOutputDigest(structuredClone(template), 'NeverResolves'),
       });
-      expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {});
+      expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      'producer-stack',
+      'us-east-1',
+      {},
+      expect.objectContaining({ stackName: 'producer-stack' })
+    );
     });
 
     it('a STILL-DECLARED failing output keeps its stored value while a sibling change lands (the #875 guard, re-pinned)', async () => {
@@ -525,10 +540,15 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
         'producer:Added': 'added',
       });
       expect([...(saved.exportNames ?? [])].sort()).toEqual(['producer:Added', 'producer:Api']);
-      expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {
+      expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+        'producer-stack',
+        'us-east-1',
+        {
         'producer:Api': 'api-v1',
         'producer:Added': 'added',
-      });
+        },
+        expect.objectContaining({ stackName: 'producer-stack' })
+      );
     });
 
     it('does NOT carry an alias the previous record never published', async () => {
@@ -605,9 +625,14 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       const saved = mockStateBackend.saveState.mock.calls[0]![2] as StackState;
       expect(saved.outputs).toEqual({ A: 'a', F: 'f' });
       expect(saved.exportNames).toEqual(['A']);
-      expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {
+      expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+        'producer-stack',
+        'us-east-1',
+        {
         A: 'a',
-      });
+        },
+        expect.objectContaining({ stackName: 'producer-stack' })
+      );
     });
 
     it('decides the bag AFTER the observed-capture drain and re-checks it as the save redacts it, so a needle recorded during the drain cannot slip past', async () => {
@@ -827,9 +852,13 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     });
     expect(saved.exportNames).toEqual(['producer:BucketArn']);
     expect(mockExportIndexStore.updateForStack).toHaveBeenCalledTimes(1);
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {
-      'producer:BucketArn': 'arn:aws:s3:::bucket-a',
-    });
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      'producer-stack',
+      'us-east-1',
+      { 'producer:BucketArn': 'arn:aws:s3:::bucket-a' },
+      // go-to-k/cdkd#7831: the saved record, which judges the credential marker.
+      expect.objectContaining({ stackName: 'producer-stack' })
+    );
   });
 
   it('does NOT backfill a pre-v9 record with NO plain output name to suppress (#2193)', async () => {
@@ -876,7 +905,12 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     const saved = mockStateBackend.saveState.mock.calls[0]![2] as StackState;
     expect(saved.exportNames).toEqual([]);
     expect(JSON.stringify(saved)).toContain('"exportNames":[]');
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {});
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      'producer-stack',
+      'us-east-1',
+      {},
+      expect.objectContaining({ stackName: 'producer-stack' })
+    );
   });
 
   it('ADDING a self-named Export.Name on a v9 record (unchanged bag) saves the set + indexes it (#2194 review)', async () => {
@@ -905,9 +939,14 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     expect(saved.outputs).toEqual({ Foo: 'foo-value' });
     expect(saved.exportNames).toEqual(['Foo']);
     // And the index now serves the export.
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      'producer-stack',
+      'us-east-1',
+      {
       Foo: 'foo-value',
-    });
+      },
+      expect.objectContaining({ stackName: 'producer-stack' })
+    );
   });
 
   it('REMOVING a self-named Export.Name on a v9 record evicts the phantom export from state + index (#2194 review)', async () => {
@@ -933,7 +972,12 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     expect(saved.outputs).toEqual({ Foo: 'foo-value' });
     expect(saved.exportNames).toEqual([]);
     // The index is re-fed with the exports only ({} now), evicting the phantom.
-    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith('producer-stack', 'us-east-1', {});
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledWith(
+      'producer-stack',
+      'us-east-1',
+      {},
+      expect.objectContaining({ stackName: 'producer-stack' })
+    );
   });
 
   it('an unchanged v9 export set on a no-change deploy neither saves nor re-indexes', async () => {

@@ -123,7 +123,9 @@ export async function settleSuccessfulDeploy(
           importableOutputs({
             ...newState,
             outputs: redactOutputs(engine.maskingDeps(), newState.outputs),
-          })
+          }),
+          // go-to-k/cdkd#7831: marks an export holding one of its credentials.
+          newState
         )
       : Promise.resolve(),
     ledgerAndKeptCleanup,
