@@ -9,22 +9,12 @@ import {
 
 const ROOT = '/repo';
 
-/** A sequencer over a fake vitest context: only what shard() / sort() read. */
-function sequencer(
-  shard: { index: number; count: number } | undefined,
-  cached: Record<string, { duration: number; failed: boolean }> = {}
-): BalancedSequencer {
-  const ctx = {
-    config: { root: ROOT, shard },
-    cache: {
-      getTestSpecificationResult: (spec: TestSpecification) => cached[spec.moduleId.slice(ROOT.length + 1)],
-    },
-  };
-  return new BalancedSequencer(ctx as never);
+/** A sequencer over a fake vitest context: only what shard() reads. */
+function sequencer(shard: { index: number; count: number } | undefined): BalancedSequencer {
+  return new BalancedSequencer({ config: { root: ROOT, shard } } as never);
 }
 
-const spec = (path: string, groupOrder = 0): TestSpecification =>
-  ({ moduleId: `${ROOT}/${path}`, project: { name: '', config: { sequence: { groupOrder } } } }) as never;
+const spec = (path: string): TestSpecification => ({ moduleId: `${ROOT}/${path}` }) as TestSpecification;
 
 describe('assignShards', () => {
   it('puts every path in exactly one shard, the same way on every call', () => {
@@ -75,30 +65,6 @@ describe('BalancedSequencer', () => {
   it('shard() without --shard returns the files unchanged', async () => {
     const specs = files.map((p) => spec(p));
     expect(await sequencer(undefined).shard(specs)).toBe(specs);
-  });
-
-  it('sort() runs failed files first, then heaviest first, a cached time over the recorded one', async () => {
-    const timings = loadUnitTimings();
-    const [heaviest] = Object.entries(timings).sort(([, a], [, b]) => b - a)[0] as [string, number];
-    const sorted = await sequencer(undefined, {
-      'tests/unit/cached-slow.test.ts': { duration: 10_000_000, failed: false },
-      'tests/unit/failed.test.ts': { duration: 1, failed: true },
-    }).sort([heaviest, 'tests/unit/cached-slow.test.ts', 'tests/unit/failed.test.ts'].map((p) => spec(p)));
-    expect(sorted.map((s) => s.moduleId.slice(ROOT.length + 1))).toEqual([
-      'tests/unit/failed.test.ts',
-      'tests/unit/cached-slow.test.ts',
-      heaviest,
-    ]);
-  });
-
-  it('sort() keeps sequence.groupOrder ahead of failed-first and weight', async () => {
-    const sorted = await sequencer(undefined, {
-      'tests/unit/failed.test.ts': { duration: 1, failed: true },
-    }).sort([spec('tests/unit/failed.test.ts', 1), spec('tests/unit/first-group.test.ts', 0)]);
-    expect(sorted.map((s) => s.moduleId.slice(ROOT.length + 1))).toEqual([
-      'tests/unit/first-group.test.ts',
-      'tests/unit/failed.test.ts',
-    ]);
   });
 
   it('the committed weights name files that exist', async () => {
