@@ -46,6 +46,7 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { credentialFor, dispatchedIntrinsics, floorRunsOf } from './_credential-log-harness.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { maskedPropertyFingerprintsFor } from '../../../src/deployment/masked-property-fingerprints/records.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const quiet = (): Record<string, unknown> => ({
@@ -295,6 +296,19 @@ const OVER_MASK_SHAPES: Readonly<Record<string, Record<string, unknown>>> = {
   },
 };
 
+/** An intrinsic call with a sibling key the resolver ignores (go-to-k/cdkd#7847 review). */
+function withSiblingKey(value: unknown): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  const keys = Object.keys(value);
+  if (keys.length !== 1 || !(keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) return value;
+  return { ...(value as Record<string, unknown>), Note: 'sibling' };
+}
+
+/** Does the case hold a multi-key intrinsic ({@link withSiblingKey})? */
+function holdsMultiKeyIntrinsic(c: Case): boolean {
+  return JSON.stringify(c.properties).includes('"Note":"sibling"');
+}
+
 function caseArb(maxDepth: number): fc.Arbitrary<Case> {
   const sourceArb = fc.constantFrom(...SOURCES);
   const leafArb = fc.oneof(
@@ -353,6 +367,11 @@ function caseArb(maxDepth: number): fc.Arbitrary<Case> {
           .map(([c, a, b]) => ({ 'Fn::If': [c, a, b] })),
       },
       { weight: 2, arbitrary: rec('str').map((v) => ({ 'Fn::Base64': v })) },
+      // go-to-k/cdkd#7847 review: a MULTI-KEY intrinsic. The resolver
+      // dispatches on the key's presence and ignores the sibling, so every
+      // provenance walker must read it as that intrinsic, never as a plain
+      // object whose `Fn::Sub` text or `Ref` name is a literal.
+      { weight: 2, arbitrary: rec('str').map(withSiblingKey) },
       {
         weight: 2,
         arbitrary: fc
@@ -911,6 +930,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     let createdCases = 0;
     const reachedShapes = new Map<string, number>();
     let replayedCases = 0;
+    let multiKeyCases = 0;
     const reachedPaths = new Map<string, number>();
     await fc.assert(
       fc.asyncProperty(caseArb(4), async (c) => {
@@ -929,6 +949,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
         if (outcome.redeploy !== undefined) {
           createdCases += 1;
           if (outcome.replayedR) replayedCases += 1;
+          if (holdsMultiKeyIntrinsic(c)) multiKeyCases += 1;
           if (c.shape !== undefined) reachedShapes.set(c.shape, (reachedShapes.get(c.shape) ?? 0) + 1);
           const { creates, updates, before, after } = outcome.redeploy;
           if (creates + updates !== 0 || before !== after) {
@@ -949,6 +970,9 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
       expect(reachedSources.get(s.id) ?? 0, `${s.id} reached`).toBeGreaterThanOrEqual(10);
     }
     // The partial-failure step really replays R (the restore path is written).
+    expect(multiKeyCases, 'created cases holding a multi-key intrinsic').toBeGreaterThanOrEqual(
+      Math.floor(NUM_RUNS / 20)
+    );
     expect(replayedCases, 'cases whose rollback replayed R').toBeGreaterThanOrEqual(
       Math.floor(NUM_RUNS / 20)
     );
@@ -992,6 +1016,47 @@ describe('public text beside a secret persists as sent (go-to-k/cdkd#7847)', () 
     expect(outcome.leaks).toEqual([]);
     expect(outcome.maskedPublic).toEqual([]);
     expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
+  });
+
+  it('a mask an older cdkd wrote over such an encoding is no UPDATE after the upgrade (review round 1)', async () => {
+    // The record an older cdkd wrote: `***` at each over-masked encoding, with
+    // the masked-property fingerprint of its template value. Sending the
+    // encoding again would stop / start an EC2 instance for its `UserData`.
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['json-base64']!) };
+    const h = harness();
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    for (const id of ['R', 'R2']) {
+      const record = h.state()!.resources[id]!;
+      const legacy = { ...record.properties, Enc: '***', EncSelect: '***', EncSub: '***' };
+      record.properties = legacy;
+      record.maskedPropertyFingerprints = {
+        ...(record.maskedPropertyFingerprints ?? {}),
+        ...maskedPropertyFingerprintsFor(legacy, templateOf(c, 'one').Resources[id]!.Properties!),
+      };
+    }
+    const kept = (): unknown =>
+      ['R', 'R2'].map((id) => {
+        const record = h.state()!.resources[id]!;
+        return [record.properties, record.maskedPropertyFingerprints];
+      });
+    const before = JSON.stringify(kept());
+    const updates = h.provider.update.mock.calls.length;
+    const creates = h.provider.create.mock.calls.length;
+    expect((await h.deploy(templateOf(c, 'one'))).ok).toBe(true);
+    expect(h.provider.update.mock.calls.length - updates, 'provider updates').toBe(0);
+    expect(h.provider.create.mock.calls.length - creates, 'provider creates').toBe(0);
+    // Nothing was sent, so the record keeps its mask (and its fingerprint)
+    // until a real change; only the input fingerprints are backfilled (#4543).
+    expect(JSON.stringify(kept())).toBe(before);
+    // A real edit of that text is still sent, and rewrites the record.
+    const edited: Case = {
+      ...c,
+      properties: { ...structuredClone(c.properties), Enc: { 'Fn::Base64': 'admin-2' } },
+    };
+    const sentBefore = h.provider.update.mock.calls.length;
+    expect((await h.deploy(templateOf(edited, 'one'))).ok).toBe(true);
+    expect(h.provider.update.mock.calls.length - sentBefore).toBe(2);
+    expect(h.state()!.resources['R']!.properties['Enc']).toBe(b64('admin-2'));
   });
 
   it('an Fn::Base64 over a piece of the secret is still masked', async () => {

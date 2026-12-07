@@ -20,8 +20,14 @@ import {
 import {
   composedOfTemplateText,
   echoesPublicProperty,
+  fixedByTemplateText,
 } from '../../../src/deployment/secret-redaction/public-provenance.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import {
+  DISPATCH_ORDER,
+  dispatchedIntrinsicKeyOf,
+} from '../../../src/deployment/secret-redaction/dispatched-intrinsic.js';
+import { dispatchedIntrinsics } from './_credential-log-harness.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const values: Record<string, string> = {
@@ -95,10 +101,22 @@ describe('Fn::Base64 over text a masked piece spells (go-to-k/cdkd#7847)', () =>
     ['a resource attribute', { 'Fn::GetAtt': ['Src', 'Value'] }],
     ['a parameter', { Ref: 'Plain' }],
     ['a Sub placeholder of a parameter', { 'Fn::Sub': '${Plain}' }],
+    // Review round 1: the resolver dispatches a MULTI-KEY node on its
+    // intrinsic key and ignores the sibling, so it reads the value source too.
+    ['a multi-key Sub of a parameter', { 'Fn::Sub': '${Plain}', Note: 'x' }],
+    ['a multi-key GetAtt', { 'Fn::GetAtt': ['Src', 'Value'], Note: 'x' }],
+    ['a multi-key Ref', { Ref: 'Plain', Note: 'x' }],
+    ['a Join over a multi-key GetAtt', { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['Src', 'Value'], Note: 'x' }]] }],
   ])('a value source (%s) still takes the position twin', async (_label, operand) => {
     const { encoded, bag } = await encodeAfterSplit(operand);
     expect(encoded).toBe(b64('admin'));
     expect(bag.get(b64('admin'))).toBe('***');
+  });
+
+  it('a multi-key Sub embedding a parameter still takes the position twin (review round 1)', async () => {
+    const { encoded, bag } = await encodeAfterSplit({ 'Fn::Sub': 'port:${Plain}', Note: 'x' });
+    expect(encoded).toBe(b64('port:admin'));
+    expect(bag.get(b64('port:admin'))).toBe('***');
   });
 
   it('template text equal to a whole recorded secret under the needle floor is still recorded', async () => {
@@ -130,7 +148,12 @@ describe('composedOfTemplateText (go-to-k/cdkd#7847)', () => {
     ['a nested Join', { 'Fn::Join': ['-', ['a', { 'Fn::Select': [0, ['b']] }]] }, true],
     ['an If over literals', { 'Fn::If': ['C', 'a', 'b'] }, true],
     ['a FindInMap default from a parameter', { 'Fn::FindInMap': ['M', 'a', 'b', { DefaultValue: { Ref: 'Plain' } }] }, false],
-    ['an unlisted intrinsic', { 'Fn::Transform': { Name: 'x' } }, false],
+    ['an unlisted intrinsic', { 'Fn::Cidr2': 'x' }, false],
+    ['a multi-key Sub over a parameter', { 'Fn::Sub': '${Plain}', Note: 'x' }, false],
+    ['a multi-key Ref', { Ref: 'Plain', Note: 'x' }, false],
+    ['a multi-key GetAtt', { 'Fn::GetAtt': ['Src', 'Value'], Note: 'x' }, false],
+    ['a multi-key Join over literals', { 'Fn::Join': ['', ['a']], Note: 'x' }, true],
+    ['a property named Condition beside others', { Condition: 'x', Note: 'y' }, true],
   ])('%s', (_label, node, expected) => {
     expect(composedOfTemplateText(node)).toBe(expected);
   });
@@ -155,5 +178,45 @@ describe('echoesPublicProperty (go-to-k/cdkd#7847)', () => {
     ['no properties', 'a word', {}, false],
   ])('%s', (_label, value, record, expected) => {
     expect(echoesPublicProperty('Desc', value, record)).toBe(expected);
+  });
+});
+
+describe('dispatchedIntrinsicKeyOf (go-to-k/cdkd#7847 review)', () => {
+  it("mirrors resolveValue's dispatch, in order", () => {
+    expect(DISPATCH_ORDER).toEqual(dispatchedIntrinsics());
+  });
+
+  it.each<[string, object, string | undefined]>([
+    ['a single-key call', { 'Fn::Sub': 'x' }, 'Fn::Sub'],
+    ['a multi-key call', { 'Fn::Sub': 'x', Note: 'y' }, 'Fn::Sub'],
+    ['two dispatched keys: the resolver order', { 'Fn::Sub': 'x', Ref: 'P' }, 'Ref'],
+    ['a named condition', { Condition: 'C' }, 'Condition'],
+    ['a property named Condition beside others', { Condition: 'C', Note: 'y' }, undefined],
+    ['a Condition object', { Condition: { a: 1 } }, undefined],
+    ['an unknown single-key intrinsic (refused by the resolver)', { 'Fn::Length': [] }, 'Fn::Length'],
+    ['Fn::Transform, left as authored', { 'Fn::Transform': {} }, undefined],
+    ['an unknown key beside others', { 'Fn::Length': [], Note: 'y' }, undefined],
+    ['a plain object', { a: 1 }, undefined],
+    ['a list', [], undefined],
+  ])('%s', (_label, node, expected) => {
+    expect(dispatchedIntrinsicKeyOf(node)).toBe(expected);
+  });
+});
+
+describe('fixedByTemplateText (go-to-k/cdkd#7847 review round 1)', () => {
+  it.each<[string, unknown, boolean]>([
+    ['a literal', 'abc', true],
+    ['a Join over literals', { 'Fn::Join': ['-', ['a', 'b']] }, true],
+    ['a Sub over the region', { 'Fn::Sub': '${AWS::Region}-x' }, true],
+    ['a Sub over notification ARNs', { 'Fn::Sub': '${AWS::NotificationARNs}' }, false],
+    ['the stack name', { Ref: 'AWS::StackName' }, true],
+    ['a parameter', { Ref: 'Plain' }, false],
+    ['an If (its verdict can move)', { 'Fn::If': ['C', 'a', 'b'] }, false],
+    ['a mapping lookup (the mapping can move)', { 'Fn::FindInMap': ['M', 'a', 'b'] }, false],
+    ['an AZ list', { 'Fn::GetAZs': '' }, false],
+    ['a multi-key Sub over a parameter', { 'Fn::Sub': '${Plain}', Note: 'x' }, false],
+    ['a dynamic reference', '{{resolve:ssm:/p}}', false],
+  ])('%s', (_label, node, expected) => {
+    expect(fixedByTemplateText(node)).toBe(expected);
   });
 });

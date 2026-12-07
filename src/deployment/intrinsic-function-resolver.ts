@@ -5,6 +5,7 @@ import {
 } from './secret-redaction/consumed-references.js';
 import { declaresNoEcho } from './noecho-declared.js';
 import { recordDerivedSecretText } from './secret-redaction/derived-secret-leaves.js';
+import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import {
   displayScopeOpenFor,
@@ -877,10 +878,11 @@ function computeNoEchoParameterValues(context: ResolverContext): Map<string, str
   return out;
 }
 
-/** One key naming an intrinsic call, generically: `Ref`, `Condition`, or `Fn::*`. */
+/**
+ * An intrinsic call as `resolveValue` dispatches it (`dispatchedIntrinsicKeyOf`):
+ * a multi-key object holding a dispatched key is stamped like a single-key one
+ * (go-to-k/cdkd#7847 review), so the provenance walkers see its consumption.
+ */
 function isIntrinsicCallShape(value: object): boolean {
-  const keys = Object.keys(value);
-  if (keys.length !== 1) return false;
-  const key = keys[0]!;
-  return key === 'Ref' || key === 'Condition' || key.startsWith('Fn::');
+  return dispatchedIntrinsicKeyOf(value) !== undefined;
 }

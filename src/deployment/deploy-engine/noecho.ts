@@ -1,4 +1,8 @@
-import { isMaskLeaf, holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import {
+  isMaskLeaf,
+  holdsMaskLeaf,
+  type RecordedSecrecySource,
+} from '../secret-redaction/recorded-secrecy.js';
 import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { SecretsRunState } from './masking.js';
@@ -413,15 +417,20 @@ function noEchoAttributeNamesFor(
   // as the record persists it holds nothing the record does not already
   // persist in the clear; the value rules below matched it on a word a
   // `NoEcho` leaf spells. A mask a previous save wrote is kept (`prior`).
-  const properties =
-    leaves === undefined ? persisted.properties : maskAtCoordinates(persisted.properties, leaves);
+  // Built on the first question only: most saves name no attribute.
+  let asPersisted: RecordedSecrecySource | undefined;
   const names = new Set<string>();
-  const publicEcho = (name: string): boolean =>
-    echoesPublicProperty(name, persisted.attributes?.[name], {
+  const publicEcho = (name: string): boolean => {
+    asPersisted ??= {
       ...persisted,
-      properties,
-      noEchoLeaves: leaves,
-    });
+      properties:
+        leaves === undefined
+          ? persisted.properties
+          : maskAtCoordinates(persisted.properties, leaves),
+      noEchoLeaves: leaves ?? persisted.noEchoLeaves,
+    };
+    return echoesPublicProperty(name, persisted.attributes?.[name], asPersisted);
+  };
   // An attribute that ECHOES the value the record holds at one of its own
   // `NoEcho` positions (a pre-v11 record still holds it in `properties`): a
   // record no provider call re-declared this deploy (held, untouched)

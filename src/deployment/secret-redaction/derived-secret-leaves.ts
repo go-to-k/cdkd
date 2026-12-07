@@ -8,6 +8,7 @@ import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/ref
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import { readsNoEchoSource } from './noecho-leaves.js';
+import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 
 /**
  * go-to-k/cdkd#7844: which persisted leaves hold text DERIVED from a secret,
@@ -71,19 +72,13 @@ export const SECRET_OPERAND_ROLES: Readonly<Record<string, SecretOperandRole>> =
 };
 
 /**
- * The intrinsic `value` is a CALL of, as the resolver dispatches it: one key,
- * and a `Ref` / `Condition` only with a string operand (a property NAMED
- * `Condition`, an `AWS::Events::EventBusPolicy` member, is a plain object the
- * walk descends).
+ * The intrinsic `value` is a CALL of, as the resolver dispatches it
+ * (`dispatchedIntrinsicKeyOf`, go-to-k/cdkd#7847 review): a multi-key object
+ * holding a dispatched key is that call, never a plain object whose `Fn::Sub`
+ * text or `Ref` name reads as a literal.
  */
 function intrinsicKeyOf(value: object): string | undefined {
-  const keys = Object.keys(value);
-  if (keys.length !== 1) return undefined;
-  const key = keys[0]!;
-  if (key === 'Ref' || key === 'Condition') {
-    return typeof (value as Record<string, unknown>)[key] === 'string' ? key : undefined;
-  }
-  return key.startsWith('Fn::') ? key : undefined;
+  return dispatchedIntrinsicKeyOf(value);
 }
 
 /**
