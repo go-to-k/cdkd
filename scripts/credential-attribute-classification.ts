@@ -14,7 +14,12 @@
  * whole, since no name check sees its keys.
  *
  * The generator fails on a matching path with no row here and on a row the
- * spec no longer yields, so a spec bump cannot add a credential unseen.
+ * spec no longer yields, so a spec bump cannot add a credential unseen. Any
+ * other path a spec bump adds needs a row here too, whatever its name: only
+ * the paths no one had reviewed when that rule landed are exempt, listed in
+ * `scripts/credential-attribute-unreviewed-baseline.txt`, which only shrinks
+ * (go-to-k/cdkd#7838). Adding a row for one of them drops its baseline line on
+ * the next `vp run gen:credential-attributes`.
  */
 
 /** One reviewed row. */

@@ -2,15 +2,23 @@
  * `scripts/gen-credential-attributes.ts` (go-to-k/cdkd#7391): the generator
  * fails on an unclassified credential-looking attribute and on a stale row,
  * emits only `credential` rows, and the committed module is fresh against the
- * pinned `@aws-cdk/aws-service-spec`.
+ * pinned `@aws-cdk/aws-service-spec`. Every other path needs a row unless the
+ * frozen baseline lists it, and that baseline only shrinks (go-to-k/cdkd#7838).
  */
 import { describe, it, expect } from 'vite-plus/test';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { relative } from 'node:path';
 import {
+  BASELINE_FILE,
   CREDENTIAL_DOC_PATTERN,
   OUT_FILE,
+  allAttributePaths,
   deriveCredentialAttributes,
   matchedCredentialPaths,
+  parseBaseline,
+  reconcileBaseline,
+  renderBaseline,
   renderCredentialAttributesModule,
 } from '../../../scripts/gen-credential-attributes.ts';
 import {
@@ -282,6 +290,173 @@ describe('deriveCredentialAttributes', () => {
         { classification: new Map([['AWS::X::Y.Things{}.Token', credential()]]), typeDefinitions }
       )
     ).toThrow(/reached through a map value/);
+  });
+});
+
+describe('the unreviewed-path baseline (go-to-k/cdkd#7838)', () => {
+  const resource = {
+    cloudFormationType: 'AWS::X::Y',
+    attributes: { Arn: str, Address: str },
+  };
+
+  it('fails on a path with a plain name that is neither classified nor in the baseline, naming the row to add', () => {
+    const run = () =>
+      deriveCredentialAttributes([resource], {
+        classification: new Map(),
+        typeDefinitions: noStructs,
+        baseline: new Set(['AWS::X::Y.Arn']),
+      });
+    expect(run).toThrow(
+      "AWS::X::Y.Address is an attribute path no one has reviewed: add a CREDENTIAL_ATTRIBUTE_CLASSIFICATION row (scripts/credential-attribute-classification.ts) saying 'credential' or 'not', and why"
+    );
+    // The remedy is a row, never a baseline line.
+    expect(run).not.toThrow(/baseline/);
+    expect(run).not.toThrow(/AWS::X::Y\.Arn/);
+  });
+
+  it('passes a path the baseline lists or a row classifies', () => {
+    for (const [classification, baseline] of [
+      [new Map(), new Set(['AWS::X::Y.Arn', 'AWS::X::Y.Address'])],
+      [new Map([['AWS::X::Y.Address', not()]]), new Set(['AWS::X::Y.Arn'])],
+    ] as const) {
+      expect(
+        deriveCredentialAttributes([resource], {
+          classification,
+          typeDefinitions: noStructs,
+          baseline,
+        })
+      ).toEqual(new Map());
+    }
+  });
+
+  it('demands a row for every struct member a new attribute carries', () => {
+    const typeDefinitions = new Map<string, SpecTypeDefinition>([
+      ['1', { $id: '1', properties: { Endpoint: str } }],
+    ]);
+    const withStruct = {
+      cloudFormationType: 'AWS::X::Y',
+      attributes: { Details: { type: { type: 'ref', reference: { $ref: '1' } } } },
+    };
+    expect(() =>
+      deriveCredentialAttributes([withStruct], {
+        classification: new Map([['AWS::X::Y.Details', not()]]),
+        typeDefinitions,
+        baseline: new Set(),
+      })
+    ).toThrow(/AWS::X::Y\.Details\.Endpoint is an attribute path no one has reviewed/);
+  });
+
+  it('keeps the name arms over a baseline entry: a credential-looking path needs its row anyway', () => {
+    expect(() =>
+      deriveCredentialAttributes(
+        [{ cloudFormationType: 'AWS::X::Y', attributes: { StreamKey: str } }],
+        {
+          classification: new Map(),
+          typeDefinitions: noStructs,
+          baseline: new Set(['AWS::X::Y.StreamKey']),
+        }
+      )
+    ).toThrow(/AWS::X::Y\.StreamKey reads like it may hold a credential/);
+  });
+
+  it('marks stale an entry the spec no longer yields and one a row now classifies', () => {
+    expect(
+      reconcileBaseline(
+        ['AWS::X::Y.Address', 'AWS::X::Y.Arn', 'AWS::X::Y.Status'],
+        new Map([['AWS::X::Y.Status', not()]]),
+        new Set(['AWS::X::Y.Arn', 'AWS::X::Y.Gone', 'AWS::X::Y.Status'])
+      )
+    ).toEqual({ stale: ['AWS::X::Y.Gone', 'AWS::X::Y.Status'], kept: ['AWS::X::Y.Arn'] });
+  });
+
+  it('renders sorted and grouped by type, and parses back what it rendered', () => {
+    const keys = ['AWS::B::C.Z', 'AWS::A::B.Arn', 'AWS::B::C.Details[].Id', 'AWS::A::B.Arn'];
+    const text = renderBaseline(keys);
+    expect(text.split('\n').filter((line) => !line.startsWith('#'))).toEqual([
+      'AWS::A::B',
+      '  Arn',
+      'AWS::B::C',
+      '  Details[].Id',
+      '  Z',
+      '',
+    ]);
+    expect([...parseBaseline(text)].sort()).toEqual([...new Set(keys)].sort());
+  });
+
+  it.each([
+    ['a path before any type', '  Arn\n'],
+    ['a type with no paths', 'AWS::A::B\nAWS::B::C\n  Arn\n'],
+    ['a trailing type with no paths', 'AWS::A::B\n  Arn\nAWS::B::C\n'],
+    ['a malformed type line', 'AWS::A::B\n  Arn\nnot a type\n'],
+    ['a path with whitespace', 'AWS::A::B\n  Arn Id\n'],
+  ])('refuses %s', (_label, text) => {
+    expect(() => parseBaseline(text)).toThrow();
+  });
+
+  it('flags a version that gained a line over the one before it', () => {
+    expect(grownEntries(new Set(['A.a', 'A.b']), new Set(['A.a']))).toEqual([]);
+    expect(grownEntries(new Set(['A.a']), new Set(['A.a', 'B.hand']))).toEqual(['B.hand']);
+  });
+});
+
+/** Entries `newer` lists that `older` did not: a baseline only shrinks. */
+function grownEntries(older: ReadonlySet<string>, newer: ReadonlySet<string>): string[] {
+  return [...newer].filter((key) => !older.has(key)).sort();
+}
+
+describe('committed unreviewed-path baseline', () => {
+  it('is fresh against the installed spec and classification (the `--check` predicate)', () => {
+    const { resources, typeDefinitions } = loadSpec();
+    const baseline = parseBaseline(readFileSync(BASELINE_FILE, 'utf8'));
+    // Every path the spec yields has a row or a baseline line.
+    deriveCredentialAttributes(resources, { typeDefinitions, baseline });
+    const { stale, kept } = reconcileBaseline(
+      allAttributePaths(resources, typeDefinitions),
+      CREDENTIAL_ATTRIBUTE_CLASSIFICATION,
+      baseline
+    );
+    expect(stale).toEqual([]);
+    expect(readFileSync(BASELINE_FILE, 'utf8')).toBe(renderBaseline(kept));
+    // A truncated or emptied baseline would pass the subset checks below.
+    expect(kept.length).toBeGreaterThan(1000);
+  });
+
+  it('never grew: each committed version, and the working tree, lists nothing the one before did not', () => {
+    const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      encoding: 'utf-8',
+    }).trim();
+    const file = relative(repoRoot, BASELINE_FILE);
+    // Oldest first, along the first-parent line (a PR's merge ref puts main
+    // first, so the PR's own change is the last step).
+    const commits = execFileSync(
+      'git',
+      ['log', '--first-parent', '--reverse', '--format=%H', '--', file],
+      { cwd: repoRoot, encoding: 'utf-8' }
+    )
+      .split('\n')
+      .filter(Boolean);
+    const versions = commits.flatMap((sha) => {
+      let text: string;
+      try {
+        text = execFileSync('git', ['show', `${sha}:${file}`], {
+          cwd: repoRoot,
+          encoding: 'utf-8',
+          maxBuffer: 64 * 1024 * 1024,
+        });
+      } catch {
+        return []; // the commit deleted the file
+      }
+      return [{ at: sha, keys: parseBaseline(text) }];
+    });
+    versions.push({ at: 'working tree', keys: parseBaseline(readFileSync(BASELINE_FILE, 'utf8')) });
+    // At least one committed version: otherwise nothing was compared.
+    expect(versions.length).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < versions.length; i++) {
+      expect(
+        grownEntries(versions[i - 1]!.keys, versions[i]!.keys),
+        `${file} at ${versions[i]!.at} added lines: a new path needs a row in scripts/credential-attribute-classification.ts`
+      ).toEqual([]);
+    }
   });
 });
 
