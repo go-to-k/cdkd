@@ -18,7 +18,7 @@
 export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new Set([
   // NOT yet measured: a new candidate of @aws-cdk/aws-service-spec 0.1.239
   // (a new service). It keeps the in-place update until an A/B records a
-  // `replace` or `update` row in `REPLACEMENT_EVIDENCE`.
+  // `replace` or `update` row in `REPLACEMENT_EVIDENCE` (go-to-k/cdkd#7821).
   'AWS::APIPortal::Product#ApiSelectionConfiguration.ApiSelectionMode',
   // Measured on #7083 (Cloud Control): a member change applies in place
   // (SMB MountOptions Version AUTOMATIC -> SMB3), while DataSync refuses an
