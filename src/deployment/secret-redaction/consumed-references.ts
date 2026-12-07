@@ -16,8 +16,22 @@ import type { RecordedSecretValues } from './pairs.js';
  * context's, so a concurrent sibling's replacement never stamps it.
  *
  * Holds tokens only, never a value. The table is weak in both keys.
+ *
+ * go-to-k/cdkd#7844: each stamp also carries the VERDICT the replacement
+ * took, so the persist walk asks "did this leaf's resolution consume a
+ * SECRET?" by provenance ({@link secretReferencesConsumedBy}), never by
+ * searching the leaf for the secret's text: an `Fn::Split` piece, a
+ * `Fn::Base64` encoding or anything a future intrinsic derives spells no
+ * needle.
  */
 const stamps = new WeakMap<RecordedSecretValues, WeakMap<object, Set<string>>>();
+/**
+ * The SECRET half, a recording kind (`secret-consumption`,
+ * `recording.ts`): a map, not a weak one, so a fold can carry it into an
+ * accumulator (the deploy's outputs bag) and a live scope can share it. It
+ * holds the pass's own template nodes, and lives as long as the pass bag.
+ */
+const secretStamps = new WeakMap<RecordedSecretValues, Map<object, Set<string>>>();
 const path = new AsyncLocalStorage<ReadonlyArray<object>>();
 const suspended = new AsyncLocalStorage<true>();
 
@@ -41,16 +55,11 @@ export function consumptionScopeOpenFor(node: object): boolean {
   return nodes !== undefined && nodes[nodes.length - 1] === node;
 }
 
-/** Note that the pass owning `secrets` replaced `token` for every object on the path. */
-export function noteReferenceConsumed(secrets: RecordedSecretValues, token: string): void {
-  if (suspended.getStore() === true) return;
-  const nodes = path.getStore();
-  if (nodes === undefined || nodes.length === 0) return;
-  let table = stamps.get(secrets);
-  if (table === undefined) {
-    table = new WeakMap();
-    stamps.set(secrets, table);
-  }
+function stamp(
+  table: WeakMap<object, Set<string>> | Map<object, Set<string>>,
+  nodes: ReadonlyArray<object>,
+  token: string
+): void {
   for (const node of nodes) {
     let set = table.get(node);
     if (set === undefined) {
@@ -61,10 +70,71 @@ export function noteReferenceConsumed(secrets: RecordedSecretValues, token: stri
   }
 }
 
+/**
+ * Note that the pass owning `secrets` replaced `token` for every object on the
+ * path, with the replacement's `secret` verdict (a caller that cannot prove
+ * the value public passes `true`).
+ */
+export function noteReferenceConsumed(
+  secrets: RecordedSecretValues,
+  token: string,
+  secret: boolean
+): void {
+  if (suspended.getStore() === true) return;
+  const nodes = path.getStore();
+  if (nodes === undefined || nodes.length === 0) return;
+  let table = stamps.get(secrets);
+  if (table === undefined) {
+    table = new WeakMap();
+    stamps.set(secrets, table);
+  }
+  stamp(table, nodes, token);
+  if (secret) stamp(secretTableOf(secrets), nodes, token);
+}
+
+function secretTableOf(secrets: RecordedSecretValues): Map<object, Set<string>> {
+  let table = secretStamps.get(secrets);
+  if (table === undefined) {
+    table = new Map();
+    secretStamps.set(secrets, table);
+  }
+  return table;
+}
+
+/** Fold `from`'s secret stamps into `to` (`recording.ts`, `secret-consumption`). */
+export function carrySecretConsumption(from: RecordedSecretValues, to: RecordedSecretValues): void {
+  const source = secretStamps.get(from);
+  if (source === undefined || source.size === 0) return;
+  const target = secretTableOf(to);
+  for (const [node, tokens] of source) {
+    const set = target.get(node);
+    if (set === undefined) target.set(node, new Set(tokens));
+    else for (const token of tokens) set.add(token);
+  }
+}
+
+/** A live scope records its secret stamps into its pass's table. */
+export function shareSecretConsumption(scope: RecordedSecretValues, pass: RecordedSecretValues): void {
+  secretStamps.set(scope, secretTableOf(pass));
+}
+
 /** The tokens the pass owning `secrets` replaced while resolving `node`. */
 export function referencesConsumedBy(
   secrets: RecordedSecretValues,
   node: object
 ): ReadonlySet<string> {
   return stamps.get(secrets)?.get(node) ?? new Set();
+}
+
+/**
+ * The SECRET tokens (go-to-k/cdkd#7844) the pass owning `secrets` replaced
+ * while resolving `node`: a non-empty answer means every leaf `node` resolved
+ * to derives, by provenance, from a secret, whatever the intrinsics between
+ * them did to its text.
+ */
+export function secretReferencesConsumedBy(
+  secrets: RecordedSecretValues,
+  node: object
+): ReadonlySet<string> {
+  return secretStamps.get(secrets)?.get(node) ?? new Set();
 }

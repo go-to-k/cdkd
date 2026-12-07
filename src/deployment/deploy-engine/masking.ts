@@ -84,6 +84,14 @@ export class SecretsRunState {
    */
   perResourceSecrets = new Map<string, RecordedSecretValues>();
   /**
+   * The bag of the deploy's CONDITION evaluation (step 2.6,
+   * `deploy-flow/conditions.ts`), go-to-k/cdkd#7844: a cross-stack read a
+   * `Conditions` entry makes is recorded into `imports` / `outputReads` like
+   * any other, so its name is redacted with the secrets that pass resolved
+   * ({@link allRecordedSecrets}). No resource is redacted with it.
+   */
+  conditionsPassSecrets: RecordedSecretValues | undefined;
+  /**
    * The deploy-wide DERIVED-NAME registry (go-to-k/cdkd#3869): per logical
    * id, an EMPTY map whose LOG-ONLY needles are what its physical ids print as
    * when its name came from a secret ({@link noteSecretNamedRecord}). The
@@ -480,6 +488,10 @@ export function absorbOutputsPassSecrets(deps: MaskingDeps): void {
  *   which mixed leaves the outputs walk keeps (`provenPublicValue`), a
  *   behavior change this fold does not make.
  *
+ * - `secret-consumption` (go-to-k/cdkd#7844): which output nodes derived
+ *   text from a secret, the provenance the outputs walk masks a transformed
+ *   piece by; the stamps live on the pass map that resolved them.
+ *
  * Exported for its test (`secret-redaction-recording-5048.test.ts`).
  */
 export const OUTPUTS_PASS_FOLD: RecordingPolicy = {
@@ -489,6 +501,7 @@ export const OUTPUTS_PASS_FOLD: RecordingPolicy = {
   'reference-provenance': 'carry',
   'physical-name-copies': 'carry',
   'public-proofs': 'withhold',
+  'secret-consumption': 'carry',
 };
 
 /**
@@ -599,6 +612,9 @@ export function allRecordedSecrets(run: SecretsRunState, deps: MaskingDeps): Rec
   }
   for (const [plaintext, expression] of deps.outputsRun().outputSecrets)
     all.set(plaintext, expression);
+  for (const [plaintext, expression] of run.conditionsPassSecrets ?? []) {
+    all.set(plaintext, expression);
+  }
   return all;
 }
 

@@ -566,6 +566,7 @@ const CARRY_ALL: LiveScopePolicy = {
   'reference-provenance': 'carry',
   'physical-name-copies': 'carry',
   'public-proofs': 'carry',
+  'secret-consumption': 'carry',
 };
 
 /**

@@ -1,4 +1,5 @@
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { refuseSecretDerivedName } from './cross-stack/derived-name.js';
 import { crossStackTaintOf, markCrossStackReadTainted } from './display-taint.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { describeAvailableOutputs } from './cfn-fallback.js';
@@ -111,6 +112,7 @@ export async function resolveGetStackOutput(
       )
     );
   }
+  refuseSecretDerivedName('Fn::GetStackOutput', 'StackName', args['StackName'], context);
 
   const outputName = await resolver.resolveValue(args['OutputName'], context);
   if (typeof outputName !== 'string' || outputName === '') {
@@ -120,6 +122,7 @@ export async function resolveGetStackOutput(
       )
     );
   }
+  refuseSecretDerivedName('Fn::GetStackOutput', 'OutputName', args['OutputName'], context);
 
   let region = resolver.resolverRegion;
   // The spelling every line below prints `region` with (issue #3150): the

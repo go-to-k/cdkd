@@ -42,6 +42,8 @@ import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
  *   it persists may carry them.
  * - `public-proofs`: they let a persist walk keep a public token's resolved
  *   value; a name's lookup proves nothing about a value's.
+ * - `secret-consumption`: a name's derivation says nothing about a value
+ *   the pass persists (go-to-k/cdkd#7844).
  *
  * Exported for its test (`secret-redaction-recording-5048.test.ts`).
  */
@@ -52,6 +54,7 @@ export const EXPORT_NAME_SCOPE: LiveScopePolicy = {
   'reference-provenance': 'withhold',
   'physical-name-copies': 'withhold',
   'public-proofs': 'withhold',
+  'secret-consumption': 'withhold',
 };
 
 /**

@@ -35,6 +35,12 @@ import {
   recordPhysicalNameCopy,
 } from '../../../src/deployment/secret-redaction/physical-name-copies.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
+import {
+  carrySecretConsumption,
+  noteReferenceConsumed,
+  secretReferencesConsumedBy,
+  withConsumptionScope,
+} from '../../../src/deployment/secret-redaction/consumed-references.js';
 import { EXPORT_NAME_SCOPE } from '../../../src/deployment/deploy-engine/outputs.js';
 import { OUTPUTS_PASS_FOLD } from '../../../src/deployment/deploy-engine/masking.js';
 
@@ -64,7 +70,15 @@ function recordEveryKind(secrets: RecordedSecretValues): void {
   });
   recordPhysicalNameCopy(secrets, PHYSICAL_ID);
   recordProvenPublicExpression(secrets, PUBLIC_EXPR, PUBLIC_VALUE);
+  // `AsyncLocalStorage.run` runs the callback synchronously.
+  void withConsumptionScope(CONSUMING_NODE, () => {
+    noteReferenceConsumed(secrets, EXPR, true);
+    return Promise.resolve();
+  });
 }
+
+/** A template node a resolution consumed `EXPR` under (go-to-k/cdkd#7844). */
+const CONSUMING_NODE = { 'Fn::Split': ['-', EXPR] };
 
 /** Which kinds `pass` holds, read through each kind's own reader. */
 function allOrNone(held: boolean[]): boolean | 'partial' {
@@ -85,6 +99,7 @@ function kindsHeldBy(pass: RecordedSecretValues): Record<RecordingKind, boolean 
     'reference-provenance': hasPassProvenance(pass),
     'physical-name-copies': physicalNameCopiesOf.get(pass)?.has(PHYSICAL_ID) ?? false,
     'public-proofs': provenPublicValue(pass, PUBLIC_EXPR) === PUBLIC_VALUE,
+    'secret-consumption': secretReferencesConsumedBy(pass, CONSUMING_NODE).has(EXPR),
   };
 }
 
@@ -250,6 +265,8 @@ describe('the two deploy-engine policies preserve what their sites carried befor
     for (const [plaintext, expression] of from) legacy.set(plaintext, expression);
     mergeResolvedPairs(from, legacy);
     for (const id of physicalNameCopiesOf.get(from) ?? []) recordPhysicalNameCopy(legacy, id);
+    // go-to-k/cdkd#7844: the outputs bag also carries the pass's secret stamps.
+    carrySecretConsumption(from, legacy);
     const folded: RecordedSecretValues = new Map();
     foldRecording(from, folded, OUTPUTS_PASS_FOLD);
     expect([...folded]).toEqual([...legacy]);
@@ -269,6 +286,7 @@ describe('the two deploy-engine policies preserve what their sites carried befor
       'reference-provenance': false,
       'physical-name-copies': false,
       'public-proofs': false,
+      'secret-consumption': false,
     });
   });
 });

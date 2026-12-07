@@ -50,6 +50,9 @@ export async function evaluateDeployConditions(
     },
     stackName
   );
+  // go-to-k/cdkd#7844: the bag before the evaluation, so a read recorded by
+  // a condition that then throws is still redacted on the failure save.
+  engine.secretsRun.conditionsPassSecrets = context.recordedSecretValues;
   const conditions = await engine.resolver.evaluateConditions(context);
   engine.logger.debug(
     safeMsg`Evaluated ${Object.keys(conditions).length} conditions: ${Object.keys(conditions).join(', ')}`
