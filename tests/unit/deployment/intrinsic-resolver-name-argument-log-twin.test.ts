@@ -394,6 +394,19 @@ function makeContext(overrides: ContextOverrides = {}) {
 
 type Ctx = ReturnType<typeof makeContext>;
 
+/**
+ * `{Ref}` to a parameter bound to `value`: a VALUE SOURCE, so `Fn::Base64`
+ * over it still asks the position twin (go-to-k/cdkd#7847: an input composed
+ * only of template text no longer does).
+ */
+let viaParameterCount = 0;
+function viaParameter(context: Ctx, value: string): unknown {
+  const name = `Lit${viaParameterCount++}`;
+  const bag = context as unknown as { parameters?: Record<string, unknown> };
+  bag.parameters = { ...(bag.parameters ?? {}), [name]: value };
+  return { Ref: name };
+}
+
 async function messageOf(
   value: unknown,
   context: Ctx,
@@ -821,10 +834,10 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       const resolver = new IntrinsicFunctionResolver('us-east-1');
       const context = makeContext({ resources: child({ 'Outputs.Real': 'x' }) });
       await messageOf({ 'Fn::GetAtt': ['Child', sub('Outputs.env-${P}')] }, context, resolver);
-      await resolver.resolve({ 'Fn::Base64': `env-${PIN}` }, context as never);
+      await resolver.resolve({ 'Fn::Base64': viaParameter(context, `env-${PIN}`) }, context as never);
       expect(context.recordedSecretValues.has(Buffer.from(`env-${PIN}`).toString('base64'))).toBe(false);
       // CONTROL: the WHOLE name the Fn::Sub wrote is registered, so the detector is live.
-      await resolver.resolve({ 'Fn::Base64': `Outputs.env-${PIN}` }, context as never);
+      await resolver.resolve({ 'Fn::Base64': viaParameter(context, `Outputs.env-${PIN}`) }, context as never);
       expect(context.recordedSecretValues.has(Buffer.from(`Outputs.env-${PIN}`).toString('base64'))).toBe(true);
     });
 
@@ -1099,10 +1112,10 @@ describe('issue #3150: Fn::GetStackOutput names and region', () => {
       )
       .catch(() => undefined);
     expect(everyLine().some((l) => l.includes('Region=us-east-***')), 'premise: the region was printed masked').toBe(true);
-    await resolver.resolve({ 'Fn::Base64': 'us-east-1' }, context as never);
+    await resolver.resolve({ 'Fn::Base64': viaParameter(context, 'us-east-1') }, context as never);
     expect(context.recordedSecretValues.has(Buffer.from('us-east-1').toString('base64'))).toBe(false);
     // CONTROL: the RAW region the Fn::Sub wrote is registered, so the detector is live.
-    await resolver.resolve({ 'Fn::Base64': 'US-EAST-1' }, context as never);
+    await resolver.resolve({ 'Fn::Base64': viaParameter(context, 'US-EAST-1') }, context as never);
     expect(context.recordedSecretValues.has(Buffer.from('US-EAST-1').toString('base64'))).toBe(true);
   });
 
@@ -1731,11 +1744,11 @@ describe('issue #3150: names assembled inside the SAME Fn::Sub as their dynamic 
     const context = makeContext();
     await messageOf(inline('{{resolve:ssm:param-${P}}}'), context, resolver);
     expect(everyLine(), 'premise: the name was printed masked').toContain('Resolving dynamic reference: ssm:param-***');
-    await resolver.resolve({ 'Fn::Base64': `param-${PIN}` }, context as never);
+    await resolver.resolve({ 'Fn::Base64': viaParameter(context, `param-${PIN}`) }, context as never);
     expect(context.recordedSecretValues.has(Buffer.from(`param-${PIN}`).toString('base64'))).toBe(false);
     // CONTROL: once an Fn::Sub WRITES that exact string, the detector records it.
     await resolver.resolve(sub('param-${P}'), context as never);
-    await resolver.resolve({ 'Fn::Base64': `param-${PIN}` }, context as never);
+    await resolver.resolve({ 'Fn::Base64': viaParameter(context, `param-${PIN}`) }, context as never);
     expect(context.recordedSecretValues.has(Buffer.from(`param-${PIN}`).toString('base64'))).toBe(true);
   });
 
@@ -1755,10 +1768,10 @@ describe('issue #3150: names assembled inside the SAME Fn::Sub as their dynamic 
       'Resolving dynamic reference: ssm:arn:aws:ssm:us-west-2:210987654321:parameter/pub-***'
     );
     expectNowhere(`pub-${PIN}`);
-    await resolver.resolve({ 'Fn::Base64': PUBLIC_HOST }, context as never);
+    await resolver.resolve({ 'Fn::Base64': viaParameter(context, PUBLIC_HOST) }, context as never);
     expect(context.recordedSecretValues.has(Buffer.from(PUBLIC_HOST).toString('base64'))).toBe(false);
     // CONTROL: the outer Fn::Sub's own product IS registered, so the detector is live.
-    await resolver.resolve({ 'Fn::Base64': `prefix:${PUBLIC_HOST}` }, context as never);
+    await resolver.resolve({ 'Fn::Base64': viaParameter(context, `prefix:${PUBLIC_HOST}`) }, context as never);
     expect(context.recordedSecretValues.has(Buffer.from(`prefix:${PUBLIC_HOST}`).toString('base64'))).toBe(true);
   });
 

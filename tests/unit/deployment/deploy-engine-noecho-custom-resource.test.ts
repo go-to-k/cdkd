@@ -347,6 +347,16 @@ describe('DeployEngine - a NoEcho custom resource Data never reaches state (#227
     expect(param['Description']).toBe(`prod-env-9/us-east-1/${STACK}`);
     expect(param['Value']).toBe(SECRET_MASK);
     expect(JSON.stringify(savedState())).not.toContain(GENERATED);
+    // go-to-k/cdkd#7847: `Env` echoes the public property of its name, so the
+    // declaration does not mask it; the rest of the response is masked.
+    const cr = savedState().resources['Cr']!;
+    expect(cr.attributes).toEqual({
+      Secret: SECRET_MASK,
+      Env: 'prod-env-9',
+      Region: SECRET_MASK,
+      Stack: SECRET_MASK,
+    });
+    expect(cr.noEchoAttributeNames).toEqual(['Region', 'Secret', 'Stack']);
   });
 
   it('masks an OBSERVED readback that echoes the value back', async () => {

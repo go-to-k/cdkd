@@ -990,6 +990,17 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
         expect(thing.noEchoAttributeNames).toBeUndefined();
       });
 
+      it('never declares one echoing the public property of its name (go-to-k/cdkd#7847)', async () => {
+        crReturns({ Other: 'abc', Pin: 'abc' });
+        const cr = { ...CR, Properties: { ...CR.Properties, Other: 'abc' } };
+        await makeEngine().deploy(STACK, template(TOKEN, { Cr: cr }));
+        const saved = lastSaved().resources['Cr']!;
+        expect(saved.properties['Other']).toBe('abc');
+        // `Pin` is the NoEcho position: its echo is still declared.
+        expect(saved.attributes).toEqual({ Other: 'abc', Pin: '***' });
+        expect(saved.noEchoAttributeNames).toEqual(['Pin']);
+      });
+
       it('never declares one equal to the stack name, which is public', async () => {
         crReturns({ Other: 'abc' });
         await makeEngine().deploy('abc', template(TOKEN, { Cr: CR }));
