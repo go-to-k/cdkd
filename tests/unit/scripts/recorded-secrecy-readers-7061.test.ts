@@ -1401,8 +1401,9 @@ function violations(
   return problems;
 }
 
-// Each probe re-parses all of `src/` (one or two whole-tree scans): a loaded
-// runner takes seconds per case, past the default 5 s.
+// The first whole-tree scans parse all of `src/` and take seconds on a loaded
+// runner, past the default 5 s; later probes re-scan only the files whose text
+// (or marker names) changed, through the memos above.
 describe(
   'readers ask recorded-secrecy, never test a marker by hand (go-to-k/cdkd#7061)',
   { timeout: CONTENDED_CASE_TIMEOUT_MS },
