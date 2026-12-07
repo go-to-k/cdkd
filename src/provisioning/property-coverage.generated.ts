@@ -640,8 +640,11 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'RoleArn',
         'Tags',
       ]),
-      sdkUnwired: new Map<string, string>(),
-      createOnlyDrops: new Set<string>(),
+      sdkUnwired: new Map<string, string>([
+        ['CpuConfigurations', 'not yet implemented by cdkd'],
+        ['WorkloadIdentityTemplateArn', 'not yet implemented by cdkd'],
+      ]),
+      createOnlyDrops: new Set<string>(['CpuConfigurations']),
       readOnly: new Set<string>([
         'AgentRuntimeArn',
         'AgentRuntimeId',

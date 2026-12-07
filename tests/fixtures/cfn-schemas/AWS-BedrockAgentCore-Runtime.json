@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::BedrockAgentCore::Runtime",
-  "generatedAt": "2026-11-25",
+  "generatedAt": "2026-12-07",
   "properties": [
     "AgentRuntimeArn",
     "AgentRuntimeArtifact",
@@ -9,6 +9,7 @@
     "AgentRuntimeVersion",
     "AuthorizerConfiguration",
     "CapacityProviderConfiguration",
+    "CpuConfigurations",
     "CreatedAt",
     "Description",
     "EnvironmentVariables",
@@ -25,7 +26,8 @@
     "RoleArn",
     "Status",
     "Tags",
-    "WorkloadIdentityDetails"
+    "WorkloadIdentityDetails",
+    "WorkloadIdentityTemplateArn"
   ],
   "readOnlyProperties": [
     "AgentRuntimeArn",
@@ -38,11 +40,15 @@
     "WorkloadIdentityDetails"
   ],
   "createOnlyProperties": [
-    "AgentRuntimeName"
+    "AgentRuntimeName",
+    "CpuConfigurations"
   ],
   "createOnlyPropertyPaths": [
     [
       "AgentRuntimeName"
+    ],
+    [
+      "CpuConfigurations"
     ]
   ],
   "primaryIdentifier": [
@@ -74,6 +80,8 @@
       "AllowedWorkloadConfiguration",
       "Arn",
       "AuthorizingClaimMatchValue",
+      "BucketOwnerAccountId",
+      "CertificateConfigurations",
       "ClaimMatchOperator",
       "ClaimMatchValue",
       "CustomClaims",
@@ -91,10 +99,14 @@
       "PrivateEndpointOverrides",
       "ResourceConfigurationIdentifier",
       "RoutingDomain",
+      "S3",
+      "SecretArn",
+      "SecretsManager",
       "SecurityGroupIds",
       "SelfManagedLatticeResource",
       "SubnetIds",
       "Tags",
+      "Uri",
       "VpcIdentifier",
       "WorkloadIdentities"
     ],
@@ -120,7 +132,10 @@
       "VolumeName"
     ],
     "CapacityProviderConfiguration": [
-      "CapacityProviderArn"
+      "CapacityProviderArn",
+      "Linux",
+      "OperatingSystemConfiguration",
+      "PrivilegeMode"
     ],
     "HooksConfiguration": [
       "Action",
@@ -132,6 +147,9 @@
     ],
     "ResourceConfigurations": [
       "MinimumMemoryInMiB"
+    ],
+    "CpuConfigurations": [
+      "Architecture"
     ],
     "WorkloadIdentityDetails": [
       "WorkloadIdentityArn"
@@ -165,6 +183,12 @@
       "CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments",
       "CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments.Arn",
       "CustomJWTAuthorizer.AllowedWorkloadConfiguration.WorkloadIdentities",
+      "CustomJWTAuthorizer.CertificateConfigurations",
+      "CustomJWTAuthorizer.CertificateConfigurations.S3",
+      "CustomJWTAuthorizer.CertificateConfigurations.S3.BucketOwnerAccountId",
+      "CustomJWTAuthorizer.CertificateConfigurations.S3.Uri",
+      "CustomJWTAuthorizer.CertificateConfigurations.SecretsManager",
+      "CustomJWTAuthorizer.CertificateConfigurations.SecretsManager.SecretArn",
       "CustomJWTAuthorizer.CustomClaims",
       "CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue",
       "CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue.ClaimMatchOperator",
@@ -224,7 +248,10 @@
       "SessionStorage.MountPath"
     ],
     "CapacityProviderConfiguration": [
-      "CapacityProviderArn"
+      "CapacityProviderArn",
+      "OperatingSystemConfiguration",
+      "OperatingSystemConfiguration.Linux",
+      "OperatingSystemConfiguration.Linux.PrivilegeMode"
     ],
     "HooksConfiguration": [
       "Build",
@@ -236,6 +263,9 @@
     ],
     "ResourceConfigurations": [
       "MinimumMemoryInMiB"
+    ],
+    "CpuConfigurations": [
+      "Architecture"
     ],
     "WorkloadIdentityDetails": [
       "WorkloadIdentityArn"
@@ -260,6 +290,8 @@
       "CapacityProviderConfiguration": "object",
       "HooksConfiguration": "object",
       "ResourceConfigurations": "array",
+      "WorkloadIdentityTemplateArn": "scalar",
+      "CpuConfigurations": "array",
       "AgentRuntimeVersion": "scalar",
       "WorkloadIdentityDetails": "object",
       "CreatedAt": "scalar",
@@ -287,7 +319,8 @@
       "CustomClaims": "array",
       "AllowedWorkloadConfiguration": "object",
       "PrivateEndpoint": "object",
-      "PrivateEndpointOverrides": "array"
+      "PrivateEndpointOverrides": "array",
+      "CertificateConfigurations": "array"
     },
     "AllowedWorkloadConfiguration": {
       "HostingEnvironments": "array",
@@ -351,7 +384,8 @@
       "MountPath": "scalar"
     },
     "CapacityProviderConfiguration": {
-      "CapacityProviderArn": "scalar"
+      "CapacityProviderArn": "scalar",
+      "OperatingSystemConfiguration": "object"
     },
     "CapacityProviderVolumeConfiguration": {
       "VolumeName": "scalar",
@@ -390,6 +424,9 @@
     "ResourceConfiguration": {
       "MinimumMemoryInMiB": "scalar"
     },
+    "CpuConfiguration": {
+      "Architecture": "scalar"
+    },
     "SelfManagedLatticeResource": {
       "ResourceConfigurationIdentifier": "scalar"
     },
@@ -404,6 +441,23 @@
     "PrivateEndpointOverride": {
       "Domain": "scalar",
       "PrivateEndpoint": "object"
+    },
+    "LinuxOperatingSystemConfiguration": {
+      "PrivilegeMode": "scalar"
+    },
+    "OperatingSystemConfiguration": {
+      "Linux": "object"
+    },
+    "CertificateConfiguration": {
+      "S3": "object",
+      "SecretsManager": "object"
+    },
+    "S3CertificateConfiguration": {
+      "Uri": "scalar",
+      "BucketOwnerAccountId": "scalar"
+    },
+    "SecretsManagerCertificateConfiguration": {
+      "SecretArn": "scalar"
     }
   },
   "definitionRequired": {
@@ -483,6 +537,9 @@
     "ResourceConfiguration": [
       "MinimumMemoryInMiB"
     ],
+    "CpuConfiguration": [
+      "Architecture"
+    ],
     "SelfManagedLatticeResource": [
       "ResourceConfigurationIdentifier"
     ],
@@ -494,6 +551,12 @@
     "PrivateEndpointOverride": [
       "Domain",
       "PrivateEndpoint"
+    ],
+    "S3CertificateConfiguration": [
+      "Uri"
+    ],
+    "SecretsManagerCertificateConfiguration": [
+      "SecretArn"
     ]
   },
   "nestedRequired": {
@@ -515,6 +578,12 @@
     "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments": [
       "Arn"
     ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3": [
+      "Uri"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.SecretsManager": [
+      "SecretArn"
+    ],
     "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims": [
       "AuthorizingClaimMatchValue",
       "InboundTokenClaimName",
@@ -530,6 +599,9 @@
     ],
     "CapacityProviderConfiguration": [
       "CapacityProviderArn"
+    ],
+    "CpuConfigurations": [
+      "Architecture"
     ],
     "FilesystemConfigurations.CapacityProviderVolume": [
       "MountPath",
@@ -589,6 +661,10 @@
     "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments": "array",
     "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments[]": "object",
     "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.WorkloadIdentities": "array",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations": "array",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[]": "object",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[].S3": "object",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[].SecretsManager": "object",
     "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims": "array",
     "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims[]": "object",
     "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims[].AuthorizingClaimMatchValue": "object",
@@ -609,6 +685,10 @@
     "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[].PrivateEndpoint.ManagedVpcResource.Tags": "object",
     "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[].PrivateEndpoint.SelfManagedLatticeResource": "object",
     "CapacityProviderConfiguration": "object",
+    "CapacityProviderConfiguration.OperatingSystemConfiguration": "object",
+    "CapacityProviderConfiguration.OperatingSystemConfiguration.Linux": "object",
+    "CpuConfigurations": "array",
+    "CpuConfigurations[]": "object",
     "EnvironmentVariables": "object",
     "FilesystemConfigurations": "array",
     "FilesystemConfigurations[]": "object",
@@ -665,6 +745,13 @@
     "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments[].Arn": "string",
     "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.WorkloadIdentities": "array",
     "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.WorkloadIdentities[]": "string",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations": "array",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[]": "object",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[].S3": "object",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[].S3.BucketOwnerAccountId": "string",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[].S3.Uri": "string",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[].SecretsManager": "object",
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations[].SecretsManager.SecretArn": "string",
     "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims": "array",
     "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims[]": "object",
     "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims[].AuthorizingClaimMatchValue": "object",
@@ -705,6 +792,12 @@
     "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[].PrivateEndpoint.SelfManagedLatticeResource.ResourceConfigurationIdentifier": "string",
     "CapacityProviderConfiguration": "object",
     "CapacityProviderConfiguration.CapacityProviderArn": "string",
+    "CapacityProviderConfiguration.OperatingSystemConfiguration": "object",
+    "CapacityProviderConfiguration.OperatingSystemConfiguration.Linux": "object",
+    "CapacityProviderConfiguration.OperatingSystemConfiguration.Linux.PrivilegeMode": "string",
+    "CpuConfigurations": "array",
+    "CpuConfigurations[]": "object",
+    "CpuConfigurations[].Architecture": "string",
     "CreatedAt": "string",
     "Description": "string",
     "EnvironmentVariables": "object",
@@ -758,7 +851,8 @@
     "Status": "string",
     "Tags": "object",
     "WorkloadIdentityDetails": "object",
-    "WorkloadIdentityDetails.WorkloadIdentityArn": "string"
+    "WorkloadIdentityDetails.WorkloadIdentityArn": "string",
+    "WorkloadIdentityTemplateArn": "string"
   },
   "propertyEnums": {
     "AgentRuntimeArtifact.CodeConfiguration.Runtime": [
@@ -785,6 +879,14 @@
     "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[].PrivateEndpoint.ManagedVpcResource.EndpointIpAddressType": [
       "IPV4",
       "IPV6"
+    ],
+    "CapacityProviderConfiguration.OperatingSystemConfiguration.Linux.PrivilegeMode": [
+      "PRIVILEGED",
+      "STANDARD"
+    ],
+    "CpuConfigurations[].Architecture": [
+      "ARM64",
+      "X86_64"
     ],
     "NetworkConfiguration.NetworkMode": [
       "PUBLIC",
