@@ -55,6 +55,60 @@ describe('deriveCredentialAttributes', () => {
     ]);
   });
 
+  it('demands a row for an activation code, passcode or OTP name, not for a name that only spells "otp" across words (go-to-k/cdkd#7829)', () => {
+    const named = [
+      'ActivationCode',
+      'DevicePasscode',
+      'OtpSeed',
+      'MfaOTP',
+      'otpUri2',
+      'TotpSecretRef',
+      'Otp',
+    ];
+    // Names the real spec carries (or could): `otp` inside them is not a word.
+    const across = ['SnapshotPolicyId', 'SpotPrice', 'RootPrefix', 'IoTPolicy', 'PingSlotPeriod'];
+    const resource = {
+      cloudFormationType: 'AWS::X::Y',
+      attributes: Object.fromEntries([...named, ...across].map((n) => [n, str])),
+    };
+    // `otpUri2` and `TotpSecretRef` also match other arms; the rest only this one.
+    expect(matchedCredentialPaths([resource], noStructs).matched).toEqual(
+      named.map((n) => `AWS::X::Y.${n}`).sort()
+    );
+    expect(() =>
+      deriveCredentialAttributes([resource], {
+        classification: new Map(named.filter((n) => n !== 'OtpSeed').map((n) => [`AWS::X::Y.${n}`, not()])),
+        typeDefinitions: noStructs,
+      })
+    ).toThrow(/AWS::X::Y\.OtpSeed reads like it may hold a credential/);
+  });
+
+  it.each([
+    'Treat this value as sensitive.',
+    'The code must be kept secret.',
+    'Keep the token confidential.',
+    'Keep it secret.',
+  ])('demands a row for a member documented "%s" (go-to-k/cdkd#7829)', (documentation) => {
+    const resource = {
+      cloudFormationType: 'AWS::X::Y',
+      attributes: { Address: { type: { type: 'string' }, documentation } },
+    };
+    expect(matchedCredentialPaths([resource], noStructs).matched).toEqual(['AWS::X::Y.Address']);
+  });
+
+  it.each([
+    'The ARN of the secret.',
+    'Follows the format us-east-2a (case-sensitive).',
+    'The status of automated sensitive data discovery for the account.',
+    'The secret is kept in Secrets Manager.',
+  ])('does not demand a row for a member documented "%s"', (documentation) => {
+    const resource = {
+      cloudFormationType: 'AWS::X::Y',
+      attributes: { Address: { type: { type: 'string' }, documentation } },
+    };
+    expect(matchedCredentialPaths([resource], noStructs).matched).toEqual([]);
+  });
+
   it('demands a row for a member its documentation calls a credential, whatever its name (go-to-k/cdkd#7823)', () => {
     const typeDefinitions = new Map<string, SpecTypeDefinition>([
       [
@@ -228,6 +282,12 @@ describe('committed credential-attributes.generated.ts', () => {
     expect(CREDENTIAL_GETATT_ATTRIBUTES['AWS::Amplify::Webhook']).toEqual(['WebhookUrl']);
     expect(CREDENTIAL_GETATT_ATTRIBUTES['AWS::EventsV2::EventSource']).toEqual([
       'Details.WebhookDetails.WebhookUrl',
+    ]);
+  });
+
+  it('carries the WorkSpaces Thin Client activation code #7829 found', () => {
+    expect(CREDENTIAL_GETATT_ATTRIBUTES['AWS::WorkSpacesThinClient::Environment']).toEqual([
+      'ActivationCode',
     ]);
   });
 
