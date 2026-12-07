@@ -300,6 +300,30 @@ describe('cdkd drift over a leaf masked as derived from a secret (go-to-k/cdkd#7
     expect(printed(output)).not.toContain(PIECE);
   });
 
+  it('an uncertified position beside a derived one keeps its own class (exit 2)', async () => {
+    const record = lambdaResource();
+    const variables = { PIECE: SECRET_MASK, TOKEN: SECRET_EXPR, PLAIN: 'ok' };
+    record.properties = { FunctionName: 'fn', Environment: { Variables: variables } };
+    record.observedProperties = {
+      FunctionName: 'fn',
+      Environment: { Variables: { ...variables, TOKEN: SECRET_MASK } },
+    };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: record }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({
+        FunctionName: 'fn',
+        Environment: { Variables: { PIECE, TOKEN: SECRET_PLAINTEXT, PLAIN: 'ok' } },
+      }),
+    });
+
+    const { output } = await runDrift(['TestStack', '--json']);
+
+    expect(exitSpy).toHaveBeenCalledWith(2);
+    expect(output).toContain('uncertifiedBaseline');
+    expect(printed(output)).not.toContain(PIECE);
+  });
+
   it('still reports an edit beside the mask, without printing the piece', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource() }));
