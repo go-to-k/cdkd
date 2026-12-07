@@ -8,6 +8,7 @@ import {
 import { displayIdent, displaySafe } from '../utils/display-safe.js';
 import { movedToHint, type MovedTo } from './refactor-hints.js';
 import { providerReplacementOldDeleted } from './diff-calculator/provider-replacement.js';
+import { isCertainReplacement } from './replacement-certainty.js';
 import {
   isInlinePolicyType,
   isSupersededHeld,
@@ -185,19 +186,13 @@ function destructiveImpactOf(
         return 'WILL_REPLACE';
       // go-to-k/cdkd#6509: the provider's `update()` re-creates it.
       if (change.providerReplacement !== undefined) return 'WILL_REPLACE';
-      let mayReplace = false;
-      for (const pc of change.propertyChanges ?? []) {
-        if (!pc.requiresReplacement) continue;
-        // go-to-k/cdkd#4043: a reader promoted only because a `NoEcho`
-        // parameter's value may have moved is never replaced on it.
-        if (pc.noEchoPromoted === true) continue;
-        if (pc.inPlacePropagated === true || pc.replacementPropagated === true) {
-          mayReplace = true;
-        } else {
-          return 'WILL_REPLACE';
-        }
-      }
-      return mayReplace ? 'MAY_REPLACE' : undefined;
+      const changes = change.propertyChanges ?? [];
+      if (changes.some(isCertainReplacement)) return 'WILL_REPLACE';
+      // A ceiling the deploy settles. go-to-k/cdkd#4043: a reader promoted only
+      // because a `NoEcho` parameter's value may have moved is never replaced on it.
+      return changes.some((pc) => pc.requiresReplacement && pc.noEchoPromoted !== true)
+        ? 'MAY_REPLACE'
+        : undefined;
     }
     default:
       return undefined;

@@ -17,6 +17,7 @@ import { nodeHasChanges, unreadableCount } from './tree.js';
 import { outputNameRow } from './json.js';
 import { LEGACY_HANDLE_HEAL_REASON } from '../../../analyzer/diff-calculator/legacy-handle-heal.js';
 import { providerReplacementOldDeleted } from '../../../analyzer/diff-calculator/provider-replacement.js';
+import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
 import { prefixRenameReason } from '../../../analyzer/diff-calculator/prefix-rename.js';
 import { PLANNED_EARLY_DELETE_CONSEQUENCE } from '../../../deployment/rollback-executor/early-deleted-old.js';
 
@@ -230,9 +231,18 @@ export function renderChangeLines(
           // template type is the record's here: `providerReplacementReason`
           // marks no record of another type, as `plannedEarlyDelete` checks.
           const early = providerReplacementOldDeleted(change.resourceType);
+          // go-to-k/cdkd#7851: beside a ceiling the deploy replaces it itself,
+          // creating first, when that value moves.
+          const ceiling = (change.propertyChanges ?? []).some(
+            (pc) =>
+              pc.requiresReplacement && pc.noEchoPromoted !== true && !isCertainReplacement(pc)
+          );
           logFn(
             `      [requires replacement: ${stripForDisplay(change.providerReplacement)}; ` +
-              `deleted, then created again]` +
+              (ceiling
+                ? `deleted, then created again, or created first if a value marked ` +
+                  `"may require replacement" moves]`
+                : `deleted, then created again]`) +
               (early !== undefined ? ` — ${PLANNED_EARLY_DELETE_CONSEQUENCE}` : '')
           );
         }

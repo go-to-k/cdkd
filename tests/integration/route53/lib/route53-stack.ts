@@ -62,6 +62,10 @@ export class Route53Stack extends cdk.Stack {
     // TypeSwapRecord and the RecordSetGroup's grp-a: 2.7c then reverts exactly
     // the two records it asserts.
     const renameGeo = renameModes.includes('swap');
+    // Issue #7851, DIFF ONLY (never deployed): `zone` renames the hosted zone,
+    // a replacement, so every record's HostedZoneId is a propagated ceiling.
+    // A record renamed beside it must still preview as a certain replacement.
+    const renameZone = renameModes.includes('zone');
 
     // Query logging requires a log group in us-east-1 whose name starts with
     // `/aws/route53/`, plus an ACCOUNT-WIDE resource policy letting Route 53
@@ -94,7 +98,9 @@ export class Route53Stack extends cdk.Stack {
 
     // Create a hosted zone for testing
     const zone = new route53.HostedZone(this, 'TestZone', {
-      zoneName: `cdkd-test-${this.account}.internal`,
+      zoneName: renameZone
+        ? `cdkd-test-renamed-${this.account}.internal`
+        : `cdkd-test-${this.account}.internal`,
     });
 
     // #1160 route53 batch, entry 1: HostedZoneTags had no untag diff, so a tag

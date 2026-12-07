@@ -1233,6 +1233,38 @@ expect_records "${PRE_RENAME_RECORDS}" "swap.${ZONE_NAME}" A "" 1 "baseline swap
 expect_records "${PRE_RENAME_RECORDS}" "geo.${ZONE_NAME}" A "${SET_IDENTIFIER}" 1 "baseline geo record is not live"
 echo "    OK: the three records to rename are live"
 
+# Issue #7851, a PREVIEW only (nothing is deployed): rename the hosted zone, a
+# replacement, beside the A record's rename. The record's HostedZoneId is then
+# a propagated ceiling, which used to erase the rename's certain replacement:
+# the diff showed "may be replaced". The zone row is the sentinel that the
+# `zone` mode reached the template.
+echo "==> Phase 2.6z: diff of a record rename beside a hosted zone replacement (#7851)"
+ZONE_RENAME_DIFF=$(CDKD_TEST_RENAME=name,zone node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --json)
+impact_of() {
+  printf '%s' "${ZONE_RENAME_DIFF}" | jq -r --arg p "$1" \
+    '[.[0].destructiveChanges[] | select(.constructPath == $p) | .impact] | join(",")'
+}
+ZONE_IMPACT=$(impact_of "${STACK}/TestZone/Resource")
+A_IMPACT=$(impact_of "${STACK}/TestARecord/Resource")
+if [ "${ZONE_IMPACT}" != "WILL_REPLACE" ]; then
+  echo "FAIL: the zone rename did not preview as a replacement ('${ZONE_IMPACT}'); the 'zone' mode did not reach the template" >&2
+  exit 1
+fi
+if [ "${A_IMPACT}" != "WILL_REPLACE" ]; then
+  echo "FAIL: the renamed A record beside a zone replacement previews as '${A_IMPACT}', expected WILL_REPLACE (#7851)" >&2
+  exit 1
+fi
+A_REASON=$(printf '%s' "${ZONE_RENAME_DIFF}" | jq -r \
+  '[.[0].changes[] | select(.resourceType == "AWS::Route53::RecordSet" and (.providerReplacement // "" | test("Name changed")))] | length')
+if [ "${A_REASON}" -lt 1 ]; then
+  echo "FAIL: no renamed record carries its rename reason beside the zone replacement (#7851)" >&2
+  exit 1
+fi
+echo "    OK: the renamed record previews as a certain replacement beside the zone's"
+
 echo "==> Phase 2.7a: RENAME redeploy (Name, #3741)"
 CDKD_TEST_RENAME=name node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

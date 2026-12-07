@@ -118,7 +118,10 @@ deploy will treat that property.
   set is replaced this way when its `Name` changes: the old record is deleted
   and the new one created in one change batch. A `Type` or `SetIdentifier`
   change uses the same batch but is shown as an update, as CloudFormation
-  shows it, since the name keeps resolving throughout. An IAM role or managed
+  shows it, since the name keeps resolving throughout. When the same record
+  also reads a resource this deploy replaces (its hosted zone), the line adds
+  `or created first if a value marked "may require replacement" moves`: the
+  deploy then replaces the record itself, creating the new one first. An IAM role or managed
   policy is replaced this way when an earlier deploy named it with the
   stack-name prefix and this one does not; there the line reads `created
   under the new name, then the old one deleted`, since the new copy is created
