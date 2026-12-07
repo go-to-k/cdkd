@@ -560,7 +560,7 @@ sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-12-07T13:24:19Z	PASS	201	verify.sh	rc ok, orph clean (#7844 split-piece arms)
+secret-substring-literal	2026-12-07T13:35:58Z	PASS	200	verify.sh	rc ok, orph clean (#7844 split-piece arms)
 secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 secrets-dynamic-ref	2026-11-30T18:48:08Z	PASS	751	verify.sh	rc ok, orph clean, own bucket (#7441)
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
