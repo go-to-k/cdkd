@@ -484,7 +484,8 @@ export class IntrinsicFunctionResolver {
           secrets,
           outermost,
           () => noEchoParameterValues(context),
-          context.template
+          context.template,
+          () => publicParameterValues(context)
         );
         return resolved;
       });
@@ -859,6 +860,40 @@ function noEchoParameterValues(context: ResolverContext): Map<string, string[]> 
 const noEchoValuesMemo = new WeakMap<
   ResolverContext,
   { parameters: ResolverContext['parameters']; values: Map<string, string[]> }
+>();
+
+/**
+ * The values of the template's PUBLIC parameters (go-to-k/cdkd#7847 review
+ * round 1): declared without `NoEcho`, bound to plain strings no secret of the
+ * pass equals, in a stack that inherited no secret bag (a nested child's
+ * parameter may carry its parent's secret). Public config, as a template
+ * literal is: text either spells is no derived secret text.
+ */
+function publicParameterValues(context: ResolverContext): readonly string[] {
+  const memo = publicValuesMemo.get(context);
+  if (memo !== undefined && memo.parameters === context.parameters) return memo.values;
+  const values: string[] = [];
+  const declared = context.template?.Parameters;
+  if (context.inheritedSecrets === undefined && declared !== null && typeof declared === 'object') {
+    for (const [name, definition] of Object.entries(declared)) {
+      if (declaresNoEcho(definition)) continue;
+      const parameters = context.parameters;
+      const bound =
+        parameters !== undefined && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
+      for (const value of Array.isArray(bound) ? bound : [bound]) {
+        if (typeof value !== 'string' || value === '') continue;
+        if (context.recordedSecretValues?.has(value) === true) continue;
+        values.push(value);
+      }
+    }
+  }
+  publicValuesMemo.set(context, { parameters: context.parameters, values });
+  return values;
+}
+
+const publicValuesMemo = new WeakMap<
+  ResolverContext,
+  { parameters: ResolverContext['parameters']; values: readonly string[] }
 >();
 
 function computeNoEchoParameterValues(context: ResolverContext): Map<string, string[]> {

@@ -31,6 +31,7 @@ import {
   dispatchedIntrinsicKeyOf,
 } from '../../../src/deployment/secret-redaction/dispatched-intrinsic.js';
 import { dispatchedIntrinsics } from './_credential-log-harness.js';
+import { derivedSecretTextOf } from '../../../src/deployment/secret-redaction/consumed-references.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const values: Record<string, string> = {
@@ -253,5 +254,24 @@ describe('a mask an older cdkd wrote over a template-text Fn::Base64 (go-to-k/cd
 
   it('only for an Fn::Base64: a masked literal (a ServiceToken) is compared', async () => {
     expect((await plan(maskedPropertyFingerprint(template), template))['Token']).toBe('arn:new');
+  });
+});
+
+describe('a public parameter value is no derived secret text (go-to-k/cdkd#7847 review round 1)', () => {
+  const password = { 'Fn::Select': [7, { 'Fn::Split': ['"', JSON_REF] }] };
+  async function derivedWith(inherited: boolean): Promise<ReadonlySet<string>> {
+    const ctx = contextFor();
+    ctx.parameters = { Plain: 'hunter22zz-rotation' };
+    if (inherited) (ctx as { inheritedSecrets?: Map<string, string> }).inheritedSecrets = new Map();
+    await new IntrinsicFunctionResolver('us-east-1').resolve(password, ctx);
+    return derivedSecretTextOf(ctx.recordedSecretValues);
+  }
+
+  it('in a top-level stack, a piece its value spells is public', async () => {
+    expect([...(await derivedWith(false))]).not.toContain('hunter22zz');
+  });
+
+  it('in a nested child (an inherited bag), its parameters are not public', async () => {
+    expect([...(await derivedWith(true))]).toContain('hunter22zz');
   });
 });

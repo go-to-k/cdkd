@@ -1085,6 +1085,28 @@ describe('public text beside a secret persists as sent (go-to-k/cdkd#7847)', () 
     expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
   });
 
+  it('a public parameter split beside an encoding of a secret it is joined to stays as sent (review round 1, seed 1)', async () => {
+    const sm = '{{resolve:secretsmanager:pbt-7844-a}}';
+    const c: Case = {
+      ...base,
+      properties: {
+        Public: { 'Fn::Split': ['-', { Ref: 'Plain' }] },
+        Derived: {
+          'Fn::Split': [
+            '-',
+            { 'Fn::Sub': ['${V0}${V1}', { V0: { 'Fn::Join': ['', [{ Ref: 'Plain' }, sm]] }, V1: { 'Fn::Base64': sm } }] },
+          ],
+        },
+      },
+    };
+    const record = await created(c);
+    expect(record.properties['Public']).toEqual(['plain', 'param']);
+    expect(record.properties['Derived']).toBe('***');
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.maskedPublic).toEqual([]);
+  });
+
   it('an Fn::Base64 over a piece of the secret is still masked', async () => {
     const c: Case = {
       ...base,

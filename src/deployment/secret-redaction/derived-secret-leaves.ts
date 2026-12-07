@@ -175,7 +175,8 @@ export function recordDerivedSecretText(
   secrets: RecordedSecretValues,
   outermost: boolean,
   noEchoParameters: () => ReadonlyMap<string, readonly string[]> = () => new Map(),
-  template?: object
+  template?: object,
+  publicInputs: () => readonly string[] = () => []
 ): void {
   if (!outermost) return;
   const stamped = hasSecretStamps(secrets);
@@ -215,9 +216,14 @@ export function recordDerivedSecretText(
   // `host.example-<secret>`) is no needle, or that public text would be
   // masked wherever it stands. The node's own literals cover a caller with
   // no template.
+  // So is the value of a PUBLIC parameter (go-to-k/cdkd#7847 review round 1:
+  // `plain` split out of `plain-param` beside an encoding, which makes every
+  // leaf of the value a candidate, masked a public `Fn::Split` of the same
+  // parameter).
   const literals = [
     ...templateLiteralsOf(node),
     ...(template === undefined ? [] : wholeTemplateLiteralsOf(template)),
+    ...publicInputs(),
   ];
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
