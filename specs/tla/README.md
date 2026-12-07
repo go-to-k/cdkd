@@ -239,7 +239,11 @@ outputs, through `scripts/tla-mbt.ts`:
   consecutive labels, is a coverage target. The shortest path from an initial
   state that ends in each target is a candidate, and a greedy set cover keeps
   the fewest candidates that cover every target. States are renumbered by
-  their text, so the output depends on the graph alone.
+  their text, so the output depends on the graph alone. It is a sample, not
+  every path (those are unbounded once a re-run follows a crash): TLC already
+  checks the invariants in every reachable state, and what MBT adds is that
+  the code moves the way the model does, which each step and each pair of
+  steps shows once.
 
 TLC 1.7.4 (the pinned version) has no `-dumpTrace json`. The script parses
 TLC's printed values: a record or a function over model values becomes an
