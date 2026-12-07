@@ -165,7 +165,9 @@ function writeSharedRuntimeMembers(
   // CreateAgentRuntime (existing=X86_64, requested=ARM64)"), so every update
   // of such a runtime needs it. AWS also refuses it beside
   // `capacityProviderConfiguration`, a ValidationException cdkd relays.
-  // `WorkloadIdentityTemplateArn` is updatable; omission clears it.
+  // `WorkloadIdentityTemplateArn` is NOT measured (#7855): it is treated like
+  // the other members of the full-replace `UpdateAgentRuntime`, where
+  // omission clears it.
   const cpus = properties['CpuConfigurations'];
   if (Array.isArray(cpus) && cpus.length > 0) {
     input['cpuConfigurations'] = pascalToCamelCaseKeys(cpus, CFN_MAP_KEYS);
