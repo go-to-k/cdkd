@@ -168,11 +168,17 @@ describe('release-please v0 fence', () => {
     const guardIndex = steps.indexOf(guard!);
     // Exact pin on purpose: any flag added to npm publish (e.g. --provenance)
     // must be a deliberate test edit, not a silent drift of what ships.
-    const publishIndex = steps.findIndex((s) => s.run?.trim() === 'npm publish');
+    // Staged, never a direct publish: the version waits for a maintainer's 2FA
+    // approval, the one step a stolen GitHub credential cannot take.
+    const publishIndex = steps.findIndex((s) => s.run?.trim() === 'npm stage publish');
     expect(
       publishIndex,
-      'no step whose run is exactly `npm publish` (a flag change must update this pin)',
+      'no step whose run is exactly `npm stage publish` (a flag change must update this pin)',
     ).toBeGreaterThan(-1);
+    expect(
+      steps.some((s) => /(^|\s)npm publish(\s|$)/m.test(s.run ?? '')),
+      'a direct `npm publish` bypasses the staged approval',
+    ).toBe(false);
     expect(guardIndex, 'v0 guard must run before npm publish').toBeLessThan(publishIndex);
 
     // Build release-please's computed commit, not whatever the tag points at
