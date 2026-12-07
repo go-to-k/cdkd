@@ -8,7 +8,7 @@ import {
 import { displayIdent, displaySafe } from '../utils/display-safe.js';
 import { movedToHint, type MovedTo } from './refactor-hints.js';
 import { providerReplacementOldDeleted } from './diff-calculator/provider-replacement.js';
-import { isCertainReplacement } from './replacement-certainty.js';
+import { hasReplacementCeiling, isCertainReplacement } from './replacement-certainty.js';
 import {
   isInlinePolicyType,
   isSupersededHeld,
@@ -243,7 +243,11 @@ function plannedEarlyDelete(
     return keepsOld ? undefined : 'before-create';
   }
   if (change.providerReplacement === undefined || oldType !== change.resourceType) return undefined;
-  return providerReplacementOldDeleted(change.resourceType);
+  const kind = providerReplacementOldDeleted(change.resourceType);
+  // go-to-k/cdkd#7851: beside a ceiling the deploy replaces create-first
+  // instead when that value moves, so the early delete is only possible.
+  if (kind === undefined || !hasReplacementCeiling(change)) return kind;
+  return kind === 'before-create' ? 'may-before-create' : 'may-during-deploy';
 }
 
 /** The template resource's `aws:cdk:path` metadata, if it declares one. */

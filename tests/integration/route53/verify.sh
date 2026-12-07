@@ -1257,12 +1257,17 @@ if [ "${A_IMPACT}" != "WILL_REPLACE" ]; then
   echo "FAIL: the renamed A record beside a zone replacement previews as '${A_IMPACT}', expected WILL_REPLACE (#7851)" >&2
   exit 1
 fi
-A_REASON=$(printf '%s' "${ZONE_RENAME_DIFF}" | jq -r \
-  '[.[0].changes[] | select(.resourceType == "AWS::Route53::RecordSet" and (.providerReplacement // "" | test("Name changed")))] | length')
-if [ "${A_REASON}" -lt 1 ]; then
-  echo "FAIL: no renamed record carries its rename reason beside the zone replacement (#7851)" >&2
-  exit 1
-fi
+A_ID=$(printf '%s' "${ZONE_RENAME_DIFF}" | jq -r --arg p "${STACK}/TestARecord/Resource" \
+  '[.[0].destructiveChanges[] | select(.constructPath == $p) | .logicalId] | join(",")')
+A_REASON=$(printf '%s' "${ZONE_RENAME_DIFF}" | jq -r --arg id "${A_ID}" \
+  '[.[0].changes[] | select(.logicalId == $id) | .providerReplacement // ""] | join(",")')
+case "${A_REASON}" in
+  *"Name changed"*) ;;
+  *)
+    echo "FAIL: the renamed A record (${A_ID}) carries no rename reason beside the zone replacement ('${A_REASON}', #7851)" >&2
+    exit 1
+    ;;
+esac
 echo "    OK: the renamed record previews as a certain replacement beside the zone's"
 
 echo "==> Phase 2.7a: RENAME redeploy (Name, #3741)"

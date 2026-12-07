@@ -170,6 +170,25 @@ describe('record rename beside a hosted zone replacement (#7851)', () => {
     );
   });
 
+  it('plans the early delete as only possible beside a zone replacement', async () => {
+    const before: [string, string] = ['old.example.', 'a.old.example.'];
+    const { current, changes } = await diffOf(before, ['new.example.', 'a.new.example.']);
+    const rec = findDestructiveChanges('S', changes.values(), current.resources).find(
+      (c) => c.logicalId === 'Rec'
+    );
+    expect(rec?.earlyDelete).toBe('may-during-deploy');
+    expect(renderedNote(changes)).toContain(" — if deleted first, a failed deploy's rollback");
+  });
+
+  it('plans a certain early delete for a rename alone', async () => {
+    const before: [string, string] = ['old.example.', 'a.old.example.'];
+    const { current, changes } = await diffOf(before, ['old.example.', 'b.old.example.']);
+    const rec = findDestructiveChanges('S', changes.values(), current.resources).find(
+      (c) => c.logicalId === 'Rec'
+    );
+    expect(rec?.earlyDelete).toBe('during-deploy');
+  });
+
   it('keeps the plain note for a rename alone', async () => {
     const { changes } = await diffOf(
       ['old.example.', 'a.old.example.'],
