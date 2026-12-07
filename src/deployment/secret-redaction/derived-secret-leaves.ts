@@ -1,7 +1,11 @@
-import { secretReferencesConsumedBy } from './consumed-references.js';
-import { recordDerivedMaskOnlyValue } from './mask-only.js';
-import { resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
-import { MIN_NEEDLE_LENGTH, isDynamicReferenceString } from './rules.js';
+import {
+  addDerivedSecretText,
+  derivedSecretTextOf,
+  secretReferencesConsumedBy,
+} from './consumed-references.js';
+import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
+import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
+import { MIN_NEEDLE_LENGTH } from './rules.js';
 import { readsNoEchoSource } from './noecho-leaves.js';
 
 /**
@@ -122,13 +126,13 @@ const SECRET_TEXT_INTRINSICS: ReadonlySet<string> = new Set(['Fn::Split', 'Fn::B
 /**
  * After the resolver resolved the intrinsic call `node` to `result`: when
  * `node` itself DERIVED text from a secret (a `transforms` call that consumed
- * one), every string leaf of `result` becomes a DERIVED mask-only needle of
- * the pass (`recordDerivedMaskOnlyValue`, as `Fn::Base64` records its
- * encoding). The position arm above masks the leaf the template places; this
- * masks the same text wherever else it lands by VALUE: a provider's
- * `attributes` (an SSM parameter's `Value` echo), a readback the walk cannot
- * position, a log line. A leaf under the needle floor is left to the position
- * arm. The integ arm of go-to-k/cdkd#7844 found the attribute echo.
+ * one), every string leaf of `result` is recorded into
+ * the pass's PERSIST-ONLY derived text (`addDerivedSecretText`). The
+ * position arm above masks the leaf the template places; the state walk's
+ * last pass ({@link flattenDerivedSecretText}) masks a leaf holding that text
+ * wherever else it lands: a provider's `attributes` (an SSM parameter's
+ * `Value` echo), a readback the walk cannot position. A text under the needle
+ * floor is left to the position arm. The integ arm of go-to-k/cdkd#7844 found the attribute echo.
  */
 export function recordDerivedSecretText(
   node: object,
@@ -170,12 +174,12 @@ export function recordDerivedSecretText(
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
       if (
-        value !== '' &&
-        !isDynamicReferenceString(value) &&
+        value.length >= MIN_NEEDLE_LENGTH &&
+        dynamicReferenceTokens(value).length === 0 &&
         !literals.some((literal) => literal.includes(value)) &&
         carriesSecretText(value)
       ) {
-        recordDerivedMaskOnlyValue(secrets, value);
+        addDerivedSecretText(secrets, value);
       }
     } else if (Array.isArray(value)) value.forEach(walk);
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
@@ -187,8 +191,11 @@ export function recordDerivedSecretText(
 function templateLiteralsOf(node: unknown): string[] {
   const out: string[] = [];
   const walk = (value: unknown): void => {
-    if (typeof value === 'string') out.push(...value.split(/\{\{resolve:[^}]*\}\}/));
-    else if (Array.isArray(value)) value.forEach(walk);
+    if (typeof value === 'string') {
+      let rest = value;
+      for (const token of dynamicReferenceTokens(value)) rest = rest.split(token).join('\u0000');
+      out.push(...rest.split('\u0000'));
+    } else if (Array.isArray(value)) value.forEach(walk);
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(node);
@@ -201,4 +208,45 @@ function sharesFloorRun(text: string, secret: string): boolean {
     if (text.includes(secret.slice(i, i + MIN_NEEDLE_LENGTH))) return true;
   }
   return false;
+}
+
+/**
+ * The state walk's last pass (go-to-k/cdkd#7844): a string leaf holding text
+ * a `Fn::Split` / `Fn::Base64` of this pass derived from a secret, outside any
+ * `{{resolve:...}}` token, is persisted as the mask, whole.
+ */
+export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretValues): T {
+  const texts = [...derivedSecretTextOf(secrets)];
+  if (texts.length === 0) return value;
+  const holds = (leaf: string): boolean => {
+    if (leaf === SECRET_MASK) return false;
+    let outside = leaf;
+    for (const span of dynamicReferenceSpans(leaf).reverse()) {
+      outside = outside.slice(0, span.start) + '\u0000' + outside.slice(span.end);
+    }
+    return texts.some((text) => outside.includes(text));
+  };
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') return holds(node) ? SECRET_MASK : node;
+    if (node === null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) {
+      const out = node.map(walk);
+      return out.some((item, i) => item !== node[i]) ? out : node;
+    }
+    if (!isPlainRecord(node)) return node;
+    let out: Record<string, unknown> | undefined;
+    for (const [key, child] of Object.entries(node)) {
+      const next = walk(child);
+      if (next === child) continue;
+      out ??= Object.assign(Object.create(null) as Record<string, unknown>, node);
+      out[key] = next;
+    }
+    return out ?? node;
+  };
+  return walk(value) as T;
+}
+
+function isPlainRecord(value: object): value is Record<string, unknown> {
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
 }

@@ -5,6 +5,7 @@ import {
   TEMPLATE_DERIVED_RULES,
   buildNeedleRegex,
 } from './rules.js';
+import { flattenDerivedSecretText } from './derived-secret-leaves.js';
 import {
   spanNamesResolvableService,
   deriveReadbackNeedles,
@@ -52,8 +53,11 @@ export function redactSecretsForState<T>(
   rules: PathSourceRules = TEMPLATE_DERIVED_RULES,
   bagIsSameGeneration = false
 ): T {
-  return flattenEmbeddedNoEchoLeaves(
-    redactSecretsForStatePasses(bag, secrets, source, rules, bagIsSameGeneration),
+  return flattenDerivedSecretText(
+    flattenEmbeddedNoEchoLeaves(
+      redactSecretsForStatePasses(bag, secrets, source, rules, bagIsSameGeneration),
+      secrets
+    ),
     secrets
   );
 }

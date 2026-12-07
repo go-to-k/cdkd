@@ -101,8 +101,36 @@ function secretTableOf(secrets: RecordedSecretValues): Map<object, Set<string>> 
   return table;
 }
 
+/**
+ * go-to-k/cdkd#7844: the TEXT a `Fn::Split` / `Fn::Base64` derived from a
+ * secret (`recordDerivedSecretText`), per pass bag. PERSIST-ONLY: read by the
+ * state walk's last pass (`flattenDerivedSecretText`), which masks a leaf
+ * holding one wherever the position arm cannot place it (a provider's
+ * `attributes` echo). Never a map entry, so no log masker or detector sees it
+ * (the log side is #7839's log-only needles). Part of the same recording kind.
+ */
+const derivedText = new WeakMap<RecordedSecretValues, Set<string>>();
+
+export function derivedSecretTextOf(secrets: RecordedSecretValues): ReadonlySet<string> {
+  return derivedText.get(secrets) ?? new Set();
+}
+
+function derivedTextSetOf(secrets: RecordedSecretValues): Set<string> {
+  let set = derivedText.get(secrets);
+  if (set === undefined) {
+    set = new Set();
+    derivedText.set(secrets, set);
+  }
+  return set;
+}
+
+export function addDerivedSecretText(secrets: RecordedSecretValues, text: string): void {
+  derivedTextSetOf(secrets).add(text);
+}
+
 /** Fold `from`'s secret stamps into `to` (`recording.ts`, `secret-consumption`). */
 export function carrySecretConsumption(from: RecordedSecretValues, to: RecordedSecretValues): void {
+  for (const text of derivedText.get(from) ?? []) addDerivedSecretText(to, text);
   const source = secretStamps.get(from);
   if (source === undefined || source.size === 0) return;
   const target = secretTableOf(to);
@@ -119,6 +147,7 @@ export function shareSecretConsumption(
   pass: RecordedSecretValues
 ): void {
   secretStamps.set(scope, secretTableOf(pass));
+  derivedText.set(scope, derivedTextSetOf(pass));
 }
 
 /** The tokens the pass owning `secrets` replaced while resolving `node`. */
