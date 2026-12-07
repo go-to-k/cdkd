@@ -30,6 +30,9 @@ import type { Construct } from 'constructs';
  * The same redeploy drops the standard policy's Description, which
  * CloudFormation keeps too (issue #5546); verify.sh asserts AWS keeps it and
  * that cdkd's deploy warns about both policies' kept removals.
+ *
+ * An EVENT_BASED_POLICY naming the same fresh role (issue #7808) proves the
+ * create is retried while IAM propagates the role to DLM.
  */
 export class DlmLifecyclePolicyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -52,12 +55,31 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
                 'ec2:DescribeInstances',
                 'ec2:DescribeVolumes',
                 'ec2:DescribeSnapshots',
+                // The event-based policy (issue #7808) copies shared snapshots.
+                'ec2:CopySnapshot',
+                'ec2:DescribeSnapshotAttribute',
+                'ec2:ModifySnapshotAttribute',
               ],
               resources: ['*'],
             }),
             new iam.PolicyStatement({
               actions: ['ec2:CreateTags'],
               resources: ['arn:aws:ec2:*::snapshot/*'],
+            }),
+            // An event-based policy manages its own EventBridge rule; without
+            // these DLM refuses the create for good, on CloudFormation too (#7808).
+            new iam.PolicyStatement({
+              actions: [
+                'events:PutRule',
+                'events:DeleteRule',
+                'events:DescribeRule',
+                'events:EnableRule',
+                'events:DisableRule',
+                'events:ListTargetsByRule',
+                'events:PutTargets',
+                'events:RemoveTargets',
+              ],
+              resources: ['arn:aws:events:*:*:rule/AwsDataLifecycleRule.managed-cwe.*'],
             }),
           ],
         }),
@@ -123,8 +145,45 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
       tags: [{ key: 'cdkd-integ', value: 'dlm-lifecycle-policy' }],
     });
 
+    // issue #7808 regression arm: an EVENT_BASED_POLICY created in the SAME
+    // deploy as the fresh role it names. DLM refuses the create with "The
+    // selected IAM role does not have permission to perform one or more of the
+    // requested actions" until IAM propagates the role, which cdkd must retry
+    // (measured: 4-6 retries, about 8 s). ENABLED is harmless: it reacts only
+    // to snapshots shared by a never-used owner id.
+    const eventPolicy = new dlm.CfnLifecyclePolicy(this, 'EventPolicy', {
+      description: 'cdkd integ event policy',
+      executionRoleArn: role.roleArn,
+      state: 'ENABLED',
+      policyDetails: {
+        policyType: 'EVENT_BASED_POLICY',
+        eventSource: {
+          type: 'MANAGED_CWE',
+          parameters: {
+            eventType: 'shareSnapshot',
+            snapshotOwner: ['123456789012'],
+            descriptionRegex: '^.*$',
+          },
+        },
+        actions: [
+          {
+            name: 'CopyShared',
+            crossRegionCopy: [
+              {
+                target: 'us-west-2',
+                encryptionConfiguration: { encrypted: false },
+                retainRule: { interval: 2, intervalUnit: 'DAYS' },
+              },
+            ],
+          },
+        ],
+      },
+      tags: [{ key: 'cdkd-integ', value: 'dlm-lifecycle-policy' }],
+    });
+
     new cdk.CfnOutput(this, 'PolicyId', { value: policy.ref });
     new cdk.CfnOutput(this, 'PolicyArn', { value: policy.attrArn });
     new cdk.CfnOutput(this, 'DefaultPolicyId', { value: defaultPolicy.ref });
+    new cdk.CfnOutput(this, 'EventPolicyId', { value: eventPolicy.ref });
   }
 }

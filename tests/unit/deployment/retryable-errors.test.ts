@@ -541,6 +541,17 @@ describe('isRetryableTransientError', () => {
       expect(isIamPropagationError(other)).toBe(false);
     });
 
+    it('retries the DLM lifecycle policy execution-role refusal on the dense cadence (#7808)', () => {
+      const dlm =
+        'Failed to create DLM Lifecycle Policy Policy: The selected IAM role does not have permission to perform one or more of the requested actions. Please refer to the user guide for more information.';
+      expect(isRetryableTransientError(new Error(dlm), dlm)).toBe(true);
+      expect(isIamPropagationError(dlm)).toBe(true);
+      // Anchored on DLM's sentence: another DLM refusal stays permanent.
+      const other =
+        'Failed to create DLM Lifecycle Policy Policy: Policy details are invalid. (Service: Dlm, Status Code: 400)';
+      expect(isIamPropagationError(other)).toBe(false);
+    });
+
     it('does not retry an SFN error that carries neither propagation phrase', () => {
       // The boundary the reversed case above no longer guards. Both SFN
       // patterns are anchored on their own full sentence, so an ordinary

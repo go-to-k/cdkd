@@ -8,6 +8,9 @@
 #      role). Assert via `aws dlm get-lifecycle-policy` that the policy is
 #      ENABLED with the baseline description and carries the templated tags,
 #      and that state routes it via the SDK provider (provisionedBy=sdk).
+#      The stack also holds an EVENT_BASED_POLICY naming the same fresh role
+#      (issue #7808): DLM refuses its create until IAM propagates the role, so
+#      the deploy only succeeds if cdkd retries it. Assert it exists.
 #   1b. Assert `cdkd drift` reports ZERO drift on the freshly-deployed policy
 #      (exit 0). GetLifecyclePolicy returns PolicyDetails with server-injected
 #      defaults (e.g. PolicyLanguage: SIMPLIFIED) the template never set; the
@@ -136,7 +139,7 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Two AWS::DLM::LifecyclePolicy resources exist (standard + default), so
+# Three AWS::DLM::LifecyclePolicy resources exist (standard + default + event), so
 # resolve ids deterministically from the stack outputs instead of the first
 # matching resourceType.
 policy_id_from_state() { # usage: policy_id_from_state <OutputName>
@@ -157,6 +160,22 @@ if [ -z "${POLICY_ID_P1}" ]; then
   exit 1
 fi
 echo "    policy id: ${POLICY_ID_P1}"
+
+# issue #7808: the event-based policy created beside its fresh role.
+EVENT_POLICY_ID="$(policy_id_from_state EventPolicyId)"
+if [ -z "${EVENT_POLICY_ID}" ]; then
+  echo "FAIL: no EventPolicyId output in cdkd state after Phase 1 (#7808)" >&2
+  exit 1
+fi
+EVENT_DESC="$(aws dlm get-lifecycle-policy --policy-id "${EVENT_POLICY_ID}" --region "${REGION}" \
+  --query 'Policy.Description' --output text)"
+EVENT_TYPE="$(aws dlm get-lifecycle-policy --policy-id "${EVENT_POLICY_ID}" --region "${REGION}" \
+  --query 'Policy.PolicyDetails.PolicyType' --output text)"
+if [ "${EVENT_DESC}" != "cdkd integ event policy" ] || [ "${EVENT_TYPE}" != "EVENT_BASED_POLICY" ]; then
+  echo "FAIL: event-based policy ${EVENT_POLICY_ID} expected 'cdkd integ event policy'/EVENT_BASED_POLICY, got '${EVENT_DESC}'/'${EVENT_TYPE}' (#7808)" >&2
+  exit 1
+fi
+echo "    event-based policy created beside its fresh role (${EVENT_POLICY_ID})"
 
 DEFAULT_POLICY_ID_P1="$(policy_id_from_state DefaultPolicyId)"
 if [ -z "${DEFAULT_POLICY_ID_P1}" ]; then
@@ -390,6 +409,9 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 
 assert_gone "lifecycle policy ${POLICY_ID_P2} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${POLICY_ID_P2}" --region "${REGION}"
 echo "    lifecycle policy deleted"
+
+assert_gone "event-based lifecycle policy ${EVENT_POLICY_ID} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${EVENT_POLICY_ID}" --region "${REGION}"
+echo "    event-based lifecycle policy deleted"
 
 assert_gone "default lifecycle policy ${DEFAULT_POLICY_ID_P1} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${DEFAULT_POLICY_ID_P1}" --region "${REGION}"
 echo "    default lifecycle policy deleted"

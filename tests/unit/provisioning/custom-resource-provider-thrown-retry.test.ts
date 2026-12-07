@@ -1075,6 +1075,7 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       "DataSync location access test failed",
       // Issue #6845 — see its EXAMINED_NON_FRONT_DOOR entry below.
       "Budgets permission required to assume [ExecutionRole",
+      "The selected IAM role does not have permission to perform one or more of the requested actions",
       "is unable to assume provided role",
       "is unable to assume the role",
       "security token included in the request is invalid. (Service:",
@@ -1220,6 +1221,11 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       // substring opens with Budgets' own service name and `[ExecutionRole`
       // bracket, which no CR `Invoke` or SNS `Publish` failure carries.
       'Budgets permission required to assume [ExecutionRole',
+      // Issue #7808, argument (a) for both `Invoke` and `Publish`. DLM refusing
+      // `CreateLifecyclePolicy` for a seconds-old same-stack execution role.
+      // Unreachable here: the substring is DLM's own sentence about its own
+      // `ExecutionRoleArn`, which no CR `Invoke` or SNS `Publish` failure carries.
+      'The selected IAM role does not have permission to perform one or more of the requested actions',
       // Issue #6775, argument (a) for both `Invoke` and `Publish`. The Lambda
       // NetworkConnector's SDK create (`CreateNetworkConnector`) rejecting a
       // seconds-old same-stack operator role. Unreachable here:
@@ -1238,7 +1244,7 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
     // satisfies both the loop (which then runs no assertion at all) and a
     // `length <` comparison, so either alone lets this case pass while
     // asserting nothing. Raising the number is the deliberate act.
-    expect(EXAMINED_NON_FRONT_DOOR).toHaveLength(13);
+    expect(EXAMINED_NON_FRONT_DOOR).toHaveLength(14);
     // DISTINCT, or the length is satisfied by the same entry twice -- and the
     // name would then credit two examined members where there is one.
     expect(new Set(EXAMINED_NON_FRONT_DOOR).size).toBe(EXAMINED_NON_FRONT_DOOR.length);
