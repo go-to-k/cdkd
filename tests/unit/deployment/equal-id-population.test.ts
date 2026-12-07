@@ -231,6 +231,7 @@ const DELETE_OPTION: ReadonlyMap<string, string> = new Map([
   ['AllowForceDelete', 'delete option'],
   ['EnforceConsumerDeletion', 'delete option'],
   ['SkipFinalSnapshot', 'delete option'],
+  ['DeleteDBInstances', 'delete option (RDS DeleteDBCluster: remove member instances too)'],
   ['FinalDBSnapshotIdentifier', 'delete option (the final snapshot to write)'],
   ['FinalSnapshotIdentifier', 'delete option (the final snapshot to write)'],
   ['ExpectedBucketOwner', 'a guard on the caller account, one account'],
