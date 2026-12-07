@@ -156,43 +156,6 @@ const PUBLIC_DOMAIN_INTRINSICS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Does the RESULT of `node` carry text a `Fn::Split` / `Fn::Base64` cut or
- * encoded out of a secret (a stamped dynamic reference, or a `NoEcho`
- * parameter `readsNoEcho` names)? A public-domain call stops the walk: its
- * result is an AZ, a block or a mapping value whatever chose it, except a
- * `Fn::FindInMap` `DefaultValue`, which it returns as given.
- */
-function resultCarriesSecretText(
-  node: unknown,
-  secrets: RecordedSecretValues,
-  readsNoEcho: (node: object) => boolean
-): boolean {
-  if (node === null || typeof node !== 'object') return false;
-  if (Array.isArray(node))
-    return node.some((n) => resultCarriesSecretText(n, secrets, readsNoEcho));
-  const key = intrinsicKeyOf(node);
-  const record = node as Record<string, unknown>;
-  if (key !== undefined && SECRET_TEXT_INTRINSICS.has(key)) {
-    if (secretReferencesConsumedBy(secrets, node).size > 0 || readsNoEcho(node)) return true;
-  }
-  if (key === 'Fn::FindInMap') {
-    const args = record[key];
-    const options = Array.isArray(args) ? args[3] : undefined;
-    return (
-      options !== null &&
-      typeof options === 'object' &&
-      resultCarriesSecretText(
-        (options as Record<string, unknown>)['DefaultValue'],
-        secrets,
-        readsNoEcho
-      )
-    );
-  }
-  if (key !== undefined && PUBLIC_DOMAIN_INTRINSICS.has(key)) return false;
-  return Object.values(record).some((n) => resultCarriesSecretText(n, secrets, readsNoEcho));
-}
-
-/**
  * After the resolver resolved the OUTERMOST intrinsic call `node` of a value
  * (the call a template position holds) to `result`: when that result carries
  * text a `Fn::Split` / `Fn::Base64` derived from a secret, each string leaf of
@@ -226,7 +189,7 @@ export function recordDerivedSecretText(
   const noEchoNames = new Set(noEcho.keys());
   const readsNoEcho = (n: object): boolean =>
     noEchoNames.size > 0 && readsNoEchoSource(n, { parameters: noEchoNames });
-  if (!resultCarriesSecretText(node, secrets, readsNoEcho)) return;
+  if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   // A leaf is a needle only where it carries the secret's text (a run of it
   // at the needle floor, or the whole of a shorter one): a list's other
   // elements hold text the template or another input supplied. An unknown
@@ -426,13 +389,122 @@ export function derivedSecretLeavesOf(record: {
 }
 
 /**
- * Does the VALUE of `node` carry a secret's text (go-to-k/cdkd#7844, the
- * cross-stack read-name refusal)? A `Fn::Split` / `Fn::Base64` that consumed a
- * secret reference, or a `Ref` / `Fn::Sub` placeholder of a `NoEcho`
- * parameter, reached through calls that pass text on. A public-domain call
- * (`Fn::GetAZs`, `Fn::Cidr`, `Fn::FindInMap` but its `DefaultValue`, the
- * condition functions) stops the walk: its value is not the input's text. An
- * `Fn::If` with a known verdict reads only its selected branch.
+ * The provenance walk both derived-secret decisions share
+ * (go-to-k/cdkd#7844 review round 1). Read off the TEMPLATE node and the
+ * resolver's stamps, never the resolved text:
+ *
+ * - `carries(node)`: the node's value holds a secret's text WHOLE or in part:
+ *   a `{{resolve:...}}` string the enclosing call consumed as a SECRET (with
+ *   `tokens`), a `Ref` / `Fn::Sub` placeholder of a `NoEcho` parameter, or a
+ *   derived value, reached through calls that pass text on.
+ * - `derived(node)`: the node's value holds text a `Fn::Split` / `Fn::Base64`
+ *   cut or encoded out of such a value.
+ *
+ * A public-domain call (`Fn::GetAZs`, `Fn::Cidr`, `Fn::FindInMap` but its
+ * `DefaultValue`, the condition functions) passes no input text on, a
+ * cross-stack read serves the producer's value, and an `Fn::If` with a known
+ * verdict reads only its selected branch.
+ */
+function secretTextWalk(
+  secrets: RecordedSecretValues | undefined,
+  noEchoParameters: ReadonlySet<string>,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  tokens = true
+): { carries: (node: unknown) => boolean; derived: (node: unknown) => boolean } {
+  const consumedSecret = (owner: object | undefined, text: string): boolean =>
+    tokens &&
+    owner !== undefined &&
+    secrets !== undefined &&
+    dynamicReferenceTokens(text).some((token) =>
+      secretReferencesConsumedBy(secrets, owner).has(token)
+    );
+  const branches = (args: unknown): unknown[] => {
+    if (!Array.isArray(args) || args.length !== 3) return [args];
+    const name = args[0];
+    const verdict =
+      typeof name === 'string' && conditions !== undefined && Object.hasOwn(conditions, name)
+        ? conditions[name]
+        : undefined;
+    return verdict === undefined ? [args[1], args[2]] : [verdict ? args[1] : args[2]];
+  };
+  const defaultValue = (args: unknown): unknown => {
+    const options = Array.isArray(args) ? args[3] : undefined;
+    return options !== null && typeof options === 'object'
+      ? (options as Record<string, unknown>)['DefaultValue']
+      : undefined;
+  };
+  const subParts = (args: unknown): { text: unknown; bound: Record<string, unknown> } => {
+    const [text, variables] = Array.isArray(args) ? args : [args, undefined];
+    const bound =
+      variables !== null && typeof variables === 'object' && !Array.isArray(variables)
+        ? (variables as Record<string, unknown>)
+        : {};
+    return { text, bound };
+  };
+  const walk = (n: unknown, owner: object | undefined, mode: 'carries' | 'derived'): boolean => {
+    if (typeof n === 'string') return mode === 'carries' && consumedSecret(owner, n);
+    if (n === null || typeof n !== 'object') return false;
+    if (Array.isArray(n)) return n.some((m) => walk(m, owner, mode));
+    const key = intrinsicKeyOf(n);
+    const record = n as Record<string, unknown>;
+    if (key === undefined) return Object.values(record).some((m) => walk(m, owner, mode));
+    const args = record[key];
+    if (SECRET_TEXT_INTRINSICS.has(key)) {
+      // A piece / an encoding of its operand: derived wherever the operand
+      // carries a secret's text.
+      const operand = key === 'Fn::Split' && Array.isArray(args) ? args[1] : args;
+      return walk(operand, n, 'carries') || walk(operand, n, mode);
+    }
+    switch (key) {
+      case 'Ref':
+        return mode === 'carries' && typeof args === 'string' && noEchoParameters.has(args);
+      case 'Fn::GetAtt':
+      case 'Condition':
+      case 'Fn::ImportValue':
+      case 'Fn::GetStackOutput':
+        return false;
+      case 'Fn::FindInMap':
+        return walk(defaultValue(args), n, mode);
+      case 'Fn::If':
+        return branches(args).some((branch) => walk(branch, n, mode));
+      case 'Fn::Select': {
+        // A literal index over a literal list reads the element it selects.
+        const [index, list] = Array.isArray(args) ? args : [undefined, undefined];
+        const at =
+          typeof index === 'number' ? index : typeof index === 'string' ? Number(index) : NaN;
+        if (Array.isArray(list) && Number.isInteger(at) && at >= 0 && at < list.length) {
+          return walk(list[at], n, mode);
+        }
+        return walk(args, n, mode);
+      }
+      case 'Fn::Sub': {
+        const { text, bound } = subParts(args);
+        if (mode === 'carries' && typeof text === 'string') {
+          if (consumedSecret(n, text)) return true;
+          for (const match of text.matchAll(/\$\{([^}!][^}]*)\}/g)) {
+            const name = match[1]!.trim();
+            if (!Object.hasOwn(bound, name) && noEchoParameters.has(name)) return true;
+          }
+        }
+        return Object.values(bound).some((m) => walk(m, n, mode));
+      }
+      default:
+        if (PUBLIC_DOMAIN_INTRINSICS.has(key)) return false;
+        return walk(args, n, mode);
+    }
+  };
+  return {
+    carries: (node) => walk(node, undefined, 'carries'),
+    derived: (node) => walk(node, undefined, 'derived'),
+  };
+}
+
+/**
+ * The cross-stack read-name refusal's question (go-to-k/cdkd#7844): does the
+ * name `node` resolves to carry a `NoEcho` parameter's value, or text a
+ * `Fn::Split` / `Fn::Base64` derived from a secret? A name holding a WHOLE
+ * `{{resolve:...}}` value is redacted by its value as before (#3382), so a
+ * reference token alone does not count.
  */
 export function valueCarriesSecretText(
   node: unknown,
@@ -440,51 +512,8 @@ export function valueCarriesSecretText(
   noEchoParameters: ReadonlySet<string>,
   conditions: Readonly<Record<string, boolean>> | undefined
 ): boolean {
-  const walk = (n: unknown): boolean => {
-    if (n === null || typeof n !== 'object') return false;
-    if (Array.isArray(n)) return n.some(walk);
-    const key = intrinsicKeyOf(n);
-    const record = n as Record<string, unknown>;
-    if (key === undefined) return Object.values(record).some(walk);
-    const args = record[key];
-    if (key === 'Ref') return typeof args === 'string' && noEchoParameters.has(args);
-    if (key === 'Fn::GetAtt' || key === 'Condition') return false;
-    if (SECRET_TEXT_INTRINSICS.has(key) && secrets !== undefined) {
-      if (secretReferencesConsumedBy(secrets, n).size > 0) return true;
-    }
-    if (key === 'Fn::FindInMap') {
-      const options = Array.isArray(args) ? args[3] : undefined;
-      return (
-        options !== null &&
-        typeof options === 'object' &&
-        walk((options as Record<string, unknown>)['DefaultValue'])
-      );
-    }
-    if (PUBLIC_DOMAIN_INTRINSICS.has(key)) return false;
-    if (key === 'Fn::If' && Array.isArray(args) && args.length === 3) {
-      const name = args[0];
-      const verdict =
-        typeof name === 'string' && conditions !== undefined && Object.hasOwn(conditions, name)
-          ? conditions[name]
-          : undefined;
-      if (verdict !== undefined) return walk(verdict ? args[1] : args[2]);
-      return walk(args[1]) || walk(args[2]);
-    }
-    if (key === 'Fn::Sub') {
-      const [text, variables] = Array.isArray(args) ? args : [args, undefined];
-      const bound =
-        variables !== null && typeof variables === 'object' && !Array.isArray(variables)
-          ? (variables as Record<string, unknown>)
-          : {};
-      if (typeof text === 'string') {
-        for (const match of text.matchAll(/\$\{([^}!][^}]*)\}/g)) {
-          const name = match[1]!.trim();
-          if (!Object.hasOwn(bound, name) && noEchoParameters.has(name)) return true;
-        }
-      }
-      return Object.values(bound).some(walk);
-    }
-    return walk(args);
-  };
-  return walk(node);
+  const walk = secretTextWalk(secrets, noEchoParameters, conditions);
+  return (
+    secretTextWalk(secrets, noEchoParameters, conditions, false).carries(node) || walk.derived(node)
+  );
 }

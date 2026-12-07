@@ -116,8 +116,7 @@ second row: drift does not read it back and does not compare it.
 ### A mask that is reported as drift on every run
 
 This applies to the second row in a record whose position is not recorded as
-derived (one a cdkd before go-to-k/cdkd#7844 wrote, until a `cdkd deploy` saves
-it again, and an `Fn::Base64` mask written that way). It also applies to a
+derived (one an older cdkd wrote, until a `cdkd deploy` saves it again). It also applies to a
 custom-resource value in a record that an older cdkd wrote, until a `cdkd
 deploy` that changes something in the stack saves the record again. State holds the mask and AWS
 holds the real value, so the two never match. The report prints `***` on both
