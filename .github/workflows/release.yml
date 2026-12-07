@@ -66,6 +66,7 @@ jobs:
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
       major: ${{ steps.release.outputs.major }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
@@ -82,10 +83,33 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # Build the commit release-please computed from the merged release PR,
+      # never whatever the tag points at: a tag pushed ahead of the release
+      # (the version is public in the release PR title) would otherwise be
+      # adopted by the GitHub release and its commit published.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.release-please.outputs.sha }}
           persist-credentials: false
+
+      - name: Refuse a tag that does not point at the release commit
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          SHA: ${{ needs.release-please.outputs.sha }}
+        run: |
+          set -eu
+          if [ -z "$SHA" ]; then
+            echo "::error::release-please reported no release sha."
+            exit 1
+          fi
+          # The peeled `^{}` entry is an annotated tag's commit; a lightweight
+          # tag (what release-please creates) has only the plain entry.
+          tagged=$(git ls-remote --tags origin | awk -v t="refs/tags/$TAG_NAME" \
+            '$2 == t { plain = $1 } $2 == t "^{}" { peeled = $1 } END { print (peeled != "" ? peeled : plain) }')
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::$TAG_NAME points at '${tagged}', not the release commit $SHA. Refusing to publish."
+            exit 1
+          fi
 
       - name: Enforce v0 (never publish a v1+ release)
         env:
