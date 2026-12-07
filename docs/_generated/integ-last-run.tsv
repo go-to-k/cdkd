@@ -276,7 +276,7 @@ glue-update-hardening	2026-12-03T13:52:56Z	PASS	301	verify.sh	rc ok, orph clean;
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-11-29T14:45:11Z	FAIL	14	verify.sh	env: sts get-federation-token needs IAM-user credentials
 held-key-rename	2026-11-30T15:36:39Z	PASS	130	verify.sh	us-east-1; #7395 PR #7417
-iam-access-key	2026-12-07T10:05:30Z	PASS	350	verify.sh	rc ok, orph clean; consumer deploy --verbose prints the Fn::Join over the imported key as prefix-7831-*** (#7831, 6a66476)
+iam-access-key	2026-12-07T10:40:00Z	PASS	361	verify.sh	rc ok, orph clean; index marker credential=true + consumer create and no-change deploy --verbose print prefix-7831-*** (#7831 review, eb507b1); no-change arm FAILs with the marker read removed
 iam-managed-policy	2026-11-29T10:59:28Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-managed-policy-outside-principal	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 iam-oidc-provider	2026-11-28T20:12:42Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
