@@ -59,6 +59,7 @@ export function withWholeNoEchoEchoesDeclared<
     noEchoAttributeNames?: unknown;
     noEchoLeaves?: unknown;
     properties?: unknown;
+    maskedPropertyFingerprints?: unknown;
   },
 >(
   record: R,
@@ -86,11 +87,10 @@ export function withWholeNoEchoEchoesDeclared<
   if (test === undefined) return record;
   // go-to-k/cdkd#7847: an echo of the public property of its name, as the
   // record persists it, is no `NoEcho` echo (the deploy's rule).
-  const properties = isPlainObject(record.properties) ? record.properties : undefined;
   const echoed = Object.entries(attributes)
     .filter(([name, value]) => {
       const held = stored !== undefined && Object.hasOwn(stored, name) ? stored[name] : value;
-      return test(name, held) && !echoesPublicProperty(name, held, properties);
+      return test(name, held) && !echoesPublicProperty(name, held, record);
     })
     .map(([name]) => name);
   if (echoed.length === 0) return record;

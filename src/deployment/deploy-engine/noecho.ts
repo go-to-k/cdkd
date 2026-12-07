@@ -417,7 +417,11 @@ function noEchoAttributeNamesFor(
     leaves === undefined ? persisted.properties : maskAtCoordinates(persisted.properties, leaves);
   const names = new Set<string>();
   const publicEcho = (name: string): boolean =>
-    echoesPublicProperty(name, persisted.attributes?.[name], properties);
+    echoesPublicProperty(name, persisted.attributes?.[name], {
+      ...persisted,
+      properties,
+      noEchoLeaves: leaves,
+    });
   // An attribute that ECHOES the value the record holds at one of its own
   // `NoEcho` positions (a pre-v11 record still holds it in `properties`): a
   // record no provider call re-declared this deploy (held, untouched)

@@ -1,4 +1,5 @@
-import { mentionsMask } from './recorded-secrecy.js';
+import { recordedSecrecyOf, type RecordedSecrecySource } from './recorded-secrecy.js';
+import { isPlainObject } from './rules.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
 import { canonicalJson } from './noecho-leaves.js';
 
@@ -75,24 +76,25 @@ function subComposedOfTemplateText(args: unknown): boolean {
 
 /**
  * Is the attribute `name` (`value` as it persists) the echo of the PUBLIC
- * property of the same name: the record persists that property unmasked and
- * equal to the attribute? Such an attribute holds nothing the record does not
- * already persist in the clear, so naming it `NoEcho` only masked a public
- * value (a `Desc` spelling a word a `NoEcho` leaf's piece also spells).
- * Persisted equality is what makes it safe: a property any arm masked (a
- * `NoEcho` position, a literal containing a `NoEcho` value, flattened whole)
- * never equals the attribute's clear value, and a masked attribute keeps its
- * declaration.
+ * property of the same name: `record` (as it persists) holds that property
+ * `clear` by {@link recordedSecrecyOf} (no marker in its text, no `NoEcho`
+ * coordinate or masked-property fingerprint naming it) and equal to the
+ * attribute? Such an attribute holds nothing the record does not already
+ * persist in the clear, so naming it `NoEcho` only masked a public value (a
+ * `Desc` spelling a word a `NoEcho` leaf's piece also spells). Persisted
+ * equality is what makes it safe: a property any arm masked (a `NoEcho`
+ * position, a literal containing a `NoEcho` value, flattened whole) is never
+ * `clear`, so a masked attribute keeps its declaration.
  */
 export function echoesPublicProperty(
   name: string,
   value: unknown,
-  properties: Record<string, unknown> | undefined
+  record: RecordedSecrecySource
 ): boolean {
-  if (value === undefined || properties === undefined || !Object.hasOwn(properties, name)) {
+  const properties = record.properties;
+  if (value === undefined || !isPlainObject(properties) || !Object.hasOwn(properties, name)) {
     return false;
   }
-  const property = properties[name];
-  if (mentionsMask(property) || mentionsMask(value)) return false;
-  return canonicalJson(property) === canonicalJson(value);
+  if (recordedSecrecyOf(record, { field: 'properties', key: name }) !== 'clear') return false;
+  return canonicalJson(properties[name]) === canonicalJson(value);
 }

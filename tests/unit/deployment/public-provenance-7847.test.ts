@@ -137,16 +137,23 @@ describe('composedOfTemplateText (go-to-k/cdkd#7847)', () => {
 });
 
 describe('echoesPublicProperty (go-to-k/cdkd#7847)', () => {
-  it.each<[string, unknown, Record<string, unknown> | undefined, boolean]>([
-    ['equal to the persisted property', 'a word', { Desc: 'a word' }, true],
-    ['equal regardless of key order', { b: 1, a: 2 }, { Desc: { a: 2, b: 1 } }, true],
-    ['the property is masked', 'a word', { Desc: '***' }, false],
-    ['the property embeds a mask', 'arn:a', { Desc: 'arn:***' }, false],
-    ['both are the mask', '***', { Desc: '***' }, false],
-    ['different value', 'secret', { Desc: 'a word' }, false],
-    ['no such property', 'a word', { Other: 'a word' }, false],
-    ['no properties', 'a word', undefined, false],
-  ])('%s', (_label, value, properties, expected) => {
-    expect(echoesPublicProperty('Desc', value, properties)).toBe(expected);
+  it.each<[string, unknown, Record<string, unknown>, boolean]>([
+    ['equal to the persisted property', 'a word', { properties: { Desc: 'a word' } }, true],
+    ['equal regardless of key order', { b: 1, a: 2 }, { properties: { Desc: { a: 2, b: 1 } } }, true],
+    ['the property is masked', 'a word', { properties: { Desc: '***' } }, false],
+    ['the property embeds a mask', 'arn:a', { properties: { Desc: 'arn:***' } }, false],
+    ['both are the mask', '***', { properties: { Desc: '***' } }, false],
+    ['a NoEcho coordinate names it', 'a word', { properties: { Desc: 'a word' }, noEchoLeaves: [['Desc']] }, false],
+    [
+      'a masked-property fingerprint names it',
+      'a word',
+      { properties: { Desc: 'a word' }, maskedPropertyFingerprints: { Desc: 'h' } },
+      false,
+    ],
+    ['different value', 'secret', { properties: { Desc: 'a word' } }, false],
+    ['no such property', 'a word', { properties: { Other: 'a word' } }, false],
+    ['no properties', 'a word', {}, false],
+  ])('%s', (_label, value, record, expected) => {
+    expect(echoesPublicProperty('Desc', value, record)).toBe(expected);
   });
 });
