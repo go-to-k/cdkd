@@ -163,6 +163,18 @@ describe('A: only secret text is a persist needle (go-to-k/cdkd#7844 review)', (
     expect(JSON.stringify(out.attributes)).not.toContain('hunter22zz');
   });
 
+  it('a piece of a reference CDK ASSEMBLES with Fn::Join is masked, echo included (the integ shape)', async () => {
+    // `secret.secretValue` renders the token as a join over the secret's Ref;
+    // the token is no template string, so only the join's own stamp says it.
+    const assembled = { 'Fn::Join': ['', ['{{resolve:secretsmanager:', 'json-7844', '}}']] };
+    const { out } = await scrubbed({
+      Piece: { 'Fn::Select': [7, { 'Fn::Split': ['"', assembled] }] },
+      Rejoined: { 'Fn::Join': [':', { 'Fn::Split': ['"', assembled] }] },
+    });
+    expect(out.properties).toEqual({ Piece: SECRET_MASK, Rejoined: SECRET_MASK });
+    expect(JSON.stringify(out.attributes)).not.toContain('hunter22zz');
+  });
+
   it('a derived list persists as ONE mask: no piece count (review item E)', async () => {
     const { out } = await scrubbed({ Parts: { 'Fn::Split': ['"', JSON_REF] } });
     expect(out.properties['Parts']).toBe(SECRET_MASK);

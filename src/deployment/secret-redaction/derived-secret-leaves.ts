@@ -441,6 +441,32 @@ function secretTextWalk(
         : {};
     return { text, bound };
   };
+  // The intrinsic calls directly beneath `args` (through plain lists and
+  // objects, not into a call).
+  const childCalls = (value: unknown, into: object[] = []): object[] => {
+    if (value === null || typeof value !== 'object') return into;
+    if (Array.isArray(value)) {
+      for (const item of value) childCalls(item, into);
+      return into;
+    }
+    if (intrinsicKeyOf(value) !== undefined) into.push(value);
+    else for (const item of Object.values(value)) childCalls(item, into);
+    return into;
+  };
+  // Did the call `n` ITSELF replace a secret reference, rather than one of
+  // the calls beneath it? A token a `Fn::Join` / `Fn::Sub` ASSEMBLES (CDK's
+  // `secret.secretValue`: `{{resolve:secretsmanager:` + Ref + `}}`) is no
+  // template string, and is replaced in the joining call's own scope.
+  const consumesDirectly = (n: object, args: unknown): boolean => {
+    if (secrets === undefined || !tokens) return false;
+    const own = secretReferencesConsumedBy(secrets, n);
+    if (own.size === 0) return false;
+    const beneath = new Set<string>();
+    for (const call of childCalls(args)) {
+      for (const token of secretReferencesConsumedBy(secrets, call)) beneath.add(token);
+    }
+    return [...own].some((token) => !beneath.has(token));
+  };
   const walk = (n: unknown, owner: object | undefined, mode: 'carries' | 'derived'): boolean => {
     if (typeof n === 'string') return mode === 'carries' && consumedSecret(owner, n);
     if (n === null || typeof n !== 'object') return false;
@@ -449,6 +475,13 @@ function secretTextWalk(
     const record = n as Record<string, unknown>;
     if (key === undefined) return Object.values(record).some((m) => walk(m, owner, mode));
     const args = record[key];
+    if (
+      mode === 'carries' &&
+      (key === 'Fn::Join' || key === 'Fn::Sub') &&
+      consumesDirectly(n, args)
+    ) {
+      return true;
+    }
     if (SECRET_TEXT_INTRINSICS.has(key)) {
       // A piece / an encoding of its operand: derived wherever the operand
       // carries a secret's text.

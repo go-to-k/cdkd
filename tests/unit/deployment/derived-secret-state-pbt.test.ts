@@ -186,6 +186,15 @@ const SOURCES: readonly Source[] = [
     subText: '{{resolve:secretsmanager:pbt-7844-json}}',
   },
   {
+    // CDK's `secret.secretValue` shape: the token ASSEMBLED by a join, no
+    // template string spells it (the integ arm of review round 1 found it).
+    id: 'secretsmanager-assembled',
+    kind: 'dynamic-reference',
+    secret: credentialFor('sm:pbt-7844-asm'),
+    leaf: { 'Fn::Join': ['', ['{{resolve:secretsmanager:', 'pbt-7844-asm', '}}']] },
+    subText: '{{resolve:secretsmanager:pbt-7844-asm}}',
+  },
+  {
     id: 'secretsmanager-cidr',
     kind: 'dynamic-reference',
     secret: credentialFor('sm:pbt-7844-cidr'),
