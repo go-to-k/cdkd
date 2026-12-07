@@ -120,6 +120,42 @@ describe('openRecordingScope: a live scope', () => {
     expect(scope.pass).toBe(pass);
   });
 
+  it('writes Node 26 getOrInsert / getOrInsertComputed inserts through to the pass', () => {
+    // Inherited, both would insert into the scope's own slots only, and the
+    // pass would never mask the needle. The ES2023 lib does not type them yet.
+    type Inserting = RecordedSecretValues & {
+      getOrInsert(k: string, v: string): string;
+      getOrInsertComputed(k: string, f: (k: string) => string): string;
+    };
+    const pass: RecordedSecretValues = new Map([['HELDSECRET01', '{{resolve:secretsmanager:h}}']]);
+    const secrets = openRecordingScope(pass, EXPORT_NAME_SCOPE).secrets as Inserting;
+    expect(secrets.getOrInsert(PLAINTEXT, EXPR)).toBe(EXPR);
+    expect(secrets.getOrInsertComputed('COMPUTEDSECRET01', () => '{{resolve:secretsmanager:c}}')).toBe(
+      '{{resolve:secretsmanager:c}}'
+    );
+    expect([...secrets.keys()]).toEqual([PLAINTEXT, 'COMPUTEDSECRET01']);
+    expect(pass.get(PLAINTEXT)).toBe(EXPR);
+    expect(pass.get('COMPUTEDSECRET01')).toBe('{{resolve:secretsmanager:c}}');
+    // A hit returns the scope's value and writes nothing new.
+    expect(secrets.getOrInsert(PLAINTEXT, 'other')).toBe(EXPR);
+    expect(pass.get(PLAINTEXT)).toBe(EXPR);
+  });
+
+  it('overrides every INSERTING member of the RUNTIME Map.prototype', () => {
+    // A scope keeps its own entries, so reads, `delete` and `clear` are
+    // inherited by design; an inserting member a Node bump adds would record
+    // into the scope alone, so every member outside the allowance must be
+    // overridden. The allowance is exact, not a lower bound.
+    const doesNotInsert = new Set<string | symbol>([
+      'constructor', 'get', 'has', 'delete', 'clear', 'entries', 'forEach', 'keys', 'size', 'values',
+      Symbol.iterator, Symbol.toStringTag,
+    ]);
+    const proto = Object.getPrototypeOf(openRecordingScope(new Map(), EXPORT_NAME_SCOPE).secrets) as object;
+    const runtime = [...Object.getOwnPropertyNames(Map.prototype), ...Object.getOwnPropertySymbols(Map.prototype)];
+    expect(runtime).toContain('set');
+    expect(runtime.filter((k) => !doesNotInsert.has(k) && !Object.prototype.hasOwnProperty.call(proto, k))).toEqual([]);
+  });
+
   it('delivers a record made after the writer stopped looking (no release step)', () => {
     // #1940 / #2814: a recording that lands after a throw, or after the
     // block that opened the scope has ended, must still reach the pass.

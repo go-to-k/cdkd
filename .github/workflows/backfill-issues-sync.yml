@@ -121,7 +121,7 @@ jobs:
       # graph instead.
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
         with:
-          node-version: "24"
+          node-version: "26"
           cache: true
           run-install: false
 

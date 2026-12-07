@@ -728,7 +728,8 @@ const recordAwsFenceViolation = (host: string, via: string): UnitTestAwsNetworkE
  *
  * The ledger hangs off `globalThis`, i.e. it is shared by every test FILE the
  * worker runs. That is harmless today only because vitest's `isolate` is on and
- * each file gets its own process. Under `--no-isolate`, or a future
+ * each file gets its own environment (a process under `forks`, a fresh Node.js
+ * environment under `fastForks()`). Under `--no-isolate`, or a future
  * single-threaded pool, a violation recorded late in file A would redden file
  * B's first test with a message naming nothing that leads back to A. Stamping
  * the origin at record time removes the whole class instead of resting on the

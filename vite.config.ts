@@ -10,6 +10,14 @@ const __dirname = dirname(__filename);
 const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as {
   version: string;
 };
+// The test pool loads a native addon, so it is imported only when vitest runs
+// this config (`VITEST` is set before the config loads). `vp build`, which the
+// npm release job runs with publish credentials, never loads it.
+const testPool = process.env.VITEST
+  ? (await import('vitest-pool-fastforks')).fastForks({
+      fallback: process.env.GITHUB_ACTIONS ? 'error' : 'forks',
+    })
+  : undefined;
 const sourceOnlyIgnorePatterns = ['**/*', '!src', '!src/**'];
 
 // The repo's format settings: `vp fmt` (src/) takes them as-is, and the docs
@@ -132,6 +140,17 @@ export default defineConfig({
     // the full-suite lock still allows one large run per machine. Any
     // non-empty CI keeps the default (sharded runners, nothing else on them);
     // an explicit `--maxWorkers` still overrides this.
+    // Each test file gets a fresh Node.js environment inside a REUSED child
+    // process instead of a new process, isolated as `forks` isolates it. The
+    // suite is ~3,200 small files, so per-file startup dominates: on the same
+    // commit, 4 CI shards took 2,370 s on Node 24 + `forks` and 1,840 s on
+    // Node 26 + this pool (go-to-k/cdkd#7803; 9-20% of that from the pool
+    // alone across three runs). It needs Node ^26.11 (`.node-version`); on an
+    // older Node it warns and runs `forks`, so a contributor on Node 24 still
+    // gets a correct, slower run. GitHub Actions refuses instead: a silent
+    // fallback there would lose the speed-up with every check still green.
+    // Keyed on `GITHUB_ACTIONS`, not `CI`, which the remote-exec VMs set too.
+    pool: testPool,
     maxWorkers: process.env.CI ? undefined : Math.max(4, Math.floor(availableParallelism() / 2)),
     coverage: {
       provider: 'v8',

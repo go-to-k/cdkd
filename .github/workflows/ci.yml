@@ -85,7 +85,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
         with:
-          node-version: "24"
+          node-version: "26"
           cache: true
           run-install: false
 
@@ -351,7 +351,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
         with:
-          node-version: "24"
+          node-version: "26"
           cache: true
           run-install: false
 
@@ -451,13 +451,13 @@ jobs:
         # 22.10 would parse as the float 22.1). The matrix, the engines
         # range, the `vp pack` target and the docs are pinned to one another
         # by `tests/unit/scripts/node-floor-sync.test.ts`.
-        node-version: ['22.12', '24']
+        node-version: ['22.12', '24', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
         with:
-          node-version: "24"
+          node-version: "26"
           cache: true
           run-install: false
 
@@ -485,7 +485,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
         with:
-          node-version: "24"
+          node-version: "26"
           cache: true
           run-install: false
 
@@ -598,7 +598,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
         with:
-          node-version: "24"
+          node-version: "26"
           cache: true
           run-install: false
 

@@ -80,10 +80,13 @@ const scopeMaps = new WeakSet<RecordedSecretValues>();
 
 /**
  * A map holding its OWN entries that also writes each through to its pass the
- * moment it is recorded. Only `set` writes through: it is the one operation a
- * recorder performs (grepped: no resolver path calls `delete` or `clear` on a
- * recording map), and a `delete` here would leave the pass one needle too
- * many, which over-redacts rather than leaks.
+ * moment it is recorded. Only the INSERTING operations write through: `set` is
+ * the one a recorder performs (grepped: no resolver path calls `delete` or
+ * `clear` on a recording map), and a `delete` here would leave the pass one
+ * needle too many, which over-redacts rather than leaks. Node 26's
+ * `getOrInsert` / `getOrInsertComputed` insert too, and inherited they would
+ * record into this map alone — the pass would miss the needle — so they route
+ * through `set`.
  */
 class WriteThroughSecrets extends Map<string, string> {
   private readonly pass: RecordedSecretValues;
@@ -97,6 +100,16 @@ class WriteThroughSecrets extends Map<string, string> {
     super.set(plaintext, expression);
     this.pass.set(plaintext, expression);
     return this;
+  }
+
+  getOrInsert(plaintext: string, expression: string): string {
+    if (!this.has(plaintext)) this.set(plaintext, expression);
+    return this.get(plaintext) as string;
+  }
+
+  getOrInsertComputed(plaintext: string, compute: (plaintext: string) => string): string {
+    if (!this.has(plaintext)) this.set(plaintext, compute(plaintext));
+    return this.get(plaintext) as string;
   }
 }
 

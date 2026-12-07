@@ -49,7 +49,7 @@ vp test run       # runs the unit tests
 
 When the last two commands succeed, the environment works.
 
-Developer tasks run on Node.js 24, pinned by `.node-version`. The published
+Developer tasks run on Node.js 26, pinned by `.node-version`. The published
 package supports users on Node.js 22.12 and later. Dependencies are installed
 with pnpm 12 through Vite+.
 
