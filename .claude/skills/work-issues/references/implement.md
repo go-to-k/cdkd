@@ -141,9 +141,9 @@ not the RANGE, one global needle where each subject spells its own, and
 `--query 'length(...)'` (per PAGE). #7683 A/Bs remove ONE member per v2 step:
 CFn rolls back the whole update on one refusal (#7777). A struct whose ONLY
 member is optional is v2 `{}`, as dropping it measures the top-level row (#7770).
-Record a refusal only from a cdkd log quoting AWS's error: dropping a
-required member fails `CfnInclude`'s synth and never reaches cdkd, so grep all
-lanes' logs for `CfnSynthesisError` first (#7810).
+Record a refusal only from a cdkd log with AWS's error: dropping a
+required member fails `CfnInclude`'s synth, never reaching cdkd, so the parent
+greps all lanes' logs for `CfnSynthesisError` (#7810).
 
 ### 5-e. Mutation probes
 
