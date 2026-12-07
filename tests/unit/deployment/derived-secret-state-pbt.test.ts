@@ -42,7 +42,8 @@ import {
 import { isWhollyMask } from '../../../src/deployment/secret-redaction/noecho-leaves.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
-import { credentialFor, dispatchedIntrinsics, floorRunsOf, intrinsicsOf } from './_credential-log-harness.js';
+import { credentialFor, dispatchedIntrinsics, floorRunsOf } from './_credential-log-harness.js';
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const quiet = (): Record<string, unknown> => ({
@@ -66,8 +67,13 @@ vi.mock('../../../src/utils/aws-clients.js', async () => {
       send: async (command: { input?: { SecretId?: string } }) => {
         const id = command.input?.SecretId ?? '';
         if (!id.startsWith('pbt-7844-')) throw notFound('ResourceNotFoundException');
+        // A JSON secret whose pieces split on `"` include common words.
+        const value =
+          id === 'pbt-7844-json'
+            ? `{"username":"admin","password":"${secretOf(`sm:${id}`)}"}`
+            : secretOf(`sm:${id}`);
         return {
-          SecretString: secretOf(`sm:${id}`),
+          SecretString: value,
           ARN: `arn:aws:secretsmanager:us-east-1:123456789012:secret:${id}-AbCdEf`,
         };
       },
@@ -98,6 +104,30 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
   }
   return { ...actual, KMSClient: FencedKMSClient };
 });
+
+/**
+ * Every intrinsic key the resolver DISPATCHED in this file's deploys, counted
+ * (review round 1, item F): reach is read from resolution, never from the
+ * template text, so an intrinsic in an unselected `Fn::If` branch or behind a
+ * refused read does not count.
+ */
+const resolvedIntrinsics = new Map<string, number>();
+{
+  const proto = IntrinsicFunctionResolver.prototype as unknown as {
+    resolveValue: (value: unknown, context: unknown) => Promise<unknown>;
+  };
+  const original = proto.resolveValue;
+  proto.resolveValue = function (this: unknown, value: unknown, context: unknown) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const keys = Object.keys(value);
+      const key = keys.length === 1 ? keys[0]! : undefined;
+      if (key !== undefined && (key === 'Ref' || key === 'Condition' || key.startsWith('Fn::'))) {
+        resolvedIntrinsics.set(key, (resolvedIntrinsics.get(key) ?? 0) + 1);
+      }
+    }
+    return original.call(this, value, context);
+  };
+}
 
 function intEnv(name: string, fallback: number, min = 1): number {
   const raw = process.env[name];
@@ -145,6 +175,15 @@ const SOURCES: readonly Source[] = [
     subText: '{{resolve:secretsmanager:pbt-7844-b:SecretString}}',
   },
   {
+    // Its leak runs are the password's alone: the JSON scaffolding and the
+    // username (`admin`) are words public siblings spell too.
+    id: 'secretsmanager-json',
+    kind: 'dynamic-reference',
+    secret: credentialFor('sm:pbt-7844-json'),
+    leaf: '{{resolve:secretsmanager:pbt-7844-json}}',
+    subText: '{{resolve:secretsmanager:pbt-7844-json}}',
+  },
+  {
     id: 'ssm-secure',
     kind: 'dynamic-reference',
     secret: credentialFor('ssm:/pbt-7844/a'),
@@ -165,10 +204,23 @@ const SOURCES: readonly Source[] = [
 // ---------------------------------------------------------------------------
 
 /** Lowercase literals: no four-character run of a secret can appear in one. */
-const literalArb = fc.constantFrom('abc', 'prefix-', 'svc/path', 'x', 'value:one', 'host.example');
+const literalArb = fc.constantFrom(
+  'abc',
+  'prefix-',
+  'svc/path',
+  'x',
+  'value:one',
+  'host.example',
+  // Words a JSON secret's pieces share (review round 1, item A).
+  'admin',
+  'username',
+  'password',
+  'admin user, username lookup',
+  '/app/password-rotation'
+);
 const delimiterArb = fc.constantFrom('', '-', ':', '/');
 /** `-` first: it is each secret's own group separator. */
-const splitDelimiterArb = fc.constantFrom('-', '-', ':', '/');
+const splitDelimiterArb = fc.constantFrom('-', '-', ':', '/', '"');
 
 interface Case {
   /** The consumer resource's properties. */
@@ -318,7 +370,7 @@ function caseArb(maxDepth: number): fc.Arbitrary<Case> {
 const STACK = 'pbt-7844';
 const SRC_ARN = 'arn:aws:sns:us-east-1:123456789012:src-topic';
 
-function templateOf(c: Case, sibling: string): CloudFormationTemplate {
+function templateOf(c: Case, sibling: string, extra?: unknown): CloudFormationTemplate {
   return {
     Parameters: {
       Np: { Type: 'String', NoEcho: true },
@@ -334,8 +386,19 @@ function templateOf(c: Case, sibling: string): CloudFormationTemplate {
       Src: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: 'src-topic' } },
       R: {
         Type: 'AWS::SSM::Parameter',
-        Properties: { ...structuredClone(c.properties), Sibling: sibling },
+        Properties: {
+          ...structuredClone(c.properties),
+          Sibling: sibling,
+          ...(extra !== undefined && { Extra: structuredClone(extra) }),
+        },
         DependsOn: ['Src'],
+      },
+      // A second reader, provisioned after R: its update is the one that
+      // fails, so R's successful update is rolled back (the replay restore).
+      R2: {
+        Type: 'AWS::SSM::Parameter',
+        Properties: { ...structuredClone(c.properties), Sibling: sibling },
+        DependsOn: ['R'],
       },
     },
     Outputs: {
@@ -355,7 +418,8 @@ interface Run {
 }
 
 interface Harness {
-  deploy(template: CloudFormationTemplate, failUpdate?: boolean): Promise<Run>;
+  /** `failUpdate`: the logical ids whose update rejects. */
+  deploy(template: CloudFormationTemplate, failUpdate?: readonly string[]): Promise<Run>;
   readonly artifacts: Artifacts;
   readonly provider: {
     create: ReturnType<typeof vi.fn>;
@@ -363,17 +427,22 @@ interface Harness {
   };
   saves(): number;
   state(): StackState | null;
+  /** The resolved properties the latest create / update of `id` sent. */
+  sent(id: string): Record<string, unknown> | undefined;
 }
 
 function harness(): Harness {
-  let failUpdate = false;
+  let failUpdate: readonly string[] = [];
   const artifacts: Artifacts = { written: [] };
   // What AWS holds per physical id: a readback echoes what was sent, as an
   // SSM parameter's `Value` does, plaintext pieces included.
   const live = new Map<string, Record<string, unknown>>();
+  // What each logical id's latest create / update SENT (the resolved values).
+  const sent = new Map<string, Record<string, unknown>>();
   const provider = {
-    create: vi.fn((_id: string, type: string, props: Record<string, unknown>) => {
-      const physicalId = type === 'AWS::SNS::Topic' ? SRC_ARN : 'pbt-param';
+    create: vi.fn((id: string, type: string, props: Record<string, unknown>) => {
+      const physicalId = type === 'AWS::SNS::Topic' ? SRC_ARN : `pbt-param-${id}`;
+      sent.set(id, structuredClone(props));
       live.set(physicalId, structuredClone(props));
       return Promise.resolve(
         type === 'AWS::SNS::Topic'
@@ -384,8 +453,9 @@ function harness(): Harness {
       );
     }),
     update: vi.fn(
-      (_id: string, physicalId: string, _type: string, props: Record<string, unknown>) => {
-        if (failUpdate) return Promise.reject(new Error('update failed'));
+      (id: string, physicalId: string, _type: string, props: Record<string, unknown>) => {
+        if (failUpdate.includes(id)) return Promise.reject(new Error('update failed'));
+        sent.set(id, structuredClone(props));
         live.set(physicalId, structuredClone(props));
         return Promise.resolve({ physicalId, wasReplaced: false });
       }
@@ -439,7 +509,7 @@ function harness(): Harness {
       return Promise.resolve();
     }),
   };
-  const levels = [['Src'], ['R']];
+  const levels = [['Src'], ['R'], ['R2']];
   const engine = (): DeployEngine =>
     new DeployEngine(
       backend as never,
@@ -447,7 +517,9 @@ function harness(): Harness {
       {
         buildGraph: vi.fn().mockReturnValue({}),
         getExecutionLevels: vi.fn().mockReturnValue(levels),
-        getDirectDependencies: vi.fn((_dag: unknown, id: string) => (id === 'R' ? ['Src'] : [])),
+        getDirectDependencies: vi.fn((_dag: unknown, id: string) =>
+          id === 'R' ? ['Src'] : id === 'R2' ? ['R'] : []
+        ),
       } as never,
       new DiffCalculator() as never,
       {
@@ -466,7 +538,7 @@ function harness(): Harness {
       exportIndex as never
     );
   return {
-    async deploy(template, fail = false) {
+    async deploy(template, fail = []) {
       failUpdate = fail;
       try {
         await engine().deploy(STACK, template);
@@ -477,6 +549,7 @@ function harness(): Harness {
     },
     artifacts,
     provider,
+    sent: (id: string) => sent.get(id),
     saves: () => saves,
     state: () => state,
   };
@@ -486,22 +559,35 @@ function harness(): Harness {
 // The invariants
 // ---------------------------------------------------------------------------
 
-const BASE64_TOKEN = /[A-Za-z0-9+/]{8,}={0,2}/g;
-const PRINTABLE = /^[\x20-\x7e]*$/;
+const BASE64_RUN = /[A-Za-z0-9+/]{8,}={0,2}/g;
 
-/** `text` with each printable base64 run decoded in place, three levels deep. */
+/**
+ * `text` followed by the decoding of every base64 run in it at each of the
+ * four alignments (an encoding embedded after an alphanumeric prefix,
+ * `abcSGVsbG8=`, starts mid-run), and of those decodings once more. Decoded
+ * bytes are appended whatever they are: a credential's run in random bytes is
+ * not a coincidence the generator can produce.
+ */
 function decoded(text: string): string {
-  let out = text;
-  for (let depth = 0; depth < 3; depth++) {
-    const next = out.replace(BASE64_TOKEN, (token) => {
-      if (token.length % 4 !== 0) return token;
-      const plain = Buffer.from(token, 'base64').toString('latin1');
-      return PRINTABLE.test(plain) && plain.length > 0 ? `${token}[b64:${plain}]` : token;
-    });
-    if (next === out) break;
-    out = next;
+  const parts = [text];
+  let frontier = [text];
+  for (let depth = 0; depth < 2; depth++) {
+    const next: string[] = [];
+    for (const chunk of frontier) {
+      for (const match of chunk.matchAll(BASE64_RUN)) {
+        const run = match[0].replace(/=+$/, '');
+        for (let offset = 0; offset < 4; offset++) {
+          const body = run.slice(offset);
+          const usable = body.slice(0, body.length - (body.length % 4));
+          if (usable.length < 8) continue;
+          next.push(Buffer.from(usable, 'base64').toString('latin1'));
+        }
+      }
+    }
+    parts.push(...next);
+    frontier = next;
   }
-  return out;
+  return parts.join('\n');
 }
 
 interface Leak {
@@ -565,6 +651,67 @@ function unmaskedDerivedLeaves(state: StackState | null): string[] {
   return out;
 }
 
+/** Does `value` read no secret source (no reference, no `NoEcho` parameter)? */
+function readsNoSource(value: unknown): boolean {
+  const text = JSON.stringify(value ?? null);
+  return !text.includes('{{resolve:') && !text.includes('"Np"') && !text.includes('${Np}');
+}
+
+/**
+ * NoPublicMask (review round 1, item A): each top-level property of R whose
+ * template value reads no secret source persists exactly as it was SENT, in
+ * `properties` and in its `attributes` echo, and a literal output persists as
+ * written. A derived piece of a secret (a JSON key, `admin`) must not mask a
+ * public value that spells the same text.
+ */
+function maskedPublicValues(c: Case, h: Harness): string[] {
+  const out: string[] = [];
+  const record = h.state()?.resources['R'];
+  const sent = h.sent('R');
+  if (record === undefined || sent === undefined) return out;
+  // Text a secret-reading property ALSO resolved to: an echo of it cannot be
+  // told from that property's, so it is no public value to assert on.
+  const secretTexts = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (typeof value === 'string') secretTexts.add(value);
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(collect);
+  };
+  for (const [key, template] of Object.entries(c.properties)) {
+    if (!readsNoSource(template) && Object.hasOwn(sent, key)) collect(sent[key]);
+  }
+  const shares = (value: unknown): boolean => {
+    let hit = false;
+    const walk = (v: unknown): void => {
+      if (typeof v === 'string') hit ||= secretTexts.has(v);
+      else if (Array.isArray(v)) v.forEach(walk);
+      else if (v !== null && typeof v === 'object') Object.values(v).forEach(walk);
+    };
+    walk(value);
+    return hit;
+  };
+  for (const [key, template] of Object.entries(c.properties)) {
+    if (!readsNoSource(template) || !Object.hasOwn(sent, key)) continue;
+    // An `Fn::Base64` over text a log-only needle spells is masked by the
+    // pre-existing encoding arm (#2759 / #7839), not by this fix's arms.
+    if (JSON.stringify(template).includes('"Fn::Base64"')) continue;
+    if (shares(sent[key])) continue;
+    const expected = JSON.stringify(sent[key]);
+    if (JSON.stringify(record.properties[key]) !== expected) out.push(`properties.${key}`);
+    // An attribute the `NoEcho` arm names (pre-existing, #2449) is masked
+    // by that declaration, not by this fix's arms.
+    const noEchoNamed = (record.noEchoAttributeNames ?? []).includes(key);
+    if (!noEchoNamed && JSON.stringify(record.attributes?.[key]) !== expected) {
+      out.push(`attributes.${key}`);
+    }
+  }
+  const outputs = h.state()?.outputs as Record<string, unknown> | undefined;
+  if (typeof c.output === 'string' && readsNoSource(c.output) && outputs?.['Out'] !== c.output) {
+    out.push('outputs.Out');
+  }
+  return out;
+}
+
 /** The `derivedSecretLeaves` of a saved record, as dotted paths. */
 function derivedPathsOf(state: StackState | null, id: string): string[] {
   const record = state?.resources[id];
@@ -582,6 +729,8 @@ interface CaseOutcome {
   readonly unclassified: string[];
   /** R's `derivedSecretLeaves` after the create, as dotted paths. */
   readonly derivedPaths: string[];
+  /** Public values the create persisted other than as sent (NoPublicMask). */
+  readonly maskedPublic: string[];
 }
 
 async function runCase(c: Case): Promise<CaseOutcome> {
@@ -591,6 +740,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   let redeploy: CaseOutcome['redeploy'];
   const unclassified = created ? unmaskedDerivedLeaves(h.state()) : [];
   const derivedPathsOfCreate = created ? derivedPathsOf(h.state(), 'R') : [];
+  const maskedPublic = created ? maskedPublicValues(c, h) : [];
   if (created) {
     const before = recordsOf(h.state());
     const creates = h.provider.create.mock.calls.length;
@@ -602,8 +752,11 @@ async function runCase(c: Case): Promise<CaseOutcome> {
       before,
       after: recordsOf(h.state()),
     };
-    // An edited sibling whose update FAILS: the journal and the rollback.
-    await h.deploy(templateOf(c, 'two'), true);
+    // A SUCCESSFUL update that sends a new derived value (the update save).
+    await h.deploy(templateOf(c, 'two', EXTRA));
+    // Both readers edited; R's update succeeds and R2's FAILS: the journal,
+    // and the rollback replay that restores R.
+    await h.deploy(templateOf(c, 'three', EXTRA), ['R2']);
   }
   const wrote = new Set(h.artifacts.written.map((a) => a.where));
   if (h.artifacts.written.some((a) => a.where === 'state.json' && a.json.includes('"observedProperties"'))) {
@@ -611,6 +764,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   }
   return {
     wrote,
+    maskedPublic,
     unclassified,
     derivedPaths: created ? derivedPathsOfCreate : [],
     created,
@@ -619,6 +773,11 @@ async function runCase(c: Case): Promise<CaseOutcome> {
     ...(redeploy && { redeploy }),
   };
 }
+
+/** The derived value the third deploy adds to R. */
+const EXTRA = {
+  'Fn::Join': [':', ['extra', { 'Fn::Select': [1, { 'Fn::Split': ['-', '{{resolve:secretsmanager:pbt-7844-a}}'] }] }]],
+};
 
 function causeChain(error: unknown): string {
   const parts: string[] = [];
@@ -676,6 +835,7 @@ describe('each source, bare and transformed, persists no secret text (go-to-k/cd
       expect(outcome.createError).toBeUndefined();
       expect(outcome.leaks).toEqual([]);
       expect(outcome.unclassified).toEqual([]);
+      expect(outcome.maskedPublic).toEqual([]);
       // Each derived position is recorded for drift; the bare reference
       // (a token) is not. A `NoEcho` value's positions are `noEchoLeaves`.
       if (source.kind === 'dynamic-reference') expect(outcome.derivedPaths).toEqual(
@@ -690,18 +850,23 @@ describe('each source, bare and transformed, persists no secret text (go-to-k/cd
 
 describe('no secret reaches a persisted artifact through any composition (go-to-k/cdkd#7844)', () => {
   it('holds over generated templates: create, unchanged redeploy, failed update and rollback', async () => {
-    const reachedIntrinsics = new Map<string, number>();
+    // Reach counted from what the resolver actually DISPATCHED, not from the
+    // template text: an intrinsic in an unselected branch never ran.
+    const reachedIntrinsics = resolvedIntrinsics;
+    reachedIntrinsics.clear();
     const reachedSources = new Map<string, number>();
     let createdCases = 0;
     const reachedPaths = new Map<string, number>();
     await fc.assert(
       fc.asyncProperty(caseArb(4), async (c) => {
-        intrinsicsOf(c, reachedIntrinsics);
         for (const s of sourcesIn(c)) reachedSources.set(s.id, (reachedSources.get(s.id) ?? 0) + 1);
         const outcome = await runCase(c);
         for (const where of outcome.wrote) reachedPaths.set(where, (reachedPaths.get(where) ?? 0) + 1);
         if (outcome.leaks.length > 0) {
           throw new Error(`secret text persisted:\n${JSON.stringify(outcome.leaks, null, 2)}`);
+        }
+        if (outcome.maskedPublic.length > 0) {
+          throw new Error(`a public value was persisted masked: ${outcome.maskedPublic.join(', ')}`);
         }
         if (outcome.unclassified.length > 0) {
           throw new Error(`a derived coordinate holds no mask: ${outcome.unclassified.join(', ')}`);
