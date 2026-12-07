@@ -197,8 +197,12 @@ export function recordLogOnlySplitFragments(
   for (const bag of from) {
     if (bag === undefined) continue;
     // A snapshot: `to` is usually one of `from`, and a fragment recorded
-    // mid-walk must not be re-scanned as a needle of this call.
-    for (const needle of [...(logOnlyValuesOf.get(bag) ?? [])]) {
+    // mid-walk must not be re-scanned as a needle of this call. The bag's
+    // PERSISTED plaintexts (a `{{resolve:...}}` value, keyed to its
+    // expression) count too (go-to-k/cdkd#7839): their position twins mask
+    // the `Fn::Split` line alone, and a piece reaching a provider line under
+    // the bag printed.
+    for (const needle of [...(logOnlyValuesOf.get(bag) ?? []), ...bag.keys()]) {
       for (const pieces of splits) {
         for (const fragment of fragmentsOfNeedleIn(text, delimiter, needle, pieces)) {
           if (fragment !== needle) recordLogOnlyValue(to, fragment);
