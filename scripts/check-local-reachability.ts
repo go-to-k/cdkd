@@ -289,7 +289,20 @@ export interface AnalysisInput {
   readonly scopeRoot: string;
   /** Used only to render paths in findings. */
   readonly repoRoot: string;
+  /**
+   * An optional memo of the per-file parse, shared across calls. The CLI never
+   * passes one; the unit suite does, because its probes re-analyze the whole
+   * tree with ONE file changed and every other file parses to the same answer.
+   * An entry is reused only when its text is byte-identical to the input's.
+   */
+  readonly parseCache?: ParseCache;
 }
+
+/** See {@link AnalysisInput.parseCache}. Keyed by absolute path. */
+export type ParseCache = Map<string, { readonly text: string; readonly parsed: ParsedFile }>;
+
+/** What {@link parseFile} returns; the analysis only reads it, never mutates it. */
+type ParsedFile = { info: FileInfo; parseError?: string };
 
 // ---------------------------------------------------------------------------
 // Parsing
@@ -383,7 +396,7 @@ function readTag(text: string, node: ts.Node): { tag?: string; reasonChars: numb
   return { reasonChars: 0 };
 }
 
-function parseFile(path: string, text: string): { info: FileInfo; parseError?: string } {
+function parseFile(path: string, text: string): ParsedFile {
   const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   // `createSourceFile` records only syntactic diagnostics, which is exactly the
   // failure mode that matters here: a file that does not parse contributes zero
@@ -509,12 +522,19 @@ function parseFile(path: string, text: string): { info: FileInfo; parseError?: s
 // ---------------------------------------------------------------------------
 
 export function analyzeReachability(input: AnalysisInput): ReachabilityReport {
-  const { sources, entries, scopeRoot, repoRoot } = input;
+  const { sources, entries, scopeRoot, repoRoot, parseCache } = input;
   const infos = new Map<string, FileInfo>();
   const parseErrors: string[] = [];
 
   for (const [path, text] of sources) {
-    const { info, parseError } = parseFile(path, text);
+    const hit = parseCache?.get(path);
+    let parsed: ParsedFile;
+    if (hit !== undefined && hit.text === text) parsed = hit.parsed;
+    else {
+      parsed = parseFile(path, text);
+      parseCache?.set(path, { text, parsed });
+    }
+    const { info, parseError } = parsed;
     infos.set(path, info);
     if (parseError) parseErrors.push(parseError);
   }
