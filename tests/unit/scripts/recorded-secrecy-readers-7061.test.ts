@@ -1634,6 +1634,12 @@ describe(
       `hand test: ${NAME}#memo1#v === SECRET_MASK`,
     ]);
     expect(violations({ [NAME]: NAME_TEXT })).toEqual([]);
+    // ...and an UNCHANGED file is scanned again when the marker names change:
+    // another module binding a marker under a name `name-change.ts` already
+    // compares turns that comparison into a hand test with no edit to the file.
+    expect(violations({}, { 'src/zz-probe-memo.ts': "export const generatedMove = '***';" })).toContain(
+      `hand test: ${NAME}#checkedReplacementNameChange#change === generatedMove`
+    );
   });
 
   it("probe: another module's opener constant fails", () => {
