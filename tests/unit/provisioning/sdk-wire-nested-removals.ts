@@ -56,7 +56,7 @@ type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBER
 export const MAX_NESTED_UNMEASURED = 736;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 148;
+export const MAX_NESTED_REQUIRED_ONLY = 149;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -266,6 +266,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AuthorizerConfiguration.CustomJWTAuthorizer': UNMEASURED_NESTED,
     'AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration': UNMEASURED_NESTED,
     'AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments.*': REQUIRED_MEMBERS_ONLY,
+    'AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.*.SecretsManager': REQUIRED_MEMBERS_ONLY,
     'AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.*': REQUIRED_MEMBERS_ONLY,
     'AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.*.AuthorizingClaimMatchValue': REQUIRED_MEMBERS_ONLY,
     'AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.*.AuthorizingClaimMatchValue.ClaimMatchValue': UNMEASURED_NESTED,
