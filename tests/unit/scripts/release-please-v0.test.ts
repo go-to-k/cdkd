@@ -141,6 +141,9 @@ describe('release-please v0 fence', () => {
     expect(publish.if).toBe("${{ needs.release-please.outputs.release_created == 'true' }}");
     // npm OIDC trusted publishing needs the id-token permission on THIS job.
     expect(publish.permissions?.['id-token']).toBe('write');
+    // The main-only environment the npm trusted publisher names; without it
+    // a pushed branch could edit this file and publish.
+    expect(publish.environment).toBe('npm-publish');
 
     const steps: Array<{ run?: string; name?: string }> = publish.steps;
     const guard = steps.find((s) => s.run?.includes('"$MAJOR" != "0"'));
@@ -171,6 +174,19 @@ describe('release-please v0 fence', () => {
       'no step whose run is exactly `npm publish` (a flag change must update this pin)',
     ).toBeGreaterThan(-1);
     expect(guardIndex, 'v0 guard must run before npm publish').toBeLessThan(publishIndex);
+
+    // Build release-please's computed commit, not whatever the tag points at
+    // (a tag pushed ahead of the release would be adopted), and refuse a tag
+    // that disagrees with it.
+    expect(workflow.jobs['release-please'].outputs?.sha).toBe('${{ steps.release.outputs.sha }}');
+    const checkout = (publish.steps as Array<{ uses?: string; with?: Record<string, unknown> }>).find(
+      (s) => s.uses?.startsWith('actions/checkout@'),
+    );
+    expect(checkout?.with?.ref).toBe('${{ needs.release-please.outputs.sha }}');
+    const tagGuard = steps.find((s) => s.run?.includes('"$tagged" != "$SHA"'));
+    expect(tagGuard, 'tag-commit guard step missing from the publish job').toBeDefined();
+    expect(tagGuard!.run!).toMatch(/if \[ "\$tagged" != "\$SHA" \]; then\n[^]*?\bexit 1\n/);
+    expect(steps.indexOf(tagGuard!)).toBeLessThan(publishIndex);
   });
 
   it('the release-please action is pinned to a full commit sha', () => {
