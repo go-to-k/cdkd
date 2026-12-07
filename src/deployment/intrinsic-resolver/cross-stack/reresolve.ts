@@ -30,7 +30,10 @@ import {
 } from '../../secret-redaction.js';
 import { physicalIdsOf, producerStateOnce } from './producer-state.js';
 import { noteCrossStackReadResolution } from './read-resolutions.js';
-import { recordProducerCredentialNeedles } from './producer-credentials.js';
+import {
+  recordCredentialNeedlesOfState,
+  recordProducerCredentialNeedles,
+} from './producer-credentials.js';
 
 /**
  * Re-resolve the dynamic references in a value read out of a PRODUCER
@@ -268,19 +271,28 @@ export async function reresolveCrossStackValue(
       (leaf) => !mentionsDynamicReference(leaf) && !holdsMaskLeaf(leaf)
     );
     if (plain.length > 0) {
-      const ids = physicalIdsOf(
-        await producerStateOnce(resolver.resolverRegion, context, producerOutput, () =>
+      const producerState = await producerStateOnce(
+        resolver.resolverRegion,
+        context,
+        producerOutput,
+        () =>
           resolver.logger.debug(
             safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for its physical ids; no cross-stack copy of one is kept (go-to-k/cdkd#4819)`
           )
-        )
       );
+      // go-to-k/cdkd#7831: this read is made anyway, so it judges the value's
+      // credentials too (an exports-index entry an older binary left unmarked).
+      recordCredentialNeedlesOfState(context, value, producerState);
+      const ids = physicalIdsOf(producerState);
       for (const leaf of plain) {
         if (ids.has(leaf)) recordPhysicalNameCopy(context.recordedSecretValues, leaf);
       }
     }
   }
-  // go-to-k/cdkd#7409: a diff's consumer printing a producer's credential.
+  // go-to-k/cdkd#7409 / #7831: a consumer (diff or deploy) printing a
+  // producer's credential; only the diff pass reads for it. A cross-account
+  // read records from the state it read (`recordCredentialNeedlesOfState`, at
+  // its call site).
   if (producerOutput !== undefined && producerOutput.crossAccount !== true) {
     await recordProducerCredentialNeedles(
       context,

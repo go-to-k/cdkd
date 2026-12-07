@@ -499,6 +499,34 @@ describe('cdkd scrub converges the exports index after state.json (issue #2667)'
     expect(logLines()).toContain('Converged exports index entry');
   });
 
+  it('judges the converged entry\'s credential marker from the scrubbed record (go-to-k/cdkd#7831)', async () => {
+    synthStacks.push(makeStackInfo('MyStack'));
+    const state = makeState('MyStack', 'us-east-1', false);
+    // A record whose credential attribute holds the text the converged value
+    // carries: the record's judge marks it, which only the wiring can reach.
+    state.resources['Key'] = {
+      physicalId: 'AKIASCRUB7831',
+      resourceType: 'AWS::IAM::AccessKey',
+      properties: {},
+      attributes: { SecretAccessKey: SECRET_EXPR },
+    } as StackState['resources'][string];
+    commandStateBackend.getState.mockResolvedValue({ state, etag: 'etag-1' });
+    const region = slot({
+      entries: new Map([['MyStack:Db', entry(SECRET_PLAINTEXT, 'MyStack', 'us-east-1')]]),
+    });
+    indexFake.regions.set('us-east-1', region);
+
+    await scrubCommand([], commandOptions());
+
+    expect(region.patches).toHaveLength(1);
+    expect(region.patches[0]!.entry).toEqual({
+      value: SECRET_EXPR,
+      producerStack: 'MyStack',
+      producerRegion: 'us-east-1',
+      credential: true,
+    });
+  });
+
   it('--dry-run READS the index and writes nothing; --fail exits non-zero over the divergence', async () => {
     synthStacks.push(makeStackInfo('MyStack'));
     commandStateBackend.getState.mockResolvedValue({

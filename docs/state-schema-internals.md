@@ -583,6 +583,13 @@ one of their formats needs its own compatibility decision. The ledger and the
 journal are read only by the deploy, destroy and rollback that also write the
 record, which refuse a newer record first.
 
+The exports index's `credential` marker (go-to-k/cdkd#7831) is one such
+decision: an OPTIONAL entry field, so `indexVersion` stays 1. An older binary
+reads an entry with it as before and rewrites its own stack's entries without
+it; a newer binary reads an entry without it as unmarked. The index write
+compares the field (`mapsEqual`), so the first deploy after an upgrade that
+writes the index rewrites an otherwise unchanged entry once.
+
 ### Legacy layout (`version: 1`) — read path only
 
 State files written by early cdkd versions used a flat per-stack layout:

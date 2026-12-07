@@ -371,7 +371,11 @@ export interface ResolverContext {
    * read of each producer's (or unjudged nested child's) state, memoized per
    * pass bag, so only the diff pass sets it (`computeStackDiff`: `cdkd diff`,
    * `cdkd refactor`); no deploy path does. PRINT-ONLY, like
-   * {@link secretNameSink}, and part of the render mask.
+   * {@link secretNameSink}, and part of the render mask. Without it, a
+   * producer's export (not a nested child's output) is judged with NO read,
+   * from a state the pass holds or the exports-index entry's `credential`
+   * marker, into the bag {@link secretNameNeedles}' reads go to
+   * (go-to-k/cdkd#7831).
    */
   producerCredentialSink?: RecordedSecretValues;
   /**

@@ -45,6 +45,10 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * first key's SecretAccessKey is exported, and `CdkdIamAccessKeyConsumer`
  * imports it into another SSM parameter. CDKD_TEST_CONSUMER_SUFFIX=true (diff
  * only, never deployed) appends `-x` to both parameters' values.
+ *
+ * go-to-k/cdkd#7831: the consumer also composes the imported key with
+ * `Fn::Join` into a third parameter, and its `deploy --verbose` (which prints
+ * every `Resolved Fn::Join` line) must not print the key.
  */
 export const KEY_SECRET_EXPORT = 'CdkdIamAccessKeySecretExport-7409';
 const consumerSuffix = (value: string): string =>
@@ -74,6 +78,12 @@ export class IamAccessKeyConsumerStack extends cdk.Stack {
       stringValue: consumerSuffix(cdk.Fn.importValue(KEY_SECRET_EXPORT)),
     });
     (param.node.defaultChild as cdk.CfnResource).overrideLogicalId('ImportedKeyParam');
+    // go-to-k/cdkd#7831: the imported key composed by an Fn::Join.
+    const joined = new ssm.StringParameter(this, 'ImportedJoinParam', {
+      parameterName: '/cdkd-iam-access-key/imported-join-7831',
+      stringValue: cdk.Fn.join('', ['prefix-7831-', cdk.Fn.importValue(KEY_SECRET_EXPORT)]),
+    });
+    (joined.node.defaultChild as cdk.CfnResource).overrideLogicalId('ImportedJoinParam');
   }
 }
 

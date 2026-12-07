@@ -690,9 +690,11 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
 
     await h.run('r');
 
-    const [name, region, published] = h.exportIndexStore.updateForStack.mock.calls[0]!;
+    const [name, region, published, record] = h.exportIndexStore.updateForStack.mock.calls[0]!;
     expect([name, region]).toEqual([CHILD, REGION]);
     expect(published).toEqual({ OldExport: 'old' });
+    // go-to-k/cdkd#7831: the restored record, which judges the credential marker.
+    expect(record).toMatchObject({ outputs: { QueueUrl: 'old', OldExport: 'old' } });
   });
 
   it('does NOT publish to the index when the child record could not be saved', async () => {

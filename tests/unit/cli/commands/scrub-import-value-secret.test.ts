@@ -4269,6 +4269,9 @@ describe('cdkd scrub names WHICH arm declined a cross-stack read (issue #2163)',
       // answers (`undefined` means "no state record", which puts every owned
       // entry in the reported-absent arm).
       outputs: {},
+      // go-to-k/cdkd#7831: the record's credential judge, which the
+      // exports-index step re-judges a converged entry's marker with.
+      holdsCredential: expect.any(Function),
       // Issue #2667 review: the required masker for any message naming an
       // export name (an outputs-bag KEY, which can hold plaintext).
       exportNameDisplay: expect.any(Function),

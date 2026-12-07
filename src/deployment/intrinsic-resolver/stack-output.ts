@@ -6,6 +6,7 @@ import { displayLeaf, displayMaskedIdent, logOperand } from './masking-display.j
 import { logTextOfLeaf, regionLogText } from './masking.js';
 import { getCrossAccountStackState, getSameAccountStackState } from './stack-state.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
+import { recordCredentialNeedlesOfState } from './cross-stack/producer-credentials.js';
 import { hasReadableOutputs } from '../../state/malformed-resources-bag.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import { canonicalizeRegion, sameRegion } from '../../utils/aws-partition.js';
@@ -713,6 +714,11 @@ export async function resolveGetStackOutput(
     );
   }
 
+  // go-to-k/cdkd#7831: a credential the producer exported, judged from the
+  // record just read. The same-account arm records inside the re-resolution,
+  // through the run's producer-state memo, which a cross-account record must
+  // never seed (a same-named stack here would be served it).
+  if (roleArn) recordCredentialNeedlesOfState(context, value, stateData.state);
   return await reresolveCrossStackValue(
     resolver,
     value,

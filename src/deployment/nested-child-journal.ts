@@ -962,7 +962,9 @@ export async function revertNestedChildFromJournal(args: {
       await ctx.exportIndexStore.updateForStack(
         childStackName,
         region,
-        importableOutputs(nextState())
+        importableOutputs(nextState()),
+        // go-to-k/cdkd#7831: marks an export holding one of its credentials.
+        nextState()
       );
     }
     if (warnings > 0) {

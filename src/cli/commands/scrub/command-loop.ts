@@ -420,6 +420,7 @@ export async function runScrubTargets({
         {
           dryRun: options.dryRun ?? false,
           onWriteAttempt: () => indexRegionsWritten.add(stackRegion),
+          holdsCredential: scrubbed.holdsCredential,
         }
       );
       const seen = examinedIndexNames.get(stackRegion) ?? new Set<string>();

@@ -308,12 +308,12 @@ const SITES: Record<string, Site> = {
     why: "publishes the child's outputs the revert restored from its journal, copied from state at rest",
     count: 1,
   },
-  ['src/cli/commands/scrub/export-index.ts#repairExportIndexForStack#{ ...entry, value: finding.stateValue }']: {
+  ['src/cli/commands/scrub/export-index.ts#repairExportIndexForStack#converged']: {
     kind: 'carry',
     why: "re-publishes the value the producer's state record holds",
     count: 1,
   },
-  ['src/deployment/intrinsic-resolver/cross-stack/import-value.ts#resolveImportValue#{ value, producerStack: refStack, producerRegion: lookupRegion, }']:
+  ['src/deployment/intrinsic-resolver/cross-stack/import-value.ts#resolveImportValue#scanned']:
     { kind: 'carry', why: "indexes the value the scan read from the producer's state record", count: 1 },
 
   // The exports index store's own writes: entries rebuilt from, or removed

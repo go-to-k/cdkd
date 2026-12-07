@@ -108,6 +108,10 @@ CONSUMER_PREFIX="$(s3_stack_prefix "${CONSUMER}" "${REGION}")"
 INDEX_KEY="cdkd/_index/${REGION}/exports.json"
 NESTED_PARAM="/cdkd-iam-access-key/nested-key-7409"
 IMPORTED_PARAM="/cdkd-iam-access-key/imported-key-7409"
+# Issue #7831: the consumer's Fn::Join over the imported key.
+JOIN_PARAM="/cdkd-iam-access-key/imported-join-7831"
+# The producer's exported key (lib/iam-access-key-stack.ts `KEY_SECRET_EXPORT`).
+KEY_EXPORT_NAME="CdkdIamAccessKeySecretExport-7409"
 
 USER_NAME="cdkd-iam-access-key-user"
 GROUP_NAME="cdkd-iam-access-key-group"
@@ -174,6 +178,7 @@ cleanup() {
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${NESTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
+  aws ssm delete-parameter --name "${JOIN_PARAM}" --region "${REGION}" >/dev/null 2>&1
   rm -f "${CMD_OUT:-}" "${CMD_SHOWN:-}"
   [ -n "${WORK_7538:-}" ] && rm -rf "${WORK_7538}"
   set -eu
@@ -349,15 +354,47 @@ echo "    OK: diff (rotation and suffix, text and --json) and state commands pri
 # `-x` to both values (diff only), so each diff carries a Value row whose new
 # side is `***-x` (the sentinel).
 echo "==> Phase 1d: Output-propagated credentials stay masked (issue #7409)"
+# --verbose (issue #7831): the consumer's Fn::Join over the imported key prints
+# a `Resolved Fn::Join` line, which run_guarded checks holds no key. The parsed
+# marker is `***` after the prefix; the sentinel is the prefix itself, so a
+# reworded or absent line fails rather than passing vacuously.
+assert_join_masked() { # usage: assert_join_masked <label>
+  grep -qF 'prefix-7831-' "${CMD_SHOWN}" ||
+    { echo "FAIL: $1 printed no line with the Fn::Join prefix (sentinel)" >&2; exit 1; }
+  if grep -vqF 'prefix-7831-***' <<<"$(grep -F 'prefix-7831-' "${CMD_SHOWN}")"; then
+    echo "FAIL: a line of $1 prints the Fn::Join prefix without the masked key" >&2
+    exit 1
+  fi
+}
 run_guarded "Phase 1d consumer deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX \
-  node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
+assert_join_masked "the consumer's create deploy --verbose"
+# Issue #7831: the producer's deploy marked its exported key in the exports
+# index. Only the marker is read (`jq`), never printed: the entry holds the key.
+MARKER=$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - |
+  jq -r --arg n "${KEY_EXPORT_NAME}" '.exports[$n].credential // "absent"')
+if [ "${MARKER}" != "true" ]; then
+  echo "FAIL: the exports index entry ${KEY_EXPORT_NAME} carries credential=${MARKER}, expected true" >&2
+  exit 1
+fi
+# A no-change re-deploy resolves the Fn::Join only in its comparison pass,
+# which reads no producer state: the index marker alone masks the line.
+run_guarded "Phase 1d consumer no-change deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX \
+  node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
+assert_join_masked "the consumer's no-change deploy --verbose"
 IMPORTED_SECRET=$(aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" \
   --query 'Parameter.Value' --output text)
 if [ "${IMPORTED_SECRET}" != "${SECRET_VALUE_1}" ]; then
   echo "FAIL: ${IMPORTED_PARAM} does not hold the exported SecretAccessKey (premise; length: ${#IMPORTED_SECRET})" >&2
   exit 1
 fi
-unset IMPORTED_SECRET
+JOINED_SECRET=$(aws ssm get-parameter --name "${JOIN_PARAM}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${JOINED_SECRET}" != "prefix-7831-${SECRET_VALUE_1}" ]; then
+  echo "FAIL: ${JOIN_PARAM} does not hold the prefixed SecretAccessKey (premise; length: ${#JOINED_SECRET})" >&2
+  exit 1
+fi
+unset IMPORTED_SECRET JOINED_SECRET
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" >/dev/null ||
   { echo "FAIL: no nested child state at s3://${STATE_BUCKET}/${CHILD_STATE_KEY} (premise)" >&2; exit 1; }
 # The deploy marks the row's Output carrying the child's key (names only).
@@ -396,6 +433,8 @@ run_guarded "Phase 1d consumer destroy" node "${LOCAL_DIST}" destroy "${CONSUMER
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "parameter ${IMPORTED_PARAM} still exists after the consumer's destroy" \
   aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}"
+assert_gone "parameter ${JOIN_PARAM} still exists after the consumer's destroy" \
+  aws ssm get-parameter --name "${JOIN_PARAM}" --region "${REGION}"
 rm -f "${DIFF_OUT}"
 echo "    OK: parent and consumer diffs (text and --json) and state show print neither key"
 

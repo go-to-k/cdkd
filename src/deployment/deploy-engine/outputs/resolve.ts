@@ -106,6 +106,9 @@ export async function resolveOutputs(
   // bag, whose log-only needles decide which export names are refused, stays
   // as it was. The resolved output itself is still published as it is.
   context.printingSecrets = new Map();
+  // go-to-k/cdkd#7831 review: kept for the exports index, which marks an export
+  // re-publishing a credential this pass read from another stack.
+  run.outputsPrintingBags.push(context.printingSecrets);
 
   /**
    * Fail an output whose resolution served a value out of a MASKED state
