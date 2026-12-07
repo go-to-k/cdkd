@@ -23,6 +23,9 @@ import {
   fixedByTemplateText,
 } from '../../../src/deployment/secret-redaction/public-provenance.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import { maskUnmovedRedactionMasks } from '../../../src/analyzer/diff-calculator/redaction-masks.js';
+import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
 import {
   DISPATCH_ORDER,
   dispatchedIntrinsicKeyOf,
@@ -218,5 +221,37 @@ describe('fixedByTemplateText (go-to-k/cdkd#7847 review round 1)', () => {
     ['a dynamic reference', '{{resolve:ssm:/p}}', false],
   ])('%s', (_label, node, expected) => {
     expect(fixedByTemplateText(node)).toBe(expected);
+  });
+});
+
+describe('a mask an older cdkd wrote over a template-text Fn::Base64 (go-to-k/cdkd#7847 review round 1)', () => {
+  const template = { 'Fn::Base64': 'admin' };
+  const record = (fingerprint: string): ResourceState =>
+    ({
+      physicalId: 'p',
+      resourceType: 'AWS::SSM::Parameter',
+      properties: { Enc: '***', Token: '***' },
+      maskedPropertyFingerprints: { Enc: fingerprint, Token: maskedPropertyFingerprint('arn:new') },
+    }) as unknown as ResourceState;
+  const plan = (fingerprint: string, raw: unknown): Promise<Record<string, unknown>> =>
+    maskUnmovedRedactionMasks(
+      record(fingerprint),
+      { Enc: raw, Token: 'arn:new' },
+      { Enc: '***', Token: '***' },
+      { Enc: b64('admin'), Token: 'arn:new' },
+      Object.assign(async () => undefined, {})
+    );
+
+  it('is unchanged while the fingerprint of its text holds', async () => {
+    expect((await plan(maskedPropertyFingerprint(template), template))['Enc']).toBe('***');
+  });
+
+  it('is a change once the text moved', async () => {
+    const moved = { 'Fn::Base64': 'admin-2' };
+    expect((await plan(maskedPropertyFingerprint(template), moved))['Enc']).toBe(b64('admin'));
+  });
+
+  it('only for an Fn::Base64: a masked literal (a ServiceToken) is compared', async () => {
+    expect((await plan(maskedPropertyFingerprint(template), template))['Token']).toBe('arn:new');
   });
 });
