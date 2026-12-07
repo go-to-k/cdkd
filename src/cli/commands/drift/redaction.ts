@@ -37,6 +37,7 @@ import {
   maskAtCoordinates,
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
+import { REFUSED_FINGERPRINT } from '../../../deployment/masked-property-fingerprints.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -113,6 +114,48 @@ export function partitionNoEchoParameterChanges(
     baseline
   );
   return { kept, noEchoParameterPaths: paths };
+}
+
+/**
+ * Split off the changes whose ONLY difference is a mask the deploy wrote into
+ * `properties` because the value was DERIVED from a secret
+ * (go-to-k/cdkd#7844: an `Fn::Split` piece, an `Fn::Base64` encoding): the
+ * mask stands for a value no expression can re-derive, so the position is
+ * UNKNOWN, never drift. Such a mask is told from a `NoEcho` one (partitioned
+ * before this) by the record itself: its property carries a masked-property
+ * fingerprint (`maskedPropertyFingerprints`, go-to-k/cdkd#4451), which the
+ * deploy writes for exactly the properties it persists as the mask, and the
+ * no-change comparison reads the same field. Reported as
+ * `notCompared: derivedSecret` by PATH, and neither side is printed.
+ */
+export function partitionDerivedSecretChanges(
+  changes: PropertyDrift[],
+  record: ResourceState,
+  baseline: Record<string, unknown>
+): { kept: PropertyDrift[]; derivedSecretPaths: string[] } {
+  const properties = record.properties ?? {};
+  const marked = derivedSecretCoordinatesOf(record);
+  const { kept, paths } = partitionMarkedMaskChanges(changes, marked, properties, baseline);
+  return { kept, derivedSecretPaths: paths };
+}
+
+/** The mask leaves of `record.properties` under a fingerprinted property. */
+function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][] {
+  const fingerprints = record.maskedPropertyFingerprints as Record<string, unknown> | undefined;
+  if (fingerprints === undefined) return [];
+  return maskedLeafCoordinatesOf(record.properties ?? {})
+    .filter((coordinate) => {
+      const head = coordinate[0];
+      if (typeof head !== 'string' || !Object.hasOwn(fingerprints, head)) return false;
+      const fingerprint = fingerprints[head];
+      return typeof fingerprint === 'string' && fingerprint !== REFUSED_FINGERPRINT;
+    })
+    .map((coordinate) => [...coordinate]);
+}
+
+/** {@link noEchoPathsClause} for the derived-secret masks (go-to-k/cdkd#7844). */
+export function derivedSecretPathsClause(record: ResourceState | undefined): string {
+  return pathsClause(record === undefined ? undefined : derivedSecretCoordinatesOf(record));
 }
 
 /**

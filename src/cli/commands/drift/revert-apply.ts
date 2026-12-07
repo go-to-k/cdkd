@@ -460,7 +460,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 }),
                 stateResource.properties ?? {}
               ),
-              [...outcome.uncertifiedPaths, ...(outcome.noEchoParameterPaths ?? [])],
+              [
+                ...outcome.uncertifiedPaths,
+                ...(outcome.noEchoParameterPaths ?? []),
+                ...(outcome.derivedSecretPaths ?? []),
+              ],
               revertBaseline
             )
           );

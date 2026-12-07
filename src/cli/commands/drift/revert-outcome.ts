@@ -520,7 +520,11 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       overlaid,
       // go-to-k/cdkd#4043: a `NoEcho` parameter's marked position
       // likewise sends AWS's own value back, never the mask.
-      [...outcome.uncertifiedPaths, ...(outcome.noEchoParameterPaths ?? [])],
+      [
+        ...outcome.uncertifiedPaths,
+        ...(outcome.noEchoParameterPaths ?? []),
+        ...(outcome.derivedSecretPaths ?? []),
+      ],
       outcome.awsProperties,
       desiredProperties,
       secrets,

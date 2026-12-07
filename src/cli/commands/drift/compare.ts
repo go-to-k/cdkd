@@ -52,6 +52,7 @@ import {
 import {
   partitionNoEchoParameterChanges,
   partitionMaskedEchoChanges,
+  partitionDerivedSecretChanges,
   partitionUncertifiedBaselineChanges,
   redactDriftChanges,
 } from './redaction.js';
@@ -610,8 +611,15 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const echoPartitioned = useObserved
     ? partitionMaskedEchoChanges(noEchoPartitioned.kept, resource, baseline)
     : { kept: noEchoPartitioned.kept, maskedEchoPaths: [] };
-  const partitioned = partitionUncertifiedBaselineChanges(
+  // go-to-k/cdkd#7844: a mask the deploy wrote for a value DERIVED from a
+  // secret (its property fingerprinted) is unknown, never drift.
+  const derivedPartitioned = partitionDerivedSecretChanges(
     echoPartitioned.kept,
+    resource,
+    baseline
+  );
+  const partitioned = partitionUncertifiedBaselineChanges(
+    derivedPartitioned.kept,
     resource.properties ?? {},
     baseline
   );
@@ -658,7 +666,9 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
           ? 'noEchoParameter'
           : echoPartitioned.maskedEchoPaths.length > 0
             ? 'maskedEcho'
-            : undefined;
+            : derivedPartitioned.derivedSecretPaths.length > 0
+              ? 'derivedSecret'
+              : undefined;
   if (reported.changes.length === 0) {
     if (notComparedCause !== undefined) {
       // Issue #2135: its OWN variant rather than a `clean` carrying a flag.
@@ -690,6 +700,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       uncertifiedPaths: partitioned.uncertifiedPaths,
       noEchoParameterPaths: noEchoPartitioned.noEchoParameterPaths,
       maskedEchoPaths: echoPartitioned.maskedEchoPaths,
+      derivedSecretPaths: derivedPartitioned.derivedSecretPaths,
       secretsIncomplete: secretResolutionFailed || unresolvedTokens.size > 0,
       notComparedCause,
     });

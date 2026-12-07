@@ -117,6 +117,15 @@ export type NotComparedCause =
    */
   | 'maskedEcho'
   /**
+   * The record holds the mask, in a FINGERPRINTED property
+   * (`maskedPropertyFingerprints`), where the deploy persisted a value an
+   * intrinsic DERIVED from a secret (go-to-k/cdkd#7844: an `Fn::Split` piece,
+   * an `Fn::Base64` encoding), and the ONLY difference found there is that
+   * mask. Exit 0, like `noEchoParameter`: masked by design, so no re-run can
+   * clear it.
+   */
+  | 'derivedSecret'
+  /**
    * The record holds a row nothing can read as a resource (go-to-k/cdkd#3018),
    * or one whose `properties` map is not an object (go-to-k/cdkd#3315) — a
    * baseline read as `{}` walks no keys, so comparing it would report CLEAN.
@@ -278,6 +287,13 @@ export type DriftOutcome =
        * means none.
        */
       maskedEchoPaths?: string[];
+      /**
+       * The comparator paths split off as masks of a value DERIVED from a
+       * secret (go-to-k/cdkd#7844, `partitionDerivedSecretChanges`). Never in
+       * `changes`; `runRevert` sends the LIVE subtree at each, as for
+       * `noEchoParameterPaths`. Paths only. Optional: absent means none.
+       */
+      derivedSecretPaths?: string[];
       /**
        * Can `secrets` NOT name every value this resource's positions hold? True
        * when resolution was refused or a token survived it — the two cases
@@ -632,7 +648,8 @@ export function outcomeExitSignal(outcome: DriftOutcome): 'drifted' | 'incomplet
     notCompared: (n) =>
       n.notComparedCause === 'unresolvedToken' ||
       n.notComparedCause === 'noEchoParameter' ||
-      n.notComparedCause === 'maskedEcho'
+      n.notComparedCause === 'maskedEcho' ||
+      n.notComparedCause === 'derivedSecret'
         ? 'none'
         : 'incomplete',
     clean: () => 'none',
@@ -801,6 +818,12 @@ export const UNCOMPARED_REASONS: Record<
       'only PARTIALLY compared: AWS echoes a secret into a property the template does not ' +
       'set, which their state holds only as the redaction mask, so no re-run can clear it',
   },
+  derivedSecret: {
+    kind: 'unknown',
+    phrase:
+      'only PARTIALLY compared: their state holds a value derived from a secret (an ' +
+      'Fn::Split piece, an Fn::Base64 encoding) only as the redaction mask, which no re-run can clear',
+  },
   skipped: {
     kind: 'byDesign',
     phrase: 'not compared AT ALL: cdkd does not drift-check the type',
@@ -833,6 +856,7 @@ export const ANY_OF_IT_COMPARED: Record<NotComparedCause, boolean> = {
   uncertifiedBaseline: true,
   noEchoParameter: true,
   maskedEcho: true,
+  derivedSecret: true,
   readFailed: false,
   readAborted: false,
   baselineRefused: false,

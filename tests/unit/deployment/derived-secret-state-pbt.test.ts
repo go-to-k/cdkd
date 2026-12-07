@@ -23,6 +23,10 @@
  *   secret, raw or base64-decoded.
  * RedeployNoOp -> the second deploy of an unchanged template calls no
  *   provider create / update and saves no changed record.
+ * MaskClassified -> every mask the create wrote into a record's `properties`
+ *   sits at a `noEchoLeaves` coordinate or under a fingerprinted property,
+ *   the two marks `cdkd drift` reads to report it not compared rather than
+ *   drifted (`partitionDerivedSecretChanges`), and the no-change skip reads.
  *
  * Replay a failure with the printed `{ seed, path, endOnFailure: true }`.
  * CDKD_PBT_SEED explores another seed and CDKD_PBT_RUNS sets the run count.
@@ -32,6 +36,12 @@ import fc from 'fast-check';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { SECRET_OPERAND_ROLES } from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
+import {
+  isMarkedCoordinate,
+  maskedLeafCoordinatesOf,
+  noEchoLeavesOf,
+} from '../../../src/deployment/secret-redaction/noecho-leaves.js';
+import { REFUSED_FINGERPRINT } from '../../../src/deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { credentialFor, dispatchedIntrinsics, floorRunsOf, intrinsicsOf } from './_credential-log-harness.js';
@@ -534,6 +544,24 @@ function recordsOf(state: StackState | null): string {
   );
 }
 
+/** Mask leaves of a saved record's `properties` that neither mark classifies. */
+function unclassifiedMasks(state: StackState | null): string[] {
+  const out: string[] = [];
+  for (const [id, record] of Object.entries(state?.resources ?? {})) {
+    const fingerprints = (record.maskedPropertyFingerprints ?? {}) as Record<string, unknown>;
+    const noEcho = noEchoLeavesOf(record) ?? [];
+    for (const coordinate of maskedLeafCoordinatesOf(record.properties ?? {})) {
+      const head = String(coordinate[0]);
+      const fingerprint = Object.hasOwn(fingerprints, head) ? fingerprints[head] : undefined;
+      const fingerprinted = typeof fingerprint === 'string' && fingerprint !== REFUSED_FINGERPRINT;
+      if (!fingerprinted && !isMarkedCoordinate(coordinate, noEcho)) {
+        out.push(`${id}.${coordinate.join('.')}`);
+      }
+    }
+  }
+  return out;
+}
+
 interface CaseOutcome {
   /** Which persist paths this case wrote to (`state.json` observed baseline counted apart). */
   readonly wrote: ReadonlySet<string>;
@@ -541,6 +569,8 @@ interface CaseOutcome {
   readonly createError?: string;
   readonly leaks: Leak[];
   readonly redeploy?: { creates: number; updates: number; before: string; after: string };
+  /** Mask leaves the create wrote that no mark classifies. */
+  readonly unclassified: string[];
 }
 
 async function runCase(c: Case): Promise<CaseOutcome> {
@@ -548,6 +578,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   const first = await h.deploy(templateOf(c, 'one'));
   const created = first.ok;
   let redeploy: CaseOutcome['redeploy'];
+  const unclassified = created ? unclassifiedMasks(h.state()) : [];
   if (created) {
     const before = recordsOf(h.state());
     const creates = h.provider.create.mock.calls.length;
@@ -568,6 +599,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   }
   return {
     wrote,
+    unclassified,
     created,
     ...(!created && { createError: causeChain(first.error) }),
     leaks: leaksIn(h.artifacts),
@@ -630,6 +662,7 @@ describe('each source, bare and transformed, persists no secret text (go-to-k/cd
       const outcome = await runCase(c);
       expect(outcome.createError).toBeUndefined();
       expect(outcome.leaks).toEqual([]);
+      expect(outcome.unclassified).toEqual([]);
       expect(outcome.redeploy!.creates + outcome.redeploy!.updates, 'the redeploy sends nothing').toBe(0);
       expect(outcome.redeploy!.after).toBe(outcome.redeploy!.before);
     });
@@ -650,6 +683,9 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
         for (const where of outcome.wrote) reachedPaths.set(where, (reachedPaths.get(where) ?? 0) + 1);
         if (outcome.leaks.length > 0) {
           throw new Error(`secret text persisted:\n${JSON.stringify(outcome.leaks, null, 2)}`);
+        }
+        if (outcome.unclassified.length > 0) {
+          throw new Error(`a mask no drift mark classifies: ${outcome.unclassified.join(', ')}`);
         }
         if (outcome.redeploy !== undefined) {
           createdCases += 1;
