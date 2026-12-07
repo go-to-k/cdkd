@@ -77,30 +77,6 @@ describe('BalancedSequencer', () => {
     expect(await sequencer(undefined).shard(specs)).toBe(specs);
   });
 
-  it('sort() runs failed files first, then heaviest first, a cached time over the recorded one', async () => {
-    const timings = loadUnitTimings();
-    const [heaviest] = Object.entries(timings).sort(([, a], [, b]) => b - a)[0] as [string, number];
-    const sorted = await sequencer(undefined, {
-      'tests/unit/cached-slow.test.ts': { duration: 10_000_000, failed: false },
-      'tests/unit/failed.test.ts': { duration: 1, failed: true },
-    }).sort([heaviest, 'tests/unit/cached-slow.test.ts', 'tests/unit/failed.test.ts'].map((p) => spec(p)));
-    expect(sorted.map((s) => s.moduleId.slice(ROOT.length + 1))).toEqual([
-      'tests/unit/failed.test.ts',
-      'tests/unit/cached-slow.test.ts',
-      heaviest,
-    ]);
-  });
-
-  it('sort() keeps sequence.groupOrder ahead of failed-first and weight', async () => {
-    const sorted = await sequencer(undefined, {
-      'tests/unit/failed.test.ts': { duration: 1, failed: true },
-    }).sort([spec('tests/unit/failed.test.ts', 1), spec('tests/unit/first-group.test.ts', 0)]);
-    expect(sorted.map((s) => s.moduleId.slice(ROOT.length + 1))).toEqual([
-      'tests/unit/first-group.test.ts',
-      'tests/unit/failed.test.ts',
-    ]);
-  });
-
   it('the committed weights name files that exist', async () => {
     const { existsSync } = await import('node:fs');
     const { resolve } = await import('node:path');

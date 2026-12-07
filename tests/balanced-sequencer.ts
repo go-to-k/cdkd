@@ -15,12 +15,10 @@
  * the same weights and keeps its own part, so the parts are disjoint and cover
  * every file without the shards talking to each other.
  *
- * `sort()` orders a shard's files heaviest first, so a minutes-long file starts
- * at once instead of last. It takes vitest's cached result where one exists (a
- * local re-run) and the recorded time otherwise (CI, rx: no cache). It keeps
- * vitest's `sequence.groupOrder` and per-project grouping ahead of that. A
- * custom sequencer replaces vitest's shuffling one, so `--sequence.shuffle`
- * no longer reorders FILES (tests within a file still shuffle).
+ * Only the SPLIT changes; vitest's own `sort()` still orders each shard's
+ * files. Running the heaviest files first was tried and reverted: on an
+ * 8-worker remote-exec VM it started every multi-minute file at once, and
+ * five ordinary tests then hit their 5 s timeout on every run (#7817).
  *
  * Refresh the weights with `vp run gen:unit-timings`; stale weights only make
  * the split less even, never wrong.
@@ -87,27 +85,5 @@ export class BalancedSequencer extends BaseSequencer {
     if (!shard) return files;
     const assignment = assignShards(files.map((f) => this.keyOf(f)), this.weights(), shard.count);
     return files.filter((f) => assignment.get(this.keyOf(f)) === shard.index - 1);
-  }
-
-  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-    const timings = this.weights();
-    const fallback = defaultWeight(timings);
-    const cache = this.ctx.cache;
-    const keyed = files.map((spec) => {
-      const cached = cache.getTestSpecificationResult(spec);
-      return {
-        spec,
-        failed: cached?.failed === true,
-        weight: cached?.duration ?? timings[this.keyOf(spec)] ?? fallback,
-      };
-    });
-    keyed.sort(
-      (a, b) =>
-        a.spec.project.config.sequence.groupOrder - b.spec.project.config.sequence.groupOrder ||
-        (a.spec.project.name < b.spec.project.name ? -1 : a.spec.project.name > b.spec.project.name ? 1 : 0) ||
-        Number(b.failed) - Number(a.failed) ||
-        b.weight - a.weight
-    );
-    return keyed.map((k) => k.spec);
   }
 }
