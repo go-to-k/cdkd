@@ -329,9 +329,10 @@ export function formatAttributeValue(value: unknown): string {
   // S3, but NESTING DEPTH can: `JSON.stringify` recurses and exhausts the stack
   // with a RangeError, while `JSON.parse` does not recurse and handles depths far
   // past that (measured on Node 24: 8_000, 100_000 and 1_000_000 nested arrays
-  // all parse, and all three refuse to stringify). So stored bytes really can
-  // reach here, and a case in the `state show` suite builds such a value through
-  // `JSON.parse` rather than hand-constructing an unstorable one.
+  // all parse, and all three refuse to stringify). So on Node 24 stored bytes
+  // really can reach here, and a case in the `state show` suite builds such a
+  // value through `JSON.parse`. Node 26 stringifies every depth it parses
+  // (measured to 10_000_000), so there only a non-JSON value reaches the catch.
   let json: string | undefined;
   try {
     json = JSON.stringify(value);

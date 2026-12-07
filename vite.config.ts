@@ -4,6 +4,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin, type ViteBuilder } from 'vite-plus';
+import { fastForks } from 'vitest-pool-fastforks';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -132,6 +133,15 @@ export default defineConfig({
     // the full-suite lock still allows one large run per machine. Any
     // non-empty CI keeps the default (sharded runners, nothing else on them);
     // an explicit `--maxWorkers` still overrides this.
+    // Each test file gets a fresh Node.js environment inside a REUSED child
+    // process instead of a new process, isolated as `forks` isolates it. The
+    // suite is ~3,200 small files, so per-file startup dominates: on the same
+    // commit, 4 CI shards took 2,370 s on Node 24 + `forks` and 1,840 s on
+    // Node 26 + this pool (go-to-k/cdkd#7803; 9-20% of that from the pool
+    // alone across three runs). It needs Node ^26.11 (`.node-version`); on an
+    // older Node it warns and runs `forks`, so a contributor on Node 24 still
+    // gets a correct, slower run.
+    pool: fastForks(),
     maxWorkers: process.env.CI ? undefined : Math.max(4, Math.floor(availableParallelism() / 2)),
     coverage: {
       provider: 'v8',

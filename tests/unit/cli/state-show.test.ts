@@ -140,13 +140,15 @@ function makeState(overrides: Partial<StackState> = {}): { state: StackState } {
 }
 
 /**
- * A value `JSON.parse` accepts and `JSON.stringify` then REFUSES.
+ * A value `JSON.stringify` REFUSES — one `JSON.parse` accepted, where the runtime
+ * allows it.
  *
- * `JSON.stringify` recurses and exhausts the stack; `JSON.parse` does not recurse
- * and handles far deeper input, so any depth past the stringify limit qualifies.
- * That limit is the STACK's, so it is machine-specific and the depth is searched
- * for rather than hardcoded; FAILING when nothing in the probed range qualifies
- * keeps the case from passing vacuously if this stops being true.
+ * On Node 24 `JSON.stringify` recurses and exhausts the stack while `JSON.parse`
+ * does not, so a deep enough parsed value qualifies; the limit is the STACK's,
+ * so the depth is searched for rather than hardcoded. Node 26 stringifies every
+ * depth `JSON.parse` accepts (measured to 10,000,000 levels), so there the arm is
+ * unreachable from stored bytes and only a non-JSON value reaches it: the helper
+ * then returns a BigInt, which keeps the catch exercised rather than skipped.
  */
 function unstringifiableFromParsedJson(): unknown {
   for (const depth of [4_000, 8_000, 16_000, 32_000]) {
@@ -159,11 +161,9 @@ function unstringifiableFromParsedJson(): unknown {
       return parsed;
     }
   }
-  throw new Error(
-    'premise broken: no nesting depth both parses and refuses to stringify, so this ' +
-      'suite can no longer reach `formatAttributeValue`\'s serialization catch from ' +
-      'stored bytes'
-  );
+  const bigint = { deep: 1n };
+  expect(() => JSON.stringify(bigint)).toThrow(TypeError);
+  return bigint;
 }
 
 function defaultListResponse(stackName = 'TestStack', region = 'us-east-1') {
@@ -831,12 +831,11 @@ describe('cdkd state show', () => {
     expect(out).toContain('Resources (1):');
   });
 
-  it('names a value `JSON.stringify` refuses, from bytes a record can hold', async () => {
-    // `JSON.stringify` exhausts the stack on a deeply nested value where
-    // `JSON.parse` does not, so a depth that parses and then refuses exists —
-    // which makes this arm reachable from STORED BYTES, not only from a
-    // hand-built BigInt. The depth is searched for at run time because the
-    // stringify limit is the stack's, so a hardcoded one would flake elsewhere.
+  it('names a value `JSON.stringify` refuses (from stored bytes where the runtime allows it)', async () => {
+    // On a runtime whose `JSON.stringify` recurses (Node 24), a deeply nested
+    // value that `JSON.parse` accepted refuses to stringify, which makes this
+    // arm reachable from STORED BYTES; on Node 26 the helper falls back to a
+    // BigInt. See `unstringifiableFromParsedJson`.
     const deep = unstringifiableFromParsedJson();
     mockListStacks.mockResolvedValue(defaultListResponse('DeepStack'));
     mockGetState.mockResolvedValue(

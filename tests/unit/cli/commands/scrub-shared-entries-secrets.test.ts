@@ -105,6 +105,29 @@ describe('SharedEntriesSecrets — the scrub name loop view of the pass map (iss
     expect([...view.keys()]).toEqual(['plaintext-one', 'plaintext-two']);
   });
 
+  it('getOrInsert and getOrInsertComputed insert into the target, never the view', () => {
+    // Node 26's insert-if-absent members, called through the view: a miss
+    // inserts into the TARGET, a hit returns the target's value and runs no
+    // computation, and the view's own slots stay empty either way.
+    const target = new Map<string, string>([['plaintext-held', '{{resolve:ssm:/p/held}}']]);
+    const view = new SharedEntriesSecrets(target);
+    const compute = vi.fn(() => '{{resolve:ssm:/p/computed}}');
+
+    expect(view.getOrInsert('plaintext-new', '{{resolve:ssm:/p/new}}')).toBe('{{resolve:ssm:/p/new}}');
+    expect(view.getOrInsert('plaintext-held', '{{resolve:ssm:/p/other}}')).toBe('{{resolve:ssm:/p/held}}');
+    expect(view.getOrInsertComputed('plaintext-computed', compute)).toBe('{{resolve:ssm:/p/computed}}');
+    expect(view.getOrInsertComputed('plaintext-held', compute)).toBe('{{resolve:ssm:/p/held}}');
+
+    expect(compute).toHaveBeenCalledTimes(1);
+    expect(compute).toHaveBeenCalledWith('plaintext-computed');
+    expect(Object.fromEntries(target)).toEqual({
+      'plaintext-held': '{{resolve:ssm:/p/held}}',
+      'plaintext-new': '{{resolve:ssm:/p/new}}',
+      'plaintext-computed': '{{resolve:ssm:/p/computed}}',
+    });
+    expect(Reflect.get(Map.prototype, 'size', view)).toBe(0);
+  });
+
   it('delete and clear reach the target and report the target answer', () => {
     // No production reader on the view calls either — the scrub cases cannot
     // reach them — so they are pinned here: an override delegating to its own

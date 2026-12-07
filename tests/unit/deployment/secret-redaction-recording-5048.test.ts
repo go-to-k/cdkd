@@ -120,6 +120,27 @@ describe('openRecordingScope: a live scope', () => {
     expect(scope.pass).toBe(pass);
   });
 
+  it('writes Node 26 getOrInsert / getOrInsertComputed inserts through to the pass', () => {
+    // Inherited, both would insert into the scope's own slots only, and the
+    // pass would never mask the needle. The ES2023 lib does not type them yet.
+    type Inserting = RecordedSecretValues & {
+      getOrInsert(k: string, v: string): string;
+      getOrInsertComputed(k: string, f: (k: string) => string): string;
+    };
+    const pass: RecordedSecretValues = new Map([['HELDSECRET01', '{{resolve:secretsmanager:h}}']]);
+    const secrets = openRecordingScope(pass, EXPORT_NAME_SCOPE).secrets as Inserting;
+    expect(secrets.getOrInsert(PLAINTEXT, EXPR)).toBe(EXPR);
+    expect(secrets.getOrInsertComputed('COMPUTEDSECRET01', () => '{{resolve:secretsmanager:c}}')).toBe(
+      '{{resolve:secretsmanager:c}}'
+    );
+    expect([...secrets.keys()]).toEqual([PLAINTEXT, 'COMPUTEDSECRET01']);
+    expect(pass.get(PLAINTEXT)).toBe(EXPR);
+    expect(pass.get('COMPUTEDSECRET01')).toBe('{{resolve:secretsmanager:c}}');
+    // A hit returns the scope's value and writes nothing new.
+    expect(secrets.getOrInsert(PLAINTEXT, 'other')).toBe(EXPR);
+    expect(pass.get(PLAINTEXT)).toBe(EXPR);
+  });
+
   it('delivers a record made after the writer stopped looking (no release step)', () => {
     // #1940 / #2814: a recording that lands after a throw, or after the
     // block that opened the scope has ended, must still reach the pass.

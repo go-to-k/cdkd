@@ -54,10 +54,11 @@ import type { RecordedSecretValues } from '../../../deployment/secret-redaction.
  *
  * Every member of `Map.prototype` that reads or writes entries is overridden,
  * and a unit fence (`scrub-shared-entries-secrets.test.ts`) asserts that set
- * against the runtime's `Map.prototype` so a future addition (the stage-3
- * `getOrInsert` / `getOrInsertComputed`) cannot land on the permanently empty
- * backing store unnoticed — a needle inserted there would never reach the
- * pass map. `structuredClone` reads the internal slots the same way and is
+ * against the runtime's `Map.prototype` so a future addition cannot land on
+ * the permanently empty backing store unnoticed — a needle inserted there
+ * would never reach the pass map. Node 26 added `getOrInsert` /
+ * `getOrInsertComputed`, overridden below although the ES2023 lib this repo
+ * compiles against does not type them yet. `structuredClone` reads the internal slots the same way and is
  * equally unreachable from this file; a clone of a view would be an empty
  * `Map`.
  */
@@ -115,5 +116,15 @@ export class SharedEntriesSecrets extends Map<string, string> {
 
   override [Symbol.iterator](): MapIterator<[string, string]> {
     return this.target[Symbol.iterator]();
+  }
+
+  getOrInsert(plaintext: string, expression: string): string {
+    if (!this.target.has(plaintext)) this.target.set(plaintext, expression);
+    return this.target.get(plaintext) as string;
+  }
+
+  getOrInsertComputed(plaintext: string, compute: (plaintext: string) => string): string {
+    if (!this.target.has(plaintext)) this.target.set(plaintext, compute(plaintext));
+    return this.target.get(plaintext) as string;
   }
 }
