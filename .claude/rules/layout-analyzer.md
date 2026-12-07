@@ -9,16 +9,15 @@ paths:
 DAG builder, template parser. `drift-*` normalizers:
 [layout-drift.md](layout-drift.md); every area: [code-layout.md](code-layout.md).
 
-- **diff-calculator.ts** — the state-vs-template change calculation. Its refusal
+- **diff-calculator.ts** — the state-vs-template diff. Its refusal
   over a resource record whose `properties` map cannot be read:
   [state-malformed-properties.md](state-malformed-properties.md).
-- **skipped-outputs.ts** — the `skippedOutputs` record; see its doc comment.
+- **skipped-outputs.ts** — the `skippedOutputs` record.
 - **replacement-rules/evidence.ts** — each hand-made or disputed replace/update
-  verdict's CloudFormation evidence (#7038); its row shape and constructors
-  are in `evidence-rows.ts`, its FSx file system rows in `evidence-fsx.ts`.
+  verdict's CloudFormation evidence (#7038); rows in `evidence-rows.ts`,
+  FSx rows in `evidence-fsx.ts`.
 - **cross-stack-preview.ts** — diff's same-run producer exports (#6796).
-- **replacement-certainty.ts** — `isCertainReplacement`: a propagated ceiling
-  is never a certain replacement, so it never supersedes one (#7851).
+- **replacement-certainty.ts** — a ceiling is never certain (#7851).
 - **read-provenance-promotion.ts** — v12 #4852: [state-schema.md](state-schema.md).
 
 ## `outputs-diff.ts`
