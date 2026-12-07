@@ -16,7 +16,11 @@
 #      `--security-only` prints only that table (#4827), the
 #      deploy refuses with the policy untouched, and `--require-approval=never`
 #      (the flag over cdk.json) deploys it;
-#   4. destroy.
+#   4. a named queue with a resource policy on its ARN is added, then renamed
+#      (a replacement) while its policy widens to `sqs:*`: the security table's
+#      new-side rows name the queue's ARN as `${...}`, never the ARN of the queue
+#      being replaced (#7804), and AWS holds the policy on the new queue;
+#   5. destroy.
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -58,6 +62,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ROLE="cdkd-integ-4601-broadening"
 POLICY="broadening-probe"
+QUEUE_A="cdkd-integ-7804-a"
+QUEUE_B="cdkd-integ-7804-b"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="${TMPDIR:-/tmp}/cdkd-4601-broadening.$$.log"
 
@@ -82,6 +88,10 @@ cleanup() {
   # By name, for a role a failed run left outside any state record.
   aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${POLICY}" >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
+  for q in "${QUEUE_A}" "${QUEUE_B}"; do
+    url="$(aws sqs get-queue-url --queue-name "${q}" --query QueueUrl --output text 2>/dev/null)"
+    [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" >/dev/null 2>&1
+  done
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   set -eu
@@ -211,11 +221,48 @@ expect_no_log "requires approval"
 policy_document >"${LOG}"
 expect_log "s3:PutObject"
 
-echo "==> Phase 4: destroy"
-CDKD_TEST_UPDATE=broaden node "${LOCAL_DIST}" destroy "${STACK}" \
+echo "==> Phase 4: a queue renamed while its policy widens (#7804)"
+CDKD_TEST_UPDATE=broaden,queue run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy adding the queue"
+CDKD_TEST_UPDATE=broaden,queue,queue2 run_cdkd diff "${STACK}" --security-only --fail-on=broadening
+expect_rc 1 "diff --security-only --fail-on=broadening over the rename + widened policy"
+expect_log "sqs:*"
+# The new side of the table: its rows start with the `+` cell. The ARN of the
+# queue this deploy replaces must not be named there, and the queue's ARN must
+# read as the pending reference. The sentinel proves the row was parsed.
+ADDED_ROWS="$(grep -F '│ + │' "${LOG}" || true)"
+grep -qF 'sqs:*' <<<"${ADDED_ROWS}" || {
+  echo "FAIL: no added security-table row carries sqs:* (table format changed?)" >&2
+  cat "${LOG}" >&2
+  exit 1
+}
+if grep -qF "${QUEUE_A}" <<<"${ADDED_ROWS}"; then
+  echo "FAIL: an added row names the queue being replaced (${QUEUE_A})" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+grep -qF '${' <<<"${ADDED_ROWS}" || {
+  echo "FAIL: the added row does not show the queue ARN as a pending reference" >&2
+  cat "${LOG}" >&2
+  exit 1
+}
+CDKD_TEST_UPDATE=broaden,queue,queue2 run_cdkd deploy "${STACK}" --require-approval=never
+expect_rc 0 "deploy renaming the queue"
+QUEUE_B_URL="$(aws sqs get-queue-url --queue-name "${QUEUE_B}" --query QueueUrl --output text)"
+aws sqs get-queue-attributes --queue-url "${QUEUE_B_URL}" --attribute-names Policy \
+  --query 'Attributes.Policy' --output text | jq -r '.Statement[] | "\(.Action) \(.Resource)"' >"${LOG}"
+expect_log "sqs:* arn:aws:sqs:${REGION}:"
+expect_log ":${QUEUE_B}"
+assert_gone "queue ${QUEUE_A} survived its replacement" \
+  aws sqs get-queue-url --queue-name "${QUEUE_A}"
+
+echo "==> Phase 5: destroy"
+CDKD_TEST_UPDATE=broaden,queue,queue2 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "role ${ROLE} still exists after destroy" \
   aws iam get-role --role-name "${ROLE}"
+assert_gone "queue ${QUEUE_B} still exists after destroy" \
+  aws sqs get-queue-url --queue-name "${QUEUE_B}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 

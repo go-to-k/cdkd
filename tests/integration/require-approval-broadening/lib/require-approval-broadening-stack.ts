@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -16,17 +17,22 @@ import type { Construct } from 'constructs';
  *   the unchanged statement compares as equal: the recorded ARN against the
  *   diff's resolved one, not against the intrinsic.
  * - `broaden`: the same, plus the policy gains an `s3:PutObject` statement.
+ * - `,queue` added: a named queue whose resource policy grants the account
+ *   `sqs:SendMessage` on the queue's ARN (`Fn::GetAtt`).
+ * - `,queue2` added after it: the queue is renamed (a replacement) and its
+ *   policy's action widens to `sqs:*` in the same deploy, so the policy row
+ *   is resolved against the queue being replaced (go-to-k/cdkd#7804).
  *
  * The bucket ARNs name no real bucket: the policy is only ever read back.
  *
- * covers: AWS::IAM::Role, AWS::IAM::Policy
+ * covers: AWS::IAM::Role, AWS::IAM::Policy, AWS::SQS::Queue, AWS::SQS::QueuePolicy
  */
 export class RequireApprovalBroadeningStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
-    const mode = process.env.CDKD_TEST_UPDATE ?? '';
-    const described = mode === 'describe' || mode === 'broaden';
-    const broadened = mode === 'broaden';
+    const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
+    const described = modes.includes('describe') || modes.includes('broaden');
+    const broadened = modes.includes('broaden');
     const objects = 'arn:aws:s3:::cdkd-integ-4601-no-such-bucket/*';
 
     const role = new iam.Role(this, 'Role', {
@@ -55,5 +61,20 @@ export class RequireApprovalBroadeningStack extends cdk.Stack {
       roles: [role],
       statements,
     });
+
+    if (modes.includes('queue')) {
+      const renamed = modes.includes('queue2');
+      const queue = new sqs.Queue(this, 'Queue', {
+        queueName: renamed ? 'cdkd-integ-7804-b' : 'cdkd-integ-7804-a',
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
+      queue.addToResourcePolicy(
+        new iam.PolicyStatement({
+          principals: [new iam.AccountRootPrincipal()],
+          actions: [renamed ? 'sqs:*' : 'sqs:SendMessage'],
+          resources: [queue.queueArn],
+        })
+      );
+    }
   }
 }

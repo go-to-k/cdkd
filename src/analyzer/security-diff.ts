@@ -8,6 +8,7 @@ import {
   isScrutinizedProperty,
   SecurityChanges,
 } from './security-changes.js';
+import { pendingReferenceSides } from './security-diff-pending-refs.js';
 
 /**
  * The security half of `--fail-on=broadening` / `--require-approval=broadening`
@@ -78,11 +79,17 @@ function isSyntheticChange(pc: PropertyChange): boolean {
 function withChanges(
   base: Record<string, unknown> | undefined,
   changes: readonly PropertyChange[],
-  side: 'oldValue' | 'newValue'
+  side: 'oldValue' | 'newValue',
+  changing: ReadonlySet<string> | undefined
 ): Record<string, unknown> {
   const props: Record<string, unknown> = { ...(base ?? {}) };
   for (const pc of changes) {
-    const value = pc[side];
+    const value =
+      changing !== undefined &&
+      pc.newValueKnownAfterDeploy === true &&
+      pc.newValueTemplate !== undefined
+        ? pendingReferenceSides(pc.newValueTemplate, pc.newValue, pc.oldValue, changing)[side]
+        : pc[side];
     if (value === undefined) delete props[pc.path];
     else props[pc.path] = value;
   }
@@ -105,6 +112,14 @@ function withChanges(
  *   an ARN against an intrinsic. Synthetic changes ({@link isSyntheticChange})
  *   are skipped, and a masked change goes to `maskedChanges` instead; an update
  *   with nothing else is left out.
+ *
+ * `forDisplay` builds the copies the TABLE is rendered from: a property
+ * resolved against a resource this deploy replaces or updates
+ * (`newValueKnownAfterDeploy`) shows each reference to it as the template's
+ * intrinsic ({@link pendingReferenceSides}, go-to-k/cdkd#7804), not that
+ * resource's current id. The verdict and the secret check never read those
+ * copies: an intrinsic can stand where a statement list was resolved, and hides
+ * a secret its resolved value held.
  * - `NO_CHANGE`: left out; it is equal on both sides.
  *
  * One consequence, on the safe side: a property that reads a parameter or
@@ -113,12 +128,22 @@ function withChanges(
  */
 export function securityDiffTemplates(
   changes: Iterable<ResourceChange>,
-  records: Readonly<Record<string, ResourceState>>
+  records: Readonly<Record<string, ResourceState>>,
+  forDisplay = false
 ): SecurityDiffTemplates {
   const oldResources: SecurityDiffTemplates['oldTemplate']['Resources'] = {};
   const newResources: SecurityDiffTemplates['newTemplate']['Resources'] = {};
   const maskedChanges: MaskedChange[] = [];
-  for (const change of changes) {
+  const all = [...changes];
+  // The resources whose ids or attributes this deploy may move.
+  const changing = forDisplay
+    ? new Set(
+        all
+          .filter((c) => c.changeType === 'UPDATE' || c.changeType === 'CREATE')
+          .map((c) => c.logicalId)
+      )
+    : undefined;
+  for (const change of all) {
     const id = change.logicalId;
     const record = Object.hasOwn(records, id) ? records[id] : undefined;
     switch (change.changeType) {
@@ -159,10 +184,13 @@ export function securityDiffTemplates(
         );
         if (real.length === 0) break;
         const base = change.currentProperties ?? record?.properties;
-        oldResources[id] = { Type: oldType, Properties: withChanges(base, real, 'oldValue') };
+        oldResources[id] = {
+          Type: oldType,
+          Properties: withChanges(base, real, 'oldValue', changing),
+        };
         newResources[id] = {
           Type: change.resourceType,
-          Properties: withChanges(base, real, 'newValue'),
+          Properties: withChanges(base, real, 'newValue', changing),
         };
         break;
       }
@@ -199,7 +227,8 @@ export async function diffSecurity(args: {
   template?: CloudFormationTemplate | undefined;
   secretMask?: (() => (text: string) => string) | undefined;
 }): Promise<SecurityDiff> {
-  const templates = securityDiffTemplates(args.changes, args.records);
+  const changes = [...args.changes];
+  const templates = securityDiffTemplates(changes, args.records);
   const { oldTemplate, newTemplate } = templates;
   if (
     Object.keys(oldTemplate.Resources).length === 0 &&
@@ -231,12 +260,16 @@ export async function diffSecurity(args: {
     // or printing unchecked values.
     let table: string;
     try {
+      const display = securityDiffTemplates(changes, args.records, true);
       const shown =
-        args.secretMask === undefined ? undefined : withholdSecrets(templates, args.secretMask());
-      const shownDiff =
-        shown === undefined || shown.masked === 0
-          ? diff
-          : new SecurityChanges(shown.templates.oldTemplate, shown.templates.newTemplate);
+        args.secretMask === undefined
+          ? undefined
+          : withholdSecrets(display, args.secretMask(), templates);
+      const rendered = shown === undefined || shown.masked === 0 ? display : shown.templates;
+      const shownDiff = new SecurityChanges(
+        structuredClone(rendered.oldTemplate),
+        structuredClone(rendered.newTemplate)
+      );
       table = formatSecurityChanges(shownDiff, logicalIdToPath(args.records, args.template));
       if (shown !== undefined && shown.masked > 0) {
         table += '(Values that hold a secret are shown as ***.)\n';
@@ -292,7 +325,8 @@ function maskLeaves(value: unknown, mask: (text: string) => string, keys = true)
  */
 function withholdSecrets(
   templates: SecurityDiffTemplates,
-  mask: (text: string) => string
+  mask: (text: string) => string,
+  resolved: SecurityDiffTemplates = templates
 ): { templates: SecurityDiffTemplates; masked: number } {
   const copy = structuredClone(templates);
   let masked = 0;
@@ -303,18 +337,27 @@ function withholdSecrets(
   for (const id of ids) {
     const oldProps = copy.oldTemplate.Resources[id]?.Properties;
     const newProps = copy.newTemplate.Resources[id]?.Properties;
+    // Judged on the RESOLVED values: a display copy may show an intrinsic
+    // where the resolved value held a secret (go-to-k/cdkd#7804).
+    const oldResolved = resolved.oldTemplate.Resources[id]?.Properties;
+    const newResolved = resolved.newTemplate.Resources[id]?.Properties;
     const keys = new Set([...Object.keys(oldProps ?? {}), ...Object.keys(newProps ?? {})]);
     for (const key of keys) {
       const oldValue = oldProps?.[key];
       const newValue = newProps?.[key];
-      const newHolds = holdsSecret(newValue, mask);
-      if (!newHolds && !holdsSecret(oldValue, mask)) continue;
+      const newHolds = holdsSecret(newValue, mask) || holdsSecret(newResolved?.[key], mask);
+      const oldHolds = holdsSecret(oldValue, mask) || holdsSecret(oldResolved?.[key], mask);
+      if (!newHolds && !oldHolds) continue;
       masked++;
       if (newProps !== undefined && newValue !== undefined) {
         newProps[key] = maskLeaves(newValue, mask);
       }
       if (oldProps === undefined || oldValue === undefined) continue;
-      if (newHolds && JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
+      if (
+        newHolds &&
+        JSON.stringify(oldResolved?.[key] ?? oldValue) !==
+          JSON.stringify(newResolved?.[key] ?? newValue)
+      ) {
         oldProps[key] = maskLeaves(oldValue, () => '***', false);
       } else {
         oldProps[key] = maskLeaves(oldValue, mask);
