@@ -11891,6 +11891,7 @@
         "replace-snapshot-failed-rollback",
         "replaced-queue-topic-failed-rollback",
         "replacement-rename-onto-holder",
+        "require-approval-broadening",
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
@@ -12254,6 +12255,10 @@
           "l1",
           "literal"
         ],
+        "require-approval-broadening": [
+          "l2",
+          "literal"
+        ],
         "retain-orphan-redeploy": [
           "l1",
           "l2"
@@ -12414,6 +12419,7 @@
         "local-aws-emulator",
         "migrate-from-cfn",
         "replaced-queue-topic-failed-rollback",
+        "require-approval-broadening",
         "rollback-lost-copy-settle",
         "secret-derived-immutable-names",
         "sns-sqs-policy-rename",
@@ -12447,6 +12453,9 @@
           "literal"
         ],
         "replaced-queue-topic-failed-rollback": [
+          "literal"
+        ],
+        "require-approval-broadening": [
           "literal"
         ],
         "rollback-lost-copy-settle": [

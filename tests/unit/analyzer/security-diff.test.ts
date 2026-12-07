@@ -453,3 +453,101 @@ describe('securityDiffTemplates', () => {
     expect(newTemplate.Resources.X).toEqual({ Type: 'AWS::IAM::ManagedPolicy', Properties: { b: 2 } });
   });
 });
+
+describe('a statement resolved against a resource this deploy changes (go-to-k/cdkd#7804)', () => {
+  const OLD_PROVIDER = 'arn:aws:iam::123456789012:oidc-provider/example.com/oidc';
+  const trust = (federated: unknown, issuer: string) => ({
+    Version: '2012-10-17',
+    Statement: [
+      {
+        Action: 'sts:AssumeRoleWithWebIdentity',
+        Effect: 'Allow',
+        Principal: { Federated: federated },
+        Condition: { StringLike: { [`${issuer}:sub`]: 'repo:o/*' } },
+      },
+    ],
+  });
+  const providerReplaced: ResourceChange = {
+    logicalId: 'Gh',
+    changeType: 'UPDATE',
+    resourceType: 'AWS::IAM::OIDCProvider',
+    propertyChanges: [
+      { path: 'Url', oldValue: 'https://a', newValue: 'https://b', requiresReplacement: true },
+    ],
+  };
+
+  it('prints the replaced provider as its intrinsic, never its current ARN, on both sides', async () => {
+    const before = { AssumeRolePolicyDocument: trust(OLD_PROVIDER, 'example.com/oidc') };
+    const role: ResourceChange = {
+      logicalId: 'Role',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::Role',
+      currentProperties: before,
+      propertyChanges: [
+        {
+          path: 'AssumeRolePolicyDocument',
+          oldValue: before.AssumeRolePolicyDocument,
+          // Resolved against the provider before its replacement: stale.
+          newValue: trust(OLD_PROVIDER, 'example.com/oidc2'),
+          newValueKnownAfterDeploy: true,
+          newValueTemplate: trust({ Ref: 'Gh' }, 'example.com/oidc2'),
+          requiresReplacement: false,
+        },
+      ],
+    };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [providerReplaced, role],
+      records: { Role: record('AWS::IAM::Role', before) },
+    });
+    expect(result.broadening).toBe(true);
+    expect(result.rendered).not.toContain(OLD_PROVIDER);
+    expect(result.rendered).toContain('Federated:${Gh}');
+    expect(result.rendered).toContain('example.com/oidc2:sub');
+  });
+
+  it('keeps a mapping-resolved action resolved beside the pending queue ARN', async () => {
+    const OLD_QUEUE = 'arn:aws:sqs:us-east-1:123456789012:map-a';
+    const doc = (action: unknown, resource: unknown) => ({
+      Version: '2012-10-17',
+      Statement: [
+        { Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::123456789012:root' }, Action: action, Resource: resource },
+      ],
+    });
+    const before = { Queues: ['https://q/map-a'], PolicyDocument: doc('sqs:SendMessage', OLD_QUEUE) };
+    const queueReplaced: ResourceChange = {
+      logicalId: 'Q',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SQS::Queue',
+      propertyChanges: [
+        { path: 'QueueName', oldValue: 'map-a', newValue: 'map-b', requiresReplacement: true },
+      ],
+    };
+    const policy: ResourceChange = {
+      logicalId: 'QP',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SQS::QueuePolicy',
+      currentProperties: before,
+      propertyChanges: [
+        {
+          path: 'PolicyDocument',
+          oldValue: before.PolicyDocument,
+          newValue: doc('sqs:*', OLD_QUEUE),
+          newValueKnownAfterDeploy: true,
+          newValueTemplate: doc({ 'Fn::FindInMap': ['Cfg', 'dev', 'action'] }, { 'Fn::GetAtt': ['Q', 'Arn'] }),
+          requiresReplacement: false,
+        },
+      ],
+    };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [queueReplaced, policy],
+      records: { QP: record('AWS::SQS::QueuePolicy', before) },
+    });
+    expect(result.broadening).toBe(true);
+    expect(result.rendered).not.toContain(OLD_QUEUE);
+    expect(result.rendered).toContain('${Q.Arn}');
+    expect(result.rendered).toContain('sqs:*');
+    expect(result.rendered).toContain('sqs:SendMessage');
+  });
+});

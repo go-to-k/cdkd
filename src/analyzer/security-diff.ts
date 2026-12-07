@@ -8,6 +8,7 @@ import {
   isScrutinizedProperty,
   SecurityChanges,
 } from './security-changes.js';
+import { pendingReferenceSides } from './security-diff-pending-refs.js';
 
 /**
  * The security half of `--fail-on=broadening` / `--require-approval=broadening`
@@ -78,11 +79,15 @@ function isSyntheticChange(pc: PropertyChange): boolean {
 function withChanges(
   base: Record<string, unknown> | undefined,
   changes: readonly PropertyChange[],
-  side: 'oldValue' | 'newValue'
+  side: 'oldValue' | 'newValue',
+  changing: ReadonlySet<string>
 ): Record<string, unknown> {
   const props: Record<string, unknown> = { ...(base ?? {}) };
   for (const pc of changes) {
-    const value = pc[side];
+    const value =
+      pc.newValueKnownAfterDeploy === true && pc.newValueTemplate !== undefined
+        ? pendingReferenceSides(pc.newValueTemplate, pc.newValue, pc.oldValue, changing)[side]
+        : pc[side];
     if (value === undefined) delete props[pc.path];
     else props[pc.path] = value;
   }
@@ -104,7 +109,10 @@ function withChanges(
  *   reads `Fn::GetAtt` of an unchanged resource compares as equal ARNs, not as
  *   an ARN against an intrinsic. Synthetic changes ({@link isSyntheticChange})
  *   are skipped, and a masked change goes to `maskedChanges` instead; an update
- *   with nothing else is left out.
+ *   with nothing else is left out. A property resolved against a resource this
+ *   deploy replaces or updates (`newValueKnownAfterDeploy`) shows each
+ *   reference to it as the template's intrinsic ({@link pendingReferenceSides},
+ *   go-to-k/cdkd#7804), not that resource's current id.
  * - `NO_CHANGE`: left out; it is equal on both sides.
  *
  * One consequence, on the safe side: a property that reads a parameter or
@@ -118,7 +126,14 @@ export function securityDiffTemplates(
   const oldResources: SecurityDiffTemplates['oldTemplate']['Resources'] = {};
   const newResources: SecurityDiffTemplates['newTemplate']['Resources'] = {};
   const maskedChanges: MaskedChange[] = [];
-  for (const change of changes) {
+  const all = [...changes];
+  // The resources whose ids or attributes this deploy may move.
+  const changing = new Set(
+    all
+      .filter((c) => c.changeType === 'UPDATE' || c.changeType === 'CREATE')
+      .map((c) => c.logicalId)
+  );
+  for (const change of all) {
     const id = change.logicalId;
     const record = Object.hasOwn(records, id) ? records[id] : undefined;
     switch (change.changeType) {
@@ -159,10 +174,13 @@ export function securityDiffTemplates(
         );
         if (real.length === 0) break;
         const base = change.currentProperties ?? record?.properties;
-        oldResources[id] = { Type: oldType, Properties: withChanges(base, real, 'oldValue') };
+        oldResources[id] = {
+          Type: oldType,
+          Properties: withChanges(base, real, 'oldValue', changing),
+        };
         newResources[id] = {
           Type: change.resourceType,
-          Properties: withChanges(base, real, 'newValue'),
+          Properties: withChanges(base, real, 'newValue', changing),
         };
         break;
       }
