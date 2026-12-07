@@ -114,7 +114,10 @@ export function carrySecretConsumption(from: RecordedSecretValues, to: RecordedS
 }
 
 /** A live scope records its secret stamps into its pass's table. */
-export function shareSecretConsumption(scope: RecordedSecretValues, pass: RecordedSecretValues): void {
+export function shareSecretConsumption(
+  scope: RecordedSecretValues,
+  pass: RecordedSecretValues
+): void {
   secretStamps.set(scope, secretTableOf(pass));
 }
 
