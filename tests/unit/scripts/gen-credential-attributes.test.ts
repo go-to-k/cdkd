@@ -37,6 +37,10 @@ const noStructs = new Map<string, SpecTypeDefinition>();
 const credential = (reason = 'r'): AttributeClassification => ({ verdict: 'credential', reason });
 const not = (reason = 'r'): AttributeClassification => ({ verdict: 'not', reason });
 
+/** The installed spec, read once per file: each read gunzips and parses the whole db. */
+let cachedSpec: ReturnType<typeof loadSpec> | undefined;
+const spec = (): ReturnType<typeof loadSpec> => (cachedSpec ??= loadSpec());
+
 describe('deriveCredentialAttributes', () => {
   it('throws on a credential-looking attribute with no classification row', () => {
     expect(() =>
@@ -419,7 +423,7 @@ describe('committed unreviewed-path baseline', () => {
   it('is fresh against the installed spec and classification (the `--check` predicate)', () => {
     const committed = readFileSync(BASELINE_FILE, 'utf8');
     // Throws unless every path the spec yields has a row or a baseline line.
-    const { stale, kept, renderedBaseline } = generate(loadSpec(), committed);
+    const { stale, kept, renderedBaseline } = generate(spec(), committed);
     expect(stale).toEqual([]);
     expect(committed).toBe(renderedBaseline);
     // A truncated or emptied baseline would pass the subset checks below.
@@ -430,39 +434,49 @@ describe('committed unreviewed-path baseline', () => {
     const committed = readFileSync(BASELINE_FILE, 'utf8');
     const line = '\n  AppName\n';
     expect(committed).toContain(`AWS::Amplify::App\n  AppId${line}`);
-    expect(() => generate(loadSpec(), committed.replace(line, '\n'))).toThrow(
+    expect(() => generate(spec(), committed.replace(line, '\n'))).toThrow(
       'AWS::Amplify::App.AppName is an attribute path no one has reviewed: add a CREDENTIAL_ATTRIBUTE_CLASSIFICATION row'
     );
   });
 
   it('never grew: the working tree and HEAD list nothing main did not', () => {
-    const git = (...args: string[]): string | undefined => {
-      try {
-        return execFileSync('git', args, {
-          cwd: repoRoot,
-          encoding: 'utf-8',
-          maxBuffer: 64 * 1024 * 1024,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        });
-      } catch {
-        return undefined;
-      }
-    };
     const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
       encoding: 'utf-8',
     }).trim();
+    // Throws on any git error: a failed read must not pass as "no version".
+    const git = (...args: string[]): string =>
+      execFileSync('git', args, {
+        cwd: repoRoot,
+        encoding: 'utf-8',
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
     const file = relative(repoRoot, BASELINE_FILE);
     // Main only changes through PRs, so checking each PR against the main it
     // merges into covers the whole history without walking it. On CI's merge
-    // ref the merge base is main's tip and HEAD is the merge.
-    const base = git('merge-base', 'HEAD', 'origin/main')?.trim();
+    // ref the merge base is main's tip and HEAD is the merge. Outside CI an
+    // absent `origin/main` (a tree with no remote) only skips that step.
+    let base: string | undefined;
+    try {
+      base = git('merge-base', 'HEAD', 'origin/main').trim();
+    } catch (error) {
+      if (process.env['GITHUB_ACTIONS'] === 'true') throw error;
+    }
+    // `ls-tree` answers empty for a path the commit lacks and fails on a git
+    // error, which a bare `show` would conflate.
+    const present = (rev: string): boolean => git('ls-tree', rev, '--', file).trim() !== '';
     const versions = [
       { at: `merge base ${base ?? '(none)'}`, rev: base },
       { at: 'HEAD', rev: 'HEAD' },
-    ].flatMap(({ at, rev }) => {
-      const text = rev === undefined ? undefined : git('show', `${rev}:${file}`);
-      return text === undefined ? [] : [{ at, keys: parseBaseline(text) }];
-    });
+    ].flatMap(({ at, rev }) =>
+      rev !== undefined && present(rev)
+        ? [{ at, keys: parseBaseline(git('show', `${rev}:${file}`)) }]
+        : []
+    );
+    // Once the file is on main, main's version must be the first one compared.
+    if (base !== undefined && present(base)) {
+      expect(versions[0]!.at).toBe(`merge base ${base}`);
+    }
     versions.push({ at: 'working tree', keys: parseBaseline(readFileSync(BASELINE_FILE, 'utf8')) });
     // At least one committed version, or nothing was compared. A tree that
     // ships the file only as an uncommitted patch over a base without it (the
@@ -482,7 +496,7 @@ describe('committed unreviewed-path baseline', () => {
 
 describe('the reviewed classification', () => {
   it('covers every path the installed spec matches and names only paths it yields, each row with a reason', () => {
-    const { resources, typeDefinitions } = loadSpec();
+    const { resources, typeDefinitions } = spec();
     const { matched } = matchedCredentialPaths(resources, typeDefinitions);
     const keys = new Set(CREDENTIAL_ATTRIBUTE_CLASSIFICATION.keys());
     expect(matched.filter((key) => !keys.has(key))).toEqual([]);
@@ -496,7 +510,7 @@ describe('the reviewed classification', () => {
 
 describe('committed credential-attributes.generated.ts', () => {
   it('equals a fresh generation from the installed spec (the `--check` predicate)', () => {
-    const { resources, typeDefinitions, version } = loadSpec();
+    const { resources, typeDefinitions, version } = spec();
     const rendered = renderCredentialAttributesModule(
       deriveCredentialAttributes(resources, { typeDefinitions }),
       version
@@ -535,7 +549,7 @@ describe('committed credential-attributes.generated.ts', () => {
     // Pins the arm to real spec text: the same entry under a name no name
     // pattern matches still demands a row, so a reworded note or a lost
     // documentation read fails here instead of the arm going blind.
-    const { resources, typeDefinitions } = loadSpec();
+    const { resources, typeDefinitions } = spec();
     const source = resources.find((r) => r.cloudFormationType === 'AWS::EventsV2::EventSource');
     const entry = (source?.attributes as Record<string, { documentation?: unknown }> | undefined)?.[
       'Details.WebhookDetails.WebhookUrl'
