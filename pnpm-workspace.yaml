@@ -9,7 +9,9 @@ overrides:
   # runtime chain cdk-local > cdk-assets-lib > archiver@7 > archiver-utils
   # pins glob ^10; archiver-utils calls only `glob.sync`, which 14 still
   # exports for require(). minimatch GHSA-3924-r96c-gp9w (dev-only, via
-  # @ox-content/vite-plugin and glob 14) is patched in 11.0.10.
+  # @ox-content/vite-plugin and glob 14) is patched in 11.0.10. Overrides
+  # apply to this repository's lockfile only: an npm install of cdkd still
+  # resolves glob ^10 under archiver-utils until upstream moves.
   'glob@<14.0.6': '^14.0.6'
   'minimatch@>=11.0.6 <11.0.10': '^11.0.10'
 allowBuilds:
