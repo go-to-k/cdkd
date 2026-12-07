@@ -12,16 +12,18 @@ import { TemplateParser } from './template-parser.js';
  * value stays resolved, so a mapping lookup or a parameter still reads as
  * what it resolved to.
  *
- * On the old side every value EQUAL to one of those stale resolutions becomes
+ * On both sides every other value EQUAL to one of those stale resolutions becomes
  * the same intrinsic: it was that resource's current value there too. One
  * intrinsic per stale value on both sides (a `Ref` and a `GetAtt` that
- * resolved alike share the first one's spelling) keeps every equality between
- * the two sides as it was, so the broadening verdict does not move; only the
- * printed values do.
+ * resolved alike share the first one's spelling) keeps the rows the table
+ * prints the same rows the verdict counted.
  *
  * Where the template and resolved shapes differ (an `Fn::If` that resolved to
- * `AWS::NoValue` inside a list), the new side becomes the template value whole
- * when it reads a changing resource.
+ * `AWS::NoValue` inside a list), a leaf that reads a changing resource becomes
+ * the template value; a list or object keeps its resolved form.
+ *
+ * The result is for DISPLAY only: the broadening verdict and the secret check
+ * read the resolved values (`securityDiffTemplates` in `security-diff.ts`).
  */
 export function pendingReferenceSides(
   template: unknown,
@@ -39,7 +41,10 @@ export function pendingReferenceSides(
 
   const walk = (tpl: unknown, resolved: unknown): unknown => {
     if (isIntrinsic(tpl)) {
-      if (!readsChanging(tpl)) return resolved;
+      // Only a value the intrinsic resolved to as a whole leaf is replaced: one
+      // that resolved to a list or object (an `Fn::If` choosing a statement
+      // list) keeps its resolved form, whose rows the table can still read.
+      if (!readsChanging(tpl) || isContainer(resolved)) return resolved;
       if (resolved === undefined) return tpl;
       const key = JSON.stringify(resolved);
       if (!shownAs.has(key)) shownAs.set(key, tpl);
@@ -52,7 +57,7 @@ export function pendingReferenceSides(
       return Object.fromEntries(Object.keys(tpl).map((k) => [k, walk(tpl[k], resolved[k])]));
     }
     // A leaf, or shapes that do not line up.
-    return readsChanging(tpl) ? tpl : resolved;
+    return readsChanging(tpl) && !isContainer(resolved) ? tpl : resolved;
   };
 
   const substitute = (value: unknown): unknown => {
@@ -66,8 +71,9 @@ export function pendingReferenceSides(
     return value;
   };
 
-  const newValue = walk(template, resolvedNew);
-  return { newValue, oldValue: substitute(old) };
+  // Both sides through the same substitution, so a literal equal to a stale
+  // value reads the same as the reference beside it.
+  return { newValue: substitute(walk(template, resolvedNew)), oldValue: substitute(old) };
 }
 
 /** `{ Ref: ... }` or a single `Fn::*` key: one intrinsic call. */
@@ -75,6 +81,10 @@ function isIntrinsic(value: unknown): value is Record<string, unknown> {
   if (!isPlainObject(value)) return false;
   const keys = Object.keys(value);
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
+}
+
+function isContainer(value: unknown): boolean {
+  return value !== null && typeof value === 'object';
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

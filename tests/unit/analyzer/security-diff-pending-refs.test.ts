@@ -135,3 +135,88 @@ describe('security diff over references to a changing resource (go-to-k/cdkd#780
     }
   });
 });
+
+describe('what the review of go-to-k/cdkd#7804 found', () => {
+  const Q = 'arn:aws:sqs:us-east-1:123456789012:CURQ';
+  const qReplaced: ResourceChange = {
+    logicalId: 'Q',
+    changeType: 'UPDATE',
+    resourceType: 'AWS::SQS::Queue',
+    propertyChanges: [{ path: 'QueueName', oldValue: 'a', newValue: 'b', requiresReplacement: true }],
+  };
+  const st = (action: string, resource: unknown) => ({
+    Effect: 'Allow',
+    Principal: { AWS: 'arn:aws:iam::123456789012:root' },
+    Action: action,
+    Resource: resource,
+  });
+  const policyRow = (oldDoc: unknown, newDoc: unknown, template: unknown): ResourceChange => ({
+    logicalId: 'QP',
+    changeType: 'UPDATE',
+    resourceType: 'AWS::SQS::QueuePolicy',
+    currentProperties: { Queues: ['u'], PolicyDocument: oldDoc },
+    propertyChanges: [
+      {
+        path: 'PolicyDocument',
+        oldValue: oldDoc,
+        newValue: newDoc,
+        newValueKnownAfterDeploy: true,
+        newValueTemplate: template,
+        requiresReplacement: false,
+      },
+    ],
+  });
+  const records = (oldDoc: unknown): Record<string, ResourceState> => ({
+    QP: {
+      physicalId: 'p',
+      resourceType: 'AWS::SQS::QueuePolicy',
+      properties: { Queues: ['u'], PolicyDocument: oldDoc },
+    } as ResourceState,
+  });
+
+  // An `Fn::If` reading the replaced queue that resolved to a whole document
+  // or statement list must neither hide the added Allow from the verdict nor
+  // print a row the table cannot read.
+  it.each(['document', 'statement list'])(
+    'an Fn::If around the %s still broadens and prints readable rows',
+    async (shape) => {
+      const oldDoc = { Version: '2012-10-17', Statement: [st('sqs:SendMessage', Q)] };
+      const newDoc = { Version: '2012-10-17', Statement: [st('sqs:SendMessage', Q), st('*', '*')] };
+      const statements = [st('sqs:SendMessage', { 'Fn::GetAtt': ['Q', 'Arn'] }), st('*', '*')];
+      const template =
+        shape === 'document'
+          ? { 'Fn::If': ['C', { Version: '2012-10-17', Statement: statements }, { Ref: 'AWS::NoValue' }] }
+          : { Version: '2012-10-17', Statement: { 'Fn::If': ['C', statements, []] } };
+      const result = await diffSecurity({
+        stackName: 'S',
+        changes: [qReplaced, policyRow(oldDoc, newDoc, template)],
+        records: records(oldDoc),
+      });
+      expect(result.broadening).toBe(true);
+      expect(result.rendered).not.toContain('Fn::If');
+      expect(result.rendered).toMatch(/│ \+ │[^\n]*Allow[^\n]*│ \*/);
+    }
+  );
+
+  // The new side shown as an intrinsic must not stop the old side's earlier
+  // secret (which the mask no longer knows) from being withheld.
+  it('withholds the old secret when the new side is shown as an intrinsic', async () => {
+    const OLD_SECRET = 'oldSecretValue123';
+    const NEW_SECRET = 'newSecretValue456';
+    const oldDoc = { Version: '2012-10-17', Statement: [st('sqs:SendMessage', `${Q}/${OLD_SECRET}`)] };
+    const newDoc = { Version: '2012-10-17', Statement: [st('sqs:*', `${Q}/${NEW_SECRET}`)] };
+    const template = {
+      Version: '2012-10-17',
+      Statement: [st('sqs:*', { 'Fn::Sub': '${Q.Arn}/${P}' })],
+    };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [qReplaced, policyRow(oldDoc, newDoc, template)],
+      records: records(oldDoc),
+      secretMask: () => (text: string) => text.split(NEW_SECRET).join('***'),
+    });
+    expect(result.broadening).toBe(true);
+    expect(result.rendered).not.toContain(OLD_SECRET);
+    expect(result.rendered).not.toContain(NEW_SECRET);
+  });
+});
