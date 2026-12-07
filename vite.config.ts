@@ -156,7 +156,7 @@ export default defineConfig({
     // fallback there would lose the speed-up with every check still green.
     // Keyed on `GITHUB_ACTIONS`, not `CI`, which the remote-exec VMs set too.
     pool: testPool,
-    ...(testSequencer && { sequence: { sequencer: testSequencer } }),
+    sequence: { sequencer: testSequencer },
     maxWorkers: process.env.CI ? undefined : Math.max(4, Math.floor(availableParallelism() / 2)),
     coverage: {
       provider: 'v8',

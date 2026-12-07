@@ -420,9 +420,10 @@ jobs:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
       # Per-file durations for `vp run gen:unit-timings`, which refreshes the
-      # weights tests/balanced-sequencer.ts splits the shards by.
+      # weights tests/balanced-sequencer.ts splits the shards by. Green runs
+      # only (no step `if:`, which ci-ok-gate refuses): the refresh reads a
+      # successful run anyway.
       - name: upload unit timings
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-timings-${{ matrix.shard }}
