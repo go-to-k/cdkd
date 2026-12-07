@@ -17,6 +17,8 @@ DAG builder, template parser. `drift-*` normalizers:
   verdict's CloudFormation evidence (#7038); its row shape and constructors
   are in `evidence-rows.ts`, its FSx file system rows in `evidence-fsx.ts`.
 - **cross-stack-preview.ts** — diff's same-run producer exports (#6796).
+- **replacement-certainty.ts** — `isCertainReplacement`: a propagated ceiling
+  is never a certain replacement, so it never supersedes one (#7851).
 - **read-provenance-promotion.ts** — v12 #4852: [state-schema.md](state-schema.md).
 
 ## `outputs-diff.ts`
