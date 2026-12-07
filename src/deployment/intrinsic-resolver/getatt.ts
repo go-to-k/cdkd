@@ -58,7 +58,11 @@ import { recordProducerCredentialNeedles } from './cross-stack/producer-credenti
 import { mayCarryUnjudgedCredential } from '../../provisioning/nested-output-credentials.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { lookupResourceRecord } from './refs.js';
-import { noteAttributeSecrecy, recordSecretNamedRead } from './getatt/secrecy.js';
+import {
+  noteAttributeSecrecy,
+  recordCredentialAttributeRead,
+  recordSecretNamedRead,
+} from './getatt/secrecy.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
 
@@ -613,6 +617,8 @@ export async function resolveGetAtt(
   // CONSTRUCTED value (an ARN built from the physical id) is served outside
   // that note.
   recordSecretNamedRead(logicalId, value, context);
+  // go-to-k/cdkd#7828: a credential an `Fn::Sub` / `Fn::Join` embeds is masked too.
+  recordCredentialAttributeRead(resource.resourceType, attributeName, value, context);
   resolver.logger.debug(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );

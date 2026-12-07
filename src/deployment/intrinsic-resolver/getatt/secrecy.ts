@@ -8,6 +8,7 @@ import {
   recordLogOnlyValue,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
+import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
 import {
   hasPassProvenance,
   passProvenanceFor,
@@ -167,6 +168,14 @@ export function noteAttributeSecrecy(
   const served = override !== undefined && Object.hasOwn(override, attributeName);
   if (served) value = override[attributeName];
   recordSecretNamedRead(logicalId, value, context);
+  recordCredentialAttributeRead(
+    Object.hasOwn(context.resources, logicalId)
+      ? context.resources[logicalId]?.resourceType
+      : undefined,
+    attributeName,
+    value,
+    context
+  );
   recordProducerSecretPairs(logicalId, value, context);
   const declared = context.noEchoAttributeResources?.get(logicalId);
   const attributeIsDeclared =
@@ -300,6 +309,34 @@ function recordProducerSecretPairs(
     if (!physicalId.includes(plaintext.toLowerCase())) continue;
     if (leaves.some((leaf) => leaf.includes(plaintext))) bag.set(plaintext, expression);
   }
+}
+
+/**
+ * Record each credential leaf of a `Fn::GetAtt` value as a LOG-ONLY needle
+ * (go-to-k/cdkd#7828): an attribute the generated credential table or the
+ * name rule classifies (an AppSync `ApiKey`, an EventBridge webhook URL, an
+ * IAM `SecretAccessKey`). Its own `resolved to` line prints `<redacted>`, but
+ * an `Fn::Sub` / `Fn::Join` embedding it, and the reader's provider lines,
+ * mask only the bag's needles. The leaves are the ones `cdkd diff` masks from
+ * state (`credentialAttributeLeavesOf`), so a credential's siblings stay
+ * visible.
+ *
+ * Into the same bag as {@link recordSecretNamedRead}, under the same gate: a
+ * context without `secretNameNeedles` may DECIDE from its bag's log-only
+ * needles. LOG-ONLY: what is persisted and sent is unchanged.
+ */
+export function recordCredentialAttributeRead(
+  resourceType: string | undefined,
+  attributeName: string,
+  value: unknown,
+  context: ResolverContext
+): void {
+  const bag = context.secretNameSink ?? context.printingSecrets ?? context.recordedSecretValues;
+  if (bag === undefined || context.secretNameNeedles === undefined) return;
+  // No `isLogRedactedAttribute` pre-check: a container that rule does not
+  // name (a custom resource's `Data`) can hold a member the name rule does.
+  const record = { resourceType, attributes: { [attributeName]: value } };
+  for (const leaf of credentialAttributeLeavesOf(record)) recordLogOnlyValue(bag, leaf);
 }
 
 /**
