@@ -470,6 +470,27 @@ describe('DLMLifecyclePolicyProvider CreateLifecyclePolicy retry safety (issue #
     expect(aws.policies).toHaveLength(1);
   });
 
+  it('retries the execution-role refusal DLM sends right after the role is created, minting one policy (#7808)', async () => {
+    aws.failNext.set('CreateLifecyclePolicyCommand', [
+      Object.assign(
+        new Error(
+          'The selected IAM role does not have permission to perform one or more of the requested actions. Please refer to the user guide for more information.'
+        ),
+        {
+          name: 'InvalidRequestException',
+          $fault: 'client',
+          $metadata: { httpStatusCode: 400 },
+        }
+      ),
+    ]);
+
+    const result = await createWithRetry();
+
+    expect(aws.count('CreateLifecyclePolicyCommand')).toBe(2);
+    expect(aws.policies).toHaveLength(1);
+    expect(result.physicalId).toBe('policy-00000000000000001');
+  });
+
   it('sends CreateLifecyclePolicy through a client that refuses the SDK retry of a 5xx, and nothing else', async () => {
     aws.loseNextCreateResponse = transient500();
 

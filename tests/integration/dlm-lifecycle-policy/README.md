@@ -10,6 +10,9 @@ the SDK provider.
 - `AWS::DLM::LifecyclePolicy` — minimal EBS-snapshot lifecycle policy
   (daily schedule, retain 1). Targets tag `cdkd-integ-dlm=true`, which no
   volume in the account carries, so it never actually creates snapshots.
+- `AWS::DLM::LifecyclePolicy` (event-based policy) — an `EVENT_BASED_POLICY`
+  naming the same fresh role (issue #7808): DLM refuses its create until IAM
+  propagates the role, so the deploy passes only if cdkd retries it.
 - `AWS::DLM::LifecyclePolicy` (default policy) — an always-DISABLED VOLUME
   default policy carrying every UpdateLifecyclePolicy shorthand field at a
   non-default value (issue #1160 removal-reset coverage). DISABLED means it
