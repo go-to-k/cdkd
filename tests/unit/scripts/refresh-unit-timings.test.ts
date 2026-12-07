@@ -33,6 +33,16 @@ describe('timingsFromReports', () => {
     });
   });
 
+  it('anchors on a later file when the first one was deleted since the run', () => {
+    const reports = [
+      { testResults: [result('/r/cdkd/tests/unit/gone.test.ts', 5), result('/r/cdkd/tests/unit/b.test.ts', 7)] },
+    ];
+    expect(timingsFromReports(reports, localFiles(['tests/unit/b.test.ts']))).toEqual({
+      'tests/unit/b.test.ts': 7,
+      'tests/unit/gone.test.ts': 5,
+    });
+  });
+
   it('accepts Windows separators', () => {
     const reports = [{ testResults: [result('D:\\a\\cdkd\\cdkd\\tests\\unit\\a.test.ts', 5)] }];
     expect(timingsFromReports(reports, localFiles(['tests/unit/a.test.ts']))).toEqual({ 'tests/unit/a.test.ts': 5 });

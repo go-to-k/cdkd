@@ -27,8 +27,8 @@ const OUTPUT = join(REPO_ROOT, 'tests', 'unit-timings.json');
 /**
  * Per-file milliseconds keyed by the path relative to the checkout. The reports
  * carry absolute paths from whichever machine ran them, so the root is read off
- * the first file: the longest tail of its path that `fileExists` (relative to
- * the local checkout) confirms. A file outside that root is refused, not
+ * the first file the checkout still has: the longest tail of its path that
+ * `fileExists` (relative to the local checkout) confirms. A file outside that root is refused, not
  * re-keyed.
  */
 export function timingsFromReports(
@@ -38,10 +38,18 @@ export function timingsFromReports(
   const results = reports.flatMap((r) => r.testResults);
   if (results.length === 0) throw new Error('no test results in the reports');
   const names = results.map((r) => r.name.split('\\').join('/'));
-  const segments = names[0]!.split('/');
-  const tail = segments.findIndex((_, k) => k > 0 && fileExists(segments.slice(k).join('/')));
-  if (tail === -1) throw new Error(`no tail of ${names[0]} is a file of this checkout`);
-  const root = `${segments.slice(0, tail).join('/')}/`;
+  // The first file the checkout still has anchors the root: a file deleted
+  // since the run cannot.
+  let root: string | undefined;
+  for (const name of names) {
+    const segments = name.split('/');
+    const tail = segments.findIndex((_, k) => k > 0 && fileExists(segments.slice(k).join('/')));
+    if (tail !== -1) {
+      root = `${segments.slice(0, tail).join('/')}/`;
+      break;
+    }
+  }
+  if (root === undefined) throw new Error(`no tail of any reported path is a file of this checkout`);
   const outside = names.find((n) => !n.startsWith(root));
   if (outside !== undefined) throw new Error(`${outside} is outside the checkout root ${root}`);
   const timings: Record<string, number> = {};
