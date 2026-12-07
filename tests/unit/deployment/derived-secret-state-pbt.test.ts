@@ -23,6 +23,8 @@
  *   secret, raw or base64-decoded.
  * RedeployNoOp -> the second deploy of an unchanged template calls no
  *   provider create / update and saves no changed record.
+ * NoPublicMask -> a property reading no secret source persists as sent, in
+ *   `properties` and its `attributes` echo (no exemption since #7847).
  * DerivedLeavesMasked -> every `derivedSecretLeaves` coordinate the create
  *   wrote holds the mask in `properties`, so `cdkd drift`
  *   (`partitionDerivedSecretChanges`) never skips a real comparison; the
@@ -276,6 +278,20 @@ const OVER_MASK_SHAPES: Readonly<Record<string, Record<string, unknown>>> = {
   'public-domain': {
     Subnet: { 'Fn::Select': [0, { 'Fn::Cidr': [{ 'Fn::Select': [0, { 'Fn::Split': ['-', CIDR_REF] }] }, 2, 8] }] },
     Public: PUBLIC_BLOCK,
+  },
+  // go-to-k/cdkd#7847: an encoding of template text a split-out piece spells
+  // (the position twin is keyed by value).
+  'json-base64': {
+    Words: { 'Fn::Split': ['"', JSON_REF] },
+    Enc: { 'Fn::Base64': 'admin' },
+    EncSelect: { 'Fn::Base64': { 'Fn::Select': [0, ['username', 'x']] } },
+    EncSub: { 'Fn::Base64': { 'Fn::Sub': 'admin' } },
+  },
+  // go-to-k/cdkd#7847: a `NoEcho` leaf holding a JSON key (`username`) beside
+  // a public property whose attribute echo embeds it.
+  'noecho-word': {
+    Piece: { 'Fn::Select': [1, { 'Fn::Split': ['"', { 'Fn::Join': ['', [{ Ref: 'Np' }, JSON_REF]] }] }] },
+    Desc: 'admin user, username lookup',
   },
 };
 
@@ -718,7 +734,9 @@ function readsNoSource(value: unknown): boolean {
  * template value reads no secret source persists exactly as it was SENT, in
  * `properties` and in its `attributes` echo, and a literal output persists as
  * written. A derived piece of a secret (a JSON key, `admin`) must not mask a
- * public value that spells the same text.
+ * public value that spells the same text. No exemption (go-to-k/cdkd#7847):
+ * an `Fn::Base64` over such text, and an attribute echoing a public property
+ * beside a `NoEcho` leaf, are covered too.
  */
 function maskedPublicValues(c: Case, h: Harness): string[] {
   const out: string[] = [];
@@ -727,17 +745,9 @@ function maskedPublicValues(c: Case, h: Harness): string[] {
   if (record === undefined || sent === undefined) return out;
   for (const [key, template] of Object.entries(c.properties)) {
     if (!readsNoSource(template) || !Object.hasOwn(sent, key)) continue;
-    // An `Fn::Base64` over text a log-only needle spells is masked by the
-    // pre-existing encoding arm (#2759 / #7839), not by this fix's arms.
-    if (JSON.stringify(template).includes('"Fn::Base64"')) continue;
     const expected = JSON.stringify(sent[key]);
     if (JSON.stringify(record.properties[key]) !== expected) out.push(`properties.${key}`);
-    // An attribute the `NoEcho` arm names (pre-existing, #2449) is masked
-    // by that declaration, not by this fix's arms.
-    const noEchoNamed = (record.noEchoAttributeNames ?? []).includes(key);
-    if (!noEchoNamed && JSON.stringify(record.attributes?.[key]) !== expected) {
-      out.push(`attributes.${key}`);
-    }
+    if (JSON.stringify(record.attributes?.[key]) !== expected) out.push(`attributes.${key}`);
   }
   const outputs = h.state()?.outputs as Record<string, unknown> | undefined;
   if (typeof c.output === 'string' && readsNoSource(c.output) && outputs?.['Out'] !== c.output) {
@@ -953,4 +963,74 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
       );
     }
   }, SHRINK_BUDGET_MS);
+});
+
+describe('public text beside a secret persists as sent (go-to-k/cdkd#7847)', () => {
+  const base = { output: 'x', conditions: { Gen0: { Condition: 'IsYes' } } };
+  const b64 = (text: string): string => Buffer.from(text).toString('base64');
+  type Rec = NonNullable<ReturnType<Harness['state']>>['resources'][string];
+  /** Deploy `c` once and return R's record. */
+  async function created(c: Case): Promise<Rec> {
+    const h = harness();
+    const run = await h.deploy(templateOf(c, 'one'));
+    expect(run.ok, causeChain(run.error)).toBe(true);
+    return h.state()!.resources['R']!;
+  }
+
+  it('an Fn::Base64 over template text equal to a split-out piece is not masked', async () => {
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['json-base64']!) };
+    const record = await created(c);
+    for (const [key, text] of [
+      ['Enc', 'admin'],
+      ['EncSelect', 'username'],
+      ['EncSub', 'admin'],
+    ] as const) {
+      expect(record.properties[key], key).toBe(b64(text));
+      expect(record.attributes?.[key], key).toBe(b64(text));
+    }
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.maskedPublic).toEqual([]);
+    expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
+  });
+
+  it('an Fn::Base64 over a piece of the secret is still masked', async () => {
+    const c: Case = {
+      ...base,
+      properties: { Enc: { 'Fn::Base64': { 'Fn::Select': [7, { 'Fn::Split': ['"', JSON_REF] }] } } },
+    };
+    const record = await created(c);
+    expect(record.properties['Enc']).toBe('***');
+    expect(record.attributes?.['Enc']).toBe('***');
+    expect((await runCase(c)).leaks).toEqual([]);
+  });
+
+  it('an attribute echoing a public property beside a NoEcho leaf is not named NoEcho', async () => {
+    const c: Case = { ...base, properties: structuredClone(OVER_MASK_SHAPES['noecho-word']!) };
+    const record = await created(c);
+    expect(record.noEchoLeaves).toEqual([['Piece']]);
+    expect(record.attributes?.['Desc']).toBe('admin user, username lookup');
+    // The leaf's own echo keeps its mask and its declaration.
+    expect(record.attributes?.['Piece']).toBe('***');
+    expect(record.noEchoAttributeNames).toEqual(['Piece']);
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.maskedPublic).toEqual([]);
+    expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
+  });
+
+  it('an attribute echoing a NoEcho value, or a property holding one, is still named and masked', async () => {
+    const c: Case = {
+      ...base,
+      properties: {
+        Conn: { 'Fn::Join': ['', ['user:', { Ref: 'Np' }]] },
+        Note: { 'Fn::Sub': 'see ${Np} here' },
+      },
+    };
+    const record = await created(c);
+    expect(record.attributes?.['Conn']).toBe('***');
+    expect(record.attributes?.['Note']).toBe('***');
+    expect(record.noEchoAttributeNames).toEqual(['Conn', 'Note']);
+    expect((await runCase(c)).leaks).toEqual([]);
+  });
 });

@@ -225,6 +225,19 @@ describe('cdkd scrub - a short NoEcho echo an older binary persisted (go-to-k/cd
     expect(cr.noEchoAttributeNames).toBeUndefined();
   });
 
+  it('keeps an attribute echoing the public property of its name (go-to-k/cdkd#7847)', async () => {
+    const info = stackInfo();
+    (info.template.Resources as Record<string, { Properties: Record<string, unknown> }>)[
+      'Cr'
+    ]!.Properties['Out'] = SHORT;
+    const record = { ...customRecord(), properties: { ...customRecord().properties, Out: SHORT } };
+    const saved = await scrub(stateWith({ resources: { Cr: record } }), info);
+    const cr = saved!.resources['Cr']!;
+    expect(cr.attributes!['Out']).toBe(SHORT);
+    expect(cr.attributes!['Whole']).toBe('***');
+    expect(cr.noEchoAttributeNames).toEqual(['Whole']);
+  });
+
   it('keeps an attribute equal to the physical id', async () => {
     const record = { ...customRecord(), physicalId: SHORT, attributes: { Ref: SHORT } };
     const state = stateWith({ resources: { Cr: record } });

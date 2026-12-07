@@ -27,6 +27,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import type { NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
+import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
 
 /**
  * One deploy's `NoEcho` positional-arm state (go-to-k/cdkd#4043, #2449,
@@ -404,10 +405,19 @@ function noEchoAttributeNamesFor(
   logicalId: string,
   record: ResourceState,
   carried: boolean,
-  leaves: readonly NoEchoCoordinate[] | undefined
+  leaves: readonly NoEchoCoordinate[] | undefined,
+  persisted: ResourceState
 ): string[] | undefined {
   const attributes = record.attributes ?? {};
+  // go-to-k/cdkd#7847: an attribute echoing the PUBLIC property of its name
+  // as the record persists it holds nothing the record does not already
+  // persist in the clear; the value rules below matched it on a word a
+  // `NoEcho` leaf spells. A mask a previous save wrote is kept (`prior`).
+  const properties =
+    leaves === undefined ? persisted.properties : maskAtCoordinates(persisted.properties, leaves);
   const names = new Set<string>();
+  const publicEcho = (name: string): boolean =>
+    echoesPublicProperty(name, persisted.attributes?.[name], properties);
   // An attribute that ECHOES the value the record holds at one of its own
   // `NoEcho` positions (a pre-v11 record still holds it in `properties`): a
   // record no provider call re-declared this deploy (held, untouched)
@@ -433,7 +443,7 @@ function noEchoAttributeNamesFor(
         value.length >= MIN_NEEDLE_LENGTH &&
         typeof attribute === 'string' &&
         attribute.includes(value);
-      if (sameName || embeds) {
+      if ((sameName || embeds) && !publicEcho(name)) {
         names.add(name);
         echoed = true;
       }
@@ -443,9 +453,11 @@ function noEchoAttributeNamesFor(
   // declaration, which describes the record the run wrote.
   const declared = carried ? undefined : run.noEchoAttributeResources.get(logicalId);
   if (declared === true) {
-    for (const name of Object.keys(attributes)) names.add(name);
+    for (const name of Object.keys(attributes)) if (!publicEcho(name)) names.add(name);
   } else if (declared !== undefined) {
-    for (const name of declared) if (Object.hasOwn(attributes, name)) names.add(name);
+    for (const name of declared) {
+      if (Object.hasOwn(attributes, name) && !publicEcho(name)) names.add(name);
+    }
   }
   const prior = noEchoAttributeNamesOf(record);
   for (const name of prior ?? []) {
@@ -574,7 +586,7 @@ export function applyNoEchoPersist(
     sources,
     scrubbed.properties
   );
-  const names = noEchoAttributeNamesFor(run, logicalId, record, carried, leaves);
+  const names = noEchoAttributeNamesFor(run, logicalId, record, carried, leaves, scrubbed);
   if (leaves === undefined && names === undefined) return scrubbed;
   const next: ResourceState = { ...scrubbed };
   if (leaves !== undefined) {

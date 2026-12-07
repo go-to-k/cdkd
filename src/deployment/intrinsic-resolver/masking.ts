@@ -673,7 +673,9 @@ export function logTwinBag(
  * registers every piece, public ones included. So a child `Fn::Base64` over a
  * string exactly equal to such a piece of its parent's persists `***` for a
  * non-secret property, the over-masking hazard issue #3119 already accepts
- * within one pass, now reachable across the parent / child boundary.
+ * within one pass, now reachable across the parent / child boundary. Only for
+ * an input that reads a value source (a parameter, an attribute): one composed
+ * of template text is not positioned by the twin (go-to-k/cdkd#7847).
  */
 export function registeredLogTwin(
   _resolver: IntrinsicFunctionResolver,

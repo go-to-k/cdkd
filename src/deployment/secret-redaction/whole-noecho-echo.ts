@@ -2,6 +2,7 @@ import { SECRET_MASK } from './pairs.js';
 import { isPlainObject } from './rules.js';
 import { noEchoLeavesOf, valueAtCoordinate } from './noecho-leaves.js';
 import { isCustomResourceType, templateGetAttNamesOf } from './secret-attribute-keys.js';
+import { echoesPublicProperty } from './public-provenance.js';
 
 /**
  * A custom resource attribute EQUAL to one of its own string `NoEcho` inputs
@@ -57,6 +58,7 @@ export function withWholeNoEchoEchoesDeclared<
     attributes?: Record<string, unknown>;
     noEchoAttributeNames?: unknown;
     noEchoLeaves?: unknown;
+    properties?: unknown;
   },
 >(
   record: R,
@@ -82,10 +84,14 @@ export function withWholeNoEchoEchoesDeclared<
     record.physicalId
   );
   if (test === undefined) return record;
+  // go-to-k/cdkd#7847: an echo of the public property of its name, as the
+  // record persists it, is no `NoEcho` echo (the deploy's rule).
+  const properties = isPlainObject(record.properties) ? record.properties : undefined;
   const echoed = Object.entries(attributes)
-    .filter(([name, value]) =>
-      test(name, stored !== undefined && Object.hasOwn(stored, name) ? stored[name] : value)
-    )
+    .filter(([name, value]) => {
+      const held = stored !== undefined && Object.hasOwn(stored, name) ? stored[name] : value;
+      return test(name, held) && !echoesPublicProperty(name, held, properties);
+    })
     .map(([name]) => name);
   if (echoed.length === 0) return record;
   const masked: Record<string, unknown> = {};
