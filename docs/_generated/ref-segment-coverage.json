@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 351,
+    "types": 352,
     "mapped": 64,
     "compound": 201,
     "no-ref": 40,
     "not-a-segment": 7,
     "physical-id": 6,
-    "unverified": 33,
+    "unverified": 34,
     "gap": 0
   },
   "types": [
@@ -1055,6 +1055,16 @@
       ],
       "status": "compound",
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20)"
+    },
+    {
+      "resourceType": "AWS::ConnectCampaignsV2::InstanceIntegration",
+      "tier": 2,
+      "primaryIdentifier": [
+        "ConnectInstanceId",
+        "IntegrationArn"
+      ],
+      "status": "unverified",
+      "detail": "docs: no page published yet (2026-12-08); not measured (needs an Amazon Connect instance onboarded to Outbound Campaigns)"
     },
     {
       "resourceType": "AWS::ControlTower::EnabledControl",

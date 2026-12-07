@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03T04:09:01.917Z",
+  "generatedAt": "2026-12-07T16:00:23.953Z",
   "summary": {
     "tier1Count": 152,
-    "tier2Count": 1699,
+    "tier2Count": 1701,
     "tier3Count": 325,
-    "totalCount": 2176
+    "totalCount": 2178
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -588,6 +588,8 @@
     "AWS::Connect::Workspace",
     "AWS::ConnectCampaigns::Campaign",
     "AWS::ConnectCampaignsV2::Campaign",
+    "AWS::ConnectCampaignsV2::InstanceIntegration",
+    "AWS::ConnectCampaignsV2::InstanceOnboarding",
     "AWS::ControlTower::EnabledBaseline",
     "AWS::ControlTower::EnabledControl",
     "AWS::ControlTower::LandingZone",

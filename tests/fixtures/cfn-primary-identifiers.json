@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-03",
+  "generatedAt": "2026-12-07",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -464,6 +464,8 @@
     "AWS::Connect::Workspace": ["Arn"],
     "AWS::ConnectCampaigns::Campaign": ["Arn"],
     "AWS::ConnectCampaignsV2::Campaign": ["Arn"],
+    "AWS::ConnectCampaignsV2::InstanceIntegration": ["ConnectInstanceId","IntegrationArn"],
+    "AWS::ConnectCampaignsV2::InstanceOnboarding": ["ConnectInstanceId"],
     "AWS::ControlTower::EnabledBaseline": ["EnabledBaselineIdentifier"],
     "AWS::ControlTower::EnabledControl": ["TargetIdentifier","ControlIdentifier"],
     "AWS::ControlTower::LandingZone": ["LandingZoneIdentifier"],

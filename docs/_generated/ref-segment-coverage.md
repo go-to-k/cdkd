@@ -12,13 +12,13 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 
 ## Summary
 
-- Types: **351**
+- Types: **352**
 - Mapped by `cfnRefValueFromPhysicalId`: **64**
 - `Ref` is the joined id too: **201**
 - No `Ref` documented: **40**
 - `Ref` is no segment of the id: **7**
 - Single identifier, `Ref` measured as the physical id: **6**
-- Unverified (does NOT block CI): **33**
+- Unverified (does NOT block CI): **34**
 - **Gaps (blocks CI): 0**
 
 | Type | Tier | primaryIdentifier | Spec `Ref` | Status | Mechanism / source |
@@ -125,6 +125,7 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 | `AWS::Connect::PredefinedAttribute` | 2 | InstanceArn, Name |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |
 | `AWS::Connect::SecurityKey` | 2 | InstanceId, AssociationId |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |
 | `AWS::Connect::UseCase` | 2 | InstanceId, IntegrationAssociationId, UseCaseId |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |
+| `AWS::ConnectCampaignsV2::InstanceIntegration` | 2 | ConnectInstanceId, IntegrationArn |  | unverified | docs: no page published yet (2026-12-08); not measured (needs an Amazon Connect instance onboarded to Outbound Campaigns) |
 | `AWS::ControlTower::EnabledControl` | 2 | TargetIdentifier, ControlIdentifier |  | compound | docs Return values: Ref returns `target\|control` |
 | `AWS::CustomerProfiles::CalculatedAttributeDefinition` | 2 | DomainName, CalculatedAttributeName |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |
 | `AWS::CustomerProfiles::DomainObjectType` | 2 | DomainName, ObjectTypeName |  | unverified | docs: Return values has a Ref heading with no text; the #6628 probe was refused: every field Target tried was invalid |
