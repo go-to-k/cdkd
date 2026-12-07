@@ -114,7 +114,8 @@ function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
  * Write the members `CreateAgentRuntime` and `UpdateAgentRuntime` take in the
  * same shape: `RequestHeaderConfiguration` (a union, `{}` names no member),
  * `FilesystemConfigurations`, `CapacityProviderConfiguration`,
- * `PlatformVersion`, `HooksConfiguration` and `ResourceConfigurations`. An EMPTY value — the `{}` / `[]` / `''` placeholder
+ * `PlatformVersion`, `HooksConfiguration`, `ResourceConfigurations`,
+ * `CpuConfigurations` and `WorkloadIdentityTemplateArn`. An EMPTY value — the `{}` / `[]` / `''` placeholder
  * `readCurrentState` emits for an unset field, which `drift --revert` hands
  * back — is left out, as an absent one is: `UpdateAgentRuntime` is a full
  * replace, so omitting a field is how it is cleared, and AWS refuses an empty
@@ -155,6 +156,23 @@ function writeSharedRuntimeMembers(
   const resources = properties['ResourceConfigurations'];
   if (Array.isArray(resources) && resources.length > 0) {
     input['resourceConfigurations'] = pascalToCamelCaseKeys(resources, CFN_MAP_KEYS);
+  }
+  // `CpuConfigurations` is create-only in the CloudFormation schema, so a
+  // changed value replaces the runtime; an unchanged one is still sent on
+  // update. MEASURED us-east-1 (go-to-k/cdkd#7855): an
+  // `UpdateAgentRuntime` omitting it on an X86_64 runtime is refused
+  // ("cpuConfigurations.architecture cannot be changed after
+  // CreateAgentRuntime (existing=X86_64, requested=ARM64)"), so every update
+  // of such a runtime needs it. AWS also refuses it beside
+  // `capacityProviderConfiguration`, a ValidationException cdkd relays.
+  // `WorkloadIdentityTemplateArn` is updatable; omission clears it.
+  const cpus = properties['CpuConfigurations'];
+  if (Array.isArray(cpus) && cpus.length > 0) {
+    input['cpuConfigurations'] = pascalToCamelCaseKeys(cpus, CFN_MAP_KEYS);
+  }
+  const workloadTemplate = properties['WorkloadIdentityTemplateArn'];
+  if (typeof workloadTemplate === 'string' && workloadTemplate !== '') {
+    input['workloadIdentityTemplateArn'] = workloadTemplate;
   }
 }
 
@@ -302,6 +320,8 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
         'PlatformVersion',
         'HooksConfiguration',
         'ResourceConfigurations',
+        'CpuConfigurations',
+        'WorkloadIdentityTemplateArn',
         // Sent on create; diffed by TagResource / UntagResource on update,
         // removal included (`UpdateAgentRuntime` takes no tags).
         'Tags',
@@ -554,7 +574,8 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
       // it omits them; so no `removalDefaults` apply. Never fill an absent
       // field from `previousProperties`. RequestHeaderConfiguration /
       // FilesystemConfigurations / CapacityProviderConfiguration /
-      // PlatformVersion / HooksConfiguration / ResourceConfigurations ride the same call (`writeSharedRuntimeMembers`), so
+      // PlatformVersion / HooksConfiguration / ResourceConfigurations /
+      // CpuConfigurations / WorkloadIdentityTemplateArn ride the same call (`writeSharedRuntimeMembers`), so
       // a removed one is cleared by its omission too. `Tags` is not an
       // `UpdateAgentRuntime` member: it is diffed below.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

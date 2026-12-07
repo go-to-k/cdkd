@@ -135,6 +135,13 @@ export async function readCurrentState(
     resp.resourceConfigurations !== undefined
       ? camelToPascalCaseKeys(resp.resourceConfigurations, SDK_MAP_KEYS)
       : [];
+  // go-to-k/cdkd#7850: the same placeholders, which `writeSharedRuntimeMembers`
+  // also leaves off the wire.
+  result['CpuConfigurations'] =
+    resp.cpuConfigurations !== undefined
+      ? camelToPascalCaseKeys(resp.cpuConfigurations, SDK_MAP_KEYS)
+      : [];
+  result['WorkloadIdentityTemplateArn'] = resp.workloadIdentityTemplateArn ?? '';
 
   // Tags: the template's key -> value MAP shape, so drift never compares a
   // list against a map (issue #5390). Only a gone runtime omits the key: any

@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **152** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1612**
-- Named on the readback path: **1462**
+- Handled properties classified: **1614**
+- Named on the readback path: **1464**
 - Declared unreadable by `getDriftUnknownPaths`: **126**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
@@ -81,7 +81,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::BedrockAgentCore::Browser` | `AgentCoreBrowserProvider` |  |  |
 | `AWS::BedrockAgentCore::CodeInterpreter` | `AgentCoreCodeInterpreterProvider` |  |  |
 | `AWS::BedrockAgentCore::Evaluator` | `AgentCoreEvaluatorProvider` | Description, EvaluatorConfig, EvaluatorName, KmsKeyArn, Level, Tags |  |
-| `AWS::BedrockAgentCore::Runtime` | `AgentCoreRuntimeProvider` | AgentRuntimeArtifact, AgentRuntimeName, AuthorizerConfiguration, CapacityProviderConfiguration, Description, EnvironmentVariables, FilesystemConfigurations, HooksConfiguration, LifecycleConfiguration, NetworkConfiguration, PlatformVersion, ProtocolConfiguration, RequestHeaderConfiguration, ResourceConfigurations, RoleArn, Tags |  |
+| `AWS::BedrockAgentCore::Runtime` | `AgentCoreRuntimeProvider` | AgentRuntimeArtifact, AgentRuntimeName, AuthorizerConfiguration, CapacityProviderConfiguration, CpuConfigurations, Description, EnvironmentVariables, FilesystemConfigurations, HooksConfiguration, LifecycleConfiguration, NetworkConfiguration, PlatformVersion, ProtocolConfiguration, RequestHeaderConfiguration, ResourceConfigurations, RoleArn, Tags, WorkloadIdentityTemplateArn |  |
 | `AWS::Budgets::Budget` | `BudgetsBudgetProvider` | Budget, NotificationsWithSubscribers, ResourceTags |  |
 | `AWS::CertificateManager::Certificate` | `ACMCertificateProvider` | CertificateAuthorityArn, CertificateExport, CertificateTransparencyLoggingPreference, CertificateUsage, DomainName, KeyAlgorithm, RootHierarchyType, SubjectAlternativeNames, Tags | DomainValidationOptions, ValidationMethod |
 | `AWS::CloudFormation::WaitCondition` | `WaitConditionProvider` |  |  |

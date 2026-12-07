@@ -363,6 +363,11 @@ const RUNTIME_CASE: TypeCase = {
             EntryPoint: ['main.py', 'handler'],
           },
         },
+        // Here, not in RUNTIME_TOP: AWS refuses `cpuConfigurations` beside a
+        // `capacityProviderConfiguration` ("the capacity provider determines
+        // the architecture", go-to-k/cdkd#7855).
+        CpuConfigurations: [{ Architecture: 'X86_64' }],
+        WorkloadIdentityTemplateArn: `arn:aws:iam::${ACCOUNT}:workload-identity-template/wit-1`,
       },
       expectedRemovalThrows: RUNTIME_REQUIRED,
     },

@@ -492,3 +492,72 @@ describe('AgentCoreRuntimeProvider HooksConfiguration / ResourceConfigurations',
     expect('resourceConfigurations' in input).toBe(false);
   });
 });
+
+// go-to-k/cdkd#7850: CpuConfigurations (create-only in the CloudFormation
+// schema) and WorkloadIdentityTemplateArn. Both are members of
+// CreateAgentRuntime and of the full-replace UpdateAgentRuntime.
+describe('AgentCoreRuntimeProvider CpuConfigurations / WorkloadIdentityTemplateArn', () => {
+  const TEMPLATE_ARN = 'arn:aws:iam::123456789012:workload-identity-template/wit-1';
+  const FIELDS = {
+    CpuConfigurations: [{ Architecture: 'X86_64' }],
+    WorkloadIdentityTemplateArn: TEMPLATE_ARN,
+  };
+  const SDK_FIELDS = {
+    cpuConfigurations: [{ architecture: 'X86_64' }],
+    workloadIdentityTemplateArn: TEMPLATE_ARN,
+  };
+  let provider: AgentCoreRuntimeProvider;
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    provider = new AgentCoreRuntimeProvider();
+  });
+
+  it('declares both handled', () => {
+    const handled = provider.handledProperties.get(TYPE)!;
+    expect(handled.has('CpuConfigurations')).toBe(true);
+    expect(handled.has('WorkloadIdentityTemplateArn')).toBe(true);
+  });
+
+  it('sends both camelCased on create', async () => {
+    mockSend.mockResolvedValueOnce({ agentRuntimeId: ID, agentRuntimeArn: ARN });
+    await provider.create('L', TYPE, { ...BASE, ...FIELDS });
+    expect(inputOf(CreateAgentRuntimeCommand)).toMatchObject(SDK_FIELDS);
+  });
+
+  // Measured: an UpdateAgentRuntime omitting cpuConfigurations on an X86_64
+  // runtime is refused as a request to change it to ARM64.
+  it('sends both on an unrelated update, so the full replace keeps the architecture', async () => {
+    mockSend.mockResolvedValue({ agentRuntimeId: ID, agentRuntimeArn: ARN });
+    await provider.update(
+      'L',
+      ID,
+      TYPE,
+      { ...BASE, ...FIELDS, Description: 'new' },
+      { ...BASE, ...FIELDS }
+    );
+    expect(inputOf(UpdateAgentRuntimeCommand)).toMatchObject(SDK_FIELDS);
+  });
+
+  it('omits the template ARN once removed', async () => {
+    mockSend.mockResolvedValue({ agentRuntimeId: ID, agentRuntimeArn: ARN });
+    await provider.update('L', ID, TYPE, { ...BASE }, { ...BASE, ...FIELDS });
+    const input = inputOf(UpdateAgentRuntimeCommand);
+    expect('workloadIdentityTemplateArn' in input).toBe(false);
+    expect('cpuConfigurations' in input).toBe(false);
+  });
+
+  it("leaves the [] / '' read-back placeholders off the wire", async () => {
+    mockSend.mockResolvedValueOnce({ agentRuntimeId: ID, agentRuntimeArn: ARN });
+    await provider.update(
+      'L',
+      ID,
+      TYPE,
+      { ...BASE, CpuConfigurations: [], WorkloadIdentityTemplateArn: '' },
+      { ...BASE }
+    );
+    const input = inputOf(UpdateAgentRuntimeCommand);
+    expect('cpuConfigurations' in input).toBe(false);
+    expect('workloadIdentityTemplateArn' in input).toBe(false);
+  });
+});
