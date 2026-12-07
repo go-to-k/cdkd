@@ -1059,6 +1059,32 @@ describe('public text beside a secret persists as sent (go-to-k/cdkd#7847)', () 
     expect(h.state()!.resources['R']!.properties['Enc']).toBe(b64('admin-2'));
   });
 
+  it('a multi-key intrinsic is read as the resolver dispatches it, by every walker (review round 1)', async () => {
+    const sm = '{{resolve:secretsmanager:pbt-7844-a}}';
+    const c: Case = {
+      ...base,
+      properties: {
+        NoEchoRef: { Ref: 'Np', Note: 'x' },
+        NoEchoSub: { 'Fn::Sub': 'x-${Np}', Note: 'x' },
+        Piece: { 'Fn::Select': [1, { 'Fn::Split': ['-', sm] }], Note: 'x' },
+        PieceInner: { 'Fn::Select': [1, { 'Fn::Split': ['-', sm], Note: 'x' }] },
+        Encoded: { 'Fn::Base64': sm, Note: 'x' },
+      },
+    };
+    const record = await created(c);
+    for (const key of Object.keys(c.properties)) {
+      expect(record.properties[key], key).toBe('***');
+      expect(record.attributes?.[key], key).toBe('***');
+    }
+    expect(record.noEchoLeaves).toEqual(expect.arrayContaining([['NoEchoRef'], ['NoEchoSub']]));
+    expect(derivedPathsOf({ resources: { R: record } } as unknown as StackState, 'R')).toEqual(
+      expect.arrayContaining(['Piece', 'PieceInner', 'Encoded'])
+    );
+    const outcome = await runCase(c);
+    expect(outcome.leaks).toEqual([]);
+    expect(outcome.redeploy!.creates + outcome.redeploy!.updates).toBe(0);
+  });
+
   it('an Fn::Base64 over a piece of the secret is still masked', async () => {
     const c: Case = {
       ...base,
