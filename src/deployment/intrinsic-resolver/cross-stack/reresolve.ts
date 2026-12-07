@@ -280,7 +280,9 @@ export async function reresolveCrossStackValue(
       }
     }
   }
-  // go-to-k/cdkd#7409: a diff's consumer printing a producer's credential.
+  // go-to-k/cdkd#7409 / #7831: a consumer (diff or deploy) printing a
+  // producer's credential. A cross-account read records from the state it
+  // read (`recordCredentialNeedlesOfState`, at its call site).
   if (producerOutput !== undefined && producerOutput.crossAccount !== true) {
     await recordProducerCredentialNeedles(
       context,
@@ -292,7 +294,7 @@ export async function reresolveCrossStackValue(
       },
       () =>
         resolver.logger.debug(
-          safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for its credentials; a credential it exported is not masked in this diff (go-to-k/cdkd#7409)`
+          safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for its credentials; a credential it exported is not masked in this run's log lines (go-to-k/cdkd#7409)`
         )
     );
   }
