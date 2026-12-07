@@ -147,6 +147,7 @@
  *     --root=/tmp/scratch-copy/src      (test seam; probes never touch src/)
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -363,6 +364,48 @@ export const EXEMPTIONS: readonly CauseExemption[] = [
 // Error-class table — DERIVED, never hardcoded
 // ---------------------------------------------------------------------------
 
+interface ClassDeclarationInfo {
+  readonly name: string;
+  readonly base: string;
+  readonly causeIndex?: number;
+}
+
+/**
+ * One file's class declarations, memoised per parsed `SourceFile` (which is
+ * itself shared by text, see {@link parseSource}): every member of a split
+ * provider's family re-reads the others, so the walk is otherwise k² per family.
+ */
+const classDeclarationsMemo = new WeakMap<ts.SourceFile, readonly ClassDeclarationInfo[]>();
+
+function classDeclarationsOf(source: ts.SourceFile): readonly ClassDeclarationInfo[] {
+  const memo = classDeclarationsMemo.get(source);
+  if (memo) return memo;
+  const declarations: ClassDeclarationInfo[] = [];
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isClassDeclaration(node) && node.name) {
+      const base = node.heritageClauses
+        ?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
+        ?.types[0]?.expression;
+      if (base && ts.isIdentifier(base)) {
+        const constructor = node.members.find(ts.isConstructorDeclaration);
+        const index = constructor?.parameters.findIndex(
+          (parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === 'cause'
+        );
+        declarations.push({
+          name: node.name.text,
+          base: base.text,
+          ...(index !== undefined && index >= 0 ? { causeIndex: index } : {}),
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  classDeclarationsMemo.set(source, declarations);
+  return declarations;
+}
+
 /**
  * An allowlist of error classes is the one thing in a checker like this that
  * fails SILENTLY: a class missing from it is not reported as unknown, it is
@@ -386,28 +429,7 @@ function collectErrorClasses(
   sources: readonly ts.SourceFile[],
   known: Map<string, number>
 ): Map<string, number> {
-  const declarations: { name: string; base: string; causeIndex?: number }[] = [];
-
-  const visit = (node: ts.Node): void => {
-    if (ts.isClassDeclaration(node) && node.name) {
-      const base = node.heritageClauses
-        ?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
-        ?.types[0]?.expression;
-      if (base && ts.isIdentifier(base)) {
-        const constructor = node.members.find(ts.isConstructorDeclaration);
-        const index = constructor?.parameters.findIndex(
-          (parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === 'cause'
-        );
-        declarations.push({
-          name: node.name.text,
-          base: base.text,
-          ...(index !== undefined && index >= 0 ? { causeIndex: index } : {}),
-        });
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  for (const source of sources) visit(source);
+  const declarations = sources.flatMap(classDeclarationsOf);
 
   // Resolve to a fixpoint: a subclass may be declared before its base, or in
   // another file of the family.
@@ -460,8 +482,32 @@ export function buildErrorClassTable(errorHandlerPath = ERROR_HANDLER_PATH): Err
 
 class ParseFailure extends Error {}
 
+/**
+ * Parsed sources, keyed by their TEXT. A split provider's family is analysed
+ * once per member, and each analysis re-reads every other member, so without
+ * this a family of k files is parsed k² times (measured: ~9,900 parses for
+ * ~2,000 files, half the critic's wall time). An AST is a pure function of its
+ * text here: every file is parsed as TypeScript (`ScriptKind.TS`, which is
+ * what a `.ts` name and the `#familyN` names both resolved to anyway), and the
+ * analysis reads nothing else off the `SourceFile` — the reported file name is
+ * the caller's `fileName`, never `source.fileName`. Only successful parses are
+ * cached, so a file that fails to parse fails, under its own name, every time.
+ * Two family members with byte-identical text now share ONE AST, so the
+ * node-keyed maps below see one copy of them; identical bodies judge
+ * identically, so no verdict depends on there being two.
+ */
+const parsedByText = new Map<string, ts.SourceFile>();
+
 function parseSource(fileName: string, text: string): ts.SourceFile {
-  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+  const cached = parsedByText.get(text);
+  if (cached) return cached;
+  const source = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
   // A file that does not parse contributes ZERO sites, which reads exactly like
   // a clean file. The floors have enough slack to hide several such files, so
   // the diagnostics are checked rather than the counts.
@@ -472,6 +518,7 @@ function parseSource(fileName: string, text: string): ts.SourceFile {
     const detail = first ? ts.flattenDiagnosticMessageText(first.messageText, ' ') : 'unknown';
     throw new ParseFailure(`${fileName} failed to parse (${diagnostics.length} errors): ${detail}`);
   }
+  parsedByText.set(text, source);
   return source;
 }
 
@@ -744,8 +791,27 @@ interface FunctionLike {
   readonly parameters: readonly string[];
 }
 
-/** Every named function-like in the files, keyed by the name a caller would use. */
+/**
+ * Every named function-like in the files, keyed by the name a caller would use.
+ * Merged from per-file tables in `sources` order, so each name's list is in the
+ * same order a single walk over `sources` would build.
+ */
 function collectFunctions(sources: readonly ts.SourceFile[]): Map<string, FunctionLike[]> {
+  const functions = new Map<string, FunctionLike[]>();
+  for (const source of sources) {
+    for (const [name, found] of functionsOf(source)) {
+      functions.set(name, [...(functions.get(name) ?? []), ...found]);
+    }
+  }
+  return functions;
+}
+
+/** One file's function table, memoised per parsed `SourceFile` (see {@link classDeclarationsOf}). */
+const functionsMemo = new WeakMap<ts.SourceFile, ReadonlyMap<string, readonly FunctionLike[]>>();
+
+function functionsOf(source: ts.SourceFile): ReadonlyMap<string, readonly FunctionLike[]> {
+  const memo = functionsMemo.get(source);
+  if (memo) return memo;
   const functions = new Map<string, FunctionLike[]>();
 
   const record = (name: string, node: ts.Node, parameters: ts.NodeArray<ts.ParameterDeclaration>) => {
@@ -771,7 +837,8 @@ function collectFunctions(sources: readonly ts.SourceFile[]): Map<string, Functi
     }
     ts.forEachChild(node, visit);
   };
-  for (const source of sources) visit(source);
+  visit(source);
+  functionsMemo.set(source, functions);
   return functions;
 }
 
@@ -885,6 +952,31 @@ function baseTable(): ErrorClassTable {
   return baseTableCache;
 }
 
+const textHash = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/**
+ * A file's sites are a pure function of its text, its ROOT-relative
+ * `moduleId`, its family's texts and the error-class table; `fileName` only
+ * labels them (`CauseSite.file`, and a parse failure's message, which is never
+ * cached). So a re-scan of a tree in which only a few files changed — the unit
+ * suite's mutation probes, each over a fresh copy of `src/` — re-analyses only
+ * the files whose key moved: a mutated file, and every member of a family one
+ * of whose texts was mutated. The table is part of the key by CONTENT, so a
+ * synthetic table never shares an entry with the derived one, while each run's
+ * freshly derived (identical) table does.
+ */
+const analysisMemo = new Map<string, readonly CauseSite[]>();
+const tableKeys = new WeakMap<ErrorClassTable, string>();
+
+function tableKey(table: ErrorClassTable): string {
+  let key = tableKeys.get(table);
+  if (key === undefined) {
+    key = textHash(JSON.stringify([...table]));
+    tableKeys.set(table, key);
+  }
+  return key;
+}
+
 /**
  * `moduleId` is the file's path under the scanned ROOT, which is what a
  * composer's import is resolved against; it defaults to `fileName` for a
@@ -896,6 +988,27 @@ export function analyzeFile(
   table: ErrorClassTable = baseTable(),
   moduleId: string = fileName,
   familyTexts: readonly string[] = []
+): CauseSite[] {
+  const key = JSON.stringify([
+    tableKey(table),
+    moduleId,
+    textHash(sourceText),
+    familyTexts.map(textHash),
+  ]);
+  let sites = analysisMemo.get(key);
+  if (!sites) {
+    sites = analyzeFileUncached(fileName, sourceText, table, moduleId, familyTexts);
+    analysisMemo.set(key, sites);
+  }
+  return sites.map((site) => ({ ...site, file: fileName }));
+}
+
+function analyzeFileUncached(
+  fileName: string,
+  sourceText: string,
+  table: ErrorClassTable,
+  moduleId: string,
+  familyTexts: readonly string[]
 ): CauseSite[] {
   const source = parseSource(fileName, sourceText);
   // A split provider's files (`provider-companion-files.ts`) are ONE family: a
@@ -1296,7 +1409,39 @@ export function buildReport(
 // Entrypoint
 // ---------------------------------------------------------------------------
 
-function main(argv: readonly string[]): number {
+export interface CriticRun {
+  readonly status: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/**
+ * The whole CLI, in-process: what `main` would print and the exit code it would
+ * set. The unit suite's mutation probes call this instead of spawning a fresh
+ * `node` per probe, so the parse and analysis memos above carry across probes;
+ * the entrypoint itself (symlinked invocation, a full `--json` drain on a pipe)
+ * stays pinned by spawning the real script.
+ */
+export function runCritic(argv: readonly string[]): CriticRun {
+  let stdout = '';
+  let stderr = '';
+  const status = main(
+    argv,
+    (text) => {
+      stdout += text;
+    },
+    (text) => {
+      stderr += text;
+    }
+  );
+  return { status, stdout, stderr };
+}
+
+function main(
+  argv: readonly string[],
+  out: (text: string) => void,
+  err: (text: string) => void
+): number {
   let root = DEFAULT_ROOT;
   let json = false;
 
@@ -1308,12 +1453,12 @@ function main(argv: readonly string[]): number {
       // An empty value would resolve to the cwd and walk the whole repo,
       // node_modules included, before failing on a floor for an unclear reason.
       if (value === '') {
-        process.stderr.write('--root= requires a value\n');
+        err('--root= requires a value\n');
         return 2;
       }
       root = resolve(value);
     } else {
-      process.stderr.write(`Unrecognized argument: ${arg}\n`);
+      err(`Unrecognized argument: ${arg}\n`);
       return 2;
     }
   }
@@ -1324,7 +1469,7 @@ function main(argv: readonly string[]): number {
   try {
     table = buildErrorClassTable();
   } catch (error) {
-    process.stderr.write(
+    err(
       `error-cause check FAILED: could not derive the error-class table: ` +
         `${error instanceof Error ? error.message : String(error)}\n`
     );
@@ -1360,7 +1505,7 @@ function main(argv: readonly string[]): number {
   }
 
   if (report) {
-    if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    if (json) out(`${JSON.stringify(report, null, 2)}\n`);
 
     // COLLAPSE TOWARD ZERO.
     const floors: [number, number, string][] = [
@@ -1409,13 +1554,13 @@ function main(argv: readonly string[]): number {
   }
 
   if (failures.length > 0) {
-    process.stderr.write(`error-cause check FAILED (${failures.length} problems)\n\n`);
-    for (const failure of failures) process.stderr.write(`  - ${failure}\n`);
-    process.stderr.write('\n');
+    err(`error-cause check FAILED (${failures.length} problems)\n\n`);
+    for (const failure of failures) err(`  - ${failure}\n`);
+    err('\n');
     return 1;
   }
 
-  process.stdout.write(
+  out(
     `error-cause check OK — ${report?.filesScanned} files, ` +
       `${report?.constructions} error constructions across ${report?.errorClasses} error classes ` +
       `(${report?.threaded} cause-threaded, ${report?.composerThreaded} of them through a ` +
@@ -1447,5 +1592,9 @@ if (isMainModule()) {
   // `process.exit()` truncates a large `--json` payload on a pipe (measured:
   // 131072 of 167186 bytes, i.e. invalid JSON for any consumer). Setting the
   // code lets stdout drain and the process end on its own.
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = main(
+    process.argv.slice(2),
+    (text) => process.stdout.write(text),
+    (text) => process.stderr.write(text)
+  );
 }

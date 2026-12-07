@@ -305,6 +305,7 @@
  *     --providers-dir=/tmp/scratch-copy    (test seam; probes never touch src/)
  */
 
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -771,7 +772,19 @@ export interface MaskReport {
 
 class ScanFailure extends Error {}
 
+/**
+ * Parsed sources, keyed by NAME and text. The name is part of the key because
+ * the analysis reads it back (`importedLocalNames` resolves an import against
+ * `source.fileName`). The unit suite's probes re-scan a fresh copy of the tree
+ * each time, and every file but the mutated one parses to the same AST; only
+ * successful parses are cached, so a broken file fails every time.
+ */
+const parsedByNameAndText = new Map<string, ts.SourceFile>();
+
 function parseSource(fileName: string, text: string): ts.SourceFile {
+  const key = `${fileName}\0${text}`;
+  const cached = parsedByNameAndText.get(key);
+  if (cached) return cached;
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
   // A file that fails to parse contributes ZERO sites, which reads exactly like
   // a file with none. The floors carry enough slack to hide several, so the
@@ -783,6 +796,7 @@ function parseSource(fileName: string, text: string): ts.SourceFile {
     const detail = first ? ts.flattenDiagnosticMessageText(first.messageText, ' ') : 'unknown';
     throw new ScanFailure(`${fileName} failed to parse (${diagnostics.length} errors): ${detail}`);
   }
+  parsedByNameAndText.set(key, source);
   return source;
 }
 
@@ -2065,10 +2079,42 @@ export interface AnalyzedFile {
   readonly fixpointTruncated: boolean;
 }
 
+/**
+ * A file's analysis is a pure function of its reported name (which is also the
+ * name it is parsed under, see {@link parsedByNameAndText}), its text, and the
+ * maskers its companions lend it, in order. `buildReport` reports a scratch
+ * copy's files under the same `src/provisioning/...` names as the real tree, so
+ * a probe's re-scan re-analyses only the files whose text or loaned maskers
+ * moved.
+ */
+const analysisMemo = new Map<string, AnalyzedFile>();
+
 export function analyzeFile(
   file: string,
   text: string,
   importedMaskers: ReadonlySet<string> = new Set()
+): AnalyzedFile {
+  const key = JSON.stringify([
+    file,
+    createHash('sha256').update(text).digest('hex'),
+    [...importedMaskers],
+  ]);
+  let analyzed = analysisMemo.get(key);
+  if (!analyzed) {
+    analyzed = analyzeFileUncached(file, text, importedMaskers);
+    analysisMemo.set(key, analyzed);
+  }
+  return {
+    ...analyzed,
+    sites: analyzed.sites.map((site) => ({ ...site })),
+    bareSinkLocations: [...analyzed.bareSinkLocations],
+  };
+}
+
+function analyzeFileUncached(
+  file: string,
+  text: string,
+  importedMaskers: ReadonlySet<string>
 ): AnalyzedFile {
   const source = parseSource(file, text);
   const maskerSet = buildMaskerSet(source, importedMaskers);
@@ -3310,6 +3356,31 @@ function listSourceFiles(dir: string): string[] {
  * BOUND: a seeded name is believed FILE-WIDE, so a local of the same name that
  * shadows the import (and is not a masker) is believed too.
  */
+const companionMaskerSets = new WeakMap<ts.SourceFile, Map<string, MaskerSet>>();
+
+/**
+ * {@link buildMaskerSet} for the companion fixpoint below, memoised per parsed
+ * `SourceFile` (shared by name and text, see {@link parsedByNameAndText}) and
+ * the exact seed list. The fixpoint re-derives every group member's set each
+ * round, and the unit suite's probes re-run it over an unchanged copy of the
+ * tree; the derivation reads nothing but those two inputs, and its result is
+ * only READ here.
+ */
+function companionMaskerSet(source: ts.SourceFile, seeds: ReadonlySet<string>): MaskerSet {
+  let bySeeds = companionMaskerSets.get(source);
+  if (!bySeeds) {
+    bySeeds = new Map();
+    companionMaskerSets.set(source, bySeeds);
+  }
+  const key = JSON.stringify([...seeds]);
+  let set = bySeeds.get(key);
+  if (!set) {
+    set = buildMaskerSet(source, seeds);
+    bySeeds.set(key, set);
+  }
+  return set;
+}
+
 export function companionImportedMaskers(input: readonly string[]): Map<string, Set<string>> {
   // Absolute, so a relative providers dir resolves imports the same way.
   const files = input.map((f) => resolve(f));
@@ -3337,7 +3408,7 @@ export function companionImportedMaskers(input: readonly string[]): Map<string, 
           }
         }
         imported.set(file, seeds);
-        const { names, identities, defaulters } = buildMaskerSet(source, seeds);
+        const { names, identities, defaulters } = companionMaskerSet(source, seeds);
         const mine = exported.get(file) ?? new Set<string>();
         for (const stmt of source.statements) {
           const declared = ts.isFunctionDeclaration(stmt) ? stmt.name && [stmt.name.text] : undefined;
@@ -3494,13 +3565,56 @@ export function isInsideDirectory(root: string, file: string): boolean {
 // Entrypoint
 // ---------------------------------------------------------------------------
 
+export interface CriticIo {
+  readonly out: (text: string) => void;
+  readonly err: (text: string) => void;
+}
+
+const PROCESS_IO: CriticIo = {
+  out: (text) => process.stdout.write(text),
+  err: (text) => process.stderr.write(text),
+};
+
+export interface CriticRun {
+  readonly status: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/**
+ * The whole CLI, in-process, with its output captured: what the binary would
+ * print and the exit code it would set. The unit suite's failure probes call
+ * this instead of spawning a fresh `node` per probe, so the parse and analysis
+ * memos carry across probes; the entrypoint itself (symlinked invocation, the
+ * `--json` channel split, the self-probe count in the REAL binary) stays pinned
+ * by spawning the script.
+ */
+export function runCritic(
+  argv: readonly string[],
+  runProbes: () => SelfProbeOutcome = runSelfProbes
+): CriticRun {
+  let stdout = '';
+  let stderr = '';
+  const status = main(argv, runProbes, {
+    out: (text) => {
+      stdout += text;
+    },
+    err: (text) => {
+      stderr += text;
+    },
+  });
+  return { status, stdout, stderr };
+}
+
 export function main(
   argv: readonly string[],
   // Injected so a test can drive the FAILURE direction: the default runner's
   // probes all pass by construction, so nothing else can prove that a probe
   // failure actually reaches the exit code. The `--json` `selfProbesRun` field
   // fences the opposite direction (that the real binary runs them at all).
-  runProbes: () => SelfProbeOutcome = runSelfProbes
+  runProbes: () => SelfProbeOutcome = runSelfProbes,
+  // Where the report goes; the process streams unless a caller captures it.
+  io: CriticIo = PROCESS_IO
 ): number {
   let providersDir = DEFAULT_PROVIDERS_DIR;
   let json = false;
@@ -3511,7 +3625,7 @@ export function main(
     } else if (arg.startsWith('--providers-dir=')) {
       providersDir = resolve(arg.slice('--providers-dir='.length));
     } else {
-      process.stderr.write(`Unrecognized argument: ${arg}\n`);
+      io.err(`Unrecognized argument: ${arg}\n`);
       return 2;
     }
   }
@@ -3540,7 +3654,7 @@ export function main(
     report = buildReport(providersDir);
   } catch (error) {
     failures.push(error instanceof Error ? error.message : String(error));
-    return emitFailures(failures);
+    return emitFailures(failures, io);
   }
 
   {
@@ -3549,7 +3663,7 @@ export function main(
     // an entrypoint test that SPAWNS this binary can assert the probes ran —
     // the gap that let the call site be deleted at exit 0.
     if (json) {
-      process.stdout.write(
+      io.out(
         `${JSON.stringify({ ...report, selfProbesRun: probes.ran }, null, 2)}\n`
       );
     }
@@ -3637,15 +3751,15 @@ export function main(
     }
   }
 
-  if (failures.length > 0) return emitFailures(failures);
+  if (failures.length > 0) return emitFailures(failures, io);
 
   // Under `--json`, stdout is a DATA channel: appending the human summary to it
   // makes `--json | jq` fail on trailing text (measured: `parse error: Invalid
   // numeric literal at line 266`), and a test that slices back to the last `}`
   // to work around it pins the defect instead of catching it. The sibling
   // critic `check-local-reachability.ts` already routes its summary this way.
-  const summary = json ? process.stderr : process.stdout;
-  summary.write(
+  const summary = json ? io.err : io.out;
+  summary(
     `provider secret-mask check OK — ${report.filesScanned} files scanned, ` +
       `${report.sites} interpolated \`JSON.stringify\` sites across ${report.filesWithSites} ` +
       `files, ${report.masked} masked before stringify via ${report.maskerNames} derived masker ` +
@@ -3655,10 +3769,10 @@ export function main(
 }
 
 /** The single failure-reporting exit, so the scan-failure path prints like the rest. */
-function emitFailures(failures: readonly string[]): number {
-  process.stderr.write(`provider secret-mask check FAILED (${failures.length} problems)\n\n`);
-  for (const failure of failures) process.stderr.write(`  - ${failure}\n`);
-  process.stderr.write('\n');
+function emitFailures(failures: readonly string[], io: CriticIo): number {
+  io.err(`provider secret-mask check FAILED (${failures.length} problems)\n\n`);
+  for (const failure of failures) io.err(`  - ${failure}\n`);
+  io.err('\n');
   return 1;
 }
 

@@ -1257,6 +1257,27 @@ describe('a masker wrapper imported from a companion sibling', () => {
     expect(verdicts(files, 'fake-table/warn.ts')).toEqual(['masked']);
   });
 
+  it('is credited through a RELAY sibling that only learns its masker in a later round', () => {
+    // `a-relay.ts` sorts first, so the fixpoint derives it once with NO loaned
+    // masker, and again once `helpers.ts` has exported one. The second
+    // derivation must not reuse the first (the critic memoises derivations by
+    // the exact loaned set), or the relay exports nothing and the site reads raw.
+    const files = {
+      'fake-table-provider.ts': provider,
+      'fake-table/a-relay.ts':
+        `import { maskLeafValue } from './helpers.js';\n` +
+        `export function maskViaRelay(value: unknown, maskSecrets: SecretMasker): unknown {\n` +
+        `  return maskLeafValue(value, maskSecrets);\n}\n`,
+      'fake-table/helpers.ts': helper('  return maskDeep(value, maskSecrets);'),
+      'fake-table/warn.ts':
+        `import { maskViaRelay } from './a-relay.js';\n` +
+        `export function warnBad(this: FakeProvider, raw: unknown, maskSecrets: SecretMasker): void {\n` +
+        '  this.logger.warn(`bad value ${JSON.stringify(maskViaRelay(raw, maskSecrets))}`);\n' +
+        `}\n`,
+    };
+    expect(verdicts(files, 'fake-table/warn.ts')).toEqual(['masked']);
+  });
+
   it('is judged from its own body: a wrapper that stops masking is not credited', () => {
     const files = {
       'fake-table-provider.ts': provider,
