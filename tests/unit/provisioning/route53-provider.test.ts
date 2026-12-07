@@ -115,6 +115,58 @@ describe('Route53Provider', () => {
         expect(result).toEqual([]);
         expect(Array.isArray(result)).toBe(true);
       });
+
+      it('returns HostedZoneFeatures.ChangeHistory from HostedZone.Features (issue #7822)', async () => {
+        mockSend.mockResolvedValueOnce({
+          HostedZone: {
+            Features: {
+              ChangeHistory: {
+                Status: 'ENABLED',
+                // The millisecond text CloudFormation served for an ADVANCED zone (measured).
+                RetentionStartsAt: new Date('2026-12-07T08:44:27.718Z'),
+              },
+            },
+          },
+        });
+
+        const result = await provider.getAttribute(
+          'Z1234567890',
+          'AWS::Route53::HostedZone',
+          'HostedZoneFeatures.ChangeHistory'
+        );
+
+        expect(result).toStrictEqual({
+          Status: 'ENABLED',
+          RetentionStartsAt: '2026-12-07T08:44:27.718Z',
+        });
+      });
+
+      it('returns {Status: DISABLED} with no RetentionStartsAt key when change history is off (issue #7822)', async () => {
+        mockSend.mockResolvedValueOnce({
+          HostedZone: { Features: { ChangeHistory: { Status: 'DISABLED' } } },
+        });
+
+        const result = await provider.getAttribute(
+          'Z1234567890',
+          'AWS::Route53::HostedZone',
+          'HostedZoneFeatures.ChangeHistory'
+        );
+
+        expect(result).toStrictEqual({ Status: 'DISABLED' });
+        expect(Object.hasOwn(result as object, 'RetentionStartsAt')).toBe(false);
+      });
+
+      it('returns undefined for HostedZoneFeatures.ChangeHistory when AWS reports none (issue #7822)', async () => {
+        mockSend.mockResolvedValueOnce({ HostedZone: { Features: {} } });
+
+        const result = await provider.getAttribute(
+          'Z1234567890',
+          'AWS::Route53::HostedZone',
+          'HostedZoneFeatures.ChangeHistory'
+        );
+
+        expect(result).toBeUndefined();
+      });
     });
 
     describe('update', () => {

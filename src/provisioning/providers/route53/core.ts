@@ -24,6 +24,10 @@ import {
   recordSetCreatePreflight,
   recordSetGroupCreatePreflight,
 } from './create-preflight.js';
+import {
+  HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE,
+  readHostedZoneChangeHistory,
+} from './change-history.js';
 
 /**
  * The failure wrap the create / update / delete catches build.
@@ -320,6 +324,8 @@ export async function getHostedZoneAttribute(
       const response = await this.getClient().send(new GetHostedZoneCommand({ Id: physicalId }));
       return response.DelegationSet?.NameServers ?? [];
     }
+    case HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE:
+      return readHostedZoneChangeHistory(this.getClient(), physicalId);
     default:
       return undefined;
   }

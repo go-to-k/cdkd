@@ -35,6 +35,7 @@ import {
 } from '../secret-redaction.js';
 import { type StaleAttributeHealOutcome } from '../stale-attribute-heal.js';
 import { NOT_CONSTRUCTED, constructAttributeForCoreTypes } from './getatt-construct-core.js';
+import { HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE } from '../../provisioning/providers/route53/change-history.js';
 import { recordedTokenRoutes, reresolveByRecordedRoutes } from './recorded-reference-routes.js';
 import { constructAttributeForAppTypes } from './getatt-construct-app.js';
 import { constructAttributeForComputeTypes } from './getatt-construct-compute.js';
@@ -78,12 +79,15 @@ export { referencesMatchPhysicalId, reresolveRecordedReferences } from './getatt
  * Subnet's `Ipv6CidrBlocks`, `NetworkAclAssociationId` and
  * `BlockPublicAccessStates` (an in-place `Ipv6CidrBlock` update, a
  * `SubnetNetworkAclAssociation`, a VPC block-public-access exclusion;
- * go-to-k/cdkd#5944). Exported so a reader that otherwise prefers the
- * recorded value can mirror it.
+ * go-to-k/cdkd#5944), and the Route 53 HostedZone's
+ * `HostedZoneFeatures.ChangeHistory` (a tier change; go-to-k/cdkd#7822).
+ * Exported so a reader that otherwise prefers the recorded value can mirror it.
  */
 export function isAlwaysLiveAttribute(resourceType: string, attributeName: string): boolean {
   if (resourceType === 'AWS::EC2::VPC')
     return attributeName === 'Ipv6CidrBlocks' || attributeName === 'CidrBlockAssociations';
+  if (resourceType === 'AWS::Route53::HostedZone')
+    return attributeName === HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE;
   if (resourceType !== 'AWS::EC2::Subnet') return false;
   return (
     attributeName === 'Ipv6CidrBlocks' ||

@@ -28,6 +28,10 @@ import {
 import { isoTimestampAttribute } from '../../provisioning/attribute-timestamp.js';
 import { dnsEntryStrings } from '../../provisioning/vpc-endpoint-dns-entries.js';
 import {
+  HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE,
+  readHostedZoneChangeHistory,
+} from '../../provisioning/providers/route53/change-history.js';
+import {
   describeFailureObserved,
   guardedPhysicalIdFallback,
   refuseUnconstructibleAttribute,
@@ -710,6 +714,44 @@ export async function constructAttributeForCoreTypes(
           context
         );
     }
+  }
+
+  // Route 53 HostedZone `HostedZoneFeatures.ChangeHistory` (go-to-k/cdkd#7822):
+  // the record holds only `Id` / `NameServers`, and the struct changes after
+  // the create (a tier change), so it is read live on every deploy
+  // (`isAlwaysLiveAttribute`) through the provider's own read. Every other
+  // attribute keeps the existing path below (the physical-id fallback).
+  if (
+    resourceType === 'AWS::Route53::HostedZone' &&
+    attributeName === HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE
+  ) {
+    const refuse = (observed: string, remedy: string): never =>
+      refuseUnservedAttribute(resolver, {
+        logicalId,
+        attributeName,
+        resourceType,
+        physicalId,
+        context,
+        observed,
+        remedy,
+      });
+    let history: Awaited<ReturnType<typeof readHostedZoneChangeHistory>>;
+    try {
+      history = await readHostedZoneChangeHistory(
+        resolver.clients.clientsForRegion(resolver.explicitRegion).route53,
+        physicalId
+      );
+    } catch (err) {
+      return refuse(
+        describeFailureObserved(resolver, 'GetHostedZone', err, context),
+        'Fix the read (the route53:GetHostedZone permission) and deploy again.'
+      );
+    }
+    if (history !== undefined) return history;
+    return refuse(
+      'GetHostedZone reports no Features.ChangeHistory for the hosted zone',
+      'AWS does not report change history for this hosted zone; remove the reference to this attribute.'
+    );
   }
   return NOT_CONSTRUCTED;
 }

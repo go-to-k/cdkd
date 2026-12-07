@@ -89,7 +89,7 @@ function carriesSensitiveNamedLeaf(value: unknown): boolean {
  * - an attribute the resolver never serves stored (`isAlwaysLiveAttribute`:
  *   the VPC's `Ipv6CidrBlocks`, the Subnet's `Ipv6CidrBlocks`,
  *   `NetworkAclAssociationId` and `BlockPublicAccessStates` or a dotted member
- *   of it), since a change after the create leaves the recorded value stale;
+ *   of it, the HostedZone's `HostedZoneFeatures.ChangeHistory`), since a change after the create leaves the recorded value stale;
  * - a pre-#1681 placeholder ARN (`isStalePlaceholderArnAttribute`), which the
  *   resolver heals by a re-read;
  * - a value carrying the redaction mask (`SECRET_MASK`): it is all cdkd kept of
