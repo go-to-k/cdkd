@@ -562,6 +562,11 @@ be combined with `--json`. With `--fail-on`, only the stacks it prints count:
 `--fail-on=destructive` still reads the whole diff. Secret values are shown as
 `***`, as under [`--fail-on=broadening`](#broadening).
 
+The table shows resolved values: parameters, mappings and the ARNs of
+unchanged resources. A reference to a resource this deploy replaces or updates
+is shown as `${LogicalId}` or `${LogicalId.Attribute}`, as `cdk diff` shows
+it, because its value is known only after the deploy.
+
 ## `--recursive` (nested stacks)
 
 By default `cdkd diff` does not look inside nested stacks, which matches
