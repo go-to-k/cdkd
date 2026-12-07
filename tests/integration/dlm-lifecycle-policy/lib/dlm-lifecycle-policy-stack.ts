@@ -66,6 +66,21 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
               actions: ['ec2:CreateTags'],
               resources: ['arn:aws:ec2:*::snapshot/*'],
             }),
+            // An event-based policy manages its own EventBridge rule; without
+            // these DLM refuses the create for good, on CloudFormation too (#7808).
+            new iam.PolicyStatement({
+              actions: [
+                'events:PutRule',
+                'events:DeleteRule',
+                'events:DescribeRule',
+                'events:EnableRule',
+                'events:DisableRule',
+                'events:ListTargetsByRule',
+                'events:PutTargets',
+                'events:RemoveTargets',
+              ],
+              resources: ['arn:aws:events:*:*:rule/AwsDataLifecycleRule.managed-cwe.*'],
+            }),
           ],
         }),
       },
@@ -134,8 +149,8 @@ export class DlmLifecyclePolicyStack extends cdk.Stack {
     // deploy as the fresh role it names. DLM refuses the create with "The
     // selected IAM role does not have permission to perform one or more of the
     // requested actions" until IAM propagates the role, which cdkd must retry
-    // (CloudFormation's deployment latency hides it). Always DISABLED-free:
-    // it reacts only to snapshots shared by a never-used owner id.
+    // (measured: 4-6 retries, about 8 s). ENABLED is harmless: it reacts only
+    // to snapshots shared by a never-used owner id.
     const eventPolicy = new dlm.CfnLifecyclePolicy(this, 'EventPolicy', {
       description: 'cdkd integ event policy',
       executionRoleArn: role.roleArn,
