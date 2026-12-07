@@ -37,6 +37,7 @@ import {
   resolveDefinitionInterface,
   wholeDeliveredPathsFor,
   wrapperInterfaceNames,
+  type NestedKeyCoverageReport,
   type NestedKeyPath,
   type NestedKeyTarget,
   type ProviderWriteEvidence,
@@ -116,6 +117,14 @@ vi.setConfig({ testTimeout: CONTENDED_CASE_TIMEOUT_MS });
 
 const repoRoot = process.cwd();
 const PROVIDERS_DIR = resolve(repoRoot, 'src/provisioning/providers');
+/**
+ * The default real-repo `loadReport()` — the shipped `--check` input, and the
+ * heaviest call in this file. Three describes read it and none mutates it, so it
+ * is walked once per file; every call that injects a target list or a scratch
+ * tree still runs its own walk.
+ */
+let realReport: NestedKeyCoverageReport | undefined;
+const loadRealReport = (): NestedKeyCoverageReport => (realReport ??= loadReport());
 /**
  * A provider file's text followed by its companion files', each companion's
  * relative imports rebased onto the providers directory (the generator reads it so).
@@ -3086,7 +3095,7 @@ describe('collectSdkInterfaces (real repo)', () => {
 });
 
 describe('real-repo audit (regression floors)', () => {
-  const report = loadReport();
+  const report = loadRealReport();
 
   it('reports zero blocking divergences', () => {
     expect(findDivergences(report)).toEqual([]);
@@ -4027,7 +4036,7 @@ describe('target-table hygiene', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
     // change; without the floor, a walk that collapsed to zero hand-offs would
     // silently restore every literal rescue PR #4324 withdraws. Derived from
     // the real tree, so a provider that starts handing a blob off is pulled in.
-    const report = loadReport();
+    const report = loadRealReport();
     const dependent = report.targets.filter((t) => t.wholeDeliveredPaths.length > 0);
     for (const t of dependent) {
       const declared = NESTED_KEY_TARGETS.find((d) => d.resourceType === t.resourceType);
@@ -4065,14 +4074,21 @@ describe('target-table hygiene', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
       (t) => t.minWriteScopes !== undefined || t.minHandoffPoints !== undefined
     );
     expect(declared.length, 'no target declares a walk floor').toBeGreaterThan(0);
+    // Several targets share a provider file (the Glue types) or an SDK client
+    // (ECS, API Gateway v2): walk / parse each once, as `loadReport()` does.
+    const evidenceByFile = new Map<string, ProviderWriteEvidence>();
+    const interfacesByPackage = new Map<string, ReturnType<typeof collectSdkInterfaces>>();
     for (const target of declared) {
-      const source = providerWithCompanions(target.providerFile);
-      const evidence = collectWriteEvidence(
-        source,
-        target.providerFile,
-        REVERSE_MAP_FUNCTION_PREFIXES,
-        resolveCaseConvert
-      );
+      let evidence = evidenceByFile.get(target.providerFile);
+      if (evidence === undefined) {
+        evidence = collectWriteEvidence(
+          providerWithCompanions(target.providerFile),
+          target.providerFile,
+          REVERSE_MAP_FUNCTION_PREFIXES,
+          resolveCaseConvert
+        );
+        evidenceByFile.set(target.providerFile, evidence);
+      }
       const label = target.resourceType;
       if (target.minWriteScopes !== undefined) {
         const scopes = [...evidence.scopes.values()].filter((s) => s.size > 0).length;
@@ -4086,12 +4102,14 @@ describe('target-table hygiene', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
         );
       }
       if (target.minHandoffPoints !== undefined) {
-        const expanding = countExpandingHandoffPoints(
-          evidence,
-          collectSdkInterfaces(
+        let interfaces = interfacesByPackage.get(target.sdkClientPackage);
+        if (interfaces === undefined) {
+          interfaces = collectSdkInterfaces(
             resolve(repoRoot, `node_modules/${target.sdkClientPackage}/dist-types/models`)
-          )
-        );
+          );
+          interfacesByPackage.set(target.sdkClientPackage, interfaces);
+        }
+        const expanding = countExpandingHandoffPoints(evidence, interfaces);
         // Redundant-by-construction rather than vacuous: a floor ABOVE the
         // yield makes the SHIPPED floor throw at load time, so `loadReport()`
         // elsewhere in this file aborts first. It stays as the assertion that
@@ -4119,7 +4137,7 @@ describe('target-table hygiene', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
     // reporting the one path that went away. Two targets used to sit there
     // (`AWS::ApiGatewayV2::Stage` at 5/5 and `::Authorizer` at 2/2); the
     // exemption below is only for targets too small for headroom to exist.
-    const report = loadReport();
+    const report = loadRealReport();
     for (const t of NESTED_KEY_TARGETS) {
       const audited = report.targets.find((r) => r.resourceType === t.resourceType)!.nestedKeyCount;
       if (audited >= 3) {
