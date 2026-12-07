@@ -1,27 +1,27 @@
 {
-  "specVersion": "0.1.236",
+  "specVersion": "0.1.239",
   "summary": {
     "sdkTypes": 134,
     "sdkPairs": 394,
-    "sdkMoving": 86,
-    "ccTypes": 1581,
-    "ccPairs": 5541,
+    "sdkMoving": 87,
+    "ccTypes": 1617,
+    "ccPairs": 5781,
     "ccByRule": {
-      "no-in-place-update": 974,
-      "creation-timestamp": 381,
-      "own-identity": 636,
-      "primary-identifier": 568,
-      "arn-template": 124,
-      "update-timestamp": 372,
+      "no-in-place-update": 996,
+      "creation-timestamp": 396,
+      "own-identity": 657,
+      "primary-identifier": 581,
+      "arn-template": 125,
+      "update-timestamp": 385,
       "creator": 26,
       "owner-account": 30,
-      "identifier-arn-member": 81,
-      "update-marker": 143,
+      "identifier-arn-member": 87,
+      "update-marker": 144,
       "parent-fixed": 2,
-      "operational-status": 624
+      "operational-status": 659
     },
-    "ccByHand": 95,
-    "ccBaseline": 1485
+    "ccByHand": 94,
+    "ccBaseline": 1599
   },
   "sdk": [
     {
@@ -623,12 +623,6 @@
       "attribute": "Endpoint",
       "verdict": "never",
       "reason": "derived from the create-only identifier"
-    },
-    {
-      "type": "AWS::DocDB::DBInstance",
-      "attribute": "Id",
-      "verdict": "never",
-      "reason": "the physical id, which an in-place update keeps"
     },
     {
       "type": "AWS::DocDB::DBInstance",
@@ -2297,6 +2291,15 @@
     },
     {
       "type": "AWS::Route53::HostedZone",
+      "attribute": "HostedZoneFeatures.ChangeHistory",
+      "verdict": "moved-by",
+      "properties": [
+        "HostedZoneFeatures"
+      ],
+      "reason": "unmeasured, taken conservatively: the change-history status UpdateHostedZoneFeatures may move"
+    },
+    {
+      "type": "AWS::Route53::HostedZone",
       "attribute": "Id",
       "verdict": "never",
       "reason": "an id AWS mints at create, fixed for the resource life"
@@ -2714,12 +2717,6 @@
       "attribute": "DomainName",
       "verdict": "never",
       "reason": "the `d....cloudfront.net` host assigned at create"
-    },
-    {
-      "type": "AWS::CloudWatch::MetricDataQueryDefinition",
-      "attribute": "Id",
-      "verdict": "never",
-      "reason": "measured (cdkd-probe-7007-135937-mdq): Path in place left it 365aa80b-3b8c-429e-88ff-138229c0e9e8"
     },
     {
       "type": "AWS::CodeStarConnections::SyncConfiguration",
@@ -3272,6 +3269,31 @@
       "LastModifiedAt",
       "LastModifiedBy"
     ],
+    "AWS::APIPortal::DiscoveryConfiguration": [
+      "DiscoveryConfigurationStatus",
+      "UpdatedAt"
+    ],
+    "AWS::APIPortal::ManagedApi": [
+      "UpdatedAt"
+    ],
+    "AWS::APIPortal::OrganizationDiscoveryConfiguration": [
+      "DiscoveryConfigurationStatus",
+      "UpdatedAt"
+    ],
+    "AWS::APIPortal::Portal": [
+      "PublishStatus",
+      "UpdatedAt"
+    ],
+    "AWS::APIPortal::Product": [
+      "UpdatedAt"
+    ],
+    "AWS::APIPortal::ProductApiPage": [
+      "Status",
+      "UpdatedAt"
+    ],
+    "AWS::APIPortal::ProductPage": [
+      "UpdatedAt"
+    ],
     "AWS::ARCRegionSwitch::Plan": [
       "Version"
     ],
@@ -3279,6 +3301,10 @@
       "UpdatedAt"
     ],
     "AWS::AccountAccess::Application": [
+      "Status",
+      "UpdatedAt"
+    ],
+    "AWS::AgentRegistry::Publisher": [
       "Status",
       "UpdatedAt"
     ],
@@ -3884,6 +3910,14 @@
       "DriftStatus",
       "Status"
     ],
+    "AWS::CredentialBroker::CredentialProvider": [
+      "Status",
+      "UpdatedAt"
+    ],
+    "AWS::CredentialBroker::CredentialProviderPool": [
+      "Status",
+      "UpdatedAt"
+    ],
     "AWS::CustomerProfiles::CalculatedAttributeDefinition": [
       "LastUpdatedAt",
       "Status"
@@ -4163,6 +4197,9 @@
     "AWS::EC2::VPCEndpointService": [
       "PrivateDnsNameConfiguration.State"
     ],
+    "AWS::EC2::VPCPeeringConnection": [
+      "MultipathResilienceStatus"
+    ],
     "AWS::EC2::VerifiedAccessEndpoint": [
       "LastUpdatedTime",
       "Status"
@@ -4232,6 +4269,12 @@
     "AWS::ElastiCache::UserGroup": [
       "Status"
     ],
+    "AWS::ElasticLoadBalancingProxy::CertificateAssociation": [
+      "Status"
+    ],
+    "AWS::ElasticLoadBalancingProxy::Proxy": [
+      "Status"
+    ],
     "AWS::ElasticLoadBalancingV2::TrustStore": [
       "Status"
     ],
@@ -4278,6 +4321,16 @@
     ],
     "AWS::FMS::ProtocolsList": [
       "LastUpdateTime"
+    ],
+    "AWS::FSx::ClusterPeer": [
+      "AuthenticationStatus",
+      "Status"
+    ],
+    "AWS::FSx::SnapmirrorRelationship": [
+      "State"
+    ],
+    "AWS::FSx::StorageVirtualMachinePeer": [
+      "State"
     ],
     "AWS::FinSpace::Environment": [
       "Status"
@@ -4430,7 +4483,13 @@
       "ProviderConfiguration.Azure.ScopeConfiguration.ServerlessScanning.State",
       "ProviderConfiguration.Azure.ScopeConfiguration.ServerlessScanning.StateReason",
       "ProviderConfiguration.Azure.ScopeConfiguration.VmScanning.State",
-      "ProviderConfiguration.Azure.ScopeConfiguration.VmScanning.StateReason"
+      "ProviderConfiguration.Azure.ScopeConfiguration.VmScanning.StateReason",
+      "ProviderConfiguration.Gcp.ScopeConfiguration.ContainerImageScanning.State",
+      "ProviderConfiguration.Gcp.ScopeConfiguration.ContainerImageScanning.StateReason",
+      "ProviderConfiguration.Gcp.ScopeConfiguration.ServerlessScanning.State",
+      "ProviderConfiguration.Gcp.ScopeConfiguration.ServerlessScanning.StateReason",
+      "ProviderConfiguration.Gcp.ScopeConfiguration.VmScanning.State",
+      "ProviderConfiguration.Gcp.ScopeConfiguration.VmScanning.StateReason"
     ],
     "AWS::Interconnect::Connection": [
       "State"
@@ -4556,6 +4615,9 @@
     ],
     "AWS::Kinesis::Channel": [
       "ChannelStatus"
+    ],
+    "AWS::Kinesis::Queue": [
+      "QueueStatus"
     ],
     "AWS::KinesisAnalyticsV2::Snapshot": [
       "SnapshotStatus"
@@ -4870,6 +4932,14 @@
       "State",
       "UpdatedAt"
     ],
+    "AWS::NetworkManager::SseConnect": [
+      "PartnerLinkStatus",
+      "State"
+    ],
+    "AWS::NetworkManager::SseConnectTransitGatewayAttachment": [
+      "State",
+      "UpdatedAt"
+    ],
     "AWS::NetworkManager::TransitGatewayPeering": [
       "LastModificationErrors",
       "State"
@@ -4933,6 +5003,18 @@
     "AWS::NovaAct::WorkflowDefinition": [
       "Status"
     ],
+    "AWS::ODB::AutonomousDatabase": [
+      "DataSafeStatus",
+      "DatabaseManagementStatus",
+      "OperationsInsightsStatus",
+      "RefreshableStatus",
+      "Status",
+      "StatusReason"
+    ],
+    "AWS::ODB::AutonomousDatabaseBackup": [
+      "DbVersion",
+      "Status"
+    ],
     "AWS::OSIS::PipelineEndpoint": [
       "Status"
     ],
@@ -4982,8 +5064,14 @@
     "AWS::OpenSearch::DataSource": [
       "Status"
     ],
+    "AWS::OpenSearchMemory::Space": [
+      "Status"
+    ],
     "AWS::OpenSearchService::Domain": [
       "ServiceSoftwareOptions.UpdateStatus"
+    ],
+    "AWS::OpenSearchService::ReplicationPeer": [
+      "Status"
     ],
     "AWS::Organizations::Account": [
       "State",
@@ -5310,6 +5398,10 @@
       "Status",
       "UpdatedAt"
     ],
+    "AWS::Route53GlobalResolver::CoreNetworkEndpoint": [
+      "Status",
+      "UpdatedAt"
+    ],
     "AWS::Route53GlobalResolver::DnsView": [
       "Status",
       "UpdatedAt"
@@ -5511,6 +5603,10 @@
     ],
     "AWS::SageMaker::InferenceExperiment": [
       "EndpointMetadata.EndpointStatus",
+      "LastModifiedTime",
+      "Status"
+    ],
+    "AWS::SageMaker::InferenceRouter": [
       "LastModifiedTime",
       "Status"
     ],
@@ -5749,6 +5845,27 @@
     "AWS::ACMPCA::CertificateAuthorityActivation": [
       "CompleteCertificateChain"
     ],
+    "AWS::APIPortal::Portal": [
+      "EndpointConfiguration.CertificateArn",
+      "EndpointConfiguration.DomainName",
+      "EndpointConfiguration.PortalDefaultDomainName",
+      "EndpointConfiguration.PortalDomainHostedZoneId",
+      "PortalContent.Theme.LogoUploadedAt",
+      "PublishDescription",
+      "PublishedAt",
+      "StatusException",
+      "StatusException.Exception",
+      "StatusException.Message"
+    ],
+    "AWS::APIPortal::ProductApiPage": [
+      "ApiId",
+      "DisplayContent.ApiUrl",
+      "DisplayContent.Body",
+      "DisplayContent.OperationName",
+      "StatusException",
+      "StatusException.Exception",
+      "StatusException.Message"
+    ],
     "AWS::APS::Scraper": [
       "RoleArn"
     ],
@@ -5762,9 +5879,11 @@
       "Id"
     ],
     "AWS::AgentRegistry::RegistryRecord": [
+      "Artifact",
       "RecordArn",
       "RecordId",
-      "RegistryArn"
+      "RegistryArn",
+      "SynchronizedSource"
     ],
     "AWS::AmazonMQ::Broker": [
       "AmqpEndpoints",
@@ -5787,6 +5906,27 @@
     "AWS::Amplify::Domain": [
       "Certificate",
       "CertificateRecord"
+    ],
+    "AWS::AmplifyGen3::App": [
+      "PreviewEnvironment.Backend.DatabaseLogConfig.CloudWatchLogsConfig.LogGroupArn",
+      "PreviewEnvironment.CreatedAt",
+      "PreviewEnvironment.EnvironmentArn",
+      "PreviewEnvironment.EnvironmentName",
+      "PreviewEnvironment.Web.AccessLogConfig.CloudWatchLogsConfig.LogGroupArn",
+      "ProductionEnvironment.Backend.DatabaseLogConfig.CloudWatchLogsConfig.LogGroupArn",
+      "ProductionEnvironment.CreatedAt",
+      "ProductionEnvironment.EnvironmentArn",
+      "ProductionEnvironment.EnvironmentName",
+      "ProductionEnvironment.Web.AccessLogConfig.CloudWatchLogsConfig.LogGroupArn"
+    ],
+    "AWS::AmplifyGen3::Environment": [
+      "Backend.DatabaseLogConfig.CloudWatchLogsConfig.LogGroupArn",
+      "EnvironmentArn",
+      "Type",
+      "Web.AccessLogConfig.CloudWatchLogsConfig.LogGroupArn"
+    ],
+    "AWS::AmplifyGen3::NetworkConnector": [
+      "NetworkConnectorArn"
     ],
     "AWS::ApiGateway::DomainName": [
       "DistributionDomainName",
@@ -6047,6 +6187,7 @@
     ],
     "AWS::BedrockAgentCore::PaymentConnector": [
       "AuthorizationUrl",
+      "AwsBillingIamRoleArn",
       "ConnectorCreatedAt",
       "ConnectorLastUpdatedAt"
     ],
@@ -6352,6 +6493,9 @@
     "AWS::Connect::RoutingProfile": [
       "RoutingProfileArn"
     ],
+    "AWS::Connect::Rule": [
+      "RuleCapabilityTiers"
+    ],
     "AWS::Connect::SecurityProfile": [
       "SecurityProfileArn"
     ],
@@ -6380,6 +6524,15 @@
     ],
     "AWS::ControlTower::LandingZone": [
       "Arn"
+    ],
+    "AWS::CredentialBroker::CredentialProvider": [
+      "CredentialProviderIdentifier",
+      "ProviderConfiguration",
+      "ProviderType"
+    ],
+    "AWS::CredentialBroker::CredentialProviderPool": [
+      "CredentialProviderPoolIdentifier",
+      "IdentityCenterApplicationArn"
     ],
     "AWS::CustomerProfiles::CalculatedAttributeDefinition": [
       "Readiness"
@@ -6700,6 +6853,9 @@
     "AWS::EC2::VerifiedAccessInstance": [
       "CidrEndpointsCustomSubDomainNameServers"
     ],
+    "AWS::ECR::PublicPremiumRepository": [
+      "RepositoryUri"
+    ],
     "AWS::ECS::Daemon": [
       "DaemonArn",
       "DeploymentArn"
@@ -6806,6 +6962,17 @@
       "SourceSecurityGroup.GroupName",
       "SourceSecurityGroup.OwnerAlias"
     ],
+    "AWS::ElasticLoadBalancingProxy::Proxy": [
+      "Arn",
+      "AvailabilityZones",
+      "ConfigurationMetadata",
+      "ConfigurationMetadata.ConfigArchiveHash",
+      "ConfigurationMetadata.ConfigArchiveLastUpdatedAt",
+      "ConfigurationMetadata.ConfigFileHash",
+      "ConfigurationMetadata.ConfigFileLastUpdatedAt",
+      "DnsName",
+      "VpcId"
+    ],
     "AWS::ElasticLoadBalancingV2::ListenerRule": [
       "IsDefault"
     ],
@@ -6832,6 +6999,8 @@
       "EndpointId"
     ],
     "AWS::EventsV2::EventSource": [
+      "Details.WebhookDetails.SecretArn",
+      "Details.WebhookDetails.WebhookUrl",
       "Revoked"
     ],
     "AWS::EventsV2::Subscriber": [
@@ -6839,6 +7008,12 @@
     ],
     "AWS::Evidently::Segment": [
       "Arn"
+    ],
+    "AWS::FSx::ClusterPeer": [
+      "ClusterPeerId",
+      "Lifecycle",
+      "ResourceARN",
+      "UUID"
     ],
     "AWS::FSx::DataRepositoryAssociation": [
       "ResourceARN"
@@ -6853,11 +7028,33 @@
       "OwnerId",
       "VpcId"
     ],
+    "AWS::FSx::SnapmirrorPolicy": [
+      "Lifecycle",
+      "Scope"
+    ],
+    "AWS::FSx::SnapmirrorRelationship": [
+      "Destination.Path",
+      "FileSystemId",
+      "Healthy",
+      "LagTimeInMinutes",
+      "Lifecycle",
+      "ResourceARN",
+      "SnapmirrorRelationshipId",
+      "UUID"
+    ],
     "AWS::FSx::Snapshot": [
       "ResourceARN"
     ],
+    "AWS::FSx::SnapshotPolicy": [
+      "Lifecycle",
+      "Scope"
+    ],
     "AWS::FSx::StorageVirtualMachine": [
       "ResourceARN"
+    ],
+    "AWS::FSx::StorageVirtualMachinePeer": [
+      "FileSystemId",
+      "Lifecycle"
     ],
     "AWS::FSx::Volume": [
       "ResourceARN",
@@ -7096,6 +7293,13 @@
     ],
     "AWS::Kinesis::Channel": [
       "ChannelCreationTimestamp"
+    ],
+    "AWS::Kinesis::Queue": [
+      "QueueCreationTimestamp"
+    ],
+    "AWS::LakeFormation::DataLakeSettings": [
+      "CatalogId",
+      "UniqueId"
     ],
     "AWS::Lambda::RuntimeAlias": [
       "Compatibility"
@@ -7501,6 +7705,48 @@
     ],
     "AWS::Notifications::EventRule": [
       "ManagedRules"
+    ],
+    "AWS::ODB::AutonomousDatabase": [
+      "ActualUsedDataStorageSizeInTBs",
+      "AllocatedStorageSizeInTBs",
+      "ApexDetails",
+      "AvailabilityZone",
+      "AvailabilityZoneId",
+      "ComputeModel",
+      "ConnectionStringDetails",
+      "ConnectionUrls",
+      "DatabaseType",
+      "FailedDataRecoveryInSeconds",
+      "InMemoryAreaInGBs",
+      "IsRefreshableClone",
+      "IsRemoteDataGuardEnabled",
+      "LocalDisasterRecoveryType",
+      "MemoryPerOracleComputeUnitInGBs",
+      "NetServicesArchitecture",
+      "OciResourceAnchorName",
+      "OciUrl",
+      "Ocid",
+      "OdbNetworkArn",
+      "PeerDbIds",
+      "PercentProgress",
+      "PrivateEndpoint",
+      "RefreshableMode",
+      "RemoteDisasterRecoveryConfiguration",
+      "Role",
+      "ServiceConsoleUrl",
+      "StandbyDb",
+      "TotalBackupStorageSizeInGBs",
+      "UsedDataStorageSizeInGBs",
+      "UsedDataStorageSizeInTBs"
+    ],
+    "AWS::ODB::AutonomousDatabaseBackup": [
+      "IsAutomatic",
+      "Ocid",
+      "SizeInTBs",
+      "TimeAvailableTill",
+      "TimeEnded",
+      "TimeStarted",
+      "Type"
     ],
     "AWS::ODB::CloudAutonomousVmCluster": [
       "AutonomousDataStoragePercentage",
@@ -7969,6 +8215,9 @@
       "GlobalResolverId",
       "Value"
     ],
+    "AWS::Route53GlobalResolver::CoreNetworkEndpoint": [
+      "AvailableRegions"
+    ],
     "AWS::Route53GlobalResolver::FirewallDomainList": [
       "DomainCount"
     ],
@@ -8116,6 +8365,9 @@
       "SingleSignOnApplicationArn",
       "SingleSignOnManagedApplicationInstanceId",
       "Url"
+    ],
+    "AWS::SageMaker::EndpointPolicy": [
+      "EndpointName"
     ],
     "AWS::SageMaker::ExperimentTrialComponent": [
       "LineageGroupArn"

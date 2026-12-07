@@ -7,7 +7,7 @@ unlisted: true
 
 # Spec-replacement candidates
 
-Source: `@aws-cdk/aws-service-spec` 0.1.236, against `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.239, against `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`) while the
 type's registry schema leaves it mutable (go-to-k/cdkd#7070). Only `replace` rows change
@@ -15,18 +15,17 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 391 (replace 33, update 254, baseline 13, hand rule 91).
+Candidates: 388 (replace 33, update 251, baseline 13, hand rule 91).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
+| `AWS::APIPortal::Product#ApiSelectionConfiguration.ApiSelectionMode` | yes | baseline |
 | `AWS::AmplifyUIBuilder::Component#Tags` | yes | update |
 | `AWS::AmplifyUIBuilder::Form#Tags` | yes | update |
 | `AWS::AmplifyUIBuilder::Theme#Tags` | yes | update |
 | `AWS::AppConfig::ConfigurationProfile#Type` | yes | replace |
 | `AWS::AppConfig::Extension#Tags` | yes | update |
 | `AWS::AppConfig::ExtensionAssociation#Tags` | yes | update |
-| `AWS::AppStream::StackFleetAssociation#FleetName` | yes | update |
-| `AWS::AppStream::StackFleetAssociation#StackName` | yes | update |
 | `AWS::AppSync::GraphQLSchema#ApiId` | yes | update |
 | `AWS::AuditManager::Assessment#Scope.AwsAccounts.*.EmailAddress` | maybe | update |
 | `AWS::AuditManager::Assessment#Scope.AwsAccounts.*.Id` | maybe | update |
@@ -54,7 +53,6 @@ Candidates: 391 (replace 33, update 254, baseline 13, hand rule 91).
 | `AWS::Batch::JobDefinition#Tags` | yes | update |
 | `AWS::Batch::JobQueue#Tags` | yes | update |
 | `AWS::Batch::SchedulingPolicy#Tags` | yes | update |
-| `AWS::BedrockAgentCore::Dataset#SchemaType` | yes | update |
 | `AWS::Budgets::Budget#Budget.AutoAdjustData` | yes | hand rule |
 | `AWS::Budgets::Budget#Budget.PlannedBudgetLimits` | yes | hand rule |
 | `AWS::Cassandra::Keyspace#ReplicationSpecification` | yes | update |
@@ -324,7 +322,6 @@ Candidates: 391 (replace 33, update 254, baseline 13, hand rule 91).
 | `AWS::Route53RecoveryControl::SafetyRule#Tags` | yes | update |
 | `AWS::Route53Resolver::ResolverRule#DomainName` | maybe | replace |
 | `AWS::S3::Bucket#ObjectLockEnabled` | yes | update |
-| `AWS::S3Vectors::Index#MetadataConfiguration` | yes | baseline |
 | `AWS::SES::DedicatedIpPool#ScalingMode` | maybe | update |
 | `AWS::SSM::Document#Attachments` | maybe | hand rule |
 | `AWS::SSM::Document#Attachments.*.Key` | maybe | hand rule |
@@ -434,6 +431,8 @@ They yield no candidate (`SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA`).
 | `AWS::NimbleStudio::LaunchProfile` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::NimbleStudio::StreamingImage` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::NimbleStudio::StudioComponent` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
+| `AWS::ODB::AutonomousDatabase` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
+| `AWS::ODB::AutonomousDatabaseBackup` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::OpsWorks::App` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::OpsWorks::ElasticLoadBalancerAttachment` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::OpsWorks::Instance` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |

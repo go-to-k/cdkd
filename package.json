@@ -137,7 +137,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@aws-cdk/aws-service-spec": "0.1.236",
+    "@aws-cdk/aws-service-spec": "0.1.239",
     "@aws-cdk/cloudformation-diff": "^2.187.1",
     "@iconify-json/lucide": "^1.2.141",
     "@ox-content/islands": "3.10.2",
@@ -150,18 +150,18 @@
     "@types/proxy-from-env": "^1.0.4",
     "@types/three": "^0.187.0",
     "@types/ws": "^8.18.1",
-    "@vizejs/vite-plugin": "^0.805.0",
+    "@vizejs/vite-plugin": "^0.839.0",
     "aws-cdk-lib": "^2.260.0",
     "constructs": "^10.5.0",
     "fast-check": "^4.11.0",
-    "marked": "18.3.0",
-    "playwright": "1.65.1",
+    "marked": "18.4.0",
+    "playwright": "1.65.2",
     "three": "^0.187.0",
     "typescript": "^7.0.2",
     "typescript-v6": "npm:typescript@^6.0.3",
     "vite-plus": "^1.0.0",
     "vitest-pool-fastforks": "^0.1.6",
-    "vize": "^0.805.0",
+    "vize": "^0.839.0",
     "vue": "^3.5.43"
   }
 }

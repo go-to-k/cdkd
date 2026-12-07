@@ -18,6 +18,11 @@ const testPool = process.env.VITEST
       fallback: process.env.GITHUB_ACTIONS ? 'error' : 'forks',
     })
   : undefined;
+// `--shard` split by recorded duration (tests/balanced-sequencer.ts), loaded
+// under vitest only for the same reason.
+const testSequencer = process.env.VITEST
+  ? (await import('./tests/balanced-sequencer.ts')).BalancedSequencer
+  : undefined;
 const sourceOnlyIgnorePatterns = ['**/*', '!src', '!src/**'];
 
 // The repo's format settings: `vp fmt` (src/) takes them as-is, and the docs
@@ -151,6 +156,7 @@ export default defineConfig({
     // fallback there would lose the speed-up with every check still green.
     // Keyed on `GITHUB_ACTIONS`, not `CI`, which the remote-exec VMs set too.
     pool: testPool,
+    sequence: { sequencer: testSequencer },
     maxWorkers: process.env.CI ? undefined : Math.max(4, Math.floor(availableParallelism() / 2)),
     coverage: {
       provider: 'v8',
@@ -281,6 +287,10 @@ export default defineConfig({
       // suite does NOT, because those tests assemble in memory instead. That
       // is deliberate: `vp test run` is the canonical test command and it
       // invokes vitest directly, so a `dependsOn` here would never fire for it.
+      'gen:unit-timings': {
+        command: 'node scripts/refresh-unit-timings.ts',
+        cache: false,
+      },
       'gen:changelog': {
         command: 'node scripts/assemble-changelog.ts',
         cache: false,

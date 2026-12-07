@@ -400,7 +400,7 @@ jobs:
       - name: unit tests
         run: |
           set -o pipefail
-          vp run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee /tmp/unit-test.log
+          vp run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=github-actions --reporter=json --outputFile.json=/tmp/unit-timings.json 2>&1 | tee /tmp/unit-test.log
           # Matched by CONTENT, not by line start, and not by a digit-free gap.
           # Under CI the summary is ANSI coloured -- the real bytes are
           # `\e[2m Test Files \e[22m \e[1m\e[32m845 passed` -- so a
@@ -418,6 +418,18 @@ jobs:
           # compiled. `runner.temp` is emptied for each job, so no job loads a
           # cache that another job wrote (go-to-k/cdkd#4529).
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+
+      # Per-file durations for `vp run gen:unit-timings`, which refreshes the
+      # weights tests/balanced-sequencer.ts splits the shards by. Green runs
+      # only (no step `if:`, which ci-ok-gate refuses): the refresh reads a
+      # successful run anyway.
+      - name: upload unit timings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-timings-${{ matrix.shard }}
+          path: /tmp/unit-timings.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       # A test that writes into the repo and does not clean up must red CI.
       # Before the suite was sharded out of check-build-test this was caught

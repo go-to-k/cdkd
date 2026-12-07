@@ -125,9 +125,6 @@ export const RENAME_MEASURED: Readonly<Record<string, Readonly<Record<string, In
     Arn: renamed('cdkd-probe-7007-s2c', 'DisplayName', '.../queue/queue-f632d873...'),
     QueueId: renamed('cdkd-probe-7007-s2c', 'DisplayName', 'queue-f632d873...'),
   },
-  'AWS::CloudWatch::MetricDataQueryDefinition': {
-    Id: renamed('cdkd-probe-7007-135937-mdq', 'Path', '365aa80b-3b8c-429e-88ff-138229c0e9e8'),
-  },
   'AWS::MediaLive::EventBridgeRuleTemplate': {
     Id: renamed('cdkd-probe-7007-135937r2-ml', 'Name', '8289460'),
   },
@@ -524,7 +521,6 @@ const HAND_CLASSIFICATION: Classification = {
     ),
   },
   'AWS::DocDB::DBInstance': {
-    Id: OWN_REF,
     Endpoint: FIXED_ENDPOINT,
     Port: never("the cluster's port; only the cluster's own update moves it"),
   },
@@ -882,6 +878,10 @@ const HAND_CLASSIFICATION: Classification = {
   'AWS::Route53::HostedZone': {
     Id: ID,
     NameServers: never('the delegation set is assigned at create'),
+    'HostedZoneFeatures.ChangeHistory': movedBy(
+      ['HostedZoneFeatures'],
+      'unmeasured, taken conservatively: the change-history status UpdateHostedZoneFeatures may move'
+    ),
   },
   'AWS::Route53::RecordSetGroup': { Id: OWN_REF },
   'AWS::S3::Bucket': {
