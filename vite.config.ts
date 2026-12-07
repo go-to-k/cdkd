@@ -4,6 +4,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin, type ViteBuilder } from 'vite-plus';
+import { fastForks } from 'vitest-pool-fastforks';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -132,6 +133,7 @@ export default defineConfig({
     // the full-suite lock still allows one large run per machine. Any
     // non-empty CI keeps the default (sharded runners, nothing else on them);
     // an explicit `--maxWorkers` still overrides this.
+    pool: process.env.FASTFORKS ? fastForks({ fallback: 'error' }) : undefined,
     maxWorkers: process.env.CI ? undefined : Math.max(4, Math.floor(availableParallelism() / 2)),
     coverage: {
       provider: 'v8',

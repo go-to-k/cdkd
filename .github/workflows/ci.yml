@@ -340,6 +340,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+        # EXPERIMENT (do not merge): forks vs vitest-pool-fastforks, both on Node 26.
+        pool: [forks, fastforks]
     steps:
       # `fetch-depth: 0` is load-bearing: suites that compare this branch
       # against `origin/main` cannot resolve that ref at the default depth 1,
@@ -400,7 +402,12 @@ jobs:
       - name: unit tests
         run: |
           set -o pipefail
-          vp run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} 2>&1 | tee /tmp/unit-test.log
+          NODE26=$(vp env exec --node 26.14.0 node -p process.execPath)
+          "$NODE26" -v
+          if [ "${{ matrix.pool }}" = fastforks ]; then export FASTFORKS=1; fi
+          start=$(date +%s)
+          "$NODE26" node_modules/vite-plus/bin/vp test run --shard=${{ matrix.shard }}/4 2>&1 | tee /tmp/unit-test.log
+          echo "::notice::pool=${{ matrix.pool }} shard=${{ matrix.shard }} wall=$(( $(date +%s) - start ))s"
           # Matched by CONTENT, not by line start, and not by a digit-free gap.
           # Under CI the summary is ANSI coloured -- the real bytes are
           # `\e[2m Test Files \e[22m \e[1m\e[32m845 passed` -- so a
