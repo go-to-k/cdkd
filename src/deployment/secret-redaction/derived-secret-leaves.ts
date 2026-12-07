@@ -192,9 +192,12 @@ function templateLiteralsOf(node: unknown): string[] {
   const out: string[] = [];
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
-      let rest = value;
-      for (const token of dynamicReferenceTokens(value)) rest = rest.split(token).join('\u0000');
-      out.push(...rest.split('\u0000'));
+      let cursor = 0;
+      for (const span of dynamicReferenceSpans(value)) {
+        out.push(value.slice(cursor, span.start));
+        cursor = span.end;
+      }
+      out.push(value.slice(cursor));
     } else if (Array.isArray(value)) value.forEach(walk);
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
   };
@@ -220,11 +223,14 @@ export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretVal
   if (texts.length === 0) return value;
   const holds = (leaf: string): boolean => {
     if (leaf === SECRET_MASK) return false;
-    let outside = leaf;
-    for (const span of dynamicReferenceSpans(leaf).reverse()) {
-      outside = outside.slice(0, span.start) + '\u0000' + outside.slice(span.end);
+    const outside: string[] = [];
+    let cursor = 0;
+    for (const span of dynamicReferenceSpans(leaf)) {
+      outside.push(leaf.slice(cursor, span.start));
+      cursor = span.end;
     }
-    return texts.some((text) => outside.includes(text));
+    outside.push(leaf.slice(cursor));
+    return texts.some((text) => outside.some((part) => part.includes(text)));
   };
   const walk = (node: unknown): unknown => {
     if (typeof node === 'string') return holds(node) ? SECRET_MASK : node;

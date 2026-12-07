@@ -842,7 +842,9 @@ function noEchoParameterValues(context: ResolverContext): Map<string, string[]> 
   if (declared === null || typeof declared !== 'object') return out;
   for (const [name, definition] of Object.entries(declared)) {
     if (!declaresNoEcho(definition)) continue;
-    const bound = context.parameters?.[name];
+    const parameters = context.parameters;
+    const bound =
+      parameters !== undefined && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
     const values = (Array.isArray(bound) ? bound : [bound]).filter(
       (v): v is string => typeof v === 'string' && v !== ''
     );

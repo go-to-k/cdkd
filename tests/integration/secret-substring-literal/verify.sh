@@ -252,8 +252,7 @@ assert_diff_reports_param() { # usage: assert_diff_reports_param "<phase>"
 # not appear in state.json. The grep is the sentinel: `-q`, no output.
 assert_password_absent() { # usage: assert_password_absent "<phase>"
   local password state
-  password="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" \
-    --query SecretString --output text | jq -r '.password')" || { echo "FAIL: $1 could not read the generated password" >&2; exit 1; }
+  password="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" --query SecretString --output text | jq -r '.password')" || return 1
   assert_nonempty "$1 generated password" "${password}"
   state="$(state_json)" || { echo "FAIL: $1 could not read state.json" >&2; exit 1; }
   if grep -qF -- "${password}" <<<"${state}"; then
