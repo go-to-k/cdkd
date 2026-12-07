@@ -15,7 +15,7 @@ Never edit in the main checkout (shared by parallel agents). Per lane:
 git worktree add .claude/worktrees/<branch> -b <branch> origin/main
 cd .claude/worktrees/<branch>
 mise trust && mise install   # untrusted .mise.toml: vp will not resolve
-vp install                   # worktrees have no node_modules
+vp install
 vp run build                 # ...and no dist/ for CLI-spawning tests
 ```
 
@@ -95,9 +95,6 @@ done                                                               # RIGHT
      plaintext. Break the mechanism and it must fail on cases neither
      instance covered. A mechanism several entry points reach is driven
      through EACH one's own input selection, not the shared core (#7339).
-
-  The parent's review brief asks "can a THIRD instance land?" (`verify.md`
-  §8-i).
 - A defect this lane is NOT fixing gets FILED (`filing.md`, §5-f): a PR-body
   note is never read again once merged (#6871).
 
@@ -144,6 +141,9 @@ not the RANGE, one global needle where each subject spells its own, and
 `--query 'length(...)'` (per PAGE). #7683 A/Bs remove ONE member per v2 step:
 CFn rolls back the whole update on one refusal (#7777). A struct whose ONLY
 member is optional is v2 `{}`, as dropping it measures the top-level row (#7770).
+Record a refusal only from a cdkd log quoting AWS's error: dropping a
+required member fails `CfnInclude`'s synth and never reaches cdkd, so grep all
+lanes' logs for `CfnSynthesisError` first (#7810).
 
 ### 5-e. Mutation probes
 
@@ -235,9 +235,8 @@ A subagent's Bash bypasses the PreToolUse hooks.
   `tests/unit/scripts/*.test.ts` fence (over 20 files, so `rx -- vp test run
   <files>`): `--changed` never selects a fence that READS files rather than
   imports them (#7538).
-- **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**
-  (a PR of THIS run, cdk-local work, an AWS probe still to run, ...): none of
-  them is reason (a) (#7462).
+- **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**:
+  none of its cases is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
   via `run_in_background` with a log redirect and wake on ITS exit — never a
   per-line watcher (`tail -F`, a line-emitting `Monitor`).

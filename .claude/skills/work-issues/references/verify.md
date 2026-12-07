@@ -74,8 +74,7 @@ checks.
 - **Non-deletion source change** → still live-test the fixed path end to end
   (deploy → the redeploy that reproduced it → destroy). A lane barred from
   real-AWS RUNS still WRITES the arm; the parent runs it. After editing a
-  fixture's `lib/**`, run `npm install` then `npx tsc --noEmit -p .` in it
-  (without the install, npx takes the root tsc and floods unrelated errors):
+  fixture's `lib/**`, run `npm install` then `npx tsc --noEmit -p .` in it:
   `node bin/app.ts` strips types unchecked, so a prop the pinned aws-cdk-lib
   lacks vanishes from the template (#4779, #7781: a new schema key needs
   `addPropertyOverride`). Then synth the arm's phase and `jq` its key PRESENT;
@@ -130,7 +129,9 @@ feature hitting an UNRELATED pre-fix limitation is dropped or worked around in
 the throwaway tree only, never the PR, and re-run (#5414), at most two such workarounds
 (#5528) — a third stops the probe for the parent; at an older step, harden it and
 re-run (#5218). A refusal at the arm's OWN deploy, emitted by the route the
-fix replaces while the fixed route accepts the shape, IS the symptom (#5507) —
+fix replaces while the fixed route accepts the shape, IS the symptom (#5507;
+"accepts" means a fixed-route PASS: a permanent refusal can share the wording,
+#7811) —
 so is the fixture's SDK-route assertion (`provisionedBy` not sdk) failing on
 the pre-fix run when cdkd's routing log line names the fix's property as the
 cause (#5992); a refusal on either route is #5204's. A
@@ -234,8 +235,8 @@ verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
 - **Fix what a reviewer DEMONSTRATES, nits included** — "pre-existing" or "not
   a regression" is no decline in a file the PR holds (#3640;
   `filing.md`'s scope tripwire still applies); WITHDRAW an addition whose part
-  draws new findings, of any severity, three rounds running (#7392's prose
-  parser). A right finding can carry a wrong FIX: check the
+  draws new findings, of any severity, three rounds running (#7392). A right
+  finding can carry a wrong FIX: check the
   PREMISE (PR text: the live `gh pr view --json body`, #6198), and record a
   decline in the PR body.
 
