@@ -262,6 +262,16 @@ const RUNTIME_TOP = {
           },
         },
       ],
+      // A union per element (SDK `CertificateConfiguration`: `s3` | `secretsManager`),
+      // so one element carries each member.
+      CertificateConfigurations: [
+        { S3: { Uri: 's3://cert-bucket/ca.pem', BucketOwnerAccountId: ACCOUNT } },
+        {
+          SecretsManager: {
+            SecretArn: `arn:aws:secretsmanager:us-east-1:${ACCOUNT}:secret:ca-cert-AbCdEf`,
+          },
+        },
+      ],
     },
   },
   ProtocolConfiguration: 'HTTP',
@@ -285,6 +295,8 @@ const RUNTIME_TOP = {
   ],
   CapacityProviderConfiguration: {
     CapacityProviderArn: `arn:aws:bedrock-agentcore:us-east-1:${ACCOUNT}:capacity-provider/cp-1`,
+    // A union (SDK `OperatingSystemConfiguration`) whose only member is `linux`.
+    OperatingSystemConfiguration: { Linux: { PrivilegeMode: 'PRIVILEGED' } },
   },
   PlatformVersion: '1.0',
   HooksConfiguration: {
@@ -351,6 +363,11 @@ const RUNTIME_CASE: TypeCase = {
             EntryPoint: ['main.py', 'handler'],
           },
         },
+        // Here, not in RUNTIME_TOP: AWS refuses `cpuConfigurations` beside a
+        // `capacityProviderConfiguration` ("the capacity provider determines
+        // the architecture", go-to-k/cdkd#7855).
+        CpuConfigurations: [{ Architecture: 'X86_64' }],
+        WorkloadIdentityTemplateArn: `arn:aws:iam::${ACCOUNT}:workload-identity-template/wit-1`,
       },
       expectedRemovalThrows: RUNTIME_REQUIRED,
     },

@@ -1,9 +1,9 @@
 {
   "summary": {
     "types": 152,
-    "properties": 1603,
-    "update": 1170,
-    "replacement": 412,
+    "properties": 1605,
+    "update": 1171,
+    "replacement": 413,
     "allowListed": 21,
     "gap": 0,
     "outsideSchema": 13
@@ -1159,6 +1159,11 @@
           "status": "update"
         },
         {
+          "property": "CpuConfigurations",
+          "status": "replacement",
+          "via": "create-only"
+        },
+        {
           "property": "Description",
           "status": "update"
         },
@@ -1204,6 +1209,10 @@
         },
         {
           "property": "Tags",
+          "status": "update"
+        },
+        {
+          "property": "WorkloadIdentityTemplateArn",
           "status": "update"
         }
       ],

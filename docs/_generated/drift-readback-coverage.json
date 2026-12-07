@@ -2,8 +2,8 @@
   "summary": {
     "types": 152,
     "noReadback": 1,
-    "properties": 1612,
-    "read": 1462,
+    "properties": 1614,
+    "read": 1464,
     "unknown": 126,
     "baseline": 24,
     "gap": 0,
@@ -1142,6 +1142,10 @@
           "outsideSchema": true
         },
         {
+          "property": "CpuConfigurations",
+          "status": "read"
+        },
+        {
           "property": "Description",
           "status": "read"
         },
@@ -1187,6 +1191,10 @@
         },
         {
           "property": "Tags",
+          "status": "read"
+        },
+        {
+          "property": "WorkloadIdentityTemplateArn",
           "status": "read"
         }
       ],

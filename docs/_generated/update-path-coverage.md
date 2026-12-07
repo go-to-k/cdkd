@@ -13,9 +13,9 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **152**
-- Handled properties classified: **1603**
-- Read on the update path: **1170**
-- Replacement: **412**
+- Handled properties classified: **1605**
+- Read on the update path: **1171**
+- Replacement: **413**
 - Allow-listed (does NOT block CI): **21**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
@@ -72,7 +72,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::BedrockAgentCore::Browser` | `AgentCoreBrowserProvider` |  |  |
 | `AWS::BedrockAgentCore::CodeInterpreter` | `AgentCoreCodeInterpreterProvider` |  |  |
 | `AWS::BedrockAgentCore::Evaluator` | `AgentCoreEvaluatorProvider` | Description, EvaluatorConfig, KmsKeyArn, Level, Tags | EvaluatorName |
-| `AWS::BedrockAgentCore::Runtime` | `AgentCoreRuntimeProvider` | AgentRuntimeArtifact, AuthorizerConfiguration, CapacityProviderConfiguration, Description, EnvironmentVariables, FilesystemConfigurations, HooksConfiguration, LifecycleConfiguration, NetworkConfiguration, PlatformVersion, ProtocolConfiguration, RequestHeaderConfiguration, ResourceConfigurations, RoleArn, Tags | AgentRuntimeName |
+| `AWS::BedrockAgentCore::Runtime` | `AgentCoreRuntimeProvider` | AgentRuntimeArtifact, AuthorizerConfiguration, CapacityProviderConfiguration, Description, EnvironmentVariables, FilesystemConfigurations, HooksConfiguration, LifecycleConfiguration, NetworkConfiguration, PlatformVersion, ProtocolConfiguration, RequestHeaderConfiguration, ResourceConfigurations, RoleArn, Tags, WorkloadIdentityTemplateArn | AgentRuntimeName, CpuConfigurations |
 | `AWS::Budgets::Budget` | `BudgetsBudgetProvider` | Budget, NotificationsWithSubscribers, ResourceTags |  |
 | `AWS::CertificateManager::Certificate` | `ACMCertificateProvider` | CertificateTransparencyLoggingPreference, Tags | CertificateAuthorityArn, CertificateExport, CertificateUsage, DomainName, DomainValidationOptions, KeyAlgorithm, RootHierarchyType, SubjectAlternativeNames, ValidationMethod |
 | `AWS::CloudFormation::Stack` | `NestedStackProvider` | Parameters, Tags |  |

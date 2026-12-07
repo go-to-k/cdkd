@@ -91,8 +91,27 @@ describe('AgentCoreRuntimeProvider.readCurrentState', () => {
       PlatformVersion: '',
       HooksConfiguration: {},
       ResourceConfigurations: [],
+      CpuConfigurations: [],
+      WorkloadIdentityTemplateArn: '',
     });
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads back CpuConfigurations PascalCased and WorkloadIdentityTemplateArn (go-to-k/cdkd#7850)', async () => {
+    const templateArn = 'arn:aws:iam::123456789012:workload-identity-template/wit-1';
+    mockSend.mockResolvedValueOnce({
+      agentRuntimeId: 'runtime-1',
+      agentRuntimeName: 'my-runtime',
+      cpuConfigurations: [{ architecture: 'X86_64' }],
+      workloadIdentityTemplateArn: templateArn,
+    });
+    const result = (await provider.readCurrentState(
+      'runtime-1',
+      'Logical',
+      'AWS::BedrockAgentCore::Runtime'
+    )) as Record<string, unknown>;
+    expect(result['CpuConfigurations']).toEqual([{ Architecture: 'X86_64' }]);
+    expect(result['WorkloadIdentityTemplateArn']).toBe(templateArn);
   });
 
   it('reads back HooksConfiguration and ResourceConfigurations PascalCased (PR #6630)', async () => {
