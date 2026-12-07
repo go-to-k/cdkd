@@ -23,7 +23,8 @@ function sequencer(
   return new BalancedSequencer(ctx as never);
 }
 
-const spec = (path: string): TestSpecification => ({ moduleId: `${ROOT}/${path}` }) as TestSpecification;
+const spec = (path: string, groupOrder = 0): TestSpecification =>
+  ({ moduleId: `${ROOT}/${path}`, project: { name: '', config: { sequence: { groupOrder } } } }) as never;
 
 describe('assignShards', () => {
   it('puts every path in exactly one shard, the same way on every call', () => {
@@ -65,14 +66,14 @@ describe('BalancedSequencer', () => {
 
   it('shard() returns disjoint parts whose union is every file', async () => {
     const parts = await Promise.all(
-      [1, 2, 3].map((index) => sequencer({ index, count: 3 }).shard(files.map(spec)))
+      [1, 2, 3].map((index) => sequencer({ index, count: 3 }).shard(files.map((p) => spec(p))))
     );
     const all = parts.flat().map((s) => s.moduleId);
     expect(all.sort()).toEqual(files.map((f) => `${ROOT}/${f}`).sort());
   });
 
   it('shard() without --shard returns the files unchanged', async () => {
-    const specs = files.map(spec);
+    const specs = files.map((p) => spec(p));
     expect(await sequencer(undefined).shard(specs)).toBe(specs);
   });
 
@@ -82,11 +83,21 @@ describe('BalancedSequencer', () => {
     const sorted = await sequencer(undefined, {
       'tests/unit/cached-slow.test.ts': { duration: 10_000_000, failed: false },
       'tests/unit/failed.test.ts': { duration: 1, failed: true },
-    }).sort([heaviest, 'tests/unit/cached-slow.test.ts', 'tests/unit/failed.test.ts'].map(spec));
+    }).sort([heaviest, 'tests/unit/cached-slow.test.ts', 'tests/unit/failed.test.ts'].map((p) => spec(p)));
     expect(sorted.map((s) => s.moduleId.slice(ROOT.length + 1))).toEqual([
       'tests/unit/failed.test.ts',
       'tests/unit/cached-slow.test.ts',
       heaviest,
+    ]);
+  });
+
+  it('sort() keeps sequence.groupOrder ahead of failed-first and weight', async () => {
+    const sorted = await sequencer(undefined, {
+      'tests/unit/failed.test.ts': { duration: 1, failed: true },
+    }).sort([spec('tests/unit/failed.test.ts', 1), spec('tests/unit/first-group.test.ts', 0)]);
+    expect(sorted.map((s) => s.moduleId.slice(ROOT.length + 1))).toEqual([
+      'tests/unit/first-group.test.ts',
+      'tests/unit/failed.test.ts',
     ]);
   });
 

@@ -17,7 +17,10 @@
  *
  * `sort()` orders a shard's files heaviest first, so a minutes-long file starts
  * at once instead of last. It takes vitest's cached result where one exists (a
- * local re-run) and the recorded time otherwise (CI, rx: no cache).
+ * local re-run) and the recorded time otherwise (CI, rx: no cache). It keeps
+ * vitest's `sequence.groupOrder` and per-project grouping ahead of that. A
+ * custom sequencer replaces vitest's shuffling one, so `--sequence.shuffle`
+ * no longer reorders FILES (tests within a file still shuffle).
  *
  * Refresh the weights with `vp run gen:unit-timings`; stale weights only make
  * the split less even, never wrong.
@@ -98,7 +101,13 @@ export class BalancedSequencer extends BaseSequencer {
         weight: cached?.duration ?? timings[this.keyOf(spec)] ?? fallback,
       };
     });
-    keyed.sort((a, b) => Number(b.failed) - Number(a.failed) || b.weight - a.weight);
+    keyed.sort(
+      (a, b) =>
+        a.spec.project.config.sequence.groupOrder - b.spec.project.config.sequence.groupOrder ||
+        (a.spec.project.name < b.spec.project.name ? -1 : a.spec.project.name > b.spec.project.name ? 1 : 0) ||
+        Number(b.failed) - Number(a.failed) ||
+        b.weight - a.weight
+    );
     return keyed.map((k) => k.spec);
   }
 }

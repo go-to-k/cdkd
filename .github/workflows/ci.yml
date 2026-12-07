@@ -400,7 +400,7 @@ jobs:
       - name: unit tests
         run: |
           set -o pipefail
-          vp run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=/tmp/unit-timings.json 2>&1 | tee /tmp/unit-test.log
+          vp run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=github-actions --reporter=json --outputFile.json=/tmp/unit-timings.json 2>&1 | tee /tmp/unit-test.log
           # Matched by CONTENT, not by line start, and not by a digit-free gap.
           # Under CI the summary is ANSI coloured -- the real bytes are
           # `\e[2m Test Files \e[22m \e[1m\e[32m845 passed` -- so a
@@ -419,11 +419,6 @@ jobs:
           # cache that another job wrote (go-to-k/cdkd#4529).
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
-      # A test that writes into the repo and does not clean up must red CI.
-      # Before the suite was sharded out of check-build-test this was caught
-      # by accident: the generated-matrix step there ran AFTER the suite and
-      # reds on any tracked change or untracked file. That step now runs on a
-      # tree no test has touched, so the guard lives here, after each shard.
       # Per-file durations for `vp run gen:unit-timings`, which refreshes the
       # weights tests/balanced-sequencer.ts splits the shards by.
       - name: upload unit timings
@@ -435,6 +430,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # A test that writes into the repo and does not clean up must red CI.
+      # Before the suite was sharded out of check-build-test this was caught
+      # by accident: the generated-matrix step there ran AFTER the suite and
+      # reds on any tracked change or untracked file. That step now runs on a
+      # tree no test has touched, so the guard lives here, after each shard.
       - name: the suite left the working tree clean
         run: |
           dirty=$(git status --porcelain --untracked-files=all)

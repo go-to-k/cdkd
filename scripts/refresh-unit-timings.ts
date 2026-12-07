@@ -26,27 +26,29 @@ const OUTPUT = join(REPO_ROOT, 'tests', 'unit-timings.json');
 
 /**
  * Per-file milliseconds keyed by the path relative to the checkout. The reports
- * carry absolute paths from whichever machine ran them, and every file may sit
- * under one directory (`tests/unit/`), so the shared prefix overshoots the
- * root: the root is that prefix minus its longest tail that `dirExists`
- * (relative to the local checkout) confirms.
+ * carry absolute paths from whichever machine ran them, so the root is read off
+ * the first file: the longest tail of its path that `fileExists` (relative to
+ * the local checkout) confirms. A file outside that root is refused, not
+ * re-keyed.
  */
 export function timingsFromReports(
   reports: readonly VitestJsonReport[],
-  dirExists: (relativeDir: string) => boolean
+  fileExists: (relativePath: string) => boolean
 ): Record<string, number> {
   const results = reports.flatMap((r) => r.testResults);
   if (results.length === 0) throw new Error('no test results in the reports');
   const names = results.map((r) => r.name.split('\\').join('/'));
-  let shared = names[0]!.slice(0, names[0]!.lastIndexOf('/') + 1);
-  for (const name of names) while (!name.startsWith(shared)) shared = shared.slice(0, shared.lastIndexOf('/', shared.length - 2) + 1);
-  const segments = shared.split('/').filter(Boolean);
-  const tail = segments.findIndex((_, k) => dirExists(segments.slice(k).join('/')));
-  if (tail === -1) throw new Error(`no tail of ${shared} is a directory of this checkout`);
-  const root = `${shared.startsWith('/') ? '/' : ''}${segments.slice(0, tail).join('/')}/`;
+  const segments = names[0]!.split('/');
+  const tail = segments.findIndex((_, k) => k > 0 && fileExists(segments.slice(k).join('/')));
+  if (tail === -1) throw new Error(`no tail of ${names[0]} is a file of this checkout`);
+  const root = `${segments.slice(0, tail).join('/')}/`;
+  const outside = names.find((n) => !n.startsWith(root));
+  if (outside !== undefined) throw new Error(`${outside} is outside the checkout root ${root}`);
   const timings: Record<string, number> = {};
   results.forEach((r, i) => {
-    timings[names[i]!.slice(root.length)] = Math.max(1, Math.round(r.endTime - r.startTime));
+    const ms = r.endTime - r.startTime;
+    // A file that never started (a run cancelled mid-shard) carries no time.
+    if (Number.isFinite(ms)) timings[names[i]!.slice(root.length)] = Math.max(1, Math.round(ms));
   });
   return Object.fromEntries(Object.entries(timings).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
