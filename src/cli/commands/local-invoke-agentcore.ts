@@ -48,6 +48,7 @@ export {
   buildA2aRequest,
   emitA2aResult,
   platformToArchitecture,
+  resolveAgentCorePlatform,
 } from './local-invoke-agentcore/output.js';
 export {
   readEvent,
@@ -160,10 +161,10 @@ export function createLocalInvokeAgentCoreCommand(): Command {
     .addOption(
       new Option(
         '--platform <platform>',
-        'docker --platform for the agent container (linux/amd64 or linux/arm64)'
-      )
-        .choices(['linux/amd64', 'linux/arm64'])
-        .default('linux/arm64')
+        'docker --platform for the agent container (linux/amd64 or linux/arm64). Default: from the ' +
+          "runtime's CpuConfigurations Architecture (X86_64 -> linux/amd64; ARM64, absent or " +
+          'not a literal -> linux/arm64)'
+      ).choices(['linux/amd64', 'linux/arm64'])
     )
     .addOption(
       new Option(

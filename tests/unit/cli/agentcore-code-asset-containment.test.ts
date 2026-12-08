@@ -78,7 +78,7 @@ describe('local invoke-agentcore fromCodeAsset containment', () => {
     const { assemblyDir, manifestDir } = stageAssembly('../../victim');
 
     await expect(
-      resolveAgentCoreImage(resolved(manifestDir), options(assemblyDir), assemblyDir)
+      resolveAgentCoreImage(resolved(manifestDir), options(assemblyDir), assemblyDir, 'linux/arm64')
     ).rejects.toThrow(/resolves to .*victim, outside/);
   });
 
@@ -90,7 +90,7 @@ describe('local invoke-agentcore fromCodeAsset containment', () => {
     const { assemblyDir, manifestDir } = stageAssembly(`../asset.${HASH}`);
 
     await expect(
-      resolveAgentCoreImage(resolved(manifestDir), options(assemblyDir), assemblyDir)
+      resolveAgentCoreImage(resolved(manifestDir), options(assemblyDir), assemblyDir, 'linux/arm64')
       // A literal string, not a RegExp: vitest substring-matches it, so a
       // metacharacter in a tmpdir path cannot change what is asserted.
     ).rejects.toThrow(`code bundle source ${join(assemblyDir, `asset.${HASH}`)} does not exist`);
@@ -104,7 +104,7 @@ describe('local invoke-agentcore fromCodeAsset containment', () => {
     const shown = JSON.stringify(join(assemblyDir, forged));
 
     await expect(
-      resolveAgentCoreImage(resolved(manifestDir), options(assemblyDir), assemblyDir)
+      resolveAgentCoreImage(resolved(manifestDir), options(assemblyDir), assemblyDir, 'linux/arm64')
     ).rejects.toThrow(`code bundle source ${shown} does not exist`);
   });
 
@@ -116,7 +116,7 @@ describe('local invoke-agentcore fromCodeAsset containment', () => {
       logicalId: forged,
     } as unknown as ResolvedRuntime;
 
-    const message = await resolveAgentCoreImage(runtime, options(assemblyDir), assemblyDir).then(
+    const message = await resolveAgentCoreImage(runtime, options(assemblyDir), assemblyDir, 'linux/arm64').then(
       () => '',
       (e: unknown) => (e as Error).message
     );
@@ -132,7 +132,7 @@ describe('local invoke-agentcore fromCodeAsset containment', () => {
       stack: { stackName: 'StageStack', assetManifestPath: join(manifestDir, 'MyStageStageStackA1B2C3D4.assets.json') },
     } as unknown as ResolvedRuntime;
 
-    const message = await resolveAgentCoreImage(runtime, options(assemblyDir), assemblyDir).then(
+    const message = await resolveAgentCoreImage(runtime, options(assemblyDir), assemblyDir, 'linux/arm64').then(
       () => '',
       (e: unknown) => (e as Error).message
     );
@@ -146,7 +146,7 @@ describe('local invoke-agentcore fromCodeAsset containment', () => {
     const { assemblyDir, manifestDir } = stageAssembly(`../asset.${HASH}`);
 
     await expect(
-      resolveAgentCoreImage(resolved(manifestDir), options('/nowhere/cdk.out'), assemblyDir)
+      resolveAgentCoreImage(resolved(manifestDir), options('/nowhere/cdk.out'), assemblyDir, 'linux/arm64')
       // A literal string, not a RegExp: vitest substring-matches it, so a
       // metacharacter in a tmpdir path cannot change what is asserted.
     ).rejects.toThrow(`code bundle source ${join(assemblyDir, `asset.${HASH}`)} does not exist`);
@@ -157,7 +157,7 @@ describe('local invoke-agentcore fromCodeAsset containment', () => {
     const { assemblyDir, manifestDir } = stageAssembly('../../victim');
 
     await expect(
-      resolveAgentCoreImage(resolved(manifestDir), options('/'), assemblyDir)
+      resolveAgentCoreImage(resolved(manifestDir), options('/'), assemblyDir, 'linux/arm64')
     ).rejects.toThrow(/outside/);
   });
 });

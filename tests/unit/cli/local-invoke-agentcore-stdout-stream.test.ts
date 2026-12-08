@@ -62,6 +62,21 @@ const mocks = vi.hoisted(() => ({
   softReloadAgentContainer: vi.fn(),
 }));
 
+// The `platform` each image step received (issue #7857): the image arm stays
+// REAL, the wrapper only records the argument the boot passed it.
+const imagePlatforms = vi.hoisted(() => ({ seen: [] as string[] }));
+vi.mock('../../../src/cli/commands/local-invoke-agentcore/image.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/cli/commands/local-invoke-agentcore/image.js')>();
+  return {
+    ...actual,
+    resolveAgentCoreImage: (...args: Parameters<typeof actual.resolveAgentCoreImage>) => {
+      imagePlatforms.seen.push(args[3]);
+      return actual.resolveAgentCoreImage(...args);
+    },
+  };
+});
+
 // Lets one test stand in for the target resolution (calls are 1-based).
 const resolveHook = vi.hoisted(() => ({
   fn: undefined as ((call: number) => unknown | undefined) | undefined,
@@ -1502,6 +1517,57 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
         expect(resolveHook.calls).toBe(1);
       });
 
+    });
+  });
+
+  // Issue #7857: `--platform` had a commander default of linux/arm64, so an
+  // X86_64 runtime ran as arm64 unless the flag was passed by hand.
+  describe('the image build and docker run --platform follow the runtime CpuConfigurations (issue #7857)', () => {
+    beforeEach(() => {
+      imagePlatforms.seen = [];
+    });
+    const withCpu = (cpu: unknown): void => {
+      mocks.synthesize.mockImplementation(async () => {
+        const stack = makeAgentStack();
+        const props = (stack.template.Resources['EchoAgent'] as { Properties: Record<string, unknown> })
+          .Properties;
+        if (cpu !== undefined) props['CpuConfigurations'] = cpu;
+        return { stacks: [stack], assemblyDir: 'cdk.out' };
+      });
+    };
+    // The run's platform, after checking the image step got the SAME one.
+    const runPlatform = (): unknown => {
+      const run = (mocks.runDetached.mock.calls[0]?.[0] as { platform?: string } | undefined)
+        ?.platform;
+      expect(imagePlatforms.seen).toEqual([run]);
+      return run;
+    };
+
+    it.each([
+      ['X86_64', 'linux/amd64', [{ Architecture: 'X86_64' }]],
+      ['ARM64', 'linux/arm64', [{ Architecture: 'ARM64' }]],
+      ['absent', 'linux/arm64', undefined],
+    ])('%s without --platform runs %s', async (_label, expected, cpu) => {
+      withCpu(cpu);
+      const r = await runAgentCore(['AgentStack:EchoAgent', '--no-pull']);
+
+      expect(r.error).toBeUndefined();
+      expect(runPlatform()).toBe(expected);
+    });
+
+    it('an explicit --platform wins over the template', async () => {
+      withCpu([{ Architecture: 'X86_64' }]);
+      await runAgentCore(['AgentStack:EchoAgent', '--no-pull', '--platform', 'linux/arm64']);
+
+      expect(runPlatform()).toBe('linux/arm64');
+    });
+
+    it('an unresolved Architecture runs as linux/arm64 and says so', async () => {
+      withCpu([{ Architecture: { Ref: 'ArchParam' } }]);
+      const r = await runAgentCore(['AgentStack:EchoAgent', '--no-pull']);
+
+      expect(runPlatform()).toBe('linux/arm64');
+      expect(r.stderr).toContain('CpuConfigurations Architecture is not a literal');
     });
   });
 });
