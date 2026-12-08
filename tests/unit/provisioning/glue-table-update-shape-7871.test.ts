@@ -224,6 +224,35 @@ describe('Glue Table update request shape (#7871)', () => {
   }
   cases.push(['StorageDescriptor undeclared on both sides', [], undefined]);
 
+  // The other half: a live block WITHOUT the source (an Iceberg / crawler
+  // table) keeps its carried derived member (#1479) whenever neither template
+  // side declares the source.
+  const sourceFreeCases: Array<[string, string[] | undefined]> = [
+    ['StorageDescriptor undeclared on both sides', undefined],
+    ...declaredSets
+      .filter((d) =>
+        STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS.every(
+          ({ derived, source }) => !d.includes(derived) && !d.includes(source)
+        )
+      )
+      .map((d): [string, string[]] => [`declared [${d.join(',')}]`, d]),
+  ];
+  it.each(sourceFreeCases)('%s, live without the source: the derived member is still carried', async (_l, declared) => {
+    for (const { derived, source } of STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS) {
+      mockSend.mockReset();
+      const live = { ...SD_SAMPLES };
+      delete live[source];
+      armLive({ StorageDescriptor: live });
+      const tableInput: Record<string, unknown> =
+        declared === undefined
+          ? { Name: 'tbl' }
+          : { Name: 'tbl', StorageDescriptor: Object.fromEntries(declared.map((m) => [m, templateValue(m)])) };
+      const sd = sdOf(await updateRequest(tableInput, tableInput)) ?? {};
+      expect(sd[derived]).toEqual(SD_SAMPLES[derived]);
+      expect(sd).not.toHaveProperty(source);
+    }
+  });
+
   it.each(cases)('%s: no carried member collides; the template wins', async (_l, declared, previous) => {
     armLive({ StorageDescriptor: { ...SD_SAMPLES } });
     const sdFrom = (members: string[]) =>
