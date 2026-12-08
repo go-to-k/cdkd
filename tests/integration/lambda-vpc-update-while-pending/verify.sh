@@ -74,14 +74,20 @@ fn_config() { # usage: fn_config <JMESPath query>
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  local state_destroyed=true
   if [ -x "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 || state_destroyed=false
   fi
   aws lambda delete-function --function-name "${FN}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1
   aws lambda delete-function --function-name "${HOOK_FN}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "/aws/lambda/${HOOK_FN}" --region "${REGION}" >/dev/null 2>&1
-  if [ -n "${STATE_BUCKET:-}" ]; then
+  # A failed state destroy (a pre-#7888 binary refuses this stack) keeps the
+  # state, so a later destroy can still find the VPC, subnets and group.
+  if [ "${state_destroyed}" = false ] && [ -n "${STATE_BUCKET:-}" ] &&
+    aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+    echo "    state destroy failed: state kept for s3://${STATE_BUCKET}/${STATE_KEY}; destroy ${STACK} with a fixed cdkd" >&2
+  elif [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
