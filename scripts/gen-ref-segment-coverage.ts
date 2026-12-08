@@ -363,6 +363,7 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::EntityResolution::PolicyStatement', noRef(NO_RETURN_VALUES)],
   ['AWS::IoT::PolicyPrincipalAttachment', noRef(NO_RETURN_VALUES)],
   ['AWS::IoT::ThingPrincipalAttachment', noRef(NO_RETURN_VALUES)],
+  ['AWS::LakeFormation::DataLakeSettings', noRef(NO_REF_ENTRY)],
   ['AWS::Lambda::Permission', noRef(NO_RETURN_VALUES)],
   ['AWS::Lex::BotAlias', noRef(NO_REF_ENTRY)],
   ['AWS::Lex::BotVersion', noRef(NO_REF_ENTRY)],

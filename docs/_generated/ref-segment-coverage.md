@@ -12,10 +12,10 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 
 ## Summary
 
-- Types: **352**
+- Types: **353**
 - Mapped by `cfnRefValueFromPhysicalId`: **64**
 - `Ref` is the joined id too: **201**
-- No `Ref` documented: **40**
+- No `Ref` documented: **41**
 - `Ref` is no segment of the id: **7**
 - Single identifier, `Ref` measured as the physical id: **6**
 - Unverified (does NOT block CI): **34**
@@ -242,6 +242,7 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 | `AWS::Kendra::DataSource` | 2 | Id, IndexId |  | compound | docs Return values: Ref returns `<data source ID>\|<index ID>` |
 | `AWS::Kendra::Faq` | 2 | Id, IndexId |  | compound | docs Return values: Ref returns `<faq-id>\|<index-id>` |
 | `AWS::LakeFormation::DataCellsFilter` | 2 | TableCatalogId, DatabaseName, TableName, Name |  | compound | docs Return values: Ref returns `123456789012\|ExampleDbName\|ExampleTableName\|ExampleFilter` |
+| `AWS::LakeFormation::DataLakeSettings` | 2 | CatalogId, UniqueId |  | no-ref | docs: Return values documents Fn::GetAtt only, no Ref |
 | `AWS::LakeFormation::PrincipalPermissions` | 2 | PrincipalIdentifier, ResourceIdentifier |  | compound | docs Return values: Ref returns `<principal>\|<resource>` |
 | `AWS::LakeFormation::TagAssociation` | 2 | ResourceIdentifier, TagsIdentifier |  | compound | docs Return values: Ref returns "a combination of the ResourceIdentifier and TagsIdentifier seperated with a pipe" |
 | `AWS::Lambda::EventInvokeConfig` | 1 | FunctionName, Qualifier |  | compound | measured, issue #6243 |
