@@ -1959,6 +1959,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     'AWS::ElasticLoadBalancingV2::TrustStoreRevocation',
     ['RevocationContents[]', 'TrustStoreRevocations[]'],
   ],
+  ['AWS::Elasticsearch::Domain', ['Tags[]']],
   [
     'AWS::EMR::Cluster',
     [

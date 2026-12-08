@@ -251,6 +251,10 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::Location::Tracker#PositionFiltering', update('cc-measured', 7070)],
   ['AWS::RedshiftServerless::Namespace#Tags', update('cc-measured', 7070)],
   ['AWS::SageMaker::AppImageConfig#Tags', update('cc-measured', 7070)],
+  // Measured on #7890 (Cloud Control): a tag value change plus an added tag
+  // updates in place, same identifier, tags read back as written.
+  ['AWS::Wisdom::AIPrompt#Tags', update('cc-measured', 7890)],
+  ['AWS::Wisdom::KnowledgeBase#Tags', update('cc-measured', 7890)],
   // Measured on #7617 (CloudFormation): declaring it fails a create and an
   // update alike ("NatGatewayMappings is deprecated and no longer
   // supported"), so no firewall can carry it into a change.

@@ -1022,7 +1022,6 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::DRS::ReplicationConfigurationTemplate', []],
   ['AWS::DRS::SourceNetwork', []],
   ['AWS::DSQL::Cluster', [['KmsEncryptionKey']]],
-  ['AWS::DynamoDB::Backup', []],
   [
     'AWS::DynamoDB::GlobalTable',
     [
@@ -1455,7 +1454,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   ['AWS::ElasticLoadBalancingV2::TrustStoreRevocation', [['RevocationContents']]],
-  ['AWS::Elasticsearch::Domain', []],
+  ['AWS::Elasticsearch::Domain', [['AdvancedSecurityOptions', 'MasterUserOptions']]],
   ['AWS::ElementalInference::Dictionary', [['Entries']]],
   ['AWS::ElementalInference::Feed', []],
   [
@@ -2209,7 +2208,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   ['AWS::KMS::ReplicaKey', [['PendingWindowInDays']]],
   ['AWS::LakeFormation::DataCellsFilter', []],
-  ['AWS::LakeFormation::DataLakeSettings', []],
+  ['AWS::LakeFormation::DataLakeSettings', [['MutationType']]],
   ['AWS::LakeFormation::Permissions', []],
   ['AWS::LakeFormation::PrincipalPermissions', [['Catalog']]],
   ['AWS::LakeFormation::Resource', [['UseServiceLinkedRole']]],
