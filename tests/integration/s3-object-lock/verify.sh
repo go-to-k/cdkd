@@ -26,6 +26,10 @@
 #   2b. Re-deploy with CDKD_TEST_SUSPEND=true as well: LateFlagBucket's
 #      versioning goes Suspended while the never-applied flag stays declared.
 #      The bucket has no Object Lock, so the suspend must reach S3 (#5395).
+#   2c. (go-to-k/cdkd#7868) Re-deploy with CDKD_TEST_EMPTY_RULE=true as well:
+#      the template declares ObjectLockConfiguration.Rule: {}, which
+#      CloudFormation refuses. The deploy must fail with cdkd's refusal, and
+#      the bucket must keep GOVERNANCE / 5 days and DefaultEventHold 3 days.
 #   3. Destroy; assert the bucket is gone and the state file is removed.
 #
 # Required env vars:
@@ -97,6 +101,7 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 BUCKET_NAME="cdkd-objectlock-test-${ACCOUNT_ID}"
 LATE_BUCKET_NAME="cdkd-objectlock-late-${ACCOUNT_ID}"
 PHASE2_LOG="$(mktemp -t cdkd-s3-object-lock-p2.XXXXXX)"
+PHASE2C_LOG="$(mktemp -t cdkd-s3-object-lock-p2c.XXXXXX)"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -111,7 +116,7 @@ cleanup() {
   fi
   aws s3api delete-bucket --bucket "${BUCKET_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3api delete-bucket --bucket "${LATE_BUCKET_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-  rm -f "${PHASE2_LOG}"
+  rm -f "${PHASE2_LOG}" "${PHASE2C_LOG}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -265,6 +270,34 @@ if [ "${LATE_VERSIONING}" != "Suspended" ]; then
 fi
 echo "    ${LATE_BUCKET_NAME}: versioning Suspended (no Object Lock blocked it)"
 
+# --- Phase 2c: an empty Rule is refused, retention kept (#7868) ---------
+echo "==> Phase 2c: deploy ObjectLockConfiguration.Rule: {} -- must be refused, retention kept"
+if CDKD_TEST_UPDATE=true CDKD_TEST_SUSPEND=true CDKD_TEST_EMPTY_RULE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${PHASE2C_LOG}" 2>&1; then
+  echo "FAIL: the Rule: {} deploy exited 0; CloudFormation refuses this template (#7868):" >&2
+  cat "${PHASE2C_LOG}" >&2
+  exit 1
+fi
+if ! sed $'s/\x1b\\[[0-9;]*m//g' "${PHASE2C_LOG}" | grep -qF "ObjectLockConfiguration.Rule is empty ({})"; then
+  echo "FAIL: the Rule: {} deploy failed without cdkd's empty-struct refusal (#7868):" >&2
+  cat "${PHASE2C_LOG}" >&2
+  exit 1
+fi
+MODE_P2C="$(aws s3api get-object-lock-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
+  --query 'ObjectLockConfiguration.Rule.DefaultRetention.Mode' --output text)"
+DAYS_P2C="$(aws s3api get-object-lock-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
+  --query 'ObjectLockConfiguration.Rule.DefaultRetention.Days' --output text)"
+if [ "${MODE_P2C}" != "GOVERNANCE" ] || [ "${DAYS_P2C}" != "5" ]; then
+  echo "FAIL: expected GOVERNANCE/5 kept after the refused Rule: {} deploy, got ${MODE_P2C}/${DAYS_P2C} (#7868)" >&2
+  exit 1
+fi
+HOLD_P2C="$(event_hold_days "${BUCKET_NAME}")"
+if [ "${HOLD_P2C}" != "3" ]; then
+  echo "FAIL: expected DefaultEventHold.Days=3 kept after the refused Rule: {} deploy, got '${HOLD_P2C}' (#7868)" >&2
+  exit 1
+fi
+echo "    Rule: {} refused; retention kept at ${MODE_P2C}/${DAYS_P2C} days, hold ${HOLD_P2C} days"
+
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -277,4 +310,4 @@ echo "    ${LATE_BUCKET_NAME} deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — S3 Object Lock CREATE + in-place retention UPDATE + destroy, all 3 phases passed"
+echo "[verify] PASS — S3 Object Lock CREATE + in-place retention UPDATE + empty-Rule refusal + destroy, all phases passed"

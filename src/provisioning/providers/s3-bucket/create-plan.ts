@@ -2,13 +2,16 @@ import { configStringRefusal, readConfigString } from '../../config-shape.js';
 import type { CreateContext } from '../../../types/resource.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
 import type { ParsedConfigItem } from './shared.js';
+import { refuseEmptyStruct } from './empty-structs.js';
 import { type ConfigurationPlan, parseConfiguration } from './apply-configuration.js';
 import {
   type LifecycleWarning,
   type ParsedLifecycleConfiguration,
   type ParsedLoggingConfiguration,
+  type ParsedWebsiteConfiguration,
   parseLifecycleConfiguration,
   parseLoggingConfiguration,
+  parseWebsiteConfiguration,
 } from './apply-lifecycle.js';
 import {
   type ParsedNotificationConfiguration,
@@ -46,6 +49,7 @@ export interface SubConfigPlan {
   inventory?: ParsedConfigItem[];
   replication?: ParsedReplicationConfiguration | null;
   objectLock?: ParsedObjectLockConfiguration | null;
+  website?: ParsedWebsiteConfiguration;
 }
 
 /** Every sub-configuration `create()` applies after `CreateBucket`, parsed. */
@@ -182,6 +186,16 @@ export function parseSubConfigsForCreate(
     );
     if (loggingDestination !== '') {
       plan.logging = parseLoggingConfiguration(loggingConfig, replayOnUnusable) ?? null;
+    } else if (typeof loggingConfig === 'object' && loggingConfig !== null) {
+      // No destination, so no Put; an empty `TargetObjectKeyFormat` is still
+      // refused, as `parseLoggingConfiguration` refuses it on update
+      // (go-to-k/cdkd#7868).
+      refuseEmptyStruct(
+        'LoggingConfiguration.TargetObjectKeyFormat',
+        (loggingConfig as Record<string, unknown>)['TargetObjectKeyFormat'],
+        'LoggingConfiguration.TargetObjectKeyFormat',
+        replayOnUnusable
+      );
     }
   }
 
@@ -218,6 +232,10 @@ export function parseSubConfigsForCreate(
     | undefined;
   if (objectLockConfig) {
     plan.objectLock = parseObjectLockConfiguration(objectLockConfig, replayOnUnusable) ?? null;
+  }
+  const websiteConfig = properties['WebsiteConfiguration'] as Record<string, unknown> | undefined;
+  if (websiteConfig) {
+    plan.website = parseWebsiteConfiguration(websiteConfig, replayOnUnusable);
   }
   return plan;
 }

@@ -29,6 +29,10 @@ reads it back via `GetObjectLockConfiguration`.
    A second redeploy (`CDKD_TEST_SUSPEND=true`) suspends that bucket's
    versioning while the flag stays declared: the bucket has no Object Lock, so
    the suspend must reach S3.
+   A third redeploy (`CDKD_TEST_EMPTY_RULE=true`, go-to-k/cdkd#7868) declares
+   `ObjectLockConfiguration.Rule: {}`, which CloudFormation refuses. The
+   deploy must fail with cdkd's refusal, and the bucket must keep its
+   retention (GOVERNANCE, 5 days) and its 3-day event hold.
 3. **Phase 3 (destroy)** — the bucket is deleted and the cdkd state file is
    removed.
 

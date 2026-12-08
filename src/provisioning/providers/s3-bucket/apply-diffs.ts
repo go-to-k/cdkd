@@ -472,7 +472,7 @@ export async function applySubConfigDiffs(
     bucketName,
     previousProperties['WebsiteConfiguration'] as Record<string, unknown> | undefined,
     properties['WebsiteConfiguration'] as Record<string, unknown> | undefined,
-    async (cfg) => this.applyWebsiteConfiguration(bucketName, cfg),
+    async (cfg) => this.applyWebsiteConfiguration(bucketName, cfg, applierWarn),
     async () => {
       // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(new DeleteBucketWebsiteCommand({ Bucket: bucketName }));

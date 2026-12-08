@@ -21,6 +21,7 @@ import { readSubstitutedConfigString, skipOnUnusableConfigString } from './apply
 import { resolveS3BucketDestination } from './apply-notification-analytics.js';
 import type { ParsedConfigItem, PerItemApplyOutcome } from './shared.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
+import { refuseEmptyStruct } from './empty-structs.js';
 import {
   coerceCfnBoolean,
   configBooleanRefusal,
@@ -621,7 +622,17 @@ export function parseReplicationConfiguration(
   // leave the WHOLE live replication configuration alone, since
   // `PutBucketReplication` replaces every rule at once — the same skip unit,
   // and the same reason, as the lifecycle Put.
-  for (const rule of rules || []) {
+  for (const [index, rule] of (rules || []).entries()) {
+    // An EMPTY `SourceSelectionCriteria` (go-to-k/cdkd#7868): S3 refuses it
+    // ("SourceSelectionCriteria cannot be empty"), so CloudFormation does,
+    // but the builder below drops a struct with no member, and S3 then
+    // resets the rule's criteria (ReplicaModifications back to Disabled).
+    refuseEmptyStruct(
+      'ReplicationConfiguration.Rules[].SourceSelectionCriteria',
+      rule['SourceSelectionCriteria'],
+      `ReplicationConfiguration.Rules[${index}].SourceSelectionCriteria`,
+      onUnusable
+    );
     const rawFilter = rule['Filter'];
     if (
       rawFilter != null &&
@@ -820,7 +831,20 @@ export function parseObjectLockConfiguration(
   config: Record<string, unknown>,
   onUnusable?: (message: string) => void
 ): ParsedObjectLockConfiguration | undefined {
+  // An EMPTY `ObjectLockConfiguration` (go-to-k/cdkd#7868) builds a Put with
+  // `ObjectLockEnabled` alone, which REMOVES the default retention.
+  // CloudFormation's request is refused (MalformedXML), so refuse it.
+  refuseEmptyStruct('ObjectLockConfiguration', config, 'ObjectLockConfiguration', onUnusable);
   const rule = config['Rule'] as Record<string, unknown> | undefined;
+  // An EMPTY `Rule` (go-to-k/cdkd#7868) builds no `Rule` below, and the Put
+  // then REMOVES the bucket's default retention. CloudFormation's request is
+  // refused (MalformedXML) and the retention stays, so refuse it.
+  refuseEmptyStruct(
+    'ObjectLockConfiguration.Rule',
+    rule,
+    'ObjectLockConfiguration.Rule',
+    onUnusable
+  );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const objectLockConfig: any = {
     ObjectLockEnabled: 'Enabled',
@@ -864,6 +888,15 @@ export function parseObjectLockConfiguration(
           // malformed desired bag (issue #1612).
           return undefined;
         }
+        // An EMPTY hold (go-to-k/cdkd#7868): S3 accepts the empty element
+        // from cdkd and drops the hold, while CloudFormation's request is
+        // refused (MalformedXML) and the hold stays.
+        refuseEmptyStruct(
+          'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold',
+          eventHold,
+          'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold',
+          onUnusable
+        );
       }
       objectLockConfig.Rule = {
         DefaultRetention: {
