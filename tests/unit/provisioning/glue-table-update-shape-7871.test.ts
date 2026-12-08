@@ -255,7 +255,7 @@ describe('Glue Table update request shape (#7871)', () => {
       }
     }
     // Every other live member neither side declared is still carried (#1479).
-    const exclusive = new Set(STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS.flatMap((p) => [p.derived, p.source]));
+    const exclusive = new Set<string>(STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS.flatMap((p) => [p.derived, p.source]));
     for (const member of SD_MEMBERS) {
       if (exclusive.has(member) || declared.includes(member) || previous?.includes(member)) continue;
       expect(sd[member]).toEqual(SD_SAMPLES[member]);
