@@ -16,6 +16,7 @@ import {
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { emptyServiceStructRefusal } from './empty-structs.js';
 import { markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -52,6 +53,23 @@ export async function updateService(
   log.debug(`Updating ECS service ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+  // go-to-k/cdkd#7880: an empty struct CloudFormation refuses, before any
+  // call. A rollback revert or `drift --revert` warns and sends what the
+  // record was deployed with: its builder leaves the struct out, as before.
+  const emptyStructRefusal = emptyServiceStructRefusal(
+    properties,
+    replayingState || desiredFromAwsReadback
+      ? (message) => log.warn(`ECS service ${logicalId}: ${message}`)
+      : undefined
+  );
+  if (emptyStructRefusal !== undefined) {
+    throw new ProvisioningError(
+      `Cannot update ECS service ${logicalId}: ${emptyStructRefusal}`,
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
   const client = this.getClient();
 
   // ServiceName is immutable - if changed, requires replacement. A

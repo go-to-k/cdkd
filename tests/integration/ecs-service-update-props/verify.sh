@@ -647,6 +647,55 @@ if [ "${OBS_SVC_CONTROLLER}" != "ECS" ]; then
 fi
 echo "    OK: observedProperties captured AvailabilityZoneRebalancing=DISABLED + DeploymentController.Type=ECS (#609 read-back verified against real AWS)"
 
+# --- Phase 1h: NetworkConfiguration: {} is refused before any call (go-to-k/cdkd#7880) --
+# The phase-1 template with the service's AwsvpcConfiguration deleted, leaving
+# `NetworkConfiguration: {}`. ECS answers "AwsVpcConfig cannot be null", so
+# CloudFormation refuses the update; a pre-fix cdkd dropped the struct, exited
+# 0 with the live subnets kept, and recorded `{}`.
+echo "==> Phase 1h: a deploy leaving NetworkConfiguration {} must be refused, live and state unchanged (#7880)"
+CDKD_TEST_UPDATE=empty-network node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+EMPTY_NET_PREMISE=$(jq -c '[.Resources[] | select(.Type == "AWS::ECS::Service") | .Properties.NetworkConfiguration] | first' "cdk.out/${STACK}.template.json")
+if [ "${EMPTY_NET_PREMISE}" != "{}" ]; then
+  echo "FAIL: #7880 premise: the empty-network template's NetworkConfiguration is '${EMPTY_NET_PREMISE}', expected {}" >&2
+  exit 1
+fi
+NET_BEFORE=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" \
+  --query 'services[0].networkConfiguration.awsvpcConfiguration.subnets' --output json | jq -c 'sort')
+if [ "${NET_BEFORE}" = "null" ] || [ "${NET_BEFORE}" = "[]" ]; then
+  echo "FAIL: #7880 baseline: the service has no awsvpc subnets ('${NET_BEFORE}'), so the unchanged check would be vacuous" >&2
+  exit 1
+fi
+EMPTY_NET_OUT_FILE=$(mktemp)
+CDKD_TEST_UPDATE=empty-network node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes >"${EMPTY_NET_OUT_FILE}" 2>&1 && EMPTY_NET_RC=0 || EMPTY_NET_RC=$?
+EMPTY_NET_OUT=$(cat "${EMPTY_NET_OUT_FILE}")
+rm -f "${EMPTY_NET_OUT_FILE}"
+if [ "${EMPTY_NET_RC}" = "0" ]; then
+  echo "FAIL: a deploy leaving NetworkConfiguration {} exited 0; CloudFormation refuses it (#7880)" >&2
+  printf '%s\n' "${EMPTY_NET_OUT}" | tail -40 >&2
+  exit 1
+fi
+if ! printf '%s\n' "${EMPTY_NET_OUT}" | grep -qF 'NetworkConfiguration is empty: it declares none of AwsvpcConfiguration'; then
+  echo "FAIL: the deploy failed (rc=${EMPTY_NET_RC}) without the #7880 refusal:" >&2
+  printf '%s\n' "${EMPTY_NET_OUT}" | tail -40 >&2
+  exit 1
+fi
+NET_AFTER=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" \
+  --query 'services[0].networkConfiguration.awsvpcConfiguration.subnets' --output json | jq -c 'sort')
+if [ "${NET_AFTER}" != "${NET_BEFORE}" ]; then
+  echo "FAIL: the refused deploy changed the live subnets ('${NET_BEFORE}' -> '${NET_AFTER}')" >&2
+  exit 1
+fi
+EMPTY_NET_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+EMPTY_NET_RECORD=$(printf '%s' "${EMPTY_NET_STATE}" | jq -r '[.resources[] | select(.resourceType == "AWS::ECS::Service") | .properties.NetworkConfiguration | has("AwsvpcConfiguration")] | map(tostring) | join(",")')
+if [ "${EMPTY_NET_RECORD}" != "true" ]; then
+  echo "FAIL: after the refused deploy the service record's NetworkConfiguration has AwsvpcConfiguration '${EMPTY_NET_RECORD}', expected 'true' (state must not record {})" >&2
+  exit 1
+fi
+echo "    OK: NetworkConfiguration {} refused before any call; live subnets and the state record unchanged (#7880)"
+
 # --- Phase 2: UPDATE pass (issue #975 add-on-update + #5004 retain-on-removal) --
 echo "==> Phase 2: redeploy with CDKD_TEST_UPDATE=true (flip EnableECSManagedTags + PropagateTags; DROP PlatformVersion / grace)"
 # go-to-k/cdkd#7685 premise: the phase-2 template keeps DeploymentConfiguration

@@ -74,6 +74,10 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
     // health check always fails.
     const hasBreakerService = updateMode.includes('breaker');
     const isBreakerFail = updateMode.includes('breaker-fail');
+    // go-to-k/cdkd#7880 (phase 1h): `empty-network` leaves the phase-1
+    // service's NetworkConfiguration as `{}`, which ECS and CloudFormation
+    // refuse; cdkd must refuse it before any call.
+    const isEmptyNetwork = updateMode.includes('empty-network');
 
     // Minimal VPC (1 AZ, no NAT gateway to minimize cost).
     const vpc = new ec2.Vpc(this, 'Vpc', {
@@ -173,6 +177,11 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
     });
 
     const cfnService = service.node.defaultChild as ecs.CfnService;
+    if (isEmptyNetwork) {
+      // The L1 setter, not a deletion override: CDK prunes the struct a
+      // deletion override empties, which would drop NetworkConfiguration.
+      cfnService.networkConfiguration = {};
+    }
 
     // go-to-k/cdkd#7685: a deployment alarm declared in phase 1 and dropped in
     // phase 2 (the block stays). Declared in EVERY phase, so only the service's

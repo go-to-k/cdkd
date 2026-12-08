@@ -542,6 +542,21 @@ const CASES_12_APIGWV2: TypeCase[] = [
  */
 
 const ECS_ALL_DIRECTIONS = ['create', 'update-add', 'update-remove'];
+
+/**
+ * Removing `AwsvpcConfiguration` leaves `NetworkConfiguration: {}`, which ECS
+ * ("AwsVpcConfig cannot be null") and so CloudFormation refuse; the provider
+ * refuses it before any call (go-to-k/cdkd#7880, ecs/empty-structs.ts).
+ */
+const ECS_EMPTY_NETWORK_THROWS: Record<string, Throw> = Object.fromEntries(
+  ECS_ALL_DIRECTIONS.map((d) => [
+    `${d}:NetworkConfiguration.AwsvpcConfiguration`,
+    {
+      why: 'NetworkConfiguration left empty is refused by ECS and CloudFormation, and left out UpdateService would keep the live subnets, so the provider refuses it before any call (#7880, ecs/empty-structs.ts)',
+      says: /NetworkConfiguration is empty: it declares none of AwsvpcConfiguration/,
+    },
+  ])
+);
 const ECS_TAG_LIST = [
   { Key: 'k1', Value: 'v1' },
   { Key: 'k2', Value: 'v2' },
@@ -1154,7 +1169,7 @@ const SERVICE_CASE: TypeCase = {
         'update-remove:DeploymentController':
           'absent means the default ECS controller, and sending nothing keeps the live one; a controller change is sent only when declared and changed (`updateService` in ecs/service-update.ts). The provider does not reset by design; CloudFormation is unmeasured for this removal',
       },
-      expectedRemovalThrows: TAG_THROWS(ECS_ALL_DIRECTIONS, 2),
+      expectedRemovalThrows: { ...TAG_THROWS(ECS_ALL_DIRECTIONS, 2), ...ECS_EMPTY_NETWORK_THROWS },
     },
     {
       // The capacity provider route (no LaunchType, which AWS refuses beside a

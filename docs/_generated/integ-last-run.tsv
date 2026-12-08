@@ -215,7 +215,7 @@ ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
 ecs-service-default-desired-count	2026-11-30T08:06:53Z	PASS	411	verify.sh	rc ok, orph clean
 ecs-service-gateway-connectors	2026-11-28T19:04:50Z	PASS	672	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
-ecs-service-update-props	2026-12-05T01:18:30Z	PASS	1278	verify.sh	rc ok, destroy 0 errors 0 orphans (27 deleted); phases 2f-2l capacity provider strategy changes force a new deployment (#7711); pre-fix probe RED at 2g
+ecs-service-update-props	2026-12-08T19:18:04Z	PASS	1278	verify.sh	rc ok, orph clean; phase 1h empty NetworkConfiguration refusal (#7880), probe w/o refusal FAILs 1h
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-05T01:35:45Z	PASS	70	verify.sh	rc ok, orph clean (#7710 destroy ledger)
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
@@ -532,7 +532,7 @@ s3-directory-bucket	2026-12-03T13:10:28Z	PASS	215	verify.sh	rc ok, orph clean (#
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-lifecycle	2026-12-03T15:02:26Z	PASS	601	verify.sh	rc ok, orph clean (#7649 bucket preflight)
-s3-object-lock	2026-12-08T15:10:09Z	PASS	90	verify.sh	rc ok, orph clean (#7868 final sha a4bf5ca5f)
+s3-object-lock	2026-12-08T19:18:04Z	PASS	102	verify.sh	rc ok, orph clean; Phase 2c Rule {} refusal via shared helper (#7880 refactor)
 s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph clean (#7873 self-logging arm: {LogFilePrefix} then {}; probe reverting the fix FAILs assert_self_logging)
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)

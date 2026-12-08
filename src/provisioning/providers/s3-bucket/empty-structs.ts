@@ -20,21 +20,22 @@
  * through `create()` and `update()` for every row. A struct the schema adds
  * later fails that test until it gets a row.
  *
- * - `refuse`: CloudFormation refuses the template. cdkd refuses it before any
- *   AWS call, on create and on a template-path update. On a state replay
- *   (`replayingState`) or `drift --revert` (`desiredFromAwsReadback`) it warns
- *   and sends what a pre-fix binary sent, because a record that binary wrote
- *   must stay restorable (`.claude/rules/provider-replay-and-refusals.md`).
- *   That request is the one that produced the record's live state, so the
- *   record stays an accurate description of it.
- * - `forward`: the struct is sent as an empty struct, so S3 gives it the same
- *   meaning it gives CloudFormation's request.
- * - `filled`: CloudFormation fills in a default for the omitted members, and
- *   the request carries it. Only `LoggingConfiguration` has it: with no
- *   `DestinationBucketName` it logs to the bucket itself (go-to-k/cdkd#7873).
+ * The verdict kinds and the refusal are shared with the other types
+ * (`../../empty-struct-refusal.ts`). Only `LoggingConfiguration` is `filled`:
+ * with no `DestinationBucketName` it logs to the bucket itself
+ * (go-to-k/cdkd#7873).
  */
 
-import { NESTED_REQUIRED } from '../../nested-required.generated.js';
+import {
+  type EmptyStructPolicy,
+  type EmptyStructVerdict,
+  declaresNoMember,
+  emptyStructRefusal as sharedEmptyStructRefusal,
+  isNonObjectStruct,
+  refuseEmptyStruct as sharedRefuseEmptyStruct,
+} from '../../empty-struct-refusal.js';
+
+export { type EmptyStructVerdict, declaresNoMember, isNonObjectStruct };
 
 /**
  * The go-to-k/cdkd#7868 CloudFormation/cdkd A/B (us-west-2, 2026-12-08): an
@@ -43,20 +44,6 @@ import { NESTED_REQUIRED } from '../../nested-required.generated.js';
  * refusal fires on both paths.
  */
 const A_B = '#7868 A/B';
-
-/** One struct's verdict. `evidence` cites the CloudFormation measurement. */
-export type EmptyStructVerdict =
-  | {
-      readonly kind: 'refuse';
-      /** Every member the schema gives the struct. */
-      readonly members: readonly string[];
-      /** The members the schema types as objects. */
-      readonly objectMembers: readonly string[];
-      readonly evidence: string;
-      readonly cfnRefusal: string;
-    }
-  | { readonly kind: 'forward'; readonly evidence: string }
-  | { readonly kind: 'filled'; readonly evidence: string };
 
 /**
  * Every object struct of `AWS::S3::Bucket` whose schema definition has no
@@ -257,66 +244,18 @@ export const S3_EMPTY_STRUCT_VERDICTS: ReadonlyMap<EmptyStruct, EmptyStructVerdi
   VERDICT_ROWS.map(([struct, verdict]): [EmptyStruct, EmptyStructVerdict] => [struct, verdict])
 );
 
-/** A refused struct's CloudFormation refusal, for the message. */
-function refusedVerdict(
-  struct: RefusedEmptyStruct
-): Extract<EmptyStructVerdict, { kind: 'refuse' }> {
-  const verdict = S3_EMPTY_STRUCT_VERDICTS.get(struct);
-  if (verdict?.kind !== 'refuse') throw new Error(`${struct} has no refuse verdict`);
-  return verdict;
-}
-
-/**
- * A plain object declaring none of `members` with a value: `{}`, but also a
- * struct holding only an unknown key (a typo in an `addPropertyOverride`) or
- * a `null` member. The builders read only the schema's members, so each of
- * those reaches S3 as the empty struct; CloudFormation refuses all of them
- * (the schema allows no other property). A member the schema types as an
- * object but given a non-object is refused on its own
- * ({@link emptyStructRefusal}).
- */
-export function declaresNoMember(value: unknown, members: readonly string[]): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const struct = value as Record<string, unknown>;
-  return members.every((member) => struct[member] == null);
-}
-
-/**
- * The first object member of `struct` that is a plain object but leaves one
- * of its schema-required members unset (absent or `null`), with that member.
- */
-function missingRequiredMember(
-  struct: RefusedEmptyStruct,
-  value: Record<string, unknown> | null | undefined
-): { member: string; required: string } | undefined {
-  const required = NESTED_REQUIRED.get('AWS::S3::Bucket');
-  for (const member of refusedVerdict(struct).objectMembers) {
-    const declared = value?.[member];
-    if (declared == null || isNonObjectStruct(declared)) continue;
-    const needs = required?.get(`${struct.replaceAll('[]', '')}.${member}`) ?? [];
-    const unset = needs.find((name) => (declared as Record<string, unknown>)[name] == null);
-    if (unset !== undefined) return { member, required: unset };
-  }
-  return undefined;
-}
-
-/**
- * A present value that is not a plain object (`[]`, `'x'`, `true`, `0`).
- * The builders index it to `undefined` on every member, so it reaches S3 as
- * the empty struct, or is left out; CloudFormation refuses it by schema.
- */
-export function isNonObjectStruct(value: unknown): boolean {
-  return value != null && (typeof value !== 'object' || Array.isArray(value));
-}
-
-const shapeOf = (value: unknown): string =>
-  Array.isArray(value) ? 'an array' : `a ${typeof value}`;
+/** How an S3 refusal reads: S3 reads the struct the builder leaves out as a removal. */
+const S3_POLICY: EmptyStructPolicy = {
+  resourceType: 'AWS::S3::Bucket',
+  verdicts: S3_EMPTY_STRUCT_VERDICTS,
+  consequence: 'remove the live setting instead',
+  replayOutcome: 'leaves the setting unset',
+};
 
 /**
  * The template-path refusal of a struct whose verdict is `refuse`, when it
- * is not an object ({@link isNonObjectStruct}) or declares none of its
- * members ({@link declaresNoMember}); `undefined` otherwise. For a caller
- * that reports a refusal rather than throwing it
+ * is not an object or declares none of its members; `undefined` otherwise.
+ * For a caller that reports a refusal rather than throwing it
  * (`versioningOrLoggingRefusal`).
  *
  * @param location the struct's path in the template, list indices filled in
@@ -327,52 +266,14 @@ export function emptyStructRefusal(
   value: unknown,
   location: string
 ): string | undefined {
-  const verdict = refusedVerdict(struct);
-  const verdictMembers = verdict.objectMembers;
-  // An object member given a non-object is indexed to `undefined` by the
-  // builder even beside a valid sibling, so S3 resets that member.
-  const badMember = isNonObjectStruct(value)
-    ? undefined
-    : verdictMembers.find((member) =>
-        isNonObjectStruct((value as Record<string, unknown> | null | undefined)?.[member])
-      );
-  // An object member missing one of ITS required members (`{}`,
-  // `{Status: null}`) is skipped by the builder the same way. On the template
-  // path `nested-required.ts` refuses an ABSENT key first, but it counts a
-  // `null` value as present, and a replay never runs it.
-  const unusable = isNonObjectStruct(value)
-    ? undefined
-    : missingRequiredMember(struct, value as Record<string, unknown> | null | undefined);
-  const [where, problem] = isNonObjectStruct(value)
-    ? [location, `is not an object (got ${shapeOf(value)})`]
-    : unusable !== undefined
-      ? [`${location}.${unusable.member}`, `has no ${unusable.required}`]
-      : badMember !== undefined
-        ? [
-            `${location}.${badMember}`,
-            `is not an object (got ${shapeOf((value as Record<string, unknown>)[badMember])})`,
-          ]
-        : declaresNoMember(value, verdict.members)
-          ? [location, `is empty: it declares none of ${verdict.members.join(', ')}`]
-          : [location, undefined];
-  if (problem === undefined) return undefined;
-  return (
-    `${where} ${problem}. ` +
-    `CloudFormation refuses this template (${verdict.cfnRefusal}), and sending it would ` +
-    `remove the live setting instead; declare a member of the struct, or remove the struct`
-  );
+  return sharedEmptyStructRefusal(S3_POLICY, struct, value, location);
 }
 
 /**
  * Refuse a struct whose verdict is `refuse` when it is not an object or
- * declares none of its members ({@link emptyStructRefusal}).
- *
- * - A member declared: returns `false` and the builder goes on as before.
- * - None, with no `onUnusable` (a template-path create, or `update()`'s
- *   no-write probe): throws a plain `Error`, which `create()` / `update()`
- *   wrap with the logical id before any AWS call.
- * - None, with `onUnusable` (a state replay or `drift --revert`): warns and
- *   returns `true`; the builder then sends what a pre-fix binary sent.
+ * declares none of its members (`refuseEmptyStruct` in
+ * `empty-struct-refusal.ts`): throws on a template path, warns and returns
+ * `true` with `onUnusable` (a state replay or `drift --revert`).
  */
 export function refuseEmptyStruct(
   struct: RefusedEmptyStruct,
@@ -380,12 +281,5 @@ export function refuseEmptyStruct(
   location: string,
   onUnusable?: (message: string) => void
 ): boolean {
-  const refusal = emptyStructRefusal(struct, value, location);
-  if (refusal === undefined) return false;
-  if (!onUnusable) throw new Error(refusal);
-  onUnusable(
-    `${location} is empty or not an object, which CloudFormation refuses in a template. ` +
-      `Sending what the state record was deployed with, which leaves the setting unset`
-  );
-  return true;
+  return sharedRefuseEmptyStruct(S3_POLICY, struct, value, location, onUnusable);
 }

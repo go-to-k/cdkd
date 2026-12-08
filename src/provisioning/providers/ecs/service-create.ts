@@ -32,6 +32,7 @@ import {
   type NameHeldBefore,
 } from '../create-ownership.js';
 import { settleAmbiguousCreateService } from './service-create-ambiguous.js';
+import { emptyServiceStructRefusal } from './empty-structs.js';
 import {
   convertTags,
   settleRolloutDelays,
@@ -75,10 +76,28 @@ export function serviceCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  _context?: CreateContext
+  context?: CreateContext,
+  /** Where a state replay's warning goes; `refuseCreate` passes none. */
+  log?: MaskedLogSinks
 ): { desiredTags: CfnTagEntry[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  return { desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // go-to-k/cdkd#7880: an empty struct CloudFormation refuses. A state
+  // replay warns and sends what the record was deployed with.
+  const refusal = emptyServiceStructRefusal(
+    properties,
+    context?.replayingState === true
+      ? (message) => log?.warn(`ECS service ${logicalId}: ${message}`)
+      : undefined
+  );
+  if (refusal !== undefined) {
+    throw new ProvisioningError(
+      `Cannot create ECS service ${logicalId}: ${refusal}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { desiredTags };
 }
 
 export async function createService(
@@ -91,7 +110,13 @@ export async function createService(
   replayingState: boolean
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating ECS service ${logicalId}`);
-  const { desiredTags } = serviceCreatePreflight(logicalId, resourceType, properties);
+  const { desiredTags } = serviceCreatePreflight(
+    logicalId,
+    resourceType,
+    properties,
+    replayingState ? { replayingState } : undefined,
+    log
+  );
   const client = this.getClient();
 
   const serviceName =

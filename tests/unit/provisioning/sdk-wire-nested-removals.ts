@@ -53,7 +53,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 389;
+export const MAX_NESTED_UNMEASURED = 388;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 146;
@@ -622,7 +622,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'LoadBalancers.*.AdvancedConfiguration': '#7683',
     'Monitoring': REQUIRED_MEMBERS_ONLY,
     'Monitoring.MetricConfigurations.*': REQUIRED_MEMBERS_ONLY,
-    'NetworkConfiguration': UNMEASURED_NESTED,
     'NetworkConfiguration.AwsvpcConfiguration': '#7683',
     'PlacementConstraints.*': '#7683',
     'PlacementStrategies.*': '#7683',
