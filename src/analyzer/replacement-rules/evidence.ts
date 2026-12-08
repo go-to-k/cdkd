@@ -53,6 +53,9 @@ const WORKSPACES_ROLE = cannotProbe(
 export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = new Map([
   // --- conditionalReplacements predicates
   ['AWS::Lambda::Function#DurableConfig', conditional('cfn-measured', 7038)],
+  // CloudFormation A/B (#7855): adding or removing it replaced the runtime
+  // (AlreadyExists on the fixed name); T1 -> T2 updated in place.
+  ['AWS::BedrockAgentCore::Runtime#WorkloadIdentityTemplateArn', conditional('cfn-measured', 7855)],
   // CloudFormation A/B (#7617): a SubnetMappings change kept the firewall id;
   // a VpcId change was planned as a replacement.
   ['AWS::NetworkFirewall::Firewall#VpcEndpoint', conditional('cfn-measured', 7617)],

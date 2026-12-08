@@ -184,6 +184,32 @@ export function durableConfigPresenceToggled(oldValue: unknown, newValue: unknow
 }
 
 /**
+ * Conditional-replacement predicate for
+ * `AWS::BedrockAgentCore::Runtime.WorkloadIdentityTemplateArn`
+ * (go-to-k/cdkd#7855, measured us-east-1 2026-12-08).
+ *
+ * The schema lists it as updatable, and a change from one template ARN to
+ * another IS an in-place `UpdateAgentRuntime` under CloudFormation and cdkd.
+ * Adding or removing it is not:
+ *  - ADD: `UpdateAgentRuntime` refuses it ("workloadIdentityTemplateArn can
+ *    only be set by CreateAgentRuntime"), and CloudFormation replaces the
+ *    runtime (a fixed `AgentRuntimeName` then collides, AlreadyExists).
+ *  - REMOVE: `UpdateAgentRuntime` omitting it SUCCEEDS and keeps the live
+ *    template, so an in-place update would report success over a value the
+ *    template no longer declares; CloudFormation replaces the runtime here too.
+ *
+ * `''` counts as absent: it is the readback placeholder for an unset template.
+ * A non-string on either side (an unresolved intrinsic) counts as present.
+ */
+export function workloadIdentityTemplatePresenceToggled(
+  oldValue: unknown,
+  newValue: unknown
+): boolean {
+  const absent = (v: unknown): boolean => v == null || v === '';
+  return absent(oldValue) !== absent(newValue);
+}
+
+/**
  * Conditional-replacement predicate for `AWS::Lambda::EventInvokeConfig.FunctionName`
  * (issue [#4118](https://github.com/go-to-k/cdkd/issues/4118)).
  *

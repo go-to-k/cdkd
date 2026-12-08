@@ -119,7 +119,12 @@ const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = 
  * `UpdateAgentRuntime` is full-replace, so the provider omitting an empty one
  * clears it (measured us-east-1, PR #6630 and #6651).
  * `CapacityProviderConfiguration` and `WorkloadIdentityTemplateArn` are not
- * listed: they are unmeasured (go-to-k/cdkd#7855); add each once measured.
+ * listed, as neither can be added to an existing runtime (measured us-east-1,
+ * go-to-k/cdkd#7855): `UpdateAgentRuntime` refuses both ("Cannot add or
+ * remove capacityProviderConfiguration after agent runtime creation",
+ * "workloadIdentityTemplateArn can only be set by CreateAgentRuntime"), so a
+ * runtime recorded without one never gains it, and an omitting update would
+ * not clear either.
  *
  * `AWS::IAM::User` `LoginProfile` (go-to-k/cdkd#6755): the user readback
  * records `null` for a user without a login profile whose template declares

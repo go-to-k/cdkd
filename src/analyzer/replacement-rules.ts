@@ -21,6 +21,7 @@ export {
   instanceBlockDeviceMappingsChangeReplaces,
   blockDeviceMappingsDifferOnlyInDeleteOnTermination,
   durableConfigPresenceToggled,
+  workloadIdentityTemplatePresenceToggled,
   eventInvokeConfigFunctionChanged,
   attributeTypeChangedForSharedAttribute,
   globalTableLocalSecondaryIndexesRemoved,

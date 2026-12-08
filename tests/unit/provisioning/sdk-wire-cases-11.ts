@@ -198,7 +198,11 @@ const RUNTIME_ID = 'rt-1';
  * a field it omits is CLEARED, which a CloudFormation A/B measured as parity
  * (agentcore-runtime-provider.ts, `update()`): it never reads the previous
  * side. `Tags` is the exception, diffed against the previous side by
- * TagResource / UntagResource (the `targets` below).
+ * TagResource / UntagResource (the `targets` below). Measured exceptions
+ * (go-to-k/cdkd#7855): AWS refuses removing `CapacityProviderConfiguration`,
+ * as CloudFormation's update fails; AWS keeps an omitted `PlatformVersion`,
+ * as CloudFormation does; and a removed `WorkloadIdentityTemplateArn` replaces
+ * the runtime (replacement-rules), since AWS keeps it on an omitting update.
  */
 const RUNTIME_FROM_NEXT = {
   keys: (key: string) => key !== 'Tags',
