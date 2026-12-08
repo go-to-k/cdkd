@@ -9134,6 +9134,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "cc-to-sdk-reroute-common-types-6",
         "cloudfront-function-url",
+        "cloudtrail-trail",
         "codedeploy-lambda-deployment-group",
         "cognito-lambda-triggers",
         "composite-stack",
@@ -9333,6 +9334,9 @@
         ],
         "cloudfront-function-url": [
           "l2"
+        ],
+        "cloudtrail-trail": [
+          "literal"
         ],
         "codedeploy-lambda-deployment-group": [
           "l2"

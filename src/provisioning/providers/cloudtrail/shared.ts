@@ -200,6 +200,74 @@ export function nonEmptyListOf(read: ListBlockRead): Array<Record<string, unknow
 }
 
 /**
+ * Optional template members that `PutEventSelectors` refuses when OMITTED,
+ * as paths below one `EventSelectors` element (`*` = every list element).
+ * CloudFormation sends each as an empty list, and the trail reads it back so.
+ *
+ * Measured with the raw API, us-west-2 (issue #7867): a `DataResources`
+ * element with no `Values` is refused as `InvalidEventSelectorsException:
+ * Value null for DataResources.Values is invalid.` for every `Type` tried
+ * (Lambda, S3 object, DynamoDB table), and `Values: []` is accepted. A
+ * CloudFormation update removing `Values` ends at `Values: []`. Every other
+ * optional member was measured accepting omission: `DataResources`,
+ * `ExcludeManagementEventSources`, `IncludeManagementEvents`, `ReadWriteType`.
+ */
+export const BASIC_SELECTOR_WIRE_EMPTY_LISTS: readonly string[] = Object.freeze([
+  'DataResources.*.Values',
+]);
+
+/**
+ * The same for one `AdvancedEventSelectors` element: none. An omitted `Name`
+ * or field operator list (`Equals`, `StartsWith`, ...) is accepted, and an
+ * EMPTY operator list is refused (length minimum 1), so filling one would
+ * break a valid template (measured, issue #7867).
+ */
+export const ADVANCED_SELECTOR_WIRE_EMPTY_LISTS: readonly string[] = Object.freeze([]);
+
+/**
+ * `selectors` with every `paths` member the template omits set to `[]`.
+ * Only an ABSENT (`undefined`) member is filled, and only inside plain
+ * objects on the path; anything else is sent as given for AWS to judge.
+ * Returns `selectors` itself when nothing was filled.
+ */
+export function withWireListDefaults(
+  selectors: Array<Record<string, unknown>>,
+  paths: readonly string[]
+): Array<Record<string, unknown>> {
+  let out: unknown = selectors;
+  for (const path of paths) out = fillAt(out, path.split('.'));
+  return out as Array<Record<string, unknown>>;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** `node` with the member at `segments` (relative to each element of a list) filled. */
+function fillAt(node: unknown, segments: readonly string[]): unknown {
+  if (Array.isArray(node)) {
+    let changed = false;
+    const next = node.map((element) => {
+      const filled = fillMember(element, segments);
+      if (filled !== element) changed = true;
+      return filled;
+    });
+    return changed ? next : node;
+  }
+  return node;
+}
+
+function fillMember(node: unknown, segments: readonly string[]): unknown {
+  if (!isPlainObject(node)) return node;
+  const [head, ...rest] = segments;
+  if (head === undefined) return node;
+  if (rest.length === 0) return node[head] === undefined ? { ...node, [head]: [] } : node;
+  const child = node[head];
+  const filled = rest[0] === '*' ? fillAt(child, rest.slice(1)) : fillMember(child, rest);
+  return filled === child ? node : { ...node, [head]: filled };
+}
+
+/**
  * The `PutEventSelectors` members for a desired pair of selector lists.
  *
  * `EventSelectors` and `AdvancedEventSelectors` are two spellings of ONE
@@ -217,6 +285,9 @@ export function nonEmptyListOf(read: ListBlockRead): Array<Record<string, unknow
  *   `AdvancedEventSelectors` lands on the same default: with no selector
  *   declared at all, the trail is the selector-less trail CloudFormation
  *   creates (issue #2762).
+ *
+ * Every selector sent goes through {@link withWireListDefaults} first, on
+ * create and update alike.
  */
 export function eventSelectorRequest(
   basic: Array<Record<string, unknown>> | undefined,
@@ -226,17 +297,23 @@ export function eventSelectorRequest(
   isReset: boolean;
 } {
   const hasBasic = basic !== undefined && basic.length > 0;
+  const basicWire = hasBasic
+    ? (withWireListDefaults(basic, BASIC_SELECTOR_WIRE_EMPTY_LISTS) as unknown as EventSelector[])
+    : undefined;
   if (advanced !== undefined && advanced.length > 0) {
     return {
       members: {
-        AdvancedEventSelectors: advanced as unknown as AdvancedEventSelector[],
-        ...(hasBasic ? { EventSelectors: basic as unknown as EventSelector[] } : {}),
+        AdvancedEventSelectors: withWireListDefaults(
+          advanced,
+          ADVANCED_SELECTOR_WIRE_EMPTY_LISTS
+        ) as unknown as AdvancedEventSelector[],
+        ...(basicWire ? { EventSelectors: basicWire } : {}),
       },
       isReset: false,
     };
   }
-  if (hasBasic) {
-    return { members: { EventSelectors: basic as unknown as EventSelector[] }, isReset: false };
+  if (basicWire) {
+    return { members: { EventSelectors: basicWire }, isReset: false };
   }
   return { members: { EventSelectors: [...DEFAULT_EVENT_SELECTORS] }, isReset: true };
 }

@@ -53,7 +53,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 736;
+export const MAX_NESTED_UNMEASURED = 735;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 148;
@@ -378,7 +378,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AdvancedEventSelectors.*.FieldSelectors.*': UNMEASURED_NESTED,
     'AggregationConfigurations.*': REQUIRED_MEMBERS_ONLY,
     'EventSelectors.*': UNMEASURED_NESTED,
-    'EventSelectors.*.DataResources.*': UNMEASURED_NESTED,
+    'EventSelectors.*.DataResources.*': '#7867',
     'InsightSelectors.*': UNMEASURED_NESTED,
   },
   'AWS::CloudWatch::Alarm': {
