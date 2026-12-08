@@ -53,7 +53,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 721;
+export const MAX_NESTED_UNMEASURED = 718;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 146;
@@ -117,7 +117,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'RequestParameters': UNMEASURED_NESTED,
   },
   'AWS::ApiGateway::RestApi': {
-    'Body': UNMEASURED_NESTED,
+    'Body': '#7869',
     'Body.info': UNMEASURED_NESTED,
     'EndpointConfiguration': '#7683',
     'Parameters': UNMEASURED_NESTED,
@@ -127,8 +127,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::ApiGateway::Stage': {
     'AccessLogSetting': UNMEASURED_NESTED,
     'CanarySetting': '#7776',
-    'CanarySetting.StageVariableOverrides': UNMEASURED_NESTED,
-    'MethodSettings.*': UNMEASURED_NESTED,
+    'CanarySetting.StageVariableOverrides': '#7869',
+    'MethodSettings.*': '#7869',
     'Variables': UNMEASURED_NESTED,
   },
   'AWS::ApiGatewayV2::Api': {

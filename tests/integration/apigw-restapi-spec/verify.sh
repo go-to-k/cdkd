@@ -128,6 +128,7 @@ INLINE_ID="$(one_api_id "${INLINE_NAME}")"
 ASSET_ID="$(one_api_id "${ASSET_NAME}")"
 PLAIN_ID="$(one_api_id "${PLAIN_NAME}")"
 expect_eq "inline Body paths" "$(paths_of "${INLINE_ID}")" "/ /a /b "
+expect_eq "issue #7869 baseline: inline definition binary media type" "$(api_field "${INLINE_ID}" '(j.binaryMediaTypes||[]).join(",")')" "image/jpeg"
 expect_eq "BodyS3Location paths" "$(paths_of "${ASSET_ID}")" "/ /x "
 expect_eq "BodyS3Location endpoint type" "$(api_field "${ASSET_ID}" 'j.endpointConfiguration.types.join(",")')" "REGIONAL"
 expect_eq "plain description" "$(api_field "${PLAIN_ID}" 'j.description')" "kept-on-removal"
@@ -156,7 +157,9 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 expect_eq "inline Body overwrite (dropped path deleted)" "$(paths_of "${INLINE_ID}")" "/ /a /c "
-expect_eq "inline binaryMediaTypes re-applied after the put" "$(api_field "${INLINE_ID}" '(j.binaryMediaTypes||[]).join(",")')" "image/png"
+# go-to-k/cdkd#7869: the definition dropped image/jpeg with Mode omitted;
+# CloudFormation keeps it (before the fix the overwrite put cleared it).
+expect_eq "issue #7869: inline binaryMediaTypes re-applied, the dropped definition type kept" "$(api_field "${INLINE_ID}" '(j.binaryMediaTypes||[]).sort().join(",")')" "image/jpeg,image/png"
 expect_eq "inline name (definition title)" "$(api_field "${INLINE_ID}" 'j.name')" "${INLINE_NAME}"
 expect_eq "BodyS3Location replaced asset, Mode merge keeps /x" "$(paths_of "${ASSET_ID}")" "/ /x /y "
 expect_eq "plain renamed in place (same id)" "$(api_field "${PLAIN_ID}" 'j.name')" "${PLAIN_RENAMED}"

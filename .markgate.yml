@@ -299,6 +299,7 @@ gates:
       - "src/provisioning/created-resource-sink.ts"
       - "src/provisioning/providers/agentcore-evaluator-provider.ts"
       - "src/provisioning/providers/apigateway/removal-restore.ts"
+      - "src/provisioning/providers/apigateway/rest-api-held-binary-types.ts"
       - "src/provisioning/providers/appconfig-environment-provider.ts"
       - "src/provisioning/providers/appconfig-environment-restore.ts"
       - "src/provisioning/providers/create-token-ledger.ts"

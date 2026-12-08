@@ -1009,7 +1009,7 @@ describe('ApiGatewayProvider', () => {
         ]);
       });
 
-      it('removes the whole key for a dropped entry, and reset-and-rebuilds a kept entry that dropped a field (issue #966)', async () => {
+      it('removes the whole key for a dropped entry, and keeps a field a kept entry drops (issues #966, #7869)', async () => {
         mockSend.mockResolvedValueOnce({});
 
         await provider.update(
@@ -1021,10 +1021,9 @@ describe('ApiGatewayProvider', () => {
             StageName: 'prod',
             DeploymentId: 'deploy-123',
             // The /~1pets GET entry keeps metrics but drops its rate limit;
-            // the wildcard entry disappears entirely. API Gateway rejects
-            // field-level removes, so the kept entry is cleared and rebuilt
-            // (remove /{key} + replace of every remaining field) in the same
-            // UpdateStage call — live-verified sequential application.
+            // the wildcard entry disappears entirely. CloudFormation removes
+            // the dropped entry and keeps the dropped field's live value
+            // (#7869), so only the entry's remove is sent.
             MethodSettings: [
               { ResourcePath: '/~1pets', HttpMethod: 'GET', MetricsEnabled: true },
             ],
@@ -1046,11 +1045,7 @@ describe('ApiGatewayProvider', () => {
         );
 
         const command = mockSend.mock.calls[0][0];
-        expect(command.input.patchOperations).toEqual([
-          { op: 'remove', path: '/*/*' },
-          { op: 'remove', path: '/~1pets/GET' },
-          { op: 'replace', path: '/~1pets/GET/metrics/enabled', value: 'true' },
-        ]);
+        expect(command.input.patchOperations).toEqual([{ op: 'remove', path: '/*/*' }]);
       });
 
       it('maps every CFn MethodSetting field to its UpdateStage patch path, incl. false/0 values and the root resource path (issue #966)', async () => {
@@ -1776,7 +1771,7 @@ describe('ApiGatewayProvider', () => {
         ]);
       });
 
-      it('patches changed CanarySetting sub-fields per-key, incl. override add/remove and the FALSE boolean polarity', async () => {
+      it('patches changed CanarySetting sub-fields per-key, incl. override add and the FALSE boolean polarity', async () => {
         mockSend.mockResolvedValueOnce({});
 
         await provider.update(
@@ -1813,7 +1808,7 @@ describe('ApiGatewayProvider', () => {
             value: 'canary-v2',
           },
           { op: 'replace', path: '/canarySettings/stageVariableOverrides/added', value: 'yes' },
-          { op: 'remove', path: '/canarySettings/stageVariableOverrides/stale' },
+          // `stale` is dropped while the canary stays: kept, as CloudFormation keeps it (#7869).
         ]);
       });
 
@@ -1821,7 +1816,9 @@ describe('ApiGatewayProvider', () => {
         mockSend.mockResolvedValueOnce({});
 
         // The override twin of the /variables case: `key in overrides`
-        // answered TRUE for `constructor` through the prototype chain.
+        // answered TRUE for `constructor` through the prototype chain. A
+        // `cdkd drift --revert` readback is the path that still removes a
+        // dropped key (a template update keeps it, #7869).
         const canary = { PercentTraffic: 25, DeploymentId: 'deploy-canary', UseStageCache: true };
         await provider.update(
           'MyStage',
@@ -1831,7 +1828,8 @@ describe('ApiGatewayProvider', () => {
           {
             ...base,
             CanarySetting: { ...canary, StageVariableOverrides: { keep: 'k', constructor: 'old' } },
-          }
+          },
+          { desiredFromAwsReadback: true }
         );
 
         const command = mockSend.mock.calls[0][0];

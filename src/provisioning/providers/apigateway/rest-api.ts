@@ -49,6 +49,15 @@ import {
   type AmbiguousCreateWindow,
 } from '../ambiguous-create.js';
 import {
+  binaryMediaTypesHeldAcrossPut,
+  definitionBinaryMediaTypes,
+  isJsonText,
+  liveBinaryMediaTypesWithoutPut,
+  restoredBinaryMediaTypes,
+  warnLostHeldTypes,
+} from './rest-api-held-binary-types.js';
+import type { KeepMode } from './removal-restore.js';
+import {
   createRestApiLatch,
   restApisCreatedByThisProcess,
   ORPHAN_LIST_PAGE_SIZE,
@@ -69,8 +78,12 @@ import {
 // - A changed body is applied with `PutRestApi` in `Mode` (`overwrite` when
 //   omitted: a path the new body drops is deleted), after which the declared
 //   top-level properties are re-applied (an overwrite clears
-//   `binaryMediaTypes` and renames the API to the definition's title).
+//   `binaryMediaTypes` and renames the API to the definition's title;
+//   with `Mode` omitted the types held before the put come back, #7869).
 // - A body REMOVED from the template changes nothing.
+
+/** How the body was put: `default` is `Mode` omitted (an `overwrite` put that keeps the held binary media types). */
+type BodyPutMode = PutMode | 'default';
 
 /** The CFn properties that drive a body put. */
 const BODY_KEYS = ['Body', 'BodyS3Location', 'Mode', 'FailOnWarnings', 'Parameters'] as const;
@@ -192,33 +205,6 @@ export function restApiAsCfn(
   return out;
 }
 
-/**
- * The `x-amazon-apigateway-binary-media-types` an inline `Body` (an object or
- * JSON text) declares; empty for YAML, an S3 definition, or none.
- */
-export function definitionBinaryMediaTypes(body: unknown): Set<string> {
-  let definition: unknown = body;
-  if (typeof body === 'string') {
-    try {
-      definition = JSON.parse(body);
-    } catch {
-      return new Set();
-    }
-  }
-  return new Set(
-    stringList(asRecord(definition)?.['x-amazon-apigateway-binary-media-types']) ?? []
-  );
-}
-
-function isJsonText(text: string): boolean {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** The first endpoint type a CFn `EndpointConfiguration` declares. */
 function endpointType(config: unknown): string | undefined {
   return stringList(asRecord(config)?.['Types'])?.[0];
@@ -237,7 +223,9 @@ export function restApiPatchOperations(
   desired: Record<string, unknown>,
   current: Record<string, unknown>,
   previous: Record<string, unknown>,
-  bodyPutMode?: PutMode
+  bodyPutMode?: BodyPutMode,
+  held: readonly string[] = [],
+  restored: readonly string[] = []
 ): PatchOperation[] {
   const ops: PatchOperation[] = [];
   for (const { key, path } of SCALAR_FIELDS) {
@@ -262,22 +250,30 @@ export function restApiPatchOperations(
   // from it. Otherwise (no put, or a `merge` put, which keeps the old list) a
   // type the previous template declared and this one dropped is removed (a
   // removed list drops every one) unless the definition declares it too.
+  // #7869: `held` (Mode omitted) comes back unless dropped; `restored` (a
+  // revert's observed types) always does (#7507). An explicit `overwrite`
+  // re-applies the declared types (CloudFormation measured leaving none).
   const targetTypes =
     stringList(desired['BinaryMediaTypes']) ??
     (previous['BinaryMediaTypes'] !== undefined ? [] : undefined);
-  if (targetTypes !== undefined) {
-    const live = new Set(stringList(current['BinaryMediaTypes']) ?? []);
-    const target = new Set(targetTypes);
-    const fromDefinition = definitionBinaryMediaTypes(desired['Body']);
-    const dropped =
-      bodyPutMode === 'overwrite' ? [] : (stringList(previous['BinaryMediaTypes']) ?? []);
-    for (const t of new Set(dropped)) {
-      if (live.has(t) && !target.has(t) && !fromDefinition.has(t))
-        ops.push({ op: 'remove', path: `/binaryMediaTypes/${pointerSegment(t)}` });
-    }
-    for (const t of target) {
-      if (!live.has(t)) ops.push({ op: 'add', path: `/binaryMediaTypes/${pointerSegment(t)}` });
-    }
+  const live = new Set(stringList(current['BinaryMediaTypes']) ?? []);
+  const target = new Set(targetTypes ?? []);
+  const fromDefinition = definitionBinaryMediaTypes(desired['Body']);
+  const restoredSet = new Set(restored);
+  const dropped = new Set(
+    bodyPutMode === 'overwrite'
+      ? []
+      : (stringList(previous['BinaryMediaTypes']) ?? []).filter(
+          (t) => !target.has(t) && !fromDefinition.has(t) && !restoredSet.has(t)
+        )
+  );
+  // After a `default` put the live list is the definition's own: none to remove.
+  for (const t of bodyPutMode === 'default' ? [] : dropped) {
+    if (live.has(t)) ops.push({ op: 'remove', path: `/binaryMediaTypes/${pointerSegment(t)}` });
+  }
+  for (const t of new Set([...held, ...restored, ...target])) {
+    if (!live.has(t) && !dropped.has(t))
+      ops.push({ op: 'add', path: `/binaryMediaTypes/${pointerSegment(t)}` });
   }
 
   // EndpointConfiguration: a removed block resets the type to EDGE, as
@@ -717,12 +713,14 @@ export async function updateRestApi(
   log: MaskedLogSinks,
   changedProperties?: ReadonlySet<string>,
   noEchoOnlyChanged?: ReadonlySet<string>,
-  keptNoEchoOnly?: (propertyName: string) => void
+  keptNoEchoOnly?: (propertyName: string) => void,
+  keep: KeepMode = { kind: 'template' }
 ): Promise<ResourceUpdateResult> {
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   try {
     let current = previousProperties;
-    let bodyPutMode: PutMode | undefined;
+    let bodyPutMode: BodyPutMode | undefined;
+    let held: string[] = [];
     let rootResourceId: string | undefined;
     // The engine's verdict, template to template, when it gave one: it counts a
     // re-pointed `{{resolve:}}` reference or a newer secret version as a
@@ -764,6 +762,16 @@ export async function updateRestApi(
         log.value,
         physicalId
       );
+      const declaredMode = properties['Mode'] as PutMode | undefined;
+      if (declaredMode === undefined) {
+        held = await binaryMediaTypesHeldAcrossPut.call(
+          this,
+          physicalId,
+          properties,
+          keep,
+          `${logicalId} (${resourceType})`
+        );
+      }
       const put = await this.apiGatewayClient.send(
         new PutRestApiCommand({
           restApiId: physicalId,
@@ -778,20 +786,38 @@ export async function updateRestApi(
         safeMsg`Put the OpenAPI definition of API Gateway RestApi ${logicalId}: ${physicalId}`
       );
       current = restApiAsCfn(put, properties['Policy']);
-      bodyPutMode = (properties['Mode'] as PutMode | undefined) ?? 'overwrite';
+      bodyPutMode = declaredMode ?? 'default';
       rootResourceId = put.rootResourceId;
     }
 
+    const restored = restoredBinaryMediaTypes(properties, keep) ?? [];
+    if (bodyPutMode === undefined) {
+      const live = await liveBinaryMediaTypesWithoutPut.call(
+        this,
+        physicalId,
+        properties,
+        previousProperties,
+        restored
+      );
+      if (live !== undefined) current = { ...current, BinaryMediaTypes: live };
+    }
     const patchOperations = restApiPatchOperations(
       properties,
       current,
       previousProperties,
-      bodyPutMode
+      bodyPutMode,
+      held,
+      restored
     );
     if (patchOperations.length > 0) {
-      await this.apiGatewayClient.send(
-        new UpdateRestApiCommand({ restApiId: physicalId, patchOperations })
-      );
+      try {
+        await this.apiGatewayClient.send(
+          new UpdateRestApiCommand({ restApiId: physicalId, patchOperations })
+        );
+      } catch (error) {
+        warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, patchOperations);
+        throw error;
+      }
       log.debug(
         safeMsg`Updated API Gateway RestApi ${logicalId} (${patchOperations.length} patch ops)`
       );

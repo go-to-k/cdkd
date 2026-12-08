@@ -22,6 +22,8 @@ import {
   STAGE_KEPT_ON_REMOVAL,
   STAGE_REFERENTS,
   keptReferentDetachOps,
+  warnKeptMethodSettingFields,
+  withKeptOverrides,
   withKeptRemovals,
   type KeepMode,
 } from './removal-restore.js';
@@ -586,10 +588,18 @@ export async function updateStage(
       });
     }
     // StageVariableOverrides — per-key replace / remove, mirroring the
-    // /variables/{key} pattern below. Removal semantics (#1160 class): a
-    // key dropped from the map emits
-    // `remove /canarySettings/stageVariableOverrides/{key}`.
-    const overrides = canary.StageVariableOverrides ?? {};
+    // /variables/{key} pattern below. A key dropped from the map (or the
+    // whole map dropped) while the canary stays is kept, as CloudFormation
+    // keeps it (go-to-k/cdkd#7869; unlike `Variables`, whose dropped key
+    // CloudFormation removes): `withKeptOverrides` holds the value to keep,
+    // so the `remove` arm below runs only for a rollback revert to a canary
+    // that held none, or a `cdkd drift --revert`.
+    const overrides = withKeptOverrides(
+      canary.StageVariableOverrides ?? {},
+      prevCanary?.StageVariableOverrides ?? {},
+      keep,
+      logicalId
+    );
     const prevOverrides = prevCanary?.StageVariableOverrides ?? {};
     for (const [key, value] of Object.entries(overrides)) {
       if (prevOverrides[key] !== value) {
@@ -634,12 +644,19 @@ export async function updateStage(
   // MethodSettings (issue #966) — per-method-path overrides
   // (throttling / metrics / logging / caching) ride the same UpdateStage
   // call as field-level replace/remove ops; a whole entry dropped from the
-  // template removes every override for that method path.
+  // template removes every override for that method path. A field an entry
+  // drops while the entry stays is kept, as CloudFormation keeps it
+  // (go-to-k/cdkd#7869), except on a `cdkd drift --revert`, whose readback
+  // baseline is AWS holding none.
+  const prevMethodSettings = previousProperties['MethodSettings'] as
+    | CfnStageMethodSetting[]
+    | undefined;
+  const methodSettings = properties['MethodSettings'] as CfnStageMethodSetting[] | undefined;
+  if (keep.kind === 'replay') {
+    warnKeptMethodSettingFields(prevMethodSettings, methodSettings, keep, logicalId);
+  }
   patchOperations.push(
-    ...buildMethodSettingsPatchOps(
-      previousProperties['MethodSettings'] as CfnStageMethodSetting[] | undefined,
-      properties['MethodSettings'] as CfnStageMethodSetting[] | undefined
-    )
+    ...buildMethodSettingsPatchOps(prevMethodSettings, methodSettings, keep.kind !== 'readback')
   );
 
   try {

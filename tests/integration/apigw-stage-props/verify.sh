@@ -15,7 +15,7 @@
 #      TracingEnabled and Description removed: CloudFormation keeps all four
 #      (#7538), so assert each is still live. Companion change: CanarySetting
 #      kept with PercentTraffic 10 -> 25 and the StageVariableOverrides key
-#      dropped (per-key remove); its DeploymentId and UseStageCache are
+#      dropped (kept live, #7869, as are two dropped MethodSettings members); its DeploymentId and UseStageCache are
 #      dropped too and stay live (#7776). Drift is clean over the kept values.
 #   2c. REMOVAL (CDKD_TEST_REMOVAL=true too): CanarySetting removed as a
 #      whole, kept live as CloudFormation keeps it (#7538); the companion
@@ -239,6 +239,11 @@ if [ "${CANARY_CACHE}" != "true" ] || [ -z "${CANARY_DEP}" ]; then
   exit 1
 fi
 echo "    canarySettings delivered (percentTraffic=10, override flag=canary, useStageCache=true, deploymentId=${CANARY_DEP})"
+MS_P1="$(printf '%s' "${STAGE_JSON}" | jq -c '.methodSettings["*/*"] | {metricsEnabled, throttlingBurstLimit: (.throttlingBurstLimit | floor), throttlingRateLimit: (.throttlingRateLimit | floor)}')"
+if [ "${MS_P1}" != '{"metricsEnabled":true,"throttlingBurstLimit":20,"throttlingRateLimit":10}' ]; then
+  echo "FAIL: issue #7869 baseline — the method setting is ${MS_P1}, expected metrics on, burst 20, rate 10" >&2
+  exit 1
+fi
 
 CERT_ID_LIVE="$(printf '%s' "${STAGE_JSON}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.clientCertificateId||"")})')"
 if [ -z "${CERT_ID_LIVE}" ]; then
@@ -397,11 +402,21 @@ if [ "${CANARY_PCT_P2}" != "25" ]; then
   exit 1
 fi
 CANARY_OVERRIDE_P2="$(printf '%s' "${STAGE_JSON_P2}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write((j.canarySettings&&j.canarySettings.stageVariableOverrides&&j.canarySettings.stageVariableOverrides.flag)||"")})')"
-if [ -n "${CANARY_OVERRIDE_P2}" ]; then
-  echo "FAIL: canary stageVariableOverrides.flag still present after per-key remove: '${CANARY_OVERRIDE_P2}'" >&2
+# go-to-k/cdkd#7869: phase 2 dropped the override key while the canary
+# stays; CloudFormation keeps it (before the fix cdkd removed it).
+if [ "${CANARY_OVERRIDE_P2}" != "canary" ]; then
+  echo "FAIL: issue #7869 — canary stageVariableOverrides.flag '${CANARY_OVERRIDE_P2}' after its key was dropped, expected 'canary' kept (CloudFormation keeps it)" >&2
   exit 1
 fi
-echo "    canary updated in place (percentTraffic=25, override key removed)"
+# go-to-k/cdkd#7869: phase 2 dropped MetricsEnabled and ThrottlingBurstLimit
+# from the kept method-setting entry (its rate limit changes 10 -> 11);
+# CloudFormation keeps both (before the fix cdkd reset them to false / 5000).
+MS_P2="$(printf '%s' "${STAGE_JSON_P2}" | jq -c '.methodSettings["*/*"] | {metricsEnabled, throttlingBurstLimit: (.throttlingBurstLimit | floor), throttlingRateLimit: (.throttlingRateLimit | floor)}')"
+if [ "${MS_P2}" != '{"metricsEnabled":true,"throttlingBurstLimit":20,"throttlingRateLimit":11}' ]; then
+  echo "FAIL: issue #7869 — the method setting after its members were dropped is ${MS_P2}, expected metricsEnabled true and throttlingBurstLimit 20 kept, rate limit 11 (CloudFormation keeps dropped members)" >&2
+  exit 1
+fi
+echo "    canary updated in place (percentTraffic=25, dropped override key kept); dropped method-setting members kept (issue #7869)"
 # go-to-k/cdkd#7776: phase 2 dropped DeploymentId and UseStageCache from the
 # kept block. Before the fix cdkd sent `replace /canarySettings/useStageCache
 # false` and an empty deploymentId, which API Gateway refuses (the deploy

@@ -595,7 +595,8 @@ export class ApiGatewayProvider implements ResourceProvider {
     log: MaskedLogSinks,
     changedProperties?: ReadonlySet<string>,
     noEchoOnlyChanged?: ReadonlySet<string>,
-    keptNoEchoOnly?: (propertyName: string) => void
+    keptNoEchoOnly?: (propertyName: string) => void,
+    keep?: KeepMode
   ): Promise<ResourceUpdateResult> {
     return updateRestApi.call(
       this,
@@ -607,7 +608,8 @@ export class ApiGatewayProvider implements ResourceProvider {
       log,
       changedProperties,
       noEchoOnlyChanged,
-      keptNoEchoOnly
+      keptNoEchoOnly,
+      keep
     );
   }
 

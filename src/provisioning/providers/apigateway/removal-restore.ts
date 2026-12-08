@@ -1,6 +1,11 @@
 import type { UpdateContext } from '../../../types/resource.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
-import { isPlainObjectBlock } from './shared.js';
+import {
+  isPlainObjectBlock,
+  methodSettingKey,
+  METHOD_SETTING_PATCH_FIELDS,
+  type CfnStageMethodSetting,
+} from './shared.js';
 
 /**
  * go-to-k/cdkd#7538: the properties an `AWS::ApiGateway::Authorizer` or
@@ -213,4 +218,98 @@ export function withKeptRemovals(
     desired[key] = previousProperties[key];
   }
   return desired;
+}
+
+/**
+ * go-to-k/cdkd#7869: the canary `StageVariableOverrides` the update diffs,
+ * with each key the desired map omits while the previous map declares it set
+ * to the value to hold. CloudFormation keeps a key the template drops (or the
+ * whole map dropped) while the canary stays (real CloudFormation A/B,
+ * us-west-2), unlike the stage's own `Variables`, whose dropped key it
+ * removes. So:
+ *
+ * - a template update holds the previous value (nothing sent);
+ * - a rollback revert holds what the restored record OBSERVED for the key
+ *   (the reader emits the whole live map): a snapshot without it, or without
+ *   a canary or a map, is AWS holding none, so the `remove` arm runs; no
+ *   snapshot, or an unusable map or value: keep and warn;
+ * - a `cdkd drift --revert` readback is left alone (an absent key is AWS
+ *   holding none).
+ */
+export function withKeptOverrides(
+  overrides: Readonly<Record<string, string>>,
+  prevOverrides: Readonly<Record<string, string>>,
+  mode: KeepMode,
+  logicalId: string
+): Record<string, string> {
+  const held: Record<string, string> = { ...overrides };
+  if (mode.kind === 'readback') return held;
+  const snapshotBag = mode.kind === 'replay' ? mode.restoredObservedProperties : undefined;
+  const snapshotCanary = snapshotBag?.['CanarySetting'];
+  const snapshotMap = isPlainObjectBlock(snapshotCanary)
+    ? snapshotCanary['StageVariableOverrides']
+    : undefined;
+  const unkept: string[] = [];
+  for (const [key, prevValue] of Object.entries(prevOverrides)) {
+    if (Object.hasOwn(held, key)) continue;
+    if (mode.kind === 'template') {
+      held[key] = prevValue;
+      continue;
+    }
+    if (snapshotBag !== undefined) {
+      const heldNone =
+        !Object.hasOwn(snapshotBag, 'CanarySetting') ||
+        (isPlainObjectBlock(snapshotCanary) &&
+          (!Object.hasOwn(snapshotCanary, 'StageVariableOverrides') ||
+            (isPlainObjectBlock(snapshotMap) && !Object.hasOwn(snapshotMap, key))));
+      if (heldNone) continue;
+      const observed = isPlainObjectBlock(snapshotMap) ? snapshotMap[key] : undefined;
+      if (typeof observed === 'string' && !isRedactedRecordedValue(observed)) {
+        held[key] = observed;
+        continue;
+      }
+    }
+    unkept.push(key);
+    held[key] = prevValue;
+  }
+  if (unkept.length > 0 && mode.kind === 'replay') {
+    mode.warn(
+      `${logicalId} (AWS::ApiGateway::Stage): the restored template's CanarySetting declares no ` +
+        `StageVariableOverrides key ${unkept.join(', ')} and cdkd recorded no usable pre-deploy ` +
+        `reading of it, so the live override the failed deploy applied stays. Declare it in ` +
+        `CanarySetting.StageVariableOverrides to set it.`
+    );
+  }
+  return held;
+}
+
+/**
+ * go-to-k/cdkd#7869: on a rollback revert, name each `MethodSettings` field
+ * the failed deploy declared and the restored template drops while the entry
+ * stays. The update keeps it (as CloudFormation keeps a dropped field), and no
+ * snapshot can say what AWS held before: the reader emits only the fields the
+ * record declares, and the restored record declares none of these.
+ */
+export function warnKeptMethodSettingFields(
+  prevSettings: readonly CfnStageMethodSetting[] | undefined,
+  settings: readonly CfnStageMethodSetting[] | undefined,
+  mode: KeepMode,
+  logicalId: string
+): void {
+  if (mode.kind !== 'replay' || prevSettings === undefined || settings === undefined) return;
+  const byKey = new Map(settings.map((s) => [methodSettingKey(s), s]));
+  for (const prev of prevSettings) {
+    const key = methodSettingKey(prev);
+    const next = byKey.get(key);
+    if (next === undefined) continue;
+    const dropped = METHOD_SETTING_PATCH_FIELDS.filter(
+      ({ cfnKey }) => prev[cfnKey] !== undefined && next[cfnKey] === undefined
+    ).map(({ cfnKey }) => cfnKey);
+    if (dropped.length === 0) continue;
+    mode.warn(
+      `${logicalId} (AWS::ApiGateway::Stage): the restored template's MethodSettings entry ` +
+        `${key} declares no ${dropped.join(', ')} and cdkd recorded no pre-deploy reading of ` +
+        `it, so the live value the failed deploy applied stays. Declare it to set it.`
+    );
+  }
 }
