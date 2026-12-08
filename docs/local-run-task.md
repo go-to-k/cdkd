@@ -285,7 +285,7 @@ the image lives:
 | --- | --- |
 | A public image (`public.ecr.aws/...`, `docker.io/...`, `nginx:latest`) | `docker pull`, skipped by `--no-pull`. |
 | A private ECR image | `docker login` to that registry, then `docker pull`. |
-| A CDK asset (`ContainerImage.fromAsset`, `DockerImageAsset`) | `docker build` from the cloud assembly, tagged `cdkd-local-run-task-<asset-hash>`. |
+| A CDK asset (`ContainerImage.fromAsset`, `DockerImageAsset`) | `docker build` from the cloud assembly, tagged `cdkd-local-run-task-<asset-hash>`, plus `-<arch>` when the task or `--platform` sets a platform. |
 
 An ECR pull from another region works without extra flags. A pull from
 another account uses your own credentials, which works when the repository
