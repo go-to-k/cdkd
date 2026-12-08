@@ -8810,6 +8810,7 @@
         "eventbridge",
         "infra-security",
         "kms-encryption",
+        "lambda-durable-replacement",
         "lambda-microvm-image",
         "loggroup-kms-associate",
         "pipes-input-template-removal",
@@ -8878,6 +8879,9 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "lambda-durable-replacement": [
+          "l2"
         ],
         "lambda-microvm-image": [
           "l2"

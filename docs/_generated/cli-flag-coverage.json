@@ -3746,6 +3746,7 @@
     "--domain-id",
     "--domain-name",
     "--drop-failed",
+    "--durable-config",
     "--duration",
     "--duration-seconds",
     "--egress-only-internet-gateway-ids",

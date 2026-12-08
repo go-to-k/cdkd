@@ -79,10 +79,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * `readbackPrevious` is set when the desired bag is built on an AWS READBACK
  * (`drift --revert`, `UpdateContext.desiredFromAwsReadback`), where the
  * previous side is that readback too. A member is then filled only where the
- * readback holds it: a member `readCurrentState` does not read is missing from
- * BOTH sides whatever the template says, and its reset would strip a value the
- * template declares (a customer `KMSKeyArn` on `DurableConfig`, go-to-k/cdkd#7885).
- * A member the readback does hold and the desired side lacks is a genuine
+ * readback holds it: `readCurrentState` reads every member listed here
+ * (`lambda-function-readback-parity-7885.test.ts`), so one the readback lacks
+ * is not set live and its reset would change nothing, while a member it could
+ * not read would be missing from BOTH sides whatever is live, and its reset
+ * would strip a value the template declares (a customer `KMSKeyArn` on
+ * `DurableConfig`, which the readback lacked until go-to-k/cdkd#7885). A
+ * member the readback does hold and the desired side lacks is a genuine
  * removal, reset as on a deploy.
  */
 export function withMemberResets(
