@@ -56,7 +56,7 @@ type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBER
 export const MAX_NESTED_UNMEASURED = 721;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 148;
+export const MAX_NESTED_REQUIRED_ONLY = 146;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -1285,8 +1285,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'ReplicationConfiguration.Rules.*.Filter.And.TagFilters.*': REQUIRED_MEMBERS_ONLY,
     'ReplicationConfiguration.Rules.*.Filter.TagFilter': REQUIRED_MEMBERS_ONLY,
     'ReplicationConfiguration.Rules.*.SourceSelectionCriteria': '#7868',
-    'ReplicationConfiguration.Rules.*.SourceSelectionCriteria.ReplicaModifications': REQUIRED_MEMBERS_ONLY,
-    'ReplicationConfiguration.Rules.*.SourceSelectionCriteria.SseKmsEncryptedObjects': REQUIRED_MEMBERS_ONLY,
     'VersioningConfiguration': REQUIRED_MEMBERS_ONLY,
     'WebsiteConfiguration': UNMEASURED_NESTED,
     'WebsiteConfiguration.RedirectAllRequestsTo': UNMEASURED_NESTED,

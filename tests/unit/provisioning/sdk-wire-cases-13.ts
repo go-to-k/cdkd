@@ -1666,6 +1666,19 @@ const BUCKET_CASE: TypeCase = {
         ),
         ...S3_EMPTY_STRUCT_THROWS('Days', 'PartitionedPrefix'),
         ...Object.fromEntries(
+          ['create', 'update-remove'].flatMap((d) =>
+            ['ReplicaModifications', 'SseKmsEncryptedObjects'].map((member) => [
+              `${d}:ReplicationConfiguration.Rules.0.SourceSelectionCriteria.${member}.Status`,
+              {
+                why: `${member}.Status is CloudFormation-required; without it the builder dropped the member and S3 reset it, so the provider refuses it before any call (#7868, ${S3_SRC})`,
+                says: new RegExp(
+                  `SourceSelectionCriteria\\.${member} has no Status`
+                ),
+              },
+            ])
+          )
+        ),
+        ...Object.fromEntries(
           ['create', 'update-remove'].map((d) => [
             `${d}:WebsiteConfiguration.RoutingRules.1.RedirectRule.ReplaceKeyWith`,
             S3_EMPTY_STRUCT('WebsiteConfiguration.RoutingRules[1].RedirectRule'),
