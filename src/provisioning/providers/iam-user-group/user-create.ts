@@ -1,3 +1,4 @@
+import { clearOwnWriteRemovals } from '../../own-write-removals.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   CreateUserCommand,
@@ -136,6 +137,9 @@ export async function createUser(
     properties,
     log
   );
+  // go-to-k/cdkd#7898: a note an earlier update of a same-named user left
+  // behind (it threw before its capture) must not reach this create's capture.
+  clearOwnWriteRemovals('AWS::IAM::User', userName);
 
   // go-to-k/cdkd#4583: set once CreateUser returns, or a replay adopts its own
   // user (#5660); cleared when the partial-create cleanup deleted the user, so

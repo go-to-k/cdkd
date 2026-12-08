@@ -46,7 +46,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
-import { clearOwnWriteRemovals } from '../../../src/provisioning/own-write-removals.js';
+import {
+  clearOwnWriteRemovals,
+  recordOwnWriteRemoval,
+} from '../../../src/provisioning/own-write-removals.js';
 
 const TYPE = 'AWS::IAM::User';
 const PW = 'pw-1';
@@ -333,6 +336,16 @@ describe('readback and drift for a record without the flag', () => {
       restoredObservedProperties: { LoginProfile: { PasswordResetRequired: true } },
     });
     const result = await read('none', { LoginProfile: { Password: PW } });
+    expect(result['LoginProfile']).toEqual({ PasswordResetRequired: true });
+  });
+
+  it("a create drops a note a same-named user's earlier update left behind", async () => {
+    recordOwnWriteRemoval(TYPE, 'alice', 'LoginProfile.PasswordResetRequired', 'false');
+    await new IAMUserGroupProvider().create('User', TYPE, {
+      UserName: 'alice',
+      LoginProfile: { Password: PW },
+    });
+    const result = await read(true, { LoginProfile: { Password: PW } });
     expect(result['LoginProfile']).toEqual({ PasswordResetRequired: true });
   });
 
