@@ -230,7 +230,9 @@ export function parseSubConfigsForCreate(
   const objectLockConfig = properties['ObjectLockConfiguration'] as
     | Record<string, unknown>
     | undefined;
-  if (objectLockConfig) {
+  // `!= null`: a falsy non-object (`0`, `false`) is refused like any other
+  // (go-to-k/cdkd#7868), not skipped.
+  if (objectLockConfig != null) {
     plan.objectLock = parseObjectLockConfiguration(objectLockConfig, replayOnUnusable) ?? null;
   }
   const websiteConfig = properties['WebsiteConfiguration'] as Record<string, unknown> | undefined;

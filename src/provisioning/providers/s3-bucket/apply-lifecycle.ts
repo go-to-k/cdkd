@@ -37,7 +37,7 @@ import {
 } from './shared.js';
 import { maskDeep } from '../../masked-retry-logger.js';
 import { recordLifecycleWrite } from './lifecycle-baseline.js';
-import { refuseEmptyStruct } from './empty-structs.js';
+import { isNonObjectStruct, refuseEmptyStruct } from './empty-structs.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 
 /**
@@ -485,6 +485,19 @@ export function parseBucketEncryption(
     // declaring the block silently kept accepting the type it wanted to
     // refuse — a security-relevant drop, not just a lost setting.
     let blocked = rule['BlockedEncryptionTypes'] as Record<string, unknown> | undefined;
+    // A NON-OBJECT block (`[]`, `'x'`) reads no `EncryptionType` and is left
+    // out the same way, so S3 keeps the live block (go-to-k/cdkd#7868).
+    if (
+      isNonObjectStruct(blocked) &&
+      refuseEmptyStruct(
+        'BucketEncryption.ServerSideEncryptionConfiguration[].BlockedEncryptionTypes',
+        blocked,
+        `BucketEncryption.ServerSideEncryptionConfiguration[${index}].BlockedEncryptionTypes`,
+        onUnusable
+      )
+    ) {
+      blocked = undefined;
+    }
     // A PRESENT block listing no type (`{}` or `EncryptionType: []`) is
     // refused by CloudFormation and by `PutBucketEncryption` alike ("must
     // contain at least one encryption type", issue #7775). Leaving the
@@ -547,7 +560,9 @@ export async function effectiveBucketEncryption(
   if (!desiredRules) return undefined;
   const isNarrowed = (index: number): boolean => {
     const blocked = blockOf(desiredRules, index);
-    return blocked != null && isEmptyBlockedEncryptionTypes(blocked);
+    return (
+      isNonObjectStruct(blocked) || (blocked != null && isEmptyBlockedEncryptionTypes(blocked))
+    );
   };
   if (!desiredRules.some((_rule, index) => isNarrowed(index))) return undefined;
   let liveRules: unknown[] | undefined;

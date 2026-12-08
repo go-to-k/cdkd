@@ -420,6 +420,28 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))(
       expect(writes()).toEqual([]);
     });
 
+    // A non-object reads no member either, so it reached S3 as the empty
+    // struct or was left out. CloudFormation refuses it by schema.
+    describe.each([[[]], ['x'], [true], [false], [0]])('a non-object (%j)', (value) => {
+      const variant = withStruct(row, path, value);
+
+      it('is refused on a template-path update and create, before any write', async () => {
+        await expect(update(variant)).rejects.toThrow(located(path));
+        await expect(create(variant)).rejects.toThrow(located(path));
+        expect(writes()).toEqual([]);
+      });
+
+      it.each([
+        ['a replayed update', () => update(variant, { replayingState: true })],
+        ['drift --revert', () => update(variant, { desiredFromAwsReadback: true })],
+        ['a replayed create', () => create(variant, { replayingState: true })],
+      ])('%s warns instead of throwing', async (_label, run) => {
+        await run();
+        const warned = childLogger.warn.mock.calls.map(([m]) => String(m)).join('\n');
+        expect(warned).toContain(located(path));
+      });
+    });
+
     it.each([
       ['a replayed update', () => update(row, { replayingState: true })],
       ['drift --revert', () => update(row, { desiredFromAwsReadback: true })],

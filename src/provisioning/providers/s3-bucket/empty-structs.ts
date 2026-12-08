@@ -271,9 +271,23 @@ export function declaresNoMember(value: unknown, members: readonly string[]): bo
 }
 
 /**
- * The template-path refusal of a declared `{}` for a struct whose verdict is
- * `refuse`, or `undefined` when `value` is not `{}`. For a caller that reports
- * a refusal rather than throwing it (`versioningOrLoggingRefusal`).
+ * A present value that is not a plain object (`[]`, `'x'`, `true`, `0`).
+ * The builders index it to `undefined` on every member, so it reaches S3 as
+ * the empty struct, or is left out; CloudFormation refuses it by schema.
+ */
+export function isNonObjectStruct(value: unknown): boolean {
+  return value != null && (typeof value !== 'object' || Array.isArray(value));
+}
+
+const shapeOf = (value: unknown): string =>
+  Array.isArray(value) ? 'an array' : `a ${typeof value}`;
+
+/**
+ * The template-path refusal of a struct whose verdict is `refuse`, when it
+ * is not an object ({@link isNonObjectStruct}) or declares none of its
+ * members ({@link declaresNoMember}); `undefined` otherwise. For a caller
+ * that reports a refusal rather than throwing it
+ * (`versioningOrLoggingRefusal`).
  *
  * @param location the struct's path in the template, list indices filled in
  *   (`ReplicationConfiguration.Rules[0].SourceSelectionCriteria`).
@@ -284,17 +298,22 @@ export function emptyStructRefusal(
   location: string
 ): string | undefined {
   const verdict = refusedVerdict(struct);
-  if (!declaresNoMember(value, verdict.members)) return undefined;
+  const problem = isNonObjectStruct(value)
+    ? `is not an object (got ${shapeOf(value)})`
+    : declaresNoMember(value, verdict.members)
+      ? `is empty: it declares none of ${verdict.members.join(', ')}`
+      : undefined;
+  if (problem === undefined) return undefined;
   return (
-    `${location} is empty: it declares none of ${verdict.members.join(', ')}. ` +
+    `${location} ${problem}. ` +
     `CloudFormation refuses this template (${verdict.cfnRefusal}), and sending it would ` +
     `remove the live setting instead; declare a member of the struct, or remove the struct`
   );
 }
 
 /**
- * Refuse a struct whose verdict is `refuse` when it declares none of its
- * members ({@link declaresNoMember}).
+ * Refuse a struct whose verdict is `refuse` when it is not an object or
+ * declares none of its members ({@link emptyStructRefusal}).
  *
  * - A member declared: returns `false` and the builder goes on as before.
  * - None, with no `onUnusable` (a template-path create, or `update()`'s
@@ -313,9 +332,8 @@ export function refuseEmptyStruct(
   if (refusal === undefined) return false;
   if (!onUnusable) throw new Error(refusal);
   onUnusable(
-    `${location} is empty (it declares none of its members), which CloudFormation refuses in ` +
-      `a template. Sending what the ` +
-      `state record was deployed with, which leaves the setting unset`
+    `${location} is empty or not an object, which CloudFormation refuses in a template. ` +
+      `Sending what the state record was deployed with, which leaves the setting unset`
   );
   return true;
 }
