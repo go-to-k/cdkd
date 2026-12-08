@@ -686,6 +686,52 @@ if [ "${RR_RECORDED}" != "1" ]; then
 fi
 echo "[verify] step 4f2 ok: refused, and the record keeps the replica read capacity"
 
+echo "[verify] step 4f3 (go-to-k/cdkd#7872): an emptied index write / replica index read capacity is refused before any call"
+# CloudFormation fails both ("You must specify write AutoScale settings for the
+# global table and each of its GSIs" / "You must specify ReadCapacityUnits or
+# ReadCapacityAutoScalingSettings for each global table replica and each of its
+# GSIs", #7683 batch 7, 2026-12-08). cdkd used to deregister the index's write
+# auto-scaling (write fixed at 5) and set the replica index read to 5.
+GT_7872_TABLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '[.resources | to_entries[] | select(.key | startswith("GsiDeleteRetryTable")) | .value.physicalId][0]')"
+# One literal CDKD_TEST_UPDATE per deploy, so the mode-gated-resource check
+# can read the timeline.
+assert_refused_7872() {
+  local mode="$1" rc="$2" log="$3" needle="$4"
+  if [ "${rc}" -eq 0 ] || ! grep -qF "${needle}" "${log}" \
+    || ! grep -q "Nothing was applied to the table; fix the template value" "${log}"; then
+    tail -30 "${log}" | sed 's/^/  /'
+    rm -f "${log}"
+    echo "[verify] FAIL (#7872): ${mode} was not refused before any call (rc=${rc})" >&2
+    exit 1
+  fi
+  rm -f "${log}"
+}
+LOG_7872="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=drop-index-write ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_7872}" 2>&1
+RC_7872=$?
+set -e
+assert_refused_7872 drop-index-write "${RC_7872}" "${LOG_7872}" \
+  'GlobalSecondaryIndexes busyIdx0: WriteProvisionedThroughputSettings cannot be removed from an index of a table that stays PROVISIONED'
+LOG_7872="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=drop-replica-index-read ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_7872}" 2>&1
+RC_7872=$?
+set -e
+assert_refused_7872 drop-replica-index-read "${RC_7872}" "${LOG_7872}" \
+  "Replicas[].GlobalSecondaryIndexes ${REGION}/busyIdx0: ReadProvisionedThroughputSettings no longer declares a read capacity"
+IDX_TARGETS_7872="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+  --resource-ids "table/${GT_7872_TABLE}/index/busyIdx0" --region "${REGION}" \
+  --query 'length(ScalableTargets[?ScalableDimension==`dynamodb:index:WriteCapacityUnits`])' --output text)"
+IDX_READ_7872="$(aws dynamodb describe-table --table-name "${GT_7872_TABLE}" --region "${REGION}" \
+  --query 'Table.GlobalSecondaryIndexes[?IndexName==`busyIdx0`].ProvisionedThroughput.ReadCapacityUnits | [0]' --output text)"
+if [ "${IDX_TARGETS_7872}" != "1" ] || [ "${IDX_READ_7872}" != "1" ]; then
+  echo "[verify] FAIL (#7872): live changed after the refusals (index write targets ${IDX_TARGETS_7872}, expected 1; index read ${IDX_READ_7872}, expected 1)" >&2
+  exit 1
+fi
+echo "[verify] step 4f3 ok: both refused, index write auto-scaling and replica index read kept"
+
 echo "[verify] step 4g (#5570): a declared DisassociationProtectionEnabled on a single-region table is refused before any call"
 # DynamoDB applies the member only to a replica of a multi-Region (MREC) global
 # table: on this single-region HistoryTable the solo UpdateTable answered

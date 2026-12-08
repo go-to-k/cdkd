@@ -569,10 +569,25 @@ const WRITE_SETTINGS_REMOVED: Throw = {
   why: `a table that stays PROVISIONED needs its write auto-scaling: CloudFormation refuses the removal ("You must specify write AutoScale settings", CloudFormation A/B, go-to-k/cdkd#7538), so it is refused before any call (billing-removal.ts)`,
   says: /cannot be removed from a table that stays PROVISIONED/,
 };
+const INDEX_WRITE_REMOVED: Throw = {
+  why: `an index of a table that stays PROVISIONED needs its write auto-scaling: CloudFormation refuses the removal ("You must specify write AutoScale settings for the global table and each of its GSIs", CloudFormation A/B, go-to-k/cdkd#7872), so it is refused before any call (capacity-removal.ts)`,
+  says: /GlobalSecondaryIndexes gsi: WriteProvisionedThroughputSettings cannot be removed from an index of a table that stays PROVISIONED/,
+};
+const INDEX_READ_EMPTIED: Throw = {
+  why: `an index read block left with no capacity is refused even beside the replica index's own: CloudFormation fails it ("You must specify ReadCapacityUnits or ReadCapacityAutoScalingSettings for each global table replica and each of its GSIs", CloudFormation A/B, go-to-k/cdkd#7872), so it is refused before any call (capacity-removal.ts)`,
+  says: /GlobalSecondaryIndexes gsi: ReadProvisionedThroughputSettings no longer declares a read capacity/,
+};
+const CROSS_REGION_INDEX_READ_REMOVED: Throw = {
+  why: `a cross-region replica index of a PROVISIONED table must keep its read capacity: the index-level read reaches the deploy-region index only, so nothing would be sent and the old capacity kept while the record dropped it; CloudFormation fails the removal when no read covers the replica index ("You must specify ReadCapacityUnits or ReadCapacityAutoScalingSettings for each global table replica and each of its GSIs", CloudFormation A/B, go-to-k/cdkd#7872), so it is refused before any call (capacity-removal.ts); CFn beside an index-level read unmeasured`,
+  says: /Replicas\[\]\.GlobalSecondaryIndexes us-west-2\/gsi: ReadProvisionedThroughputSettings no longer declares a read capacity/,
+};
 const PROVISIONED_THROWS: Record<string, Throw> = {
   ...keyThrows(PROVISIONED_BAG),
   ...pick(PROVISIONED_BAG, [
     [REMOVE, /^WriteProvisionedThroughputSettings(\.WriteCapacityAutoScalingSettings)?$/, WRITE_SETTINGS_REMOVED],
+    [REMOVE, /^GlobalSecondaryIndexes\.0\.WriteProvisionedThroughputSettings(\.WriteCapacityAutoScalingSettings)?$/, INDEX_WRITE_REMOVED],
+    [REMOVE, /^GlobalSecondaryIndexes\.0\.ReadProvisionedThroughputSettings\.ReadCapacityUnits$/, INDEX_READ_EMPTIED],
+    [REMOVE, /^Replicas\.1\.GlobalSecondaryIndexes(\.0(\.IndexName|\.ReadProvisionedThroughputSettings(\.ReadCapacityUnits)?)?)?$/, CROSS_REGION_INDEX_READ_REMOVED],
     [UPD, /^LocalSecondaryIndexes(\..*)?$/, LSI_REFUSED],
     [REMOVE, /^Replicas\.\d+\.ReadProvisionedThroughputSettings(\.(ReadCapacityUnits|ReadCapacityAutoScalingSettings))?$/, REPLICA_READ_REMOVED],
     [/^(create|update-remove)$/, /^Replicas\.0\.KinesisStreamSpecification\.StreamArn$/, {
@@ -591,7 +606,9 @@ const PROVISIONED_SILENT: Record<string, string> = {
     [VARY_ON_UPDATE, /^LocalSecondaryIndexes\./, LSI_VARY],
     [/^(create|create-vary|update-vary)$/, /SeedCapacity$/, SEED],
     [REMOVE, /^BillingMode$/, BILLING_KEPT],
-    [ANY, /^GlobalSecondaryIndexes\.0\.ReadProvisionedThroughputSettings/, GSI_READ_SHADOWED],
+    // The emptied block is refused (INDEX_READ_EMPTIED); the removed one falls back to the replica index's.
+    [/^(?!update-remove$)/, /^GlobalSecondaryIndexes\.0\.ReadProvisionedThroughputSettings/, GSI_READ_SHADOWED],
+    [REMOVE, /^GlobalSecondaryIndexes\.0\.ReadProvisionedThroughputSettings$/, GSI_READ_SHADOWED],
     [/^create$/, /^SSESpecification\.SSEEnabled$/, `an absent SSEEnabled is true (${S}:9514), the declared value`],
     [/^update-add$/, /^SSESpecification\.(SSEEnabled|SSEType)$/, SSE_KEY_PASS],
     [/^update-(remove|vary)$/, /^SSESpecification\.SSEType$/, SSE_KEY_PASS],
@@ -701,6 +718,10 @@ const TABLE_LEVEL_PROVISIONED_THROWS: Record<string, Throw> = {
   ...keyThrows(TABLE_LEVEL_PROVISIONED_BAG),
   ...pick(TABLE_LEVEL_PROVISIONED_BAG, [
     [REMOVE, /^ReadProvisionedThroughputSettings$/, READ_CAPACITY_REMOVED],
+    [REMOVE, /^ReadProvisionedThroughputSettings\.ReadCapacityUnits$/, {
+      why: `a table-level read block left with no capacity is refused, as CloudFormation fails it ("You must specify ReadCapacityUnits or ReadCapacityAutoScalingSettings for each global table replica and each of its GSIs", CloudFormation A/B, go-to-k/cdkd#7872)`,
+      says: /^AWS::DynamoDB::GlobalTable L: ReadProvisionedThroughputSettings no longer declares a read capacity on a table that stays PROVISIONED/,
+    }],
     [/^(create|update-remove)$/, /^Replicas(\.0(\.GlobalTableSettingsReplicationMode)?)?$/, TABLE_LEVEL_READ_NEEDS_MODE],
   ]),
 };
@@ -710,7 +731,6 @@ const TABLE_LEVEL_PROVISIONED_SILENT: Record<string, string> = {
     [/vary$/, /^Replicas\.0\.GlobalTableSettingsReplicationMode$/, MODE_VARY],
     [UPD, /^Replicas\.0\.Region$/, NO_REGION_ENTRY],
     [REMOVE, /^BillingMode$/, BILLING_KEPT],
-    [REMOVE, /^ReadProvisionedThroughputSettings\.ReadCapacityUnits$/, `the block stays declared with no capacity to read, so nothing is sent; the whole block's removal is refused`],
     [REMOVE, /^WriteProvisionedThroughputSettings(\..*)?$/, WRITE_CAPACITY_REMOVED],
     [VARY_ON_UPDATE, /^Replicas\.0\.Region$/, `the varied Region reads as a region added to a literal write side, refused before any call (go-to-k/cdkd#5604), so the vary sees no wire`],
   ]),

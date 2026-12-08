@@ -22,7 +22,6 @@ import {
   toSdkTableSseSpecification,
   toSdkTableSseUpdate,
   extractLocalTableClass,
-  capacityRemovalRefusal,
 } from './replica-shape.js';
 import {
   derivePerCallProvisionedThroughput,
@@ -40,7 +39,7 @@ import {
   liveBillingModeOf,
   staysProvisioned,
 } from './billing-removal.js';
-import { droppedReplicaReadCapacityRefusal } from './update-replicas.js';
+import { capacityRemovalRefusal } from './capacity-removal.js';
 import { toSdkGlobalSecondaryIndexes } from './gsi.js';
 import {
   toSdkReplicaGlobalSecondaryIndexes,
@@ -129,36 +128,15 @@ export async function updatePhasePlan(
   // with the live mode for a table whose record and template declare none
   // (CloudFormation's default is PROVISIONED). Before the first write.
   const liveModeForGuards = liveBillingModeOf(describeResp.Table);
+  // go-to-k/cdkd#7749 / #7872: every replica and replica-index read capacity
+  // too, which needs the deploy region.
   const liveCapacityRemoval = statePath
     ? undefined
-    : capacityRemovalRefusal(properties, previousProperties, liveModeForGuards);
+    : capacityRemovalRefusal(properties, previousProperties, liveModeForGuards, currentRegion);
   if (liveCapacityRemoval !== undefined) {
     throw new ProvisioningError(
       maskSecrets(
         `AWS::DynamoDB::GlobalTable ${logicalId}: ${liveCapacityRemoval}. Nothing was applied ` +
-          `to the table; fix the template value`
-      ),
-      resourceType,
-      logicalId,
-      physicalId
-    );
-  }
-  // go-to-k/cdkd#7749: a replica's read capacity removed from a table that
-  // stays PROVISIONED (CloudFormation fails it; nothing can unset it). Asked
-  // here, with the live mode, so a bag relying on CloudFormation's PROVISIONED
-  // default is caught too. Before the first write.
-  const replicaReadRemoval = statePath
-    ? undefined
-    : droppedReplicaReadCapacityRefusal(
-        properties,
-        previousProperties,
-        currentRegion,
-        liveModeForGuards
-      );
-  if (replicaReadRemoval !== undefined) {
-    throw new ProvisioningError(
-      maskSecrets(
-        `AWS::DynamoDB::GlobalTable ${logicalId}: ${replicaReadRemoval}. Nothing was applied ` +
           `to the table; fix the template value`
       ),
       resourceType,
