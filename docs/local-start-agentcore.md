@@ -82,7 +82,7 @@ requirements.
 | `--sigv4` | off | Sign each forwarded request with AWS SigV4. |
 | `--timeout <ms>` | `120000` | How long the container has to become ready. |
 | `--watch` | off | Reload the container when the source changes. |
-| `--platform <platform>` | `linux/arm64` | `linux/amd64` or `linux/arm64`. |
+| `--platform <platform>` | the runtime's architecture | `linux/amd64` or `linux/arm64`. |
 | `--assume-role [arn]` | off | Run the agent under the runtime's execution role. |
 | `--emulate-role-via <arn>` | — | Role to emulate the execution role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
 | `--no-assume-role` | — | Explicitly keep your own credentials. |
@@ -99,10 +99,18 @@ Notes on these flags:
 - `--sigv4` cannot be combined with `--bearer-token`.
 - `--assume-role` with no value uses the runtime's literal `RoleArn`. Without
   the flag, the agent container gets your own credentials.
-- The default platform is arm64 because deployed AgentCore runtimes are
-  arm64.
+- Without `--platform`, the platform follows the runtime's
+  `CpuConfigurations` `Architecture`: `X86_64` runs as `linux/amd64`, and
+  `ARM64` runs as `linux/arm64`. A runtime that declares no architecture runs
+  as `linux/arm64`, the AWS default. An architecture that is not a literal
+  value also runs as `linux/arm64`, with a warning. The image is built for
+  the same platform, also on a `--watch` rebuild.
 - `--no-pull` has no effect when the image is built locally, and `--no-build`
   has none when the image is pulled.
+- The tag of a locally built image includes the architecture, so
+  `--no-build` never reuses an image built for another platform. When the
+  runtime's architecture changes, run once without `--no-build` so the image
+  for the new platform exists.
 - `--ecr-role-arn` is for an image in another account's ECR registry.
 
 The command also accepts every common flag listed in
