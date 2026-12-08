@@ -26,6 +26,7 @@ import { ThresholdType } from '@aws-sdk/client-ecs';
 import { pascalToCamelCaseKeys } from '../agentcore-case-convert.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
+import { documentFromJsonString } from '../../json-document-member.js';
 import {
   DEPLOYMENT_CONFIG_PRESERVE_KEYS,
   SERVICE_CONNECT_PRESERVE_KEYS,
@@ -84,7 +85,24 @@ export function convertDeploymentConfiguration(
   config?: Record<string, unknown>
 ): DeploymentConfiguration | undefined {
   if (!config) return undefined;
-  return pascalToCamelCaseKeys(config, DEPLOYMENT_CONFIG_PRESERVE_KEYS) as DeploymentConfiguration;
+  const converted = pascalToCamelCaseKeys(
+    config,
+    DEPLOYMENT_CONFIG_PRESERVE_KEYS
+  ) as DeploymentConfiguration;
+  // `HookDetails` is `[string, object]` in the schema and a Smithy document on
+  // the wire: CloudFormation parses the string spelling into the object the
+  // hook target receives, so cdkd does too (go-to-k/cdkd#7878).
+  if (Array.isArray(converted.lifecycleHooks)) {
+    converted.lifecycleHooks = converted.lifecycleHooks.map((hook) =>
+      hook && typeof hook === 'object' && 'hookDetails' in hook
+        ? {
+            ...hook,
+            hookDetails: documentFromJsonString(hook.hookDetails) as typeof hook.hookDetails,
+          }
+        : hook
+    );
+  }
+  return converted;
 }
 
 /**
