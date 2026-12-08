@@ -64,8 +64,10 @@ export class LambdaDurableReplacementStack extends cdk.Stack {
     // go-to-k/cdkd#7885: a customer key on the durable state, so verify.sh can
     // remove it out of band and require `cdkd drift` to report it and
     // `drift --revert` to put it back. Lambda refuses the key unless its key
-    // policy lets Lambda use it (measured us-west-2, 2026-12-09); the alias is
-    // per run so `cleanup` can find a key an interrupted run left.
+    // policy lets the Lambda service principal use it: a grant to the execution
+    // role alone was refused, the scoped service statement below accepted
+    // (measured us-west-2, 2026-12-09). The alias is per run so `cleanup` can
+    // find a key an interrupted run left.
     const keyAlias = process.env.CDKD_TEST_KEY_ALIAS;
     if (keyAlias === undefined || keyAlias === '') {
       throw new Error('CDKD_TEST_KEY_ALIAS must name the key alias (verify.sh sets it per run)');
@@ -87,6 +89,7 @@ export class LambdaDurableReplacementStack extends cdk.Stack {
           'kms:CreateGrant',
         ],
         resources: ['*'],
+        conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
       })
     );
     durableKey.grantEncryptDecrypt(fn);

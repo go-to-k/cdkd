@@ -1,3 +1,10 @@
+import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
+import { getAwsClients } from '../../../utils/aws-clients.js';
+import type { CredentialConfig } from '../../../utils/ambient-client-defaults.js';
+import { clientDefaultsFor } from '../../../utils/ambient-client-defaults.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { getLogger } from '../../../utils/logger.js';
+
 /**
  * go-to-k/cdkd#7885: `readCurrentState` reads two members it used to leave
  * out, `DurableConfig.KMSKeyArn` and `FileSystemConfigs[].S3FilesConfig`. An
@@ -11,22 +18,28 @@
  * baseline's shape proves it legacy (the contract on `canonicalizeDriftPair`):
  *
  * - `DurableConfig.KMSKeyArn`: the template declares a key, which every
- *   capture since the fix holds. It is completed with the DECLARED value, so a
- *   key removed or swapped live stays drift, except where AWS holds a key and
- *   the template names it some other way than its key ARN (an alias ARN reads
- *   back resolved): then with the live key, as the declared spelling can never
- *   equal it. A template-born baseline (no `observedProperties`) holding that
- *   declared alias ARN takes the live key for the same reason.
- * - `FileSystemConfigs[i].S3FilesConfig`: AWS reports it on every S3 Files
- *   mount, declared or not, and never on another mount, so a baseline element
- *   lacking it beside a live element on the same mount holds it in no current
- *   capture. It is completed with the declared `DirectS3Read`, else the live
- *   one.
+ *   capture since the fix holds. It is completed with the declared key's ARN,
+ *   so a key removed or swapped live stays drift. A declared alias ARN reads
+ *   back resolved to its key ARN (measured us-west-2, 2026-12-09), so it is
+ *   resolved first with a read-only `kms:DescribeKey`; a template-born
+ *   baseline (no `observedProperties`) holding the alias takes the resolved
+ *   key ARN too. When the lookup fails, the declared alias is used: the
+ *   difference stays visible, and `drift --revert` sends the alias, which
+ *   Lambda resolves, never an absent key. Known limit: `drift --accept` of a
+ *   live removal of a declared key drops the path from the baseline, which
+ *   then reads as legacy, so the removal stays reported (accept warns that it
+ *   will) until the next deploy captures the function again.
+ * - `FileSystemConfigs[i].S3FilesConfig`: AWS reports it on an S3 Files mount,
+ *   declared or not (`{DirectS3Read: 'AUTO'}` when omitted, go-to-k/cdkd#7683
+ *   batch 7), so a current capture of the same mount (same `Arn` and
+ *   `LocalMountPath`) holds it whenever the live element does. A baseline
+ *   element lacking it beside such a live element is completed with the
+ *   declared `DirectS3Read`, else the live one.
  *
  * Nothing is dropped from the readback, and both inputs come back by identity
  * when nothing applies.
  */
-export function completeLegacyReadbackBaseline(
+export async function completeLegacyReadbackBaseline(
   _resourceType: string,
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>,
@@ -34,9 +47,8 @@ export function completeLegacyReadbackBaseline(
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
   let completed = baseline;
 
-  const durable = completedDurableConfig(
+  const durable = await completedDurableConfig(
     baseline['DurableConfig'],
-    aws['DurableConfig'],
     properties['DurableConfig']
   );
   if (durable !== undefined) completed = { ...completed, DurableConfig: durable };
@@ -48,7 +60,7 @@ export function completeLegacyReadbackBaseline(
   );
   if (mounts !== undefined) completed = { ...completed, FileSystemConfigs: mounts };
 
-  return Promise.resolve({ baseline: completed, aws });
+  return { baseline: completed, aws };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -58,28 +70,47 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** A KMS key ARN (not an alias ARN): the spelling `DurableConfig` reads back. */
 const KMS_KEY_ARN = /^arn:[^:]+:kms:[^:]*:[^:]*:key\/./;
 
-function completedDurableConfig(
+async function completedDurableConfig(
   baseline: unknown,
-  aws: unknown,
   declared: unknown
-): Record<string, unknown> | undefined {
+): Promise<Record<string, unknown> | undefined> {
   if (!isRecord(baseline) || !isRecord(declared)) return undefined;
   const declaredKey = declared['KMSKeyArn'];
   if (typeof declaredKey !== 'string' || declaredKey === '') return undefined;
-  const liveKey = isRecord(aws) ? aws['KMSKeyArn'] : undefined;
-  // AWS holds a key the declared spelling (an alias ARN) can never equal.
-  const resolved =
-    typeof liveKey === 'string' && liveKey !== '' && !KMS_KEY_ARN.test(declaredKey)
-      ? liveKey
-      : undefined;
   const recorded = baseline['KMSKeyArn'];
-  if (recorded == null) return { ...baseline, KMSKeyArn: resolved ?? declaredKey };
   // A template-born baseline (a record with no `observedProperties`) holds the
-  // declared spelling itself.
-  if (resolved !== undefined && recorded === declaredKey) {
-    return { ...baseline, KMSKeyArn: resolved };
+  // declared spelling itself; one that is already a key ARN compares as is.
+  if (recorded != null && (recorded !== declaredKey || KMS_KEY_ARN.test(declaredKey))) {
+    return undefined;
   }
-  return undefined;
+  const key = KMS_KEY_ARN.test(declaredKey)
+    ? declaredKey
+    : ((await resolveKeyArn(declaredKey)) ?? declaredKey);
+  return key === recorded ? undefined : { ...baseline, KMSKeyArn: key };
+}
+
+/**
+ * The key ARN an alias ARN names, by a read-only `DescribeKey` in the alias's
+ * own region; `undefined` when it cannot be read.
+ */
+async function resolveKeyArn(aliasArn: string): Promise<string | undefined> {
+  const region = /^arn:[^:]+:kms:([a-z0-9-]+):/.exec(aliasArn)?.[1];
+  if (region === undefined) return undefined;
+  const credentialConfig =
+    (getAwsClients() as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
+  const client = new KMSClient({ ...clientDefaultsFor(credentialConfig), region });
+  try {
+    const out = await client.send(new DescribeKeyCommand({ KeyId: aliasArn }));
+    const arn = out.KeyMetadata?.Arn;
+    return typeof arn === 'string' && KMS_KEY_ARN.test(arn) ? arn : undefined;
+  } catch (error) {
+    getLogger().debug(
+      `Could not resolve the durable-state key alias: ${describeAwsFailure(error).summary}`
+    );
+    return undefined;
+  } finally {
+    client.destroy();
+  }
 }
 
 function completedFileSystemConfigs(

@@ -11,6 +11,19 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { UpdateFunctionConfigurationCommand } from '@aws-sdk/client-lambda';
 
 const mockSend = vi.fn();
+const mockKmsSend = vi.fn();
+
+// The alias lookup (`DescribeKey`) is the only KMS call the hook makes.
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-kms')>();
+  return {
+    ...actual,
+    KMSClient: class {
+      send = mockKmsSend;
+      destroy(): void {}
+    },
+  };
+});
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
@@ -37,6 +50,7 @@ const TYPE = 'AWS::Lambda::Function';
 const K1 = 'arn:aws:kms:us-west-2:123456789012:key/k1';
 const K2 = 'arn:aws:kms:us-west-2:123456789012:key/k2';
 const ALIAS = 'arn:aws:kms:us-west-2:123456789012:alias/durable';
+const UNREADABLE_ALIAS = 'arn:aws:kms:us-west-2:123456789012:alias/unreadable';
 const S3_AP = 'arn:aws:s3files:us-west-2:123456789012:file-system/fs-1/access-point/fsap-1';
 const EFS_AP = 'arn:aws:elasticfilesystem:us-west-2:123456789012:access-point/fsap-2';
 
@@ -115,6 +129,31 @@ const CASES: Case[] = [
     drift: ['DurableConfig.KMSKeyArn'],
   },
   {
+    name: 'legacy baseline, declared alias ARN, another key live: drift',
+    baseline: { DurableConfig: durable() },
+    aws: { DurableConfig: durable(K2) },
+    properties: { DurableConfig: durable(ALIAS) },
+    drift: ['DurableConfig.KMSKeyArn'],
+  },
+  {
+    // The difference stays visible, and a revert sends the alias, never an absent key.
+    name: 'legacy baseline, declared alias the lookup cannot read: drift on the alias',
+    baseline: { DurableConfig: durable() },
+    aws: { DurableConfig: durable(K1) },
+    properties: { DurableConfig: durable(UNREADABLE_ALIAS) },
+    drift: ['DurableConfig.KMSKeyArn'],
+  },
+  {
+    // A known limit: `drift --accept` of a live key removal drops the path from
+    // the baseline, which then reads as legacy, so the removal is reported
+    // again (accept warns that it will be) until the next deploy captures it.
+    name: 'accepted live removal of a declared key: still drift',
+    baseline: { DurableConfig: durable() },
+    aws: { DurableConfig: durable() },
+    properties: { DurableConfig: durable(K1) },
+    drift: ['DurableConfig.KMSKeyArn'],
+  },
+  {
     name: 'no key declared, one added live: drift',
     baseline: { DurableConfig: durable() },
     aws: { DurableConfig: durable(K1) },
@@ -134,6 +173,13 @@ const CASES: Case[] = [
     aws: { DurableConfig: durable(K1) },
     properties: { DurableConfig: durable(ALIAS) },
     drift: [],
+  },
+  {
+    name: 'template-born baseline holding the declared alias ARN, another key live: drift',
+    baseline: { DurableConfig: durable(ALIAS) },
+    aws: { DurableConfig: durable(K2) },
+    properties: { DurableConfig: durable(ALIAS) },
+    drift: ['DurableConfig.KMSKeyArn'],
   },
   // FileSystemConfigs[].S3FilesConfig
   {
@@ -175,6 +221,37 @@ const CASES: Case[] = [
 ];
 
 describe('Lambda Function legacy readback baselines (go-to-k/cdkd#7885)', () => {
+  beforeEach(() => {
+    mockKmsSend.mockReset();
+    mockKmsSend.mockImplementation((command: { input: { KeyId?: string } }) =>
+      command.input.KeyId === ALIAS
+        ? Promise.resolve({ KeyMetadata: { Arn: K1 } })
+        : Promise.reject(new Error('AccessDeniedException'))
+    );
+  });
+
+  it('looks the alias up read-only, in its own region', async () => {
+    await provider.canonicalizeDriftPair(
+      TYPE,
+      { DurableConfig: durable() },
+      { DurableConfig: durable(K1) },
+      { DurableConfig: durable(ALIAS) }
+    );
+    expect(mockKmsSend).toHaveBeenCalledTimes(1);
+    const command = mockKmsSend.mock.calls[0]![0] as object;
+    expect(command.constructor.name).toBe('DescribeKeyCommand');
+  });
+
+  it('makes no KMS call for a declared key ARN', async () => {
+    await provider.canonicalizeDriftPair(
+      TYPE,
+      { DurableConfig: durable() },
+      { DurableConfig: durable(K1) },
+      { DurableConfig: durable(K1) }
+    );
+    expect(mockKmsSend).not.toHaveBeenCalled();
+  });
+
   for (const c of CASES) {
     it(c.name, async () => {
       expect(await driftPaths(c.baseline, c.aws, c.properties)).toEqual(c.drift);

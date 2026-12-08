@@ -152,6 +152,11 @@ cleanup() {
         --output text 2>/dev/null); do
         aws lambda delete-function --function-name "${leftover}" --region "${REGION}" >/dev/null 2>&1
       done
+      # This run's durable-state key by its id (phase 1a records it), in case a
+      # partial destroy removed its alias; then any run's, by its alias.
+      [ -n "${DURABLE_KEY:-}" ] &&
+        aws kms schedule-key-deletion --key-id "${DURABLE_KEY}" --pending-window-in-days 7 \
+          --region "${REGION}" >/dev/null 2>&1
       # The durable-state key of this or an earlier run, found by its alias.
       for alias in $(aws kms list-aliases --region "${REGION}" \
         --query "Aliases[?starts_with(AliasName, '${KEY_ALIAS_PREFIX}')].AliasName" \
