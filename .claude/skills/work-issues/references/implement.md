@@ -73,7 +73,7 @@ done                                                               # RIGHT
 - **Count the population BEFORE the fix, assert it afterwards** — a checker's
   UNGATED class (`unresolved`) included, asserted by the END STATE, not its
   verdict (#6928). A fix REMOVING
-  a behaviour owes a second count: the assertions that it happens, which stay green when it stops (§8-d).
+  a behaviour also counts the assertions that it happens (§8-d).
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).
@@ -137,12 +137,12 @@ teardown): work inside it, or re-install one calling the original
 on a KNOWN-dirty case before trusting a zero; deploy each type CDK-DEFAULT, no
 optional names (#6676). Watch for newest-N not the RANGE, one needle for
 subjects spelling their own, `--query 'length(...)'` (per PAGE). #7683 A/Bs drop
-ONE member per v2 step (CFn rolls back on one refusal, #7777; a sole optional
-member is v2 `{}`, #7770). Record a refusal only from a cdkd log with AWS's
-error (a dropped required member fails `CfnInclude`'s synth: grep logs for
-`CfnSynthesisError`, #7810). The harness pins a CURRENT `aws-cdk-lib` and
-asserts synthesized Properties == input after EVERY synth: a stale L1 drops
-unknown nested members (4 false-DECISION lanes, #7883).
+ONE member per v2 step (CFn rolls back on one refusal, #7777); a struct whose
+ONLY member is optional is v2 `{}` (#7770). Record a refusal only from a cdkd
+log with AWS's error (a dropped required member fails `CfnInclude`'s synth: the
+parent greps all lanes' logs for `CfnSynthesisError`, #7810). Pin a CURRENT
+`aws-cdk-lib`; assert synthesized Properties == input after EVERY synth: a stale
+L1 drops unknown nested members (4 false-DECISION lanes, #7883).
 
 ### 5-e. Mutation probes
 

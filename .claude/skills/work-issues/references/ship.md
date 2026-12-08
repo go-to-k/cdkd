@@ -58,7 +58,7 @@ normalize, #6852); the parent appends them per `/run-integ` step 11 (normalize,
 commit) after its own push (#6610) —
 names only fixtures `ls tests/integration/` lists in the PR's OWN repo, PASTES `/run-integ` step 5's block
 with its `<region>` / `<bucket>` filled — PASTES, never names
-(`STATE_BUCKET` dropped five times, #5150, #6852, #7538) —
+(launchers dropped `STATE_BUCKET` 4x, a brief NAMING it a 5th: #5150, #6852, #7538) —
 for the runner to run AS WRITTEN and UNWRAPPED in ONE launch call per fixture (its `wait` works only in the
 shell that ran the `&`), never step 5's SET loop (zsh leaves `set -- $p` unsplit;
 the brief QUOTES this ban, #6438) under the budget the PARENT computed with that block, named per
@@ -68,7 +68,7 @@ verdict from that fixture's stdout file's `verify.sh rc=` line
 every wait it started (integ, rx, CI) exits (#7506) — and stop every
 background Monitor before the final report (#5413), bans attribution
 lines in the ledger commit (#5104), sets no env var beyond `AWS_REGION`,
-`STATE_BUCKET` and what the fixture's `verify.sh` header documents, keeps logs, scripts in a lane-unique `<scratch>/<lane>/` (#7883: two runners shared `run1.log`), relaunches (stdout under a NEW name, `.run2.log`; never `rm` by glob)
+`STATE_BUCKET` and what the fixture's `verify.sh` header documents, keeps its logs and scripts in a lane-unique `<scratch>/<lane>/` (#7883: two runners shared `run1.log`), relaunches (stdout under a NEW name, `.run2.log`; never `rm` by glob)
 only after `pgrep -f verify.sh`
 plus each PID's cwd (`lsof -a -p <pid> -d cwd`) shows no `tests/integration/<fixture>` (#5695), and STOPs on an unreadable state record (`/run-integ` step 7). A FAIL names the file EMITTING its message (`grep -rlF` a `${}`-free fragment over `src/`
 and the fixture): the PR is blamed when that file is in its diff — unless that file
@@ -110,11 +110,11 @@ first; the lane then rebases and re-runs (#6782).
 ### Flatten, then rebase
 
 **FLATTEN BEFORE YOU REBASE — the default step, not a remedy.** Every integ lane adds
-a ledger row at the same place (and a `specs/tla/*.tla` citation list, e.g.
-`CdkdObservedRestore.tla`'s, #7538), so a per-commit rebase re-conflicts on each
+a ledger row at the same place (and a `specs/tla/*.tla` citation list,
+#7538), so a per-commit rebase re-conflicts on each
 commit; squash merges mean flattening loses nothing. Both rewrite a PUSHED branch,
 so FIRST push plainly until `git rev-list origin/<branch>..HEAD` is empty (a
-denied plain push is re-authorized, never routed round through the arm). Then,
+denied plain push is re-authorized, never routed through the arm). Then,
 when the harness denies the `git reset`, the rebase or the `--force-with-lease`
 push, take §7's MERGE ARM from `origin/<branch>` (#4327) in
 `<LANE_TREE>` by literal path:
