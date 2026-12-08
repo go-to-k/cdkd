@@ -360,6 +360,75 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
+    it('a rollback revert keeps a type the snapshot shows though the failed deploy declared it and the restored template does not', async () => {
+      // #7507: the snapshot is what AWS held; the failed side's declared list
+      // must not drop it. After a put (Mode omitted) it is added back; with
+      // no put (the body unchanged) it is live and must not be removed.
+      for (const [desiredBody, failedBody, expected] of [
+        [body([], '1'), body([], '2'), [{ op: 'add', path: '/binaryMediaTypes/image~1x' }]],
+        [body([], '1'), body([], '1'), []],
+      ] as const) {
+        mockSend.mockReset();
+        answer([], []);
+        await provider.update(
+          'Api',
+          'api-1',
+          REST_API,
+          { Name: 'a', Body: desiredBody },
+          { Name: 'a', Body: failedBody, BinaryMediaTypes: ['image/x'] },
+          replay({ Name: 'a', BinaryMediaTypes: ['image/x'] })
+        );
+        expect(patchOps('UpdateRestApiCommand')).toEqual(expected);
+      }
+    });
+
+    it('a rollback revert still removes a type the failed deploy declared that the snapshot lacks', async () => {
+      mockSend.mockImplementation((command: Command) =>
+        Promise.resolve(
+          command.constructor.name === 'PutRestApiCommand' ? { id: 'api-1', name: 'a' } : {}
+        )
+      );
+      await provider.update(
+        'Api',
+        'api-1',
+        REST_API,
+        { Name: 'a', Body: body([], '1') },
+        { Name: 'a', Body: body([], '1'), BinaryMediaTypes: ['image/x'] },
+        replay({ Name: 'a', BinaryMediaTypes: [] })
+      );
+      // No put (the body is unchanged): the reset arm removes it.
+      expect(commands('PutRestApiCommand')).toHaveLength(0);
+      expect(patchOps('UpdateRestApiCommand')).toEqual([
+        { op: 'remove', path: '/binaryMediaTypes/image~1x' },
+      ]);
+    });
+
+    it('names the types a failed patch leaves cleared after the put, with the command to add them back', async () => {
+      mockSend.mockImplementation((command: Command) =>
+        command.constructor.name === 'UpdateRestApiCommand'
+          ? Promise.reject(new Error('TooManyRequests'))
+          : Promise.resolve(
+              command.constructor.name === 'GetRestApiCommand'
+                ? { id: 'api-1', name: 'a', binaryMediaTypes: ['image/png'] }
+                : { id: 'api-1', name: 'a' }
+            )
+      );
+      await expect(
+        provider.update(
+          'Api',
+          'api-1',
+          REST_API,
+          { Name: 'a', Body: body([], '2') },
+          { Name: 'a', Body: body(['image/png'], '1') }
+        )
+      ).rejects.toThrow(/TooManyRequests/);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const message = String(warn.mock.calls[0]?.[0]);
+      expect(message).toContain('image/png');
+      expect(message).toContain('update-rest-api --rest-api-id api-1');
+      expect(message).toContain('op=add,path=/binaryMediaTypes/image~1png');
+    });
+
     it('an explicit Mode reads nothing first and holds nothing', async () => {
       for (const mode of ['overwrite', 'merge']) {
         mockSend.mockReset();

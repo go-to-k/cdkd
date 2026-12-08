@@ -239,7 +239,7 @@ if [ "${CANARY_CACHE}" != "true" ] || [ -z "${CANARY_DEP}" ]; then
   exit 1
 fi
 echo "    canarySettings delivered (percentTraffic=10, override flag=canary, useStageCache=true, deploymentId=${CANARY_DEP})"
-MS_P1="$(printf '%s' "${STAGE_JSON}" | jq -c '.methodSettings["*/*"] | {metricsEnabled, throttlingBurstLimit, throttlingRateLimit}')"
+MS_P1="$(printf '%s' "${STAGE_JSON}" | jq -c '.methodSettings["*/*"] | {metricsEnabled, throttlingBurstLimit: (.throttlingBurstLimit | floor), throttlingRateLimit: (.throttlingRateLimit | floor)}')"
 if [ "${MS_P1}" != '{"metricsEnabled":true,"throttlingBurstLimit":20,"throttlingRateLimit":10}' ]; then
   echo "FAIL: issue #7869 baseline — the method setting is ${MS_P1}, expected metrics on, burst 20, rate 10" >&2
   exit 1
@@ -411,7 +411,7 @@ fi
 # go-to-k/cdkd#7869: phase 2 dropped MetricsEnabled and ThrottlingBurstLimit
 # from the kept method-setting entry (its rate limit changes 10 -> 11);
 # CloudFormation keeps both (before the fix cdkd reset them to false / 5000).
-MS_P2="$(printf '%s' "${STAGE_JSON_P2}" | jq -c '.methodSettings["*/*"] | {metricsEnabled, throttlingBurstLimit, throttlingRateLimit}')"
+MS_P2="$(printf '%s' "${STAGE_JSON_P2}" | jq -c '.methodSettings["*/*"] | {metricsEnabled, throttlingBurstLimit: (.throttlingBurstLimit | floor), throttlingRateLimit: (.throttlingRateLimit | floor)}')"
 if [ "${MS_P2}" != '{"metricsEnabled":true,"throttlingBurstLimit":20,"throttlingRateLimit":11}' ]; then
   echo "FAIL: issue #7869 — the method setting after its members were dropped is ${MS_P2}, expected metricsEnabled true and throttlingBurstLimit 20 kept, rate limit 11 (CloudFormation keeps dropped members)" >&2
   exit 1

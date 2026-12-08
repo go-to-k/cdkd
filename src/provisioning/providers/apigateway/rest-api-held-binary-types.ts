@@ -1,7 +1,9 @@
-import { GetRestApiCommand } from '@aws-sdk/client-api-gateway';
+import { GetRestApiCommand, type PatchOperation } from '@aws-sdk/client-api-gateway';
 import type { ApiGatewayProvider } from '../apigateway-provider.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import type { KeepMode } from './removal-restore.js';
+import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 
 function isStringList(value: unknown): value is string[] {
   return (
@@ -9,17 +11,55 @@ function isStringList(value: unknown): value is string[] {
   );
 }
 
+export function isJsonText(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The `x-amazon-apigateway-binary-media-types` an inline `Body` (an object or
+ * JSON text) declares; empty for YAML, an S3 definition, or none.
+ */
+export function definitionBinaryMediaTypes(body: unknown): Set<string> {
+  let definition: unknown = body;
+  if (typeof body === 'string') {
+    if (!isJsonText(body)) return new Set();
+    definition = JSON.parse(body);
+  }
+  const types =
+    definition !== null && typeof definition === 'object' && !Array.isArray(definition)
+      ? (definition as Record<string, unknown>)['x-amazon-apigateway-binary-media-types']
+      : undefined;
+  return new Set(
+    Array.isArray(types) ? types.filter((t): t is string => typeof t === 'string') : []
+  );
+}
+
 /** A definition whose binary media types cdkd cannot read (the drift reader's rule). */
 function definitionUnreadable(properties: Readonly<Record<string, unknown>>): boolean {
   const body = properties['Body'];
-  if (properties['BodyS3Location'] != null) return true;
-  if (typeof body !== 'string') return false;
-  try {
-    JSON.parse(body);
-    return false;
-  } catch {
-    return true;
-  }
+  return properties['BodyS3Location'] != null || (typeof body === 'string' && !isJsonText(body));
+}
+
+/**
+ * go-to-k/cdkd#7869 (the #7507 rule): on a rollback revert, the binary media
+ * types the restored record OBSERVED, which the revert must leave live
+ * whatever the failed deploy declared; `undefined` when there is no such
+ * reading, or it is unusable, or the restored definition is one the reader
+ * cannot see into (it then keeps only the declared types).
+ */
+export function restoredBinaryMediaTypes(
+  properties: Readonly<Record<string, unknown>>,
+  mode: KeepMode
+): string[] | undefined {
+  if (mode.kind !== 'replay' || definitionUnreadable(properties)) return undefined;
+  const snapshot = mode.restoredObservedProperties;
+  const observed = snapshot?.['BinaryMediaTypes'];
+  return snapshot !== undefined && isStringList(observed) ? [...observed] : undefined;
 }
 
 /**
@@ -47,11 +87,8 @@ export async function binaryMediaTypesHeldAcrossPut(
   label: string
 ): Promise<string[]> {
   if (mode.kind === 'readback') return [];
-  if (mode.kind === 'replay' && !definitionUnreadable(properties)) {
-    const snapshot = mode.restoredObservedProperties;
-    const observed = snapshot?.['BinaryMediaTypes'];
-    if (snapshot !== undefined && isStringList(observed)) return [...observed];
-  }
+  const restored = restoredBinaryMediaTypes(properties, mode);
+  if (restored !== undefined) return restored;
   const resp = await this.apiGatewayClient.send(new GetRestApiCommand({ restApiId }));
   const live = resp.binaryMediaTypes ?? [];
   if (mode.kind === 'replay' && live.length > 0) {
@@ -63,4 +100,35 @@ export async function binaryMediaTypesHeldAcrossPut(
     );
   }
   return [...live];
+}
+
+/**
+ * go-to-k/cdkd#7869: the update's patch failed after the `overwrite` put
+ * cleared the binary media types it was putting back (`held`). A rollback
+ * reverts them from the snapshot; a `--no-rollback` deploy leaves them gone,
+ * so name each one and the command that adds it back.
+ */
+export function warnLostHeldTypes(
+  log: Pick<MaskedLogSinks, 'warn' | 'mask'>,
+  label: string,
+  restApiId: string,
+  held: readonly string[],
+  patchOperations: readonly PatchOperation[]
+): void {
+  const lost = held.filter((t) =>
+    patchOperations.some((op) => op.op === 'add' && op.path === `/binaryMediaTypes/${segment(t)}`)
+  );
+  if (lost.length === 0) return;
+  const aws = pasteableAwsCommand(log.mask);
+  const ops = lost.map((t) => `op=add,path=/binaryMediaTypes/${segment(t)}`).join(' ');
+  log.warn(
+    `${label}: the OpenAPI put cleared the binary media types ${lost.join(', ')} and putting ` +
+      `them back failed. A rollback restores them; otherwise add them back with: ` +
+      aws`aws apigateway update-rest-api --rest-api-id ${restApiId} --patch-operations ${ops}`.render()
+  );
+}
+
+/** RFC 6901 escape for one JSON Pointer segment (`image/png` -> `image~1png`). */
+function segment(value: string): string {
+  return value.replace(/~/g, '~0').replace(/\//g, '~1');
 }
