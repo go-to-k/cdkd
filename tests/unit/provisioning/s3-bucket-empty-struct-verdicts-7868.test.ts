@@ -457,6 +457,60 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))(
       });
     });
 
+    // An object member missing one of ITS required members (`{}`, or the
+    // member `null`) is skipped by the builder too. `nested-required.ts`
+    // counts a `null` as present and never runs on a replay, so the refusal
+    // must cover both shapes on every path. Derived from the schema.
+    const requiredShapes = objectMembers.flatMap((member) =>
+      (schema.nestedRequired[`${path.replaceAll('[]', '')}.${member}`] ?? []).flatMap((req) => [
+        [member, req, {}],
+        [member, req, { [req]: null }],
+      ])
+    ) as Array<[string, string, Bag]>;
+    describe.each(requiredShapes)(
+      'an object member %s without its required %s (%j)',
+      (member, req, memberValue) => {
+        const variants = [
+          withStruct(row, path, { [member]: memberValue }),
+          ...objectMembers
+            .filter((m) => m !== member)
+            .map((sibling) =>
+              withStruct(row, path, {
+                [member]: memberValue,
+                [sibling]: sibling.endsWith('Prefix') ? {} : { Status: 'Enabled' },
+              })
+            ),
+        ];
+
+        it('is refused on a template-path update and create, before any write', async () => {
+          for (const variant of variants) {
+            await expect(update(variant)).rejects.toThrow(`${located(path)}.${member} has no ${req}`);
+            await expect(create(variant)).rejects.toThrow(`${located(path)}.${member} has no ${req}`);
+          }
+          expect(writes()).toEqual([]);
+        });
+
+        it.each([
+          ['a replayed update', { replayingState: true }, 'update'],
+          ['drift --revert', { desiredFromAwsReadback: true }, 'update'],
+          ['a replayed create', { replayingState: true }, 'create'],
+        ] as const)('%s warns and still deploys', async (_label, context, mode) => {
+          for (const variant of variants) {
+            await (mode === 'update' ? update(variant, context) : create(variant, context));
+          }
+          expect(writes()).toContain(row.wire[0]);
+          const warned = childLogger.warn.mock.calls.map(([m]) => String(m)).join('\n');
+          expect(warned).toContain(located(path));
+        });
+      }
+    );
+
+    it('derives a required-member case for every refuse row that has one', () => {
+      if (path === 'ReplicationConfiguration.Rules[].SourceSelectionCriteria') {
+        expect(requiredShapes.length).toBe(4);
+      }
+    });
+
     // A non-object reads no member either, so it reached S3 as the empty
     // struct or was left out. CloudFormation refuses it by schema.
     describe.each([[[]], ['x'], [true], [false], [0]])('a non-object (%j)', (value) => {

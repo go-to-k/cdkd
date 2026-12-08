@@ -35,6 +35,8 @@
  *   row pins today's request until that fix changes it.
  */
 
+import { NESTED_REQUIRED } from '../../nested-required.generated.js';
+
 /**
  * The go-to-k/cdkd#7868 CloudFormation/cdkd A/B (us-west-2, 2026-12-08): an
  * update from a populated struct to `{}`. CloudFormation also refused `{}` on
@@ -282,6 +284,25 @@ export function declaresNoMember(value: unknown, members: readonly string[]): bo
 }
 
 /**
+ * The first object member of `struct` that is a plain object but leaves one
+ * of its schema-required members unset (absent or `null`), with that member.
+ */
+function missingRequiredMember(
+  struct: RefusedEmptyStruct,
+  value: Record<string, unknown> | null | undefined
+): { member: string; required: string } | undefined {
+  const required = NESTED_REQUIRED.get('AWS::S3::Bucket');
+  for (const member of refusedVerdict(struct).objectMembers) {
+    const declared = value?.[member];
+    if (declared == null || isNonObjectStruct(declared)) continue;
+    const needs = required?.get(`${struct.replaceAll('[]', '')}.${member}`) ?? [];
+    const unset = needs.find((name) => (declared as Record<string, unknown>)[name] == null);
+    if (unset !== undefined) return { member, required: unset };
+  }
+  return undefined;
+}
+
+/**
  * A present value that is not a plain object (`[]`, `'x'`, `true`, `0`).
  * The builders index it to `undefined` on every member, so it reaches S3 as
  * the empty struct, or is left out; CloudFormation refuses it by schema.
@@ -317,16 +338,25 @@ export function emptyStructRefusal(
     : verdictMembers.find((member) =>
         isNonObjectStruct((value as Record<string, unknown> | null | undefined)?.[member])
       );
+  // An object member missing one of ITS required members (`{}`,
+  // `{Status: null}`) is skipped by the builder the same way. On the template
+  // path `nested-required.ts` refuses an ABSENT key first, but it counts a
+  // `null` value as present, and a replay never runs it.
+  const unusable = isNonObjectStruct(value)
+    ? undefined
+    : missingRequiredMember(struct, value as Record<string, unknown> | null | undefined);
   const [where, problem] = isNonObjectStruct(value)
     ? [location, `is not an object (got ${shapeOf(value)})`]
-    : badMember !== undefined
-      ? [
-          `${location}.${badMember}`,
-          `is not an object (got ${shapeOf((value as Record<string, unknown>)[badMember])})`,
-        ]
-      : declaresNoMember(value, verdict.members)
-        ? [location, `is empty: it declares none of ${verdict.members.join(', ')}`]
-        : [location, undefined];
+    : unusable !== undefined
+      ? [`${location}.${unusable.member}`, `has no ${unusable.required}`]
+      : badMember !== undefined
+        ? [
+            `${location}.${badMember}`,
+            `is not an object (got ${shapeOf((value as Record<string, unknown>)[badMember])})`,
+          ]
+        : declaresNoMember(value, verdict.members)
+          ? [location, `is empty: it declares none of ${verdict.members.join(', ')}`]
+          : [location, undefined];
   if (problem === undefined) return undefined;
   return (
     `${where} ${problem}. ` +
