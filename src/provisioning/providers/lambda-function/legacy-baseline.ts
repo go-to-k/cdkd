@@ -5,6 +5,7 @@ import {
 } from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 
 /**
  * go-to-k/cdkd#7885: `readCurrentState` reads two members it used to leave
@@ -126,9 +127,7 @@ async function describeKeyArn(aliasArn: string): Promise<string | undefined> {
     return typeof arn === 'string' && KMS_KEY_ARN.test(arn) ? arn : undefined;
   } catch (error) {
     getLogger().warn(
-      `Could not resolve the KMS alias ${aliasArn} that a Lambda DurableConfig declares ` +
-        `(kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias ` +
-        `itself, so it reports the key the function holds as different until the lookup succeeds.`
+      safeMsg`Could not resolve the KMS alias ${aliasArn} that a Lambda DurableConfig declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the function holds as different until the lookup succeeds.`
     );
     return undefined;
   } finally {
