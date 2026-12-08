@@ -53,7 +53,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 729;
+export const MAX_NESTED_UNMEASURED = 725;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 148;
@@ -498,20 +498,17 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AttributeDefinitions.*': REQUIRED_MEMBERS_ONLY,
     'GlobalSecondaryIndexes.*': '#7683',
     'GlobalSecondaryIndexes.*.ReadOnDemandThroughputSettings': UNMEASURED_NESTED,
-    'GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.WarmThroughput': '#7683',
     'GlobalSecondaryIndexes.*.WriteOnDemandThroughputSettings': UNMEASURED_NESTED,
-    'GlobalSecondaryIndexes.*.WriteProvisionedThroughputSettings': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration': '#7683',
     'ReadOnDemandThroughputSettings': UNMEASURED_NESTED,
-    'ReadProvisionedThroughputSettings': UNMEASURED_NESTED,
     'Replicas.*': UNMEASURED_NESTED,
     'Replicas.*.ContributorInsightsSpecification': '#7683',
     'Replicas.*.GlobalSecondaryIndexes.*': '#7683',
     'Replicas.*.GlobalSecondaryIndexes.*.ContributorInsightsSpecification': UNMEASURED_NESTED,
     'Replicas.*.GlobalSecondaryIndexes.*.ReadOnDemandThroughputSettings': UNMEASURED_NESTED,
-    'Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings': UNMEASURED_NESTED,
+    'Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings': '#7872',
     'Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings': UNMEASURED_NESTED,
     'Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration': '#7683',
     'Replicas.*.KinesisStreamSpecification': '#7683',

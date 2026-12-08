@@ -1,5 +1,3 @@
-import { staysProvisioned, type BillingMode } from './billing-removal.js';
-import { TABLE_READ_PROVISIONED_KEY } from './replica-shape.js';
 import {
   UpdateTableCommand,
   type UpdateReplicationGroupMemberAction,
@@ -494,69 +492,5 @@ function declaresReplicaMember(replica: unknown, member: string): boolean {
     replica !== null &&
     typeof replica === 'object' &&
     (replica as Record<string, unknown>)[member] !== undefined
-  );
-}
-
-/**
- * The refusal for a replica whose `ReadProvisionedThroughputSettings` the
- * template removed while the table stays PROVISIONED, or `undefined`
- * (go-to-k/cdkd#7749). CloudFormation fails the update for the deploy-region
- * replica and a cross-region one alike ("You must specify ReadCapacityUnits or
- * ReadCapacityAutoScalingSettings for each global table replica and each of
- * its GSIs when BillingMode is Provisioned", measured 2026-12-05), and
- * DynamoDB has no call that drops a replica's capacity: cdkd used to send
- * nothing, keep the old capacity and record the removal. A replica the
- * top-level read block still covers (the legacy fallback, deploy region only) has
- * lost nothing. Asked with the live mode: a bag that declares no
- * `BillingMode` relies on CloudFormation's PROVISIONED default.
- */
-export function droppedReplicaReadCapacityRefusal(
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
-  currentRegion: string,
-  liveMode: BillingMode
-): string | undefined {
-  if (!staysProvisioned(properties, previousProperties, liveMode)) return undefined;
-  if (previousProperties['BillingMode'] === 'PAY_PER_REQUEST') return undefined;
-  // The legacy top-level read block covers the deploy-region replica only.
-  const topLevelCovers = declaresReadCapacity(properties[TABLE_READ_PROVISIONED_KEY]);
-  const byRegion = (bag: Record<string, unknown>): Map<string, Record<string, unknown>> => {
-    const out = new Map<string, Record<string, unknown>>();
-    for (const entry of Array.isArray(bag['Replicas']) ? (bag['Replicas'] as unknown[]) : []) {
-      const replica = asRecord(entry);
-      const region = replica?.['Region'];
-      if (replica !== undefined && typeof region === 'string') out.set(region, replica);
-    }
-    return out;
-  };
-  const previous = byRegion(previousProperties);
-  const dropped = [...byRegion(properties)]
-    .filter(
-      ([region, replica]) =>
-        !declaresReadCapacity(replica[TABLE_READ_PROVISIONED_KEY]) &&
-        !(topLevelCovers && region === currentRegion) &&
-        declaresReadCapacity(previous.get(region)?.[TABLE_READ_PROVISIONED_KEY])
-    )
-    .map(([region]) => region);
-  if (dropped.length === 0) return undefined;
-  return (
-    `Replicas ${dropped.join(', ')}: ReadProvisionedThroughputSettings no longer declares a read capacity, but every ` +
-    `replica of a PROVISIONED table must declare its read capacity (CloudFormation fails the ` +
-    `same update). Keep the replica's ReadCapacityUnits or ReadCapacityAutoScalingSettings`
-  );
-}
-
-/**
- * Whether a `ReadProvisionedThroughputSettings` block declares a read
- * capacity: `ReadCapacityUnits` or `ReadCapacityAutoScalingSettings`. An empty
- * block declares none, and CloudFormation fails it like a removed one
- * (measured 2026-12-05, go-to-k/cdkd#7749).
- */
-function declaresReadCapacity(block: unknown): boolean {
-  const record = asRecord(block);
-  return (
-    record !== undefined &&
-    (record['ReadCapacityUnits'] !== undefined ||
-      record['ReadCapacityAutoScalingSettings'] !== undefined)
   );
 }
