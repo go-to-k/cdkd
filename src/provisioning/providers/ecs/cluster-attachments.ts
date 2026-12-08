@@ -233,10 +233,15 @@ export async function waitForOwnCapacityProviderPut(
     const details = (a.details ?? []).map((d) => `${d.name ?? '?'}=${d.value ?? ''}`).join(', ');
     return `${a.type ?? 'attachment'} ${a.id ?? ''} ${a.status ?? ''}${details ? ` (${details})` : ''}`.trim();
   });
-  const reason = failed.length > 0 ? `: ${log.mask(failed.join('; '))}` : '';
+  // go-to-k/cdkd#7864: the attachments' AWS details to debug, as
+  // `clusterSettleFailure` below does (#2319).
+  const reason = describeAwsStatusReason({ message: failed.join('; ') }, '');
+  if (reason.redacted) {
+    log.debug(`ECS cluster ${log.value(cluster)} failed attachments: ${reason.detail}`);
+  }
   throw markNonRetryable(
     new ProvisioningError(
-      `ECS cluster ${logicalIdShown(logicalId)} (${log.value(cluster)}): PutClusterCapacityProviders ended with the capacity provider attachments UPDATE_FAILED${reason}. ` +
+      `ECS cluster ${logicalIdShown(logicalId)} (${log.value(cluster)}): PutClusterCapacityProviders ended with the capacity provider attachments UPDATE_FAILED${reason.redacted ? ` (${reason.summary.trim()})` : ''}. ` +
         'Check the capacity providers the template names (an Auto Scaling group provider needs its group and the ECS service-linked role), fix them, then re-run.',
       CLUSTER_TYPE,
       logicalId,

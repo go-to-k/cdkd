@@ -44,6 +44,7 @@ import {
   RUNTIME_WAIT_POLL_MS,
 } from '../../../src/provisioning/providers/agentcore-runtime/wait.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 import { createdBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { attributesAfterUpdate } from '../../../src/deployment/recorded-identity-attributes.js';
 import {
@@ -89,7 +90,7 @@ function answer(
           }
           // An `undefined` entry is a read answering without a status.
           const status = deleting.shift();
-          return { agentRuntimeId: ID, agentRuntimeArn: ARN, status };
+          return { agentRuntimeId: ID, agentRuntimeArn: ARN, status, ...extra };
         }
         const next = queue.length > 1 ? queue.shift()! : queue[0]!;
         if (next instanceof Error) throw next;
@@ -154,6 +155,15 @@ describe('AgentCoreRuntimeProvider status waits (go-to-k/cdkd#6490)', () => {
       expect(createdBeforeFailure(error, 'Rt', TYPE)).toBeUndefined();
       expect(debug.mock.calls.some(([m]) => String(m).includes('secret-ish reason text'))).toBe(true);
       expect(sent().filter((c) => c === 'CreateAgentRuntimeCommand')).toHaveLength(1);
+    });
+
+    it('points at --verbose, never at GetAgentRuntime on the runtime it retires (go-to-k/cdkd#7864)', async () => {
+      answer(['CREATE_FAILED'], { failureReason: 'The runtime failed its health check.' });
+      const error = await provider.create('Rt', TYPE, PROPS).catch((e: unknown) => e);
+      expect((error as Error).message).toContain(VERBOSE_POINTER);
+      expect((error as Error).message).not.toContain('GetAgentRuntime');
+      expect((error as Error).message).not.toContain('health check');
+      expect(sent().at(-1)).toBe('DeleteAgentRuntimeCommand');
     });
 
     it('masks the failureReason it logs', async () => {
@@ -221,7 +231,7 @@ describe('AgentCoreRuntimeProvider status waits (go-to-k/cdkd#6490)', () => {
       ]);
       expect(mockSend.mock.calls[2]![0].input).toEqual({ agentRuntimeId: ID });
       expect((error as Error).message).toBe(
-        `BedrockAgentCore Runtime Rt (${ID}) entered CREATE_FAILED during create; its failureReason (GetAgentRuntime) says why`
+        `BedrockAgentCore Runtime Rt (${ID}) entered CREATE_FAILED during create. AWS reported no failureReason.`
       );
       expect(isMarkedNonRetryable(error)).toBe(true);
     });
@@ -490,6 +500,14 @@ describe('AgentCoreRuntimeProvider status waits (go-to-k/cdkd#6490)', () => {
       await expect(provider.delete('Rt', ID, TYPE)).rejects.toThrow(
         /reached DELETE_FAILED after its delete was accepted/
       );
+    });
+
+    it("puts DELETE_FAILED's failureReason in debug and points at it (go-to-k/cdkd#7864)", async () => {
+      answer(['READY'], { failureReason: 'ENI still attached' }, ['DELETING', 'DELETE_FAILED']);
+      const error = await provider.delete('Rt', ID, TYPE).catch((e: unknown) => e);
+      expect((error as Error).message).toContain(VERBOSE_POINTER);
+      expect((error as Error).message).not.toContain('ENI still attached');
+      expect(debug.mock.calls.some(([m]) => String(m).includes('ENI still attached'))).toBe(true);
     });
   });
 });

@@ -16,7 +16,7 @@ import {
   type EnablePrefixForIpv6SourceNatEnum,
   type EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isTruthyCfnBoolean } from '../../data-delete-intent.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
@@ -399,8 +399,16 @@ export async function waitForCapacityReservationProvisioned(
     }
     const failed = zones.find((z) => z.State?.Code === 'failed');
     if (failed) {
+      // go-to-k/cdkd#7864: AWS's State.Reason to debug (#2319).
+      const reason = describeAwsStatusReason(
+        { message: failed.State?.Reason },
+        'AWS reported no reason.'
+      );
+      if (reason.redacted) {
+        this.logger.debug(`Capacity reservation for ${logicalId} failure: ${reason.detail}`);
+      }
       throw new Error(
-        `Capacity reservation for ${logicalId} failed in ${failed.AvailabilityZone ?? 'an availability zone'}: ${failed.State?.Reason ?? 'no reason reported'}`
+        `Capacity reservation for ${logicalId} failed in ${failed.AvailabilityZone ?? 'an availability zone'}. ${reason.summary}`
       );
     }
     if (zones.length === 0 || zones.every((z) => z.State?.Code === 'provisioned')) {

@@ -14,7 +14,11 @@ import {
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
-import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-text.js';
+import {
+  describeAwsFailure,
+  describeAwsStatusReason,
+  verbosePointerTail,
+} from '../../utils/aws-failure-text.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { deployReplaceCommand } from '../../utils/pasteable-command.js';
 import {
@@ -405,9 +409,19 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         const verdict = endpointWaitVerdict(last);
         if (verdict === 'settled' && last !== undefined) return last;
         if (verdict === 'failed') {
+          // go-to-k/cdkd#7864: AWS's LastError to debug, its code into the
+          // message (#2319).
+          const reason = describeAwsStatusReason(
+            { code: last?.LastError?.Code, message: last?.LastError?.Message },
+            ''
+          );
+          if (reason.redacted) {
+            this.logger.debug(mask(`VPC endpoint ${endpointId} LastError: ${reason.detail}`));
+          }
           throw markNonRetryable(
             new ProvisioningError(
-              safeMsg`VPC endpoint ${logicalId} (${endpointId}) is ${endpointState(last) ?? 'unknown'}, so it will not become available`,
+              safeMsg`VPC endpoint ${logicalId} (${endpointId}) is ${endpointState(last) ?? 'unknown'}, so it will not become available` +
+                (reason.redacted ? `. ${reason.summary}` : ''),
               VPC_ENDPOINT_TYPE,
               logicalId,
               endpointId
@@ -726,29 +740,40 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     // its network interfaces hold its subnets and security groups, so their
     // deletes, and the VPC's, fail with DependencyViolation. CloudFormation's
     // delete handler also waits (it holds ec2:DescribeVpcEndpoints).
+    let lastError: VpcEndpoint['LastError'];
     await waitForGoneAfterDelete({
       what: `VPC endpoint ${physicalId}`,
       resourceType,
       describe: async () => {
         const endpoint = await this.describe(physicalId);
+        lastError = endpoint?.LastError;
         const state = endpointState(endpoint);
         if (endpoint === undefined || state === 'deleted') return undefined;
         return state ?? 'unknown';
       },
       consequence:
         'AWS finishes the delete on its side; until it does, its network interfaces keep its subnets and security groups from being deleted.',
-      failedStatus: (status) =>
-        status === 'failed'
-          ? markNonRetryable(
-              new ProvisioningError(
-                safeMsg`VPC endpoint ${logicalId} (${physicalId}) entered the failed state while deleting.` +
-                  verbosePointerTail(),
-                resourceType,
-                logicalId,
-                physicalId
-              )
-            )
-          : undefined,
+      failedStatus: (status) => {
+        if (status !== 'failed') return undefined;
+        // go-to-k/cdkd#7864: the pointer below names AWS's LastError, so
+        // debug must carry it.
+        const reason = describeAwsStatusReason(
+          { code: lastError?.Code, message: lastError?.Message },
+          ''
+        );
+        if (reason.redacted) {
+          this.logger.debug(safeMsg`VPC endpoint ${physicalId} LastError: ${reason.detail}`);
+        }
+        return markNonRetryable(
+          new ProvisioningError(
+            safeMsg`VPC endpoint ${logicalId} (${physicalId}) entered the failed state while deleting.` +
+              (reason.redacted ? ` ${reason.summary}` : verbosePointerTail()),
+            resourceType,
+            logicalId,
+            physicalId
+          )
+        );
+      },
       logger: this.logger,
       pollIntervalMs: this.endpointWait.deletePollIntervalMs,
       maxWaitMs: this.endpointWait.deleteTimeoutMs,
