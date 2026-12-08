@@ -136,7 +136,7 @@ export async function liveBinaryMediaTypesWithoutPut(
 /**
  * go-to-k/cdkd#7869: the update's patch failed after the `overwrite` put
  * cleared the binary media types it was putting back (`held`). A rollback
- * reverts them from the snapshot; a `--no-rollback` deploy leaves them gone,
+ * reverts them only from a usable snapshot; a `--no-rollback` deploy leaves them gone,
  * so name each one and the command that adds it back.
  */
 export function warnLostHeldTypes(
@@ -154,7 +154,8 @@ export function warnLostHeldTypes(
   const ops = lost.map((t) => `op=add,path=/binaryMediaTypes/${segment(t)}`).join(' ');
   log.warn(
     `${label}: the OpenAPI put cleared the binary media types ${lost.join(', ')} and putting ` +
-      `them back failed. A rollback restores them; otherwise add them back with: ` +
+      `them back failed. A rollback restores them only from a recorded pre-deploy reading; ` +
+      `otherwise add them back with: ` +
       aws`aws apigateway update-rest-api --rest-api-id ${restApiId} --patch-operations ${ops}`.render()
   );
 }
