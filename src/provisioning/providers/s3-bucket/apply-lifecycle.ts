@@ -574,11 +574,14 @@ export async function effectiveBucketEncryption(
   };
 }
 
-/** `BlockedEncryptionTypes` naming no type: `EncryptionType` absent or `[]`. */
+/**
+ * `BlockedEncryptionTypes` naming no type: `EncryptionType` absent, `null`
+ * (read as absent, go-to-k/cdkd#7868) or `[]`.
+ */
 function isEmptyBlockedEncryptionTypes(blocked: unknown): boolean {
-  if (typeof blocked !== 'object' || Array.isArray(blocked)) return false;
+  if (typeof blocked !== 'object' || blocked === null || Array.isArray(blocked)) return false;
   const types = (blocked as Record<string, unknown>)['EncryptionType'];
-  return types === undefined || (Array.isArray(types) && types.length === 0);
+  return types == null || (Array.isArray(types) && types.length === 0);
 }
 
 /** {@link parseBucketEncryption}'s result: the Put request minus `Bucket`. */

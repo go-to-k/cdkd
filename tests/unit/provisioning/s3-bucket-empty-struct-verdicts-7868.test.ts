@@ -74,6 +74,11 @@ interface Row {
   wire: [command: string, read: (input: Input) => unknown];
   /** A `clear` row's request, per path (`undefined`: no such command). */
   cleared?: { update: unknown; create: unknown };
+  /**
+   * A `refuse` row: what a replay sends at `wire` -- the request a pre-fix
+   * binary sent for the same record (`undefined`: the struct is left out).
+   */
+  replayed?: unknown;
 }
 
 const ret = { Mode: 'GOVERNANCE', Days: 1 };
@@ -138,6 +143,7 @@ const ROWS: Record<EmptyStruct, Row> = {
     wire: ['PutBucketEncryptionCommand', (i) => i.ServerSideEncryptionConfiguration.Rules[0]],
   },
   'BucketEncryption.ServerSideEncryptionConfiguration[].BlockedEncryptionTypes': {
+    replayed: undefined,
     v1: sse({
       ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' },
       BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] },
@@ -155,6 +161,7 @@ const ROWS: Record<EmptyStruct, Row> = {
     cleared: { update: {}, create: undefined },
   },
   'LoggingConfiguration.TargetObjectKeyFormat': {
+    replayed: undefined,
     v1: logging({ TargetObjectKeyFormat: { PartitionedPrefix: { PartitionDateSource: 'EventTime' } } }),
     v2: logging({ TargetObjectKeyFormat: {} }),
     wire: ['PutBucketLoggingCommand', keyFormat],
@@ -179,6 +186,7 @@ const ROWS: Record<EmptyStruct, Row> = {
     wire: ['PutBucketNotificationConfigurationCommand', (i) => i.NotificationConfiguration],
   },
   'ObjectLockConfiguration': {
+    replayed: { ObjectLockEnabled: 'Enabled' },
     v1: lock({ Rule: { DefaultRetention: ret } }),
     v2: { ObjectLockEnabled: true, ObjectLockConfiguration: {} },
     wire: ['PutObjectLockConfigurationCommand', (i) => i.ObjectLockConfiguration],
@@ -188,6 +196,7 @@ const ROWS: Record<EmptyStruct, Row> = {
     },
   },
   'ObjectLockConfiguration.Rule': {
+    replayed: undefined,
     v1: lock({ Rule: { DefaultRetention: ret } }),
     v2: lock({ Rule: {} }),
     wire: ['PutObjectLockConfigurationCommand', (i) => i.ObjectLockConfiguration.Rule],
@@ -201,6 +210,7 @@ const ROWS: Record<EmptyStruct, Row> = {
     ],
   },
   'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold': {
+    replayed: {},
     v1: lock({ Rule: { DefaultRetention: { ...ret, DefaultEventHold: { Days: 1 } } } }),
     v2: lock({ Rule: { DefaultRetention: { ...ret, DefaultEventHold: {} } } }),
     wire: [
@@ -241,6 +251,7 @@ const ROWS: Record<EmptyStruct, Row> = {
     wire: ['PutBucketReplicationCommand', (i) => replRule(i).Filter.And],
   },
   'ReplicationConfiguration.Rules[].SourceSelectionCriteria': {
+    replayed: undefined,
     v1: repl({ SourceSelectionCriteria: { ReplicaModifications: { Status: 'Enabled' } } }),
     v2: repl({ SourceSelectionCriteria: {} }),
     wire: ['PutBucketReplicationCommand', (i) => replRule(i).SourceSelectionCriteria],
@@ -251,6 +262,7 @@ const ROWS: Record<EmptyStruct, Row> = {
     wire: ['PutBucketWebsiteCommand', (i) => i.WebsiteConfiguration],
   },
   'WebsiteConfiguration.RoutingRules[].RedirectRule': {
+    replayed: {},
     v1: site({ RedirectRule: { HostName: 'example.com' } }),
     v2: site({ RedirectRule: {} }),
     wire: ['PutBucketWebsiteCommand', (i) => i.WebsiteConfiguration.RoutingRules[0].Redirect],
@@ -264,7 +276,11 @@ const ROWS: Record<EmptyStruct, Row> = {
 
 const schema = JSON.parse(
   readFileSync(new URL('../../fixtures/cfn-schemas/AWS-S3-Bucket.json', import.meta.url), 'utf8')
-) as { propertyShapes: Record<string, string>; nestedRequired: Record<string, string[]> };
+) as {
+  propertyShapes: Record<string, string>;
+  nestedRequired: Record<string, string[]>;
+  nestedPropertyPaths: Record<string, string[]>;
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -324,6 +340,20 @@ describe('the population is every required-free object struct of the schema', ()
     expect(Object.keys(ROWS).sort()).toEqual(derived);
   });
 
+  it("lists every schema member of each refused struct, so the refusal reads them all", () => {
+    for (const [path, verdict] of S3_EMPTY_STRUCT_VERDICTS) {
+      if (verdict.kind !== 'refuse') continue;
+      const [top, ...rest] = path.replaceAll('[]', '').split('.');
+      const prefix = rest.length === 0 ? '' : `${rest.join('.')}.`;
+      const children = (schema.nestedPropertyPaths[top!] ?? [])
+        .filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('.'))
+        .map((p) => p.slice(prefix.length))
+        .sort();
+      expect(children.length).toBeGreaterThan(0);
+      expect([...verdict.members].sort()).toEqual(children);
+    }
+  });
+
   it('cites evidence for every verdict', () => {
     for (const verdict of S3_EMPTY_STRUCT_VERDICTS.values()) {
       expect(verdict.evidence).toMatch(/#\d+|schema/);
@@ -336,16 +366,57 @@ const entries = [...S3_EMPTY_STRUCT_VERDICTS].map(
 );
 const struct = (path: string): string => path.split('.').at(-1)!.replace('[]', '');
 
+/**
+ * The struct's location in a row's bag, every list index 0. Every refusal
+ * and warning names it (#7775's `BlockedEncryptionTypes` keeps its own
+ * wording after it).
+ */
+const located = (path: string): string => path.replaceAll('[]', '[0]');
+
+/** What the SDK serializes: an `undefined` member is never sent. */
+const sentForm = (value: unknown): unknown =>
+  value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+
+/** `row.v2` with the refused struct replaced by `value`. */
+const withStruct = (row: Row, path: string, value: unknown): Row => {
+  const v2 = structuredClone(row.v2);
+  const segments = path.split('.');
+  let node: Bag = v2;
+  for (const [i, segment] of segments.entries()) {
+    const key = segment.replace('[]', '');
+    if (i === segments.length - 1) {
+      node[key] = value;
+    } else {
+      const next = node[key];
+      node = (segment.endsWith('[]') ? (next as Bag[])[0] : next) as Bag;
+    }
+  }
+  return { ...row, v2 };
+};
+
 describe.each(entries.filter(([, v]) => v.kind === 'refuse'))(
   'refuse: %s: {}',
-  (path, _verdict, row) => {
+  (path, verdict, row) => {
     it('a template-path update throws before any write', async () => {
-      await expect(update(row)).rejects.toThrow(struct(path));
+      await expect(update(row)).rejects.toThrow(located(path));
       expect(writes()).toEqual([]);
     });
 
     it('a template-path create throws before CreateBucket', async () => {
-      await expect(create(row)).rejects.toThrow(struct(path));
+      await expect(create(row)).rejects.toThrow(located(path));
+      expect(writes()).toEqual([]);
+    });
+
+    // The builders read only the schema's members, so an unknown key or a
+    // null member reaches S3 as the empty struct. CloudFormation refuses both.
+    const members = verdict.kind === 'refuse' ? verdict.members : [];
+    it.each([
+      ['an unknown key only', { Bogus: 1 }],
+      ['a null member', { [members[0]!]: null }],
+    ])('%s is refused too, on update and create', async (_label, value) => {
+      const variant = withStruct(row, path, value);
+      await expect(update(variant)).rejects.toThrow(located(path));
+      await expect(create(variant)).rejects.toThrow(located(path));
       expect(writes()).toEqual([]);
     });
 
@@ -353,14 +424,30 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))(
       ['a replayed update', () => update(row, { replayingState: true })],
       ['drift --revert', () => update(row, { desiredFromAwsReadback: true })],
       ['a replayed create', () => create(row, { replayingState: true })],
-    ])('%s warns and still deploys', async (_label, run) => {
+    ])('%s warns and sends what a pre-fix binary sent', async (_label, run) => {
       await run();
-      expect(writes()).toContain(row.wire[0]);
+      const { found, value } = wireOf(row);
+      expect(found).toBe(true);
+      expect('replayed' in row).toBe(true);
+      expect(sentForm(value)).toStrictEqual(row.replayed);
       const warned = childLogger.warn.mock.calls.map(([m]) => String(m)).join('\n');
-      expect(warned).toContain(struct(path));
+      expect(warned).toContain(located(path));
     });
   }
 );
+
+it('names the list index of the refused struct', async () => {
+  const row = ROWS['ReplicationConfiguration.Rules[].SourceSelectionCriteria'];
+  const v2 = structuredClone(row.v2) as { ReplicationConfiguration: { Rules: Bag[] } };
+  const [first] = v2.ReplicationConfiguration.Rules;
+  v2.ReplicationConfiguration.Rules = [
+    { ...first, SourceSelectionCriteria: { ReplicaModifications: { Status: 'Enabled' } } },
+    { ...first, Id: 'r1', Priority: 2, SourceSelectionCriteria: {} },
+  ];
+  await expect(update({ ...row, v2 })).rejects.toThrow(
+    'ReplicationConfiguration.Rules[1].SourceSelectionCriteria is empty'
+  );
+});
 
 describe.each(entries.filter(([, v]) => v.kind === 'forward'))(
   'forward: %s: {}',
@@ -373,7 +460,7 @@ describe.each(entries.filter(([, v]) => v.kind === 'forward'))(
       const { found, value } = wireOf(row);
       expect(found).toBe(true);
       expect(value).toBeDefined();
-      expect(value).toEqual({});
+      expect(sentForm(value)).toStrictEqual({});
     });
   }
 );

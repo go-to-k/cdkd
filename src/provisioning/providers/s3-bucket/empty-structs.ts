@@ -35,13 +35,20 @@
  *   row pins today's request until that fix changes it.
  */
 
-/** The go-to-k/cdkd#7868 CloudFormation/cdkd A/B (us-west-2, 2026-12-08). */
+/**
+ * The go-to-k/cdkd#7868 CloudFormation/cdkd A/B (us-west-2, 2026-12-08): an
+ * update from a populated struct to `{}`. CloudFormation also refused `{}` on
+ * a CREATE for `ObjectLockConfiguration`, `Rule` and `RedirectRule`, so a
+ * refusal fires on both paths.
+ */
 const A_B = '#7868 A/B';
 
 /** One struct's verdict. `evidence` cites the CloudFormation measurement. */
 export type EmptyStructVerdict =
   | {
       readonly kind: 'refuse';
+      /** Every member the schema gives the struct. */
+      readonly members: readonly string[];
       readonly evidence: string;
       readonly cfnRefusal: string;
     }
@@ -74,6 +81,7 @@ const VERDICT_ROWS = [
     'BucketEncryption.ServerSideEncryptionConfiguration[].BlockedEncryptionTypes',
     {
       kind: 'refuse',
+      members: ['EncryptionType'],
       evidence: '#7775',
       cfnRefusal: 'it must contain at least one encryption type',
     },
@@ -90,6 +98,7 @@ const VERDICT_ROWS = [
     'LoggingConfiguration.TargetObjectKeyFormat',
     {
       kind: 'refuse',
+      members: ['PartitionedPrefix', 'SimplePrefix'],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'its early validation requires SimplePrefix or PartitionedPrefix',
     },
@@ -119,6 +128,7 @@ const VERDICT_ROWS = [
     'ObjectLockConfiguration',
     {
       kind: 'refuse',
+      members: ['ObjectLockEnabled', 'Rule'],
       evidence: `${A_B}: cdkd removed the default retention`,
       cfnRefusal: 'S3 answers MalformedXML',
     },
@@ -127,6 +137,7 @@ const VERDICT_ROWS = [
     'ObjectLockConfiguration.Rule',
     {
       kind: 'refuse',
+      members: ['DefaultRetention'],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'S3 answers MalformedXML',
     },
@@ -142,6 +153,7 @@ const VERDICT_ROWS = [
     'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold',
     {
       kind: 'refuse',
+      members: ['Days', 'Years'],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'S3 answers MalformedXML',
     },
@@ -185,6 +197,7 @@ const VERDICT_ROWS = [
     'ReplicationConfiguration.Rules[].SourceSelectionCriteria',
     {
       kind: 'refuse',
+      members: ['ReplicaModifications', 'SseKmsEncryptedObjects'],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'S3 answers "SourceSelectionCriteria cannot be empty"',
     },
@@ -200,6 +213,13 @@ const VERDICT_ROWS = [
     'WebsiteConfiguration.RoutingRules[].RedirectRule',
     {
       kind: 'refuse',
+      members: [
+        'HostName',
+        'HttpRedirectCode',
+        'Protocol',
+        'ReplaceKeyPrefixWith',
+        'ReplaceKeyWith',
+      ],
       evidence: `${A_B}: cdkd applied an empty Redirect`,
       cfnRefusal:
         'its handler requires one of HostName, HttpRedirectCode, Protocol, ReplaceKeyPrefixWith, ReplaceKeyWith',
@@ -229,19 +249,25 @@ export const S3_EMPTY_STRUCT_VERDICTS: ReadonlyMap<EmptyStruct, EmptyStructVerdi
 );
 
 /** A refused struct's CloudFormation refusal, for the message. */
-function refusalOf(struct: RefusedEmptyStruct): string {
+function refusedVerdict(
+  struct: RefusedEmptyStruct
+): Extract<EmptyStructVerdict, { kind: 'refuse' }> {
   const verdict = S3_EMPTY_STRUCT_VERDICTS.get(struct);
-  return verdict?.kind === 'refuse' ? verdict.cfnRefusal : 'it refuses the empty struct';
+  if (verdict?.kind !== 'refuse') throw new Error(`${struct} has no refuse verdict`);
+  return verdict;
 }
 
-/** `{}`: a plain object with no own key. */
-export function isEmptyStruct(value: unknown): boolean {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === 0
-  );
+/**
+ * A plain object declaring none of `members` with a value: `{}`, but also a
+ * struct holding only an unknown key (a typo in an `addPropertyOverride`) or
+ * a `null` member. The builders read only the schema's members, so each of
+ * those reaches S3 as the empty struct; CloudFormation refuses all of them
+ * (the schema allows no other property).
+ */
+export function declaresNoMember(value: unknown, members: readonly string[]): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const struct = value as Record<string, unknown>;
+  return members.every((member) => struct[member] == null);
 }
 
 /**
@@ -257,22 +283,24 @@ export function emptyStructRefusal(
   value: unknown,
   location: string
 ): string | undefined {
-  if (!isEmptyStruct(value)) return undefined;
+  const verdict = refusedVerdict(struct);
+  if (!declaresNoMember(value, verdict.members)) return undefined;
   return (
-    `${location} is empty ({}). CloudFormation refuses this template ` +
-    `(${refusalOf(struct)}), and sending it would remove the live ` +
-    `setting instead; declare a member of the struct, or remove the struct`
+    `${location} is empty: it declares none of ${verdict.members.join(', ')}. ` +
+    `CloudFormation refuses this template (${verdict.cfnRefusal}), and sending it would ` +
+    `remove the live setting instead; declare a member of the struct, or remove the struct`
   );
 }
 
 /**
- * Refuse a declared `{}` for a struct whose verdict is `refuse`.
+ * Refuse a struct whose verdict is `refuse` when it declares none of its
+ * members ({@link declaresNoMember}).
  *
- * - Not `{}`: returns `false` and the builder goes on as before.
- * - `{}` with no `onUnusable` (a template-path create, or `update()`'s
+ * - A member declared: returns `false` and the builder goes on as before.
+ * - None, with no `onUnusable` (a template-path create, or `update()`'s
  *   no-write probe): throws a plain `Error`, which `create()` / `update()`
  *   wrap with the logical id before any AWS call.
- * - `{}` with `onUnusable` (a state replay or `drift --revert`): warns and
+ * - None, with `onUnusable` (a state replay or `drift --revert`): warns and
  *   returns `true`; the builder then sends what a pre-fix binary sent.
  */
 export function refuseEmptyStruct(
@@ -285,7 +313,8 @@ export function refuseEmptyStruct(
   if (refusal === undefined) return false;
   if (!onUnusable) throw new Error(refusal);
   onUnusable(
-    `${location} is empty ({}), which CloudFormation refuses in a template. Sending what the ` +
+    `${location} is empty (it declares none of its members), which CloudFormation refuses in ` +
+      `a template. Sending what the ` +
       `state record was deployed with, which leaves the setting unset`
   );
   return true;

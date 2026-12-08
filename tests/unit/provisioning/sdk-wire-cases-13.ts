@@ -1136,7 +1136,7 @@ const S3_EMPTY_BLOCKED_ENCRYPTION_TYPES: Throw = {
 /** Removing a struct's last member leaves `{}`, which CloudFormation refuses (#7868). */
 const S3_EMPTY_STRUCT = (struct: string): Throw => ({
   why: `${struct} left empty is refused by CloudFormation, and sent empty it would remove the live setting, so the provider refuses it before any call (#7868, ${S3_SRC})`,
-  says: new RegExp(`${struct.replace(/[.[\]]/g, '\\$&')} is empty \\(\\{\\}\\)`),
+  says: new RegExp(`${struct.replace(/[.[\]]/g, '\\$&')} is empty: it declares none of`),
 });
 
 /** The `{}` removals both object-lock / key-format shapes reach (#7868). */

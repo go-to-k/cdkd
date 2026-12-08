@@ -278,7 +278,7 @@ if CDKD_TEST_UPDATE=true CDKD_TEST_SUSPEND=true CDKD_TEST_EMPTY_RULE=true node "
   cat "${PHASE2C_LOG}" >&2
   exit 1
 fi
-if ! sed $'s/\x1b\\[[0-9;]*m//g' "${PHASE2C_LOG}" | grep -qF "ObjectLockConfiguration.Rule is empty ({})"; then
+if ! sed $'s/\x1b\\[[0-9;]*m//g' "${PHASE2C_LOG}" | grep -qF "ObjectLockConfiguration.Rule is empty: it declares none of DefaultRetention"; then
   echo "FAIL: the Rule: {} deploy failed without cdkd's empty-struct refusal (#7868):" >&2
   cat "${PHASE2C_LOG}" >&2
   exit 1
