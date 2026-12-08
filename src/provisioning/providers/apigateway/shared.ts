@@ -193,7 +193,7 @@ export interface CfnStageMethodSetting {
  * camelCase of the CFn name (used by the drift readback).
  */
 export const METHOD_SETTING_PATCH_FIELDS: ReadonlyArray<{
-  cfnKey: keyof CfnStageMethodSetting & string;
+  cfnKey: keyof CfnStageMethodSetting;
   patchSuffix: string;
   responseKey: string;
 }> = [
@@ -259,21 +259,31 @@ export function methodSettingKey(setting: CfnStageMethodSetting): string {
  *     (`replace` both adds and changes a method-setting override)
  *   - an entry present in both with NO fields dropped: `replace` only the
  *     changed fields
- *   - an entry present in both with a field DROPPED: `remove /{key}` then
+ *   - an entry present in both with a field DROPPED, `keepDroppedFields`
+ *     true (a template update, a rollback revert): nothing for that field.
+ *     CloudFormation keeps the live value of a member an entry drops while
+ *     the entry stays, and changes only the member a template changes (real
+ *     CloudFormation A/B, go-to-k/cdkd#7869: metrics, throttling and caching
+ *     members kept; the logging members are unmeasured, since setting them
+ *     needs an account CloudWatch role, and follow the same handler)
+ *   - the same with `keepDroppedFields` false (a `cdkd drift --revert`,
+ *     whose readback baseline holds no such field): `remove /{key}` then
  *     `replace` every remaining specified field — API Gateway REJECTS a
  *     field-level `remove` (`remove <key>/throttling/rateLimit` fails with
  *     "Cannot remove method setting ... because there is no method setting
  *     for this method"), while whole-key remove followed by field replaces
  *     in the SAME UpdateStage call applies sequentially (both verified live
- *     2026-07-03), so the dropped field reverts to its default (CFn
- *     absent-field semantics)
+ *     2026-07-03), so the dropped field reverts to its default
  *   - an entry present only in `previous`: `remove /{key}` — drops every
- *     override for that method path at once (CFn absent-entry semantics)
+ *     override for that method path at once, as CloudFormation removes an
+ *     entry the list drops (go-to-k/cdkd#7869) and a whole removed list
+ *     (go-to-k/cdkd#7538)
  * Values are rendered as strings (the UpdateStage wire format).
  */
 export function buildMethodSettingsPatchOps(
   previous: CfnStageMethodSetting[] | undefined,
-  next: CfnStageMethodSetting[] | undefined
+  next: CfnStageMethodSetting[] | undefined,
+  keepDroppedFields = false
 ): Array<{ op: 'replace' | 'remove'; path: string; value?: string }> {
   const ops: Array<{ op: 'replace' | 'remove'; path: string; value?: string }> = [];
   const prevByKey = new Map((previous ?? []).map((s) => [methodSettingKey(s), s]));
@@ -288,6 +298,7 @@ export function buildMethodSettingsPatchOps(
   for (const [key, setting] of nextByKey) {
     const prevSetting = prevByKey.get(key);
     const fieldDropped =
+      !keepDroppedFields &&
       prevSetting !== undefined &&
       METHOD_SETTING_PATCH_FIELDS.some(
         ({ cfnKey }) => prevSetting[cfnKey] !== undefined && setting[cfnKey] === undefined

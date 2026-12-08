@@ -29,8 +29,9 @@ import type { Construct } from 'constructs';
  *   TracingEnabled and Description REMOVED. CloudFormation keeps all four
  *   (go-to-k/cdkd#7538, real A/B), so cdkd sends nothing for them. The
  *   companion change: CanarySetting kept with PercentTraffic 10 -> 25 and
- *   the StageVariableOverrides key dropped (per-key
- *   `remove /canarySettings/stageVariableOverrides/flag`). The block also
+ *   the StageVariableOverrides key dropped, which CloudFormation keeps
+ *   (go-to-k/cdkd#7869), as it keeps a method-setting member dropped while
+ *   its entry stays (MetricsEnabled, ThrottlingBurstLimit). The block also
  *   drops DeploymentId and UseStageCache (true); CloudFormation keeps both
  *   (go-to-k/cdkd#7776), where cdkd used to send `false` and an empty
  *   deployment id that API Gateway refuses.
@@ -169,6 +170,17 @@ export class ApigwStagePropsStack extends cdk.Stack {
       // band and expect Tags drift (an undeclared, empty-captured key is not
       // compared by design).
       tags: [{ key: 'cdkdIntegStage', value: 'original' }],
+      // go-to-k/cdkd#7869: phase 2 drops MetricsEnabled and
+      // ThrottlingBurstLimit while the entry stays (its rate limit changes);
+      // CloudFormation keeps both live values.
+      methodSettings: [
+        {
+          resourcePath: '/*',
+          httpMethod: '*',
+          throttlingRateLimit: isUpdate ? 11 : 10,
+          ...(isUpdate ? {} : { metricsEnabled: true, throttlingBurstLimit: 20 }),
+        },
+      ],
       ...(isRemoval
         ? {}
         : {

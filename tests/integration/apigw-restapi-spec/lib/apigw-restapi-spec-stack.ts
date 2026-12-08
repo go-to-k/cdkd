@@ -17,10 +17,11 @@ function mockGet(): Record<string, unknown> {
   };
 }
 
-function spec(title: string, paths: string[]): Record<string, unknown> {
+function spec(title: string, paths: string[], binaryTypes: string[] = []): Record<string, unknown> {
   return {
     openapi: '3.0.1',
     info: { title, version: '1' },
+    ...(binaryTypes.length > 0 && { 'x-amazon-apigateway-binary-media-types': binaryTypes }),
     paths: Object.fromEntries(paths.map((p) => [p, mockGet()])),
   };
 }
@@ -37,7 +38,9 @@ function spec(title: string, paths: string[]): Record<string, unknown> {
  *
  * - `Inline`: `SpecRestApi` with an INLINE `Body` and no `Name` (the import
  *   names the API from the definition's title). Phase 2 drops `/b`, adds `/c`
- *   (an `overwrite` put deletes `/b`) and declares `BinaryMediaTypes`.
+ *   (an `overwrite` put deletes `/b`) and declares `BinaryMediaTypes`. Its
+ *   definition drops the phase-1 `image/jpeg` binary media type, which
+ *   CloudFormation keeps with `Mode` omitted (go-to-k/cdkd#7869).
  * - `FromAsset`: `SpecRestApi` from an asset (`BodyS3Location`), REGIONAL.
  *   Phase 2 replaces the asset (`/x` -> `/y`) with `Mode: merge`, so `/x`
  *   stays.
@@ -61,7 +64,9 @@ export class ApigwRestApiSpecStack extends cdk.Stack {
 
     const inline = new apigw.SpecRestApi(this, 'Inline', {
       apiDefinition: apigw.ApiDefinition.fromInline(
-        spec(`${this.stackName}-inline`, isUpdate ? ['/a', '/c'] : ['/a', '/b'])
+        isUpdate
+          ? spec(`${this.stackName}-inline`, ['/a', '/c'])
+          : spec(`${this.stackName}-inline`, ['/a', '/b'], ['image/jpeg'])
       ),
       deploy: true,
       cloudWatchRole: false,

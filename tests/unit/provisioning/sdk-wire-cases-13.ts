@@ -21,6 +21,7 @@ import {
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
+import { METHOD_SETTING_PATCH_FIELDS } from '../../../src/provisioning/providers/apigateway/shared.js';
 import { CognitoUserPoolProvider } from '../../../src/provisioning/providers/cognito-provider.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import {
@@ -319,18 +320,6 @@ const APIGW_STAGE_CASE: TypeCase = {
       notNames: '/variables/V1',
     },
     {
-      path: ['CanarySetting', 'StageVariableOverrides', 'O1'],
-      command: 'UpdateStageCommand',
-      names: 'stageVariableOverrides/O1',
-      notNames: 'stageVariableOverrides/O2',
-    },
-    {
-      path: ['CanarySetting', 'StageVariableOverrides', 'O2'],
-      command: 'UpdateStageCommand',
-      names: 'stageVariableOverrides/O2',
-      notNames: 'stageVariableOverrides/O1',
-    },
-    {
       path: ['MethodSettings', 0],
       command: 'UpdateStageCommand',
       names: '~1pets/GET',
@@ -391,6 +380,22 @@ const APIGW_STAGE_CASE: TypeCase = {
             `update-remove:CanarySetting.${member}`,
             `kept on removal while the CanarySetting block stays: CloudFormation keeps the live member (real CloudFormation A/B, go-to-k/cdkd#7776), so a removal-only update() sends nothing; only a rollback revert puts back the observed value (${APIGW_SRC}/stage.ts withKeptCanaryMembers)`,
           ])
+        ),
+        ...Object.fromEntries(
+          ['', '.O1', '.O2'].map((suffix) => [
+            `update-remove:CanarySetting.StageVariableOverrides${suffix}`,
+            `kept on removal while the canary stays: CloudFormation keeps a dropped override key, or the whole dropped map (real CloudFormation A/B, go-to-k/cdkd#7869), so a removal-only update() sends nothing; only a rollback revert puts back the observed value (${APIGW_SRC}/removal-restore.ts withKeptOverrides)`,
+          ])
+        ),
+        // Every member the builder patches, on both entries: derived from
+        // METHOD_SETTING_PATCH_FIELDS, so a field added there joins this set.
+        ...Object.fromEntries(
+          [0, 1].flatMap((index) =>
+            METHOD_SETTING_PATCH_FIELDS.filter(({ cfnKey }) => cfnKey in APIGW_METHOD_SETTING('/', 'GET', 0)).map(({ cfnKey }) => [
+              `update-remove:MethodSettings.${index}.${cfnKey}`,
+              `kept on removal while the entry stays: CloudFormation keeps a member an entry drops (real CloudFormation A/B, go-to-k/cdkd#7869), so a removal-only update() sends nothing (${APIGW_SRC}/shared.ts buildMethodSettingsPatchOps)`,
+            ])
+          )
         ),
       },
       expectedRemovalThrows: {

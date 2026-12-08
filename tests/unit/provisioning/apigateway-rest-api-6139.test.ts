@@ -540,7 +540,8 @@ describe('ApiGatewayProvider: AWS::ApiGateway::RestApi (#6139)', () => {
         { Name: 'mine', BinaryMediaTypes: ['image/png'], Body: { paths: { '/c': {} } } },
         { Name: 'mine', BinaryMediaTypes: ['image/png'], Body: { paths: { '/b': {} } } }
       );
-      expect(names()).toEqual(['PutRestApiCommand', 'UpdateRestApiCommand']);
+      // Mode omitted: the types held before the put are read first (#7869).
+      expect(names()).toEqual(['GetRestApiCommand', 'PutRestApiCommand', 'UpdateRestApiCommand']);
       expect(sent('PutRestApiCommand')[0]!.input['mode']).toBe('overwrite');
       // The put answered name SpecTitle and no binary media types.
       expect(sent('UpdateRestApiCommand')[0]!.input['patchOperations']).toEqual([
@@ -588,7 +589,7 @@ describe('ApiGatewayProvider: AWS::ApiGateway::RestApi (#6139)', () => {
         { Name: 'a', BodyS3Location: { Bucket: 'b', Key: 'v2' }, BinaryMediaTypes: [] },
         { Name: 'a', BodyS3Location: { Bucket: 'b', Key: 'v1' }, BinaryMediaTypes: ['image/gif'] }
       );
-      expect(names()).toEqual(['PutRestApiCommand']);
+      expect(names()).toEqual(['GetRestApiCommand', 'PutRestApiCommand']);
     });
 
     it('forwards Mode merge', async () => {

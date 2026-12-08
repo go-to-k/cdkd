@@ -322,7 +322,8 @@ export async function update(
         log,
         context?.changedProperties,
         context?.noEchoOnlyChangedProperties,
-        context?.keptNoEchoOnlyProperty
+        context?.keptNoEchoOnlyProperty,
+        keepModeOf(context, log.warn)
       );
     default:
       throw new ProvisioningError(
