@@ -482,6 +482,7 @@
     "AWS::ElasticLoadBalancingV2::TargetGroup": [["LoadBalancerArns"],["Tags"],["TargetGroupAttributes"],["Targets"]],
     "AWS::ElasticLoadBalancingV2::TrustStore": [["Tags"]],
     "AWS::ElasticLoadBalancingV2::TrustStoreRevocation": [["RevocationContents"],["TrustStoreRevocations"]],
+    "AWS::Elasticsearch::Domain": [["Tags"]],
     "AWS::EntityResolution::IdMappingWorkflow": [["IdMappingTechniques","RuleBasedProperties","Rules"],["IdMappingTechniques","RuleBasedProperties","Rules","MatchingKeys"],["InputSourceConfig"],["OutputSourceConfig"],["Tags"]],
     "AWS::EntityResolution::IdNamespace": [["IdMappingWorkflowProperties"],["IdMappingWorkflowProperties","RuleBasedProperties","RecordMatchingModels"],["IdMappingWorkflowProperties","RuleBasedProperties","RuleDefinitionTypes"],["IdMappingWorkflowProperties","RuleBasedProperties","Rules"],["IdMappingWorkflowProperties","RuleBasedProperties","Rules","MatchingKeys"],["InputSourceConfig"],["Tags"]],
     "AWS::EntityResolution::MatchingWorkflow": [["InputSourceConfig"],["OutputSourceConfig"],["OutputSourceConfig","Output"],["ResolutionTechniques","RuleBasedProperties","Rules"],["ResolutionTechniques","RuleBasedProperties","Rules","MatchingKeys"],["ResolutionTechniques","RuleConditionProperties","Rules"],["Tags"]],

@@ -71,7 +71,6 @@
     "AWS::ElasticLoadBalancingV2::Listener": [["Certificates"],["DefaultActions"],["DefaultActions","ForwardConfig","TargetGroups"],["DefaultActions","JwtValidationConfig","AdditionalClaims"],["DefaultActions","JwtValidationConfig","AdditionalClaims","Values"]],
     "AWS::ElasticLoadBalancingV2::ListenerCertificate": [["Certificates"]],
     "AWS::ElasticLoadBalancingV2::ListenerRule": [["Actions","JwtValidationConfig","AdditionalClaims"],["Actions","JwtValidationConfig","AdditionalClaims","Values"]],
-    "AWS::Elasticsearch::Domain": [["VPCOptions","SecurityGroupIds"],["VPCOptions","SubnetIds"]],
     "AWS::Events::Rule": [["Targets","EcsParameters","CapacityProviderStrategy"],["Targets","EcsParameters","NetworkConfiguration","AwsVpcConfiguration","SecurityGroups"],["Targets","EcsParameters","PlacementConstraints"],["Targets","EcsParameters","PlacementStrategies"],["Targets","EcsParameters","TagList"],["Targets","HttpParameters","PathParameterValues"],["Targets","RunCommandParameters","RunCommandTargets"],["Targets","RunCommandParameters","RunCommandTargets","Values"],["Targets","SageMakerPipelineParameters","PipelineParameterList"]],
     "AWS::Evidently::Experiment": [["MetricGoals"],["Treatments"]],
     "AWS::Evidently::Feature": [["Variations"]],

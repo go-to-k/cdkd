@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::SSM::Parameter",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-08",
   "properties": [
     "AllowedPattern",
     "Arn",
@@ -64,8 +64,21 @@
   },
   "propertyEnums": {
     "DataType": [
+      "aws:account:id",
       "aws:ec2:image",
-      "text"
+      "aws:region",
+      "binary",
+      "boolean",
+      "email",
+      "float",
+      "hostname",
+      "integer",
+      "ipv4-address",
+      "ipv6-address",
+      "json",
+      "jsonc",
+      "text",
+      "url"
     ],
     "Tier": [
       "Advanced",

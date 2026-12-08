@@ -15,7 +15,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 388 (replace 33, update 251, baseline 13, hand rule 91).
+Candidates: 390 (replace 33, update 251, baseline 13, hand rule 91).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -400,6 +400,8 @@ Candidates: 388 (replace 33, update 251, baseline 13, hand rule 91).
 | `AWS::Timestream::ScheduledQuery#ClientToken` | yes | update |
 | `AWS::Transfer::Server#EndpointDetails.AddressAllocationIds` | maybe | update |
 | `AWS::Transfer::Server#IdentityProviderType` | yes | update |
+| `AWS::Wisdom::AIPrompt#Tags` | yes | unclassified |
+| `AWS::Wisdom::KnowledgeBase#Tags` | yes | unclassified |
 | `AWS::WorkSpaces::Workspace#BundleId` | maybe | update |
 | `AWS::WorkSpaces::Workspace#RootVolumeEncryptionEnabled` | maybe | update |
 | `AWS::WorkSpaces::Workspace#UserVolumeEncryptionEnabled` | maybe | update |
