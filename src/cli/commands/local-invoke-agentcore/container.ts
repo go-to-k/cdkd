@@ -160,7 +160,7 @@ export async function bootAgentCoreContainer(args: {
     logger.debug(`Platform ${platform} from the runtime's CpuConfigurations Architecture.`);
   }
 
-  const image = await resolveAgentCoreImage(resolved, options, assemblyDir, loadedState);
+  const image = await resolveAgentCoreImage(resolved, options, assemblyDir, platform, loadedState);
 
   const { env: dockerEnv, sensitiveEnvKeys } = await buildContainerEnv(
     resolved,

@@ -44,7 +44,7 @@ import {
   resolveAssumeRoleArn,
   assumeAgentCoreExecutionRole,
 } from './env.js';
-import { platformToArchitecture, resolveAgentCorePlatform } from './output.js';
+import { platformToArchitecture } from './output.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { withDeployedStackName } from '../local-state-source.js';
 
@@ -65,18 +65,20 @@ import { withDeployedStackName } from '../local-state-source.js';
  * `-a <pre-synthesized dir>` synthesis is skipped and the assembly root is
  * `resolve(options.app)` while `--output` keeps its `cdk.out` default, so
  * binding to `--output` would refuse every asset of an untouched assembly.
+ *
+ * `platform` is the one the caller resolved with `resolveAgentCorePlatform`
+ * and also hands to `docker run`, so the build and the run cannot diverge
+ * (issue go-to-k/cdkd#7857).
  */
 export async function resolveAgentCoreImage(
   resolved: ResolvedAgentCoreRuntime,
   options: LocalInvokeAgentCoreOptions,
   assemblyDir: string,
+  platform: string,
   loaded?: LocalStateRecord
 ): Promise<string> {
   const logger = getLogger();
-  // An explicit `--platform` wins; otherwise the runtime's CpuConfigurations (#7857).
-  const architecture = platformToArchitecture(
-    resolveAgentCorePlatform(options.platform, resolved.resource).platform
-  );
+  const architecture = platformToArchitecture(platform);
 
   if (resolved.codeArtifact) {
     return resolveAgentCoreCodeImage(

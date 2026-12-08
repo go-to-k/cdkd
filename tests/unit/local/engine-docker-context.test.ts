@@ -269,7 +269,8 @@ const sites: Array<{
           stack: { stackName: 'StageStack', assetManifestPath: a.manifestPath },
         } as never,
         { platform: 'linux/amd64', build: true, pull: true } as never,
-        a.assemblyDir
+        a.assemblyDir,
+        'linux/amd64'
       ),
   },
 ];

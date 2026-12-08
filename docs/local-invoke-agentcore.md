@@ -107,6 +107,10 @@ Notes on these flags:
   the same platform.
 - `--no-pull` has no effect when the image is built locally, and `--no-build`
   has none when the image is pulled.
+- The tag of a locally built image does not include the architecture. When
+  the runtime's architecture changes, run once without `--no-build` so the
+  image is rebuilt for the new platform. The same applies after upgrading
+  cdkd if an `X86_64` runtime was built as arm64 before.
 - `--ecr-role-arn` is for an image in another account's ECR registry.
 
 The command also accepts every common flag listed in

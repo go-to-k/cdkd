@@ -168,7 +168,8 @@ describe('the three call sites hand the shim the APP outdir as the bound', () =>
             stack: { stackName: 'StageStack', assetManifestPath: a.manifestPath },
           } as never,
           { platform: 'linux/amd64', build: true, pull: true } as never,
-          a.assemblyDir
+          a.assemblyDir,
+          'linux/amd64'
         ),
     },
   ];

@@ -62,6 +62,21 @@ const mocks = vi.hoisted(() => ({
   softReloadAgentContainer: vi.fn(),
 }));
 
+// The `platform` each image step received (issue #7857): the image arm stays
+// REAL, the wrapper only records the argument the boot passed it.
+const imagePlatforms = vi.hoisted(() => ({ seen: [] as string[] }));
+vi.mock('../../../src/cli/commands/local-invoke-agentcore/image.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/cli/commands/local-invoke-agentcore/image.js')>();
+  return {
+    ...actual,
+    resolveAgentCoreImage: (...args: Parameters<typeof actual.resolveAgentCoreImage>) => {
+      imagePlatforms.seen.push(args[3]);
+      return actual.resolveAgentCoreImage(...args);
+    },
+  };
+});
+
 // Lets one test stand in for the target resolution (calls are 1-based).
 const resolveHook = vi.hoisted(() => ({
   fn: undefined as ((call: number) => unknown | undefined) | undefined,
@@ -1507,7 +1522,10 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
 
   // Issue #7857: `--platform` had a commander default of linux/arm64, so an
   // X86_64 runtime ran as arm64 unless the flag was passed by hand.
-  describe('docker run --platform follows the runtime CpuConfigurations (issue #7857)', () => {
+  describe('the image build and docker run --platform follow the runtime CpuConfigurations (issue #7857)', () => {
+    beforeEach(() => {
+      imagePlatforms.seen = [];
+    });
     const withCpu = (cpu: unknown): void => {
       mocks.synthesize.mockImplementation(async () => {
         const stack = makeAgentStack();
@@ -1517,8 +1535,13 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
         return { stacks: [stack], assemblyDir: 'cdk.out' };
       });
     };
-    const runPlatform = (): unknown =>
-      (mocks.runDetached.mock.calls[0]?.[0] as { platform?: string } | undefined)?.platform;
+    // The run's platform, after checking the image step got the SAME one.
+    const runPlatform = (): unknown => {
+      const run = (mocks.runDetached.mock.calls[0]?.[0] as { platform?: string } | undefined)
+        ?.platform;
+      expect(imagePlatforms.seen).toEqual([run]);
+      return run;
+    };
 
     it.each([
       ['X86_64', 'linux/amd64', [{ Architecture: 'X86_64' }]],

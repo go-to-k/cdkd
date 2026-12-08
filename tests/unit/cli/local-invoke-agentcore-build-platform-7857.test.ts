@@ -1,9 +1,10 @@
 /**
  * `cdkd local invoke-agentcore` builds a local container asset for the
- * runtime's own architecture (issue go-to-k/cdkd#7857). `--platform` had a
+ * platform the boot resolved (issue go-to-k/cdkd#7857). `--platform` had a
  * commander default of `linux/arm64`, so an X86_64 runtime was BUILT as arm64
- * too; the `docker run` half is pinned in
- * `local-invoke-agentcore-stdout-stream.test.ts`.
+ * too. This file pins that `resolveAgentCoreImage` builds for the platform it
+ * is handed; `local-invoke-agentcore-stdout-stream.test.ts` pins that the boot
+ * hands it the same platform `docker run` gets, derived from the template.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -46,8 +47,10 @@ const runtime = (cpu?: unknown): ResolvedRuntime =>
     },
   }) as unknown as ResolvedRuntime;
 
-const options = (platform?: string): Options =>
-  ({ output: 'cdk.out', build: true, ...(platform && { platform }) }) as unknown as Options;
+// `options.platform` is deliberately the OPPOSITE of the handed platform: the
+// image step must build for the argument, never re-read the flag.
+const options = (platform: string): Options =>
+  ({ output: 'cdk.out', build: true, platform }) as unknown as Options;
 
 const builtArch = (): unknown =>
   (mocks.buildContainerImage.mock.calls[0]?.[2] as { architecture?: string }).architecture;
@@ -59,21 +62,13 @@ describe('invoke-agentcore image build architecture (issue #7857)', () => {
   });
 
   it.each([
-    ['X86_64', 'x86_64', [{ Architecture: 'X86_64' }]],
-    ['ARM64', 'arm64', [{ Architecture: 'ARM64' }]],
-    ['absent', 'arm64', undefined],
-    ['unresolved', 'arm64', [{ Architecture: { Ref: 'P' } }]],
-  ])('%s without --platform builds %s', async (_label, expected, cpu) => {
-    await resolveAgentCoreImage(runtime(cpu), options(), '/tmp/cdk.out');
+    ['linux/amd64', 'x86_64', 'linux/arm64'],
+    ['linux/arm64', 'arm64', 'linux/amd64'],
+  ])('builds %s as %s, whatever options.platform says', async (platform, expected, flag) => {
+    // The template disagrees too, so neither a re-read of the flag nor a
+    // re-resolution from CpuConfigurations can pass.
+    const cpu = [{ Architecture: platform === 'linux/amd64' ? 'ARM64' : 'X86_64' }];
+    await resolveAgentCoreImage(runtime(cpu), options(flag), '/tmp/cdk.out', platform);
     expect(builtArch()).toBe(expected);
-  });
-
-  it('an explicit --platform wins over the template', async () => {
-    await resolveAgentCoreImage(
-      runtime([{ Architecture: 'X86_64' }]),
-      options('linux/arm64'),
-      '/tmp/cdk.out'
-    );
-    expect(builtArch()).toBe('arm64');
   });
 });
