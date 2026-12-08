@@ -44,22 +44,22 @@ verify, clean up.
    legacy `cdkd-state-{accountId}-us-east-1` and note the deprecation.
 
 4. **Pre-flight orphan scan** (mandatory): a prior run killed mid-deploy leaves
-   orphans matching the stack about to deploy, and cdkd's diff does not see them,
-   so the deploy attempts CREATE and collides. **Pick the region
-   first**: `us-east-1`, unless the fixture's `verify.sh` header names a
-   constraint; its last ledger note shows a region that passed. In a parallel
+   orphans the deploy's CREATE collides with. First run `aws cloudcontrol
+   list-resources --type-name AWS::IAM::Role --max-results 1 --region us-east-1`: `aws login` keys
+   lose Cloud Control ~24 h in while STS works (#7866); on "security token ...
+   invalid", ask for `aws-relogin`. **Pick the region first**: `us-east-1`,
+   unless `verify.sh`'s header names a constraint; its last ledger note shows a
+   region that passed. In a parallel
    set, each fixture whose header has a `SAFETY NOTE` (bootstrap-marker or
    asset-storage ownership, #4063) gets its OWN region, probed for what that
    header needs absent or present, passed via `AWS_REGION` or the header's
    region variable. A fixture that runs `cdkd gc` runs ALONE, after the set:
    gc refuses while ANY stack holds a lock, its batch-mates' included. So does
-   `custom-resource-provider`: its Arm D needs ITS deploy to add the state
-   bucket's lifecycle rule, which any batch-mate invoking a Lambda-backed
-   custom resource (`autoDeleteObjects`, `BucketDeployment`, `AwsCustomResource`
-   included) adds first (go-to-k/cdkd#5752). Every
-   resource-scan `--region`, `AWS_REGION` and synth/deploy/destroy `--region`
-   in steps 4-7 then uses the fixture's region. Synth first (for the stack name and
-   resource types), then scan:
+   `custom-resource-provider` (go-to-k/cdkd#5752): its Arm D needs ITS deploy
+   to add the state bucket's lifecycle rule, which any Lambda-backed custom
+   resource in the set adds first. Steps 4-7 use
+   the fixture's region in every scan, command and `AWS_REGION`. Synth first (stack name, resource
+   types), then scan:
 
    ```bash
    # Always:
