@@ -17,6 +17,7 @@ import {
   type EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isTruthyCfnBoolean } from '../../data-delete-intent.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
@@ -405,7 +406,7 @@ export async function waitForCapacityReservationProvisioned(
         'AWS reported no reason.'
       );
       if (reason.redacted) {
-        this.logger.debug(`Capacity reservation for ${logicalId} failure: ${reason.detail}`);
+        this.logger.debug(safeMsg`Capacity reservation for ${logicalId} failure: ${reason.detail}`);
       }
       throw new Error(
         `Capacity reservation for ${logicalId} failed in ${failed.AvailabilityZone ?? 'an availability zone'}. ${reason.summary}`

@@ -202,6 +202,10 @@ function lambdaStatusParts(response: unknown): string[] {
  *   (`Deserialization error for body:`) is withheld instead.
  *
  * Everything kept goes through the operation's masker afterwards.
+ *
+ * This is a deliberate exception to the #2319 rule that keeps AWS's status
+ * text out of a thrown message (go-to-k/cdkd#7864): the kept status lines
+ * carry the retry wording the classifiers read, and they are masked here.
  */
 function describeLambdaWaiterFailure(error: unknown): string | undefined {
   if (!(error instanceof Error)) return undefined;

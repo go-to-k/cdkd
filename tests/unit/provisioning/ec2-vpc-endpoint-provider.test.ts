@@ -206,6 +206,16 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       expect(debug.mock.calls.map((c) => String(c[0])).join('\n')).toContain('aws-reason-7864');
     });
 
+    it('prints a code-only LastError code, with no pointer to an empty reason (go-to-k/cdkd#7864)', async () => {
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof CreateVpcEndpointCommand) return Promise.resolve({ VpcEndpoint: endpoint() });
+        return Promise.resolve(described({ State: 'failed', LastError: { Code: 'Client.Foo' } }));
+      });
+      const error = await provider().create('Endpoint', TYPE, interfaceProps()).catch((e: unknown) => e);
+      expect((error as Error).message).toContain('(LastError Client.Foo)');
+      expect((error as Error).message).not.toContain(VERBOSE_POINTER);
+    });
+
     it('keeps polling through a not-yet-listed id and a throttle', async () => {
       const replies: unknown[] = [
         Promise.reject(notFound()),

@@ -821,6 +821,37 @@ describe('updateNatGateway', () => {
     expect(debug.mock.calls.map((c) => String(c[0])).join('\n')).toContain('aws-reason-7864');
   });
 
+  it('prints a code-only FailureCode, with no pointer to an empty reason (go-to-k/cdkd#7864)', async () => {
+    vi.spyOn(EC2Provider.prototype as unknown as { sleep: () => Promise<void> }, 'sleep').mockResolvedValue();
+    let describes = 0;
+    mockSend.mockImplementation((c: unknown) => {
+      if (!(c instanceof DescribeNatGatewaysCommand)) return Promise.resolve({});
+      describes++;
+      const live = liveGateway([ADDR_1A]);
+      if (describes > 1) {
+        Object.assign((live['NatGateways'] as Record<string, unknown>[])[0]!, {
+          State: 'failed',
+          FailureCode: 'InsufficientFreeAddressesInSubnet',
+        });
+      }
+      return Promise.resolve(live);
+    });
+    const provider = new EC2Provider();
+    const err = await provider
+      .update(
+        'Nat',
+        NAT,
+        TYPE,
+        { ...base, AvailabilityZoneAddresses: [{ AvailabilityZone: 'us-east-1b', AllocationIds: ['eipalloc-1b'] }] },
+        { ...base, AvailabilityZoneAddresses: ZONE_1A }
+      )
+      .catch((e: unknown) => e);
+    const message = (err as Error).message;
+    expect(message).toMatch(/is failed, so cdkd stopped waiting/);
+    expect(message).toContain('(FailureCode InsufficientFreeAddressesInSubnet)');
+    expect(message).not.toContain(VERBOSE_POINTER);
+  });
+
   it('refuses when DescribeNatGateways does not return the gateway', async () => {
     mockSend.mockResolvedValue({ NatGateways: [] });
     await expect(

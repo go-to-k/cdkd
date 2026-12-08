@@ -245,7 +245,7 @@ export async function waitForOwnCapacityProviderPut(
   const list = named.length > 0 ? `: ${log.mask(named.join('; '))}` : '';
   throw markNonRetryable(
     new ProvisioningError(
-      `ECS cluster ${logicalIdShown(logicalId)} (${log.value(cluster)}): PutClusterCapacityProviders ended with the capacity provider attachments UPDATE_FAILED${list}${reason.redacted ? ` (${reason.summary.trim()})` : ''}. ` +
+      `ECS cluster ${logicalIdShown(logicalId)} (${log.value(cluster)}): PutClusterCapacityProviders ended with the capacity provider attachments UPDATE_FAILED${list}${reason.redacted ? `. ${reason.summary.trim().replace(/\.$/, '')}` : ''}. ` +
         'Check the capacity providers the template names (an Auto Scaling group provider needs its group and the ECS service-linked role), fix them, then re-run.',
       CLUSTER_TYPE,
       logicalId,

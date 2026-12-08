@@ -421,7 +421,11 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
           throw markNonRetryable(
             new ProvisioningError(
               safeMsg`VPC endpoint ${logicalId} (${endpointId}) is ${endpointState(last) ?? 'unknown'}, so it will not become available` +
-                (reason.redacted ? `. ${reason.summary}` : ''),
+                (reason.redacted
+                  ? `. ${reason.summary}`
+                  : last?.LastError?.Code
+                    ? safeMsg` (LastError ${last.LastError.Code})`
+                    : ''),
               VPC_ENDPOINT_TYPE,
               logicalId,
               endpointId
@@ -762,12 +766,16 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
           ''
         );
         if (reason.redacted) {
-          this.logger.debug(safeMsg`VPC endpoint ${physicalId} LastError: ${reason.detail}`);
+          this.logger.debug(mask(`VPC endpoint ${physicalId} LastError: ${reason.detail}`));
         }
         return markNonRetryable(
           new ProvisioningError(
             safeMsg`VPC endpoint ${logicalId} (${physicalId}) entered the failed state while deleting.` +
-              (reason.redacted ? ` ${reason.summary}` : verbosePointerTail()),
+              (reason.redacted
+                ? ` ${reason.summary}`
+                : lastError?.Code
+                  ? safeMsg` (LastError ${lastError.Code})`
+                  : verbosePointerTail()),
             resourceType,
             logicalId,
             physicalId

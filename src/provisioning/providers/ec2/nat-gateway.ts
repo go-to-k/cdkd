@@ -660,7 +660,11 @@ export async function pollNatGateway(
         throw markNonRetryable(
           new ProvisioningError(
             `NatGateway ${logicalId} (${physicalId}) is ${gateway?.State ?? 'no longer returned by DescribeNatGateways'}, so cdkd stopped waiting for ${what}` +
-              (reason.redacted ? `. ${reason.summary}` : ''),
+              (reason.redacted
+                ? `. ${reason.summary}`
+                : gateway?.FailureCode
+                  ? safeMsg` (FailureCode ${gateway.FailureCode})`
+                  : ''),
             resourceType,
             logicalId,
             physicalId
