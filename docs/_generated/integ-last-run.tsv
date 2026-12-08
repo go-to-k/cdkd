@@ -354,7 +354,7 @@ legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; 
 legacy-synthesizer-assets	2026-11-29T13:39:48Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
 lightsail-alarm-throttle	2026-12-03T15:38:23Z	PASS	341	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
-listener-cert-vgw-propagation	2026-12-03T10:42:06Z	PASS	396	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
+listener-cert-vgw-propagation	2026-12-08T15:28:29Z	PASS	427	verify.sh	rc ok, destroy 0 errors, orph clean (#7874 trust store destroy retry; probe w/o retry arm failed 'currently associated', us-east-1)
 local-aws-emulator	2026-11-29T14:45:21Z	FAIL	7	verify.sh	env: AWS Emulator docker image not present
 local-ecs-service-connect	2026-11-12T13:54:58Z	PASS	25	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean
 local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
