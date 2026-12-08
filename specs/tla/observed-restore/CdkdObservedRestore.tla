@@ -139,7 +139,7 @@
               `restoredObservedProperties` = the restored record's snapshot
               (replay-revert.ts:729, replay-failed.ts:788):
           - restored record declares P: send it (unless equal to the previous
-            side; path-restore.ts:54-56).  A Step Functions logging block that
+            side; path-restore.ts:54-56, login-profile-restore.ts:69-76).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
             forward write, but its revert sends the restored snapshot when
             usable (restoredLevelLessLogging, removal-restore.ts:107-112,
@@ -154,7 +154,8 @@
             unsettled: the failed deploy changed nothing, send nothing
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:118,
             lambda-event-invoke-config-restore.ts:180,
-            path-restore.ts:58, private-dns-restore.ts:42,
+            path-restore.ts:58, login-profile-restore.ts:80-81,
+            private-dns-restore.ts:42,
             appconfig-environment-restore.ts:47,
             apigateway/removal-restore.ts:195, pipes/removal-restore.ts:101,
             service-removal-keep.ts:177, billing-removal.ts:88;
@@ -167,7 +168,8 @@
             -- a full Put, where a field the snapshot lacks is AWS's unset
             default; onto a moved function the whole snapshot, :208 --,
             kms-restore.ts:33-35, where an absent key is the
-            AWS-owned one, path-restore.ts:59-67, private-dns-restore.ts:43-45,
+            AWS-owned one, path-restore.ts:59-67, login-profile-restore.ts:83-92,
+            private-dns-restore.ts:43-45,
             which skips a snapshot equal to the failed side's declared value,
             what AWS already holds; appconfig-environment-restore.ts:50-54,
             which does the same, a snapshot lacking the key being AWS holding
@@ -186,7 +188,9 @@
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:124,
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
-            path-restore.ts:68, private-dns-restore.ts:47,
+            path-restore.ts:68, login-profile-restore.ts:93-101 (a login
+            profile the failed deploy DELETED is re-created at IAM's default
+            there, outside the model), private-dns-restore.ts:47,
             appconfig-environment-restore.ts:56,
             apigateway/removal-restore.ts:213-218 and :272-281,
             rest-api-held-binary-types.ts:94-101, pipes/removal-restore.ts:133,
