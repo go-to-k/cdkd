@@ -694,25 +694,33 @@ echo "[verify] step 4f3 (go-to-k/cdkd#7872): an emptied index write / replica in
 # auto-scaling (write fixed at 5) and set the replica index read to 5.
 GT_7872_TABLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
   | jq -r '[.resources | to_entries[] | select(.key | startswith("GsiDeleteRetryTable")) | .value.physicalId][0]')"
-for MODE_7872 in drop-index-write drop-replica-index-read; do
-  case "${MODE_7872}" in
-    drop-index-write) NEEDLE_7872='GlobalSecondaryIndexes busyIdx0: WriteProvisionedThroughputSettings cannot be removed from an index of a table that stays PROVISIONED' ;;
-    *) NEEDLE_7872='Replicas[].GlobalSecondaryIndexes '"${REGION}"'/busyIdx0: ReadProvisionedThroughputSettings no longer declares a read capacity' ;;
-  esac
-  LOG_7872="$(mktemp)"
-  set +e
-  CDKD_TEST_UPDATE="${MODE_7872}" ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_7872}" 2>&1
-  RC_7872=$?
-  set -e
-  if [ "${RC_7872}" -eq 0 ] || ! grep -qF "${NEEDLE_7872}" "${LOG_7872}" \
-    || ! grep -q "Nothing was applied to the table; fix the template value" "${LOG_7872}"; then
-    tail -30 "${LOG_7872}" | sed 's/^/  /'
-    rm -f "${LOG_7872}"
-    echo "[verify] FAIL (#7872): ${MODE_7872} was not refused before any call (rc=${RC_7872})" >&2
+# One literal CDKD_TEST_UPDATE per deploy, so the mode-gated-resource check
+# can read the timeline.
+assert_refused_7872() {
+  local mode="$1" rc="$2" log="$3" needle="$4"
+  if [ "${rc}" -eq 0 ] || ! grep -qF "${needle}" "${log}" \
+    || ! grep -q "Nothing was applied to the table; fix the template value" "${log}"; then
+    tail -30 "${log}" | sed 's/^/  /'
+    rm -f "${log}"
+    echo "[verify] FAIL (#7872): ${mode} was not refused before any call (rc=${rc})" >&2
     exit 1
   fi
-  rm -f "${LOG_7872}"
-done
+  rm -f "${log}"
+}
+LOG_7872="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=drop-index-write ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_7872}" 2>&1
+RC_7872=$?
+set -e
+assert_refused_7872 drop-index-write "${RC_7872}" "${LOG_7872}" \
+  'GlobalSecondaryIndexes busyIdx0: WriteProvisionedThroughputSettings cannot be removed from an index of a table that stays PROVISIONED'
+LOG_7872="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=drop-replica-index-read ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_7872}" 2>&1
+RC_7872=$?
+set -e
+assert_refused_7872 drop-replica-index-read "${RC_7872}" "${LOG_7872}" \
+  "Replicas[].GlobalSecondaryIndexes ${REGION}/busyIdx0: ReadProvisionedThroughputSettings no longer declares a read capacity"
 IDX_TARGETS_7872="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
   --resource-ids "table/${GT_7872_TABLE}/index/busyIdx0" --region "${REGION}" \
   --query 'length(ScalableTargets[?ScalableDimension==`dynamodb:index:WriteCapacityUnits`])' --output text)"
