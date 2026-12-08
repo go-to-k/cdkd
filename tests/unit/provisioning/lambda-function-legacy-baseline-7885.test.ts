@@ -230,13 +230,16 @@ describe('Lambda Function legacy readback baselines (go-to-k/cdkd#7885)', () => 
     );
   });
 
-  it('looks the alias up read-only, in its own region', async () => {
-    await provider.canonicalizeDriftPair(
-      TYPE,
-      { DurableConfig: durable() },
-      { DurableConfig: durable(K1) },
-      { DurableConfig: durable(ALIAS) }
-    );
+  it('looks the alias up read-only, once per provider', async () => {
+    const fresh = new LambdaFunctionProvider();
+    for (let i = 0; i < 2; i++) {
+      await fresh.canonicalizeDriftPair(
+        TYPE,
+        { DurableConfig: durable() },
+        { DurableConfig: durable(K1) },
+        { DurableConfig: durable(ALIAS) }
+      );
+    }
     expect(mockKmsSend).toHaveBeenCalledTimes(1);
     const command = mockKmsSend.mock.calls[0]![0] as object;
     expect(command.constructor.name).toBe('DescribeKeyCommand');
@@ -257,6 +260,20 @@ describe('Lambda Function legacy readback baselines (go-to-k/cdkd#7885)', () => 
       expect(await driftPaths(c.baseline, c.aws, c.properties)).toEqual(c.drift);
     });
   }
+
+  // A failed lookup must complete the declared alias, never an empty key: on
+  // a revert the baseline is what update() sends.
+  it('completes the declared alias when the lookup fails', async () => {
+    const pair = await new LambdaFunctionProvider().canonicalizeDriftPair(
+      TYPE,
+      { DurableConfig: durable() },
+      { DurableConfig: durable(K1) },
+      { DurableConfig: durable(UNREADABLE_ALIAS) }
+    );
+    expect((pair.baseline['DurableConfig'] as Record<string, unknown>)['KMSKeyArn']).toBe(
+      UNREADABLE_ALIAS
+    );
+  });
 
   it('returns both inputs by identity when nothing applies', async () => {
     const baseline = { DurableConfig: durable(K1), FileSystemConfigs: [mount(EFS_AP)] };
@@ -318,6 +335,25 @@ describe('Lambda Function legacy readback baselines (go-to-k/cdkd#7885)', () => 
         | undefined;
       expect(sent?.input.Timeout).toBe(3);
       expect(sent?.input.DurableConfig).toEqual(durable(K1));
+    });
+
+    it('sends the declared alias, never an empty key, when the alias lookup fails', async () => {
+      const readback = { ...BASE, Timeout: 30, DurableConfig: durable(K1) };
+      const pair = await new LambdaFunctionProvider().canonicalizeDriftPair(
+        TYPE,
+        { ...BASE, Timeout: 3, DurableConfig: durable() },
+        readback,
+        { ...BASE, Timeout: 3, DurableConfig: durable(UNREADABLE_ALIAS) }
+      );
+      await provider.update('Fn', 'fn', TYPE, pair.baseline, readback, {
+        desiredFromAwsReadback: true,
+      });
+      const sent = mockSend.mock.calls
+        .map((c) => c[0])
+        .find((c) => c instanceof UpdateFunctionConfigurationCommand) as
+        | UpdateFunctionConfigurationCommand
+        | undefined;
+      expect(sent?.input.DurableConfig).toEqual(durable(UNREADABLE_ALIAS));
     });
   });
 });

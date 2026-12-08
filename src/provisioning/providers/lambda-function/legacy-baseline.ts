@@ -1,7 +1,8 @@
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
-import { getAwsClients } from '../../../utils/aws-clients.js';
-import type { CredentialConfig } from '../../../utils/ambient-client-defaults.js';
-import { clientDefaultsFor } from '../../../utils/ambient-client-defaults.js';
+import {
+  ambientCredentialConfig,
+  clientDefaultsFor,
+} from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getLogger } from '../../../utils/logger.js';
 
@@ -40,6 +41,7 @@ import { getLogger } from '../../../utils/logger.js';
  * when nothing applies.
  */
 export async function completeLegacyReadbackBaseline(
+  this: object,
   _resourceType: string,
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>,
@@ -48,6 +50,7 @@ export async function completeLegacyReadbackBaseline(
   let completed = baseline;
 
   const durable = await completedDurableConfig(
+    this,
     baseline['DurableConfig'],
     properties['DurableConfig']
   );
@@ -71,6 +74,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const KMS_KEY_ARN = /^arn:[^:]+:kms:[^:]*:[^:]*:key\/./;
 
 async function completedDurableConfig(
+  owner: object,
   baseline: unknown,
   declared: unknown
 ): Promise<Record<string, unknown> | undefined> {
@@ -85,27 +89,46 @@ async function completedDurableConfig(
   }
   const key = KMS_KEY_ARN.test(declaredKey)
     ? declaredKey
-    : ((await resolveKeyArn(declaredKey)) ?? declaredKey);
+    : ((await resolveKeyArn(owner, declaredKey)) ?? declaredKey);
   return key === recorded ? undefined : { ...baseline, KMSKeyArn: key };
 }
 
+/** Per provider instance: alias ARN -> the lookup of the key it names. */
+const aliasLookups = new WeakMap<object, Map<string, Promise<string | undefined>>>();
+
 /**
  * The key ARN an alias ARN names, by a read-only `DescribeKey` in the alias's
- * own region; `undefined` when it cannot be read.
+ * own region, looked up once per alias per provider (a drift, its revert and
+ * the re-detections after it ask again); `undefined` when it cannot be read,
+ * which is warned once.
  */
-async function resolveKeyArn(aliasArn: string): Promise<string | undefined> {
+function resolveKeyArn(owner: object, aliasArn: string): Promise<string | undefined> {
+  let lookups = aliasLookups.get(owner);
+  if (lookups === undefined) {
+    lookups = new Map();
+    aliasLookups.set(owner, lookups);
+  }
+  let lookup = lookups.get(aliasArn);
+  if (lookup === undefined) {
+    lookup = describeKeyArn(aliasArn);
+    lookups.set(aliasArn, lookup);
+  }
+  return lookup;
+}
+
+async function describeKeyArn(aliasArn: string): Promise<string | undefined> {
   const region = /^arn:[^:]+:kms:([a-z0-9-]+):/.exec(aliasArn)?.[1];
   if (region === undefined) return undefined;
-  const credentialConfig =
-    (getAwsClients() as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
-  const client = new KMSClient({ ...clientDefaultsFor(credentialConfig), region });
+  const client = new KMSClient({ ...clientDefaultsFor(ambientCredentialConfig()), region });
   try {
     const out = await client.send(new DescribeKeyCommand({ KeyId: aliasArn }));
     const arn = out.KeyMetadata?.Arn;
     return typeof arn === 'string' && KMS_KEY_ARN.test(arn) ? arn : undefined;
   } catch (error) {
-    getLogger().debug(
-      `Could not resolve the durable-state key alias: ${describeAwsFailure(error).summary}`
+    getLogger().warn(
+      `Could not resolve the KMS alias ${aliasArn} that a Lambda DurableConfig declares ` +
+        `(kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias ` +
+        `itself, so it reports the key the function holds as different until the lookup succeeds.`
     );
     return undefined;
   } finally {
