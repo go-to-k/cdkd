@@ -962,7 +962,11 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
       const failure = await thrown(
         provider.update('Fn', 'plain-fn', TYPE, desired, previous, { maskSecrets })
       );
-      expect(failure.message).toContain(
+      // go-to-k/cdkd#7864: AWS's Message stays out of the thrown message and
+      // in the cause the classifiers read, masked there too.
+      expect(failure.message).toContain('waiter FAILURE (error=ResourceNotFoundException)');
+      expect(failure.message).not.toContain('Function not found');
+      expect((failure.cause as Error).message).toContain(
         `waiter FAILURE (error=ResourceNotFoundException: Function not found: ${SECRET_MASK})`
       );
     });
@@ -1103,7 +1107,7 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
       assertAbsent(printed(failure));
       assertAbsent(transcript());
       expect(failure.message).toContain(
-        'Lambda function Fn update did not complete: waiter FAILURE (LastUpdateStatus=Failed, LastUpdateStatusReasonCode=InternalError, LastUpdateStatusReason=The function could not be updated, 200: OK (x3)).'
+        'Lambda function Fn update did not complete: waiter FAILURE (LastUpdateStatus=Failed, LastUpdateStatusReasonCode=InternalError, 200: OK (x3)).'
       );
       // The caught error stays the direct cause (the classifiers read its
       // fields), withheld in place: its message AND stack carry no payload.
@@ -1133,7 +1137,13 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
         provider.update('Fn', 'plain-fn', TYPE, desired, previous, { maskSecrets })
       );
       expect(printed(failure)).not.toContain(LONG);
-      expect(failure.message).toContain(`LastUpdateStatusReason=Role ${SECRET_MASK} cannot be assumed`);
+      // go-to-k/cdkd#7864: the prose reason leaves the thrown message but stays
+      // (masked) in the cause, where the retry classifiers read it.
+      expect(failure.message).not.toContain('cannot be assumed');
+      expect((failure.cause as Error).message).toContain(
+        `LastUpdateStatusReason=Role ${SECRET_MASK} cannot be assumed`
+      );
+      expect(retryClassificationText(failure)).toContain('cannot be assumed');
     });
 
     it('a failed Active wait in the post-create step withholds the payload too', async () => {
@@ -1231,7 +1241,7 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
         provider.update('Fn', TINY3, TYPE, desired, previous, { maskSecrets })
       );
       expect(printed(failure)).not.toMatch(/\bkpz\b/);
-      expect(failure.message).toContain(`Function not found: ${SECRET_MASK}`);
+      expect((failure.cause as Error).message).toContain(`Function not found: ${SECRET_MASK}`);
     });
 
     // go-to-k/cdkd#3361: `withholdWaiterPayload` rebuilt the message / stack
@@ -1255,7 +1265,7 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
         provider.update('Fn', TINY3, TYPE, desired, previous, { maskSecrets })
       );
       expect(failure).toBeInstanceOf(ProvisioningError);
-      expect(failure.message).toContain(`Function not found: ${SECRET_MASK}`);
+      expect((failure.cause as Error).message).toContain(`Function not found: ${SECRET_MASK}`);
     });
 
     it('a rotated recorded name in a status reason', async () => {

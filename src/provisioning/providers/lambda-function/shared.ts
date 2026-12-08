@@ -1,4 +1,4 @@
-import { safeStringify } from '../../../utils/aws-failure-text.js';
+import { safeStringify, verbosePointerTail } from '../../../utils/aws-failure-text.js';
 import type { CapacityProviderConfig } from '@aws-sdk/client-lambda';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
@@ -161,7 +161,7 @@ function jsonEscapedPairs(bag: unknown): NamePair[] {
  * `Key=value` parts. Literal reads, not a loop over a key table: only
  * AWS-authored status fields, never a template-derived one.
  */
-function lambdaStatusParts(response: unknown): string[] {
+function lambdaStatusParts(response: unknown, withReasons: boolean): string[] {
   const config = (response as { Configuration?: unknown } | null | undefined)?.Configuration;
   if (typeof config !== 'object' || config === null || Array.isArray(config)) return [];
   const fields = config as Record<string, unknown>;
@@ -175,6 +175,9 @@ function lambdaStatusParts(response: unknown): string[] {
   ];
   const parts: string[] = [];
   for (const [key, value] of status) {
+    // go-to-k/cdkd#7864: the two prose reasons stay out of the thrown
+    // message's text (#2319); the codes beside them stay in.
+    if (!withReasons && (key === 'StateReason' || key === 'LastUpdateStatusReason')) continue;
     if (typeof value === 'string' && value !== '') parts.push(`${key}=${value}`);
   }
   return parts;
@@ -203,11 +206,13 @@ function lambdaStatusParts(response: unknown): string[] {
  *
  * Everything kept goes through the operation's masker afterwards.
  *
- * This is a deliberate exception to the #2319 rule that keeps AWS's status
- * text out of a thrown message (go-to-k/cdkd#7864): the kept status lines
- * carry the retry wording the classifiers read, and they are masked here.
+ * The kept `observedResponses` status lines are a deliberate exception to the
+ * #2319 rule that keeps AWS's text out of a thrown message (go-to-k/cdkd#7864):
+ * they carry the retry wording the classifiers read, and they are masked here.
+ * The prose `StateReason` / `LastUpdateStatusReason` / exception `Message` are
+ * not: `withholdWaiterPayload` keeps them out of the text it returns.
  */
-function describeLambdaWaiterFailure(error: unknown): string | undefined {
+function describeLambdaWaiterFailure(error: unknown, withReasons = true): string | undefined {
   if (!(error instanceof Error)) return undefined;
   let parsed: unknown;
   try {
@@ -217,7 +222,7 @@ function describeLambdaWaiterFailure(error: unknown): string | undefined {
   }
   if (typeof parsed !== 'object' || parsed === null || !('state' in parsed)) return undefined;
   const result = parsed as { state?: unknown; reason?: unknown; observedResponses?: unknown };
-  const parts = lambdaStatusParts(result.reason);
+  const parts = lambdaStatusParts(result.reason, withReasons);
   const reason = result.reason;
   if (typeof reason === 'object' && reason !== null) {
     // An error-matching acceptor hands back the SDK exception. Its own
@@ -226,8 +231,9 @@ function describeLambdaWaiterFailure(error: unknown): string | undefined {
     const r = reason as { name?: unknown; Message?: unknown };
     const name = typeof r.name === 'string' ? r.name : undefined;
     const message = typeof r.Message === 'string' ? r.Message : undefined;
-    if (name !== undefined || message !== undefined) {
-      parts.push(`error=${[name, message].filter((v) => v !== undefined).join(': ')}`);
+    const shownMessage = withReasons ? message : undefined;
+    if (name !== undefined || shownMessage !== undefined) {
+      parts.push(`error=${[name, shownMessage].filter((v) => v !== undefined).join(': ')}`);
     }
   }
   const observed = result.observedResponses;
@@ -326,11 +332,22 @@ function classifiesAsRetryable(line: string): boolean {
  */
 export function withholdWaiterPayload(
   error: unknown,
-  mask: MaskerFn
+  mask: MaskerFn,
+  debug?: (line: string) => void
 ): { masked: string; described: string } | undefined {
   const described = describeLambdaWaiterFailure(error);
   if (described === undefined || !(error instanceof Error)) return undefined;
   const text = mask(described);
+  // go-to-k/cdkd#7864: the returned `masked` becomes the thrown, persisted
+  // message, so AWS's prose status reasons stay out of it (#2319). They
+  // stay in this link's own message and `described`, which the retry
+  // classifiers read (`cannot be assumed` arrives as a StateReason).
+  const reasonFree = describeLambdaWaiterFailure(error, false) ?? described;
+  let thrownText = text;
+  if (reasonFree !== described) {
+    debug?.(text);
+    thrownText = mask(reasonFree) + verbosePointerTail();
+  }
   const original = error.message;
   // `safeStringify`: a failure's `name` is as arbitrary as the failure, and
   // this runs inside the create / update catch (go-to-k/cdkd#3361).
@@ -367,7 +384,7 @@ export function withholdWaiterPayload(
     // the payload, but the `Caused by:` line would not. Unreachable for
     // `@smithy/util-waiter`, which throws a plain, extensible `Error`.
   }
-  return { masked: text, described };
+  return { masked: thrownText, described };
 }
 
 /**

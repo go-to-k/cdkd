@@ -541,7 +541,9 @@ export async function applyPostCreateConfig(
     // (`describeLambdaWaiterFailure`).
     const failure = describeAwsFailure(error);
     const rawMessage = failure.detail;
-    const withheld = failure.redacted ? undefined : withholdWaiterPayload(error, log.mask);
+    const withheld = failure.redacted
+      ? undefined
+      : withholdWaiterPayload(error, log.mask, (line) => this.logger.debug(line));
     const message = failure.redacted
       ? log.mask(failure.summary)
       : (withheld?.masked ?? log.mask(rawMessage));
