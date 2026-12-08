@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 352,
+    "types": 353,
     "mapped": 64,
     "compound": 201,
     "no-ref": 40,
     "not-a-segment": 7,
     "physical-id": 6,
     "unverified": 34,
-    "gap": 0
+    "gap": 1
   },
   "types": [
     {
@@ -2262,6 +2262,15 @@
       ],
       "status": "compound",
       "detail": "docs Return values: Ref returns `123456789012|ExampleDbName|ExampleTableName|ExampleFilter`"
+    },
+    {
+      "resourceType": "AWS::LakeFormation::DataLakeSettings",
+      "tier": 2,
+      "primaryIdentifier": [
+        "CatalogId",
+        "UniqueId"
+      ],
+      "status": "gap"
     },
     {
       "resourceType": "AWS::LakeFormation::PrincipalPermissions",

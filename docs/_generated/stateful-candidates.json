@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-07T16:14:01.572Z",
+  "generatedAt": "2026-12-08T16:10:58.838Z",
   "summary": {
-    "tier2Count": 1701,
-    "schemasRead": 1701,
-    "withCreateOnly": 1489,
+    "tier2Count": 1703,
+    "schemasRead": 1703,
+    "withCreateOnly": 1490,
     "schemasWithNoProperties": 0,
-    "candidateCount": 122,
-    "guardedCount": 91,
+    "candidateCount": 123,
+    "guardedCount": 92,
     "unguardedCount": 31,
     "signalCounts": {
       "snapshot-or-backup": 17,
       "retention-window": 9,
       "storage-capacity": 23,
       "deletion-protection": 13,
-      "encryption-at-rest": 19,
-      "data-store-noun": 69
+      "encryption-at-rest": 20,
+      "data-store-noun": 70
     }
   },
   "candidates": [
@@ -550,6 +550,17 @@
       ],
       "signals": [
         "snapshot-or-backup"
+      ],
+      "guarded": true
+    },
+    {
+      "typeName": "AWS::Elasticsearch::Domain",
+      "createOnlyProperties": [
+        "/properties/DomainName"
+      ],
+      "signals": [
+        "data-store-noun",
+        "encryption-at-rest"
       ],
       "guarded": true
     },

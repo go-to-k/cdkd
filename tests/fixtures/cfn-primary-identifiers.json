@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-07",
+  "generatedAt": "2026-12-08",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -786,6 +786,7 @@
     "AWS::ElasticLoadBalancingV2::TargetGroup": ["TargetGroupArn"],
     "AWS::ElasticLoadBalancingV2::TrustStore": ["TrustStoreArn"],
     "AWS::ElasticLoadBalancingV2::TrustStoreRevocation": ["RevocationId","TrustStoreArn"],
+    "AWS::Elasticsearch::Domain": ["DomainName"],
     "AWS::ElementalInference::Dictionary": ["Id"],
     "AWS::ElementalInference::Feed": ["Id"],
     "AWS::EntityResolution::IdMappingWorkflow": ["WorkflowName"],
@@ -1060,6 +1061,7 @@
     "AWS::KinesisVideo::SignalingChannel": ["Name"],
     "AWS::KinesisVideo::Stream": ["Name"],
     "AWS::LakeFormation::DataCellsFilter": ["TableCatalogId","DatabaseName","TableName","Name"],
+    "AWS::LakeFormation::DataLakeSettings": ["CatalogId","UniqueId"],
     "AWS::LakeFormation::PrincipalPermissions": ["PrincipalIdentifier","ResourceIdentifier"],
     "AWS::LakeFormation::Resource": ["Id"],
     "AWS::LakeFormation::Tag": ["TagKey"],

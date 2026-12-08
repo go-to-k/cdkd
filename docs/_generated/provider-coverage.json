@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-07T16:00:23.953Z",
+  "generatedAt": "2026-12-08T15:57:09.114Z",
   "summary": {
     "tier1Count": 152,
-    "tier2Count": 1701,
-    "tier3Count": 325,
-    "totalCount": 2178
+    "tier2Count": 1703,
+    "tier3Count": 324,
+    "totalCount": 2179
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -871,6 +871,7 @@
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::ElasticLoadBalancingV2::TrustStore",
     "AWS::ElasticLoadBalancingV2::TrustStoreRevocation",
+    "AWS::Elasticsearch::Domain",
     "AWS::ElementalInference::Dictionary",
     "AWS::ElementalInference::Feed",
     "AWS::EntityResolution::IdMappingWorkflow",
@@ -1119,6 +1120,7 @@
     "AWS::KinesisVideo::SignalingChannel",
     "AWS::KinesisVideo::Stream",
     "AWS::LakeFormation::DataCellsFilter",
+    "AWS::LakeFormation::DataLakeSettings",
     "AWS::LakeFormation::PrincipalPermissions",
     "AWS::LakeFormation::Resource",
     "AWS::LakeFormation::Tag",
@@ -1952,6 +1954,7 @@
     "AWS::DataSync::TaskExecution",
     "AWS::Deadline::Job",
     "AWS::Deadline::Volume",
+    "AWS::DynamoDB::Backup",
     "AWS::DynamoDB::Export",
     "AWS::DynamoDB::Stream",
     "AWS::EC2::DeclarativePoliciesReport",
@@ -1988,7 +1991,6 @@
     "AWS::ElastiCache::ReservedCacheNode",
     "AWS::ElastiCache::SecurityGroup",
     "AWS::ElastiCache::SecurityGroupIngress",
-    "AWS::Elasticsearch::Domain",
     "AWS::Events::EventSource",
     "AWS::Events::Replay",
     "AWS::FIS::Action",
@@ -2037,7 +2039,6 @@
     "AWS::KinesisAnalyticsV2::ApplicationCloudWatchLoggingOption",
     "AWS::KinesisAnalyticsV2::ApplicationOutput",
     "AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource",
-    "AWS::LakeFormation::DataLakeSettings",
     "AWS::LakeFormation::Permissions",
     "AWS::Lambda::DurableExecution",
     "AWS::Lightsail::ExportSnapshotRecord",
