@@ -46,6 +46,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
+import { clearOwnWriteRemovals } from '../../../src/provisioning/own-write-removals.js';
 
 const TYPE = 'AWS::IAM::User';
 const PW = 'pw-1';
@@ -53,6 +54,7 @@ const PW = 'pw-1';
 beforeEach(() => {
   mockSend.mockReset();
   warn.mockReset();
+  clearOwnWriteRemovals(TYPE, 'alice');
   mockSend.mockImplementation(async (command: unknown) => {
     if (command instanceof GetUserCommand) {
       return { User: { UserName: 'alice', Arn: 'arn:aws:iam::123456789012:user/alice' } };
@@ -301,6 +303,43 @@ describe('readback and drift for a record without the flag', () => {
   it("captures IAM's default for a profile not visible yet", async () => {
     const result = await read('none', { LoginProfile: { Password: PW } });
     expect(result['LoginProfile']).toEqual({ PasswordResetRequired: false });
+  });
+
+  // Security review: a rollback revert DOES send the flag for a record that
+  // declares none; a capture still reading the old flag must not freeze it
+  // into the snapshot the next rollback restores.
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    'records the %s a rollback revert sent, over a capture still reading %s',
+    async (sent, stale) => {
+      await update(
+        { Password: PW },
+        { Password: PW, PasswordResetRequired: !sent },
+        {
+          replayingState: true,
+          restoredObservedProperties: { LoginProfile: { PasswordResetRequired: sent } },
+        }
+      );
+      const result = await read(stale, { LoginProfile: { Password: PW } });
+      expect(result['LoginProfile']).toEqual({ PasswordResetRequired: sent });
+    }
+  );
+
+  it('records the flag a re-created profile was sent while it is not visible yet', async () => {
+    await update({ Password: PW }, undefined, {
+      replayingState: true,
+      restoredObservedProperties: { LoginProfile: { PasswordResetRequired: true } },
+    });
+    const result = await read('none', { LoginProfile: { Password: PW } });
+    expect(result['LoginProfile']).toEqual({ PasswordResetRequired: true });
+  });
+
+  it('a template update notes nothing, so the capture keeps the live flag', async () => {
+    await update({ Password: 'pw-2' }, { Password: PW, PasswordResetRequired: true });
+    const result = await read(true, { LoginProfile: { Password: PW } });
+    expect(result['LoginProfile']).toEqual({ PasswordResetRequired: true });
   });
 
   it('a declared flag still keeps the declared shape on that capture', async () => {

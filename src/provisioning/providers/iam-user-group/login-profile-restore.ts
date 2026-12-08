@@ -1,6 +1,7 @@
 import { coerceCfnBoolean } from '../../config-shape.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import type { PathReplay } from './path-restore.js';
+import { recordOwnWriteRemoval, type OwnWriteRemovals } from '../../own-write-removals.js';
 
 /**
  * go-to-k/cdkd#7898: the `PasswordResetRequired` an `AWS::IAM::User` login
@@ -99,4 +100,33 @@ export function passwordResetRequiredToSend(
       `Declare LoginProfile.PasswordResetRequired to set it.`
   );
   return { value: creating ? false : undefined, changed: false };
+}
+
+/**
+ * The own-write note key (`own-write-removals.ts`) for a flag sent although
+ * the desired profile declares none: a rollback revert's restored reading, or
+ * IAM's default on a create. Its one identity is `'true'` / `'false'`.
+ */
+const SENT_FLAG_NOTE = 'LoginProfile.PasswordResetRequired';
+
+/**
+ * go-to-k/cdkd#7898: note the flag a write just sent for a profile whose
+ * desired side declares none, so the capture right after records it even if
+ * IAM still reads the previous one ({@link sentUndeclaredResetFlag}). A
+ * declared flag needs no note: the capture compares against the record.
+ */
+export function noteUndeclaredResetFlagSent(
+  userName: string,
+  next: LoginProfileFlagBag,
+  sent: boolean | undefined
+): void {
+  if (declares(next) || typeof sent !== 'boolean') return;
+  recordOwnWriteRemoval('AWS::IAM::User', userName, SENT_FLAG_NOTE, String(sent));
+}
+
+/** The flag {@link noteUndeclaredResetFlagSent} noted, from the capture's taken notes. */
+export function sentUndeclaredResetFlag(noted: OwnWriteRemovals | undefined): boolean | undefined {
+  const sent = noted?.get(SENT_FLAG_NOTE);
+  if (sent === undefined || sent.size !== 1) return undefined;
+  return sent.has('true') ? true : sent.has('false') ? false : undefined;
 }

@@ -15,7 +15,9 @@
  * free when the first read agrees.
  *
  * A note holds identities only: a managed policy ARN, a principal or policy
- * name, a permissions boundary ARN, a security group rule's removal key. Never
+ * name, a permissions boundary ARN, a security group rule's removal key, or
+ * the `'true'` / `'false'` login profile reset flag an IAM user's write sent
+ * for a profile that declares none (go-to-k/cdkd#7898). Never
  * a policy document or a rule description. Held in memory, never logged or
  * persisted.
  *

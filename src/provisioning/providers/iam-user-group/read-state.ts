@@ -36,6 +36,7 @@ import {
 } from '../../settle-own-write-members.js';
 import { readPrincipalLists } from '../../iam-policy-targets.js';
 import { takeOwnWriteRemovals } from '../../own-write-removals.js';
+import { sentUndeclaredResetFlag } from './login-profile-restore.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
 
@@ -337,7 +338,13 @@ export async function readUserCurrentState(
   const tags = readbackUserTags(user.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
   if (properties?.['LoginProfile'] != null) {
-    const profile = await readLoginProfile.call(this, physicalId, properties, ownWrite);
+    const profile = await readLoginProfile.call(
+      this,
+      physicalId,
+      properties,
+      ownWrite,
+      sentUndeclaredResetFlag(removed)
+    );
     if (profile !== undefined) result['LoginProfile'] = profile;
   } else {
     result['LoginProfile'] = await readUndeclaredLoginProfile.call(
@@ -449,11 +456,13 @@ async function readLoginProfile(
   this: IAMUserGroupProvider,
   userName: string,
   properties: Record<string, unknown>,
-  afterOwnWrite: boolean
+  afterOwnWrite: boolean,
+  sentUndeclared?: boolean
 ): Promise<Record<string, unknown> | undefined> {
   const declared = properties['LoginProfile'] as Record<string, unknown>;
   const declaredShape = {
-    PasswordResetRequired: coerceCfnBoolean(declared['PasswordResetRequired']) === true,
+    PasswordResetRequired:
+      sentUndeclared ?? coerceCfnBoolean(declared['PasswordResetRequired']) === true,
   };
   let read: Record<string, unknown> | undefined;
   try {
@@ -469,10 +478,18 @@ async function readLoginProfile(
     if (!(err instanceof NoSuchEntityException)) throw err;
   }
   if (!afterOwnWrite) return read;
-  // go-to-k/cdkd#7898: a record without the flag sends none on update, so
-  // IAM's flag is the one it held before; only a profile not visible yet (a
-  // create, which sends IAM's default) takes the declared shape.
-  if (declared['PasswordResetRequired'] == null && read !== undefined) return read;
+  // go-to-k/cdkd#7898: a record without the flag sends none on a template
+  // update, so IAM's flag is the one it held before; only a profile not
+  // visible yet takes the declared shape. A flag the write DID send for it (a
+  // rollback revert's restored reading, a create's default) was noted, and is
+  // that shape: a read still showing the old flag is not frozen in.
+  if (
+    declared['PasswordResetRequired'] == null &&
+    sentUndeclared === undefined &&
+    read !== undefined
+  ) {
+    return read;
+  }
   return read?.['PasswordResetRequired'] === declaredShape.PasswordResetRequired
     ? read
     : declaredShape;

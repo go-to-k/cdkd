@@ -25,7 +25,10 @@ import { diffPrincipalNames, SECRET_DERIVED_READ_LIVE } from '../../iam-policy-t
 import type { InlinePolicyClaimed, ResourceUpdateResult } from '../../../types/resource.js';
 import { readPrincipalSides, userOrGroupIdentityToken } from './shared.js';
 import { pathToSend, type PathReplay } from './path-restore.js';
-import { passwordResetRequiredToSend } from './login-profile-restore.js';
+import {
+  noteUndeclaredResetFlagSent,
+  passwordResetRequiredToSend,
+} from './login-profile-restore.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
@@ -211,6 +214,7 @@ export async function updateUser(
         })
       );
       log.debug(`Created login profile for user ${v(physicalId)}`);
+      noteUndeclaredResetFlagSent(physicalId, newLoginProfile, resetFlag?.value);
     } else if (
       newLoginProfile &&
       oldLoginProfile &&
@@ -235,6 +239,7 @@ export async function updateUser(
         })
       );
       log.debug(`Updated login profile for user ${v(physicalId)}`);
+      noteUndeclaredResetFlagSent(physicalId, newLoginProfile, resetFlag.value);
     } else if (!newLoginProfile && oldLoginProfile) {
       try {
         await this.iamClient.send(new DeleteLoginProfileCommand({ UserName: physicalId }));
