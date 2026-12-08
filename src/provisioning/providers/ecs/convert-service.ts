@@ -85,24 +85,29 @@ export function convertDeploymentConfiguration(
   config?: Record<string, unknown>
 ): DeploymentConfiguration | undefined {
   if (!config) return undefined;
-  const converted = pascalToCamelCaseKeys(
-    config,
+  return pascalToCamelCaseKeys(
+    withParsedHookDetails(config),
     DEPLOYMENT_CONFIG_PRESERVE_KEYS
   ) as DeploymentConfiguration;
-  // `HookDetails` is `[string, object]` in the schema and a Smithy document on
-  // the wire: CloudFormation parses the string spelling into the object the
-  // hook target receives, so cdkd does too (go-to-k/cdkd#7878).
-  if (Array.isArray(converted.lifecycleHooks)) {
-    converted.lifecycleHooks = converted.lifecycleHooks.map((hook) =>
-      hook && typeof hook === 'object' && 'hookDetails' in hook
-        ? {
-            ...hook,
-            hookDetails: documentFromJsonString(hook.hookDetails) as typeof hook.hookDetails,
-          }
+}
+
+/**
+ * `LifecycleHooks[].HookDetails` is `[string, object]` in the schema and a
+ * Smithy document on the wire: CloudFormation parses the JSON-string spelling
+ * into the object the hook target receives, so cdkd does too
+ * (go-to-k/cdkd#7878). Returns a copy; every other member is untouched.
+ */
+function withParsedHookDetails(config: Record<string, unknown>): Record<string, unknown> {
+  const hooks = config['LifecycleHooks'];
+  if (!Array.isArray(hooks)) return config;
+  return {
+    ...config,
+    LifecycleHooks: hooks.map((hook: unknown) =>
+      isPlainCfnObject(hook) && 'HookDetails' in hook
+        ? { ...hook, HookDetails: documentFromJsonString(hook['HookDetails']) }
         : hook
-    );
-  }
-  return converted;
+    ),
+  };
 }
 
 /**

@@ -9164,6 +9164,7 @@
         "dynamodb-streams",
         "dynamodb-ttl-attr-change",
         "ecr",
+        "ecs-bluegreen",
         "efs-lambda",
         "elasticache-snapshot-arns",
         "esm-replacement-rollback",
@@ -9433,6 +9434,9 @@
           "l2"
         ],
         "ecr": [
+          "l2"
+        ],
+        "ecs-bluegreen": [
           "l2"
         ],
         "efs-lambda": [

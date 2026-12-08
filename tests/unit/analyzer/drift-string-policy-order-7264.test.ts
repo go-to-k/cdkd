@@ -128,9 +128,10 @@ describe('string policy list order (#7264)', () => {
     expect(drift(a, a)).toEqual([]);
   });
 
-  it('compares a string against an object as before', () => {
+  it('compares a string against the object it parses to by content (#7878)', () => {
     const parsed = JSON.parse(doc(stmt())) as unknown;
-    expect(drift(parsed, doc(stmt()))).toHaveLength(1);
+    expect(drift(parsed, doc(stmt()))).toEqual([]);
+    expect(drift(parsed, doc(stmt({ Principal: '*' })))).toHaveLength(1);
   });
 
   it('compares a non-object Principal strictly', () => {
