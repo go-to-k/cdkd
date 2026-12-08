@@ -19,6 +19,7 @@ import {
 } from '../retryable-errors.js';
 import { isAmbiguousSocketError } from '../retryable-errors/transient.js';
 import { RETRYABLE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/patterns.js';
+import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/dependent-release.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
 /** What a {@link replayRollbackUnbound} `lateFailedOps.run` reports back. */
@@ -164,7 +165,9 @@ export function refusedForGood(error: unknown, lostIds: readonly string[] = []):
       isTransientServerError(link) ||
       isAmbiguousOutcomeError(link) ||
       isAmbiguousSocketError(link) ||
-      STILL_RETRYABLE_TEXT.some((p) => message.includes(p))
+      STILL_RETRYABLE_TEXT.some((p) => message.includes(p)) ||
+      // go-to-k/cdkd#7874: the retry classifier's regex half, so the two never disagree.
+      DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS.some((p) => p.test(message))
     ) {
       return false;
     }

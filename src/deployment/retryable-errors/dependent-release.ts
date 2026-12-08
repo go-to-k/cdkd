@@ -12,7 +12,8 @@
  * bare phrase each one ends in is also another service's TERMINAL or
  * deliberately excluded refusal: ELBv2 says `cannot be deleted because it is
  * currently associated with another service` for a load balancer another
- * service still uses (a standing hold no wait clears), and `is in use.` is
+ * service still uses (measured below: no lag after that service lets go, so
+ * the refusal means the association still exists), and `is in use.` is
  * also DynamoDB's `ResourceInUseException`, which
  * `src/provisioning/dynamodb-index-busy-delete.ts` budgets on its own and
  * relies on the retry tables NOT matching, and EC2's refusal of an address
@@ -27,9 +28,15 @@
  *    refused for 6.15 s, 6.21 s and 7.64 s.
  *  - ACM `DeleteCertificate` (`ResourceInUseException`, the SDK route):
  *    refused for 6.12 s, 7.36 s and 6.05 s.
+ *  - IAM `DeleteServerCertificate` (`DeleteConflict`, the Cloud Control
+ *    route), the listener's certificate an IAM server certificate: refused
+ *    for 5.40 s, 6.96 s and 7.06 s.
  *  - ELBv2 `DeleteTargetGroup`: accepted on the first call all three times
  *    (0.8 s), so its `is currently in use by a listener or a rule` refusal
  *    has no entry here: it means a listener or rule that still exists.
+ *  - ELBv2 `DeleteLoadBalancer` of a network load balancer right after
+ *    `DeleteVpcEndpointServiceConfigurations` returned: accepted on the first
+ *    call all three times (0.74 s).
  *
  * The windows fit the smallest budget that reads this list, `cdkd destroy`'s
  * 5 s, 10 s and 20 s retries. A hold that does not clear (a certificate a
@@ -50,4 +57,8 @@ export const DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS: readonly RegExp[] = [
   // tests/unit/provisioning/acm-certificate-provider.test.ts records for the
   // same refusal has none.
   /Certificate arn:\S+ (?:in account \d+ )?is in use/,
+  // IAM `DeleteConflict`: "Certificate: <server certificate id> is currently
+  // in use by arn:aws:elasticloadbalancing:<region>:<acct>:loadbalancer/...
+  // Please remove it first before deleting it from IAM."
+  /Certificate: \S+ is currently in use by arn:[\w-]+:elasticloadbalancing:/,
 ];

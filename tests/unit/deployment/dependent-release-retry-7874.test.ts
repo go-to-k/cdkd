@@ -84,6 +84,12 @@ const MEASURED = {
     `DELETE failed for Ts: Trust store with ARN '${TS_ARN}' is currently associated ` +
     '(Service: ElasticLoadBalancingV2, Status Code: 400, Request ID: a78705f8-a6d0-4a4d-a635-8a46d88da323) (SDK Attempt Count: 1)',
   certificate: `Certificate ${CERT_ARN} in account 123456789012 is in use.`,
+  // Verbatim as far as the measurement log kept it (it cut the sentence after
+  // "Please remove it first before deleti").
+  serverCertificate:
+    'Certificate: ASCAXXXJN2LNRPNQ2QDL6 is currently in use by ' +
+    'arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/b7-fix-7874-alb2/6b99b8fdecb2189b. ' +
+    'Please remove it first before deleti',
 } as const;
 
 /**
@@ -92,7 +98,7 @@ const MEASURED = {
  */
 const MUST_NOT_MATCH: Array<[string, string]> = [
   [
-    'ELBv2 load balancer a VPC endpoint service holds (terminal)',
+    'ELBv2 load balancer another service holds (no lag measured after it lets go)',
     "Load balancer 'arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/x/1' cannot be deleted because it is currently associated with another service",
   ],
   [
@@ -140,6 +146,18 @@ function trustStoreRefusal(): CloudControlOperationFailedError {
   );
 }
 
+/** The IAM server certificate's refusal as the Cloud Control route throws it. */
+function serverCertificateRefusal(): CloudControlOperationFailedError {
+  return new CloudControlOperationFailedError(
+    `DELETE failed for Sc: ${MEASURED.serverCertificate}`,
+    'AWS::IAM::ServerCertificate',
+    'Sc',
+    'b7-fix-7874-sc',
+    'ResourceConflict',
+    'DELETE'
+  );
+}
+
 /** The certificate's refusal as the ACM provider's delete throws it (the real wrap). */
 async function certificateRefusal(): Promise<unknown> {
   const sdk = new Error(MEASURED.certificate);
@@ -166,6 +184,10 @@ describe('each route keeps the refusal classifiable', () => {
     expect(classifies(trustStoreRefusal())).toBe(true);
   });
 
+  it('the Cloud Control failure (IAM server certificate)', () => {
+    expect(classifies(serverCertificateRefusal())).toBe(true);
+  });
+
   it("the ACM provider's wrapped refusal (certificate)", async () => {
     expect(classifies(await certificateRefusal())).toBe(true);
   });
@@ -174,6 +196,7 @@ describe('each route keeps the refusal classifiable', () => {
 const ROUTES: Array<[string, () => Promise<unknown>]> = [
   ['trust store (Cloud Control)', async () => trustStoreRefusal()],
   ['certificate (ACM provider)', certificateRefusal],
+  ['IAM server certificate (Cloud Control)', async () => serverCertificateRefusal()],
 ];
 
 describe("the deploy engine's and rollback's delete loop (withRetry)", () => {
