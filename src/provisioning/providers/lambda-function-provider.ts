@@ -547,7 +547,7 @@ export class LambdaFunctionProvider implements ResourceProvider {
     aws: Record<string, unknown>,
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return completeLegacyReadbackBaseline(resourceType, baseline, aws, properties);
+    return completeLegacyReadbackBaseline.call(this, resourceType, baseline, aws, properties);
   }
 
   /**
