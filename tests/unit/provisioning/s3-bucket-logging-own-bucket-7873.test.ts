@@ -218,8 +218,11 @@ describe('the readback of what was sent compares equal to the template', () => {
 
     it.each([
       ['a template baseline (no observed record)', (): Bag => structuredClone(block)],
-      // Captured by a binary that turned the block into "logging off".
-      ['a pre-fix observed baseline', (): Bag => ({})],
+      // Captured by a binary that turned the block into "logging off", or
+      // written by `drift --accept` of logging turned off out of band. The
+      // two are the same bag, and both stay drifted while the template
+      // declares logging, as CloudFormation's template-vs-live drift does.
+      ['an observed baseline of logging off (pre-fix capture or --accept)', (): Bag => ({})],
     ])('%s: no drift once live logs to itself, drift while it is off', async (_l, recorded) => {
       const provider = new S3BucketProvider();
       const live = await readBack(cfnRequest(block)!);

@@ -661,11 +661,11 @@ export function parseLoggingConfiguration(
   // that reason: partially applying the block would send a destination with
   // a defaulted prefix, or a prefix with no destination.
   //
-  // Not the default: the destination's fallback is `''`, which the clearing
-  // branch below reads as "no logging" and TURNS ACCESS LOGGING OFF on a
-  // live bucket. Losing an audit trail silently is worse than leaving
-  // logging pointed where it already points, which is what the skip does —
-  // and the skip is announced. (`LogFilePrefix` has a blank fallback too, so
+  // Not the default: the destination's fallback is `''`, which below means
+  // "the bucket itself" (go-to-k/cdkd#7873), so a malformed destination would
+  // silently REPOINT access logging at the bucket. Leaving logging where it
+  // already points is safer, which is what the skip does — and the skip is
+  // announced. (`LogFilePrefix` has a blank fallback too, so
   // per `configValueRefusal`'s blank-with-blank-default relaxation only a
   // NON-string value refuses there; a blank prefix stays legitimate.)
   if (onUnusable) {
@@ -697,14 +697,9 @@ export function parseLoggingConfiguration(
     }
   }
   // Shape-check the CONTAINER before the clearing branch below (issue
-  // #1471). That branch reads `loggingConfig['DestinationBucketName']`, so a
-  // malformed value (`LoggingConfiguration: 'my-log-bucket'`) indexes to
-  // `undefined`, takes the clear path, and turns logging OFF on a bucket
-  // whose template declares it — the same declaring-the-feature-disables-it
-  // shape this issue exists to remove. Guarding only the `LogFilePrefix`
-  // read below would leave it live, because control never reaches it.
-  //
-  // An ABSENT config still resolves to the fallback and clears, which is the
+  // #1471): a malformed value (`LoggingConfiguration: 'my-log-bucket'`)
+  // would index every member to `undefined` and reach S3 as something the
+  // template never asked for. An ABSENT config clears below, which is the
   // legitimate removal path.
   const destinationBucket = readConfigString(
     loggingConfig,
