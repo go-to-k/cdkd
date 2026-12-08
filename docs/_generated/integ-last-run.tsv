@@ -207,7 +207,7 @@ ec2-vpc-endpoint	2026-12-08T13:12:46Z	PASS	486	verify.sh	PR #7866 sha feb6cc6c0 
 ec2-vpc-ipam	2026-11-29T07:19:10Z	PASS	2874	verify.sh	rc ok, orph clean; #7208 full sweep
 ecr	2026-12-03T10:42:06Z	PASS	80	standard	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 ecr-scanning	2026-12-01T19:04:47Z	PASS	165	verify.sh	rc ok, Phase 2k/2r KeepRepo keep + rollback restore (#7538), destroy 0 errors, orph clean
-ecs-bluegreen	2026-12-02T13:20:50Z	PASS	456	verify.sh	rc ok, orph clean; #7538 phases 1b/1c (keep/detach LoadBalancers)
+ecs-bluegreen	2026-12-08T17:53:39Z	PASS	487	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; #7888 destroy
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
 ecs-fargate	2026-12-03T10:42:06Z	PASS	471	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 ecs-gateway-role-propagation	2026-11-29T12:52:37Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
