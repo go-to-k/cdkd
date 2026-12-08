@@ -2,16 +2,19 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   IMPLICIT_DELETE_DEPENDENCIES,
   IMPLICIT_DELETE_EDGE_KINDS,
+  advisoryTypePairEdges,
   computeImplicitDeleteEdges,
   type DeleteOrderingResource,
 } from '../../../src/analyzer/implicit-delete-deps.js';
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
+import { scheduleSupersededDeletes } from '../../../src/cli/commands/destroy-runner/superseded-schedule.js';
+import { holdRemovalsOfKeptRows } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
 import { buildDeletionDependencies } from '../../../src/deployment/deploy-engine/dependencies.js';
 import {
   cleanupDeleteOrder,
   removalNodeId,
 } from '../../../src/deployment/deploy-engine/replacement/cleanup-order.js';
-import type { StackState } from '../../../src/types/state.js';
+import type { StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 /**
  * go-to-k/cdkd#7888: an implicit delete edge (a type pair of
@@ -144,6 +147,17 @@ function assertEveryGraph(records: Records, before: string, after: string): void
     const waitsFor = cleanupDeleteOrder(nodes, removal);
     expect(hasCycle(waitsFor)).toBe(false);
     expect(waitsOn(waitsFor, removalNodeId(before), removalNodeId(after))).toBe(true);
+
+    // Old copies (deferred): the cleanup's own recorded, per-resource and
+    // type-pair edges are judged here (two removals take `removal` alone).
+    const deferred = nodes.map((node) => ({
+      ...node,
+      id: `old#${node.logicalId}`,
+      kind: 'deferred' as const,
+    }));
+    const deferredWaits = cleanupDeleteOrder(deferred);
+    expect(hasCycle(deferredWaits)).toBe(false);
+    expect(waitsOn(deferredWaits, `old#${before}`, `old#${after}`)).toBe(true);
   }
 }
 
@@ -163,6 +177,60 @@ describe('every type pair is advisory (go-to-k/cdkd#7888)', () => {
       'First',
       'Later'
     );
+  });
+});
+
+describe('two type pairs never close a cycle between them (go-to-k/cdkd#7888)', () => {
+  // Pair A (FirstA before LaterA) and pair B (FirstB before LaterB), each
+  // consistent with the records alone: LaterA depends (through a neutral
+  // resource) on FirstB, and LaterB on FirstA. Together the two pair edges
+  // close FirstA -> LaterA -> FirstB -> LaterB -> FirstA.
+  const pairs = Object.entries(IMPLICIT_DELETE_DEPENDENCIES).flatMap(([later, earlier]) =>
+    earlier.map((first) => [first, later] as const)
+  );
+  const chains = pairs.flatMap((a) =>
+    pairs
+      .filter((b) => new Set([...a, ...b]).size === 4)
+      .map((b) => [`${a[0]} before ${a[1]}`, `${b[0]} before ${b[1]}`, a, b] as const)
+  );
+
+  it('covers pair chains', () => {
+    expect(chains.length).toBeGreaterThanOrEqual(100);
+  });
+
+  it.each(chains)('%s with %s', (_a, _b, [firstA, laterA], [firstB, laterB]) => {
+    const records: Records = {
+      FirstA: { resourceType: firstA },
+      LaterA: { resourceType: laterA, dependencies: ['ViaA'] },
+      ViaA: { resourceType: NEUTRAL, dependencies: ['FirstB'] },
+      FirstB: { resourceType: firstB },
+      LaterB: { resourceType: laterB, dependencies: ['ViaB'] },
+      ViaB: { resourceType: NEUTRAL, dependencies: ['FirstA'] },
+    };
+    const state = stateOf(records);
+    const step = destroyStep(state);
+    // The recorded order holds.
+    expect(step.get('LaterA')!).toBeLessThan(step.get('FirstB')!);
+    expect(step.get('LaterB')!).toBeLessThan(step.get('FirstA')!);
+    const removal = buildDeletionDependencies(new Set(Object.keys(records)), state, logger);
+    expect(hasCycle(removal)).toBe(false);
+  });
+});
+
+describe('advisoryTypePairEdges reports what it drops (go-to-k/cdkd#7888)', () => {
+  it('drops the contradicted pair edge, keeps the rest', () => {
+    const before = new Map<string, Set<string>>([['Vpc', new Set(['Subnet'])]]);
+    const { edges, dropped } = advisoryTypePairEdges(
+      {
+        Vpc: { resourceType: 'AWS::EC2::VPC' },
+        Subnet: { resourceType: 'AWS::EC2::Subnet' },
+        Sg: { resourceType: 'AWS::EC2::SecurityGroup' },
+      },
+      before
+    );
+    expect(dropped).toEqual([{ before: 'Subnet', after: 'Vpc' }]);
+    expect(edges).toEqual([{ before: 'Sg', after: 'Vpc' }]);
+    expect(before.get('Sg')).toEqual(new Set(['Vpc']));
   });
 });
 
@@ -288,5 +356,63 @@ describe('the ecs-bluegreen lifecycle-hook shape destroys (go-to-k/cdkd#7888)', 
     expect(hasCycle(removal)).toBe(false);
     expect(waitsOn(removal, 'HookFn', 'SvcSecurityGroup')).toBe(true);
     expect(waitsOn(removal, 'Subnet', 'VpcFn')).toBe(true);
+  });
+});
+
+describe('an old VPC Lambda keeps its ENI order without the type pair (go-to-k/cdkd#7888)', () => {
+  it('destroy: an old subnet a stack VPC Lambda names by physical id goes after it', () => {
+    const state = stateOf({
+      Vpc: { resourceType: 'AWS::EC2::VPC' },
+      Fn: {
+        resourceType: 'AWS::Lambda::Function',
+        properties: { VpcConfig: { SubnetIds: ['subnet-old'] } },
+      },
+      Param: { resourceType: NEUTRAL, dependencies: ['Fn'] },
+    });
+    const row = {
+      logicalId: 'Subnet',
+      state: {
+        physicalId: 'subnet-old',
+        resourceType: 'AWS::EC2::Subnet',
+        properties: {},
+        dependencies: ['Vpc'],
+      },
+    } as unknown as SupersededResourceRecord;
+    const { executionLevels } = buildDeleteGraph(state, logger as never);
+    // Deletion steps: 0 {Param}, 1 {Vpc, Fn}. The row must follow Fn and
+    // precede Vpc: the bounds cross, so it goes after every level.
+    const slots = scheduleSupersededDeletes(
+      { ...state, supersededResources: [row] } as StackState,
+      executionLevels,
+      new Set()
+    );
+    expect(slots.findIndex((slot) => slot.includes(row))).toBe(executionLevels.length);
+  });
+
+  it('deploy: a kept old VPC Lambda holds a removed security group its VpcConfig names', () => {
+    const row = {
+      logicalId: 'Fn',
+      state: {
+        physicalId: 'fn-old',
+        resourceType: 'AWS::Lambda::Function',
+        properties: { VpcConfig: { SubnetIds: ['subnet-1'], SecurityGroupIds: ['sg-1'] } },
+        dependencies: ['Role'],
+      },
+    } as unknown as SupersededResourceRecord;
+    const removal = (logicalId: string, resourceType: string, physicalId: string) => ({
+      logicalId,
+      resourceType,
+      physicalId,
+      dependencies: [],
+      remove: async () => {},
+    });
+    const removals = {
+      removals: [removal('Sg', 'AWS::EC2::SecurityGroup', 'sg-1'), removal('Param', NEUTRAL, 'p')],
+      order: new Map(),
+      unsent: () => {},
+      held: new Map<string, string>(),
+    };
+    holdRemovalsOfKeptRows([row], removals);
+    expect([...removals.held]).toEqual([['Sg', 'Fn']]);
   });
 });

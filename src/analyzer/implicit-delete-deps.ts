@@ -281,6 +281,21 @@ function deletedAfter(before: DeleteBefore, from: string, to: string): boolean {
   return false;
 }
 
+/** Every id deleted after `from` through `before`'s edges. */
+function reachable(before: DeleteBefore, from: string): Set<string> {
+  const seen = new Set<string>();
+  const queue = [from];
+  while (queue.length > 0) {
+    for (const next of before.get(queue.pop()!) ?? []) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return seen;
+}
+
 /**
  * Adds delete-before edges over `context` (recorded dependencies and
  * `existing`), skipping one that would close a cycle, as `DagBuilder` skips
@@ -323,8 +338,8 @@ function cycleSafeEdgeAdder(
  * deletes the later one first, the pair edge would close a cycle and is
  * dropped — the recorded order wins, as CloudFormation deletes in reverse
  * template order. Accepted edges are added to `before`, so the pairs never
- * close a cycle among themselves either. Pairs are tried in table order, then
- * in `resources` order.
+ * close a cycle among themselves either. Pairs are tried per later resource
+ * (table order, then `resources` order), walking its successors once.
  */
 export function advisoryTypePairEdges(
   resources: Record<string, Pick<DeleteOrderingResource, 'resourceType'>>,
@@ -342,11 +357,16 @@ export function advisoryTypePairEdges(
   for (const [laterType, earlierTypes] of Object.entries(IMPLICIT_DELETE_DEPENDENCIES)) {
     const later = byType.get(laterType);
     if (!later) continue;
-    for (const earlierType of earlierTypes) {
-      for (const first of byType.get(earlierType) ?? []) {
-        for (const then of later) {
+    for (const then of later) {
+      // What `then` already goes before, walked once: an accepted edge
+      // first -> then leaves it unchanged (it changes only when `then`
+      // reaches `first`, the dropped case).
+      let after: Set<string> | undefined;
+      for (const earlierType of earlierTypes) {
+        for (const first of byType.get(earlierType) ?? []) {
           if (first === then || before.get(first)?.has(then)) continue;
-          if (deletedAfter(before, then, first)) {
+          after ??= reachable(before, then);
+          if (after.has(first)) {
             dropped.push({ before: first, after: then });
             continue;
           }
@@ -377,6 +397,43 @@ function namedIds(value: unknown, out: Set<string>): void {
 }
 
 /**
+ * What a Lambda function's `VpcConfig` names (go-to-k/cdkd#7888): the logical
+ * ids (`Ref` / `Fn::GetAtt` in a template) and plain strings (the physical ids
+ * a record holds) of its `SubnetIds` and `SecurityGroupIds`. Empty for any
+ * other resource or a function outside a VPC.
+ */
+export function lambdaVpcNames(resource: DeleteOrderingResource | undefined): ReadonlySet<string> {
+  const named = new Set<string>();
+  if (resource?.resourceType !== 'AWS::Lambda::Function') return named;
+  const vpcConfig: unknown = resource.properties?.['VpcConfig'];
+  if (typeof vpcConfig !== 'object' || vpcConfig === null || Array.isArray(vpcConfig)) return named;
+  namedIds((vpcConfig as Record<string, unknown>)['SubnetIds'], named);
+  namedIds((vpcConfig as Record<string, unknown>)['SecurityGroupIds'], named);
+  return named;
+}
+
+/**
+ * Whether `target` (a subnet or security group, at logical id `targetId`) is
+ * one `names` ({@link lambdaVpcNames}) holds: by logical id or physical id.
+ */
+export function namesVpcTarget(
+  names: ReadonlySet<string>,
+  targetId: string,
+  target: DeleteOrderingResource | undefined
+): boolean {
+  if (names.size === 0) return false;
+  if (
+    target?.resourceType !== 'AWS::EC2::Subnet' &&
+    target?.resourceType !== 'AWS::EC2::SecurityGroup'
+  ) {
+    return false;
+  }
+  return (
+    names.has(targetId) || (typeof target.physicalId === 'string' && names.has(target.physicalId))
+  );
+}
+
+/**
  * A VPC Lambda leaves an ENI in each subnet, bound to each security group,
  * its `VpcConfig` names; AWS detaches it asynchronously after the function is
  * deleted, so that subnet or security group deleted first races the detach
@@ -386,42 +443,32 @@ function namedIds(value: unknown, out: Set<string>): void {
  * contradicted recorded edges (a policy naming the function, under a security
  * group by `node.addDependency`) and made the destroy impossible.
  *
- * The function names them by physical id in a record (properties hold
- * resolved values) or by logical id (`Ref` / `Fn::GetAtt` in a template, or
- * the record's own `dependencies` on a subnet / security group, which a
- * function with a `VpcConfig` takes from it).
+ * A reference the record's `dependencies` carry is already a recorded edge;
+ * this adds the ones only a physical id in the record's properties names (a
+ * record written without the dependency).
  */
 function computeLambdaVpcEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource>,
   existing: readonly ImplicitDeleteEdge[]
 ): ImplicitDeleteEdge[] {
-  const functions: Array<[string, DeleteOrderingResource, Set<string>]> = [];
+  const functions: Array<[string, ReadonlySet<string>]> = [];
   const targets: string[] = [];
   for (const [id, r] of Object.entries(resources)) {
     if (typeof r !== 'object' || r === null) continue;
     if (r.resourceType === 'AWS::EC2::Subnet' || r.resourceType === 'AWS::EC2::SecurityGroup') {
       targets.push(id);
-    } else if (r.resourceType === 'AWS::Lambda::Function') {
-      const vpcConfig: unknown = r.properties?.['VpcConfig'];
-      if (typeof vpcConfig !== 'object' || vpcConfig === null || Array.isArray(vpcConfig)) continue;
-      const named = new Set<string>();
-      namedIds((vpcConfig as Record<string, unknown>)['SubnetIds'], named);
-      namedIds((vpcConfig as Record<string, unknown>)['SecurityGroupIds'], named);
-      if (named.size === 0) continue;
-      for (const dep of recordedDependencies(r)) named.add(dep);
-      functions.push([id, r, named]);
+    } else {
+      const named = lambdaVpcNames(r);
+      if (named.size > 0) functions.push([id, named]);
     }
   }
   // No pair, no work: an ordinary delete pays nothing for this.
   if (functions.length === 0 || targets.length === 0) return [];
   const adder = cycleSafeEdgeAdder(context, existing);
-  for (const [fnId, , named] of functions) {
+  for (const [fnId, named] of functions) {
     for (const targetId of targets) {
-      const physicalId = resources[targetId]!.physicalId;
-      if (named.has(targetId) || (physicalId !== undefined && named.has(physicalId))) {
-        adder.add(fnId, targetId);
-      }
+      if (namesVpcTarget(named, targetId, resources[targetId])) adder.add(fnId, targetId);
     }
   }
   return adder.edges;

@@ -27,7 +27,11 @@ import {
 } from './replacement.js';
 import { carriedSupersededRetrier } from './superseded-retry.js';
 import { carriedNotHeldByConsumers, markHeldForConsumers } from './consumer-held-superseded.js';
-import { typesDeletedBefore } from '../../analyzer/implicit-delete-deps.js';
+import {
+  lambdaVpcNames,
+  namesVpcTarget,
+  typesDeletedBefore,
+} from '../../analyzer/implicit-delete-deps.js';
 import { isConditionFailure } from '../../state/s3-state-backend/shared.js';
 import { carryReadOutputs } from './state-persist.js';
 import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
@@ -118,9 +122,12 @@ function recordDependencies(entry: SupersededResourceRecord): string[] {
  * go-to-k/cdkd#7204: holds each removed resource a kept carried row uses, to
  * that row: its record's `dependencies` naming the removal, or, for a record
  * naming none, a removal of a type that must be deleted after the row's type
- * (`IMPLICIT_DELETE_DEPENDENCIES`), as the delete order reads it.
+ * (`IMPLICIT_DELETE_DEPENDENCIES`), as the delete order reads it; and, for an
+ * old VPC Lambda, each removed subnet or security group its `VpcConfig` names.
+ *
+ * @internal exported for tests
  */
-function holdRemovalsOfKeptRows(
+export function holdRemovalsOfKeptRows(
   keptRows: readonly SupersededResourceRecord[],
   removals: CleanupRemovals & { held: Map<string, string> }
 ): void {
@@ -135,6 +142,12 @@ function holdRemovalsOfKeptRows(
               typesDeletedBefore(removal.resourceType).includes(row.state.resourceType)
             )
             .map((removal) => removal.logicalId);
+    // An old VPC Lambda's ENI holds the subnets and groups its VpcConfig
+    // names, named or not in its dependencies (go-to-k/cdkd#7888).
+    const vpcNames = lambdaVpcNames(row.state);
+    for (const removal of removals.removals) {
+      if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
+    }
     for (const dep of uses) if (!removals.held.has(dep)) removals.held.set(dep, row.logicalId);
   }
 }

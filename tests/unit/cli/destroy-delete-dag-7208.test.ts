@@ -272,9 +272,9 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
 
   it('holds a later step that no step-k edge reaches behind the slot (old VPC Lambda before its subnet)', async () => {
     // Deletion steps: 0 {Db}, 1 {Sg}, 2 {Subnet, Param}, 3 {Vpc}. The old
-    // function must go before its Subnet and its Sg (both recorded: its
-    // VpcConfig names them), so it takes slot 1; nothing depends on Subnet,
-    // so no edge through Sg holds it there.
+    // function must go before its Subnet (recorded) and before Sg (its
+    // VpcConfig names it, #7888), so it takes slot 1; nothing depends on
+    // Subnet, so no edge through Sg holds it there.
     const state = makeState({
       Vpc: { type: 'AWS::EC2::VPC' },
       Subnet: { type: 'AWS::EC2::Subnet', deps: ['Vpc'] },
@@ -287,8 +287,8 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
       state: {
         physicalId: 'old-fn',
         resourceType: 'AWS::Lambda::Function',
-        properties: {},
-        dependencies: ['Subnet', 'Sg'],
+        properties: { VpcConfig: { SubnetIds: ['subnet'], SecurityGroupIds: ['sg'] } },
+        dependencies: ['Subnet'],
       },
     } as unknown as SupersededResourceRecord;
     const { executionLevels } = buildDeleteGraph(state, logger as never);
