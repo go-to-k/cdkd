@@ -1,4 +1,5 @@
 import { getLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { Synthesizer, type SynthesisOptions } from '../../../synthesis/synthesizer.js';
 import { refuseFailedLookups } from '../../../synthesis/failed-lookups.js';
@@ -152,12 +153,12 @@ export async function bootAgentCoreContainer(args: {
   );
   if (platformSource === 'unresolved') {
     logger.warn(
-      `AgentCore runtime ${resolved.logicalId}: CpuConfigurations Architecture is not a literal ` +
-        `X86_64 / ARM64, so the container runs as ${platform} (the AWS default). ` +
+      safeMsg`AgentCore runtime ${resolved.logicalId}: CpuConfigurations Architecture is not a literal ` +
+        'X86_64 / ARM64, so the container runs as linux/arm64 (the AWS default). ' +
         'Pass --platform linux/amd64 for an X86_64 runtime.'
     );
   } else if (platformSource === 'template') {
-    logger.debug(`Platform ${platform} from the runtime's CpuConfigurations Architecture.`);
+    logger.debug(safeMsg`Platform ${platform} from the runtime's CpuConfigurations Architecture.`);
   }
 
   const image = await resolveAgentCoreImage(resolved, options, assemblyDir, platform, loadedState);
