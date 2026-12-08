@@ -193,6 +193,20 @@ if [ "${HOOK_DETAILS}" != 'object {"mode":"strict","n":1}' ]; then
   exit 1
 fi
 echo "    OK: #7878 the JSON-string HookDetails reached AWS as an object"
+# ...and drift compares the template's string against AWS's object by content.
+DRIFT_REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || true
+HOOK_DRIFT="$(printf '%s' "${DRIFT_REPORT}" | jq -r --arg stack "${STACK}" '
+  [.[] | select(.stack == $stack)] as $r |
+  if ($r | length) != 1 then error("no single drift report for the stack") else
+  [$r[0].drifted[] | tostring | select(test("HookDetails"))] | length end')" || {
+  echo "FAIL: #7878 could not read cdkd drift --json for ${STACK}: ${DRIFT_REPORT}" >&2
+  exit 1
+}
+if [ "${HOOK_DRIFT}" != "0" ]; then
+  echo "FAIL: #7878 cdkd drift reports HookDetails (template string vs AWS object) as drift" >&2
+  exit 1
+fi
+echo "    OK: #7878 cdkd drift does not report the HookDetails spelling as drift"
 
 # --- go-to-k/cdkd#7538: a removed LoadBalancers / ServiceRegistries is kept ---
 # CloudFormation keeps both attached when a template removes them (real A/B);

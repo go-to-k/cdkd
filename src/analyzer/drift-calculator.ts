@@ -412,11 +412,11 @@ function deepEqual(
   // `HookDetails`: template string, AWS object) is the same value.
   if (typeof a === 'string' && typeof b === 'object') {
     const aDoc = parseJsonDocument(a);
-    return aDoc !== undefined && deepEqual(aDoc, b);
+    return aDoc !== undefined && deepEqual(aDoc, b, stringLeafEqual);
   }
   if (typeof b === 'string' && typeof a === 'object') {
     const bDoc = parseJsonDocument(b);
-    return bDoc !== undefined && deepEqual(a, bDoc);
+    return bDoc !== undefined && deepEqual(a, bDoc, stringLeafEqual);
   }
   if (typeof a !== typeof b) return false;
   if (typeof a !== 'object') return false;

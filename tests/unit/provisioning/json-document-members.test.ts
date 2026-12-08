@@ -8,6 +8,7 @@ import {
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
 import { bodyParameters } from '../../../src/provisioning/providers/apigateway/rest-api.js';
+import { sdkIcebergMetadata } from '../../../src/provisioning/providers/s3-tables/shared.js';
 
 // go-to-k/cdkd#7878: a CloudFormation property declared `type: [string,
 // object]` ("mixed" in the schema fixtures) reaches a provider in either
@@ -52,8 +53,8 @@ const MEMBERS: Record<string, { kind: Kind; site: string }> = {
   'AWS::KMS::Key KeyPolicy': { kind: 'string', site: 'kms/key-create.ts, key-update.ts' },
   'AWS::S3::BucketPolicy PolicyDocument': { kind: 'string', site: 'emulator-secure-transport.ts serializeResourcePolicy' },
   'AWS::S3Tables::Table SchemaV2Field.Type': {
-    kind: 'n/a',
-    site: 'a primitive type NAME string or a nested type object (schema description), both sent as given',
+    kind: 'document',
+    site: 's3-tables/shared.ts sdkIcebergMetadata (a primitive type name passes through)',
   },
   'AWS::SNS::Subscription ReplayPolicy': { kind: 'string', site: 'sns-subscription-provider.ts' },
   'AWS::SNS::Subscription FilterPolicy': { kind: 'string', site: 'sns-subscription-provider.ts' },
@@ -179,6 +180,22 @@ describe('both spellings reach the wire as CloudFormation sends them', () => {
       expect(JSON.parse(infoOf(doc) as string)).toEqual(doc);
       expect(infoOf(JSON.stringify(doc))).toBe(JSON.stringify(doc));
     }
+  });
+
+  it('S3Tables SchemaV2 field Type (document): a JSON string is sent as the object', () => {
+    const typeOf = (type: unknown): unknown =>
+      sdkIcebergMetadata({
+        IcebergSchemaV2: {
+          SchemaV2FieldType: 'struct',
+          SchemaV2FieldList: [{ Id: 1, Name: 'f', Type: type, Required: false }],
+        },
+      }).schemaV2?.fields?.[0]?.type;
+    const nested = { type: 'list', 'element-id': 2, element: 'string', 'element-required': false };
+    expect(typeOf(nested)).toEqual(nested);
+    expect(typeOf(JSON.stringify(nested))).toEqual(nested);
+    for (const doc of DOCUMENTS) expect(typeOf(JSON.stringify(doc))).toEqual(doc);
+    // A primitive type name is a string on the wire under both routes.
+    for (const name of ['int', 'string', 'decimal(10,2)']) expect(typeOf(name)).toBe(name);
   });
 
   it('RestApi Parameters (map): the JSON-string spelling is read as the map', () => {
