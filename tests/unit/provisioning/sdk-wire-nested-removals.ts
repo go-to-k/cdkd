@@ -53,7 +53,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 733;
+export const MAX_NESTED_UNMEASURED = 729;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 148;
@@ -840,16 +840,16 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'TableInput.StorageDescriptor': '#7683',
     'TableInput.StorageDescriptor.Columns.*': '#7683',
     'TableInput.StorageDescriptor.Parameters': '#7683',
-    'TableInput.StorageDescriptor.SchemaReference': UNMEASURED_NESTED,
-    'TableInput.StorageDescriptor.SchemaReference.SchemaId': UNMEASURED_NESTED,
+    'TableInput.StorageDescriptor.SchemaReference': '#7871',
+    'TableInput.StorageDescriptor.SchemaReference.SchemaId': '#7871',
     'TableInput.StorageDescriptor.SerdeInfo': '#7683',
     'TableInput.StorageDescriptor.SerdeInfo.Parameters': '#7683',
     'TableInput.StorageDescriptor.SkewedInfo': '#7683',
     'TableInput.StorageDescriptor.SkewedInfo.SkewedColumnValueLocationMaps': '#7683',
     'TableInput.StorageDescriptor.SortColumns.*': REQUIRED_MEMBERS_ONLY,
     'TableInput.TargetTable': UNMEASURED_NESTED,
-    'TableInput.ViewDefinition': UNMEASURED_NESTED,
-    'TableInput.ViewDefinition.Representations.*': UNMEASURED_NESTED,
+    'TableInput.ViewDefinition': '#7871',
+    'TableInput.ViewDefinition.Representations.*': '#7871',
   },
   'AWS::Glue::Trigger': {
     'Actions.*': UNMEASURED_NESTED,
