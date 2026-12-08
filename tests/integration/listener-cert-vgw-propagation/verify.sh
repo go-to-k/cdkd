@@ -18,12 +18,17 @@
 #   3. deploy v3: addCertificates is dropped, so both ListenerCertificates are
 #      deleted while the listener stays: their deletes remove B AND the default
 #      ARN, and the listener's DEFAULT certificate is still there; group A's
-#      tables stop propagating;
-#   4. destroy: no load balancer, gateway, VPC or state file left.
+#      tables stop propagating; the listener turns on mutual TLS against a new
+#      AWS::ElasticLoadBalancingV2::TrustStore (issue #7874);
+#   4. destroy: no load balancer, trust store, gateway, VPC or state file
+#      left, in ONE destroy: the trust store's delete follows the listener's,
+#      and ELBv2 refuses it ("is currently associated") for about 6-8 s after
+#      DeleteListener returns (issue #7874).
 #
 # The certificates are IAM server certificates this script uploads (an
 # imported ACM certificate works the same way; an IAM one needs no ACM
-# access on the caller).
+# access on the caller). The trust store's CA bundle is a self-signed CA this
+# script uploads to a per-run bucket.
 #
 # Required env vars:
 #   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -70,6 +75,8 @@ REGION="${AWS_REGION:-us-east-1}"
 RUN_ID="$(date +%s)-$$"
 export CDKD_INTEG_RUN_ID="${RUN_ID}"
 CERT_PREFIX="cdkd-integ-lcvgw-${RUN_ID}-"
+CA_BUCKET="cdkd-integ-lcvgw-ca-${RUN_ID}"
+export CDKD_INTEG_CA_BUCKET="${CA_BUCKET}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 WORK_DIR="$(mktemp -d)"
@@ -80,10 +87,18 @@ LC_ID="AlbHttpsExtra1AC60DD12"
 # v2 only: addCertificates makes one ListenerCertificate per certificate.
 LC2_ID="AlbHttpsExtra27F425DEE"
 PROP_ID="VpcRoutePropagationD79CF65C"
+# v3 only (issue #7874).
+TS_ID="TrustStore982C25D3"
 RT_A1="VpcASubnet1RouteTable1954D1BD"
 RT_A2="VpcASubnet2RouteTableB36CAB64"
 RT_B1="VpcBSubnet1RouteTableAB5FDB09"
 RT_B2="VpcBSubnet2RouteTable3064C3A5"
+
+delete_ca_bucket() { # usage: delete_ca_bucket <bucket> -- this run's CA bundle bucket
+  case "$1" in cdkd-integ-lcvgw-ca-?*) ;; *) echo "WARN: CA bucket delete refused for '$1'" >&2; return 0 ;; esac
+  aws s3 rm "s3://$1" --recursive >/dev/null 2>&1
+  aws s3api delete-bucket --bucket "$1" >/dev/null 2>&1
+}
 
 delete_run_certs() { # usage: delete_run_certs <name prefix> -- every IAM server certificate under it
   local prefix="$1" name
@@ -106,6 +121,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   delete_run_certs "${CERT_PREFIX}"
+  delete_ca_bucket "${CA_BUCKET}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -133,6 +149,12 @@ sweep_stale_runs() {
       started="${name#cdkd-integ-lcvgw-}"; started="${started%%-*}"
       case "${started}" in ''|*[!0-9]*) continue ;; esac
       [ "${started}" -lt "${cutoff}" ] && aws iam delete-server-certificate --server-certificate-name "${name}" >/dev/null 2>&1
+    done
+  aws s3api list-buckets --query "Buckets[?starts_with(Name, 'cdkd-integ-lcvgw-ca-')].Name" \
+    --output text 2>/dev/null | tr '\t' '\n' | awk 'NF' | while read -r name; do
+      started="${name#cdkd-integ-lcvgw-ca-}"; started="${started%%-*}"
+      case "${started}" in ''|*[!0-9]*) continue ;; esac
+      [ "${started}" -lt "${cutoff}" ] && delete_ca_bucket "${name}"
     done
   set -eu
 }
@@ -190,6 +212,17 @@ for c in "${CERT_DEFAULT}" "${CERT_A}" "${CERT_B}"; do
   case "${c}" in arn:aws:iam::*:server-certificate/*) ;; *) echo "FAIL: premise: certificate upload returned '${c}'" >&2; exit 1 ;; esac
 done
 export CDKD_INTEG_CERT_DEFAULT="${CERT_DEFAULT}" CDKD_INTEG_CERT_A="${CERT_A}" CDKD_INTEG_CERT_B="${CERT_B}"
+
+echo "==> Uploading this run's trust store CA bundle (phase 3)"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "${WORK_DIR}/ca.key" -out "${WORK_DIR}/ca.pem" -days 2 \
+  -subj "/CN=lcvgw-${RUN_ID}-ca" >/dev/null 2>&1
+if [ "${REGION}" = "us-east-1" ]; then
+  aws s3api create-bucket --bucket "${CA_BUCKET}" --region "${REGION}" >/dev/null
+else
+  aws s3api create-bucket --bucket "${CA_BUCKET}" --region "${REGION}" \
+    --create-bucket-configuration "LocationConstraint=${REGION}" >/dev/null
+fi
+aws s3 cp "${WORK_DIR}/ca.pem" "s3://${CA_BUCKET}/ca.pem" --region "${REGION}" >/dev/null
 # ELBv2 answers CertificateNotFound for a server certificate for a few seconds
 # after its upload (measured: gone within 20 s).
 sleep 30
@@ -251,10 +284,26 @@ expect "phase 3: the listener's extra certificates" "$(listener_certs "${LISTENE
 expect "phase 3: the listener's default certificate" "$(listener_certs "${LISTENER}" true)" "${CERT_DEFAULT}"
 expect "phase 3: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_B}"
 expect "phase 3: ${PROP_ID} physical id (in place)" "$(state_field ".resources.${PROP_ID}.physicalId // \"\"")" "${PROP_PID}"
-echo "    OK: the extra certificate is gone, the default one stays; only group B propagates"
+TRUST_STORE="$(state_field ".resources.${TS_ID}.physicalId // \"\"")"
+case "${TRUST_STORE}" in arn:aws:elasticloadbalancing:*:truststore/*) ;; *)
+  echo "FAIL: phase 3: ${TS_ID} recorded as '${TRUST_STORE}'" >&2; exit 1 ;; esac
+expect "phase 3: the listener's mutual TLS trust store" \
+  "$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${LISTENER}" \
+    --query 'Listeners[0].MutualAuthentication.[Mode,TrustStoreArn]' --output text | tr '\t' ' ')" \
+  "verify ${TRUST_STORE}"
+echo "    OK: the extra certificate is gone, the default one stays; only group B propagates; mTLS is on"
 
 echo "==> Phase 4: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# THE ARM for issue #7874: ONE destroy removes the trust store the listener
+# held, so this command exits 0 (before the fix it failed the trust store with
+# "is currently associated" and needed a second run).
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 |
+  tee "${WORK_DIR}/destroy.log" || {
+  echo "FAIL: phase 4: the first destroy failed (issue #7874: the trust store's delete after its listener's)" >&2
+  exit 1
+}
+assert_gone "trust store ${TRUST_STORE} still exists after destroy" \
+  aws elbv2 describe-trust-stores --trust-store-arns "${TRUST_STORE}" --region "${REGION}"
 assert_gone "listener ${LISTENER} still exists after destroy" \
   aws elbv2 describe-listeners --listener-arns "${LISTENER}" --region "${REGION}"
 assert_gone "VPC ${VPC} still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC}" --region "${REGION}"

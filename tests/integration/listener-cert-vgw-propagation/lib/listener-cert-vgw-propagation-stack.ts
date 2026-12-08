@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 /**
@@ -13,6 +14,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::EC2::VPCGatewayAttachment
  * covers: AWS::ElasticLoadBalancingV2::LoadBalancer
  * covers: AWS::ElasticLoadBalancingV2::Listener
+ * covers: AWS::ElasticLoadBalancingV2::TrustStore
  *
  * - `new ec2.Vpc({ vpnGateway: true })` synthesizes a VPN gateway, its
  *   attachment and a `VPNGatewayRoutePropagation` into the route tables of
@@ -40,6 +42,7 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
     const certDefault = process.env['CDKD_INTEG_CERT_DEFAULT'] ?? 'arn:aws:iam::123456789012:server-certificate/default';
     const certA = process.env['CDKD_INTEG_CERT_A'] ?? 'arn:aws:iam::123456789012:server-certificate/a';
     const certB = process.env['CDKD_INTEG_CERT_B'] ?? 'arn:aws:iam::123456789012:server-certificate/b';
+    const caBucket = process.env['CDKD_INTEG_CA_BUCKET'] ?? 'cdkd-integ-lcvgw-ca-placeholder';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       ipAddresses: ec2.IpAddresses.cidr('10.74.0.0/16'),
@@ -64,12 +67,28 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
       internetFacing: false,
       vpcSubnets: { subnetGroupName: 'A' },
     });
+    // v3 only (issue #7874): the listener verifies client certificates against
+    // a trust store whose CA bundle verify.sh uploads, so the destroy deletes
+    // the listener and then the trust store it was associated with.
+    const trustStore =
+      phase === 'v3'
+        ? new elbv2.TrustStore(this, 'TrustStore', {
+            bucket: s3.Bucket.fromBucketName(this, 'CaBucket', caBucket),
+            key: 'ca.pem',
+          })
+        : undefined;
     const listener = alb.addListener('Https', {
       port: 443,
       protocol: elbv2.ApplicationProtocol.HTTPS,
       certificates: [elbv2.ListenerCertificate.fromArn(certDefault)],
       defaultAction: elbv2.ListenerAction.fixedResponse(200, { messageBody: 'ok' }),
       open: false,
+      ...(trustStore && {
+        mutualAuthentication: {
+          mutualAuthenticationMode: elbv2.MutualAuthenticationMode.VERIFY,
+          trustStore,
+        },
+      }),
     });
     if (phase !== 'v3') {
       listener.addCertificates(
