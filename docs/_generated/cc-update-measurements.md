@@ -12,8 +12,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **234**
-- clean: **173**
+- Types: **235**
+- clean: **174**
 - refuses: **19**
 - no-mutable-property: **42**
 - not-measured: **0**
@@ -22,8 +22,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one in neither the table nor the frozen not-yet-measured list below, which only shrinks.
 
-- Population: **181**
-- Measured: **175**
+- Population: **182**
+- Measured: **176**
 - Not yet measured (frozen): **6**
 
 <details><summary>Not yet measured</summary>
@@ -177,6 +177,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::ElasticLoadBalancingV2::ListenerRule | refuses | Actions with path / host Conditions untouched (ModifyRule) | `elbv2-listener-rule-patch` | #6663 | 2026-11-20 | Read model carries Values and PathPatternConfig for the same condition |
 | AWS::ElasticLoadBalancingV2::TrustStore | clean | CaCertificatesBundleS3Key (ModifyTrustStore) |  | #7213 | 2026-11-29 | the key is write-only, so the revert is vacuous |
 | AWS::ElasticLoadBalancingV2::TrustStoreRevocation | no-mutable-property | none: every property is createOnly or readOnly |  | #7213 | 2026-11-29 |  |
+| AWS::Elasticsearch::Domain | clean | AdvancedOptions['rest.action.multi.allow_explicit_index'] (UpdateElasticsearchDomainConfig) |  | #7891 | 2026-12-09 | Elasticsearch 7.10 t3.small; the read model carries neither override_main_response_version nor AIMLOptions, unlike AWS::OpenSearchService::Domain |
 | AWS::EventSchemas::Discoverer | clean | Description (UpdateDiscoverer) |  | #6676 | 2026-11-20 |  |
 | AWS::Events::ApiDestination | clean | Description (UpdateApiDestination) |  | #6676 | 2026-11-20 |  |
 | AWS::Events::Connection | clean | Description (UpdateConnection) |  | #7240 | 2026-11-29 | BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240) |

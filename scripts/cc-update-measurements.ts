@@ -1046,6 +1046,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-29',
   },
   {
+    type: 'AWS::Elasticsearch::Domain',
+    probe: "AdvancedOptions['rest.action.multi.allow_explicit_index'] (UpdateElasticsearchDomainConfig)",
+    result: 'clean',
+    issue: 7891,
+    measured: '2026-12-09',
+    note: 'Elasticsearch 7.10 t3.small; the read model carries neither override_main_response_version nor AIMLOptions, unlike AWS::OpenSearchService::Domain',
+  },
+  {
     type: 'AWS::EventSchemas::Discoverer',
     probe: 'Description (UpdateDiscoverer)',
     result: 'clean',
