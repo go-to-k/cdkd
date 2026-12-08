@@ -786,6 +786,7 @@ export async function updateRestApi(
         held = await binaryMediaTypesHeldAcrossPut.call(
           this,
           physicalId,
+          properties,
           keep,
           `${logicalId} (${resourceType})`
         );

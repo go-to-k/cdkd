@@ -9,6 +9,19 @@ function isStringList(value: unknown): value is string[] {
   );
 }
 
+/** A definition whose binary media types cdkd cannot read (the drift reader's rule). */
+function definitionUnreadable(properties: Readonly<Record<string, unknown>>): boolean {
+  const body = properties['Body'];
+  if (properties['BodyS3Location'] != null) return true;
+  if (typeof body !== 'string') return false;
+  try {
+    JSON.parse(body);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * go-to-k/cdkd#7869: the binary media types a body put with `Mode` omitted
  * must leave live. CloudFormation replaces the definition but merges the
@@ -18,19 +31,23 @@ function isStringList(value: unknown): value is string[] {
  *
  * - a template update: what AWS holds right before the put (one
  *   `GetRestApi`, only on a body put with `Mode` omitted);
- * - a rollback revert: what the restored record OBSERVED (`BinaryMediaTypes`,
- *   which the reader always emits), so a type the failed deploy added goes;
- *   no usable snapshot: what AWS holds, said aloud;
+ * - a rollback revert: what the restored record OBSERVED (`BinaryMediaTypes`),
+ *   so a type the failed deploy added goes. The reader leaves the restored
+ *   definition's own types out of that reading (the put sets them again), but
+ *   for a definition it cannot read (`BodyS3Location`, YAML text) it keeps only
+ *   the declared ones, which would drop a type an earlier deploy kept: that,
+ *   or no usable snapshot, takes what AWS holds, said aloud;
  * - a `cdkd drift --revert` readback: none (its desired side declares no body).
  */
 export async function binaryMediaTypesHeldAcrossPut(
   this: ApiGatewayProvider,
   restApiId: string,
+  properties: Readonly<Record<string, unknown>>,
   mode: KeepMode,
   label: string
 ): Promise<string[]> {
   if (mode.kind === 'readback') return [];
-  if (mode.kind === 'replay') {
+  if (mode.kind === 'replay' && !definitionUnreadable(properties)) {
     const snapshot = mode.restoredObservedProperties;
     const observed = snapshot?.['BinaryMediaTypes'];
     if (snapshot !== undefined && isStringList(observed)) return [...observed];
@@ -39,7 +56,8 @@ export async function binaryMediaTypesHeldAcrossPut(
   const live = resp.binaryMediaTypes ?? [];
   if (mode.kind === 'replay' && live.length > 0) {
     mode.warn(
-      `${label}: cdkd recorded no usable pre-deploy reading of the binary media types, so the ` +
+      `${label}: cdkd recorded no usable pre-deploy reading of the binary media types (or the ` +
+        `restored definition is one it cannot read), so the ` +
         `live ones (which the failed deploy may have added) stay after the restored definition ` +
         `is put. Declare BinaryMediaTypes, or a Mode, to set them.`
     );

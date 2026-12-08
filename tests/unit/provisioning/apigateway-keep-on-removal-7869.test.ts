@@ -243,7 +243,11 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
     });
 
     it('a rollback revert with no snapshot, or an unusable value, keeps and warns', async () => {
-      for (const snapshot of [undefined, canary({ k1: 'o1', k2: '***' })]) {
+      for (const snapshot of [
+        undefined,
+        canary({ k1: 'o1', k2: '***' }),
+        canary({ k1: 'o1', k2: '{{resolve:secretsmanager:s:SecretString:k}}' }),
+      ]) {
         mockSend.mockClear();
         warn.mockClear();
         await provider.update(
@@ -333,6 +337,27 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
         ]);
         expect(warn).toHaveBeenCalledTimes(1);
       }
+    });
+
+    it('a rollback revert to a definition cdkd cannot read takes what AWS holds, not the snapshot', async () => {
+      // The reader keeps only DECLARED types for an unreadable definition, so
+      // its snapshot lacks a type an earlier deploy kept (here image/png).
+      answer(['image/png', 'image/webp'], []);
+      await provider.update(
+        'Api',
+        'api-1',
+        REST_API,
+        { Name: 'a', Body: 'openapi: 3.0.1', BinaryMediaTypes: ['image/gif'] },
+        { Name: 'a', Body: 'openapi: 3.0.2', BinaryMediaTypes: ['image/gif'] },
+        replay({ Name: 'a', BinaryMediaTypes: ['image/gif'] })
+      );
+      expect(commands('GetRestApiCommand')).toHaveLength(1);
+      expect(patchOps('UpdateRestApiCommand')).toEqual([
+        { op: 'add', path: '/binaryMediaTypes/image~1png' },
+        { op: 'add', path: '/binaryMediaTypes/image~1webp' },
+        { op: 'add', path: '/binaryMediaTypes/image~1gif' },
+      ]);
+      expect(warn).toHaveBeenCalledTimes(1);
     });
 
     it('an explicit Mode reads nothing first and holds nothing', async () => {
