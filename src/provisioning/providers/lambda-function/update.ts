@@ -47,6 +47,7 @@ import { runtimeConfigToRestore } from './runtime-config-restore.js';
 import { refuseInlineCodeRuntimeRemoval } from './runtime-removal.js';
 import { maskDeep, type MaskedLogSinks, type MaskerFn } from '../../masked-retry-logger.js';
 import { withRemovalDefaults } from '../../update-removal.js';
+import { UPDATE_CONFIGURATION_FIELDS, withMemberResets } from './member-resets.js';
 import {
   lambdaOperationSinks,
   LATEST_PUBLISHED,
@@ -257,31 +258,6 @@ export async function update(
       );
     }
 
-    // Check for configuration changes
-    const configFields = [
-      'Role',
-      'Handler',
-      'Runtime',
-      'Timeout',
-      'MemorySize',
-      'Description',
-      'Environment',
-      'Layers',
-      'TracingConfig',
-      'EphemeralStorage',
-      'VpcConfig',
-      'DeadLetterConfig',
-      'KmsKeyArn',
-      'FileSystemConfigs',
-      'ImageConfig',
-      'SnapStart',
-      'LoggingConfig',
-      'DurableConfig',
-      'CapacityProviderConfig',
-      'RuntimeConfig',
-      'AcceleratorConfig',
-    ];
-
     // A removed Handler keeps the live one, as CloudFormation does; a
     // rollback revert puts back the restored record's reading (#7538).
     const handler = handlerToSend({
@@ -293,12 +269,12 @@ export async function update(
       warn: log.warn,
     });
     const changedConfigFields: string[] = handler === undefined ? [] : ['Handler'];
-    for (const field of configFields) {
+    for (const field of UPDATE_CONFIGURATION_FIELDS) {
       if (field === 'Handler') continue;
       if (field === 'CapacityProviderConfig' && capacityNeverApplied) continue;
       // A removed DurableConfig never reaches here on a deploy: its presence
       // toggle replaces the function (replacement-rules.ts), as on
-      // CloudFormation (#7038, #7538), and an absent member changes nothing.
+      // CloudFormation (#7038, #7538), and an absent block changes nothing.
       if (field === 'DurableConfig' && properties[field] == null) continue;
       if (JSON.stringify(properties[field]) !== JSON.stringify(previousProperties[field])) {
         changedConfigFields.push(field);
@@ -373,10 +349,13 @@ export async function update(
         //     there is no documented reset payload — an empty object is
         //     rejected for the required `ExecutionTimeout`.
         // So a presence TOGGLE in either direction is routed to replacement
-        // by `replacement-rules.ts`, and this pass-through only ever carries
-        // a block that is present on BOTH sides (a genuine in-place edit,
-        // which the API accepts and applies).
-        DurableConfig: properties['DurableConfig'] as DurableConfig | undefined,
+        // by `replacement-rules.ts`, and this only ever carries a block that
+        // is present on BOTH sides (a genuine in-place edit). The API MERGES
+        // that block, so an omitted member it keeps goes out as the value
+        // CloudFormation leaves (`member-resets.ts`, go-to-k/cdkd#7881).
+        DurableConfig: withMemberResets('DurableConfig', properties['DurableConfig']) as
+          | DurableConfig
+          | undefined,
         CapacityProviderConfig: capacityProviderConfigForUpdate(
           capacityNeverApplied ? undefined : desiredCapacity
         ),

@@ -53,7 +53,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 735;
+export const MAX_NESTED_UNMEASURED = 733;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 148;
@@ -1062,10 +1062,10 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::Lambda::Function': {
     'AcceleratorConfig': REQUIRED_MEMBERS_ONLY,
     'CapacityProviderConfig': REQUIRED_MEMBERS_ONLY,
-    'CapacityProviderConfig.LambdaManagedInstancesCapacityProviderConfig': UNMEASURED_NESTED,
+    'CapacityProviderConfig.LambdaManagedInstancesCapacityProviderConfig': '#5637',
     'Code': UNMEASURED_NESTED,
     'DeadLetterConfig': '#7683',
-    'DurableConfig': UNMEASURED_NESTED,
+    'DurableConfig': '#7881',
     // CloudFormation keeps the variables for `Environment: {}`; cdkd clears them on purpose (#1158).
     'Environment': '#7683',
     'Environment.Variables': '#7683',

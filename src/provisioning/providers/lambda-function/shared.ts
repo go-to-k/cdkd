@@ -14,6 +14,7 @@ import {
   type MaskedLogSinks,
   type MaskerFn,
 } from '../../masked-retry-logger.js';
+import { withMemberResets } from './member-resets.js';
 
 /**
  * A Lambda function NAME (1-64 of `a-z A-Z 0-9 _ -`), the physical id this
@@ -415,14 +416,8 @@ export const LATEST_PUBLISHED = '$LATEST.PUBLISHED';
 export function capacityProviderConfigForUpdate(
   config: CapacityProviderConfig | undefined
 ): CapacityProviderConfig | undefined {
-  const managed = config?.LambdaManagedInstancesCapacityProviderConfig;
-  if (managed === undefined) return config;
-  return {
-    LambdaManagedInstancesCapacityProviderConfig: {
-      ...managed,
-      ExecutionEnvironmentMemoryGiBPerVCpu: managed.ExecutionEnvironmentMemoryGiBPerVCpu ?? 2,
-    },
-  };
+  // The reset value lives in UPDATE_CONFIGURATION_MEMBER_RESETS (member-resets.ts).
+  return withMemberResets('CapacityProviderConfig', config) as CapacityProviderConfig | undefined;
 }
 
 export function refuseManagedInstancesPropertiesWithoutCapacityProvider(
