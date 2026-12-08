@@ -17,6 +17,12 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
  * The role and the security group are declared in both phases, so the
  * function's `VpcConfig` is the only change Phase 2 makes.
  *
+ * go-to-k/cdkd#7888: the security group also depends on a second function
+ * outside the VPC (`HookFn`, as a construct's `node.addDependency` puts it),
+ * in both phases. A type-based delete order put every Lambda function before
+ * every security group, which closed a cycle with that recorded edge, and
+ * Phase 3's destroy refused the stack (`Circular dependency detected`).
+ *
  *   covers: AWS::Lambda::Function
  *   covers: AWS::EC2::VPC
  *   covers: AWS::EC2::Subnet
@@ -45,6 +51,15 @@ export class LambdaVpcUpdateWhilePendingStack extends cdk.Stack {
         iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaVPCAccessExecutionRole'),
       ],
     });
+
+    const hookFn = new lambda.Function(this, 'HookFn', {
+      functionName: `${this.stackName}-hook`,
+      runtime: lambda.Runtime.NODEJS_20_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({});'),
+      role,
+    });
+    securityGroup.node.addDependency(hookFn);
 
     const inVpc = process.env.CDKD_TEST_UPDATE !== 'true';
     new lambda.Function(this, 'Fn', {

@@ -58,8 +58,10 @@ STACK="CdkdLambdaVpcUpdateWhilePendingExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN="${STACK}-fn"
+HOOK_FN="${STACK}-hook"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 PHASE2_LOG="$(mktemp -t cdkd-lambda-vpc-pending.XXXXXX)"
+DESTROY_LOG="$(mktemp -t cdkd-lambda-vpc-pending-destroy.XXXXXX)"
 
 # The line cdkd's update writes when AWS refused it for the Pending state.
 PENDING_WAIT_LINE="is still Pending; waiting for it to be Active"
@@ -77,11 +79,13 @@ cleanup() {
   fi
   aws lambda delete-function --function-name "${FN}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1
+  aws lambda delete-function --function-name "${HOOK_FN}" --region "${REGION}" >/dev/null 2>&1
+  aws logs delete-log-group --log-group-name "/aws/lambda/${HOOK_FN}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  rm -f "${PHASE2_LOG}"
+  rm -f "${PHASE2_LOG}" "${DESTROY_LOG}"
   set -eu
 }
 
@@ -138,10 +142,20 @@ echo "    VpcConfig.SubnetIds is empty"
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# The security group depends on HookFn, a function outside the VPC (#7888).
+if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"; then
+  if grep -q "Circular dependency detected" "${DESTROY_LOG}"; then
+    echo "FAIL: destroy refused the stack on a cycle the type-based delete order added (#7888)" >&2
+  else
+    echo "FAIL: Phase 3 destroy failed" >&2
+  fi
+  exit 1
+fi
 
 assert_gone "function ${FN} still exists after destroy" aws lambda get-function --function-name "${FN}" --region "${REGION}"
 echo "    function deleted"
+assert_gone "function ${HOOK_FN} still exists after destroy" aws lambda get-function --function-name "${HOOK_FN}" --region "${REGION}"
+echo "    hook function deleted (#7888)"
 assert_gone "security group ${SG_ID} still exists after destroy" aws ec2 describe-security-groups --group-ids "${SG_ID}" --region "${REGION}"
 echo "    security group deleted"
 assert_gone "VPC ${VPC_ID} still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"

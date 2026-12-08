@@ -12,12 +12,23 @@
  * Each entry maps `KEY` → list of types that must be deleted BEFORE the
  * KEY type. Reading example:
  *
- *   'AWS::EC2::Subnet': ['AWS::Lambda::Function']
+ *   'AWS::EC2::RouteTable': ['AWS::EC2::Route']
  *
- * = "every Subnet in this stack must be deleted AFTER every Lambda in
- *    this stack" — required because Lambda's VpcConfig leaves an ENI in
- *    the subnet for some time after the function is deleted, and tearing
- *    the subnet down first triggers a DependencyViolation.
+ * = "every RouteTable in this stack is deleted AFTER every Route in this
+ *    stack".
+ *
+ * A type pair orders every resource of one type against every resource of
+ * another, whether or not either names the other, so it is ADVISORY
+ * (go-to-k/cdkd#7888): {@link advisoryTypePairEdges} drops a pair edge that
+ * would close a cycle with the edges a delete already holds (recorded
+ * dependencies and the per-resource edges of
+ * {@link computeImplicitDeleteEdges}), and every graph built from this table
+ * goes through it. An order a resource's own reference justifies (a VPC
+ * Lambda before the subnets and security groups its `VpcConfig` names) is a
+ * per-resource edge, never a pair here: a pair over a type that ANY resource
+ * can depend on (a Lambda an IAM policy names, which a construct's
+ * `node.addDependency` puts under a security group) contradicts the recorded
+ * graph.
  */
 export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
   // IGW must be deleted AFTER VPCGatewayAttachment, and AFTER the NAT
@@ -55,22 +66,16 @@ export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
     'AWS::EC2::RouteTable',
   ],
 
-  // Subnet must be deleted AFTER any Lambda that may still hold an ENI
-  // in it. Lambda DELETE returns immediately but the ENI is detached
-  // asynchronously by AWS, so deleting the Subnet first races the detach
-  // and yields "DependencyViolation".
-  'AWS::EC2::Subnet': ['AWS::EC2::SubnetRouteTableAssociation', 'AWS::Lambda::Function'],
+  // Subnet must be deleted AFTER its route table associations. A VPC
+  // Lambda's ENI order is per resource (`computeLambdaVpcEdges`).
+  'AWS::EC2::Subnet': ['AWS::EC2::SubnetRouteTableAssociation'],
 
   // RouteTable must be deleted AFTER Route and Association
   'AWS::EC2::RouteTable': ['AWS::EC2::Route', 'AWS::EC2::SubnetRouteTableAssociation'],
 
-  // SecurityGroup must be deleted AFTER any Lambda whose ENI is bound
-  // to it (same ENI-detach race as Subnet above).
-  'AWS::EC2::SecurityGroup': [
-    'AWS::EC2::SecurityGroupIngress',
-    'AWS::EC2::SecurityGroupEgress',
-    'AWS::Lambda::Function',
-  ],
+  // SecurityGroup must be deleted AFTER its standalone rules. A VPC
+  // Lambda's ENI order is per resource (`computeLambdaVpcEdges`).
+  'AWS::EC2::SecurityGroup': ['AWS::EC2::SecurityGroupIngress', 'AWS::EC2::SecurityGroupEgress'],
 };
 
 /**
@@ -177,15 +182,15 @@ export function extractReferencedAlarmNames(alarmRule: string): string[] {
 
 /**
  * Compute per-resource delete-ordering edges that cannot be inferred from
- * Ref / Fn::GetAtt edges or from the type-pair {@link IMPLICIT_DELETE_DEPENDENCIES}
- * table.
+ * Ref / Fn::GetAtt edges. Each kind is one entry of
+ * {@link IMPLICIT_DELETE_EDGE_KINDS}.
  *
- * Currently this synthesizes edges for `AWS::CloudWatch::CompositeAlarm`: a
- * composite alarm references its child alarms (metric `AWS::CloudWatch::Alarm`
- * or other composite alarms) by NAME inside its `AlarmRule` string. Because the
- * reference is a plain string (no `Ref` / `Fn::GetAtt`), cdkd's DAG sees no
- * dependency edge, so without this the metric alarm can be scheduled for
- * deletion while the composite still exists — and CloudWatch rejects that with
+ * `AWS::CloudWatch::CompositeAlarm`: a composite alarm references its child
+ * alarms (metric `AWS::CloudWatch::Alarm` or other composite alarms) by NAME
+ * inside its `AlarmRule` string. Because the reference is a plain string (no
+ * `Ref` / `Fn::GetAtt`), cdkd's DAG sees no dependency edge, so without this
+ * the metric alarm can be scheduled for deletion while the composite still
+ * exists — and CloudWatch rejects that with
  * `Cannot delete <alarm> as there are composite alarm(s) depending on it.`
  * We therefore emit an edge making the composite alarm delete BEFORE every
  * alarm its `AlarmRule` references (handling composite-of-composite too).
@@ -195,8 +200,15 @@ export function extractReferencedAlarmNames(alarmRule: string): string[] {
  * mirror of `DagBuilder`'s custom-resource policy edge) and, for a handler in a
  * VPC, the stack's network path. The recorded `dependencies` carry the chain
  * (custom resource -> Lambda -> role <- policy), since a record's properties
- * hold resolved values and no `Ref`. An edge that would close a cycle is
- * skipped, as `DagBuilder` skips one, so the delete graph stays acyclic.
+ * hold resolved values and no `Ref`.
+ *
+ * And a VPC Lambda BEFORE each subnet and security group its `VpcConfig`
+ * names (go-to-k/cdkd#7888), for the ENI it leaves behind.
+ *
+ * An edge that would close a cycle with the recorded dependencies (or an
+ * earlier edge) is skipped, as `DagBuilder` skips one, so the delete graph
+ * stays acyclic. The type pairs of {@link IMPLICIT_DELETE_DEPENDENCIES} are not
+ * read here: they are advisory and go last ({@link advisoryTypePairEdges}).
  *
  * @param resources logical id -> resource (the subset of resources participating
  *   in the delete). Only entries whose logical id is a key in this record are
@@ -209,74 +221,210 @@ export function computeImplicitDeleteEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource> = resources
 ): ImplicitDeleteEdge[] {
-  const edges = computeAlarmRuleEdges(resources);
-  edges.push(...computeCustomResourceRuntimeEdges(resources, context, edges));
-  edges.push(...computeNatHeldAddressEdges(resources, context, edges));
-  edges.push(...computeStageCanaryEdges(resources, context, edges));
+  const edges: ImplicitDeleteEdge[] = [];
+  for (const kind of IMPLICIT_DELETE_EDGE_KINDS) {
+    edges.push(...kind.compute(resources, context, edges));
+  }
   return edges;
 }
 
+/** One kind of per-resource delete edge {@link computeImplicitDeleteEdges} adds. */
+export interface ImplicitDeleteEdgeKind {
+  readonly name: string;
+  /** The kind's edges, given the edges the kinds before it added (`existing`). */
+  readonly compute: (
+    resources: Record<string, DeleteOrderingResource>,
+    context: Record<string, DeleteOrderingResource>,
+    existing: readonly ImplicitDeleteEdge[]
+  ) => ImplicitDeleteEdge[];
+}
+
 /**
- * Adds delete-before edges over `context` (recorded dependencies, type pairs
- * and `existing`), skipping one that would close a cycle, as `DagBuilder`
- * skips one. The adjacency is built on the first candidate.
+ * Every per-resource delete edge kind, in the order they are added. A new kind
+ * goes here, so the population test (`implicit-delete-edges-acyclic-7888`)
+ * drives it through every delete graph.
+ */
+export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
+  { name: 'composite-alarm-rule', compute: (r, c, e) => computeAlarmRuleEdges(r, c, e) },
+  {
+    name: 'custom-resource-runtime',
+    compute: (r, c, e) => computeCustomResourceRuntimeEdges(r, c, e),
+  },
+  { name: 'nat-held-address', compute: (r, c, e) => computeNatHeldAddressEdges(r, c, e) },
+  { name: 'stage-canary', compute: (r, c, e) => computeStageCanaryEdges(r, c, e) },
+  { name: 'lambda-vpc-eni', compute: (r, c, e) => computeLambdaVpcEdges(r, c, e) },
+];
+
+/** first -> the ids deleted after it. */
+export type DeleteBefore = Map<string, Set<string>>;
+
+function addDeleteBefore(before: DeleteBefore, first: string, then: string): void {
+  let set = before.get(first);
+  if (!set) before.set(first, (set = new Set()));
+  set.add(then);
+}
+
+/** Whether `to` is deleted after `from` through `before`'s edges. */
+function deletedAfter(before: DeleteBefore, from: string, to: string): boolean {
+  const seen = new Set<string>([from]);
+  const queue = [from];
+  while (queue.length > 0) {
+    const id = queue.pop()!;
+    if (id === to) return true;
+    for (const next of before.get(id) ?? []) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Adds delete-before edges over `context` (recorded dependencies and
+ * `existing`), skipping one that would close a cycle, as `DagBuilder` skips
+ * one. The adjacency is built on the first candidate. Type pairs are not in
+ * it: a pair edge yields to these (go-to-k/cdkd#7888).
  */
 function cycleSafeEdgeAdder(
   context: Record<string, DeleteOrderingResource>,
   existing: readonly ImplicitDeleteEdge[]
 ): { add: (first: string, then: string) => void; edges: ImplicitDeleteEdge[] } {
   const edges: ImplicitDeleteEdge[] = [];
-  let before: Map<string, Set<string>> | undefined;
-  const addBefore = (first: string, then: string): void => {
-    let set = before!.get(first);
-    if (!set) before!.set(first, (set = new Set()));
-    set.add(then);
-  };
-  const buildBefore = (): void => {
-    before = new Map();
-    const byType = new Map<string, string[]>();
+  let before: DeleteBefore | undefined;
+  const buildBefore = (): DeleteBefore => {
+    const built: DeleteBefore = new Map();
     for (const [id, r] of Object.entries(context)) {
       if (typeof r !== 'object' || r === null) continue;
       // A dependent is deleted before what it depends on.
-      for (const dep of recordedDependencies(r)) addBefore(id, dep);
-      const ids = byType.get(r.resourceType) ?? [];
-      ids.push(id);
-      byType.set(r.resourceType, ids);
+      for (const dep of recordedDependencies(r)) addDeleteBefore(built, id, dep);
     }
-    for (const [type, ids] of byType) {
-      for (const earlierType of typesDeletedBefore(type)) {
-        for (const earlier of byType.get(earlierType) ?? []) {
-          for (const id of ids) addBefore(earlier, id);
-        }
-      }
-    }
-    for (const edge of existing) addBefore(edge.before, edge.after);
-  };
-  const reaches = (from: string, to: string): boolean => {
-    const seen = new Set<string>([from]);
-    const queue = [from];
-    while (queue.length > 0) {
-      const id = queue.pop()!;
-      if (id === to) return true;
-      for (const next of before!.get(id) ?? []) {
-        if (!seen.has(next)) {
-          seen.add(next);
-          queue.push(next);
-        }
-      }
-    }
-    return false;
+    for (const edge of existing) addDeleteBefore(built, edge.before, edge.after);
+    return built;
   };
   const add = (first: string, then: string): void => {
     if (then === first) return;
-    if (before === undefined) buildBefore();
-    if (before!.get(first)?.has(then)) return;
+    before ??= buildBefore();
+    if (before.get(first)?.has(then)) return;
     // `then` already goes before `first`: an edge back would close a cycle.
-    if (reaches(then, first)) return;
-    addBefore(first, then);
+    if (deletedAfter(before, then, first)) return;
+    addDeleteBefore(before, first, then);
     edges.push({ before: first, after: then });
   };
   return { add, edges };
+}
+
+/**
+ * The type-pair edges of {@link IMPLICIT_DELETE_DEPENDENCIES} among
+ * `resources`, ADVISORY (go-to-k/cdkd#7888): a pair orders every resource of
+ * one type against every one of another, so where `before` (every edge the
+ * delete already holds: recorded dependencies and per-resource edges) already
+ * deletes the later one first, the pair edge would close a cycle and is
+ * dropped — the recorded order wins, as CloudFormation deletes in reverse
+ * template order. Accepted edges are added to `before`, so the pairs never
+ * close a cycle among themselves either. Pairs are tried in table order, then
+ * in `resources` order.
+ */
+export function advisoryTypePairEdges(
+  resources: Record<string, Pick<DeleteOrderingResource, 'resourceType'>>,
+  before: DeleteBefore
+): { edges: ImplicitDeleteEdge[]; dropped: ImplicitDeleteEdge[] } {
+  const edges: ImplicitDeleteEdge[] = [];
+  const dropped: ImplicitDeleteEdge[] = [];
+  const byType = new Map<string, string[]>();
+  for (const [id, r] of Object.entries(resources)) {
+    if (typeof r !== 'object' || r === null || typeof r.resourceType !== 'string') continue;
+    const ids = byType.get(r.resourceType) ?? [];
+    ids.push(id);
+    byType.set(r.resourceType, ids);
+  }
+  for (const [laterType, earlierTypes] of Object.entries(IMPLICIT_DELETE_DEPENDENCIES)) {
+    const later = byType.get(laterType);
+    if (!later) continue;
+    for (const earlierType of earlierTypes) {
+      for (const first of byType.get(earlierType) ?? []) {
+        for (const then of later) {
+          if (first === then || before.get(first)?.has(then)) continue;
+          if (deletedAfter(before, then, first)) {
+            dropped.push({ before: first, after: then });
+            continue;
+          }
+          addDeleteBefore(before, first, then);
+          edges.push({ before: first, after: then });
+        }
+      }
+    }
+  }
+  return { edges, dropped };
+}
+
+/** The ids `value` names: `{Ref}` / `{Fn::GetAtt}` logical ids and plain strings. */
+function namedIds(value: unknown, out: Set<string>): void {
+  if (typeof value === 'string') {
+    out.add(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) namedIds(item, out);
+    return;
+  }
+  if (typeof value !== 'object' || value === null) return;
+  const ref: unknown = (value as Record<string, unknown>)['Ref'];
+  if (typeof ref === 'string') out.add(ref);
+  const getAtt: unknown = (value as Record<string, unknown>)['Fn::GetAtt'];
+  if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') out.add(getAtt[0]);
+}
+
+/**
+ * A VPC Lambda leaves an ENI in each subnet, bound to each security group,
+ * its `VpcConfig` names; AWS detaches it asynchronously after the function is
+ * deleted, so that subnet or security group deleted first races the detach
+ * ("DependencyViolation"). Each one is deleted after the function
+ * (go-to-k/cdkd#7888) — only those: a function without a `VpcConfig` holds no
+ * ENI, and a type pair over every function and every subnet / security group
+ * contradicted recorded edges (a policy naming the function, under a security
+ * group by `node.addDependency`) and made the destroy impossible.
+ *
+ * The function names them by physical id in a record (properties hold
+ * resolved values) or by logical id (`Ref` / `Fn::GetAtt` in a template, or
+ * the record's own `dependencies` on a subnet / security group, which a
+ * function with a `VpcConfig` takes from it).
+ */
+function computeLambdaVpcEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const functions: Array<[string, DeleteOrderingResource, Set<string>]> = [];
+  const targets: string[] = [];
+  for (const [id, r] of Object.entries(resources)) {
+    if (typeof r !== 'object' || r === null) continue;
+    if (r.resourceType === 'AWS::EC2::Subnet' || r.resourceType === 'AWS::EC2::SecurityGroup') {
+      targets.push(id);
+    } else if (r.resourceType === 'AWS::Lambda::Function') {
+      const vpcConfig: unknown = r.properties?.['VpcConfig'];
+      if (typeof vpcConfig !== 'object' || vpcConfig === null || Array.isArray(vpcConfig)) continue;
+      const named = new Set<string>();
+      namedIds((vpcConfig as Record<string, unknown>)['SubnetIds'], named);
+      namedIds((vpcConfig as Record<string, unknown>)['SecurityGroupIds'], named);
+      if (named.size === 0) continue;
+      for (const dep of recordedDependencies(r)) named.add(dep);
+      functions.push([id, r, named]);
+    }
+  }
+  // No pair, no work: an ordinary delete pays nothing for this.
+  if (functions.length === 0 || targets.length === 0) return [];
+  const adder = cycleSafeEdgeAdder(context, existing);
+  for (const [fnId, , named] of functions) {
+    for (const targetId of targets) {
+      const physicalId = resources[targetId]!.physicalId;
+      if (named.has(targetId) || (physicalId !== undefined && named.has(physicalId))) {
+        adder.add(fnId, targetId);
+      }
+    }
+  }
+  return adder.edges;
 }
 
 /**
@@ -366,9 +514,13 @@ function computeStageCanaryEdges(
 }
 
 function computeAlarmRuleEdges(
-  resources: Record<string, DeleteOrderingResource>
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
 ): ImplicitDeleteEdge[] {
-  const edges: ImplicitDeleteEdge[] = [];
+  // Cycle-safe like the other kinds (go-to-k/cdkd#7888): an alarm a recorded
+  // dependency puts under the composite naming it keeps the recorded order.
+  const adder = cycleSafeEdgeAdder(context, existing);
 
   // Index alarm resources (metric + composite) by the name a CompositeAlarm's
   // AlarmRule would reference them by: their AlarmName property if set, else
@@ -399,12 +551,12 @@ function computeAlarmRuleEdges(
       for (const referencedLogicalId of nameToLogicalIds.get(referencedName) ?? []) {
         if (referencedLogicalId === logicalId) continue;
         // The composite (logicalId) must be deleted BEFORE the referenced alarm.
-        edges.push({ before: logicalId, after: referencedLogicalId });
+        adder.add(logicalId, referencedLogicalId);
       }
     }
   }
 
-  return edges;
+  return adder.edges;
 }
 
 /** What a custom resource's handler can run as, followed from the resource. */

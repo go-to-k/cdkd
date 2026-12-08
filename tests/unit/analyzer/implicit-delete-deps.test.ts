@@ -7,16 +7,11 @@ import {
 } from '../../../src/analyzer/implicit-delete-deps.js';
 
 describe('IMPLICIT_DELETE_DEPENDENCIES', () => {
-  it('Subnet must be deleted after Lambda::Function (ENI detach race)', () => {
-    expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::Subnet']).toContain(
-      'AWS::Lambda::Function'
-    );
-  });
-
-  it('SecurityGroup must be deleted after Lambda::Function (ENI detach race)', () => {
-    expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::SecurityGroup']).toContain(
-      'AWS::Lambda::Function'
-    );
+  it('orders no Lambda by type: its ENI order is per resource (#7888)', () => {
+    for (const [type, earlier] of Object.entries(IMPLICIT_DELETE_DEPENDENCIES)) {
+      expect(type).not.toBe('AWS::Lambda::Function');
+      expect(earlier).not.toContain('AWS::Lambda::Function');
+    }
   });
 
   it('VPC must be deleted after every VPC-attached resource type', () => {
@@ -220,5 +215,92 @@ describe('computeImplicitDeleteEdges', () => {
       Bucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'my-bucket' },
     };
     expect(computeImplicitDeleteEdges(resources)).toEqual([]);
+  });
+});
+
+describe('computeImplicitDeleteEdges: a VPC Lambda before its subnets and security groups (#7888)', () => {
+  const subnet: DeleteOrderingResource = {
+    resourceType: 'AWS::EC2::Subnet',
+    physicalId: 'subnet-0aaa',
+  };
+  const otherSubnet: DeleteOrderingResource = {
+    resourceType: 'AWS::EC2::Subnet',
+    physicalId: 'subnet-0bbb',
+  };
+  const sg: DeleteOrderingResource = {
+    resourceType: 'AWS::EC2::SecurityGroup',
+    physicalId: 'sg-0aaa',
+  };
+  const otherSg: DeleteOrderingResource = {
+    resourceType: 'AWS::EC2::SecurityGroup',
+    physicalId: 'sg-0bbb',
+  };
+  const lambdaEdges = (resources: Record<string, DeleteOrderingResource>) =>
+    computeImplicitDeleteEdges(resources).filter((e) => e.before === 'Fn');
+
+  it('names the subnets and security groups of a recorded VpcConfig (physical ids)', () => {
+    expect(
+      lambdaEdges({
+        Fn: {
+          resourceType: 'AWS::Lambda::Function',
+          properties: { VpcConfig: { SubnetIds: ['subnet-0aaa'], SecurityGroupIds: ['sg-0aaa'] } },
+        },
+        Subnet: subnet,
+        OtherSubnet: otherSubnet,
+        Sg: sg,
+        OtherSg: otherSg,
+      })
+    ).toEqual([
+      { before: 'Fn', after: 'Subnet' },
+      { before: 'Fn', after: 'Sg' },
+    ]);
+  });
+
+  it('names them by Ref / Fn::GetAtt (template form)', () => {
+    expect(
+      lambdaEdges({
+        Fn: {
+          resourceType: 'AWS::Lambda::Function',
+          properties: {
+            VpcConfig: {
+              SubnetIds: [{ Ref: 'Subnet' }],
+              SecurityGroupIds: [{ 'Fn::GetAtt': ['Sg', 'GroupId'] }],
+            },
+          },
+        },
+        Subnet: subnet,
+        OtherSubnet: otherSubnet,
+        Sg: sg,
+        OtherSg: otherSg,
+      })
+    ).toEqual([
+      { before: 'Fn', after: 'Subnet' },
+      { before: 'Fn', after: 'Sg' },
+    ]);
+  });
+
+  it('a function without a VpcConfig orders against no subnet or security group', () => {
+    for (const properties of [{}, { VpcConfig: { SubnetIds: [], SecurityGroupIds: [] } }]) {
+      expect(
+        lambdaEdges({
+          Fn: { resourceType: 'AWS::Lambda::Function', properties, dependencies: ['Sg'] },
+          Subnet: subnet,
+          Sg: sg,
+        })
+      ).toEqual([]);
+    }
+  });
+
+  it('skips an edge a recorded dependency contradicts', () => {
+    expect(
+      lambdaEdges({
+        Fn: {
+          resourceType: 'AWS::Lambda::Function',
+          properties: { VpcConfig: { SubnetIds: ['subnet-0aaa'] } },
+        },
+        Subnet: { ...subnet, dependencies: ['Policy'] },
+        Policy: { resourceType: 'AWS::IAM::Policy', dependencies: ['Fn'] },
+      })
+    ).toEqual([]);
   });
 });

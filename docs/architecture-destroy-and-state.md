@@ -74,10 +74,14 @@ The order comes from two sources:
   stack completes, the removed ids come back. Neither change is written when
   it would make the recorded dependencies circular.
 - **Rules by resource type.** AWS enforces some delete orders that no
-  reference in the template expresses. For example, a Lambda function in a VPC
-  leaves a network interface in its subnet for some time after the function is
-  deleted, so every subnet is deleted after every Lambda function. These rules
-  are in `src/analyzer/implicit-delete-deps.ts`.
+  reference in the template expresses. For example, a NAT gateway's Elastic IP
+  keeps the internet gateway attached, so every internet gateway is deleted
+  after every NAT gateway. A rule by type only orders what the recorded
+  dependencies leave open: where it would contradict them, it is skipped.
+  Other rules follow one resource's own settings: a Lambda function in a VPC
+  leaves a network interface in its subnets for some time after it is deleted,
+  so the subnets and security groups its `VpcConfig` names are deleted after
+  it. These rules are in `src/analyzer/implicit-delete-deps.ts`.
 
 Each delete goes through the provider for that resource. The delete phase of a
 deploy applies the same type rules.
