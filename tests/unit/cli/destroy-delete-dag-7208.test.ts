@@ -106,8 +106,9 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
       // Recorded: Fn depends on Role.
       Role: { type: 'AWS::IAM::Role' },
       Fn: { type: 'AWS::Lambda::Function', deps: ['Role'] },
-      // Type pair: Subnet after every Lambda (no reference between them).
-      Subnet: { type: 'AWS::EC2::Subnet' },
+      // Type pair: a route table after every route (no reference between them).
+      Route: { type: 'AWS::EC2::Route' },
+      RouteTable: { type: 'AWS::EC2::RouteTable' },
       // Per-resource: a composite alarm before the alarm its rule names.
       Child: { type: 'AWS::CloudWatch::Alarm', physicalId: 'child-alarm' },
       Composite: {
@@ -120,14 +121,14 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
     });
     // Make the "before" side slow each time, so only an edge holds the order.
     const r = await run(state, {
-      delayMs: { Fn: 30, Composite: 30, Cr: 30 },
+      delayMs: { Fn: 30, Route: 30, Composite: 30, Cr: 30 },
     });
     expect(r.before('Fn', 'Role')).toBe(true);
-    expect(r.before('Fn', 'Subnet')).toBe(true);
+    expect(r.before('Route', 'RouteTable')).toBe(true);
     expect(r.before('Composite', 'Child')).toBe(true);
     expect(r.before('Cr', 'Grants')).toBe(true);
     expect(r.before('Cr', 'Fn')).toBe(true);
-    expect(r.started.size).toBe(7);
+    expect(r.started.size).toBe(8);
   });
 
   it('keeps the network path of a VPC handler until its custom resource is gone (destroy-interrupt shape)', async () => {
@@ -271,9 +272,9 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
 
   it('holds a later step that no step-k edge reaches behind the slot (old VPC Lambda before its subnet)', async () => {
     // Deletion steps: 0 {Db}, 1 {Sg}, 2 {Subnet, Param}, 3 {Vpc}. The old
-    // function must go before its Subnet (recorded) and before Sg (type
-    // pair), so it takes slot 1; nothing depends on Subnet, so no edge
-    // through Sg holds it there.
+    // function must go before its Subnet (recorded) and before Sg (its
+    // VpcConfig names it, #7888), so it takes slot 1; nothing depends on
+    // Subnet, so no edge through Sg holds it there.
     const state = makeState({
       Vpc: { type: 'AWS::EC2::VPC' },
       Subnet: { type: 'AWS::EC2::Subnet', deps: ['Vpc'] },
@@ -286,7 +287,7 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
       state: {
         physicalId: 'old-fn',
         resourceType: 'AWS::Lambda::Function',
-        properties: {},
+        properties: { VpcConfig: { SubnetIds: ['subnet'], SecurityGroupIds: ['sg'] } },
         dependencies: ['Subnet'],
       },
     } as unknown as SupersededResourceRecord;

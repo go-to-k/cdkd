@@ -84,19 +84,27 @@ describe('computeImplicitDeleteEdges: custom resource before its handler policy 
     expect(computeImplicitDeleteEdges(resources)).toEqual([]);
   });
 
-  it('skips an edge closing a cycle through a type-pair rule', () => {
+  it('keeps an edge only a type-pair rule contradicts: the pair yields (#7888)', () => {
     // The policy names a subnet (recorded), every subnet goes before every
     // VPC (type pair), and a VPC names the custom resource's output
-    // (recorded): the policy is already deleted before the custom resource.
+    // (recorded). The pair is advisory (advisoryTypePairEdges drops it), so
+    // it never blocks this edge.
     const resources = stack({
       Subnet: { resourceType: 'AWS::EC2::Subnet', physicalId: 's' },
       Vpc: { resourceType: 'AWS::EC2::VPC', physicalId: 'v', dependencies: ['Cr'] },
     });
     resources.Grants = { ...resources.Grants!, dependencies: ['Role', 'Subnet'] };
-    expect(computeImplicitDeleteEdges(resources)).toEqual([]);
-    // Without the VPC's reference there is no path, so the edge is added.
-    resources.Vpc = { ...resources.Vpc!, dependencies: [] };
     expect(computeImplicitDeleteEdges(resources)).toEqual([{ before: 'Cr', after: 'Grants' }]);
+  });
+
+  it('skips an edge closing a cycle through recorded dependencies', () => {
+    // The policy names a parameter that names the custom resource's output:
+    // the policy is already deleted before the custom resource.
+    const resources = stack({
+      Param: { resourceType: 'AWS::SSM::Parameter', physicalId: 'p', dependencies: ['Cr'] },
+    });
+    resources.Grants = { ...resources.Grants!, dependencies: ['Role', 'Param'] };
+    expect(computeImplicitDeleteEdges(resources)).toEqual([]);
   });
 
   it('skips an edge closing a cycle through a composite-alarm edge', () => {
@@ -175,7 +183,12 @@ describe('computeImplicitDeleteEdges: custom resource before its handler runtime
     // network resource no stack VPC holds can be on its path.
     resources.Handler = { ...resources.Handler!, dependencies: ['Role'] };
     resources.Loose = { resourceType: 'AWS::EC2::VPCEndpoint', physicalId: 'loose' };
-    expect(computeImplicitDeleteEdges(resources)).toEqual([{ before: 'Cr', after: 'Loose' }]);
+    expect(computeImplicitDeleteEdges(resources)).toEqual([
+      { before: 'Cr', after: 'Loose' },
+      // #7888: its VpcConfig names the subnet and group by physical id.
+      { before: 'Handler', after: 'Subnet' },
+      { before: 'Handler', after: 'Sg' },
+    ]);
   });
 
   it('adds no network edge for a handler outside a VPC', () => {

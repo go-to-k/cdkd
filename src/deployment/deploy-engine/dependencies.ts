@@ -1,5 +1,5 @@
 import {
-  IMPLICIT_DELETE_DEPENDENCIES,
+  advisoryTypePairEdges,
   computeImplicitDeleteEdges,
 } from '../../analyzer/implicit-delete-deps.js';
 import type { Logger } from '../../types/config.js';
@@ -123,16 +123,18 @@ export function buildDeletionDependencies(
 }
 
 /**
- * Add implicit delete dependency edges based on resource type relationships.
+ * Add implicit delete dependency edges: the per-resource ones
+ * (`computeImplicitDeleteEdges`), then the type-based ones
+ * (`IMPLICIT_DELETE_DEPENDENCIES`), which are ADVISORY (go-to-k/cdkd#7888): a
+ * type-pair edge that would close a cycle with the edges already in
+ * `dependedBy` (recorded and per-resource) is dropped, and the recorded order
+ * kept.
  *
  * Some AWS resources have ordering constraints during deletion that are NOT
- * expressed via Ref/GetAtt in CloudFormation templates. For example, an
- * InternetGateway cannot be deleted until its VPCGatewayAttachment is removed,
- * even though the attachment references the IGW (not the other way around).
- *
- * This method inspects resource types and adds edges so that dependents
- * (e.g., VPCGatewayAttachment) are deleted BEFORE the resources they implicitly
- * depend on (e.g., InternetGateway).
+ * expressed via Ref/GetAtt in CloudFormation templates. For example, a NAT
+ * gateway must be gone before its VPC's internet gateway detaches. This adds
+ * edges so that such resources are deleted BEFORE the ones they implicitly
+ * hold.
  */
 export function addImplicitDeleteDependencies(
   deleteIds: Set<string>,
@@ -140,42 +142,6 @@ export function addImplicitDeleteDependencies(
   dependedBy: Map<string, Set<string>>,
   logger: Pick<Logger, 'debug'>
 ): void {
-  // Build a type → logical IDs index for resources being deleted
-  const typeToIds = new Map<string, string[]>();
-  for (const id of deleteIds) {
-    const resource = state.resources[id];
-    if (!resource) continue;
-    const ids = typeToIds.get(resource.resourceType) ?? [];
-    ids.push(id);
-    typeToIds.set(resource.resourceType, ids);
-  }
-
-  for (const id of deleteIds) {
-    const resource = state.resources[id];
-    if (!resource) continue;
-
-    const mustDeleteAfter = IMPLICIT_DELETE_DEPENDENCIES[resource.resourceType];
-    if (!mustDeleteAfter) continue;
-
-    for (const depType of mustDeleteAfter) {
-      const depIds = typeToIds.get(depType);
-      if (!depIds) continue;
-
-      for (const depId of depIds) {
-        // depId (of depType) must be deleted BEFORE id (of resource.resourceType)
-        // In the dependedBy map: id is "depended on" by depId
-        // meaning depId will be picked first (deleted first)
-        if (!dependedBy.has(id)) dependedBy.set(id, new Set());
-        if (!dependedBy.get(id)!.has(depId)) {
-          dependedBy.get(id)!.add(depId);
-          logger.debug(
-            safeMsg`Implicit delete dependency: ${depId} (${depType}) must be deleted before ${id} (${resource.resourceType})`
-          );
-        }
-      }
-    }
-  }
-
   // Per-resource implicit delete edges that cannot be inferred from a
   // type-pair rule (e.g. CompositeAlarm -> the metric alarms its AlarmRule
   // references by name, which carry no Ref / Fn::GetAtt edge).
@@ -194,5 +160,29 @@ export function addImplicitDeleteDependencies(
         safeMsg`Implicit delete dependency: ${before} (${scoped[before]?.resourceType}) must be deleted before ${after} (${scoped[after]?.resourceType})`
       );
     }
+  }
+
+  // The type pairs last, judged against every edge above.
+  // first -> the ids deleted after it.
+  const deleteBefore = new Map<string, Set<string>>();
+  for (const [id, firsts] of dependedBy) {
+    for (const first of firsts) {
+      let set = deleteBefore.get(first);
+      if (!set) deleteBefore.set(first, (set = new Set()));
+      set.add(id);
+    }
+  }
+  const typePairs = advisoryTypePairEdges(scoped, deleteBefore);
+  for (const { before, after } of typePairs.edges) {
+    if (!dependedBy.has(after)) dependedBy.set(after, new Set());
+    dependedBy.get(after)!.add(before);
+    logger.debug(
+      safeMsg`Implicit delete dependency: ${before} (${scoped[before]?.resourceType}) must be deleted before ${after} (${scoped[after]?.resourceType})`
+    );
+  }
+  for (const { before, after } of typePairs.dropped) {
+    logger.debug(
+      safeMsg`Skipped type-based delete order: ${before} (${scoped[before]?.resourceType}) before ${after} (${scoped[after]?.resourceType}) would contradict the recorded order`
+    );
   }
 }

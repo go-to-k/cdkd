@@ -16,7 +16,8 @@ import { bold, green, red, yellow } from '../../../utils/colors.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { DagBuilder } from '../../../analyzer/dag-builder.js';
 import {
-  IMPLICIT_DELETE_DEPENDENCIES,
+  type DeleteBefore,
+  advisoryTypePairEdges,
   computeImplicitDeleteEdges,
 } from '../../../analyzer/implicit-delete-deps.js';
 import { withStackScope } from '../../../provisioning/resource-name.js';
@@ -333,61 +334,13 @@ export function buildDeleteGraph(
     };
   }
 
-  // go-to-k/cdkd#5670: the edges a failed delete BLOCKS over -- the
-  // per-resource ones, without the type-pair ordering below. A type-pair
-  // rule orders EVERY resource of one type before EVERY one of another
-  // (each subnet before each Lambda function), so blocking over it would
-  // keep resources the failed one never referenced, which CloudFormation
-  // deletes. Entries are replaced, never mutated, so a shallow copy holds.
-  const blockingResources = { ...template.Resources };
-
-  // Type-based implicit deletion ordering (shared with deploy DELETE phase).
-  const typeToLogicalIds = new Map<string, string[]>();
-  for (const [logicalId, resource] of Object.entries(state.resources)) {
-    const ids = typeToLogicalIds.get(resource.resourceType) ?? [];
-    ids.push(logicalId);
-    typeToLogicalIds.set(resource.resourceType, ids);
-  }
-
-  for (const [logicalId, resource] of Object.entries(state.resources)) {
-    const mustDeleteAfter = IMPLICIT_DELETE_DEPENDENCIES[resource.resourceType];
-    if (!mustDeleteAfter) continue;
-
-    for (const depType of mustDeleteAfter) {
-      const depIds = typeToLogicalIds.get(depType);
-      if (!depIds) continue;
-      for (const depId of depIds) {
-        const existing = template.Resources[depId]?.DependsOn ?? [];
-        const depsArray = Array.isArray(existing) ? existing : [existing];
-        if (!depsArray.includes(logicalId)) {
-          template.Resources[depId] = {
-            ...template.Resources[depId]!,
-            DependsOn: [...depsArray, logicalId],
-          };
-          logger.debug(
-            `Implicit delete dependency: ${displaySafe(depId)} (${displaySafe(depType)}) must be deleted before ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)})`
-          );
-        }
-      }
-    }
-  }
-
   // Per-resource implicit delete edges that cannot be inferred from a
-  // type-pair rule (e.g. CompositeAlarm -> the metric alarms its AlarmRule
-  // references by name, which carry no Ref / Fn::GetAtt edge). `before` must
-  // be deleted before `after`, so `before` DependsOn `after` (creation order
-  // is reversed for deletion, so `before` is torn down first).
+  // Ref / GetAtt (e.g. CompositeAlarm -> the metric alarms its AlarmRule
+  // references by name; a VPC Lambda -> the subnets and security groups its
+  // VpcConfig names). `before` must be deleted before `after`, so `before`
+  // DependsOn `after` (creation order is reversed for deletion, so `before` is
+  // torn down first).
   for (const { before, after } of computeImplicitDeleteEdges(state.resources)) {
-    // Judged on its own: a type-pair rule may already have put this edge in
-    // `template` but never in `blockingResources`.
-    const blocking = blockingResources[before]?.DependsOn ?? [];
-    const blockingArray = Array.isArray(blocking) ? blocking : [blocking];
-    if (!blockingArray.includes(after)) {
-      blockingResources[before] = {
-        ...blockingResources[before]!,
-        DependsOn: [...blockingArray, after],
-      };
-    }
     const existing = template.Resources[before]?.DependsOn ?? [];
     const depsArray = Array.isArray(existing) ? existing : [existing];
     if (!depsArray.includes(after)) {
@@ -396,14 +349,44 @@ export function buildDeleteGraph(
         DependsOn: [...depsArray, after],
       };
       logger.debug(
-        `Implicit delete dependency: ${displaySafe(before)} (${displaySafe(state.resources[before]?.resourceType)}) must be deleted before ${displaySafe(after)} (${displaySafe(state.resources[after]?.resourceType)})`
+        safeMsg`Implicit delete dependency: ${before} (${state.resources[before]?.resourceType}) must be deleted before ${after} (${state.resources[after]?.resourceType})`
       );
     }
   }
 
+  // go-to-k/cdkd#5670: the edges a failed delete BLOCKS over -- the recorded
+  // and per-resource ones, without the type-pair ordering below. A type-pair
+  // rule orders EVERY resource of one type before EVERY one of another, so
+  // blocking over it would keep resources the failed one never referenced,
+  // which CloudFormation deletes.
   const dagBuilder = new DagBuilder();
+  const blockingGraph = dagBuilder.buildGraph(template);
   const graph = dagBuilder.buildGraph(template);
-  const blockingGraph = dagBuilder.buildGraph({ ...template, Resources: blockingResources });
+
+  // Type-based implicit deletion ordering (shared with the deploy DELETE
+  // phase), ADVISORY (go-to-k/cdkd#7888): a pair edge that would close a
+  // cycle with the edges above is dropped and the recorded order kept, as
+  // CloudFormation deletes in reverse template order. Added to the graph
+  // directly: every accepted edge keeps it acyclic.
+  const deleteBefore: DeleteBefore = new Map();
+  for (const edge of graph.edges()) {
+    // `edge.w` depends on `edge.v`, so it is deleted first.
+    let set = deleteBefore.get(edge.w);
+    if (!set) deleteBefore.set(edge.w, (set = new Set()));
+    set.add(edge.v);
+  }
+  const typePairs = advisoryTypePairEdges(state.resources, deleteBefore);
+  for (const { before, after } of typePairs.edges) {
+    graph.setEdge(after, before);
+    logger.debug(
+      safeMsg`Implicit delete dependency: ${before} (${state.resources[before]?.resourceType}) must be deleted before ${after} (${state.resources[after]?.resourceType})`
+    );
+  }
+  for (const { before, after } of typePairs.dropped) {
+    logger.debug(
+      safeMsg`Skipped type-based delete order: ${before} (${state.resources[before]?.resourceType}) before ${after} (${state.resources[after]?.resourceType}) would contradict the recorded order`
+    );
+  }
   const executionLevels = dagBuilder.getExecutionLevels(graph);
 
   logger.debug(`Dependency graph: ${executionLevels.length} level(s)`);

@@ -1,4 +1,8 @@
-import { typesDeletedBefore as mustDeleteBefore } from '../../../analyzer/implicit-delete-deps.js';
+import {
+  lambdaVpcNames,
+  namesVpcTarget,
+  typesDeletedBefore as mustDeleteBefore,
+} from '../../../analyzer/implicit-delete-deps.js';
 import {
   supersededDependentsFirst,
   supersededResourcesOf,
@@ -17,12 +21,15 @@ import type { StackState, SupersededResourceRecord } from '../../../types/state.
  * way the stack's own levels order a dependent before its dependency: one its
  * record's `dependencies` name (an old security group before the VPC its
  * `VpcId` named), or one whose type must be deleted after the row's type
- * (`IMPLICIT_DELETE_DEPENDENCIES`). What those depend on sit on later levels,
+ * (`IMPLICIT_DELETE_DEPENDENCIES`), or, for an old VPC Lambda, a subnet or
+ * security group its `VpcConfig` names (go-to-k/cdkd#7888). What those depend
+ * on sit on later levels,
  * so the transitive order holds. It never goes before a level holding a
  * resource that must precede it: its own logical id's current record (whose
  * dependents, which may still name the old id after a failed deploy, sit on
  * earlier levels), a record whose `dependencies` name that logical id, or a
- * resource of a type that must be deleted before it. A row whose bounds cross
+ * resource of a type that must be deleted before it (or, for an old subnet or
+ * security group, a VPC Lambda whose `VpcConfig` names it). A row whose bounds cross
  * keeps the after-the-levels slot. Then a row moves no later than a row it
  * depends on (by logical id, as `supersededDependentsFirst` reads it), never
  * past its own lower bound; within a slot the rows keep
@@ -66,13 +73,22 @@ export function scheduleSupersededDeletes(
       }
     }
     const mustFollow = mustDeleteBefore(rowType);
+    const rowVpcNames = lambdaVpcNames(row.state);
     for (const [logicalId, step] of stepOf) {
       const record = resources[logicalId];
       if (typeof record !== 'object' || record === null) continue;
-      if (mustDeleteBefore(record.resourceType).includes(rowType)) {
+      if (
+        mustDeleteBefore(record.resourceType).includes(rowType) ||
+        namesVpcTarget(rowVpcNames, logicalId, record)
+      ) {
         upper = Math.min(upper, step);
       }
-      if (mustFollow.includes(record.resourceType)) lower = Math.max(lower, step + 1);
+      if (
+        mustFollow.includes(record.resourceType) ||
+        namesVpcTarget(lambdaVpcNames(record), row.logicalId, row.state)
+      ) {
+        lower = Math.max(lower, step + 1);
+      }
       // A record naming the row's logical id may still use the old copy.
       const its: unknown = record.dependencies;
       if (Array.isArray(its) && its.includes(row.logicalId)) lower = Math.max(lower, step + 1);

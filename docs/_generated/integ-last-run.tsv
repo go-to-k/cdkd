@@ -346,7 +346,7 @@ lambda-snapstart	2026-11-29T11:32:22Z	PASS	193	verify.sh	rc ok, orph clean; #720
 lambda-url-authtype-replay	2026-12-02T05:27:28Z	PASS	201	verify.sh	rc ok, orph clean; 3c/3d refuse absent AuthType pre-flight (#7571)
 lambda-versioning	2026-11-29T12:54:06Z	PASS	57	standard	rc ok, orph clean; #7208 full sweep
 lambda-vpc-pending-consumers	2026-11-30T11:57:59Z	PASS	341	verify.sh	rc ok, orph clean
-lambda-vpc-update-while-pending	2026-11-29T10:36:27Z	PASS	441	verify.sh	rc ok, orph clean; #7208 full sweep
+lambda-vpc-update-while-pending	2026-12-08T15:52:50Z	PASS	332	verify.sh	rc ok, orph clean; #7888 non-VPC HookFn destroy ok, probe w/ old pairs fails Circular
 lambda-web-function-revision-replace	2026-11-29T10:28:40Z	PASS	428	verify.sh	rc ok, orph clean; #7208 full sweep
 launchtemplate-asg-inplace	2026-12-03T10:42:06Z	PASS	245	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 legacy-bucket-name-fallback	2026-11-29T13:02:39Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep

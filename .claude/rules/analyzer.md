@@ -48,12 +48,12 @@ graphlib graph. On top:
   resource the wait already reaches.
 - **Alias `UpdatePolicy` edge** — `--update-policy` only: an alias depends on
   what its `CodeDeployLambdaAliasUpdate` names (#6437).
-- **Type-based deletion ordering** (`implicit-delete-deps.ts`) — type-pair rules
-  (VPC after Subnet, Subnet after Lambda, IGW after NatGateway) shared by the
-  deploy DELETE phase and destroy.
-- **Per-resource delete edges** — `computeImplicitDeleteEdges` handles what no
-  type pair can: a `CompositeAlarm` names its children inside the `AlarmRule`
-  STRING, so the DAG sees no edge and the composite must delete FIRST.
+- **Delete type pairs** (`implicit-delete-deps.ts`: VPC after Subnet) are
+  ADVISORY: one closing a cycle is dropped (#7888). Never pair a type any
+  resource can depend on (Lambda).
+- **Per-resource delete edges** — `IMPLICIT_DELETE_EDGE_KINDS` (a composite
+  alarm before the alarms its `AlarmRule` names, a VPC Lambda before its
+  `VpcConfig` subnets / SGs), each cycle-safe.
 - **CDK-defensive `DependsOn` relaxation, default ON**
   (`cdk-defensive-deps.ts`) — an allowlist of type pairs CDK adds defensively
   for VPC-Lambda egress; `--no-aggressive-vpc-parallel` opts out. Only
