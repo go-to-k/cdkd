@@ -20,6 +20,7 @@ import { reportCreatedResource, retractCreatedResource } from '../../created-res
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { jsonStringFromDocument } from '../../json-document-member.js';
 import {
   toSdkConfigurations,
   toSdkInstanceTypeConfigs,
@@ -112,7 +113,8 @@ export function createPreflight(
       JobFlowRole: properties['JobFlowRole'] as string | undefined,
       LogUri: properties['LogUri'] as string | undefined,
       LogEncryptionKmsKeyId: properties['LogEncryptionKmsKeyId'] as string | undefined,
-      AdditionalInfo: properties['AdditionalInfo'] as string | undefined,
+      // `[object, string]` in the schema, a string on the wire (go-to-k/cdkd#7878).
+      AdditionalInfo: jsonStringFromDocument(properties['AdditionalInfo']) as string | undefined,
       AutoScalingRole: properties['AutoScalingRole'] as string | undefined,
       ScaleDownBehavior: properties['ScaleDownBehavior'] as
         | import('@aws-sdk/client-emr').ScaleDownBehavior

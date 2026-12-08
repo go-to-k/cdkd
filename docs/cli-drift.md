@@ -109,8 +109,10 @@ duplicated one and a changed statement order are still reported.
 A property whose value is a JSON object or array written as a string (an ECR
 lifecycle policy, a policy document on many types) is compared by its content,
 as CloudFormation's drift detection does: the same document with other
-whitespace or another key order is not reported. A changed value or a changed
-list order is.
+whitespace or another key order is not reported, and neither is a string on
+one side and the same document as an object on the other (an ECS lifecycle
+hook's `HookDetails` written as a string reads back as an object). A changed
+value or a changed list order is.
 
 Drift compares only the properties that state records. Fields AWS manages and
 cdkd never stored, such as timestamps and generated identifiers, are ignored.

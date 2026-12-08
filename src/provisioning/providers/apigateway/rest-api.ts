@@ -42,6 +42,7 @@ import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import type { MaskedLogSinks, MaskerFn } from '../../masked-retry-logger.js';
 import { onlySecretReferencesDiffer } from '../../secret-reference-immutable.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
+import { documentFromJsonString } from '../../json-document-member.js';
 import { collectOrphanIds, reportPossibleOrphans } from '../orphan-report.js';
 import {
   isInsideWindow,
@@ -356,8 +357,10 @@ function definitionTitle(body: Uint8Array): string | undefined {
 }
 
 /** The CFn `Parameters` map as the string map ImportRestApi / PutRestApi take. */
-function bodyParameters(value: unknown): Record<string, string> | undefined {
-  const record = asRecord(value);
+export function bodyParameters(value: unknown): Record<string, string> | undefined {
+  // `[object, string]` in the schema: the string spelling is the map as JSON
+  // text, read as the map rather than dropped (go-to-k/cdkd#7878).
+  const record = asRecord(documentFromJsonString(value));
   if (record === undefined) return undefined;
   return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, String(v)]));
 }

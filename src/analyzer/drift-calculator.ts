@@ -407,6 +407,17 @@ function deepEqual(
   if (a === null || b === null || a === undefined || b === undefined) {
     return a === b;
   }
+  // go-to-k/cdkd#7878: a `[string, object]` property spelled as a JSON string
+  // on one side and read back as the document on the other (ECS
+  // `HookDetails`: template string, AWS object) is the same value.
+  if (typeof a === 'string' && typeof b === 'object') {
+    const aDoc = parseJsonDocument(a);
+    return aDoc !== undefined && deepEqual(aDoc, b, stringLeafEqual);
+  }
+  if (typeof b === 'string' && typeof a === 'object') {
+    const bDoc = parseJsonDocument(b);
+    return bDoc !== undefined && deepEqual(a, bDoc, stringLeafEqual);
+  }
   if (typeof a !== typeof b) return false;
   if (typeof a !== 'object') return false;
 

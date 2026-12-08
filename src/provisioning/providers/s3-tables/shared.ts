@@ -25,6 +25,7 @@ import type {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { CompositeIdFormat } from '../../composite-id.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { documentFromJsonString } from '../../json-document-member.js';
 
 /** Shapes of the two `AWS::S3Tables::*` composite physicalIds (issue #1657). */
 export const S3_TABLES_NAMESPACE_ID_FORMAT: CompositeIdFormat = {
@@ -394,8 +395,9 @@ export function sdkIcebergMetadata(cfn: CfnObject): IcebergMetadata {
           defined({
             id: integer(f['Id'], 'IcebergSchemaV2.SchemaV2FieldList.Id') as number,
             name: f['Name'] as string,
-            // A primitive type name, or a nested Iceberg type as a JSON document.
-            type: f['Type'] as SchemaV2Field['type'],
+            // A primitive type name, or a nested Iceberg type as a JSON document
+            // (an SDK document: a JSON-string spelling is parsed, #7878).
+            type: documentFromJsonString(f['Type']) as SchemaV2Field['type'],
             required: f['Required'] as boolean,
             doc: f['Doc'] as string | undefined,
           })

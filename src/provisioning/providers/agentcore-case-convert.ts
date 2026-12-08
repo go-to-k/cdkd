@@ -27,19 +27,27 @@
  *
  * @param preserveKeys - PascalCase key names whose value subtree is copied
  *   verbatim (the key itself is still converted to camelCase).
+ * @param preservedValue - applied to each preserved value instead of copying
+ *   it as-is (ECS `HookDetails` parses a JSON-string document, #7878).
  */
-export function pascalToCamelCaseKeys(value: unknown, preserveKeys?: ReadonlySet<string>): unknown {
+export function pascalToCamelCaseKeys(
+  value: unknown,
+  preserveKeys?: ReadonlySet<string>,
+  preservedValue: (value: unknown) => unknown = (v) => v
+): unknown {
   if (value === null || value === undefined) {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => pascalToCamelCaseKeys(item, preserveKeys));
+    return value.map((item) => pascalToCamelCaseKeys(item, preserveKeys, preservedValue));
   }
   if (typeof value === 'object') {
     const result: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
       const camelKey = key.charAt(0).toLowerCase() + key.slice(1);
-      result[camelKey] = preserveKeys?.has(key) ? val : pascalToCamelCaseKeys(val, preserveKeys);
+      result[camelKey] = preserveKeys?.has(key)
+        ? preservedValue(val)
+        : pascalToCamelCaseKeys(val, preserveKeys, preservedValue);
     }
     return result;
   }

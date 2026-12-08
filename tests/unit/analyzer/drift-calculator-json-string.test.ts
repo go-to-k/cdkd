@@ -78,8 +78,49 @@ describe('calculateResourceDrift — JSON-string content (issue #7496)', () => {
     expect(calculateResourceDrift({ V: '{"n":1e-400}' }, { V: '{"n":2e-400}' })).toHaveLength(1);
   });
 
-  it('does not equate a JSON document with the same content in a different type', () => {
+  it('does not equate a JSON document whose leaf changed type', () => {
     expect(calculateResourceDrift({ V: '{"a":1}' }, { V: '{"a":"1"}' })).toHaveLength(1);
-    expect(calculateResourceDrift({ V: '{"a":1}' }, { V: { a: 1 } })).toHaveLength(1);
+    expect(calculateResourceDrift({ V: '{"a":1}' }, { V: { a: '1' } })).toHaveLength(1);
+  });
+});
+
+// go-to-k/cdkd#7878: a `[string, object]` property (ECS `HookDetails`) spelled
+// as a JSON string in the template is stored by AWS as the parsed document
+// (CloudFormation A/B, us-east-1 2026-12-08: template '{"a":"b"}', live
+// `hookDetails: {"a": "b"}`), so the string and the object are one value.
+describe('calculateResourceDrift — JSON string vs document (issue #7878)', () => {
+  const cases: Array<[string, string, unknown]> = [
+    ['flat object', '{"a":"b"}', { a: 'b' }],
+    ['reordered keys and whitespace', '{ "b": [1, 2], "a": {"x": true} }', { a: { x: true }, b: [1, 2] }],
+    ['array document', '[1,{"k":"v"}]', [1, { k: 'v' }]],
+    ['IAM-shaped document', '{"Statement":[{"Effect":"Allow","Action":"s3:GetObject"}]}', {
+      Statement: [{ Effect: 'Allow', Action: 's3:GetObject' }],
+    }],
+  ];
+  for (const [name, text, doc] of cases) {
+    it(`state string vs live document is no drift: ${name}`, () => {
+      expect(calculateResourceDrift({ V: text }, { V: doc })).toEqual([]);
+      expect(calculateResourceDrift({ O: [{ V: text }] }, { O: [{ V: doc }] })).toEqual([]);
+    });
+    it(`state document vs live string is no drift: ${name}`, () => {
+      expect(calculateResourceDrift({ V: doc }, { V: text })).toEqual([]);
+    });
+  }
+
+  it('still reports a content change across the two spellings', () => {
+    expect(calculateResourceDrift({ V: '{"a":"b"}' }, { V: { a: 'c' } })).toEqual([
+      { path: 'V', stateValue: '{"a":"b"}', awsValue: { a: 'c' } },
+    ]);
+    expect(calculateResourceDrift({ V: { a: 'b' } }, { V: '{"a":"b","x":1}' })).toHaveLength(1);
+    expect(calculateResourceDrift({ V: '[1,2]' }, { V: [2, 1] })).toHaveLength(1);
+  });
+
+  it('keeps a string that is not a JSON document distinct from any object', () => {
+    expect(calculateResourceDrift({ V: '{not json' }, { V: {} })).toHaveLength(1);
+    expect(calculateResourceDrift({ V: 'plain' }, { V: { plain: true } })).toHaveLength(1);
+    // A digit run JSON.parse would round keeps the exact comparison.
+    expect(
+      calculateResourceDrift({ V: '{"n":12345678901234567891}' }, { V: { n: 12345678901234567000 } })
+    ).toHaveLength(1);
   });
 });
