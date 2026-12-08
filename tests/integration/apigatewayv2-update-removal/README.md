@@ -158,3 +158,14 @@ properties-baseline mismatches.
 The flat API is separate because `int_id_by_type` requires exactly one
 integration per `(api, IntegrationType)` pair and the main API's `HTTP_PROXY`
 slot is taken.
+
+## Issue #7900 coverage (CORS list member removed from a kept block)
+
+The flat API also carries a `CorsConfiguration` with every member set. Phase 2
+drops `AllowHeaders` / `ExposeHeaders` (lists) and `MaxAge` (scalar) while the
+block stays. `UpdateApi` keeps an omitted member, so cdkd sends each dropped
+list as `[]`. `verify.sh` asserts both lists are gone and `MaxAge`,
+`AllowOrigins` and `AllowMethods` are still live, as CloudFormation leaves them
+(real A/B, #7683 batch 8). The main API cannot carry this arm, because phase 2
+removes its whole `CorsConfiguration`. The JWT `Audience` half of the fix is
+unit-only: AWS refuses an empty `Audience`, so removing it fails the deploy.
