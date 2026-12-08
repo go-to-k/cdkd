@@ -38,6 +38,11 @@ import {
 import { maskDeep } from '../../masked-retry-logger.js';
 import { recordLifecycleWrite } from './lifecycle-baseline.js';
 import { isNonObjectStruct, refuseEmptyStruct } from './empty-structs.js';
+import {
+  blankLoggingDestinationRefusal,
+  type LoggingReadOptions,
+  loggingLogsToItself,
+} from './logging-destination.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 
 /**
@@ -629,9 +634,10 @@ export async function applyLoggingConfiguration(
   bucketName: string,
   loggingConfig: unknown,
   // The state-replay downgrade (issue #1605).
-  onUnusable?: (message: string) => void
+  onUnusable?: (message: string) => void,
+  options?: LoggingReadOptions
 ): Promise<boolean> {
-  const parsed = parseLoggingConfiguration(loggingConfig, onUnusable);
+  const parsed = parseLoggingConfiguration(loggingConfig, onUnusable, options);
   if (parsed === undefined) return false;
   await sendLoggingConfiguration.call(this, bucketName, parsed);
   return true;
@@ -646,7 +652,8 @@ export async function applyLoggingConfiguration(
  */
 export function parseLoggingConfiguration(
   loggingConfig: unknown,
-  onUnusable?: (message: string) => void
+  onUnusable?: (message: string) => void,
+  options?: LoggingReadOptions
 ): ParsedLoggingConfiguration | undefined {
   // The replay downgrade is a SKIP of the whole Put, which is this applier's
   // natural unit — `PutBucketLogging` replaces the entire logging status, so
@@ -654,11 +661,11 @@ export function parseLoggingConfiguration(
   // that reason: partially applying the block would send a destination with
   // a defaulted prefix, or a prefix with no destination.
   //
-  // Not the default: the destination's fallback is `''`, which the clearing
-  // branch below reads as "no logging" and TURNS ACCESS LOGGING OFF on a
-  // live bucket. Losing an audit trail silently is worse than leaving
-  // logging pointed where it already points, which is what the skip does —
-  // and the skip is announced. (`LogFilePrefix` has a blank fallback too, so
+  // Not the default: the destination's fallback is `''`, which below means
+  // "the bucket itself" (go-to-k/cdkd#7873), so a malformed destination would
+  // silently REPOINT access logging at the bucket. Leaving logging where it
+  // already points is safer, which is what the skip does — and the skip is
+  // announced. (`LogFilePrefix` has a blank fallback too, so
   // per `configValueRefusal`'s blank-with-blank-default relaxation only a
   // NON-string value refuses there; a blank prefix stays legitimate.)
   if (onUnusable) {
@@ -690,14 +697,9 @@ export function parseLoggingConfiguration(
     }
   }
   // Shape-check the CONTAINER before the clearing branch below (issue
-  // #1471). That branch reads `loggingConfig['DestinationBucketName']`, so a
-  // malformed value (`LoggingConfiguration: 'my-log-bucket'`) indexes to
-  // `undefined`, takes the clear path, and turns logging OFF on a bucket
-  // whose template declares it — the same declaring-the-feature-disables-it
-  // shape this issue exists to remove. Guarding only the `LogFilePrefix`
-  // read below would leave it live, because control never reaches it.
-  //
-  // An ABSENT config still resolves to the fallback and clears, which is the
+  // #1471): a malformed value (`LoggingConfiguration: 'my-log-bucket'`)
+  // would index every member to `undefined` and reach S3 as something the
+  // template never asked for. An ABSENT config clears below, which is the
   // legitimate removal path.
   const destinationBucket = readConfigString(
     loggingConfig,
@@ -720,13 +722,29 @@ export function parseLoggingConfiguration(
     );
   }
 
+  // A BLANK `DestinationBucketName` used to clear logging. CloudFormation
+  // sends it, and S3 refuses it, so it is refused before any call; a replay
+  // of a record holding it sends the clear a pre-fix binary sent.
+  const blankRefusal = blankLoggingDestinationRefusal(loggingConfig);
+  if (blankRefusal !== undefined) {
+    if (!onUnusable) throw new Error(blankRefusal);
+    onUnusable(`${blankRefusal}. Sending the clear the state record was deployed with`);
+    return { BucketLoggingStatus: {} };
+  }
+
   // S3 supports clearing logging by sending an empty BucketLoggingStatus
-  // (no LoggingEnabled field). When loggingConfig is undefined or has no
-  // DestinationBucketName, the clearing request is returned.
-  if (!loggingConfig || destinationBucket === '') return { BucketLoggingStatus: {} };
+  // (no LoggingEnabled field). Only an ABSENT block clears, as in
+  // CloudFormation. A present block without `DestinationBucketName` logs to
+  // the bucket itself (go-to-k/cdkd#7873): see `loggingLogsToItself`.
+  if (!loggingConfig) return { BucketLoggingStatus: {} };
+  if (destinationBucket === '' && !loggingLogsToItself(loggingConfig, options)) {
+    return { BucketLoggingStatus: {} };
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const loggingEnabled: any = {
-    TargetBucket: destinationBucket,
+    // Left out for the bucket itself: the plan is parsed before the bucket
+    // has a name, so `sendLoggingConfiguration` fills it in.
+    ...(destinationBucket !== '' && { TargetBucket: destinationBucket }),
     TargetPrefix: readConfigString(
       loggingConfig,
       'LogFilePrefix',
@@ -771,13 +789,28 @@ export function parseLoggingConfiguration(
 /** {@link parseLoggingConfiguration}'s result: the Put request minus `Bucket`. */
 export type ParsedLoggingConfiguration = Omit<PutBucketLoggingCommandInput, 'Bucket'>;
 
-/** {@link applyLoggingConfiguration}'s send half; an empty status clears logging. */
+/**
+ * {@link applyLoggingConfiguration}'s send half; an empty status clears
+ * logging, and a status without `TargetBucket` logs to `bucketName` itself
+ * ({@link loggingLogsToItself}).
+ */
 export async function sendLoggingConfiguration(
   this: S3BucketProvider,
   bucketName: string,
   parsed: ParsedLoggingConfiguration
 ): Promise<void> {
-  await this.s3Client.send(new PutBucketLoggingCommand({ Bucket: bucketName, ...parsed }));
+  const enabled = parsed.BucketLoggingStatus?.LoggingEnabled;
+  const request =
+    enabled !== undefined && enabled.TargetBucket === undefined
+      ? {
+          ...parsed,
+          BucketLoggingStatus: {
+            ...parsed.BucketLoggingStatus,
+            LoggingEnabled: { ...enabled, TargetBucket: bucketName },
+          },
+        }
+      : parsed;
+  await this.s3Client.send(new PutBucketLoggingCommand({ Bucket: bucketName, ...request }));
   if (parsed.BucketLoggingStatus?.LoggingEnabled === undefined) {
     this.logger.debug(`Cleared logging configuration on bucket ${this.shown(bucketName)}`);
   } else {

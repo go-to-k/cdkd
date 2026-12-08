@@ -104,6 +104,10 @@ import {
   applyWebsiteConfiguration,
 } from './s3-bucket/apply-lifecycle.js';
 import {
+  completeOwnBucketLogging,
+  type LoggingReadOptions,
+} from './s3-bucket/logging-destination.js';
+import {
   applyAnalyticsConfigurations,
   applyMetricsConfigurations,
   applyNotificationConfiguration,
@@ -439,9 +443,10 @@ export class S3BucketProvider implements ResourceProvider {
     bucketName: string,
     loggingConfig: unknown,
     // The state-replay downgrade (issue #1605).
-    onUnusable?: (message: string) => void
+    onUnusable?: (message: string) => void,
+    options?: LoggingReadOptions
   ): Promise<boolean> {
-    return applyLoggingConfiguration.call(this, bucketName, loggingConfig, onUnusable);
+    return applyLoggingConfiguration.call(this, bucketName, loggingConfig, onUnusable, options);
   }
   applyWebsiteConfiguration(
     bucketName: string,
@@ -809,6 +814,14 @@ export class S3BucketProvider implements ResourceProvider {
   }
   getDriftUnknownPaths(): string[] {
     return getDriftUnknownPaths.call(this);
+  }
+  canonicalizeDriftPair(
+    _resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return Promise.resolve(completeOwnBucketLogging(baseline, aws, properties));
   }
   readVersioning(bucket: string): Promise<Record<string, unknown>> {
     return readVersioning.call(this, bucket);

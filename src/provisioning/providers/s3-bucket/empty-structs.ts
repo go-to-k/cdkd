@@ -29,10 +29,9 @@
  *   record stays an accurate description of it.
  * - `forward`: the struct is sent as an empty struct, so S3 gives it the same
  *   meaning it gives CloudFormation's request.
- * - `clear`: the builder sends the request that removes the setting. Only
- *   `LoggingConfiguration` has it, and CloudFormation does NOT end there: it
- *   logs to the bucket itself. That divergence is go-to-k/cdkd#7873, and the
- *   row pins today's request until that fix changes it.
+ * - `filled`: CloudFormation fills in a default for the omitted members, and
+ *   the request carries it. Only `LoggingConfiguration` has it: with no
+ *   `DestinationBucketName` it logs to the bucket itself (go-to-k/cdkd#7873).
  */
 
 import { NESTED_REQUIRED } from '../../nested-required.generated.js';
@@ -57,7 +56,7 @@ export type EmptyStructVerdict =
       readonly cfnRefusal: string;
     }
   | { readonly kind: 'forward'; readonly evidence: string }
-  | { readonly kind: 'clear'; readonly evidence: string };
+  | { readonly kind: 'filled'; readonly evidence: string };
 
 /**
  * Every object struct of `AWS::S3::Bucket` whose schema definition has no
@@ -94,9 +93,8 @@ const VERDICT_ROWS = [
   [
     'LoggingConfiguration',
     {
-      kind: 'clear',
-      // A DIVERGENCE kept pinned until #7873: CFn logs to the bucket itself.
-      evidence: `${A_B}: CFn logs to the bucket itself, cdkd turns logging off (#7873)`,
+      kind: 'filled',
+      evidence: `${A_B} and #7873: CFn logs to the bucket itself, prefix "", on create and update`,
     },
   ],
   [

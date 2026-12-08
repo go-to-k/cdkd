@@ -1,8 +1,7 @@
-import { configStringRefusal, readConfigString } from '../../config-shape.js';
+import { configStringRefusal } from '../../config-shape.js';
 import type { CreateContext } from '../../../types/resource.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
 import type { ParsedConfigItem } from './shared.js';
-import { refuseEmptyStruct } from './empty-structs.js';
 import { type ConfigurationPlan, parseConfiguration } from './apply-configuration.js';
 import {
   type LifecycleWarning,
@@ -153,16 +152,12 @@ export function parseSubConfigsForCreate(
 
   // Logging
   const loggingConfig = properties['LoggingConfiguration'];
-  // Shape-check the container BEFORE the has-a-destination gate (issue
-  // #1471): the old `loggingConfig?.['DestinationBucketName']` test indexed a
-  // malformed value to `undefined` and silently skipped the whole block, so
-  // a bucket whose template declares logging came up with none. Absent /
-  // `{}` still resolve to '' and skip, which is the legitimate no-logging
-  // path — this adds a refusal, not an extra API call.
+  // A malformed container is refused by the parse below (issue #1471): the
+  // old `loggingConfig?.['DestinationBucketName']` gate indexed it to
+  // `undefined` and silently skipped the whole block.
   //
-  // The GATE has to take the replay downgrade too (issue #1605), not just
-  // the applier: it reads the same field to decide whether to call at all,
-  // so leaving it strict would throw before the applier's skip could run.
+  // The replay downgrade (issue #1605) is probed here first, so a malformed
+  // destination in a replayed record skips the block rather than throwing.
   const loggingRefusal = replayOnUnusable
     ? configStringRefusal(
         loggingConfig,
@@ -177,26 +172,15 @@ export function parseSubConfigsForCreate(
         `template-path create`
     );
     plan.logging = null;
-  } else {
-    const loggingDestination = readConfigString(
-      loggingConfig,
-      'DestinationBucketName',
-      '',
-      'AWS::S3::Bucket LoggingConfiguration'
-    );
-    if (loggingDestination !== '') {
-      plan.logging = parseLoggingConfiguration(loggingConfig, replayOnUnusable) ?? null;
-    } else if (typeof loggingConfig === 'object' && loggingConfig !== null) {
-      // No destination, so no Put; an empty `TargetObjectKeyFormat` is still
-      // refused, as `parseLoggingConfiguration` refuses it on update
-      // (go-to-k/cdkd#7868).
-      refuseEmptyStruct(
-        'LoggingConfiguration.TargetObjectKeyFormat',
-        (loggingConfig as Record<string, unknown>)['TargetObjectKeyFormat'],
-        'LoggingConfiguration.TargetObjectKeyFormat',
-        replayOnUnusable
-      );
-    }
+  } else if (loggingConfig != null) {
+    // Every PRESENT block is parsed: one without `DestinationBucketName` logs
+    // to the bucket itself, as CloudFormation does (go-to-k/cdkd#7873). It
+    // used to be skipped, so the bucket came up with no access logging. Only
+    // an absent block means none, and a new bucket has none to clear.
+    const parsed = parseLoggingConfiguration(loggingConfig, replayOnUnusable);
+    if (parsed === undefined) plan.logging = null;
+    // A replay of a blank destination parses to the clear: nothing to send.
+    else if (parsed.BucketLoggingStatus?.LoggingEnabled !== undefined) plan.logging = parsed;
   }
 
   const metricsConfigs = declaredItems(properties['MetricsConfigurations']);

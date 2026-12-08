@@ -24,6 +24,7 @@ import {
   sendWebsiteConfiguration,
 } from './apply-lifecycle.js';
 import { emptyStructRefusal } from './empty-structs.js';
+import { blankLoggingDestinationRefusal } from './logging-destination.js';
 import {
   putIntelligentTieringConfigurations,
   putInventoryConfigurations,
@@ -260,8 +261,8 @@ export function maskRaw(this: S3BucketProvider, text: string): string {
  *
  * - versioning: the block CHANGED (nullish on both sides, the arm's own
  *   `versioningChanged`), and `configStringRefusal` refuses `Status`;
- * - logging: the block CHANGED, and `DestinationBucketName` or
- *   `LogFilePrefix` refuses, in the applier's order. An ABSENT block (the
+ * - logging: the block CHANGED, and `DestinationBucketName` (malformed or
+ *   blank) or `LogFilePrefix` refuses, in the applier's order. An ABSENT block (the
  *   legitimate removal, `diffSubConfig`'s clear arm) needs no gate of its
  *   own: `configStringRefusal` answers `undefined` for a nullish container.
  *
@@ -293,6 +294,9 @@ export function versioningOrLoggingRefusal(
         'AWS::S3::Bucket LoggingConfiguration'
       ) ??
       configStringRefusal(logging, 'LogFilePrefix', '', 'AWS::S3::Bucket LoggingConfiguration') ??
+      // go-to-k/cdkd#7873: the same refusal the applier raises, which it
+      // only warns about here (it always gets a warn callback).
+      blankLoggingDestinationRefusal(logging) ??
       // The logging arm always passes a warn callback, so the no-write probe
       // cannot raise this one (go-to-k/cdkd#7868).
       (typeof logging === 'object' && logging !== null
