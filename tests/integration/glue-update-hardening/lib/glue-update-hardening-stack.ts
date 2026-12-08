@@ -265,7 +265,11 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
     // value so the update path is exercised with a second distinct payload.
     const tableDb = new glue.CfnDatabase(this, 'TableDatabase', {
       catalogId: this.account,
-      databaseInput: { name: `${this.stackName}-table-db`.toLowerCase() },
+      // A Glue view create is refused while the account's Lake Formation default grants IAM_ALLOWED_PRINCIPALS.
+      databaseInput: {
+        name: `${this.stackName}-table-db`.toLowerCase(),
+        createTableDefaultPermissions: [],
+      },
     });
 
     const skewedValue = isUpdate ? 'CA' : 'US';
