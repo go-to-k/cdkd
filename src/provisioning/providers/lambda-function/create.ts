@@ -553,7 +553,7 @@ export async function applyPostCreateConfig(
     // is built from the UNMASKED described text.
     this.logger.warn(
       log.mask(
-        `${warnHead}${failure.redacted ? failure.summary : (withheld?.described ?? rawMessage)} — deleting partially-created function to maintain atomicity`
+        `${warnHead}${failure.redacted ? failure.summary : (withheld?.masked ?? rawMessage)} — deleting partially-created function to maintain atomicity`
       )
     );
     // The cleanup delete is RETRIED on a still-settling function. When the

@@ -16,7 +16,8 @@ import { join, relative } from 'node:path';
  *
  * Not seen: a field joined with `+` outside `${}`, a message built into a
  * variable before the throw, an alias through more than one assignment, and
- * text assembled in a callback (ECS built its attachment details in a `.map`).
+ * text assembled in a callback or a loop (ECS built its attachment details in
+ * a `.map`; Lambda's waiter description joins its status lines in a loop).
  * Review those shapes by hand.
  */
 const ROOT = join(__dirname, '..', '..', '..');

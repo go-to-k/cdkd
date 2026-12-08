@@ -772,7 +772,10 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
       const failure = await thrown(
         provider.update('Fn', 'plain-fn', TYPE, desired, previous, { maskSecrets })
       );
-      expect(failure.message).toContain(`403: ${denied} (x`);
+      expect((failure.cause as Error).message).toContain(`403: ${denied} (x`);
+      // go-to-k/cdkd#7864: the error poll's AWS line stays out of the thrown message.
+      expect(failure.message).not.toContain(denied);
+      expect(failure.message).toContain('observed error message(s) withheld');
       expect(retryClassificationText(failure)).toContain('not authorized to perform');
     }, 15_000);
 
@@ -840,7 +843,7 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
       const failure = await thrown(
         provider.update('Fn', 'plain-fn', TYPE, desired, previous, { maskSecrets })
       );
-      expect(failure.message).toContain(
+      expect((failure.cause as Error).message).toContain(
         '(3 more observed status line(s) omitted, 500: transient failure 3 (x1), 500: transient failure 4 (x1), 500: transient failure 5 (x1), 500: transient failure 6 (x1), 500: transient failure 7 (x1))'
       );
       expect(failure.message).not.toContain('transient failure 2 ');
@@ -887,7 +890,7 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
         provider.update('Fn', 'plain-fn', TYPE, desired, previous, { maskSecrets: authMasker })
       );
       expect(printed(failure, authBag)).not.toContain('auth');
-      expect(failure.message).toContain(`not ${SECRET_MASK}orized to perform`);
+      expect((failure.cause as Error).message).toContain(`not ${SECRET_MASK}orized to perform`);
       expect(retryClassificationText(failure)).toContain('not authorized to perform');
       expect(isRetryableTransientError(failure, retryClassificationText(failure))).toBe(true);
     }, 15_000);
@@ -909,7 +912,7 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
       const failure = await thrown(
         provider.update('Fn', 'plain-fn', TYPE, desired, previous, { maskSecrets })
       );
-      expect(failure.message).toContain(
+      expect((failure.cause as Error).message).toContain(
         `(2 more observed status line(s) omitted, ${denied} (x1), 200: variant 2 (x1)`
       );
       expect(retryClassificationText(failure)).toContain('not authorized to perform');
@@ -943,7 +946,7 @@ describe('LambdaFunctionProvider masked log sinks (issue #2177)', () => {
       const failure = await thrown(
         provider.update('Fn', 'plain-fn', TYPE, desired, previous, { maskSecrets })
       );
-      expect(failure.message).toContain(
+      expect((failure.cause as Error).message).toContain(
         `(2 more observed status line(s) omitted, 200: variant 2 (x1), 200: variant 3 (x1), 200: variant 4 (x1), 200: variant 5 (x1), 200: variant 6 (x1), ${retryLine} (x1))`
       );
     });

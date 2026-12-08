@@ -206,11 +206,10 @@ function lambdaStatusParts(response: unknown, withReasons: boolean): string[] {
  *
  * Everything kept goes through the operation's masker afterwards.
  *
- * The kept `observedResponses` status lines are a deliberate exception to the
- * #2319 rule that keeps AWS's text out of a thrown message (go-to-k/cdkd#7864):
- * they carry the retry wording the classifiers read, and they are masked here.
- * The prose `StateReason` / `LastUpdateStatusReason` / exception `Message` are
- * not: `withholdWaiterPayload` keeps them out of the text it returns.
+ * `withholdWaiterPayload` keeps AWS's prose out of the text it returns for the
+ * thrown message (#2319, go-to-k/cdkd#7864): `StateReason`,
+ * `LastUpdateStatusReason`, an acceptor's `Message` and every error poll's
+ * status line. They stay in the caught error the classifiers read.
  */
 function describeLambdaWaiterFailure(error: unknown, withReasons = true): string | undefined {
   if (!(error instanceof Error)) return undefined;
@@ -240,9 +239,17 @@ function describeLambdaWaiterFailure(error: unknown, withReasons = true): string
   if (typeof observed === 'object' && observed !== null && !Array.isArray(observed)) {
     let withheldKeys = 0;
     const statusLines: Array<{ line: string; classifies: boolean }> = [];
+    let withheldErrors = 0;
     for (const [key, count] of Object.entries(observed)) {
       if (isResponseBodyKey(key)) {
         withheldKeys += 1;
+        continue;
+      }
+      // go-to-k/cdkd#7864: an error poll's line is `<status>: <AWS message>`
+      // (a denied GetFunction quotes the caller's ARN), so only a bare
+      // `<status>: OK` reaches the thrown message (#2319).
+      if (!withReasons && !/^\d{3}: OK$/.test(key)) {
+        withheldErrors += 1;
         continue;
       }
       statusLines.push({
@@ -266,6 +273,7 @@ function describeLambdaWaiterFailure(error: unknown, withReasons = true): string
     const omittedKeys = statusLines.length - keep.size;
     if (omittedKeys > 0) parts.push(`${omittedKeys} more observed status line(s) omitted`);
     parts.push(...statusLines.flatMap((entry, i) => (keep.has(i) ? [entry.line] : [])));
+    if (withheldErrors > 0) parts.push(`${withheldErrors} observed error message(s) withheld`);
     if (withheldKeys > 0) parts.push(`${withheldKeys} observed response(s) withheld`);
   }
   const state = typeof result.state === 'string' ? result.state : 'failure';
