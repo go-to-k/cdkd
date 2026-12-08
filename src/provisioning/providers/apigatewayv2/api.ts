@@ -443,14 +443,14 @@ export async function updateApi(
   // CorsConfiguration: CloudFormation RESETS it on removal (real CloudFormation
   // A/B, #5004; measured again, #7506), so cdkd keeps the reset. Set here on change; REMOVAL is handled
   // out-of-band via DeleteCorsConfiguration below (an empty Cors in UpdateApi does not
-  // clear it — live-probed #1160).
-  if (
-    properties['CorsConfiguration'] !== undefined &&
-    !this.deepEqual(properties['CorsConfiguration'], previousProperties['CorsConfiguration'])
-  ) {
-    input.CorsConfiguration = properties[
-      'CorsConfiguration'
-    ] as UpdateApiCommandInput['CorsConfiguration'];
+  // clear it — live-probed #1160). UpdateApi merges the struct's members, so a
+  // list member dropped from a KEPT block is sent as `[]` (#7900).
+  const cors = this.structWithDroppedListsCleared(
+    properties['CorsConfiguration'],
+    previousProperties['CorsConfiguration']
+  );
+  if (cors !== undefined && !this.deepEqual(cors, previousProperties['CorsConfiguration'])) {
+    input.CorsConfiguration = cors as UpdateApiCommandInput['CorsConfiguration'];
     changed = true;
   }
   const corsRemoved =

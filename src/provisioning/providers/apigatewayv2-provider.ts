@@ -72,6 +72,7 @@ import {
   serviceIntegrationParameters,
   clearableUpdate,
   droppedKeys,
+  structWithDroppedListsCleared,
   sendTolerantOfNotFound,
   applyStageRemovals,
   deleteRouteRequestParameters,
@@ -662,6 +663,10 @@ export class ApiGatewayV2Provider implements ResourceProvider {
 
   droppedKeys(next: unknown, previous: unknown): string[] {
     return droppedKeys.call(this, next, previous);
+  }
+
+  structWithDroppedListsCleared(next: unknown, previous: unknown): unknown {
+    return structWithDroppedListsCleared.call(this, next, previous);
   }
 
   sendTolerantOfNotFound(send: () => Promise<unknown>): Promise<void> {
