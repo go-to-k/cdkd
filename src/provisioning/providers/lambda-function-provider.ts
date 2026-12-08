@@ -53,6 +53,7 @@ import {
   normalizeEnvironmentForUpdate,
   hasVpcConfig,
 } from './lambda-function/vpc.js';
+import { completeLegacyReadbackBaseline } from './lambda-function/legacy-baseline.js';
 import { buildCode, createZipFromInlineCode, crc32 } from './lambda-function/code.js';
 import {
   isSameResource,
@@ -536,6 +537,20 @@ export class LambdaFunctionProvider implements ResourceProvider {
   }
 
   /**
+   * Completes an `observedProperties` baseline captured before
+   * `readCurrentState` read `DurableConfig.KMSKeyArn` and
+   * `FileSystemConfigs[].S3FilesConfig` (go-to-k/cdkd#7885).
+   */
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return completeLegacyReadbackBaseline.call(this, resourceType, baseline, aws, properties);
+  }
+
+  /**
    * Lambda ZIP-package `Code` sub-paths AWS does not return on read.
    *
    * `GetFunction` returns a pre-signed S3 URL for ZIP-deployed code
@@ -546,9 +561,12 @@ export class LambdaFunctionProvider implements ResourceProvider {
    * `Code.ImageUri` IS recoverable — `GetFunction.Code.ImageUri` returns
    * the templated image URI for container Lambdas — so it is surfaced by
    * `readCurrentState` and NOT declared drift-unknown. `Code.SourceKMSKeyArn`
-   * does come back (`FunctionCodeLocation.SourceKMSKeyArn`) but
-   * `readCurrentState` does not surface it yet, so it stays skipped here.
+   * does come back (`FunctionCodeLocation.SourceKMSKeyArn`) but is not read:
+   * it changes only with a code upload, whose source no read returns, so
+   * `drift --revert` could not send it back (go-to-k/cdkd#7885).
    * `Code.S3ObjectStorageMode` has no member on that read shape at all.
+   * `lambda-function-readback-parity-7885.test.ts` pins this list as exactly
+   * the template members `readCurrentState` does not read.
    *
    * Pre-PR this method returned the whole `['Code']` subtree as
    * drift-unknown, which also hid `Code.ImageUri` drift on container

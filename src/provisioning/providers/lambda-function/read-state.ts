@@ -242,9 +242,16 @@ export async function readCurrentState(
       result['KmsKeyArn'] = cfg.KMSKeyArn;
     }
     if (cfg.FileSystemConfigs !== undefined && cfg.FileSystemConfigs.length > 0) {
+      // `S3FilesConfig` comes back on an S3 Files mount, `{DirectS3Read:
+      // 'AUTO'}` when the template leaves it out (measured us-west-2 in
+      // go-to-k/cdkd#7683 batch 7), so a live change to it is drift too
+      // (go-to-k/cdkd#7885).
       result['FileSystemConfigs'] = cfg.FileSystemConfigs.map((f) => ({
         Arn: f.Arn,
         LocalMountPath: f.LocalMountPath,
+        ...(f.S3FilesConfig?.DirectS3Read !== undefined && {
+          S3FilesConfig: { DirectS3Read: f.S3FilesConfig.DirectS3Read },
+        }),
       }));
     }
     // Container Lambdas: GetFunction nests ImageConfig under ImageConfigResponse.
@@ -282,12 +289,18 @@ export async function readCurrentState(
     // call — emit-when-present like the block above. Live readback shapes
     // (us-east-1, 2026-08-11): `{RetentionPeriodInDays, ExecutionTimeout}`
     // and `{TenantIsolationMode}`, i.e. the CFn spellings verbatim.
+    // `KMSKeyArn` is there too while a customer key is set, always as the KEY
+    // ARN: an alias ARN sent on create or update reads back resolved, unlike
+    // the top-level `KmsKeyArn`, which echoes the alias (us-west-2,
+    // 2026-12-09, go-to-k/cdkd#7885). A legacy baseline captured before it
+    // was read is completed by `completeLegacyReadbackBaseline`.
     if (cfg.DurableConfig !== undefined) {
       const dc: Record<string, unknown> = {};
       if (cfg.DurableConfig.ExecutionTimeout !== undefined)
         dc['ExecutionTimeout'] = cfg.DurableConfig.ExecutionTimeout;
       if (cfg.DurableConfig.RetentionPeriodInDays !== undefined)
         dc['RetentionPeriodInDays'] = cfg.DurableConfig.RetentionPeriodInDays;
+      if (cfg.DurableConfig.KMSKeyArn !== undefined) dc['KMSKeyArn'] = cfg.DurableConfig.KMSKeyArn;
       if (Object.keys(dc).length > 0) result['DurableConfig'] = dc;
     }
     if (cfg.TenancyConfig?.TenantIsolationMode !== undefined) {

@@ -50,6 +50,9 @@ vi.mock('../../../src/provisioning/providers/lambda-function/identity.js', (io) 
 vi.mock('../../../src/provisioning/providers/lambda-function/read-state.js', (io) =>
   spyAll(io as () => Promise<Record<string, unknown>>)
 );
+vi.mock('../../../src/provisioning/providers/lambda-function/legacy-baseline.js', (io) =>
+  spyAll(io as () => Promise<Record<string, unknown>>)
+);
 
 import { LambdaFunctionProvider } from '../../../src/provisioning/providers/lambda-function-provider.js';
 import * as create from '../../../src/provisioning/providers/lambda-function/create.js';
@@ -60,6 +63,7 @@ import * as vpc from '../../../src/provisioning/providers/lambda-function/vpc.js
 import * as code from '../../../src/provisioning/providers/lambda-function/code.js';
 import * as identity from '../../../src/provisioning/providers/lambda-function/identity.js';
 import * as readState from '../../../src/provisioning/providers/lambda-function/read-state.js';
+import * as legacyBaseline from '../../../src/provisioning/providers/lambda-function/legacy-baseline.js';
 
 type Module = Record<string, unknown>;
 
@@ -99,10 +103,11 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['unsettledInTransition', readState, 'unsettledInTransition', 4],
   ['readCurrentState', readState, 'readCurrentState', 3],
   ['import', identity, 'importImpl', 1],
+  ['canonicalizeDriftPair', legacyBaseline, 'completeLegacyReadbackBaseline', 4],
 ];
 
 const allSpies = (): ReturnType<typeof vi.fn>[] =>
-  [create, errors, update, del, vpc, code, identity, readState].flatMap((m) =>
+  [create, errors, update, del, vpc, code, identity, readState, legacyBaseline].flatMap((m) =>
     Object.values(m as Module).filter((v): v is ReturnType<typeof vi.fn> => vi.isMockFunction(v))
   );
 

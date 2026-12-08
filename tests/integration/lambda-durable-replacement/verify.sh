@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # verify.sh — cdkd Lambda REPLACEMENT execution (issue #1625).
 #
+# go-to-k/cdkd#7885 rider (phase 1a): the durable state is on a customer KMS
+# key; removed out of band, `cdkd drift` must report `DurableConfig.KMSKeyArn`
+# and `drift --revert` must put the key back.
+#
 # `tests/unit/analyzer/replacement-rules-lambda-609-props.test.ts` proves the
 # CLASSIFICATION (dropping `DurableConfig` requires a replacement, because AWS
 # rejects adding one to a function created without it and cannot express its
@@ -119,6 +123,9 @@ HOLDER="${STACK}-NameHolder"
 RUN_ID="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 FN="${STACK}-fn-${RUN_ID}"
 export CDKD_TEST_FN_NAME="${FN}"
+# go-to-k/cdkd#7885: the durable-state key's alias, per run (the stack names it).
+KEY_ALIAS_PREFIX="alias/${STACK}-durable-"
+export CDKD_TEST_KEY_ALIAS="${KEY_ALIAS_PREFIX}${RUN_ID}"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
@@ -144,6 +151,22 @@ cleanup() {
         --query "Functions[?starts_with(FunctionName, '${STACK}-fn-') || starts_with(FunctionName, '${STACK}-DurableFn')].FunctionName" \
         --output text 2>/dev/null); do
         aws lambda delete-function --function-name "${leftover}" --region "${REGION}" >/dev/null 2>&1
+      done
+      # This run's durable-state key by its id (phase 1a records it), in case a
+      # partial destroy removed its alias; then any run's, by its alias.
+      [ -n "${DURABLE_KEY:-}" ] &&
+        aws kms schedule-key-deletion --key-id "${DURABLE_KEY}" --pending-window-in-days 7 \
+          --region "${REGION}" >/dev/null 2>&1
+      # The durable-state key of this or an earlier run, found by its alias.
+      for alias in $(aws kms list-aliases --region "${REGION}" \
+        --query "Aliases[?starts_with(AliasName, '${KEY_ALIAS_PREFIX}')].AliasName" \
+        --output text 2>/dev/null); do
+        key="$(aws kms list-aliases --region "${REGION}" \
+          --query "Aliases[?AliasName=='${alias}'].TargetKeyId | [0]" --output text 2>/dev/null)"
+        aws kms delete-alias --alias-name "${alias}" --region "${REGION}" >/dev/null 2>&1
+        [ -n "${key}" ] && [ "${key}" != "None" ] &&
+          aws kms schedule-key-deletion --key-id "${key}" --pending-window-in-days 7 \
+            --region "${REGION}" >/dev/null 2>&1
       done
       ;;
     *) echo "[verify] teardown sweep refused: STACK is not this fixture's own name (got: '${STACK}')" >&2 ;;
@@ -234,6 +257,36 @@ assert_eq "baseline DurableConfig.ExecutionTimeout" "3600" \
 assert_eq "baseline DurableConfig.RetentionPeriodInDays" "14" \
   "$(fncfg 'DurableConfig.RetentionPeriodInDays')"
 assert_eq "baseline description" "cdkd-integ durable present" "$(fncfg 'Description')"
+
+# --- Phase 1a: drift sees, and --revert restores, the durable-state key -------
+# go-to-k/cdkd#7885: `readCurrentState` never read `DurableConfig.KMSKeyArn`, so
+# removing the key out of band left `cdkd drift` clean and `--revert` with
+# nothing to put back.
+echo "==> Phase 1a: remove the durable-state key out of band (drift must report it, --revert restore it)"
+DURABLE_KEY="$(fncfg 'DurableConfig.KMSKeyArn')"
+case "${DURABLE_KEY}" in
+  arn:aws:kms:*:key/*) echo "    OK: durable-state key delivered (${DURABLE_KEY})" ;;
+  *) echo "FAIL: DurableConfig.KMSKeyArn not delivered (got '${DURABLE_KEY}')" >&2; exit 1 ;;
+esac
+FN_LOGICAL="$(echo "${STATE}" | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::Function") | .key')"
+fn_drift_paths() { # -> JSON array of the function's drifted property paths
+  local out
+  out="$(node "${LOCAL_DIST}" drift "${STACK}" --json \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>/dev/null)" || true
+  jq -c --arg id "${FN_LOGICAL}" '[.[].drifted[]? | select(.logicalId == $id) | .changes[].path]' \
+    <<<"${out}" || { echo "FAIL: unreadable drift report: ${out}" >&2; return 1; }
+}
+assert_eq "function drift before the out-of-band change" "[]" "$(fn_drift_paths)"
+aws lambda update-function-configuration --function-name "${FN}" --region "${REGION}" \
+  --durable-config '{"ExecutionTimeout":3600,"RetentionPeriodInDays":14,"KMSKeyArn":""}' >/dev/null
+aws lambda wait function-updated-v2 --function-name "${FN}" --region "${REGION}"
+assert_eq "durable-state key after the out-of-band removal" "None" "$(fncfg 'DurableConfig.KMSKeyArn')"
+assert_eq "function drift after the out-of-band removal" '["DurableConfig.KMSKeyArn"]' "$(fn_drift_paths)"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+aws lambda wait function-updated-v2 --function-name "${FN}" --region "${REGION}"
+assert_eq "durable-state key after drift --revert" "${DURABLE_KEY}" "$(fncfg 'DurableConfig.KMSKeyArn')"
+assert_eq "function drift after drift --revert" "[]" "$(fn_drift_paths)"
 
 # --- Phase 1b: rename onto a name ANOTHER function holds, WITH --replace -----
 # Issue #3808. The holder is created with the managed function's own execution
