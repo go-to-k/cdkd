@@ -96,7 +96,6 @@ export function attributesFromList(
   return out;
 }
 
-
 /**
  * The `false` resets an update owes (go-to-k/cdkd#7901): every member the
  * previous record declared that the desired block no longer does.
