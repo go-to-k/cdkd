@@ -349,7 +349,7 @@ export function buildDeleteGraph(
         DependsOn: [...depsArray, after],
       };
       logger.debug(
-        `Implicit delete dependency: ${displaySafe(before)} (${displaySafe(state.resources[before]?.resourceType)}) must be deleted before ${displaySafe(after)} (${displaySafe(state.resources[after]?.resourceType)})`
+        safeMsg`Implicit delete dependency: ${before} (${state.resources[before]?.resourceType}) must be deleted before ${after} (${state.resources[after]?.resourceType})`
       );
     }
   }
@@ -379,12 +379,12 @@ export function buildDeleteGraph(
   for (const { before, after } of typePairs.edges) {
     graph.setEdge(after, before);
     logger.debug(
-      `Implicit delete dependency: ${displaySafe(before)} (${displaySafe(state.resources[before]?.resourceType)}) must be deleted before ${displaySafe(after)} (${displaySafe(state.resources[after]?.resourceType)})`
+      safeMsg`Implicit delete dependency: ${before} (${state.resources[before]?.resourceType}) must be deleted before ${after} (${state.resources[after]?.resourceType})`
     );
   }
   for (const { before, after } of typePairs.dropped) {
     logger.debug(
-      `Skipped type-based delete order: ${displaySafe(before)} (${displaySafe(state.resources[before]?.resourceType)}) before ${displaySafe(after)} (${displaySafe(state.resources[after]?.resourceType)}) would contradict the recorded order`
+      safeMsg`Skipped type-based delete order: ${before} (${state.resources[before]?.resourceType}) before ${after} (${state.resources[after]?.resourceType}) would contradict the recorded order`
     );
   }
   const executionLevels = dagBuilder.getExecutionLevels(graph);
