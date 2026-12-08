@@ -493,8 +493,13 @@ export async function applySubConfigDiffs(
     // revert arms and `cdkd drift --revert` keep this warning: their desired
     // bag has no template-side remedy.
     async (cfg) => {
-      const applied = await this.applyLoggingConfiguration(bucketName, cfg, (m) =>
-        this.logger.warn(m)
+      // A readback's `{}` is logging OFF; a template's logs to the bucket
+      // itself (go-to-k/cdkd#7873).
+      const applied = await this.applyLoggingConfiguration(
+        bucketName,
+        cfg,
+        (m) => this.logger.warn(m),
+        { fromAwsReadback: context?.desiredFromAwsReadback === true }
       );
       if (!applied) retainPrevious('LoggingConfiguration');
     },

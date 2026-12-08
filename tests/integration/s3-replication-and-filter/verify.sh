@@ -43,6 +43,8 @@
 #      then `cdkd drift` clean again on the updated state.
 #      Phase 2 also empties `TargetObjectKeyFormat.PartitionedPrefix` to `{}`
 #      (issue #7774): the block must still reach AWS, not fall back to FLAT.
+#      The log bucket's own LoggingConfiguration names no destination, so it
+#      logs to itself: prefix `self/` on create, `{}` on update (issue #7873).
 #   2b. Re-deploy with CDKD_TEST_BLOCKED_EMPTY=true, which gives the log bucket
 #      `BlockedEncryptionTypes: {}` (issue #7775); CloudFormation refuses it,
 #      so cdkd must exit non-zero with the refusal, not report success.
@@ -183,6 +185,21 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
+# Issue #7873: the log bucket's LoggingConfiguration declares no
+# DestinationBucketName, so it logs to ITSELF (CloudFormation's default).
+assert_self_logging() { # usage: assert_self_logging "<expected prefix>" "<phase label>"
+  local got
+  # A failed read returns 1, which `set -e` turns into the run's failure.
+  got="$(aws s3api get-bucket-logging --bucket "${LOG_BUCKET}" --region "${REGION}" --output json)" || return 1
+  if [ "$(printf '%s' "${got}" | jq -r '.LoggingEnabled.TargetBucket // "OFF"')" != "${LOG_BUCKET}" ] || \
+     [ "$(printf '%s' "${got}" | jq -r '.LoggingEnabled.TargetPrefix // "none"')" != "$1" ]; then
+    echo "FAIL ($2): expected the log bucket to log to itself with prefix '$1', got ${got:-<empty>}" >&2
+    echo "      (pre-fix bug #7873: no DestinationBucketName -> logging skipped / turned OFF)" >&2
+    exit 1
+  fi
+  echo "    log bucket logs to itself, prefix '$1' (issue #7873, $2)"
+}
+
 # --- Phase 1: deploy baseline (And filter: prefix logs/ + tag replicate=yes) ---
 echo "==> Phase 1: deploy source+dest buckets with a combined And replication filter"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -282,6 +299,7 @@ if [ "${MIN_SIZE}" != "varies_by_storage_class" ]; then
 fi
 echo "    LifecycleConfiguration.TransitionDefaultMinimumObjectSize reached AWS (issue #1495)"
 
+assert_self_logging "self/" "phase 1 create"
 assert_drift_clean "after the phase-1 deploy"
 
 CREATION_P1="$(aws s3api list-buckets \
@@ -326,6 +344,7 @@ if ! printf '%s' "${LOGGING_P2}" | jq -e '.LoggingEnabled.TargetObjectKeyFormat 
 fi
 echo "    PartitionedPrefix reached AWS (issue #7774): TargetObjectKeyFormat=${KEY_FORMAT_P2}"
 
+assert_self_logging "" "phase 2 update to {}"
 assert_drift_clean "after the phase-2 update"
 
 # --- Phase 2b: an empty BlockedEncryptionTypes is refused (issue #7775) ------

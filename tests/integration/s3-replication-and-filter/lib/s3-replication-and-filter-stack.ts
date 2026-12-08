@@ -42,6 +42,11 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
     const log = new s3.CfnBucket(this, 'LogBucket', {
       bucketName: logName,
       tags: [{ key: 'aws-cdk:auto-delete-objects', value: 'true' }],
+      // Issue #7873: a LoggingConfiguration with no DestinationBucketName logs
+      // to the bucket itself in CloudFormation (phase 1 a prefix alone, phase
+      // 2 an empty block). cdkd used to skip it on create and turn logging OFF
+      // on update. Set on the L1 prop: an override deep-merges `{}` away.
+      loggingConfiguration: update ? {} : { logFilePrefix: 'self/' },
     });
     log.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     // Issue #7775: `BlockedEncryptionTypes: {}` (no type listed) is refused by

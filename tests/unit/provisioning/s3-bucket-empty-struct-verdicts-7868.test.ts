@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
  *   (`replayingState`, on create and update) and `drift --revert`
  *   (`desiredFromAwsReadback`) warn instead and still deploy.
  * - `forward`: the request carries the struct, empty.
- * - `clear`: the request is the row's measured clearing request.
+ * - `filled`: the request carries the row's measured CloudFormation default.
  */
 
 const { mockSend, childLogger } = vi.hoisted(() => ({
@@ -72,8 +72,8 @@ interface Row {
   v2: Bag;
   /** The command carrying the struct, and where in its input. */
   wire: [command: string, read: (input: Input) => unknown];
-  /** A `clear` row's request, per path (`undefined`: no such command). */
-  cleared?: { update: unknown; create: unknown };
+  /** A `filled` row's request, per path. */
+  filled?: { update: unknown; create: unknown };
   /**
    * A `refuse` row: what a replay sends at `wire` -- the request a pre-fix
    * binary sent for the same record (`undefined`: the struct is left out).
@@ -158,7 +158,11 @@ const ROWS: Record<EmptyStruct, Row> = {
     v1: logging({ LogFilePrefix: 'p/' }),
     v2: { LoggingConfiguration: {} },
     wire: ['PutBucketLoggingCommand', (i) => i.BucketLoggingStatus],
-    cleared: { update: {}, create: undefined },
+    // #7873: the bucket itself, with CloudFormation's empty prefix.
+    filled: {
+      update: { LoggingEnabled: { TargetBucket: BUCKET, TargetPrefix: '' } },
+      create: { LoggingEnabled: { TargetBucket: BUCKET, TargetPrefix: '' } },
+    },
   },
   'LoggingConfiguration.TargetObjectKeyFormat': {
     replayed: undefined,
@@ -190,10 +194,6 @@ const ROWS: Record<EmptyStruct, Row> = {
     v1: lock({ Rule: { DefaultRetention: ret } }),
     v2: { ObjectLockEnabled: true, ObjectLockConfiguration: {} },
     wire: ['PutObjectLockConfigurationCommand', (i) => i.ObjectLockConfiguration],
-    cleared: {
-      update: { ObjectLockEnabled: 'Enabled' },
-      create: { ObjectLockEnabled: 'Enabled' },
-    },
   },
   'ObjectLockConfiguration.Rule': {
     replayed: undefined,
@@ -578,25 +578,24 @@ describe.each(entries.filter(([, v]) => v.kind === 'forward'))(
   }
 );
 
-describe.each(entries.filter(([, v]) => v.kind === 'clear'))(
-  'clear: %s: {}',
+describe.each(entries.filter(([, v]) => v.kind === 'filled'))(
+  'filled: %s: {}',
   (_path, _verdict, row) => {
     it.each([
       ['update', () => update(row), 'update'],
       ['create', () => create(row), 'create'],
-    ] as const)('%s sends the measured clearing request', async (_label, run, mode) => {
+    ] as const)("%s sends CloudFormation's default", async (_label, run, mode) => {
       await run();
-      const expected = row.cleared![mode];
       const { found, value } = wireOf(row);
-      expect(found).toBe(expected !== undefined);
-      if (expected !== undefined) expect(value).toEqual(expected);
+      expect(found).toBe(true);
+      expect(sentForm(value)).toStrictEqual(row.filled![mode]);
     });
   }
 );
 
 describe('TargetObjectKeyFormat: {} with no DestinationBucketName', () => {
-  // No destination means no Put on create and the clearing Put on update, so
-  // the refusal cannot ride the builder: both paths check it on their own.
+  // No destination logs to the bucket itself (#7873); the empty key format
+  // is still refused before any write, on both paths.
   const row: Row = {
     v1: { LoggingConfiguration: { DestinationBucketName: 'logs' } },
     v2: { LoggingConfiguration: { TargetObjectKeyFormat: {} } },
