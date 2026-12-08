@@ -105,6 +105,13 @@ describe('refusedForGood on the errors providers really throw (#7747)', () => {
     expect(refusedForGood(err, ['arn:aws:iam::1:role/lost-role'])).toBe(false);
   });
 
+  // #7874: the retry classifier's regex half (a just-deleted dependent's hold).
+  it('a dependent-release refusal is not settled even when it names the lost id', () => {
+    const ts = 'arn:aws:elasticloadbalancing:us-west-2:111122223333:truststore/ts/0d3f620a58d5ed6f';
+    const err = named('InvalidRequest', `Trust store with ARN '${ts}' is currently associated`);
+    expect(refusedForGood(err, [ts])).toBe(false);
+  });
+
   it('a wrapped auth error is not, at any depth', () => {
     const wrapped = new ProvisioningError(
       'Failed to update R',

@@ -6,6 +6,7 @@ import {
   isThrottlingError,
   hasRedactedCause,
 } from './marks.js';
+import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from './dependent-release.js';
 import {
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
@@ -558,7 +559,11 @@ export function isRetryableTransientError(error: unknown, message: string): bool
   // match against and the sequence died at 12% of its budget.
   if (isTransientServerError(error)) return true;
 
-  return RETRYABLE_ERROR_MESSAGE_PATTERNS.some((p) => message.includes(p));
+  return (
+    RETRYABLE_ERROR_MESSAGE_PATTERNS.some((p) => message.includes(p)) ||
+    // go-to-k/cdkd#7874: a delete refused while a just-deleted dependent's hold clears.
+    DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS.some((p) => p.test(message))
+  );
 }
 
 /**

@@ -4242,6 +4242,7 @@
     "--triggers",
     "--trust",
     "--trust-for-lookup",
+    "--trust-store-arns",
     "--type",
     "--type-name",
     "--update-runtime-on",

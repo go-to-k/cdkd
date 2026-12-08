@@ -13656,6 +13656,7 @@
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
+    "AWS::ElasticLoadBalancingV2::TrustStore",
     "AWS::EventSchemas::Discoverer",
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",

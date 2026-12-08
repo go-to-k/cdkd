@@ -10,6 +10,7 @@
  * graph flat -- this is reached from the retry path of every command, and
  * `error-handler.ts` imports it without a cycle.
  */
+export { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from './retryable-errors/dependent-release.js';
 export {
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
   RESOURCE_POLICY_PRINCIPAL_PATTERNS,
