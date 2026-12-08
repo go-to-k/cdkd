@@ -60,8 +60,7 @@ export function declaresReadCapacity(block: unknown): boolean {
   const record = asRecord(block);
   return (
     record !== undefined &&
-    (record['ReadCapacityUnits'] !== undefined ||
-      record['ReadCapacityAutoScalingSettings'] !== undefined)
+    (record['ReadCapacityUnits'] != null || record['ReadCapacityAutoScalingSettings'] != null)
   );
 }
 
@@ -133,8 +132,7 @@ function indexWriteRefusal(
   const dropped = [...byKey(properties['GlobalSecondaryIndexes'], 'IndexName')]
     .filter(
       ([name, index]) =>
-        asRecord(before.get(name)?.[WRITE])?.['WriteCapacityAutoScalingSettings'] != null &&
-        !declaresWriteSide(index[WRITE])
+        declaresWriteSide(before.get(name)?.[WRITE]) && !declaresWriteSide(index[WRITE])
     )
     .map(([name]) => name);
   if (dropped.length === 0) return undefined;
@@ -180,10 +178,16 @@ function indexReadRefusal(
  * `Replicas[].GlobalSecondaryIndexes[].ReadProvisionedThroughputSettings`
  * removed or left declaring none while the index-level block declares none
  * either (#7872). An index the template drops is not a removal of its capacity.
+ * The index-level block reaches only the deploy-region index (`gsi.ts` falls
+ * back to it there; a cross-region override is built from the replica's entry
+ * alone), so with the deploy region known it covers that replica only, as the
+ * table-level read does for {@link replicaReadRefusal}. The region-free
+ * pre-flight lets it cover any replica; `update()` asks again with the region.
  */
 function replicaIndexReadRefusal(
   properties: Record<string, unknown>,
-  previous: Record<string, unknown>
+  previous: Record<string, unknown>,
+  currentRegion: string | undefined
 ): string | undefined {
   const indexes = byKey(properties['GlobalSecondaryIndexes'], 'IndexName');
   const before = byKey(previous['Replicas'], 'Region');
@@ -198,7 +202,10 @@ function replicaIndexReadRefusal(
         index !== undefined &&
         declaresReadCapacity(prevEntry[READ]) &&
         !declaresReadCapacity(replicaIndexRead(replica, name)) &&
-        !declaresReadCapacity(index[READ])
+        !(
+          declaresReadCapacity(index[READ]) &&
+          (currentRegion === undefined || region === currentRegion)
+        )
       ) {
         dropped.push(`${region}/${name}`);
       }
@@ -207,7 +214,7 @@ function replicaIndexReadRefusal(
   if (dropped.length === 0) return undefined;
   return (
     `Replicas[].GlobalSecondaryIndexes ${dropped.join(', ')}: ${READ} no longer declares a read ` +
-    `capacity and the index declares none at the table level, on a table that stays ` +
+    `capacity and no index-level read reaches that replica, on a table that stays ` +
     `PROVISIONED; ${READ_TAIL}. Keep the replica index's ReadCapacityUnits or ` +
     `ReadCapacityAutoScalingSettings, or set BillingMode to PAY_PER_REQUEST`
   );
@@ -272,6 +279,6 @@ export function capacityRemovalRefusal(
     (currentRegion === undefined
       ? undefined
       : replicaReadRefusal(properties, previousProperties, currentRegion)) ??
-    replicaIndexReadRefusal(properties, previousProperties)
+    replicaIndexReadRefusal(properties, previousProperties, currentRegion)
   );
 }

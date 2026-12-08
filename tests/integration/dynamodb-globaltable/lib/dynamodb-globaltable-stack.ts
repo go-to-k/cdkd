@@ -974,7 +974,12 @@ export class DynamoDBGlobalTableStack extends cdk.Stack {
         indexName: deleteRetryIndex(i),
         keySchema: [{ attributeName: deleteRetryAttr(i), keyType: 'HASH' }],
         projection: { projectionType: 'KEYS_ONLY' },
-        writeProvisionedThroughputSettings: deleteRetryAutoScaling,
+        // go-to-k/cdkd#7872: `drop-index-write` leaves the first index's write
+        // block empty, which CloudFormation fails on a PROVISIONED table; cdkd
+        // must refuse it before any call and keep the index's write target
+        // (verify.sh step 4f3).
+        writeProvisionedThroughputSettings:
+          i === 0 && updateMode.includes('drop-index-write') ? {} : deleteRetryAutoScaling,
       })),
       replicas: [
         {
@@ -987,7 +992,13 @@ export class DynamoDBGlobalTableStack extends cdk.Stack {
           }),
           globalSecondaryIndexes: Array.from({ length: DELETE_RETRY_INDEX_COUNT }, (_, i) => ({
             indexName: deleteRetryIndex(i),
-            readProvisionedThroughputSettings: { readCapacityUnits: 1 },
+            // go-to-k/cdkd#7872: `drop-replica-index-read` empties the first
+            // index's replica read, with no index-level read to fall back to
+            // (verify.sh step 4f3).
+            readProvisionedThroughputSettings:
+              i === 0 && updateMode.includes('drop-replica-index-read')
+                ? {}
+                : { readCapacityUnits: 1 },
           })),
         },
       ],

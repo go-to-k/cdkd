@@ -286,6 +286,40 @@ describe('capacityRemovalRefusal: the batch-7 measured rows (#7872)', () => {
     expect(capacityRemovalRefusal(desired, onDemand(), undefined, REGION)).toBeUndefined();
   });
 
+  it('a cross-region replica index read removed is refused even beside an index-level read, which reaches the deploy region only', () => {
+    const twoRegions = (): Rec => {
+      const bag = previous();
+      (bag['Replicas'] as Rec[]).push({
+        Region: 'us-west-2',
+        ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 },
+        GlobalSecondaryIndexes: [
+          { IndexName: 'gsi1', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 7 } },
+        ],
+      });
+      return bag;
+    };
+    const desired = twoRegions();
+    delete ((desired['Replicas'] as Rec[])[1]!['GlobalSecondaryIndexes'] as Rec[])[0]![
+      'ReadProvisionedThroughputSettings'
+    ];
+    expect(capacityRemovalRefusal(desired, twoRegions(), undefined, REGION)).toMatch(
+      /^Replicas\[\]\.GlobalSecondaryIndexes us-west-2\/gsi1: /
+    );
+    // The region-free pre-flight cannot tell, and leaves it to update().
+    expect(capacityRemovalRefusal(desired, twoRegions())).toBeUndefined();
+  });
+
+  it('an index literal WriteCapacityUnits (cdkd extension) removed is refused like its auto-scaling', () => {
+    const literal = (): Rec =>
+      setAt(previous(), 'GlobalSecondaryIndexes[].WriteProvisionedThroughputSettings', {
+        WriteCapacityUnits: 3,
+      });
+    const desired = setAt(literal(), 'GlobalSecondaryIndexes[].WriteProvisionedThroughputSettings', {});
+    expect(capacityRemovalRefusal(desired, literal(), undefined, REGION)).toMatch(
+      /^GlobalSecondaryIndexes gsi1: WriteProvisionedThroughputSettings cannot be removed/
+    );
+  });
+
   it.each<[string, (bag: Rec) => Rec]>([
     [
       'the index read removed while every replica index declares its own',
@@ -342,6 +376,32 @@ describe('DynamoDBGlobalTableProvider.update capacity removals (#7872)', () => {
     ).rejects.toThrow(new RegExp(`T: ${says}.*Nothing was applied to the table`));
     expect(mockSend).not.toHaveBeenCalled();
     expect(mockAutoScalingSend).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a rollback revert', { replayingState: true }],
+    ['drift --revert', { desiredFromAwsReadback: true }],
+  ])('%s (a state-borne bag) is not refused: it has no template to fix', async (_label, context) => {
+    const desired = setAt(
+      clone(PROVISIONED),
+      'GlobalSecondaryIndexes[].WriteProvisionedThroughputSettings',
+      {}
+    );
+    let thrown: unknown;
+    try {
+      await provider.update(
+        'T',
+        TABLE,
+        'AWS::DynamoDB::GlobalTable',
+        desired,
+        clone(PROVISIONED),
+        context as never
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(String(thrown ?? '')).not.toMatch(/cannot be removed from an index/);
+    expect(mockSend).toHaveBeenCalled();
   });
 
   it('a replica index read left empty with no index-level read is refused before any write', async () => {
