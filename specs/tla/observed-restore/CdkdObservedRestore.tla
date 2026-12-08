@@ -41,6 +41,7 @@
      src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts
      src/provisioning/providers/ec2-vpc-endpoint-provider.ts
      src/provisioning/providers/apigateway/removal-restore.ts
+     src/provisioning/providers/apigateway/rest-api-held-binary-types.ts
      src/provisioning/providers/appconfig-environment-restore.ts
      src/provisioning/providers/appconfig-environment-provider.ts
      src/provisioning/providers/pipes/removal-restore.ts
@@ -78,11 +79,15 @@
             (apply-diffs.ts:585, kinesis/update.ts:225, retention-restore.ts:39,
             lambda-event-invoke-config-provider.ts:525 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
-            private-dns-restore.ts:40, apigateway/removal-restore.ts:191-197,
+            private-dns-restore.ts:40, apigateway/removal-restore.ts:196-202
+            (a canary override key, :255-257; a MethodSettings member,
+            shared.ts's keepDroppedFields), rest-api-held-binary-types.ts:26-48
+            (a RestApi binary media type the definition drops: AWS's own list,
+            put back after the overwrite put),
             appconfig-environment-restore.ts:45, a revert's snapshot handed
             only under replayingState, appconfig-environment-provider.ts:257
             -- P diffs as unchanged; a reference whose referent this deploy
-            deletes, :195 (or one kept by an earlier deploy, :150, and on the
+            deletes, :200 (or one kept by an earlier deploy, :155, and on the
             referent's refused delete, stage-referent-detach.ts, which also
             drops P from a capture still pending, dropPendingObservedKey in
             stack-records-scope.ts, #7784), is detached instead: the model
@@ -149,7 +154,7 @@
             lambda-event-invoke-config-restore.ts:180,
             path-restore.ts:58, private-dns-restore.ts:42,
             appconfig-environment-restore.ts:47,
-            apigateway/removal-restore.ts:190, pipes/removal-restore.ts:101,
+            apigateway/removal-restore.ts:195, pipes/removal-restore.ts:101,
             service-removal-keep.ts:177, billing-removal.ts:88;
             kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
@@ -164,9 +169,11 @@
             which skips a snapshot equal to the failed side's declared value,
             what AWS already holds; appconfig-environment-restore.ts:50-54,
             which does the same, a snapshot lacking the key being AWS holding
-            none (sent as ''); apigateway/removal-restore.ts:199-206, where
-            a key the snapshot lacks is AWS holding none and the update's reset
-            arm runs; pipes/removal-restore.ts:102, :128, where the
+            none (sent as ''); apigateway/removal-restore.ts:204-211, :258-271
+            and rest-api-held-binary-types.ts:34-36, where a key the snapshot
+            lacks is AWS holding none and the update's reset arm runs (a
+            MethodSettings member has no usable snapshot, the reader emitting
+            only declared fields: kept and named, :293); pipes/removal-restore.ts:102, :128, where the
             read-back's '' / {} placeholders restore none;
             service-removal-keep.ts:193-199, the same, where
             readCurrentState emits `[]` for none; billing-removal.ts:91-93,
@@ -177,7 +184,8 @@
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
             path-restore.ts:68, private-dns-restore.ts:47,
             appconfig-environment-restore.ts:56,
-            apigateway/removal-restore.ts:208-213, pipes/removal-restore.ts:133,
+            apigateway/removal-restore.ts:213-218 and :272-281,
+            rest-api-held-binary-types.ts:39-46, pipes/removal-restore.ts:133,
             service-removal-keep.ts:202-207, billing-removal.ts:94).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
