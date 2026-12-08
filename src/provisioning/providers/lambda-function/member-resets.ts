@@ -70,36 +70,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * `value` (the template's `field`) with every omitted member listed in
+ * `value` (the desired `field`) with every omitted member listed in
  * {@link UPDATE_CONFIGURATION_MEMBER_RESETS} filled with its reset value. A
  * struct that is absent, or not an object, is returned as is: the block's own
  * removal is handled elsewhere (`removalDefaults`, or a replacement), and an
  * unresolved value is never reshaped. Never mutates `value`.
+ *
+ * `readbackPrevious` is set when the desired bag is built on an AWS READBACK
+ * (`drift --revert`, `UpdateContext.desiredFromAwsReadback`), where the
+ * previous side is that readback too. A member is then filled only where the
+ * readback holds it: a member `readCurrentState` does not read is missing from
+ * BOTH sides whatever the template says, and its reset would strip a value the
+ * template declares (a customer `KMSKeyArn` on `DurableConfig`, go-to-k/cdkd#7885).
+ * A member the readback does hold and the desired side lacks is a genuine
+ * removal, reset as on a deploy.
  */
-export function withMemberResets(field: string, value: unknown): unknown {
+export function withMemberResets(
+  field: string,
+  value: unknown,
+  readbackPrevious?: { previous: unknown }
+): unknown {
   let result = value;
   for (const [structPath, resets] of Object.entries(UPDATE_CONFIGURATION_MEMBER_RESETS)) {
     const [top, ...rest] = structPath.split('.');
     if (top !== field) continue;
-    result = fillAt(result, rest, resets);
+    const previousStruct =
+      readbackPrevious === undefined ? undefined : { at: readAt(readbackPrevious.previous, rest) };
+    result = fillAt(result, rest, resets, previousStruct);
   }
   return result;
+}
+
+function readAt(value: unknown, path: readonly string[]): unknown {
+  let current = value;
+  for (const key of path) {
+    if (!isRecord(current)) return undefined;
+    current = current[key];
+  }
+  return current;
 }
 
 function fillAt(
   value: unknown,
   path: readonly string[],
-  resets: Readonly<Record<string, unknown>>
+  resets: Readonly<Record<string, unknown>>,
+  readbackStruct: { at: unknown } | undefined
 ): unknown {
   if (!isRecord(value)) return value;
   if (path.length === 0) {
     const filled: Record<string, unknown> = { ...value };
     for (const [member, reset] of Object.entries(resets)) {
-      if (filled[member] === undefined) filled[member] = reset;
+      if (filled[member] != null) continue;
+      if (
+        readbackStruct !== undefined &&
+        (!isRecord(readbackStruct.at) || readbackStruct.at[member] == null)
+      ) {
+        continue;
+      }
+      filled[member] = reset;
     }
     return filled;
   }
   const [head, ...rest] = path as [string, ...string[]];
   if (!isRecord(value[head])) return value;
-  return { ...value, [head]: fillAt(value[head], rest, resets) };
+  return { ...value, [head]: fillAt(value[head], rest, resets, readbackStruct) };
 }

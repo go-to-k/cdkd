@@ -283,6 +283,12 @@ export async function update(
     const hasConfigChanges = changedConfigFields.length > 0;
 
     if (hasConfigChanges) {
+      // A desired bag built on an AWS readback resets only members the
+      // readback holds (`withMemberResets`, go-to-k/cdkd#7885).
+      const readbackPrevious = (field: string): { previous: unknown } | undefined =>
+        context?.desiredFromAwsReadback === true
+          ? { previous: previousProperties[field] }
+          : undefined;
       const configParams: UpdateFunctionConfigurationCommandInput = {
         FunctionName: physicalId,
         Role: properties['Role'] as string | undefined,
@@ -353,11 +359,14 @@ export async function update(
         // is present on BOTH sides (a genuine in-place edit). The API MERGES
         // that block, so an omitted member it keeps goes out as the value
         // CloudFormation leaves (`member-resets.ts`, go-to-k/cdkd#7881).
-        DurableConfig: withMemberResets('DurableConfig', properties['DurableConfig']) as
-          | DurableConfig
-          | undefined,
+        DurableConfig: withMemberResets(
+          'DurableConfig',
+          properties['DurableConfig'],
+          readbackPrevious('DurableConfig')
+        ) as DurableConfig | undefined,
         CapacityProviderConfig: capacityProviderConfigForUpdate(
-          capacityNeverApplied ? undefined : desiredCapacity
+          capacityNeverApplied ? undefined : desiredCapacity,
+          readbackPrevious('CapacityProviderConfig')
         ),
         // Customer-managed runtime: valid only beside Runtime 'custom', and an
         // alias change applies in place. Its removal rides the `Runtime` change

@@ -414,10 +414,13 @@ export const LATEST_PUBLISHED = '$LATEST.PUBLISHED';
  * stays absent, and the live value stays (both measured, go-to-k/cdkd#5637).
  */
 export function capacityProviderConfigForUpdate(
-  config: CapacityProviderConfig | undefined
+  config: CapacityProviderConfig | undefined,
+  readbackPrevious?: { previous: unknown }
 ): CapacityProviderConfig | undefined {
   // The reset value lives in UPDATE_CONFIGURATION_MEMBER_RESETS (member-resets.ts).
-  return withMemberResets('CapacityProviderConfig', config) as CapacityProviderConfig | undefined;
+  return withMemberResets('CapacityProviderConfig', config, readbackPrevious) as
+    | CapacityProviderConfig
+    | undefined;
 }
 
 export function refuseManagedInstancesPropertiesWithoutCapacityProvider(

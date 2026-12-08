@@ -180,6 +180,27 @@ describe('Lambda Function struct member removals (go-to-k/cdkd#7881)', () => {
         expect(readPath(withMemberResets(top, input), [...structPath, member])).toBe(declared);
       });
 
+      it(`fills a null ${path} too`, () => {
+        const input = nest([...structPath, member], null);
+        expect(readPath(withMemberResets(top, input), [...structPath, member])).toEqual(value);
+      });
+
+      // go-to-k/cdkd#7885: on a readback-built bag, a member the readback
+      // lacks is missing from both sides whatever the template declares.
+      it(`on a readback bag, leaves ${path} out where the readback lacks it`, () => {
+        const input = structPath.length === 0 ? {} : nest(structPath, {});
+        const previous = { [top]: input };
+        const out = withMemberResets(top, input, { previous: previous[top] });
+        expect(readPath(out, [...structPath, member])).toBeUndefined();
+      });
+
+      it(`on a readback bag, resets ${path} where the readback holds it`, () => {
+        const input = structPath.length === 0 ? {} : nest(structPath, {});
+        const previous = nest([...structPath, member], 'live-value');
+        const out = withMemberResets(top, input, { previous });
+        expect(readPath(out, [...structPath, member])).toEqual(value);
+      });
+
       it(`leaves an absent ${top} absent`, () => {
         expect(withMemberResets(top, undefined)).toBeUndefined();
         // An unresolved value is never reshaped.
@@ -235,6 +256,43 @@ describe('Lambda Function struct member removals (go-to-k/cdkd#7881)', () => {
           'AWS::Lambda::Function',
           { ...BASE, DurableConfig: desired },
           { ...BASE, DurableConfig: previous }
+        );
+
+        expect(sentDurableConfig()).toEqual({ ...desired, [member]: reset });
+      });
+    }
+
+    // go-to-k/cdkd#7885: `drift --revert` builds both sides on the readback,
+    // which never reads KMSKeyArn; a Timeout revert must not strip the key.
+    for (const [member, reset] of Object.entries(UPDATE_CONFIGURATION_MEMBER_RESETS['DurableConfig']!)) {
+      it(`on drift --revert, sends no ${member} the readback lacks`, async () => {
+        const readback = { ExecutionTimeout: 3600, ...DECLARED };
+        delete (readback as Record<string, unknown>)[member];
+
+        await provider.update(
+          'Fn',
+          'fn',
+          'AWS::Lambda::Function',
+          { ...BASE, Timeout: 3, DurableConfig: readback },
+          { ...BASE, Timeout: 30, DurableConfig: readback },
+          { desiredFromAwsReadback: true }
+        );
+
+        expect(sentDurableConfig()).toEqual(readback);
+      });
+
+      it(`on drift --revert, sends ${member} as ${JSON.stringify(reset)} where the readback holds it`, async () => {
+        const readback = { ExecutionTimeout: 3600, ...DECLARED };
+        const desired: Record<string, unknown> = { ...readback };
+        delete desired[member];
+
+        await provider.update(
+          'Fn',
+          'fn',
+          'AWS::Lambda::Function',
+          { ...BASE, DurableConfig: desired },
+          { ...BASE, DurableConfig: readback },
+          { desiredFromAwsReadback: true }
         );
 
         expect(sentDurableConfig()).toEqual({ ...desired, [member]: reset });
