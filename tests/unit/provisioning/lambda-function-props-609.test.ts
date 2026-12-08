@@ -305,9 +305,11 @@ describe('AWS::Lambda::Function #609 property backfill', () => {
       );
 
       const cfg = sentOfType(UpdateFunctionConfigurationCommand)[0];
+      // The undeclared key goes out as its reset (go-to-k/cdkd#7881).
       expect(cfg?.input.DurableConfig).toEqual({
         ExecutionTimeout: 7200,
         RetentionPeriodInDays: 21,
+        KMSKeyArn: '',
       });
     });
 

@@ -328,7 +328,7 @@ lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph cl
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-capacity-provider-default-name	2026-11-29T10:15:57Z	PASS	635	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-config-field-removal	2026-12-03T04:28:14Z	PASS	145	verify.sh	rc ok, Phase 2e inline-code Runtime-removal refusal arm pass at 40b9f1c5a (#7538 batch 10), orph clean
+lambda-config-field-removal	2026-12-08T15:02:53Z	PASS	178	verify.sh	rc ok, DurableConfig RetentionPeriodInDays 7->14 reset arm pass at 05927541b (#7881), probe w/o withMemberResets stays 7, orph clean
 lambda-destinations	2026-11-29T12:44:13Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-durable-replacement	2026-11-29T12:36:12Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

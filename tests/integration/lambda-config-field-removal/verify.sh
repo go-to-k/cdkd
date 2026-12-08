@@ -33,6 +33,11 @@
 #       the backfill. The durable/tenancy function must keep its blocks (their
 #       removal is a replacement, not an in-place edit).
 #
+# go-to-k/cdkd#7881 rider: the durable function declares RetentionPeriodInDays 7
+# in phase 1 and drops it from the kept DurableConfig in phase 2. Lambda keeps
+# an omitted member; CloudFormation resets it to 14 (measured A/B), so phase 2
+# asserts 14 (a pre-fix run leaves 7).
+#
 # Issue #6996 rider: `RecursiveLoop: Allow` is set in phase 1 and removed in
 # phase 2. CloudFormation resets it to `Terminate`, and so must cdkd, with no
 # "left in place" warning naming it.
@@ -261,7 +266,7 @@ esac
 DUR_TIMEOUT="$(durablecfg 'DurableConfig.ExecutionTimeout')"
 DUR_RETENTION="$(durablecfg 'DurableConfig.RetentionPeriodInDays')"
 TENANCY="$(durablecfg 'TenancyConfig.TenantIsolationMode')"
-if [ "${DUR_TIMEOUT}" != "3600" ] || [ "${DUR_RETENTION}" != "14" ]; then
+if [ "${DUR_TIMEOUT}" != "3600" ] || [ "${DUR_RETENTION}" != "7" ]; then
   echo "FAIL: DurableConfig not delivered (ExecutionTimeout='${DUR_TIMEOUT}' RetentionPeriodInDays='${DUR_RETENTION}')" >&2
   exit 1
 fi
@@ -368,6 +373,14 @@ if [ "${DUR_TIMEOUT_AFTER}" != "3600" ] || [ "${TENANCY_AFTER}" != "PER_TENANT" 
   exit 1
 fi
 echo "    durable/tenancy function unchanged across the update"
+# go-to-k/cdkd#7881: the update dropped RetentionPeriodInDays (7) from the kept
+# block; CloudFormation resets it to 14, while Lambda alone would keep 7.
+DUR_RETENTION_AFTER="$(durablecfg 'DurableConfig.RetentionPeriodInDays')"
+if [ "${DUR_RETENTION_AFTER}" != "14" ]; then
+  echo "FAIL: DurableConfig.RetentionPeriodInDays not reset to 14 after removal (got '${DUR_RETENTION_AFTER}')" >&2
+  exit 1
+fi
+echo "    DurableConfig.RetentionPeriodInDays reset to 14"
 
 # --- Phase 2d: a rollback puts back the kept Handler (go-to-k/cdkd#7538) ------
 # The state record no longer names Handler, so only its observed snapshot says

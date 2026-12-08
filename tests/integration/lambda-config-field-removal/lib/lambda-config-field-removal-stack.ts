@@ -132,9 +132,12 @@ export class LambdaConfigFieldRemovalStack extends cdk.Stack {
       code: lambda.Code.fromInline('exports.handler = async () => ({});'),
     });
     const cfnDurableFn = durableFn.node.defaultChild as lambda.CfnFunction;
+    // go-to-k/cdkd#7881: the update keeps the block but drops its retention.
+    // Lambda keeps an omitted member, CloudFormation resets it to the 14-day
+    // default (measured), so phase 2 asserts 14.
     cfnDurableFn.addPropertyOverride('DurableConfig', {
       ExecutionTimeout: 3600,
-      RetentionPeriodInDays: 14,
+      ...(update ? {} : { RetentionPeriodInDays: 7 }),
     });
     cfnDurableFn.addPropertyOverride('TenancyConfig', {
       TenantIsolationMode: 'PER_TENANT',
