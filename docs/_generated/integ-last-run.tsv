@@ -17,9 +17,9 @@ apigatewayv2-update-removal	2026-11-29T14:43:49Z	FAIL	17	verify.sh	env: account 
 apigw-cloudwatch-role-redeploy	2026-11-29T10:44:20Z	PASS	267	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
-apigw-restapi-spec	2026-12-08T15:17:22Z	PASS	400	verify.sh	final sha 3db74b498, rc ok, orph clean; #7869 probe fails w/o fix
+apigw-restapi-spec	2026-12-08T15:38:25Z	PASS	451	verify.sh	final sha 4e5c447e8, rc ok, orph clean
 apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-apigw-stage-props	2026-12-08T15:17:22Z	PASS	480	verify.sh	final sha 3db74b498, rc ok, orph clean; #7869 probe fails w/o fix
+apigw-stage-props	2026-12-08T15:38:25Z	PASS	493	verify.sh	final sha 4e5c447e8, rc ok, orph clean
 apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
