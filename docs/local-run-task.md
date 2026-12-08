@@ -78,7 +78,7 @@ Docker is required. The first run also pulls the ECS metadata sidecar image,
 | `--detach` | off | Start the containers and exit. No log streaming and no teardown. |
 | `--keep-running` | off | Leave the containers in place when the task exits. The network and sidecar are still removed. |
 | `--cluster <name>` | `cdkd-local` | Cluster name the metadata endpoint reports, and the prefix of the Docker network name. |
-| `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64`. |
+| `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |
 | `--no-pull` | off | Skip `docker pull` for every container image and the sidecar. |
 | `--ecr-role-arn <arn>` | — | Role to assume before authenticating to ECR, for another account's registry. No effect with `--no-pull`. |
 | `--image-override <task=dockerfile or dockerfile>` | — | Build the task's image from a local Dockerfile instead. |
@@ -285,7 +285,7 @@ the image lives:
 | --- | --- |
 | A public image (`public.ecr.aws/...`, `docker.io/...`, `nginx:latest`) | `docker pull`, skipped by `--no-pull`. |
 | A private ECR image | `docker login` to that registry, then `docker pull`. |
-| A CDK asset (`ContainerImage.fromAsset`, `DockerImageAsset`) | `docker build` from the cloud assembly, tagged `cdkd-local-run-task-<asset-hash>`. |
+| A CDK asset (`ContainerImage.fromAsset`, `DockerImageAsset`) | `docker build` from the cloud assembly, tagged `cdkd-local-run-task-<asset-hash>`, plus `-<arch>` when the task or `--platform` sets a platform. |
 
 An ECR pull from another region works without extra flags. A pull from
 another account uses your own credentials, which works when the repository

@@ -114,9 +114,9 @@ mean what they mean on that command, and that page explains them:
 | `--cluster <name>` | `cdkd-local` | Cluster name the replicas report, and the Docker network prefix. |
 | `--assume-role [arn]` | off | Give the containers the task role's credentials. |
 | `--emulate-role-via <arn>` | — | Role to emulate the task role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
-| `--platform <platform>` | from the task definition | Force `linux/amd64` or `linux/arm64`. |
+| `--platform <platform>` | from the task definition | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |
 | `--no-pull` | off | Skip `docker pull` for every image. |
-| `--no-build` | off | Reuse the image built last time for a CDK asset. |
+| `--no-build` | off | Reuse the image built last time for a CDK asset on the same platform. |
 | `--ecr-role-arn <arn>` | — | Role to assume before authenticating to ECR. |
 | `--image-override <service=dockerfile or dockerfile>` | — | Build a service's image from a local Dockerfile. |
 | `--image-build-arg <KEY=VAL>` | — | `docker build --build-arg` for override builds. |
