@@ -40,6 +40,9 @@ import type { Construct } from 'constructs';
  * one selector set per trail, so they cannot share phase 1 with the basic
  * `EventSelectors`. Dropping the flag again is their removal.
  *
+ * Phase 1b (`CDKD_TEST_DROP_VALUES=true`, issue #7867) removes only the
+ * basic selector's `DataResources[0].Values`.
+ *
  * `RecursiveLogging` (issue #6166) is set to its non-default `false` in phase
  * 1 and dropped in phase 2, whose removal cdkd leaves in place with a warning.
  *
@@ -53,6 +56,7 @@ export class CloudTrailTrailStack extends cdk.Stack {
 
     const removalPhase = process.env['CDKD_TEST_REMOVAL'] === 'true';
     const advancedPhase = process.env['CDKD_TEST_ADVANCED'] === 'true';
+    const dropValuesPhase = process.env['CDKD_TEST_DROP_VALUES'] === 'true';
     const suffix = cdk.Stack.of(this).account;
 
     const trailBucket = new s3.Bucket(this, 'TrailBucket', {
@@ -178,7 +182,22 @@ export class CloudTrailTrailStack extends cdk.Stack {
             // (`All`), so the removal assertion can tell a RESET from a
             // retention — and from "the Put never happened at all", which is
             // exactly what the pre-fix provider did.
-            eventSelectors: [{ readWriteType: 'WriteOnly', includeManagementEvents: true }],
+            eventSelectors: [
+              {
+                readWriteType: 'WriteOnly',
+                includeManagementEvents: true,
+                // Issue #7867. Phase 1b drops `values` and nothing else:
+                // PutEventSelectors refuses an omitted list ("Value null for
+                // DataResources.Values is invalid"), and CloudFormation ends
+                // at `Values: []`. Logging is off, so nothing is delivered.
+                dataResources: [
+                  {
+                    type: 'AWS::Lambda::Function',
+                    ...(dropValuesPhase ? {} : { values: ['arn:aws:lambda'] }),
+                  },
+                ],
+              },
+            ],
           }),
       // Issue #2762. S3 data events on the trail's own bucket: logging is off,
       // so nothing is delivered or billed.

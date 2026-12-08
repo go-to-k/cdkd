@@ -28,6 +28,9 @@
 # through Cloud Control). Its phase-2 removal is KEPT -- CloudFormation's
 # behaviour is unmeasured -- and named in update()'s kept-removal warning.
 #
+# Phase 1b (issue #7867, CDKD_TEST_DROP_VALUES=true) removes only the basic
+# selector's DataResources[0].Values and asserts it reads back as [].
+#
 # Phases 2c-2e (issue #2762) deploy AdvancedEventSelectors + AggregationConfigurations
 # (CDKD_TEST_ADVANCED=true), assert they landed on the SDK route and read back
 # drift-clean, revert an out-of-band switch to basic selectors with
@@ -220,6 +223,9 @@ assert_event_selector() { # usage: assert_event_selector <description> <jq-path>
 }
 assert_event_selector "EventSelectors count" '(.EventSelectors | length)' '1'
 assert_event_selector "EventSelectors ReadWriteType" '.EventSelectors[0].ReadWriteType' 'WriteOnly'
+# Issue #7867 baseline: without it, phase 1b's `Values: []` is also true of a
+# trail that never received the data resource's Values.
+assert_event_selector "DataResources[0] Values" '.EventSelectors[0].DataResources[0].Values' '["arn:aws:lambda"]'
 
 # Issue #6166. The readback alone does not tell the fix from the Cloud Control
 # fallback, which applies the same value: the routing assertion does.
@@ -254,6 +260,35 @@ if [ -z "${CW_GROUP_P1}" ] || [ -z "${CW_ROLE_P1}" ] ||
   exit 1
 fi
 echo "    ok: CloudWatch Logs pair configured"
+
+# --- Phase 1b: remove only DataResources[0].Values (issue #7867) -------
+# PutEventSelectors refuses an omitted Values ("Value null for
+# DataResources.Values is invalid"); CloudFormation accepts the edit and the
+# live selector ends at `Values: []`. Pre-fix cdkd forwarded the omission, so
+# this deploy failed.
+echo "==> Phase 1b: redeploy with CDKD_TEST_DROP_VALUES=true (Values removed)"
+P1B_LOG="$(mktemp)"
+if ! CDKD_TEST_DROP_VALUES=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes >"${P1B_LOG}" 2>&1; then
+  cat "${P1B_LOG}"
+  rm -f "${P1B_LOG}"
+  echo "FAIL [phase 1b]: removing DataResources[0].Values failed the deploy (issue #7867)" >&2
+  exit 1
+fi
+rm -f "${P1B_LOG}"
+echo "==> Phase 1b: the data resource must read back Values: []"
+# `has` + the exact array, not a --query: an empty list prints nothing there.
+assert_event_selector "DataResources[0] has Values" '.EventSelectors[0].DataResources[0] | has("Values")' 'true'
+assert_event_selector "DataResources[0] Values emptied" '.EventSelectors[0].DataResources[0].Values' '[]'
+assert_event_selector "DataResources[0] Type kept" '.EventSelectors[0].DataResources[0].Type' 'AWS::Lambda::Function'
+assert_event_selector "EventSelectors ReadWriteType kept" '.EventSelectors[0].ReadWriteType' 'WriteOnly'
+echo "==> Phase 1b: drift must be clean"
+CDKD_TEST_DROP_VALUES=true node "${LOCAL_DIST}" drift "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}"
+echo "    ok: phase 1b drift is clean"
 
 # --- Phase 2: removal redeploy ---------------------------------------
 echo "==> Phase 2: redeploy with CDKD_TEST_REMOVAL=true (drops every optional field)"
