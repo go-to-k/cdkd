@@ -622,7 +622,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'LoadBalancers.*.AdvancedConfiguration': '#7683',
     'Monitoring': REQUIRED_MEMBERS_ONLY,
     'Monitoring.MetricConfigurations.*': REQUIRED_MEMBERS_ONLY,
-    'NetworkConfiguration': '#7880',
     'NetworkConfiguration.AwsvpcConfiguration': '#7683',
     'PlacementConstraints.*': '#7683',
     'PlacementStrategies.*': '#7683',

@@ -41,6 +41,8 @@ export type EmptyStructVerdict =
       readonly objectMembers: readonly string[];
       readonly evidence: string;
       readonly cfnRefusal: string;
+      /** What to write instead; defaults to declaring a member or removing the struct. */
+      readonly remedy?: string;
     }
   | { readonly kind: 'forward'; readonly evidence: string }
   | { readonly kind: 'filled'; readonly evidence: string }
@@ -167,7 +169,7 @@ export function emptyStructRefusal(
   return (
     `${where} ${problem}. ` +
     `CloudFormation refuses this template (${verdict.cfnRefusal}), and sending it would ` +
-    `${policy.consequence}; declare a member of the struct, or remove the struct`
+    `${policy.consequence}; ${verdict.remedy ?? 'declare a member of the struct, or remove the struct'}`
   );
 }
 

@@ -16,7 +16,7 @@ import {
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import { refuseEmptyServiceStructs } from './empty-structs.js';
+import { emptyServiceStructRefusal } from './empty-structs.js';
 import { markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -56,16 +56,15 @@ export async function updateService(
   // go-to-k/cdkd#7880: an empty struct CloudFormation refuses, before any
   // call. A rollback revert or `drift --revert` warns and sends what the
   // record was deployed with: its builder leaves the struct out, as before.
-  try {
-    refuseEmptyServiceStructs(
-      properties,
-      replayingState || desiredFromAwsReadback
-        ? (message) => log.warn(`ECS service ${logicalId}: ${message}`)
-        : undefined
-    );
-  } catch (error) {
+  const emptyStructRefusal = emptyServiceStructRefusal(
+    properties,
+    replayingState || desiredFromAwsReadback
+      ? (message) => log.warn(`ECS service ${logicalId}: ${message}`)
+      : undefined
+  );
+  if (emptyStructRefusal !== undefined) {
     throw new ProvisioningError(
-      `Cannot update ECS service ${logicalId}: ${(error as Error).message}`,
+      `Cannot update ECS service ${logicalId}: ${emptyStructRefusal}`,
       resourceType,
       logicalId,
       physicalId

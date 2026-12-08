@@ -27,6 +27,7 @@
 import {
   type EmptyStructPolicy,
   type EmptyStructVerdict,
+  emptyStructRefusal,
   refuseEmptyStruct,
 } from '../../empty-struct-refusal.js';
 
@@ -77,6 +78,7 @@ const VERDICT_ROWS = [
       objectMembers: ['AwsvpcConfiguration'],
       evidence: `${BATCH_7} and #7880: CFn refused the update, cdkd kept the live subnets`,
       cfnRefusal: 'ECS answers "AwsVpcConfig cannot be null" on create and update',
+      remedy: 'keep AwsvpcConfiguration, or remove NetworkConfiguration',
     },
   ],
   ['NetworkConfiguration.AwsvpcConfiguration', { kind: 'forward', evidence: UNMEASURED }],
@@ -130,8 +132,8 @@ export const ECS_SERVICE_EMPTY_STRUCT_VERDICTS: ReadonlyMap<
 const ECS_SERVICE_POLICY: EmptyStructPolicy = {
   resourceType: 'AWS::ECS::Service',
   verdicts: ECS_SERVICE_EMPTY_STRUCT_VERDICTS,
-  consequence: 'leave the live setting unchanged instead',
-  replayOutcome: 'leaves the live setting unchanged',
+  consequence: 'leave the struct out instead, which on an update keeps the live setting',
+  replayOutcome: 'leaves the struct out, so an update keeps the live setting',
 };
 
 /**
@@ -139,22 +141,28 @@ const ECS_SERVICE_POLICY: EmptyStructPolicy = {
  * when it is declared but empty or not an object (`refuseEmptyStruct`).
  * Absent (`undefined` / `null`) is not refused: it is a removal.
  *
- * Without `onUnusable` (a template-path create or update) it throws a plain
- * `Error` the caller wraps with the logical id, before any AWS call. With it
- * (a state replay or `drift --revert`) it warns and returns, and the builders
- * send what a pre-fix binary sent.
+ * Without `onUnusable` (a template-path create or update) it returns the
+ * first refusal, which the caller throws with the logical id before any AWS
+ * call. With it (a state replay or `drift --revert`) it warns and returns
+ * `undefined`, and the builders send what a pre-fix binary sent.
  */
-export function refuseEmptyServiceStructs(
+export function emptyServiceStructRefusal(
   properties: Record<string, unknown>,
   onUnusable?: (message: string) => void
-): void {
+): string | undefined {
   for (const [struct, verdict] of VERDICT_ROWS) {
     if (verdict.kind !== 'refuse') continue;
-    // A nested row would read the wrong key here; it needs the builder that
-    // walks to it, as the S3 rows have.
-    if (/[.[]/.test(struct)) throw new Error(`${struct}: a nested refuse row has no call site`);
+    // Top-level rows only: a nested row would read the wrong key here and
+    // needs the builder that walks to it, as the S3 rows have. The verdict
+    // test fails on a nested refuse row.
     const value = properties[struct];
     if (value == null) continue;
-    refuseEmptyStruct(ECS_SERVICE_POLICY, struct, value, struct, onUnusable);
+    if (onUnusable) {
+      refuseEmptyStruct(ECS_SERVICE_POLICY, struct, value, struct, onUnusable);
+      continue;
+    }
+    const refusal = emptyStructRefusal(ECS_SERVICE_POLICY, struct, value, struct);
+    if (refusal !== undefined) return refusal;
   }
+  return undefined;
 }

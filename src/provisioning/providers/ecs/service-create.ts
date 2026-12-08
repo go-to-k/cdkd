@@ -32,7 +32,7 @@ import {
   type NameHeldBefore,
 } from '../create-ownership.js';
 import { settleAmbiguousCreateService } from './service-create-ambiguous.js';
-import { refuseEmptyServiceStructs } from './empty-structs.js';
+import { emptyServiceStructRefusal } from './empty-structs.js';
 import {
   convertTags,
   settleRolloutDelays,
@@ -84,16 +84,15 @@ export function serviceCreatePreflight(
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   // go-to-k/cdkd#7880: an empty struct CloudFormation refuses. A state
   // replay warns and sends what the record was deployed with.
-  try {
-    refuseEmptyServiceStructs(
-      properties,
-      context?.replayingState === true
-        ? (message) => log?.warn(`ECS service ${logicalId}: ${message}`)
-        : undefined
-    );
-  } catch (error) {
+  const refusal = emptyServiceStructRefusal(
+    properties,
+    context?.replayingState === true
+      ? (message) => log?.warn(`ECS service ${logicalId}: ${message}`)
+      : undefined
+  );
+  if (refusal !== undefined) {
     throw new ProvisioningError(
-      `Cannot create ECS service ${logicalId}: ${(error as Error).message}`,
+      `Cannot create ECS service ${logicalId}: ${refusal}`,
       resourceType,
       logicalId
     );

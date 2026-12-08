@@ -64,6 +64,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import { ECS_SERVICE_EMPTY_STRUCT_VERDICTS } from '../../../src/provisioning/providers/ecs/empty-structs.js';
 import { CFN_ENFORCED_TYPES } from '../../../src/provisioning/nested-required.js';
+import {
+  emptyStructRefusal as s3EmptyStructRefusal,
+  refuseEmptyStruct as s3RefuseEmptyStruct,
+} from '../../../src/provisioning/providers/s3-bucket/empty-structs.js';
 
 const TYPE = 'AWS::ECS::Service';
 const SERVICE_ARN = 'arn:aws:ecs:us-east-1:123456789012:service/my-cluster/my-service';
@@ -232,14 +236,30 @@ describe.each(entries.filter(([, v]) => v.kind === 'forward'))('forward: %s: {}'
     await update(bagWith(path));
     expect(at(commandInput('UpdateServiceCommand'), path)).toEqual({});
   });
+
+  // The revert arms build some members on their own branches.
+  it.each([['replayingState'], ['desiredFromAwsReadback']])(
+    'an update with %s sends it as {}',
+    async (flag) => {
+      await update(bagWith(path), { [flag]: true });
+      expect(at(commandInput('UpdateServiceCommand'), path)).toEqual({});
+    }
+  );
+
+  it('a state replay create sends it as {}', async () => {
+    await create(bagWith(path), { replayingState: true });
+    expect(at(commandInput('CreateServiceCommand'), path)).toEqual({});
+  });
 });
 
 describe.each(entries.filter(([, v]) => v.kind === 'refusedByPreflight'))(
   'refusedByPreflight: %s: {}',
   (path) => {
     it('a template-path create and update throw before any AWS call', async () => {
-      await expect(create(bagWith(path))).rejects.toThrow();
-      await expect(update(bagWith(path))).rejects.toThrow();
+      // #3994's tag-list refusal, not some unrelated throw.
+      const tagRefusal = /Tags of AWS::ECS::Service Svc is not a list of tags with a non-empty string Key/;
+      await expect(create(bagWith(path))).rejects.toThrow(tagRefusal);
+      await expect(update(bagWith(path))).rejects.toThrow(tagRefusal);
       expect(mockSend).not.toHaveBeenCalled();
     });
   }
@@ -249,10 +269,34 @@ it('has no filled verdict: no ECS service struct was measured to be default-fill
   expect(entries.filter(([, v]) => v.kind === 'filled')).toEqual([]);
 });
 
+/**
+ * What a pre-fix binary sent for each refused shape, as the SDK serializes it
+ * (`undefined`: the struct was left out). Literals, not the converter, so a
+ * converter change that would make a pre-fix record unrestorable fails here.
+ */
+const PRE_FIX_SENT: Record<string, Record<string, unknown>> = {
+  NetworkConfiguration: {
+    '{}': undefined,
+    'an unknown key only': undefined,
+    'a null member': undefined,
+    'a string': undefined,
+    'an array': undefined,
+    'AwsvpcConfiguration a string': { awsvpcConfiguration: {} },
+    'AwsvpcConfiguration an array': { awsvpcConfiguration: {} },
+  },
+};
+
+it('has only top-level refuse rows, the ones the service pre-flight reads', () => {
+  for (const [path, verdict] of entries) {
+    if (verdict.kind === 'refuse') expect(path).toMatch(/^[A-Za-z]+$/);
+  }
+});
+
 describe.each(entries.filter(([, v]) => v.kind === 'refuse'))('refuse: %s', (path, verdict) => {
   const members = verdict.kind === 'refuse' ? verdict.members : [];
   const objectMembers = verdict.kind === 'refuse' ? verdict.objectMembers : [];
   const cfnRefusal = verdict.kind === 'refuse' ? verdict.cfnRefusal : '';
+  const remedy = verdict.kind === 'refuse' ? verdict.remedy : undefined;
   const shapes: Array<[string, unknown]> = [
     ['{}', {}],
     ['an unknown key only', { Bogus: 1 }],
@@ -266,7 +310,7 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))('refuse: %s', (pat
   ];
   const bag = (value: unknown): Bag => ({ ...bagWith(path), [path]: value });
 
-  describe.each(shapes)('%s', (_label, value) => {
+  describe.each(shapes)('%s', (_label: string, value) => {
     it('a template-path create throws before any AWS call', async () => {
       await expect(create(bag(value))).rejects.toThrow(`Cannot create ECS service Svc: ${path}`);
       expect(mockSend).not.toHaveBeenCalled();
@@ -281,12 +325,18 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))('refuse: %s', (pat
       expect(() => new ECSProvider().refuseCreate('Svc', TYPE, bag(value))).toThrow(path);
     });
 
+    it("refuseCreate on a state replay does not throw (createService warns)", () => {
+      expect(() =>
+        new ECSProvider().refuseCreate('Svc', TYPE, bag(value), { replayingState: true })
+      ).not.toThrow();
+    });
+
     // A record a pre-fix binary wrote stays restorable: the replay warns and
     // sends exactly what that binary sent for it.
-    const preFix = (): unknown =>
-      JSON.parse(
-        JSON.stringify({ v: new ECSProvider().convertNetworkConfiguration(value as Bag) })
-      ).v;
+    const preFix = (): unknown => {
+      expect(Object.keys(PRE_FIX_SENT[path] ?? {})).toContain(_label);
+      return PRE_FIX_SENT[path]![_label];
+    };
 
     it('a state replay create warns and sends what a pre-fix binary sent', async () => {
       await create(bag(value), { replayingState: true });
@@ -313,9 +363,9 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))('refuse: %s', (pat
     const error = await create(bag({})).catch((e: unknown) => e as Error);
     expect((error as Error).message).toContain(cfnRefusal);
     expect((error as Error).message).toContain(`it declares none of ${members.join(', ')}`);
-    expect((error as Error).message).toContain(
-      'declare a member of the struct, or remove the struct'
-    );
+    // The issue asks the refusal to say what to write instead.
+    expect(remedy).toBeDefined();
+    expect((error as Error).message).toContain(`; ${remedy!}`);
   });
 
   it('an absent or null struct is a removal, not refused', async () => {
@@ -327,6 +377,42 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))('refuse: %s', (pat
     }
     expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('is empty or not'));
   });
+});
+
+// The full texts, pinned: the shared module must keep each type's wording
+// (S3's is byte-identical to #7868's).
+it('pins the refusal and replay-warning texts of ECS and S3', async () => {
+  const error = await create({ ...bagWith('NetworkConfiguration'), NetworkConfiguration: {} }).catch(
+    (e: unknown) => e as Error
+  );
+  expect((error as Error).message).toBe(
+    'Cannot create ECS service Svc: NetworkConfiguration is empty: it declares none of ' +
+      'AwsvpcConfiguration. CloudFormation refuses this template (ECS answers "AwsVpcConfig ' +
+      'cannot be null" on create and update), and sending it would leave the struct out ' +
+      'instead, which on an update keeps the live setting; keep AwsvpcConfiguration, or ' +
+      'remove NetworkConfiguration'
+  );
+  mockSend.mockClear();
+  await update({ ...bagWith('NetworkConfiguration'), NetworkConfiguration: {} }, {
+    replayingState: true,
+  });
+  expect(warnSpy).toHaveBeenCalledWith(
+    'ECS service Svc: NetworkConfiguration is empty or not an object, which CloudFormation ' +
+      'refuses in a template. Sending what the state record was deployed with, which leaves ' +
+      'the struct out, so an update keeps the live setting'
+  );
+
+  expect(s3EmptyStructRefusal('ObjectLockConfiguration.Rule', {}, 'ObjectLockConfiguration.Rule')).toBe(
+    'ObjectLockConfiguration.Rule is empty: it declares none of DefaultRetention. ' +
+      'CloudFormation refuses this template (S3 answers MalformedXML), and sending it would ' +
+      'remove the live setting instead; declare a member of the struct, or remove the struct'
+  );
+  const s3Warn = vi.fn();
+  s3RefuseEmptyStruct('ObjectLockConfiguration.Rule', {}, 'ObjectLockConfiguration.Rule', s3Warn);
+  expect(s3Warn).toHaveBeenCalledWith(
+    'ObjectLockConfiguration.Rule is empty or not an object, which CloudFormation refuses in a ' +
+      'template. Sending what the state record was deployed with, which leaves the setting unset'
+  );
 });
 
 // The struct #7880 measured: a declared AwsvpcConfiguration still deploys.
