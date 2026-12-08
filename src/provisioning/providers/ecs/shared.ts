@@ -41,7 +41,8 @@ export function convertTags(tags: CfnTagEntry[]): Tag[] | undefined {
  * document (SDK `__DocumentType`) whose inner keys are user-supplied hook
  * payload fields, NOT CloudFormation property names. The recursive
  * PascalCase->camelCase key flip must therefore copy its value subtree
- * verbatim (the `HookDetails` key itself is still flipped to `hookDetails`).
+ * verbatim (the `HookDetails` key itself is still flipped to `hookDetails`),
+ * except that a JSON-string spelling is parsed into the document (#7878).
  * See `convertDeploymentConfiguration`.
  */
 export const DEPLOYMENT_CONFIG_PRESERVE_KEYS: ReadonlySet<string> = new Set(['HookDetails']);

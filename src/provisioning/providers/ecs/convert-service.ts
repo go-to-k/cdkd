@@ -71,8 +71,8 @@ export function convertLoadBalancers(
  * / `CanaryConfiguration` fields), so the shared recursive key-flip converter
  * handles the whole subtree — including fields CDK/CFn add later, which avoids
  * re-introducing the silent-drop this fix closes. The one exception is
- * `LifecycleHooks[].HookDetails`, a free-form document copied verbatim (see
- * `DEPLOYMENT_CONFIG_PRESERVE_KEYS`).
+ * `LifecycleHooks[].HookDetails`, a free-form document copied verbatim, a
+ * JSON-string spelling parsed (see `DEPLOYMENT_CONFIG_PRESERVE_KEYS`).
  *
  * Before this fix the block was passed RAW into the SDK's camelCase
  * `deploymentConfiguration` field, so the SDK read `.maximumPercent` (absent)
@@ -85,29 +85,14 @@ export function convertDeploymentConfiguration(
   config?: Record<string, unknown>
 ): DeploymentConfiguration | undefined {
   if (!config) return undefined;
+  // `HookDetails` is `[string, object]` in the schema and a Smithy document on
+  // the wire: CloudFormation parses the JSON-string spelling into the object
+  // the hook target receives, so cdkd does too (go-to-k/cdkd#7878).
   return pascalToCamelCaseKeys(
-    withParsedHookDetails(config),
-    DEPLOYMENT_CONFIG_PRESERVE_KEYS
+    config,
+    DEPLOYMENT_CONFIG_PRESERVE_KEYS,
+    documentFromJsonString
   ) as DeploymentConfiguration;
-}
-
-/**
- * `LifecycleHooks[].HookDetails` is `[string, object]` in the schema and a
- * Smithy document on the wire: CloudFormation parses the JSON-string spelling
- * into the object the hook target receives, so cdkd does too
- * (go-to-k/cdkd#7878). Returns a copy; every other member is untouched.
- */
-function withParsedHookDetails(config: Record<string, unknown>): Record<string, unknown> {
-  const hooks = config['LifecycleHooks'];
-  if (!Array.isArray(hooks)) return config;
-  return {
-    ...config,
-    LifecycleHooks: hooks.map((hook: unknown) =>
-      isPlainCfnObject(hook) && 'HookDetails' in hook
-        ? { ...hook, HookDetails: documentFromJsonString(hook['HookDetails']) }
-        : hook
-    ),
-  };
 }
 
 /**
