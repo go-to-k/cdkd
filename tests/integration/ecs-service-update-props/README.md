@@ -86,7 +86,11 @@ needs expensive/out-of-scope infrastructure this fixture deliberately avoids:
    `DeploymentController.Type=ECS` (the reader's fallback), assert
    `cdkd drift` reports no phantom drift on any #609 member, and assert the
    Service is SDK-routed (`provisionedBy != cc-api`) so the test can't pass
-   for the wrong reason.
+   for the wrong reason. Phase 1h (#7880) then deploys
+   `CDKD_TEST_UPDATE=empty-network`, which leaves the service's
+   `NetworkConfiguration` as `{}` (ECS and CloudFormation refuse it): assert
+   the deploy fails with cdkd's refusal, and the live subnets and the state
+   record are unchanged.
 2. **Phase 2 (update)**: redeploy with `CDKD_TEST_UPDATE=true` flipping to
    `enableECSManagedTags: true` / `propagateTags: TASK_DEFINITION` (#975) AND
    dropping `PlatformVersion` / `HealthCheckGracePeriodSeconds` (#5004); assert
