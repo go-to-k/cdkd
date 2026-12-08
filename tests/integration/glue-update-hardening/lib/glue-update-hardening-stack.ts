@@ -86,6 +86,10 @@ const CRAWLER_CONFIGURATION =
  *     crawler's Description, TablePrefix, SchemaChangePolicy and
  *     Configuration, which CloudFormation KEEPS (A/B): UpdateCrawler keeps a
  *     field it is not sent, and cdkd names them in a warning.
+ * 18. A multi-dialect view and a schema-registry table (issue #7871):
+ *     CDKD_TEST_UPDATE flips only their Description, which every cdkd update
+ *     of either refused before the fix (no `ViewUpdateAction`; registry-derived
+ *     Columns re-sent beside `SchemaReference`).
  *
  * All resources are idle (no schedule; ON_DEMAND / EVENT triggers, and nothing
  * sends the event) until verify.sh's one crawl before the destroy, so deploy +
@@ -261,7 +265,11 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
     // value so the update path is exercised with a second distinct payload.
     const tableDb = new glue.CfnDatabase(this, 'TableDatabase', {
       catalogId: this.account,
-      databaseInput: { name: `${this.stackName}-table-db`.toLowerCase() },
+      // A Glue view create is refused while the account's Lake Formation default grants IAM_ALLOWED_PRINCIPALS.
+      databaseInput: {
+        name: `${this.stackName}-table-db`.toLowerCase(),
+        createTableDefaultPermissions: [],
+      },
     });
 
     const skewedValue = isUpdate ? 'CA' : 'US';
@@ -389,6 +397,72 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
       },
     });
     pipeDbTable.addDependency(pipeDb);
+
+    // 18. A multi-dialect VIEW and a SCHEMA-REGISTRY table (issue #7871).
+    //     Before the fix every update of either failed, a Description-only one
+    //     included: the view's UpdateTable lacked `ViewUpdateAction`, and the
+    //     schema table's carried back the Columns AWS fills from the registry
+    //     beside `SchemaReference`. CDKD_TEST_UPDATE flips ONLY their
+    //     Description; verify.sh asserts the new one and the unchanged
+    //     ViewDefinition / SchemaReference.
+    const viewDefiner = new iam.Role(this, 'ViewDefinerRole', {
+      assumedBy: new iam.ServicePrincipal('glue.amazonaws.com'),
+    });
+    const registry = new glue.CfnRegistry(this, 'SchemaRegistry', {
+      name: `${this.stackName}-reg`.toLowerCase(),
+    });
+    const schema = new glue.CfnSchema(this, 'RegistrySchema', {
+      name: `${this.stackName}-sch`.toLowerCase(),
+      compatibility: 'NONE',
+      dataFormat: 'AVRO',
+      schemaDefinition: JSON.stringify({
+        type: 'record',
+        name: 'r',
+        fields: [{ name: 'a', type: 'string' }],
+      }),
+      registry: { name: registry.name },
+    });
+    schema.addDependency(registry);
+    const schemaRefTable = new glue.CfnTable(this, 'SchemaRefTable', {
+      catalogId: this.account,
+      databaseName: `${this.stackName}-table-db`.toLowerCase(),
+      tableInput: {
+        name: `${this.stackName}-schema-ref`.toLowerCase(),
+        description: isUpdate ? 'schema table updated' : 'schema table initial',
+        storageDescriptor: {
+          schemaReference: {
+            schemaId: { registryName: registry.name, schemaName: schema.name },
+            schemaVersionNumber: 1,
+          },
+        },
+      },
+    });
+    schemaRefTable.addDependency(schema);
+    schemaRefTable.addDependency(tableDb);
+    const viewSql = `select id from \`${this.stackName}-table-db\`.\`${this.stackName}-skewed-table\``.toLowerCase();
+    const viewTable = new glue.CfnTable(this, 'ViewTable', {
+      catalogId: this.account,
+      databaseName: `${this.stackName}-table-db`.toLowerCase(),
+      tableInput: {
+        name: `${this.stackName}-view`.toLowerCase(),
+        tableType: 'VIRTUAL_VIEW',
+        description: isUpdate ? 'view updated' : 'view initial',
+        storageDescriptor: { columns: [{ name: 'id', type: 'bigint' }] },
+        viewDefinition: {
+          isProtected: true,
+          definer: viewDefiner.roleArn,
+          representations: [
+            {
+              dialect: 'SPARK',
+              dialectVersion: '1.0',
+              viewOriginalText: viewSql,
+              viewExpandedText: viewSql,
+            },
+          ],
+        },
+      },
+    });
+    viewTable.addDependency(skewedTable);
 
     // `CreateTableDefaultPermissions` on its own database. CDKD_TEST_UPDATE
     // flips the granted permission set so the UPDATE path is covered with a

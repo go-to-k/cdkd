@@ -7,6 +7,7 @@ import {
   type TableInput,
   type OpenTableFormatInput,
   type StorageDescriptor,
+  type ViewUpdateAction,
 } from '@aws-sdk/client-glue';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
@@ -413,6 +414,7 @@ export async function updateTable(
         // Sent whenever the pre-read returned a version — see
         // {@link readLiveTableState} for why this is unconditional.
         ...(live.versionId !== undefined && { VersionId: live.versionId }),
+        ...tableUpdateRequestFlags(builtTableInput),
       })
     );
 
@@ -562,6 +564,86 @@ export async function deleteTable(
 // ─── Helpers ───────────────────────────────────────────────────────
 
 /**
+ * The action `UpdateTable` needs beside a `TableInput` carrying a
+ * `ViewDefinition` (go-to-k/cdkd#7871). AWS refuses a view update without one
+ * (`View update action must be one of: [ADD, REPLACE, ADD_OR_REPLACE, DROP]`),
+ * so before this every update of a multi-dialect view failed, a
+ * Description-only one included. CloudFormation sends `ADD_OR_REPLACE` on
+ * every such update (CloudTrail `UpdateTable` requests from
+ * `cloudformation.amazonaws.com`, us-west-2, 2026-12-08, #7683 batch 7),
+ * and an omitted `ViewDefinition.IsProtected` then leaves the live value as
+ * it was — the same end under both engines.
+ *
+ * CREATE has no such member (`CreateTableRequest` takes the view as-is), and
+ * a table without `ViewDefinition` (a Hive-style view through
+ * `ViewOriginalText`, a plain table) sends none, as CloudFormation does.
+ */
+export const VIEW_UPDATE_ACTION: ViewUpdateAction = 'ADD_OR_REPLACE';
+
+/**
+ * The `UpdateTableRequest` members that depend on what the built
+ * `TableInput` carries — every one AWS requires or refuses by the input's
+ * shape. Today that is only {@link VIEW_UPDATE_ACTION}.
+ */
+export function tableUpdateRequestFlags(built: TableInput): {
+  ViewUpdateAction?: ViewUpdateAction;
+} {
+  return built.ViewDefinition !== undefined ? { ViewUpdateAction: VIEW_UPDATE_ACTION } : {};
+}
+
+/**
+ * `StorageDescriptor` member pairs AWS refuses together in one write, with
+ * the member AWS DERIVES from the other (go-to-k/cdkd#7871).
+ *
+ * `Columns` beside `SchemaReference` is refused (`Both SchemaReference and
+ * Columns are populated, only one of them should be populated.`), while
+ * `GetTable` of a schema-registry table answers BOTH: AWS fills `Columns`
+ * from the registry version. The #1479 carry-forward read that answer back
+ * as out-of-band-authored and re-sent the derived `Columns`, so every
+ * update of such a table failed. CloudFormation sends only the template's
+ * `SchemaReference` (CloudTrail, us-west-2, 2026-12-08), and AWS re-derives
+ * the columns.
+ *
+ * Rule, applied by {@link preserveAwsManagedStorageDescriptor} to every
+ * pair: a value the TEMPLATE sends always wins, and a CARRIED live value
+ * that collides with it is dropped; when both members would be carried, the
+ * derived one is dropped (AWS fills it again); and a carried derived member
+ * whose source the PREVIOUS template declared is dropped as well (a removed
+ * `SchemaReference` does not leave its registry columns behind as if the
+ * user had authored them). Members the template sends
+ * both of are forwarded untouched — AWS refuses that template on create
+ * too, so the refusal is the user's to see.
+ */
+export const STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS: ReadonlyArray<{
+  derived: keyof StorageDescriptor;
+  source: keyof StorageDescriptor;
+}> = [{ derived: 'Columns', source: 'SchemaReference' }];
+
+/**
+ * Drop carried members that collide with another member of the outgoing
+ * block, and a carried DERIVED member whose source the previous template
+ * declared: AWS derived that value from the template, so it is not
+ * out-of-band authored, and CloudFormation (which never carries live values)
+ * does not send it either.
+ */
+function dropCollidingCarriedMembers(
+  sdOut: Record<string, unknown>,
+  carried: ReadonlySet<string>,
+  previousKeys: ReadonlySet<string>
+): void {
+  for (const { derived, source } of STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS) {
+    if (sdOut[derived] === undefined) continue;
+    const sourceSent = sdOut[source] !== undefined;
+    if (carried.has(derived) && (sourceSent || previousKeys.has(source))) {
+      delete sdOut[derived];
+    } else if (sourceSent && carried.has(source)) {
+      // `derived` is the template's here: the template wins.
+      delete sdOut[source];
+    }
+  }
+}
+
+/**
  * Merge AWS-AUTHORED `Parameters` back into a full-replace update payload
  * (issue [#1461](https://github.com/go-to-k/cdkd/issues/1461)).
  *
@@ -696,7 +778,9 @@ export function preserveAwsManagedStorageDescriptor(
   // whole. `undefined` (not key-set emptiness) is the declaration test, so
   // a declared-but-empty `StorageDescriptor: {}` takes the per-member path.
   if (desiredSdRaw === undefined && previousSdRaw === undefined) {
-    built.StorageDescriptor = liveSd;
+    const whole: Record<string, unknown> = { ...(liveSd as Record<string, unknown>) };
+    dropCollidingCarriedMembers(whole, new Set(Object.keys(whole)), new Set());
+    built.StorageDescriptor = whole as StorageDescriptor;
     return;
   }
 
@@ -706,11 +790,14 @@ export function preserveAwsManagedStorageDescriptor(
     ...((built.StorageDescriptor as Record<string, unknown> | undefined) ?? {}),
   };
 
+  const carried = new Set<string>();
   for (const [member, liveValue] of Object.entries(liveSd as Record<string, unknown>)) {
     if (liveValue === undefined) continue;
     if (desiredKeys.has(member) || previousKeys.has(member)) continue;
     sdOut[member] = liveValue;
+    carried.add(member);
   }
+  dropCollidingCarriedMembers(sdOut, carried, previousKeys);
 
   // The two nested BAGS get the per-KEY rule whenever EITHER template side
   // declares the containing member — when neither does, the member loop

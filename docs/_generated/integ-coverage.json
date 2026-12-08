@@ -13661,6 +13661,8 @@
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
     "AWS::Glue::DataCatalogEncryptionSettings",
+    "AWS::Glue::Registry",
+    "AWS::Glue::Schema",
     "AWS::GuardDuty::Detector",
     "AWS::HealthImaging::Datastore",
     "AWS::IAM::GroupPolicy",

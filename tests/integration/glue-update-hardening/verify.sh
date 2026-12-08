@@ -163,6 +163,12 @@ SEP_TABLE_NAME="${LOWER}-sep|table"
 # and the plain-named table inside it.
 PIPE_DB_NAME="${LOWER}-pipe|db"
 PIPE_DB_TABLE_NAME="${LOWER}-in-pipe-db"
+# Assertion 18 (issue #7871): the view and schema-registry tables, and the
+# registry + schema the latter references.
+VIEW_TABLE_NAME="${LOWER}-view"
+SCHEMA_TABLE_NAME="${LOWER}-schema-ref"
+REGISTRY_NAME="${LOWER}-reg"
+SCHEMA_NAME="${LOWER}-sch"
 # Assertion 13 (issue #4073): the tagged log group's name, as the stack sets it.
 TAGGED_LG_NAME="/cdkd-integ/${STACK}-tagged"
 # Phase 3a (issue #6752): the database the crawler writes to, which a crawl
@@ -196,7 +202,8 @@ cleanup() {
   [ -n "${CRAWL_DRIVER_PID}" ] && stop_crawl_driver
   CRAWL_DRIVER_PID=""
   local t
-  for t in "${PIPE_TABLE_NAME}" "${DECOY_TABLE_NAME}" "${RENAME_TO}" "${SEP_TABLE_NAME}"; do
+  for t in "${PIPE_TABLE_NAME}" "${DECOY_TABLE_NAME}" "${RENAME_TO}" "${SEP_TABLE_NAME}" \
+    "${VIEW_TABLE_NAME}" "${SCHEMA_TABLE_NAME}"; do
     aws glue delete-table --database-name "${TABLE_DB_NAME}" --name "${t}" \
       --region "${REGION}" >/dev/null 2>&1
   done
@@ -204,6 +211,9 @@ cleanup() {
     --region "${REGION}" >/dev/null 2>&1
   aws glue delete-database --name "${PIPE_DB_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws glue delete-connection --connection-name "${CONNECTION_NAME}" \
+    --region "${REGION}" >/dev/null 2>&1
+  # Assertion 18's registry (DeleteRegistry also deletes its schemas).
+  aws glue delete-registry --registry-id "RegistryName=${REGISTRY_NAME}" \
     --region "${REGION}" >/dev/null 2>&1
   local destroy_rc=1
   if [ -x "${LOCAL_DIST}" ]; then
@@ -633,6 +643,40 @@ assert_pipe_db_table 'pipe db table initial' 'create' || {
   exit 1
 }
 
+# --- Assertion 18: a view and a schema-registry table take an update (#7871)
+# Before the fix the UPDATE deploy failed on both: the view's UpdateTable had
+# no `ViewUpdateAction` ("View update action must be one of: [ADD, REPLACE,
+# ADD_OR_REPLACE, DROP]"), and the schema table's re-sent the registry-derived
+# Columns beside SchemaReference ("Both SchemaReference and Columns are
+# populated"). The update phase flips only their Description.
+assert_view_and_schema_tables() { # usage: assert_view_and_schema_tables <view desc> <schema desc> <phase label>
+  local want_view="$1" want_schema="$2" phase="$3" got want
+  # `|| return 1` on every capture (#1120): errexit is CLEARED inside `$( )`.
+  got=$(aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
+    --region "${REGION}" --output json \
+    | jq -cS '{d: .Table.Description, p: .Table.ViewDefinition.IsProtected,
+              r: [.Table.ViewDefinition.Representations[] | {Dialect, DialectVersion}]}') || return 1
+  want=$(jq -cnS --arg d "${want_view}" '{d: $d, p: true, r: [{Dialect: "SPARK", DialectVersion: "1.0"}]}')
+  if [ "${got}" != "${want}" ]; then
+    echo "FAIL: ${phase}: view '${VIEW_TABLE_NAME}' reads ${got}, expected ${want} (issue #7871)" >&2
+    exit 1
+  fi
+  got=$(aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${SCHEMA_TABLE_NAME}" \
+    --region "${REGION}" --output json \
+    | jq -cS '{d: .Table.Description, s: .Table.StorageDescriptor.SchemaReference}') || return 1
+  want=$(jq -cnS --arg d "${want_schema}" --arg r "${REGISTRY_NAME}" --arg n "${SCHEMA_NAME}" \
+    '{d: $d, s: {SchemaId: {SchemaName: $n, RegistryName: $r}, SchemaVersionNumber: 1}}')
+  if [ "${got}" != "${want}" ]; then
+    echo "FAIL: ${phase}: schema table '${SCHEMA_TABLE_NAME}' reads ${got}, expected ${want} (issue #7871)" >&2
+    exit 1
+  fi
+  echo "    OK: ${phase}: view and schema-registry tables read '${want_view}' / '${want_schema}', definitions unchanged"
+}
+assert_view_and_schema_tables 'view initial' 'schema table initial' 'create' || {
+  echo "FAIL: create: could not read the view or schema-registry table" >&2
+  exit 1
+}
+
 # --- Sanity: trigger exists -------------------------------------------
 if aws glue get-trigger --name "${TRIGGER_NAME}" --region "${REGION}" >/dev/null 2>&1; then
   echo "    OK: trigger ${TRIGGER_NAME} exists"
@@ -752,6 +796,13 @@ assert_separator_table 'separator table updated' 'update' || {
 # is refused rather than split.
 assert_pipe_db_table 'pipe db table updated' 'update' || {
   echo "FAIL: update: could not read the pipe-db table or its state record" >&2
+  exit 1
+}
+
+# Assertion 18: the Description-only update of the view and the
+# schema-registry table landed (the deploy above exited 0 under `set -e`).
+assert_view_and_schema_tables 'view updated' 'schema table updated' 'update' || {
+  echo "FAIL: update: could not read the view or schema-registry table" >&2
   exit 1
 }
 
@@ -1366,7 +1417,10 @@ for chk in \
   "get-database --name ${LINK_DB_NAME}" \
   "get-database --name ${PERM_DB_NAME}" \
   "get-table --database-name ${PIPE_DB_NAME} --name ${PIPE_DB_TABLE_NAME}" \
-  "get-database --name ${PIPE_DB_NAME}"; do
+  "get-database --name ${PIPE_DB_NAME}" \
+  "get-table --database-name ${TABLE_DB_NAME} --name ${VIEW_TABLE_NAME}" \
+  "get-table --database-name ${TABLE_DB_NAME} --name ${SCHEMA_TABLE_NAME}" \
+  "get-registry --registry-id RegistryName=${REGISTRY_NAME}"; do
   # Route through gone_probe (issue #1097 pattern 2): Glue get-* not-found is
   # EntityNotFoundException, which matches the canonical signature; any other
   # probe failure (throttle, auth) hard-FAILs instead of reading as "gone".
@@ -1406,4 +1460,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + unnamed Workflow (#7366) + Crawler property keep-on-removal + running-Crawler destroy + clean destroy)"
+echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + unnamed Workflow (#7366) + Crawler property keep-on-removal + view/schema-registry Table update (#7871) + running-Crawler destroy + clean destroy)"

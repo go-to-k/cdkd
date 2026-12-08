@@ -2314,6 +2314,21 @@ real semantic change: document it on the resource type, and give users the
 removal path (delete it directly, or declare-then-undeclare it so it becomes a
 normal user-authored removal).
 
+**Never carry back a value AWS derives from another member of the request.**
+A read answers derived values beside their source, and the write API may refuse
+the two together. Glue's `GetTable` of a schema-registry table answers
+`StorageDescriptor.Columns` (filled from the registry) beside `SchemaReference`,
+and `UpdateTable` refuses both (`Both SchemaReference and Columns are
+populated`), so carrying the columns forward failed every update (issue
+[#7871](https://github.com/go-to-k/cdkd/issues/7871)). List such pairs once
+(`STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS` in `glue/table-write.ts`): a template
+value wins over a carried one that collides, a carried derived value is dropped
+when its source is sent or was declared by the previous template, and the
+pair is covered by a test over every schema member. Check the update request
+for members that depend on the input's shape too — Glue requires
+`ViewUpdateAction` beside a `ViewDefinition` (CloudFormation sends
+`ADD_OR_REPLACE`).
+
 **Close the TOCTOU window if the API lets you.** Reading a value and writing it
 back is not atomic; a concurrent writer landing in between is silently undone
 by your write-back. Check the update request for an optimistic-concurrency

@@ -4066,6 +4066,7 @@
     "--recursive-delete-option",
     "--recursive-loop",
     "--regional-certificate-arn",
+    "--registry-id",
     "--regular-expression-list",
     "--remove-from-version-id",
     "--remove-replica-regions",
