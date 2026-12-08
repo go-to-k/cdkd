@@ -180,6 +180,20 @@ if [ "${ADV_ROLE}" != "${INFRA_ROLE_ARN}" ]; then
 fi
 echo "    OK: all four AdvancedConfiguration members reached AWS (alternate TG + prod/test rules + role)"
 
+# --- go-to-k/cdkd#7878: a JSON-string HookDetails reached AWS as the object --
+# The template spells it '{"mode":"strict","n":1}'; CloudFormation sends the
+# parsed object, and cdkd used to send the string verbatim.
+HOOK_DETAILS="$(printf '%s' "${SVC_JSON}" | node -e "
+  let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
+    const h=JSON.parse(d).deploymentConfiguration?.lifecycleHooks?.[0]?.hookDetails;
+    process.stdout.write(typeof h + ' ' + JSON.stringify(h));
+  });")"
+if [ "${HOOK_DETAILS}" != 'object {"mode":"strict","n":1}' ]; then
+  echo "FAIL: #7878 lifecycleHooks[0].hookDetails read back as '${HOOK_DETAILS}', expected the object {\"mode\":\"strict\",\"n\":1} (a JSON-string HookDetails was sent as a string)" >&2
+  exit 1
+fi
+echo "    OK: #7878 the JSON-string HookDetails reached AWS as an object"
+
 # --- go-to-k/cdkd#7538: a removed LoadBalancers / ServiceRegistries is kept ---
 # CloudFormation keeps both attached when a template removes them (real A/B);
 # cdkd sent `[]` and detached. Detaching stays only where the referent leaves

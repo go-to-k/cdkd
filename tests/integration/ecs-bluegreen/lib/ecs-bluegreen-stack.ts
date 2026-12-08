@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 
 /**
@@ -137,13 +138,39 @@ export class EcsBluegreenStack extends cdk.Stack {
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
     });
 
+    // go-to-k/cdkd#7878: a lifecycle hook whose `HookDetails` is spelled as a
+    // JSON STRING (the schema's `[string, object]`). CloudFormation parses it
+    // and AWS stores the object; verify.sh asserts the read-back is an object.
+    // The hook is only registered: desiredCount 0 never runs a deployment.
+    const hookFn = new lambda.Function(this, 'HookFn7878', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline(
+        "exports.handler = async () => ({ hookStatus: 'SUCCEEDED' });"
+      ),
+    });
+    const hookRole = new iam.Role(this, 'HookRole7878', {
+      assumedBy: new iam.ServicePrincipal('ecs.amazonaws.com'),
+    });
+    hookFn.grantInvoke(hookRole);
+
     const cfnService = service.node.defaultChild as ecs.CfnService;
     cfnService.addPropertyOverride('DeploymentConfiguration', {
       Strategy: 'BLUE_GREEN',
       BakeTimeInMinutes: 0,
       MaximumPercent: 200,
       MinimumHealthyPercent: 100,
+      LifecycleHooks: [
+        {
+          LifecycleStages: ['POST_SCALE_UP'],
+          TargetType: 'AWS_LAMBDA',
+          HookTargetArn: hookFn.functionArn,
+          RoleArn: hookRole.roleArn,
+          HookDetails: '{"mode":"strict","n":1}',
+        },
+      ],
     });
+    service.node.addDependency(hookRole);
     cfnService.addPropertyOverride('LoadBalancers', [
       {
         ContainerName: 'App',
