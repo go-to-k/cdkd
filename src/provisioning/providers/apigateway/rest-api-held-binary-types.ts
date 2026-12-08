@@ -103,6 +103,37 @@ export async function binaryMediaTypesHeldAcrossPut(
 }
 
 /**
+ * go-to-k/cdkd#7869: the binary media types AWS holds, for an update that puts
+ * no body (a put answers the live list itself). The previous record's list is
+ * not that: it lacks the definition's own types, a type an earlier body put
+ * kept, and anything a forward put the record cannot see cleared (a
+ * re-pointed `{{resolve:}}` reference). Read only when the patch may touch the
+ * list — the declared lists differ, or a rollback revert restores observed
+ * types — so an ordinary update makes no extra call; a failed read throws
+ * before any write.
+ */
+export async function liveBinaryMediaTypesWithoutPut(
+  this: ApiGatewayProvider,
+  restApiId: string,
+  properties: Readonly<Record<string, unknown>>,
+  previousProperties: Readonly<Record<string, unknown>>,
+  restored: readonly string[]
+): Promise<string[] | undefined> {
+  const declared = (bag: Readonly<Record<string, unknown>>): Set<string> =>
+    new Set(
+      Array.isArray(bag['BinaryMediaTypes'])
+        ? bag['BinaryMediaTypes'].filter((t): t is string => typeof t === 'string')
+        : []
+    );
+  const next = declared(properties);
+  const prev = declared(previousProperties);
+  const same = next.size === prev.size && [...next].every((t) => prev.has(t));
+  if (same && restored.length === 0) return undefined;
+  const resp = await this.apiGatewayClient.send(new GetRestApiCommand({ restApiId }));
+  return [...(resp.binaryMediaTypes ?? [])];
+}
+
+/**
  * go-to-k/cdkd#7869: the update's patch failed after the `overwrite` put
  * cleared the binary media types it was putting back (`held`). A rollback
  * reverts them from the snapshot; a `--no-rollback` deploy leaves them gone,

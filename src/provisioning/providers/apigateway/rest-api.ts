@@ -52,6 +52,7 @@ import {
   binaryMediaTypesHeldAcrossPut,
   definitionBinaryMediaTypes,
   isJsonText,
+  liveBinaryMediaTypesWithoutPut,
   restoredBinaryMediaTypes,
   warnLostHeldTypes,
 } from './rest-api-held-binary-types.js';
@@ -270,9 +271,7 @@ export function restApiPatchOperations(
   for (const t of bodyPutMode === 'default' ? [] : dropped) {
     if (live.has(t)) ops.push({ op: 'remove', path: `/binaryMediaTypes/${pointerSegment(t)}` });
   }
-  // Without a put `live` is the failed template's list, not AWS's: `restored`
-  // then only shields its types from `dropped`.
-  for (const t of new Set([...held, ...(bodyPutMode ? restored : []), ...target])) {
+  for (const t of new Set([...held, ...restored, ...target])) {
     if (!live.has(t) && !dropped.has(t))
       ops.push({ op: 'add', path: `/binaryMediaTypes/${pointerSegment(t)}` });
   }
@@ -791,13 +790,24 @@ export async function updateRestApi(
       rootResourceId = put.rootResourceId;
     }
 
+    const restored = restoredBinaryMediaTypes(properties, keep) ?? [];
+    if (bodyPutMode === undefined) {
+      const live = await liveBinaryMediaTypesWithoutPut.call(
+        this,
+        physicalId,
+        properties,
+        previousProperties,
+        restored
+      );
+      if (live !== undefined) current = { ...current, BinaryMediaTypes: live };
+    }
     const patchOperations = restApiPatchOperations(
       properties,
       current,
       previousProperties,
       bodyPutMode,
       held,
-      restoredBinaryMediaTypes(properties, keep)
+      restored
     );
     if (patchOperations.length > 0) {
       try {

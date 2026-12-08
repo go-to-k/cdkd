@@ -570,6 +570,16 @@ const APIGW_REST_API_CASE: TypeCase = {
   provider: () => new ApiGatewayProvider(),
   physicalId: APIGW_API_ID,
   createOnly: createOnlyOf('AWS::ApiGateway::RestApi'),
+  // go-to-k/cdkd#7869: an update that puts no body reads the live binary
+  // media types (when its declared lists differ) and adds only what AWS
+  // lacks. The fake API holds the armed bag's list, so a removal still sends
+  // its `remove`.
+  arm: (_physicalId, bag) =>
+    setOutputOverrides({
+      GetRestApiCommand: () => ({
+        binaryMediaTypes: Array.isArray(bag['BinaryMediaTypes']) ? bag['BinaryMediaTypes'] : [],
+      }),
+    }),
   exempt: {
     BodyS3Location: `read through S3 GetObject, whose bytes go out as the ImportRestApi / PutRestApi body exactly as an inline Body's do (the Body bag probes that wire); pinned by apigateway-rest-api-6139.test.ts and the apigw-restapi-spec integ fixture`,
   },

@@ -81,7 +81,7 @@
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
             private-dns-restore.ts:40, apigateway/removal-restore.ts:196-202
             (a canary override key, :255-257; a MethodSettings member,
-            shared.ts's keepDroppedFields), rest-api-held-binary-types.ts:84-105
+            shared.ts's keepDroppedFields), rest-api-held-binary-types.ts:82-103
             (a RestApi binary media type the definition drops: AWS's own list,
             put back after the overwrite put),
             appconfig-environment-restore.ts:45, a revert's snapshot handed
@@ -170,8 +170,9 @@
             what AWS already holds; appconfig-environment-restore.ts:50-54,
             which does the same, a snapshot lacking the key being AWS holding
             none (sent as ''); apigateway/removal-restore.ts:204-211, :258-271
-            and rest-api-held-binary-types.ts:57-65 (never dropped by
-            the failed side's declared list), where a key the snapshot
+            and rest-api-held-binary-types.ts:55-63 (never dropped by
+            the failed side's declared list, and with no put compared with
+            AWS's own list, :115-134), where a key the snapshot
             lacks is AWS holding none and the update's reset arm runs (a
             MethodSettings member has no usable snapshot, the reader emitting
             only declared fields: kept and named, :293); pipes/removal-restore.ts:102, :128, where the
@@ -186,7 +187,7 @@
             path-restore.ts:68, private-dns-restore.ts:47,
             appconfig-environment-restore.ts:56,
             apigateway/removal-restore.ts:213-218 and :272-281,
-            rest-api-held-binary-types.ts:96-103, pipes/removal-restore.ts:133,
+            rest-api-held-binary-types.ts:94-101, pipes/removal-restore.ts:133,
             service-removal-keep.ts:202-207, billing-removal.ts:94).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns

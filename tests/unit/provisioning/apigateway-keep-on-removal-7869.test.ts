@@ -362,29 +362,31 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
 
     it('a rollback revert keeps a type the snapshot shows though the failed deploy declared it and the restored template does not', async () => {
       // #7507: the snapshot is what AWS held; the failed side's declared list
-      // must not drop it. After a put (Mode omitted) it is added back; with
-      // no put (the body unchanged) it is live and must not be removed.
-      for (const [desiredBody, failedBody, expected] of [
+      // must not drop it. With a put (Mode omitted) both snapshot types come
+      // back after the overwrite. Without one (the bag compare finds the body
+      // unchanged, though the engine's forward verdict put it, e.g. a
+      // re-pointed {{resolve:}}), AWS's real list is read and only what it
+      // lacks is added.
+      for (const [failedBody, live, expected] of [
         [
-          body([], '1'),
           body([], '2'),
+          [],
           [
             { op: 'add', path: '/binaryMediaTypes/image~1x' },
             { op: 'add', path: '/binaryMediaTypes/image~1jpeg' },
           ],
         ],
-        [body([], '1'), body([], '1'), []],
+        [body([], '1'), ['image/jpeg'], [{ op: 'add', path: '/binaryMediaTypes/image~1x' }]],
+        [body([], '1'), ['image/jpeg', 'image/x'], []],
       ] as const) {
         mockSend.mockReset();
-        answer([], []);
+        answer([...live], []);
         await provider.update(
           'Api',
           'api-1',
           REST_API,
-          { Name: 'a', Body: desiredBody },
+          { Name: 'a', Body: body([], '1') },
           { Name: 'a', Body: failedBody, BinaryMediaTypes: ['image/x'] },
-          // image/jpeg: kept from an older definition, live, and in no
-          // template; without a put it is not re-added.
           replay({ Name: 'a', BinaryMediaTypes: ['image/x', 'image/jpeg'] })
         );
         expect(patchOps('UpdateRestApiCommand')).toEqual(expected);
@@ -392,11 +394,7 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
     });
 
     it('a rollback revert still removes a type the failed deploy declared that the snapshot lacks', async () => {
-      mockSend.mockImplementation((command: Command) =>
-        Promise.resolve(
-          command.constructor.name === 'PutRestApiCommand' ? { id: 'api-1', name: 'a' } : {}
-        )
-      );
+      answer(['image/x'], []);
       await provider.update(
         'Api',
         'api-1',
@@ -405,11 +403,58 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
         { Name: 'a', Body: body([], '1'), BinaryMediaTypes: ['image/x'] },
         replay({ Name: 'a', BinaryMediaTypes: [] })
       );
-      // No put (the body is unchanged): the reset arm removes it.
       expect(commands('PutRestApiCommand')).toHaveLength(0);
       expect(patchOps('UpdateRestApiCommand')).toEqual([
         { op: 'remove', path: '/binaryMediaTypes/image~1x' },
       ]);
+    });
+
+    it('with no put, adds only what AWS lacks: a type the definition already holds is not added again', async () => {
+      // P0 declares no list, P1 declares image/t, which the (unchanged)
+      // definition also declares, so AWS already holds it.
+      const withT = { ...body(['image/t'], '1') };
+      answer(['image/t'], []);
+      await provider.update(
+        'Api',
+        'api-1',
+        REST_API,
+        { Name: 'a', Body: withT, BinaryMediaTypes: ['image/t'] },
+        { Name: 'a', Body: withT }
+      );
+      expect(commands('GetRestApiCommand')).toHaveLength(1);
+      expect(commands('UpdateRestApiCommand')).toHaveLength(0);
+    });
+
+    it('with no put and unchanged declared lists, reads nothing', async () => {
+      await provider.update(
+        'Api',
+        'api-1',
+        REST_API,
+        { Name: 'a', Description: 'new', BinaryMediaTypes: ['image/t'] },
+        { Name: 'a', Description: 'old', BinaryMediaTypes: ['image/t'] }
+      );
+      expect(commands('GetRestApiCommand')).toHaveLength(0);
+      expect(patchOps('UpdateRestApiCommand')).toEqual([
+        { op: 'replace', path: '/description', value: 'new' },
+      ]);
+    });
+
+    it('a failed live read throws before any write', async () => {
+      mockSend.mockImplementation((command: Command) =>
+        command.constructor.name === 'GetRestApiCommand'
+          ? Promise.reject(new Error('AccessDenied'))
+          : Promise.resolve({})
+      );
+      await expect(
+        provider.update(
+          'Api',
+          'api-1',
+          REST_API,
+          { Name: 'a', BinaryMediaTypes: ['image/t'] },
+          { Name: 'a' }
+        )
+      ).rejects.toThrow(/AccessDenied/);
+      expect(commands('UpdateRestApiCommand')).toHaveLength(0);
     });
 
     it('names the types a failed patch leaves cleared after the put, with the command to add them back', async () => {

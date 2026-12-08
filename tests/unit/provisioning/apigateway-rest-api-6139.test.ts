@@ -503,6 +503,14 @@ describe('ApiGatewayProvider: AWS::ApiGateway::RestApi (#6139)', () => {
     });
 
     it('applies CloudFormation removal semantics', async () => {
+      // The removed list is compared with what AWS holds (#7869), read once.
+      mockSend.mockImplementation((command: Sent) =>
+        Promise.resolve(
+          command.constructor.name === 'GetRestApiCommand'
+            ? { id: 'api123', binaryMediaTypes: ['image/png', 'image/gif'] }
+            : {}
+        )
+      );
       await provider.update(
         'Api',
         'api123',
