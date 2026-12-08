@@ -469,6 +469,10 @@ async function readLoginProfile(
     if (!(err instanceof NoSuchEntityException)) throw err;
   }
   if (!afterOwnWrite) return read;
+  // go-to-k/cdkd#7898: a record without the flag sends none on update, so
+  // IAM's flag is the one it held before; only a profile not visible yet (a
+  // create, which sends IAM's default) takes the declared shape.
+  if (declared['PasswordResetRequired'] == null && read !== undefined) return read;
   return read?.['PasswordResetRequired'] === declaredShape.PasswordResetRequired
     ? read
     : declaredShape;
@@ -523,10 +527,27 @@ async function readUndeclaredLoginProfile(
 
 /**
  * Drift paths no read answers: a user's `LoginProfile.Password`, write-only in
- * IAM (go-to-k/cdkd#6755).
+ * IAM (go-to-k/cdkd#6755). Also `LoginProfile.PasswordResetRequired` when the
+ * record declares the profile without it (go-to-k/cdkd#7898): cdkd then never
+ * writes the flag on update (CloudFormation keeps it), and IAM clears it
+ * itself at the user's next sign-in, so a change is no drift from anything
+ * the template set. It is still READ, for a rollback revert's snapshot.
  */
-export function getDriftUnknownPaths(this: IAMUserGroupProvider, resourceType: string): string[] {
-  return resourceType === 'AWS::IAM::User' ? ['LoginProfile.Password'] : [];
+export function getDriftUnknownPaths(
+  this: IAMUserGroupProvider,
+  resourceType: string,
+  properties?: Record<string, unknown>
+): string[] {
+  if (resourceType !== 'AWS::IAM::User') return [];
+  const profile = properties?.['LoginProfile'];
+  const flagUndeclared =
+    typeof profile === 'object' &&
+    profile !== null &&
+    !Array.isArray(profile) &&
+    (profile as Record<string, unknown>)['PasswordResetRequired'] == null;
+  return flagUndeclared
+    ? ['LoginProfile.Password', 'LoginProfile.PasswordResetRequired']
+    : ['LoginProfile.Password'];
 }
 
 /**

@@ -38,6 +38,7 @@
      src/provisioning/providers/lambda-event-invoke-config-provider.ts
      src/provisioning/providers/lambda-eventsource/kms-restore.ts
      src/provisioning/providers/iam-user-group/path-restore.ts
+     src/provisioning/providers/iam-user-group/login-profile-restore.ts
      src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts
      src/provisioning/providers/ec2-vpc-endpoint-provider.ts
      src/provisioning/providers/apigateway/removal-restore.ts
@@ -49,7 +50,8 @@
      src/provisioning/providers/dynamodb-globaltable/billing-removal.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
-   Default (Kinesis 24 h, acceleration off, no cluster setting, IAM path /).
+   Default (Kinesis 24 h, acceleration off, no cluster setting, IAM path /,
+   no forced password reset).
    The record is rec = [decl, obs, uns]: the template's declared value (None
    = the template omits P), the `observedProperties` reading (None = no
    snapshot) and whether P is in `unsettledProperties`.

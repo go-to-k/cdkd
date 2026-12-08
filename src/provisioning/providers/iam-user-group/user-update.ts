@@ -25,6 +25,7 @@ import { diffPrincipalNames, SECRET_DERIVED_READ_LIVE } from '../../iam-policy-t
 import type { InlinePolicyClaimed, ResourceUpdateResult } from '../../../types/resource.js';
 import { readPrincipalSides, userOrGroupIdentityToken } from './shared.js';
 import { pathToSend, type PathReplay } from './path-restore.js';
+import { passwordResetRequiredToSend } from './login-profile-restore.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
@@ -189,26 +190,37 @@ export async function updateUser(
     const oldLoginProfile = previousProperties['LoginProfile'] as
       | { Password: string; PasswordResetRequired?: boolean }
       | undefined;
+    // go-to-k/cdkd#7898: a removed PasswordResetRequired sends nothing, as
+    // CloudFormation keeps the live flag (`login-profile-restore.ts`); only a
+    // rollback revert puts back the observed one.
+    const resetFlag =
+      newLoginProfile &&
+      passwordResetRequiredToSend(
+        newLoginProfile,
+        oldLoginProfile,
+        replay,
+        (message) => log.warn(message),
+        `IAM user ${v(physicalId)}`
+      );
     if (newLoginProfile && !oldLoginProfile) {
       await this.iamClient.send(
         new CreateLoginProfileCommand({
           UserName: physicalId,
           Password: newLoginProfile.Password,
-          PasswordResetRequired: newLoginProfile.PasswordResetRequired ?? false,
+          PasswordResetRequired: resetFlag?.value,
         })
       );
       log.debug(`Created login profile for user ${v(physicalId)}`);
     } else if (
       newLoginProfile &&
       oldLoginProfile &&
+      resetFlag &&
       // Only on a CHANGE, as CloudFormation does (go-to-k/cdkd#4461): an
       // update reached for another reason -- a tag, or re-adding the user to
       // a group the deploy re-created -- must not reset the password and
       // re-force a reset at the next sign-in. A secret-derived password is
       // recorded as its reference, so it still compares unequal and is sent.
-      (loginPasswordChanged(newLoginProfile, oldLoginProfile) ||
-        (newLoginProfile.PasswordResetRequired ?? false) !==
-          (oldLoginProfile.PasswordResetRequired ?? false))
+      (loginPasswordChanged(newLoginProfile, oldLoginProfile) || resetFlag.changed)
     ) {
       // go-to-k/cdkd#6755: a side without a password is a drift readback,
       // which never holds one (write-only). The live password is unknown
@@ -219,7 +231,7 @@ export async function updateUser(
           ...(loginPasswordChanged(newLoginProfile, oldLoginProfile) && {
             Password: newLoginProfile.Password,
           }),
-          PasswordResetRequired: newLoginProfile.PasswordResetRequired ?? false,
+          ...(resetFlag.value !== undefined && { PasswordResetRequired: resetFlag.value }),
         })
       );
       log.debug(`Updated login profile for user ${v(physicalId)}`);
