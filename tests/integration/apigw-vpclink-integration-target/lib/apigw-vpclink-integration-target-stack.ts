@@ -17,6 +17,8 @@ import * as apigatewayv2 from 'aws-cdk-lib/aws-apigatewayv2';
  * points at, not the live method). The integration's `Uri` is the same in
  * both phases, so the body the stage answers with can only come from the
  * target. verify.sh reads `integrationTarget` back and curls the stage.
+ * CDKD_TEST_RENAME_VPC_LINK=true then changes only the link name. The stage
+ * must still route through the same link to ALB B.
  *
  * The VPC has no NAT gateway: everything is in isolated subnets.
  *
@@ -28,6 +30,12 @@ export class ApigwVpclinkIntegrationTargetStack extends cdk.Stack {
     super(scope, id, props);
 
     const update = process.env.CDKD_TEST_UPDATE === 'true';
+    const rename = process.env.CDKD_TEST_RENAME_VPC_LINK === 'true';
+    const testRun = process.env.CDKD_TEST_RUN;
+    if (testRun) {
+      cdk.Tags.of(this).add('Purpose', 'cdkd-apigw-vpclink-integ');
+      cdk.Tags.of(this).add('TestRun', testRun);
+    }
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 2,
@@ -40,7 +48,7 @@ export class ApigwVpclinkIntegrationTargetStack extends cdk.Stack {
     const sg = new ec2.SecurityGroup(this, 'Sg', { vpc, description: 'cdkd #5391 VPC link to ALB' });
     sg.addIngressRule(sg, ec2.Port.tcp(80), 'VPC link to the load balancers');
 
-    // Fixed names, so verify.sh can backstop-delete exactly these two.
+    // Fixed names let verify.sh recover both load balancers from an interrupted run.
     const albFor = (name: string, lbName: string, body: string): elbv2.ApplicationLoadBalancer => {
       const alb = new elbv2.ApplicationLoadBalancer(this, name, {
         loadBalancerName: lbName,
@@ -63,7 +71,7 @@ export class ApigwVpclinkIntegrationTargetStack extends cdk.Stack {
     const albB = albFor('AlbB', 'cdkd-5391-alb-b', 'from-alb-b');
 
     const vpcLink = new apigatewayv2.CfnVpcLink(this, 'VpcLink', {
-      name: 'cdkd-5391-vpclink',
+      name: rename ? 'cdkd-5391-vpclink-renamed' : 'cdkd-5391-vpclink',
       subnetIds: vpc.isolatedSubnets.map((s) => s.subnetId),
       securityGroupIds: [sg.securityGroupId],
     });
@@ -113,5 +121,6 @@ export class ApigwVpclinkIntegrationTargetStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'AlbAArn', { value: albA.loadBalancerArn });
     new cdk.CfnOutput(this, 'AlbBArn', { value: albB.loadBalancerArn });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
+    new cdk.CfnOutput(this, 'VpcLinkId', { value: vpcLink.attrVpcLinkId });
   }
 }
