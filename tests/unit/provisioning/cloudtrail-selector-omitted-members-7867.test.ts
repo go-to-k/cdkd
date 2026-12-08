@@ -239,6 +239,22 @@ describe('CloudTrail selector members omitted from the template (#7867)', () => 
     expect(desired).toEqual(before);
   });
 
+  it('fills the basic list sent beside an advanced one', async () => {
+    const basic = [{ DataResources: [{ Type: 'AWS::S3::Object' }] }];
+    await provider.create('T', TYPE, {
+      ...BASE,
+      EventSelectors: basic,
+      AdvancedEventSelectors: ADVANCED_FULL,
+    });
+    expect(putInputs()).toEqual([
+      {
+        TrailName: TRAIL_ARN,
+        AdvancedEventSelectors: ADVANCED_FULL,
+        EventSelectors: [{ DataResources: [{ Type: 'AWS::S3::Object', Values: [] }] }],
+      },
+    ]);
+  });
+
   it('leaves an explicit Values list as given', async () => {
     await provider.create('T', TYPE, { ...BASE, EventSelectors: BASIC_FULL });
     expect(putInputs()).toEqual([{ TrailName: TRAIL_ARN, EventSelectors: BASIC_FULL }]);
