@@ -53,10 +53,10 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 725;
+export const MAX_NESTED_UNMEASURED = 721;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 148;
+export const MAX_NESTED_REQUIRED_ONLY = 146;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -1245,7 +1245,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'LifecycleConfiguration.Rules.*.Transition': UNMEASURED_NESTED,
     'LifecycleConfiguration.Rules.*.Transitions.*': '#7683',
     'LoggingConfiguration': '#7683',
-    'LoggingConfiguration.TargetObjectKeyFormat': UNMEASURED_NESTED,
     'LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix': '#7774',
     'MetadataConfiguration': UNMEASURED_NESTED,
     'MetadataConfiguration.AnnotationTableConfiguration': UNMEASURED_NESTED,
@@ -1267,9 +1266,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'NotificationConfiguration.TopicConfigurations.*.Filter.S3Key': REQUIRED_MEMBERS_ONLY,
     'NotificationConfiguration.TopicConfigurations.*.Filter.S3Key.Rules.*': REQUIRED_MEMBERS_ONLY,
     'ObjectLockConfiguration': UNMEASURED_NESTED,
-    'ObjectLockConfiguration.Rule': UNMEASURED_NESTED,
     'ObjectLockConfiguration.Rule.DefaultRetention': UNMEASURED_NESTED,
-    'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold': UNMEASURED_NESTED,
     'OwnershipControls': REQUIRED_MEMBERS_ONLY,
     'OwnershipControls.Rules.*': UNMEASURED_NESTED,
     'PublicAccessBlockConfiguration': '#7683',
@@ -1287,9 +1284,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'ReplicationConfiguration.Rules.*.Filter.And': UNMEASURED_NESTED,
     'ReplicationConfiguration.Rules.*.Filter.And.TagFilters.*': REQUIRED_MEMBERS_ONLY,
     'ReplicationConfiguration.Rules.*.Filter.TagFilter': REQUIRED_MEMBERS_ONLY,
-    'ReplicationConfiguration.Rules.*.SourceSelectionCriteria': UNMEASURED_NESTED,
-    'ReplicationConfiguration.Rules.*.SourceSelectionCriteria.ReplicaModifications': REQUIRED_MEMBERS_ONLY,
-    'ReplicationConfiguration.Rules.*.SourceSelectionCriteria.SseKmsEncryptedObjects': REQUIRED_MEMBERS_ONLY,
+    'ReplicationConfiguration.Rules.*.SourceSelectionCriteria': '#7868',
     'VersioningConfiguration': REQUIRED_MEMBERS_ONLY,
     'WebsiteConfiguration': UNMEASURED_NESTED,
     'WebsiteConfiguration.RedirectAllRequestsTo': UNMEASURED_NESTED,

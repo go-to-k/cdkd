@@ -16,6 +16,7 @@ import {
   PutBucketLoggingCommand,
   type PutBucketLoggingCommandInput,
   PutBucketWebsiteCommand,
+  type PutBucketWebsiteCommandInput,
   PutPublicAccessBlockCommand,
   type TransitionDefaultMinimumObjectSize,
 } from '@aws-sdk/client-s3';
@@ -36,6 +37,7 @@ import {
 } from './shared.js';
 import { maskDeep } from '../../masked-retry-logger.js';
 import { recordLifecycleWrite } from './lifecycle-baseline.js';
+import { isNonObjectStruct, refuseEmptyStruct } from './empty-structs.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 
 /**
@@ -483,6 +485,19 @@ export function parseBucketEncryption(
     // declaring the block silently kept accepting the type it wanted to
     // refuse — a security-relevant drop, not just a lost setting.
     let blocked = rule['BlockedEncryptionTypes'] as Record<string, unknown> | undefined;
+    // A NON-OBJECT block (`[]`, `'x'`) reads no `EncryptionType` and is left
+    // out the same way, so S3 keeps the live block (go-to-k/cdkd#7868).
+    if (
+      isNonObjectStruct(blocked) &&
+      refuseEmptyStruct(
+        'BucketEncryption.ServerSideEncryptionConfiguration[].BlockedEncryptionTypes',
+        blocked,
+        `BucketEncryption.ServerSideEncryptionConfiguration[${index}].BlockedEncryptionTypes`,
+        onUnusable
+      )
+    ) {
+      blocked = undefined;
+    }
     // A PRESENT block listing no type (`{}` or `EncryptionType: []`) is
     // refused by CloudFormation and by `PutBucketEncryption` alike ("must
     // contain at least one encryption type", issue #7775). Leaving the
@@ -545,7 +560,9 @@ export async function effectiveBucketEncryption(
   if (!desiredRules) return undefined;
   const isNarrowed = (index: number): boolean => {
     const blocked = blockOf(desiredRules, index);
-    return blocked != null && isEmptyBlockedEncryptionTypes(blocked);
+    return (
+      isNonObjectStruct(blocked) || (blocked != null && isEmptyBlockedEncryptionTypes(blocked))
+    );
   };
   if (!desiredRules.some((_rule, index) => isNarrowed(index))) return undefined;
   let liveRules: unknown[] | undefined;
@@ -572,11 +589,14 @@ export async function effectiveBucketEncryption(
   };
 }
 
-/** `BlockedEncryptionTypes` naming no type: `EncryptionType` absent or `[]`. */
+/**
+ * `BlockedEncryptionTypes` naming no type: `EncryptionType` absent, `null`
+ * (read as absent, go-to-k/cdkd#7868) or `[]`.
+ */
 function isEmptyBlockedEncryptionTypes(blocked: unknown): boolean {
-  if (typeof blocked !== 'object' || Array.isArray(blocked)) return false;
+  if (typeof blocked !== 'object' || blocked === null || Array.isArray(blocked)) return false;
   const types = (blocked as Record<string, unknown>)['EncryptionType'];
-  return types === undefined || (Array.isArray(types) && types.length === 0);
+  return types == null || (Array.isArray(types) && types.length === 0);
 }
 
 /** {@link parseBucketEncryption}'s result: the Put request minus `Bucket`. */
@@ -686,6 +706,20 @@ export function parseLoggingConfiguration(
     'AWS::S3::Bucket LoggingConfiguration'
   );
 
+  // An EMPTY `TargetObjectKeyFormat` (go-to-k/cdkd#7868) builds no key format
+  // below, so the bucket falls back to the flat format. CloudFormation's early
+  // validation refuses the template (it requires `SimplePrefix` or
+  // `PartitionedPrefix`), so refuse it; before the clearing branch, so the
+  // answer does not depend on the destination.
+  if (typeof loggingConfig === 'object' && loggingConfig !== null) {
+    refuseEmptyStruct(
+      'LoggingConfiguration.TargetObjectKeyFormat',
+      (loggingConfig as Record<string, unknown>)['TargetObjectKeyFormat'],
+      'LoggingConfiguration.TargetObjectKeyFormat',
+      onUnusable
+    );
+  }
+
   // S3 supports clearing logging by sending an empty BucketLoggingStatus
   // (no LoggingEnabled field). When loggingConfig is undefined or has no
   // DestinationBucketName, the clearing request is returned.
@@ -764,8 +798,25 @@ export async function sendLoggingConfiguration(
 export async function applyWebsiteConfiguration(
   this: S3BucketProvider,
   bucketName: string,
-  websiteConfig: Record<string, unknown>
+  websiteConfig: Record<string, unknown>,
+  // The state-replay downgrade (go-to-k/cdkd#7868).
+  onUnusable?: (message: string) => void
 ): Promise<void> {
+  await sendWebsiteConfiguration.call(
+    this,
+    bucketName,
+    parseWebsiteConfiguration(websiteConfig, onUnusable)
+  );
+}
+
+/**
+ * {@link applyWebsiteConfiguration}'s call-free half, which `create()`'s
+ * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7868).
+ */
+export function parseWebsiteConfiguration(
+  websiteConfig: Record<string, unknown>,
+  onUnusable?: (message: string) => void
+): ParsedWebsiteConfiguration {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sdkConfig: any = {};
 
@@ -789,9 +840,19 @@ export async function applyWebsiteConfiguration(
 
   const routingRules = websiteConfig['RoutingRules'] as Array<Record<string, unknown>> | undefined;
   if (routingRules && Array.isArray(routingRules)) {
-    sdkConfig['RoutingRules'] = routingRules.map((rule) => {
+    sdkConfig['RoutingRules'] = routingRules.map((rule, index) => {
       const condition = rule['RoutingRuleCondition'] as Record<string, unknown> | undefined;
       const redirect = rule['RedirectRule'] as Record<string, unknown> | undefined;
+      // An EMPTY `RedirectRule` (go-to-k/cdkd#7868): S3 accepts the empty
+      // `Redirect` element from cdkd, while CloudFormation refuses the
+      // template ("At least one of [HostName, ...] needs to be specified")
+      // and the live rule stays.
+      refuseEmptyStruct(
+        'WebsiteConfiguration.RoutingRules[].RedirectRule',
+        redirect,
+        `WebsiteConfiguration.RoutingRules[${index}].RedirectRule`,
+        onUnusable
+      );
       return {
         Condition: condition
           ? {
@@ -813,13 +874,19 @@ export async function applyWebsiteConfiguration(
       };
     });
   }
+  return { WebsiteConfiguration: sdkConfig };
+}
 
-  await this.s3Client.send(
-    new PutBucketWebsiteCommand({
-      Bucket: bucketName,
-      WebsiteConfiguration: sdkConfig,
-    })
-  );
+/** {@link parseWebsiteConfiguration}'s result: the Put request minus `Bucket`. */
+export type ParsedWebsiteConfiguration = Omit<PutBucketWebsiteCommandInput, 'Bucket'>;
+
+/** {@link applyWebsiteConfiguration}'s send half. */
+export async function sendWebsiteConfiguration(
+  this: S3BucketProvider,
+  bucketName: string,
+  parsed: ParsedWebsiteConfiguration
+): Promise<void> {
+  await this.s3Client.send(new PutBucketWebsiteCommand({ Bucket: bucketName, ...parsed }));
   this.logger.debug(`Applied website configuration to bucket ${this.shown(bucketName)}`);
 }
 

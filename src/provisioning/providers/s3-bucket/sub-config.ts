@@ -18,7 +18,12 @@ import {
   putMetricsConfigurations,
   sendNotificationConfiguration,
 } from './apply-notification-analytics.js';
-import { sendLifecycleConfiguration, sendLoggingConfiguration } from './apply-lifecycle.js';
+import {
+  sendLifecycleConfiguration,
+  sendLoggingConfiguration,
+  sendWebsiteConfiguration,
+} from './apply-lifecycle.js';
+import { emptyStructRefusal } from './empty-structs.js';
 import {
   putIntelligentTieringConfigurations,
   putInventoryConfigurations,
@@ -286,7 +291,17 @@ export function versioningOrLoggingRefusal(
         'DestinationBucketName',
         '',
         'AWS::S3::Bucket LoggingConfiguration'
-      ) ?? configStringRefusal(logging, 'LogFilePrefix', '', 'AWS::S3::Bucket LoggingConfiguration')
+      ) ??
+      configStringRefusal(logging, 'LogFilePrefix', '', 'AWS::S3::Bucket LoggingConfiguration') ??
+      // The logging arm always passes a warn callback, so the no-write probe
+      // cannot raise this one (go-to-k/cdkd#7868).
+      (typeof logging === 'object' && logging !== null
+        ? emptyStructRefusal(
+            'LoggingConfiguration.TargetObjectKeyFormat',
+            (logging as Record<string, unknown>)['TargetObjectKeyFormat'],
+            'LoggingConfiguration.TargetObjectKeyFormat'
+          )
+        : undefined)
     );
   }
   return undefined;
@@ -702,9 +717,9 @@ export async function applyAllSubConfigsForCreate(
   }
 
   // Website
-  const websiteConfig = properties['WebsiteConfiguration'] as Record<string, unknown> | undefined;
-  if (websiteConfig) {
-    await this.applyWebsiteConfiguration(bucketName, websiteConfig);
+  // Parsed in the pre-flight (go-to-k/cdkd#7868).
+  if (plan.website !== undefined) {
+    await sendWebsiteConfiguration.call(this, bucketName, plan.website);
   }
 
   // Accelerate

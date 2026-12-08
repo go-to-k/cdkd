@@ -8269,6 +8269,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
   const TEMPLATE_KEY_EXPRESSIONS: ReadonlyArray<readonly [string, number, string]> = [
     // --- arm A: a template literal passed straight to .get/.set/.has/.add ---
     [
+      'src/provisioning/providers/s3-bucket/empty-structs.ts',
+      1,
+      '`${struct}.${member}`, a schema path looked up in the generated, read-only ' +
+        'NESTED_REQUIRED table (go-to-k/cdkd#7868); injective, since a schema segment holds ' +
+        'no `.`, and never a key anything is stored under',
+    ],
+    [
       'src/deployment/intrinsic-resolver/getatt-refusals.ts',
       2,
       '`${resourceType}.${attributeName}` membership in the closed, hand-measured ' +

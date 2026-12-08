@@ -32,6 +32,13 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  * Phase 2b (`CDKD_TEST_SUSPEND=true`, on top of the UPDATE token) suspends its
  * versioning while the never-applied flag stays declared: the bucket has no
  * Object Lock, so the suspend must reach S3, as in CloudFormation.
+ *
+ * go-to-k/cdkd#7868: Phase 2c (`CDKD_TEST_EMPTY_RULE=true`, on top of the
+ * Phase 2b tokens) declares `Rule: {}`. CloudFormation refuses that template
+ * (S3 answers MalformedXML) and the retention stays; cdkd used to send the
+ * Put without a rule, which REMOVED the default retention. It is set on the
+ * L1 prop, and the `DefaultEventHold` override is left out of that phase,
+ * because the override would re-create `Rule.DefaultRetention`.
  */
 export class S3ObjectLockStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -46,23 +53,28 @@ export class S3ObjectLockStack extends cdk.Stack {
     const retentionDays = isUpdate ? 5 : 1;
     const eventHoldDays = isUpdate ? 3 : 1;
 
+    const emptyRule = process.env.CDKD_TEST_EMPTY_RULE === 'true';
     const bucket = new s3.CfnBucket(this, 'Bucket', {
       bucketName: `cdkd-objectlock-test-${cdk.Stack.of(this).account}`,
       objectLockEnabled: true,
       objectLockConfiguration: {
         objectLockEnabled: 'Enabled',
-        rule: {
-          defaultRetention: {
-            mode: 'GOVERNANCE',
-            days: retentionDays,
-          },
-        },
+        rule: emptyRule
+          ? {}
+          : {
+              defaultRetention: {
+                mode: 'GOVERNANCE',
+                days: retentionDays,
+              },
+            },
       },
     });
-    bucket.addPropertyOverride(
-      'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold.Days',
-      eventHoldDays
-    );
+    if (!emptyRule) {
+      bucket.addPropertyOverride(
+        'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold.Days',
+        eventHoldDays
+      );
+    }
     bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     new cdk.CfnOutput(this, 'BucketName', { value: bucket.ref });

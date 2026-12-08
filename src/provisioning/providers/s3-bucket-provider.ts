@@ -445,9 +445,11 @@ export class S3BucketProvider implements ResourceProvider {
   }
   applyWebsiteConfiguration(
     bucketName: string,
-    websiteConfig: Record<string, unknown>
+    websiteConfig: Record<string, unknown>,
+    // The state-replay downgrade (go-to-k/cdkd#7868).
+    onUnusable?: (message: string) => void
   ): Promise<void> {
-    return applyWebsiteConfiguration.call(this, bucketName, websiteConfig);
+    return applyWebsiteConfiguration.call(this, bucketName, websiteConfig, onUnusable);
   }
   applyAccelerateConfiguration(bucketName: string, config: Record<string, unknown>): Promise<void> {
     return applyAccelerateConfiguration.call(this, bucketName, config);

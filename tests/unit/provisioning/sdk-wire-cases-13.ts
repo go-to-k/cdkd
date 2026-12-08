@@ -1133,6 +1133,28 @@ const S3_EMPTY_BLOCKED_ENCRYPTION_TYPES: Throw = {
   says: /BlockedEncryptionTypes must contain at least one EncryptionType/,
 };
 
+/** Removing a struct's last member leaves `{}`, which CloudFormation refuses (#7868). */
+const S3_EMPTY_STRUCT = (struct: string): Throw => ({
+  why: `${struct} left empty is refused by CloudFormation, and sent empty it would remove the live setting, so the provider refuses it before any call (#7868, ${S3_SRC})`,
+  says: new RegExp(`${struct.replace(/[.[\]]/g, '\\$&')} is empty: it declares none of`),
+});
+
+/** The `{}` removals both object-lock / key-format shapes reach (#7868). */
+const S3_EMPTY_STRUCT_THROWS = (holdMember: string, keyFormat: string): Record<string, Throw> =>
+  Object.fromEntries(
+    ['create', 'update-remove'].flatMap((d) => [
+      [`${d}:ObjectLockConfiguration.Rule.DefaultRetention`, S3_EMPTY_STRUCT('ObjectLockConfiguration.Rule')],
+      [
+        `${d}:ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold.${holdMember}`,
+        S3_EMPTY_STRUCT('ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold'),
+      ],
+      [
+        `${d}:LoggingConfiguration.TargetObjectKeyFormat.${keyFormat}`,
+        S3_EMPTY_STRUCT('LoggingConfiguration.TargetObjectKeyFormat'),
+      ],
+    ])
+  );
+
 const FULL: Bag = {
   BucketName: S3_BUCKET,
   ObjectLockEnabled: true,
@@ -1642,6 +1664,26 @@ const BUCKET_CASE: TypeCase = {
             ]),
           ])
         ),
+        ...S3_EMPTY_STRUCT_THROWS('Days', 'PartitionedPrefix'),
+        ...Object.fromEntries(
+          ['create', 'update-remove'].flatMap((d) =>
+            ['ReplicaModifications', 'SseKmsEncryptedObjects'].map((member) => [
+              `${d}:ReplicationConfiguration.Rules.0.SourceSelectionCriteria.${member}.Status`,
+              {
+                why: `${member}.Status is CloudFormation-required; without it the builder dropped the member and S3 reset it, so the provider refuses it before any call (#7868, ${S3_SRC})`,
+                says: new RegExp(
+                  `SourceSelectionCriteria\\.${member} has no Status`
+                ),
+              },
+            ])
+          )
+        ),
+        ...Object.fromEntries(
+          ['create', 'update-remove'].map((d) => [
+            `${d}:WebsiteConfiguration.RoutingRules.1.RedirectRule.ReplaceKeyWith`,
+            S3_EMPTY_STRUCT('WebsiteConfiguration.RoutingRules[1].RedirectRule'),
+          ])
+        ),
       },
     },
     {
@@ -1698,10 +1740,21 @@ const BUCKET_CASE: TypeCase = {
     {
       name: 'the alternative shapes',
       bag: fresh(ALT),
-      expectedSilent: { ...S3_NESTED_LOCK_SILENT },
+      expectedSilent: {
+        ...S3_NESTED_LOCK_SILENT,
+        // SimplePrefix has no member, so it has no value to vary, and its
+        // parent left empty is refused (#7868).
+        ...Object.fromEntries(
+          ['create-vary', 'update-vary'].map((d) => [
+            `${d}:LoggingConfiguration.TargetObjectKeyFormat.SimplePrefix`,
+            `SimplePrefix is an empty struct with no value to vary; varying it away empties TargetObjectKeyFormat, which the provider refuses as CloudFormation does (#7868, ${S3_SRC})`,
+          ])
+        ),
+      },
       expectedRemovalThrows: {
         'create:ReplicationConfiguration.Rules.0.Destination': S3_REPLICATION_DESTINATION,
         'update-remove:ReplicationConfiguration.Rules.0.Destination': S3_REPLICATION_DESTINATION,
+        ...S3_EMPTY_STRUCT_THROWS('Years', 'SimplePrefix'),
       },
     },
   ],
