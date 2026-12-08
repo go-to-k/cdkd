@@ -351,6 +351,10 @@ describe('the population is every required-free object struct of the schema', ()
         .sort();
       expect(children.length).toBeGreaterThan(0);
       expect([...verdict.members].sort()).toEqual(children);
+      const objectChildren = children.filter(
+        (child) => schema.propertyShapes[`${path}.${child}`] === 'object'
+      );
+      expect([...verdict.objectMembers].sort()).toEqual(objectChildren);
     }
   });
 
@@ -419,6 +423,21 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))(
       await expect(create(variant)).rejects.toThrow(located(path));
       expect(writes()).toEqual([]);
     });
+
+    // An object-typed MEMBER that is not an object indexes to `undefined`
+    // in the builder too, so the struct reaches S3 empty or is left out.
+    const objectMembers = verdict.kind === 'refuse' ? verdict.objectMembers : [];
+    describe.each(objectMembers.flatMap((member) => [false, 0, '', 'x'].map((v) => [member, v])))(
+      'an object member %s set to a non-object (%j)',
+      (member, memberValue) => {
+        it('is refused on a template-path update and create, before any write', async () => {
+          const variant = withStruct(row, path, { [member as string]: memberValue });
+          await expect(update(variant)).rejects.toThrow(located(path));
+          await expect(create(variant)).rejects.toThrow(located(path));
+          expect(writes()).toEqual([]);
+        });
+      }
+    );
 
     // A non-object reads no member either, so it reached S3 as the empty
     // struct or was left out. CloudFormation refuses it by schema.

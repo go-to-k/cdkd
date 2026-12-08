@@ -49,6 +49,8 @@ export type EmptyStructVerdict =
       readonly kind: 'refuse';
       /** Every member the schema gives the struct. */
       readonly members: readonly string[];
+      /** The members the schema types as objects. */
+      readonly objectMembers: readonly string[];
       readonly evidence: string;
       readonly cfnRefusal: string;
     }
@@ -82,6 +84,7 @@ const VERDICT_ROWS = [
     {
       kind: 'refuse',
       members: ['EncryptionType'],
+      objectMembers: [],
       evidence: '#7775',
       cfnRefusal: 'it must contain at least one encryption type',
     },
@@ -99,6 +102,7 @@ const VERDICT_ROWS = [
     {
       kind: 'refuse',
       members: ['PartitionedPrefix', 'SimplePrefix'],
+      objectMembers: ['PartitionedPrefix', 'SimplePrefix'],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'its early validation requires SimplePrefix or PartitionedPrefix',
     },
@@ -129,6 +133,7 @@ const VERDICT_ROWS = [
     {
       kind: 'refuse',
       members: ['ObjectLockEnabled', 'Rule'],
+      objectMembers: ['Rule'],
       evidence: `${A_B}: cdkd removed the default retention`,
       cfnRefusal: 'S3 answers MalformedXML',
     },
@@ -138,6 +143,7 @@ const VERDICT_ROWS = [
     {
       kind: 'refuse',
       members: ['DefaultRetention'],
+      objectMembers: ['DefaultRetention'],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'S3 answers MalformedXML',
     },
@@ -154,6 +160,7 @@ const VERDICT_ROWS = [
     {
       kind: 'refuse',
       members: ['Days', 'Years'],
+      objectMembers: [],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'S3 answers MalformedXML',
     },
@@ -198,6 +205,7 @@ const VERDICT_ROWS = [
     {
       kind: 'refuse',
       members: ['ReplicaModifications', 'SseKmsEncryptedObjects'],
+      objectMembers: ['ReplicaModifications', 'SseKmsEncryptedObjects'],
       evidence: '#7868 (#7683 batch 7)',
       cfnRefusal: 'S3 answers "SourceSelectionCriteria cannot be empty"',
     },
@@ -220,6 +228,7 @@ const VERDICT_ROWS = [
         'ReplaceKeyPrefixWith',
         'ReplaceKeyWith',
       ],
+      objectMembers: [],
       evidence: `${A_B}: cdkd applied an empty Redirect`,
       cfnRefusal:
         'its handler requires one of HostName, HttpRedirectCode, Protocol, ReplaceKeyPrefixWith, ReplaceKeyWith',
@@ -258,16 +267,26 @@ function refusedVerdict(
 }
 
 /**
- * A plain object declaring none of `members` with a value: `{}`, but also a
- * struct holding only an unknown key (a typo in an `addPropertyOverride`) or
- * a `null` member. The builders read only the schema's members, so each of
- * those reaches S3 as the empty struct; CloudFormation refuses all of them
- * (the schema allows no other property).
+ * A plain object declaring none of `members` with a value the builder can
+ * read: `{}`, but also a struct holding only an unknown key (a typo in an
+ * `addPropertyOverride`), a `null` member, or a member of `objectMembers`
+ * that is not a plain object (`DefaultRetention: false`). The builders read
+ * only the schema's members, and index a non-object one to `undefined`, so
+ * each of those reaches S3 as the empty struct or is left out;
+ * CloudFormation refuses all of them by schema.
  */
-export function declaresNoMember(value: unknown, members: readonly string[]): boolean {
+export function declaresNoMember(
+  value: unknown,
+  members: readonly string[],
+  objectMembers: readonly string[] = []
+): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const struct = value as Record<string, unknown>;
-  return members.every((member) => struct[member] == null);
+  return members.every((member) => {
+    const declared = struct[member];
+    if (declared == null) return true;
+    return objectMembers.includes(member) && isNonObjectStruct(declared);
+  });
 }
 
 /**
@@ -300,8 +319,8 @@ export function emptyStructRefusal(
   const verdict = refusedVerdict(struct);
   const problem = isNonObjectStruct(value)
     ? `is not an object (got ${shapeOf(value)})`
-    : declaresNoMember(value, verdict.members)
-      ? `is empty: it declares none of ${verdict.members.join(', ')}`
+    : declaresNoMember(value, verdict.members, verdict.objectMembers)
+      ? `is empty: it declares none of ${verdict.members.join(', ')} (an object member must be an object)`
       : undefined;
   if (problem === undefined) return undefined;
   return (
