@@ -135,14 +135,14 @@ teardown): work inside it, or re-install one calling the original
 
 **When the audit is a MEASUREMENT, the sample's shape is the finding** — run it
 on a KNOWN-dirty case before trusting a zero; deploy each type CDK-DEFAULT, no
-optional names (#6676: a named DataSync task hid `Name: ""`). Watch for newest-N
-not the RANGE, one global needle where each subject spells its own, and
-`--query 'length(...)'` (per PAGE). #7683 A/Bs remove ONE member per v2 step:
-CFn rolls back the whole update on one refusal (#7777). A struct whose ONLY
-member is optional is v2 `{}`, as dropping it measures the top-level row (#7770).
-Record a refusal only from a cdkd log with AWS's error: dropping a
-required member fails `CfnInclude`'s synth, never reaching cdkd, so the parent
-greps all lanes' logs for `CfnSynthesisError` (#7810).
+optional names (#6676). Watch for newest-N not the RANGE, one needle for
+subjects spelling their own, `--query 'length(...)'` (per PAGE). #7683 A/Bs drop
+ONE member per v2 step (CFn rolls back on one refusal, #7777; a sole optional
+member is v2 `{}`, #7770). Record a refusal only from a cdkd log with AWS's
+error (a dropped required member fails `CfnInclude`'s synth: grep logs for
+`CfnSynthesisError`, #7810). The harness pins a CURRENT `aws-cdk-lib` and
+asserts synthesized Properties == input after EVERY synth: a stale L1 drops
+unknown nested members (4 false-DECISION lanes, #7883).
 
 ### 5-e. Mutation probes
 

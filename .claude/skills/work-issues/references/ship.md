@@ -53,23 +53,22 @@ it (#5245); the `.live` Monitor below is the only progress signal. Its brief
 exits — a no-edit brief still names the ledger row it owes (#6332); while the
 lane's branch holds UNPUSHED commits the runner commits nothing and writes the
 rows to `<scratch>/integ-<PR>.rows` by step 11's `printf` alone (TAB-joined,
-the MEASURED `duration_s`: a space-joined name or a `0` fails the normalize at
-merge, #6852 run); the parent appends them per `/run-integ` step 11 (normalize,
+the MEASURED `duration_s`: a space-joined name or `0` fails the merge-time
+normalize, #6852); the parent appends them per `/run-integ` step 11 (normalize,
 commit) after its own push (#6610) —
 names only fixtures `ls tests/integration/` lists in the PR's OWN repo, PASTES `/run-integ` step 5's block
-with its `<region>` / `<bucket>` filled — PASTES, never names: launchers dropped
-`STATE_BUCKET` four times, and a brief naming the block a fifth (#5150; #6852 and #7538 runs) —
+with its `<region>` / `<bucket>` filled — PASTES, never names
+(`STATE_BUCKET` dropped five times, #5150, #6852, #7538) —
 for the runner to run AS WRITTEN and UNWRAPPED in ONE launch call per fixture (its `wait` works only in the
 shell that ran the `&`), never step 5's SET loop (zsh leaves `set -- $p` unsplit;
 the brief QUOTES this ban, #6438) under the budget the PARENT computed with that block, named per
 fixture in the brief (never the runner's own, #5657), take each
 verdict from that fixture's stdout file's `verify.sh rc=` line
 (#5519), wait on ONE command exiting with that PID — hand back only after
-every wait it started (integ, rx, CI) exits, re-sent repeatedly in the #7506
-run — and stop every
+every wait it started (integ, rx, CI) exits (#7506) — and stop every
 background Monitor before the final report (#5413), bans attribution
 lines in the ledger commit (#5104), sets no env var beyond `AWS_REGION`,
-`STATE_BUCKET` and what the fixture's `verify.sh` header documents, relaunches (stdout under a NEW name, `.run2.log`; never `rm` by glob)
+`STATE_BUCKET` and what the fixture's `verify.sh` header documents, keeps logs, scripts in a lane-unique `<scratch>/<lane>/` (#7883: two runners shared `run1.log`), relaunches (stdout under a NEW name, `.run2.log`; never `rm` by glob)
 only after `pgrep -f verify.sh`
 plus each PID's cwd (`lsof -a -p <pid> -d cwd`) shows no `tests/integration/<fixture>` (#5695), and STOPs on an unreadable state record (`/run-integ` step 7). A FAIL names the file EMITTING its message (`grep -rlF` a `${}`-free fragment over `src/`
 and the fixture): the PR is blamed when that file is in its diff — unless that file
@@ -78,7 +77,7 @@ only WRAPS an AWS error code, naming the call, not the cause (AWS's text: CloudT
 create/delete sequence for that resource decides blamed vs cleared (a race
 already on `main`, #5744) — cleared when the grep hits only outside the diff,
 else UNATTRIBUTED (#4981). Size it for ONE context (§8-d probe alone, then
-fixture batches), each run's fixture,
+batches), each run's fixture,
 `pid=<N>` (bare digits), log, state
 prefix appended as a line to `<scratch>/integ-<PR>.live` at launch. BEFORE
 dispatching, the PARENT runs `/run-integ` step 4's live-lock check and lists
