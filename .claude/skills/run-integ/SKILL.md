@@ -45,7 +45,7 @@ verify, clean up.
 
 4. **Pre-flight orphan scan** (mandatory): a prior run killed mid-deploy leaves
    orphans the deploy's CREATE collides with. First run `aws cloudcontrol
-   list-resources --type-name AWS::IAM::Role --max-results 1`: `aws login` keys
+   list-resources --type-name AWS::IAM::Role --max-results 1 --region us-east-1`: `aws login` keys
    lose Cloud Control ~24 h in while STS works (#7866); on "security token ...
    invalid", ask for `aws-relogin`. **Pick the region first**: `us-east-1`,
    unless `verify.sh`'s header names a constraint; its last ledger note shows a
@@ -57,8 +57,8 @@ verify, clean up.
    gc refuses while ANY stack holds a lock, its batch-mates' included. So does
    `custom-resource-provider` (go-to-k/cdkd#5752): its Arm D needs ITS deploy
    to add the state bucket's lifecycle rule, which any Lambda-backed custom
-   resource in the set (`autoDeleteObjects` included) adds first. Steps 4-7 use
-   the fixture's region in every scan and command. Synth first (stack name, resource
+   resource in the set adds first. Steps 4-7 use
+   the fixture's region in every scan, command and `AWS_REGION`. Synth first (stack name, resource
    types), then scan:
 
    ```bash
