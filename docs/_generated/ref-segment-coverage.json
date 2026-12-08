@@ -4,11 +4,11 @@
     "types": 353,
     "mapped": 64,
     "compound": 201,
-    "no-ref": 40,
+    "no-ref": 41,
     "not-a-segment": 7,
     "physical-id": 6,
     "unverified": 34,
-    "gap": 1
+    "gap": 0
   },
   "types": [
     {
@@ -2270,7 +2270,8 @@
         "CatalogId",
         "UniqueId"
       ],
-      "status": "gap"
+      "status": "no-ref",
+      "detail": "docs: Return values documents Fn::GetAtt only, no Ref"
     },
     {
       "resourceType": "AWS::LakeFormation::PrincipalPermissions",
