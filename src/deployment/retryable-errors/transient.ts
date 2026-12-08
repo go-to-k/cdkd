@@ -6,8 +6,8 @@ import {
   isThrottlingError,
   hasRedactedCause,
 } from './marks.js';
+import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from './dependent-release.js';
 import {
-  DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS,
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
   RESOURCE_POLICY_PRINCIPAL_PATTERNS,
