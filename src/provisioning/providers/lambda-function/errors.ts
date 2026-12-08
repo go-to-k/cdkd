@@ -55,7 +55,9 @@ export function wrapMaskedError(
   // cannot throw on an unconvertible value (go-to-k/cdkd#3361).
   const raw = failure.detail;
   // A failed waiter's payload is withheld in the caught error itself.
-  const text = withholdWaiterPayload(error, log.mask)?.masked ?? log.mask(raw);
+  const text =
+    withholdWaiterPayload(error, log.mask, (line) => this.logger.debug(line))?.masked ??
+    log.mask(raw);
   const wrapped = build(text);
   return text === raw ? wrapped : markRedactedCause(wrapped);
 }

@@ -4,7 +4,7 @@ import {
   DescribeDeliveryStreamCommand,
   type DescribeDeliveryStreamCommandOutput,
 } from '@aws-sdk/client-firehose';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
@@ -176,11 +176,20 @@ export async function waitForActive(
         return;
       }
       if (last !== undefined && last.endsWith('_FAILED')) {
+        // go-to-k/cdkd#7864: AWS's Details to debug, its Type code into the
+        // message (#2319).
         const failure = description?.FailureDescription;
+        const reason = describeAwsStatusReason(
+          { code: failure?.Type, message: failure?.Details },
+          ''
+        );
+        if (reason.redacted) {
+          this.logger.debug(mask(`Firehose ${logicalId} FailureDescription: ${reason.detail}`));
+        }
         throw markNonRetryable(
           new ProvisioningError(
             `Firehose delivery stream ${logicalId} did not become ACTIVE: AWS reports ${last}` +
-              (failure ? ` (${mask(`${failure.Type ?? ''}: ${failure.Details ?? ''}`)})` : ''),
+              (reason.redacted ? `. ${reason.summary}` : failure?.Type ? ` (${failure.Type})` : ''),
             resourceType,
             logicalId,
             streamName

@@ -12,6 +12,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import {
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
@@ -221,12 +222,23 @@ export async function waitForEncryption(
       last = enc?.Status;
       if (last !== undefined && last === inProgress) sawInProgress = true;
       if (failed !== undefined && last === failed && (sawInProgress || !opts.staleFailure)) {
+        // go-to-k/cdkd#7864: AWS's Details to debug, its Type code into the
+        // message (#2319).
         const failure = enc?.FailureDescription;
+        const reason = describeAwsStatusReason(
+          { code: failure?.Type, message: failure?.Details },
+          ''
+        );
+        if (reason.redacted) {
+          this.logger.debug(
+            mask(`Firehose ${logicalId} encryption FailureDescription: ${reason.detail}`)
+          );
+        }
         const terminal = markNonRetryable(
           new ProvisioningError(
             `Failed to ${what} encryption on Firehose delivery stream ${logicalId}: AWS reports ` +
               `${failed}` +
-              (failure ? ` (${mask(`${failure.Type ?? ''}: ${failure.Details ?? ''}`)})` : ''),
+              (reason.redacted ? `. ${reason.summary}` : failure?.Type ? ` (${failure.Type})` : ''),
             resourceType,
             logicalId,
             physicalId

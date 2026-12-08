@@ -25,6 +25,7 @@ import type {
   ResourceUpdateResult,
 } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { deferReadiness } from '../../deferred-readiness.js';
@@ -647,9 +648,23 @@ export async function pollNatGateway(
         gateway.State === 'deleted' ||
         gateway.State === 'failed'
       ) {
+        // go-to-k/cdkd#7864: a failed gateway's reason goes to debug, its
+        // machine code into the message (#2319).
+        const reason = describeAwsStatusReason(
+          { code: gateway?.FailureCode, message: gateway?.FailureMessage },
+          ''
+        );
+        if (reason.redacted) {
+          this.logger.debug(safeMsg`NatGateway ${physicalId} failure: ${reason.detail}`);
+        }
         throw markNonRetryable(
           new ProvisioningError(
-            `NatGateway ${logicalId} (${physicalId}) is ${gateway?.State ?? 'no longer returned by DescribeNatGateways'}, so cdkd stopped waiting for ${what}`,
+            `NatGateway ${logicalId} (${physicalId}) is ${gateway?.State ?? 'no longer returned by DescribeNatGateways'}, so cdkd stopped waiting for ${what}` +
+              (reason.redacted
+                ? `. ${reason.summary}`
+                : gateway?.FailureCode
+                  ? safeMsg` (FailureCode ${gateway.FailureCode})`
+                  : ''),
             resourceType,
             logicalId,
             physicalId

@@ -541,7 +541,9 @@ export async function applyPostCreateConfig(
     // (`describeLambdaWaiterFailure`).
     const failure = describeAwsFailure(error);
     const rawMessage = failure.detail;
-    const withheld = failure.redacted ? undefined : withholdWaiterPayload(error, log.mask);
+    const withheld = failure.redacted
+      ? undefined
+      : withholdWaiterPayload(error, log.mask, (line) => this.logger.debug(line));
     const message = failure.redacted
       ? log.mask(failure.summary)
       : (withheld?.masked ?? log.mask(rawMessage));
@@ -551,7 +553,7 @@ export async function applyPostCreateConfig(
     // is built from the UNMASKED described text.
     this.logger.warn(
       log.mask(
-        `${warnHead}${failure.redacted ? failure.summary : (withheld?.described ?? rawMessage)} — deleting partially-created function to maintain atomicity`
+        `${warnHead}${failure.redacted ? failure.summary : (withheld?.masked ?? rawMessage)} — deleting partially-created function to maintain atomicity`
       )
     );
     // The cleanup delete is RETRIED on a still-settling function. When the

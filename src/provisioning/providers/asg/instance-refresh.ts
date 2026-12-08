@@ -6,7 +6,7 @@ import {
   StartInstanceRefreshCommand,
   type RefreshPreferences,
 } from '@aws-sdk/client-auto-scaling';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
   isRetryableTransientError,
@@ -542,10 +542,12 @@ export async function runInstanceRefresh(
         cause
       );
     }
-    throw wrapRefreshError(
-      `could not start the instance refresh: ${describeAwsFailure(error).detail}`,
-      cause
+    // go-to-k/cdkd#7864: `detail` is debug-only (#2319).
+    const failure = describeAwsFailure(error);
+    provider.logger.debug(
+      mask(`AutoScalingGroup ${logicalId} StartInstanceRefresh failed: ${failure.detail}`)
     );
+    throw wrapRefreshError(`could not start the instance refresh: ${failure.summary}`, cause);
   }
   provider.startedRefreshes.set(physicalId, refreshId);
   provider.logger.info(
@@ -595,8 +597,14 @@ export async function runInstanceRefresh(
           try {
             await signals.awaitAll((preferences.InstanceWarmup ?? 300) * 1000);
           } catch (error) {
+            // go-to-k/cdkd#7864: `detail` is debug-only (#2319).
+            const failure = describeAwsFailure(error);
+            provider.logger.debug(
+              mask(`AutoScalingGroup ${logicalId} signal wait failed: ${failure.detail}`)
+            );
             throw wrapRefreshError(
-              `the replaced instances' WaitOnResourceSignals signals: ${describeAwsFailure(error).detail}`
+              `the replaced instances' WaitOnResourceSignals signals: ${failure.summary}`,
+              error instanceof Error ? error : undefined
             );
           }
         }
@@ -608,8 +616,17 @@ export async function runInstanceRefresh(
         throw wrapRefreshError(`instance refresh ${refreshId} stopped: ${signalFailure}`);
       }
       if (read.status !== undefined && !ACTIVE_STATUSES.has(read.status)) {
+        // go-to-k/cdkd#7864: AWS's StatusReason to debug (#2319).
+        const reason = describeAwsStatusReason({ message: read.reason }, '');
+        if (reason.redacted) {
+          provider.logger.debug(
+            mask(
+              `AutoScalingGroup ${logicalId} refresh ${refreshId} StatusReason: ${reason.detail}`
+            )
+          );
+        }
         throw wrapRefreshError(
-          `instance refresh ${refreshId} ended ${read.status}${read.reason ? `: ${read.reason}` : ''}`
+          `instance refresh ${refreshId} ended ${read.status}${reason.redacted ? `. ${reason.summary}` : ''}`
         );
       }
     }

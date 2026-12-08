@@ -229,14 +229,23 @@ export async function waitForOwnCapacityProviderPut(
     FAILED_ATTACHMENT.test(a.status ?? '')
   );
   const failedTouched = failedAll.filter((a) => a.id !== undefined && touched.has(a.id));
-  const failed = (failedTouched.length > 0 ? failedTouched : failedAll).map((a) => {
-    const details = (a.details ?? []).map((d) => `${d.name ?? '?'}=${d.value ?? ''}`).join(', ');
-    return `${a.type ?? 'attachment'} ${a.id ?? ''} ${a.status ?? ''}${details ? ` (${details})` : ''}`.trim();
-  });
-  const reason = failed.length > 0 ? `: ${log.mask(failed.join('; '))}` : '';
+  const shown = failedTouched.length > 0 ? failedTouched : failedAll;
+  // go-to-k/cdkd#7864: each attachment's type, id and status name it in the
+  // message; AWS's `details` go to debug (#2319).
+  const named = shown.map((a) =>
+    `${a.type ?? 'attachment'} ${a.id ?? ''} ${a.status ?? ''}`.trim()
+  );
+  const details = shown
+    .map((a) => (a.details ?? []).map((d) => `${d.name ?? '?'}=${d.value ?? ''}`).join(', '))
+    .filter((d) => d !== '');
+  const reason = describeAwsStatusReason({ message: details.join('; ') }, '');
+  if (reason.redacted) {
+    log.debug(`ECS cluster ${log.value(cluster)} failed attachment details: ${reason.detail}`);
+  }
+  const list = named.length > 0 ? `: ${log.mask(named.join('; '))}` : '';
   throw markNonRetryable(
     new ProvisioningError(
-      `ECS cluster ${logicalIdShown(logicalId)} (${log.value(cluster)}): PutClusterCapacityProviders ended with the capacity provider attachments UPDATE_FAILED${reason}. ` +
+      `ECS cluster ${logicalIdShown(logicalId)} (${log.value(cluster)}): PutClusterCapacityProviders ended with the capacity provider attachments UPDATE_FAILED${list}${reason.redacted ? `. ${reason.summary.trim().replace(/\.$/, '')}` : ''}. ` +
         'Check the capacity providers the template names (an Auto Scaling group provider needs its group and the ECS service-linked role), fix them, then re-run.',
       CLUSTER_TYPE,
       logicalId,

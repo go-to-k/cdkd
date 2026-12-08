@@ -23,7 +23,7 @@ import {
   isRetryableTransientError,
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
@@ -112,14 +112,17 @@ export async function waitForRuntimeReady(
       status = runtime.status;
       if (status === 'READY') return runtime;
       if (status === 'CREATE_FAILED' || status === 'UPDATE_FAILED') {
-        deps.debug(
-          mask(`Runtime ${agentRuntimeId} failureReason: ${runtime.failureReason ?? '(none)'}`)
+        // go-to-k/cdkd#7864: a failed create is retired right after this
+        // throw, so the message must not send the user to GetAgentRuntime;
+        // AWS's reason is in the debug output (#2319).
+        const reason = describeAwsStatusReason(
+          { message: runtime.failureReason },
+          'AWS reported no failureReason.'
         );
-        throw markNonRetryable(
-          failure(
-            `entered ${status} during ${operation}; its failureReason (GetAgentRuntime) says why`
-          )
-        );
+        if (reason.redacted) {
+          deps.debug(mask(`Runtime ${agentRuntimeId} failureReason: ${reason.detail}`));
+        }
+        throw markNonRetryable(failure(`entered ${status} during ${operation}. ${reason.summary}`));
       }
       if (status === undefined || !IN_FLIGHT.has(status)) {
         throw markNonRetryable(
@@ -208,33 +211,41 @@ export async function waitForRuntimeGoneAfterDelete(
   logicalId: string,
   resourceType: string
 ): Promise<void> {
+  // The last read's failureReason, for the DELETE_FAILED message (#7864).
+  let failureReason: string | undefined;
   await waitForGoneAfterDelete({
     what: `BedrockAgentCore Runtime ${agentRuntimeId}`,
     resourceType,
     describe: async () => {
       try {
-        return (
-          (
-            (await deps.client.send(
-              new GetAgentRuntimeCommand({ agentRuntimeId })
-            )) as GetAgentRuntimeCommandOutput
-          ).status ?? 'DELETING'
-        );
+        const runtime = (await deps.client.send(
+          new GetAgentRuntimeCommand({ agentRuntimeId })
+        )) as GetAgentRuntimeCommandOutput;
+        failureReason = runtime.failureReason;
+        return runtime.status ?? 'DELETING';
       } catch (error) {
         if (error instanceof ResourceNotFoundException) return undefined;
         throw error;
       }
     },
-    failedStatus: (status) =>
-      status === 'DELETE_FAILED'
-        ? new ProvisioningError(
-            `BedrockAgentCore Runtime ${logicalId} (${agentRuntimeId}) reached DELETE_FAILED after ` +
-              `its delete was accepted; AWS will not finish the delete on its own, so cdkd keeps its record`,
-            resourceType,
-            logicalId,
-            agentRuntimeId
-          )
-        : undefined,
+    failedStatus: (status) => {
+      if (status !== 'DELETE_FAILED') return undefined;
+      const reason = describeAwsStatusReason(
+        { message: failureReason },
+        'AWS reported no failureReason.'
+      );
+      if (reason.redacted) {
+        deps.debug(`Runtime ${agentRuntimeId} failureReason: ${reason.detail}`);
+      }
+      return new ProvisioningError(
+        `BedrockAgentCore Runtime ${logicalId} (${agentRuntimeId}) reached DELETE_FAILED after ` +
+          `its delete was accepted; AWS will not finish the delete on its own, so cdkd keeps its record. ` +
+          reason.summary,
+        resourceType,
+        logicalId,
+        agentRuntimeId
+      );
+    },
     logger: deps.logger,
     pollIntervalMs: RUNTIME_WAIT_POLL_MS,
     maxWaitMs: RUNTIME_DELETE_MAX_WAIT_MS,

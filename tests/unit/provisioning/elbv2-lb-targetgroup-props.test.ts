@@ -348,7 +348,7 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
           MinimumLoadBalancerCapacity: { CapacityUnits: 100 },
           EnableCapacityReservationProvisionStabilize: true,
         })
-      ).rejects.toThrow('InsufficientCapacity');
+      ).rejects.toThrow(/failed in us-east-1a\. Re-run with --verbose/);
 
       // Best-effort partial-create cleanup fired.
       expect(callsOf('DeleteLoadBalancerCommand')).toHaveLength(1);

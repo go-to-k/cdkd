@@ -11,6 +11,7 @@ import {
   DescribeTargetHealthCommand,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
+import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 // The ELBv2 method bodies live in `src/provisioning/providers/elbv2/*.ts`; the
@@ -124,6 +125,22 @@ describe('ELBv2Provider delegators hand each argument to the moved body', () => 
     expect(inputsOf(sent, DescribeCapacityReservationCommand)).toEqual([
       { LoadBalancerArn: LB_ARN },
     ]);
+  });
+
+  it('waitForCapacityReservationProvisioned keeps the zone State.Reason out of the message, at debug (go-to-k/cdkd#7864)', async () => {
+    const { provider } = providerWith(async () => ({
+      CapacityReservationState: [
+        { AvailabilityZone: 'us-east-1a', State: { Code: 'failed', Reason: 'aws-reason-7864' } },
+      ],
+    }));
+    const debug = vi.spyOn((provider as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug');
+    const error = await provider
+      .waitForCapacityReservationProvisioned(LB_ARN, 'MyLb')
+      .catch((e: unknown) => e);
+    expect((error as Error).message).toMatch(/Capacity reservation for MyLb failed in us-east-1a/);
+    expect((error as Error).message).not.toContain('aws-reason-7864');
+    expect((error as Error).message).toContain(VERBOSE_POINTER);
+    expect(debug.mock.calls.map((c) => String(c[0])).join('\n')).toContain('aws-reason-7864');
   });
 
   it('convertActions returns the declared actions', () => {

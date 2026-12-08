@@ -478,6 +478,21 @@ describe('ACMCertificateProvider', () => {
       ).rejects.toThrow(/VALIDATION_TIMED_OUT/);
     });
 
+    it('names the FailureReason enum in a terminal-status message (go-to-k/cdkd#7864)', async () => {
+      process.env['CDKD_NO_WAIT'] = '';
+      mockSend.mockResolvedValueOnce({ CertificateArn: ARN });
+      mockSend.mockResolvedValueOnce({
+        Certificate: { Status: 'FAILED', FailureReason: 'CAA_ERROR' },
+      });
+
+      await expect(
+        provider.create('MyCert', 'AWS::CertificateManager::Certificate', {
+          DomainName: 'example.com',
+          ValidationMethod: 'DNS',
+        })
+      ).rejects.toThrow(/entered terminal status FAILED during validation \(FailureReason CAA_ERROR\)\./);
+    });
+
     it.each(['FAILED', 'INACTIVE', 'REVOKED', 'EXPIRED'] as const)(
       'throws when status is terminal: %s',
       async (status) => {

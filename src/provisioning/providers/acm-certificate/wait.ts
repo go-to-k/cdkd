@@ -87,8 +87,13 @@ export async function waitForCertificateIssued(
         // A failed cleanup appends the survivor note, with its pasteable
         // `aws acm delete-certificate`, to this line, so the logical id and
         // the ARN are shown only when plain (go-to-k/cdkd#4295).
+        // `FailureReason` is a closed enum (`CAA_ERROR`, `NO_AVAILABLE_CONTACTS`,
+        // ...), a machine code rather than AWS prose, so it goes in the
+        // message (go-to-k/cdkd#7864, #2319).
+        const failureReason = resp.Certificate?.FailureReason;
         throw new ProvisioningError(
-          `ACM certificate ${logicalIdShown(logicalId)} ${isPlainImportValue(certificateArn) ? `(${certificateArn})` : VALUE_NOT_SHOWN} entered terminal status ${status} during validation. ` +
+          `ACM certificate ${logicalIdShown(logicalId)} ${isPlainImportValue(certificateArn) ? `(${certificateArn})` : VALUE_NOT_SHOWN} entered terminal status ${status} during validation` +
+            (failureReason ? safeMsg` (FailureReason ${failureReason}). ` : '. ') +
             `Check ACM console / DNS records to diagnose.`,
           resourceType,
           logicalId,

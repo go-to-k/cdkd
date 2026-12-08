@@ -24,6 +24,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 import { EC2VPCEndpointProvider } from '../../../src/provisioning/providers/ec2-vpc-endpoint-provider.js';
+import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 import { hasCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import {
@@ -186,6 +187,33 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       expect(error).toBeInstanceOf(ProvisioningError);
       expect(String(error)).toMatch(/is failed, so it will not become available/);
       expect(hasCreatedBeforeFailure(error)).toBe(true);
+    });
+
+    it('keeps the LastError text out of a failed-endpoint message, code in it, text at debug (go-to-k/cdkd#7864)', async () => {
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof CreateVpcEndpointCommand) return Promise.resolve({ VpcEndpoint: endpoint() });
+        return Promise.resolve(
+          described({ State: 'failed', LastError: { Code: 'Client.Foo', Message: 'aws-reason-7864' } })
+        );
+      });
+      const p = provider();
+      const debug = vi.spyOn((p as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug');
+      const error = await p.create('Endpoint', TYPE, interfaceProps()).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect((error as Error).message).not.toContain('aws-reason-7864');
+      expect((error as Error).message).toContain('Client.Foo');
+      expect((error as Error).message).toContain(VERBOSE_POINTER);
+      expect(debug.mock.calls.map((c) => String(c[0])).join('\n')).toContain('aws-reason-7864');
+    });
+
+    it('prints a code-only LastError code, with no pointer to an empty reason (go-to-k/cdkd#7864)', async () => {
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof CreateVpcEndpointCommand) return Promise.resolve({ VpcEndpoint: endpoint() });
+        return Promise.resolve(described({ State: 'failed', LastError: { Code: 'Client.Foo' } }));
+      });
+      const error = await provider().create('Endpoint', TYPE, interfaceProps()).catch((e: unknown) => e);
+      expect((error as Error).message).toContain('(LastError Client.Foo)');
+      expect((error as Error).message).not.toContain(VERBOSE_POINTER);
     });
 
     it('keeps polling through a not-yet-listed id and a throttle', async () => {
@@ -524,6 +552,26 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       expect(String(error)).toMatch(/refused it \(UnauthorizedOperation\)/);
       expect(String(error)).not.toMatch(/assumed-role/);
       expect(sent(DescribeVpcEndpointsCommand)).toHaveLength(0);
+    });
+
+    it('keeps the LastError text out of a failed-delete message, text at debug (go-to-k/cdkd#7864)', async () => {
+      const replies: unknown[] = [
+        Promise.resolve(described({ State: 'deleting' })),
+        Promise.resolve(
+          described({ State: 'failed', LastError: { Code: 'Client.Bar', Message: 'aws-reason-7864' } })
+        ),
+      ];
+      mockSend.mockImplementation((cmd: unknown) =>
+        cmd instanceof DeleteVpcEndpointsCommand ? Promise.resolve({ Unsuccessful: [] }) : replies.shift()
+      );
+      const p = provider();
+      const debug = vi.spyOn((p as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug');
+      const error = await p.delete('Endpoint', ID, TYPE).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect((error as Error).message).not.toContain('aws-reason-7864');
+      expect((error as Error).message).toContain('Client.Bar');
+      expect((error as Error).message).toContain(VERBOSE_POINTER);
+      expect(debug.mock.calls.map((c) => String(c[0])).join('\n')).toContain('aws-reason-7864');
     });
 
     it('treats a thrown not-found as already deleted', async () => {

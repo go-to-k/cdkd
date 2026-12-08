@@ -39,6 +39,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({ ...logger, child: () => logger }),
 }));
 
+import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 import {
   CreateAutoScalingGroupCommand,
   DeleteAutoScalingGroupCommand,
@@ -470,13 +471,17 @@ describe('ASGProvider.update instance refresh (go-to-k/cdkd#6437)', () => {
   });
 
   it.each(['Failed', 'Cancelled', 'RollbackSuccessful', 'RollbackFailed'])(
-    'fails the update, non-retryable, when the refresh ends %s',
+    'fails the update, non-retryable, when the refresh ends %s, StatusReason at debug only (go-to-k/cdkd#7864)',
     async (status) => {
-      arm({ statuses: ['InProgress', status], reason: 'health checks failed' });
+      arm({ statuses: ['InProgress', status], reason: 'aws-reason-7864' });
       const error = await run(changed, { updatePolicy: rolling() }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toContain(`instance refresh r-1 ended ${status}`);
-      expect((error as Error).message).toContain('health checks failed');
+      expect((error as Error).message).not.toContain('aws-reason-7864');
+      expect((error as Error).message).toContain(VERBOSE_POINTER);
+      expect(logger.debug.mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain(
+        'aws-reason-7864'
+      );
       expect(isMarkedNonRetryable(error)).toBe(true);
     }
   );
@@ -679,6 +684,26 @@ describe('ASGProvider.update instance refresh (go-to-k/cdkd#6437)', () => {
     expect(polls()).toHaveLength(0);
   });
 
+  it('keeps the StartInstanceRefresh failure text out of the message, at debug (go-to-k/cdkd#7864)', async () => {
+    arm({
+      start: () =>
+        Promise.reject(
+          Object.assign(new Error('aws-reason-7864'), {
+            name: 'ValidationError',
+            $fault: 'client',
+            $metadata: { httpStatusCode: 400 },
+          })
+        ),
+    });
+    const error = await run(changed, { updatePolicy: rolling() }).catch((e: unknown) => e);
+    expect((error as Error).message).toContain('could not start the instance refresh');
+    expect((error as Error).message).not.toContain('aws-reason-7864');
+    expect((error as Error).message).toContain(VERBOSE_POINTER);
+    expect(logger.debug.mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain(
+      'aws-reason-7864'
+    );
+  });
+
   it('retries a throttled start, and gives up after three attempts', async () => {
     const throttle = () =>
       Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'Throttling' }));
@@ -814,6 +839,29 @@ describe('ASGProvider.update instance refresh (go-to-k/cdkd#6437)', () => {
         rollingSignals,
       }).catch((e: unknown) => e);
       expect((error as Error).message).toContain('did not receive 2 CreationPolicy signal(s)');
+    });
+
+    it('keeps an AWS-authored signal-wait failure text out of the message, at debug (go-to-k/cdkd#7864)', async () => {
+      arm({ statuses: ['Successful'], inService: [2] });
+      const rollingSignals = watch(
+        [],
+        vi.fn(async () => {
+          throw Object.assign(new Error('aws-reason-7864'), {
+            name: 'ValidationError',
+            $fault: 'client',
+            $metadata: { httpStatusCode: 400 },
+          });
+        })
+      );
+      const error = await run(changed, {
+        updatePolicy: rolling({ WaitOnResourceSignals: true }),
+        rollingSignals,
+      }).catch((e: unknown) => e);
+      expect((error as Error).message).not.toContain('aws-reason-7864');
+      expect((error as Error).message).toContain(VERBOSE_POINTER);
+      expect(logger.debug.mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain(
+        'aws-reason-7864'
+      );
     });
   });
 

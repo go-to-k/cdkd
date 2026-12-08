@@ -78,6 +78,8 @@ import {
 } from '@aws-sdk/client-ecs';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import { clusterAttachmentsWait } from '../../../src/provisioning/providers/ecs/cluster-attachments.js';
+import { getLogger } from '../../../src/utils/logger.js';
+import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import {
   disarmInterruptWatchForTests,
@@ -104,6 +106,11 @@ const SETTINGS_ONLY = { ...BEFORE, ClusterSettings: PROVIDERS_AND_SETTINGS.Clust
 
 const realSleep = clusterAttachmentsWait.sleep;
 const realNow = clusterAttachmentsWait.now;
+
+const debugText = (): string =>
+  (getLogger().child('ECSProvider').debug as ReturnType<typeof vi.fn>).mock.calls
+    .map((c) => String(c[0]))
+    .join('\n');
 
 const awsError = (name: string): Error => Object.assign(new Error(name), { name });
 
@@ -312,14 +319,14 @@ describe('ECS Cluster update: capacity providers and settings (go-to-k/cdkd#6562
     expect(sleeps).toEqual([1_000]);
   });
 
-  it('fails the update when its own Put ends with the attachments UPDATE_FAILED', async () => {
+  it('fails the update when its own Put ends with the attachments UPDATE_FAILED, details at debug only (go-to-k/cdkd#7864)', async () => {
     attachments = ['UPDATE_IN_PROGRESS', 'UPDATE_FAILED'];
     attachmentList = [
       {
         id: 'att-1',
         type: 'as_policy',
         status: 'UPDATE_FAILED',
-        details: [{ name: 'reason', value: 'scaling plan missing' }],
+        details: [{ name: 'reason', value: 'aws-reason-7864' }],
       },
     ];
 
@@ -330,7 +337,9 @@ describe('ECS Cluster update: capacity providers and settings (go-to-k/cdkd#6562
 
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toMatch(/attachments UPDATE_FAILED/);
-    expect((failure as Error).message).toMatch(/reason=scaling plan missing/);
+    expect((failure as Error).message).not.toContain('aws-reason-7864');
+    expect((failure as Error).message).toContain(VERBOSE_POINTER);
+    expect(debugText()).toContain('reason=aws-reason-7864');
     expect(isMarkedNonRetryable(failure)).toBe(true);
     expect(names()).not.toContain('UpdateClusterCommand');
   });
@@ -386,6 +395,8 @@ describe('ECS Cluster update: capacity providers and settings (go-to-k/cdkd#6562
 
     const failure = await failureOf(PROVIDERS_AND_SETTINGS);
 
+    // go-to-k/cdkd#7864: the attachment's type, id and status stay in the
+    // message; only AWS's details go to debug.
     expect((failure as Error).message).toMatch(/att-new UPDATE_FAILED/);
     expect((failure as Error).message).not.toMatch(/att-stale/);
   });

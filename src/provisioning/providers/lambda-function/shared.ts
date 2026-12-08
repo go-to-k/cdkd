@@ -1,4 +1,4 @@
-import { safeStringify } from '../../../utils/aws-failure-text.js';
+import { safeStringify, verbosePointerTail } from '../../../utils/aws-failure-text.js';
 import type { CapacityProviderConfig } from '@aws-sdk/client-lambda';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
@@ -161,7 +161,7 @@ function jsonEscapedPairs(bag: unknown): NamePair[] {
  * `Key=value` parts. Literal reads, not a loop over a key table: only
  * AWS-authored status fields, never a template-derived one.
  */
-function lambdaStatusParts(response: unknown): string[] {
+function lambdaStatusParts(response: unknown, withReasons: boolean): string[] {
   const config = (response as { Configuration?: unknown } | null | undefined)?.Configuration;
   if (typeof config !== 'object' || config === null || Array.isArray(config)) return [];
   const fields = config as Record<string, unknown>;
@@ -175,6 +175,9 @@ function lambdaStatusParts(response: unknown): string[] {
   ];
   const parts: string[] = [];
   for (const [key, value] of status) {
+    // go-to-k/cdkd#7864: the two prose reasons stay out of the thrown
+    // message's text (#2319); the codes beside them stay in.
+    if (!withReasons && (key === 'StateReason' || key === 'LastUpdateStatusReason')) continue;
     if (typeof value === 'string' && value !== '') parts.push(`${key}=${value}`);
   }
   return parts;
@@ -202,8 +205,13 @@ function lambdaStatusParts(response: unknown): string[] {
  *   (`Deserialization error for body:`) is withheld instead.
  *
  * Everything kept goes through the operation's masker afterwards.
+ *
+ * `withholdWaiterPayload` keeps AWS's prose out of the text it returns for the
+ * thrown message (#2319, go-to-k/cdkd#7864): `StateReason`,
+ * `LastUpdateStatusReason`, an acceptor's `Message` and every error poll's
+ * status line. They stay in the caught error the classifiers read.
  */
-function describeLambdaWaiterFailure(error: unknown): string | undefined {
+function describeLambdaWaiterFailure(error: unknown, withReasons = true): string | undefined {
   if (!(error instanceof Error)) return undefined;
   let parsed: unknown;
   try {
@@ -213,7 +221,7 @@ function describeLambdaWaiterFailure(error: unknown): string | undefined {
   }
   if (typeof parsed !== 'object' || parsed === null || !('state' in parsed)) return undefined;
   const result = parsed as { state?: unknown; reason?: unknown; observedResponses?: unknown };
-  const parts = lambdaStatusParts(result.reason);
+  const parts = lambdaStatusParts(result.reason, withReasons);
   const reason = result.reason;
   if (typeof reason === 'object' && reason !== null) {
     // An error-matching acceptor hands back the SDK exception. Its own
@@ -222,17 +230,26 @@ function describeLambdaWaiterFailure(error: unknown): string | undefined {
     const r = reason as { name?: unknown; Message?: unknown };
     const name = typeof r.name === 'string' ? r.name : undefined;
     const message = typeof r.Message === 'string' ? r.Message : undefined;
-    if (name !== undefined || message !== undefined) {
-      parts.push(`error=${[name, message].filter((v) => v !== undefined).join(': ')}`);
+    const shownMessage = withReasons ? message : undefined;
+    if (name !== undefined || shownMessage !== undefined) {
+      parts.push(`error=${[name, shownMessage].filter((v) => v !== undefined).join(': ')}`);
     }
   }
   const observed = result.observedResponses;
   if (typeof observed === 'object' && observed !== null && !Array.isArray(observed)) {
     let withheldKeys = 0;
     const statusLines: Array<{ line: string; classifies: boolean }> = [];
+    let withheldErrors = 0;
     for (const [key, count] of Object.entries(observed)) {
       if (isResponseBodyKey(key)) {
         withheldKeys += 1;
+        continue;
+      }
+      // go-to-k/cdkd#7864: an error poll's line is `<status>: <AWS message>`
+      // (a denied GetFunction quotes the caller's ARN), so only a bare
+      // `<status>: OK` reaches the thrown message (#2319).
+      if (!withReasons && !/^\d{3}: OK$/.test(key)) {
+        withheldErrors += 1;
         continue;
       }
       statusLines.push({
@@ -256,6 +273,7 @@ function describeLambdaWaiterFailure(error: unknown): string | undefined {
     const omittedKeys = statusLines.length - keep.size;
     if (omittedKeys > 0) parts.push(`${omittedKeys} more observed status line(s) omitted`);
     parts.push(...statusLines.flatMap((entry, i) => (keep.has(i) ? [entry.line] : [])));
+    if (withheldErrors > 0) parts.push(`${withheldErrors} observed error message(s) withheld`);
     if (withheldKeys > 0) parts.push(`${withheldKeys} observed response(s) withheld`);
   }
   const state = typeof result.state === 'string' ? result.state : 'failure';
@@ -322,11 +340,22 @@ function classifiesAsRetryable(line: string): boolean {
  */
 export function withholdWaiterPayload(
   error: unknown,
-  mask: MaskerFn
+  mask: MaskerFn,
+  debug?: (line: string) => void
 ): { masked: string; described: string } | undefined {
   const described = describeLambdaWaiterFailure(error);
   if (described === undefined || !(error instanceof Error)) return undefined;
   const text = mask(described);
+  // go-to-k/cdkd#7864: the returned `masked` becomes the thrown, persisted
+  // message, so AWS's prose status reasons stay out of it (#2319). They
+  // stay in this link's own message and `described`, which the retry
+  // classifiers read (`cannot be assumed` arrives as a StateReason).
+  const reasonFree = describeLambdaWaiterFailure(error, false) ?? described;
+  let thrownText = text;
+  if (reasonFree !== described) {
+    debug?.(text);
+    thrownText = mask(reasonFree) + verbosePointerTail();
+  }
   const original = error.message;
   // `safeStringify`: a failure's `name` is as arbitrary as the failure, and
   // this runs inside the create / update catch (go-to-k/cdkd#3361).
@@ -363,7 +392,7 @@ export function withholdWaiterPayload(
     // the payload, but the `Caused by:` line would not. Unreachable for
     // `@smithy/util-waiter`, which throws a plain, extensible `Error`.
   }
-  return { masked: text, described };
+  return { masked: thrownText, described };
 }
 
 /**
