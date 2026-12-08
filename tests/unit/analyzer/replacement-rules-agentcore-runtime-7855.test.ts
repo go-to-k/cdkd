@@ -61,7 +61,7 @@ describe('ReplacementRulesRegistry — AgentCore Runtime WorkloadIdentityTemplat
   });
 });
 
-describe('DiffCalculator — AgentCore Runtime WorkloadIdentityTemplateArn removal', () => {
+describe('DiffCalculator — AgentCore Runtime WorkloadIdentityTemplateArn add / remove', () => {
   const stateWith = (properties: Record<string, unknown>): StackState => ({
     version: 3,
     stackName: 'S',
@@ -81,6 +81,16 @@ describe('DiffCalculator — AgentCore Runtime WorkloadIdentityTemplateArn remov
     const changes = await new DiffCalculator().calculateDiff(
       stateWith({ ...BASE, WorkloadIdentityTemplateArn: T1 }),
       templateWith(BASE)
+    );
+    const change = changes.get('Rt');
+    const wit = change?.propertyChanges?.find((p) => p.path === 'WorkloadIdentityTemplateArn');
+    expect(wit?.requiresReplacement).toBe(true);
+  });
+
+  it('an added template is a replacement, not an in-place update', async () => {
+    const changes = await new DiffCalculator().calculateDiff(
+      stateWith(BASE),
+      templateWith({ ...BASE, WorkloadIdentityTemplateArn: T1 })
     );
     const change = changes.get('Rt');
     const wit = change?.propertyChanges?.find((p) => p.path === 'WorkloadIdentityTemplateArn');

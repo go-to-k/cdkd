@@ -123,8 +123,10 @@ const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = 
  * go-to-k/cdkd#7855): `UpdateAgentRuntime` refuses both ("Cannot add or
  * remove capacityProviderConfiguration after agent runtime creation",
  * "workloadIdentityTemplateArn can only be set by CreateAgentRuntime"), so a
- * runtime recorded without one never gains it, and an omitting update would
- * not clear either.
+ * runtime created without one never gains it, and an omitting update would
+ * not clear either. The exception is a template removed by an older cdkd's
+ * in-place update: AWS kept it and the observed baseline recorded it, so
+ * drift stays silent; only a replacement (a new `AgentRuntimeName`) drops it.
  *
  * `AWS::IAM::User` `LoginProfile` (go-to-k/cdkd#6755): the user readback
  * records `null` for a user without a login profile whose template declares
