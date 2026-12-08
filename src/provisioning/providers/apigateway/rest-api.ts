@@ -270,7 +270,9 @@ export function restApiPatchOperations(
   for (const t of bodyPutMode === 'default' ? [] : dropped) {
     if (live.has(t)) ops.push({ op: 'remove', path: `/binaryMediaTypes/${pointerSegment(t)}` });
   }
-  for (const t of new Set([...held, ...restored, ...target])) {
+  // Without a put `live` is the failed template's list, not AWS's: `restored`
+  // then only shields its types from `dropped`.
+  for (const t of new Set([...held, ...(bodyPutMode ? restored : []), ...target])) {
     if (!live.has(t) && !dropped.has(t))
       ops.push({ op: 'add', path: `/binaryMediaTypes/${pointerSegment(t)}` });
   }

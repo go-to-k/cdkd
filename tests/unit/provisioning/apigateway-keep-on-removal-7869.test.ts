@@ -365,7 +365,14 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
       // must not drop it. After a put (Mode omitted) it is added back; with
       // no put (the body unchanged) it is live and must not be removed.
       for (const [desiredBody, failedBody, expected] of [
-        [body([], '1'), body([], '2'), [{ op: 'add', path: '/binaryMediaTypes/image~1x' }]],
+        [
+          body([], '1'),
+          body([], '2'),
+          [
+            { op: 'add', path: '/binaryMediaTypes/image~1x' },
+            { op: 'add', path: '/binaryMediaTypes/image~1jpeg' },
+          ],
+        ],
         [body([], '1'), body([], '1'), []],
       ] as const) {
         mockSend.mockReset();
@@ -376,7 +383,9 @@ describe('API Gateway keep-on-removal (go-to-k/cdkd#7869)', () => {
           REST_API,
           { Name: 'a', Body: desiredBody },
           { Name: 'a', Body: failedBody, BinaryMediaTypes: ['image/x'] },
-          replay({ Name: 'a', BinaryMediaTypes: ['image/x'] })
+          // image/jpeg: kept from an older definition, live, and in no
+          // template; without a put it is not re-added.
+          replay({ Name: 'a', BinaryMediaTypes: ['image/x', 'image/jpeg'] })
         );
         expect(patchOps('UpdateRestApiCommand')).toEqual(expected);
       }
