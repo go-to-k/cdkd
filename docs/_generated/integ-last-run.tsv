@@ -330,7 +330,7 @@ lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #72
 lambda-capacity-provider-default-name	2026-11-29T10:15:57Z	PASS	635	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-config-field-removal	2026-12-08T15:02:53Z	PASS	178	verify.sh	rc ok, DurableConfig RetentionPeriodInDays 7->14 reset arm pass at 05927541b (#7881), probe w/o withMemberResets stays 7, orph clean
 lambda-destinations	2026-11-29T12:44:13Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-durable-replacement	2026-11-29T12:36:12Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
+lambda-durable-replacement	2026-12-08T16:50:10Z	PASS	221	verify.sh	rc ok, orph clean; #7885 KMSKeyArn drift/revert phase 1a
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-documentdb	2026-11-29T09:42:10Z	PASS	1011	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-self-managed-kafka	2026-12-05T08:19:03Z	PASS	260	verify.sh	PR #7740 sha b76db4d05 (#7727); rc=0, orph clean
