@@ -267,26 +267,18 @@ function refusedVerdict(
 }
 
 /**
- * A plain object declaring none of `members` with a value the builder can
- * read: `{}`, but also a struct holding only an unknown key (a typo in an
- * `addPropertyOverride`), a `null` member, or a member of `objectMembers`
- * that is not a plain object (`DefaultRetention: false`). The builders read
- * only the schema's members, and index a non-object one to `undefined`, so
- * each of those reaches S3 as the empty struct or is left out;
- * CloudFormation refuses all of them by schema.
+ * A plain object declaring none of `members` with a value: `{}`, but also a
+ * struct holding only an unknown key (a typo in an `addPropertyOverride`) or
+ * a `null` member. The builders read only the schema's members, so each of
+ * those reaches S3 as the empty struct; CloudFormation refuses all of them
+ * (the schema allows no other property). A member the schema types as an
+ * object but given a non-object is refused on its own
+ * ({@link emptyStructRefusal}).
  */
-export function declaresNoMember(
-  value: unknown,
-  members: readonly string[],
-  objectMembers: readonly string[] = []
-): boolean {
+export function declaresNoMember(value: unknown, members: readonly string[]): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const struct = value as Record<string, unknown>;
-  return members.every((member) => {
-    const declared = struct[member];
-    if (declared == null) return true;
-    return objectMembers.includes(member) && isNonObjectStruct(declared);
-  });
+  return members.every((member) => struct[member] == null);
 }
 
 /**
@@ -317,14 +309,27 @@ export function emptyStructRefusal(
   location: string
 ): string | undefined {
   const verdict = refusedVerdict(struct);
-  const problem = isNonObjectStruct(value)
-    ? `is not an object (got ${shapeOf(value)})`
-    : declaresNoMember(value, verdict.members, verdict.objectMembers)
-      ? `is empty: it declares none of ${verdict.members.join(', ')} (an object member must be an object)`
-      : undefined;
+  const verdictMembers = verdict.objectMembers;
+  // An object member given a non-object is indexed to `undefined` by the
+  // builder even beside a valid sibling, so S3 resets that member.
+  const badMember = isNonObjectStruct(value)
+    ? undefined
+    : verdictMembers.find((member) =>
+        isNonObjectStruct((value as Record<string, unknown> | null | undefined)?.[member])
+      );
+  const [where, problem] = isNonObjectStruct(value)
+    ? [location, `is not an object (got ${shapeOf(value)})`]
+    : badMember !== undefined
+      ? [
+          `${location}.${badMember}`,
+          `is not an object (got ${shapeOf((value as Record<string, unknown>)[badMember])})`,
+        ]
+      : declaresNoMember(value, verdict.members)
+        ? [location, `is empty: it declares none of ${verdict.members.join(', ')}`]
+        : [location, undefined];
   if (problem === undefined) return undefined;
   return (
-    `${location} ${problem}. ` +
+    `${where} ${problem}. ` +
     `CloudFormation refuses this template (${verdict.cfnRefusal}), and sending it would ` +
     `remove the live setting instead; declare a member of the struct, or remove the struct`
   );

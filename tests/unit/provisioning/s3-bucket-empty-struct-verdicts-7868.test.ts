@@ -439,6 +439,24 @@ describe.each(entries.filter(([, v]) => v.kind === 'refuse'))(
       }
     );
 
+    // ...and beside a valid sibling too: the builder still drops it.
+    describe.each(
+      objectMembers.length < 2
+        ? []
+        : objectMembers.map((member) => [member, objectMembers.find((m) => m !== member)!])
+    )('an object member %s set to a non-object beside a valid %s', (member, sibling) => {
+      it('is refused on a template-path update and create, before any write', async () => {
+        const validSibling =
+          sibling === 'SimplePrefix' || sibling === 'PartitionedPrefix'
+            ? {}
+            : { Status: 'Enabled' };
+        const variant = withStruct(row, path, { [member]: false, [sibling]: validSibling });
+        await expect(update(variant)).rejects.toThrow(`${located(path)}.${member} is not an object`);
+        await expect(create(variant)).rejects.toThrow(`${located(path)}.${member} is not an object`);
+        expect(writes()).toEqual([]);
+      });
+    });
+
     // A non-object reads no member either, so it reached S3 as the empty
     // struct or was left out. CloudFormation refuses it by schema.
     describe.each([[[]], ['x'], [true], [false], [0]])('a non-object (%j)', (value) => {
