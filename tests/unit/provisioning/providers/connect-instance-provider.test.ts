@@ -516,11 +516,38 @@ describe('ConnectInstanceProvider', () => {
       expect(sentOf(TagResourceCommand)[0]?.input).toEqual({ resourceArn: ARN, tags: { a: '2' } });
     });
 
-    it('leaves a removed attribute at its live value, with a warning', async () => {
+    // go-to-k/cdkd#7901: CloudFormation writes `false` for a member removed while the block stays.
+    const removable = Object.keys(CONNECT_INSTANCE_ATTRIBUTE_TYPES).filter(
+      (key) => key !== 'InboundCalls' && key !== 'OutboundCalls'
+    );
+    it.each(removable.flatMap((key) => [true, false].map((was) => [key, was] as const)))(
+      'resets a removed %s (was %s) to false',
+      async (key, was) => {
+        mockSend.mockResolvedValue({});
+        await provider.update(
+          'Inst',
+          ARN,
+          TYPE,
+          baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } }),
+          baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, [key]: was } })
+        );
+        expect(sentOf(UpdateInstanceAttributeCommand).map((c) => c.input)).toEqual([
+          { InstanceId: ID, AttributeType: CONNECT_INSTANCE_ATTRIBUTE_TYPES[key], Value: 'false' },
+        ]);
+      }
+    );
+
+    it('resets every removed member at once, beside a changed one', async () => {
       mockSend.mockResolvedValue({});
-      await provider.update('Inst', ARN, TYPE, baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } }), baseProps());
-      expect(sentOf(UpdateInstanceAttributeCommand)).toHaveLength(0);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ContactflowLogs'));
+      await provider.update(
+        'Inst',
+        ARN,
+        TYPE,
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } }),
+        baseProps({ Attributes: Object.fromEntries(Object.keys(CONNECT_INSTANCE_ATTRIBUTE_TYPES).map((k) => [k, true])) })
+      );
+      const sent = sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`);
+      expect(sent.sort()).toEqual(removable.map((k) => `${CONNECT_INSTANCE_ATTRIBUTE_TYPES[k]}=false`).sort());
     });
 
     it('sends nothing when nothing changed', async () => {
@@ -582,9 +609,10 @@ describe('ConnectInstanceProvider', () => {
         ARN,
         TYPE,
         baseProps({ Attributes: { InboundCalls: 'maybe', OutboundCalls: true, ContactflowLogs: true } }),
-        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true } }),
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true, ContactLens: true } }),
         ctx
       );
+      // Read only in part: ContactLens, absent here, is not reset either.
       expect(sentOf(UpdateInstanceAttributeCommand).map((c) => c.input)).toEqual([
         { InstanceId: ID, AttributeType: 'OUTBOUND_CALLS', Value: 'true' },
       ]);
