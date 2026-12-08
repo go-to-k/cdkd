@@ -58,6 +58,7 @@ import {
 } from '../../../src/provisioning/interrupt-watch.js';
 import { findSdkUnwiredProperties } from '../../../src/provisioning/property-coverage.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
+import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
 
 const TYPE = 'AWS::EC2::NatGateway';
@@ -783,6 +784,41 @@ describe('updateNatGateway', () => {
     expect(isMarkedNonRetryable(err)).toBe(true);
     expect(sleep).not.toHaveBeenCalled();
     expect(sent(DisassociateNatGatewayAddressCommand)).toEqual([]);
+  });
+
+  it('keeps the failed gateway FailureMessage out of the message, code in it, text at debug (go-to-k/cdkd#7864)', async () => {
+    vi.spyOn(EC2Provider.prototype as unknown as { sleep: () => Promise<void> }, 'sleep').mockResolvedValue();
+    let describes = 0;
+    mockSend.mockImplementation((c: unknown) => {
+      if (!(c instanceof DescribeNatGatewaysCommand)) return Promise.resolve({});
+      describes++;
+      const live = liveGateway([ADDR_1A]);
+      if (describes > 1) {
+        Object.assign((live['NatGateways'] as Record<string, unknown>[])[0]!, {
+          State: 'failed',
+          FailureCode: 'InsufficientFreeAddressesInSubnet',
+          FailureMessage: 'aws-reason-7864',
+        });
+      }
+      return Promise.resolve(live);
+    });
+    const provider = new EC2Provider();
+    const debug = vi.spyOn((provider as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug');
+    const err = await provider
+      .update(
+        'Nat',
+        NAT,
+        TYPE,
+        { ...base, AvailabilityZoneAddresses: [{ AvailabilityZone: 'us-east-1b', AllocationIds: ['eipalloc-1b'] }] },
+        { ...base, AvailabilityZoneAddresses: ZONE_1A }
+      )
+      .catch((e: unknown) => e);
+    const message = (err as Error).message;
+    expect(message).toMatch(/is failed, so cdkd stopped waiting/);
+    expect(message).not.toContain('aws-reason-7864');
+    expect(message).toContain('InsufficientFreeAddressesInSubnet');
+    expect(message).toContain(VERBOSE_POINTER);
+    expect(debug.mock.calls.map((c) => String(c[0])).join('\n')).toContain('aws-reason-7864');
   });
 
   it('refuses when DescribeNatGateways does not return the gateway', async () => {

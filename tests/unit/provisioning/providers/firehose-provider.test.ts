@@ -45,6 +45,7 @@ import { isWaitAbandonedError } from '../../../../src/provisioning/wait-abandone
 import { isMarkedNonRetryable } from '../../../../src/deployment/retryable-errors.js';
 import { withResourceDeadline } from '../../../../src/deployment/resource-deadline.js';
 import { getLogger } from '../../../../src/utils/logger.js';
+import { VERBOSE_POINTER } from '../../../../src/utils/aws-failure-text.js';
 import { createdBeforeFailure } from '../../../../src/provisioning/auxiliary-failure.js';
 import {
   disarmInterruptWatchForTests,
@@ -289,7 +290,7 @@ describe('FirehoseProvider', () => {
       expect(reads()).toBe(41);
     });
 
-    it('fails the create on CREATING_FAILED with AWS\'s failure description, masked, and records the stream', async () => {
+    it('fails the create on CREATING_FAILED with the failure Type, Details at debug (go-to-k/cdkd#7864), and records the stream', async () => {
       routeStatuses([
         'CREATING',
         { status: 'CREATING_FAILED', failure: { Type: 'INVALID_KMS_KEY', Details: 'key s3cr3t-token denied' } },
@@ -302,8 +303,16 @@ describe('FirehoseProvider', () => {
       expect(err).toBeInstanceOf(ProvisioningError);
       const message = (err as Error).message;
       expect(message).toContain('AWS reports CREATING_FAILED');
-      expect(message).toContain('INVALID_KMS_KEY: key **** denied');
+      // go-to-k/cdkd#7864: the Type code is in the message, Details only at debug (masked).
+      expect(message).toContain('INVALID_KMS_KEY');
+      expect(message).toContain(VERBOSE_POINTER);
+      expect(message).not.toContain('denied');
       expect(message).not.toContain('s3cr3t-token');
+      const debugText = (getLogger().child('FirehoseProvider').debug as ReturnType<typeof vi.fn>).mock.calls
+        .map((c) => String(c[0]))
+        .join('\n');
+      expect(debugText).toContain('key **** denied');
+      expect(debugText).not.toContain('s3cr3t-token');
       expect(isMarkedNonRetryable(err)).toBe(true);
       expect(createdBeforeFailure(err, 'S', TYPE)).toBe('wait-stream');
       // Terminal: no read after the failure report.
@@ -716,7 +725,7 @@ describe('FirehoseProvider', () => {
       expect(sent('StartDeliveryStreamEncryptionCommand')).toHaveLength(0);
     });
 
-    it('ENABLING_FAILED fails the update with the masked failure description', async () => {
+    it('ENABLING_FAILED fails the update with the failure Type, Details at debug (go-to-k/cdkd#7864)', async () => {
       route([
         { Status: 'DISABLED' },
         {
@@ -733,8 +742,16 @@ describe('FirehoseProvider', () => {
       ).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ProvisioningError);
       expect((error as Error).message).toContain('ENABLING_FAILED');
-      expect((error as Error).message).toContain('KMS_ACCESS_DENIED: denied: ***');
+      // go-to-k/cdkd#7864: the Type code is in the message, Details only at debug (masked).
+      expect((error as Error).message).toContain('KMS_ACCESS_DENIED');
+      expect((error as Error).message).toContain(VERBOSE_POINTER);
+      expect((error as Error).message).not.toContain('denied: ');
       expect((error as Error).message).not.toContain('s3cr3t-value');
+      const debugText = (getLogger().child('FirehoseProvider').debug as ReturnType<typeof vi.fn>).mock.calls
+        .map((c) => String(c[0]))
+        .join('\n');
+      expect(debugText).toContain('denied: ***');
+      expect(debugText).not.toContain('s3cr3t-value');
       // A retry would only issue the same Start against the same key.
       expect(isMarkedNonRetryable(error)).toBe(true);
     });
