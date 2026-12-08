@@ -8,6 +8,7 @@ import {
   instancePrivateDnsNameOptionsChangeReplaces,
   instanceBlockDeviceMappingsChangeReplaces,
   durableConfigPresenceToggled,
+  workloadIdentityTemplatePresenceToggled,
   eventInvokeConfigFunctionChanged,
   attributeTypeChangedForSharedAttribute,
   globalTableLocalSecondaryIndexesRemoved,
@@ -110,6 +111,17 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
       'RuntimeManagementConfig',
     ]),
     conditionalReplacements: new Map([['DurableConfig', durableConfigPresenceToggled]]),
+  });
+
+  // BedrockAgentCore Runtime — adding or removing WorkloadIdentityTemplateArn
+  // replaces the runtime, as CloudFormation does; a changed ARN updates in
+  // place (go-to-k/cdkd#7855). Everything else falls through to the schema's
+  // createOnly paths (AgentRuntimeName, CpuConfigurations).
+  this.rules.set('AWS::BedrockAgentCore::Runtime', {
+    replacementProperties: new Set(),
+    conditionalReplacements: new Map([
+      ['WorkloadIdentityTemplateArn', workloadIdentityTemplatePresenceToggled],
+    ]),
   });
 
   // Lambda LayerVersion — fully immutable on AWS. There is no

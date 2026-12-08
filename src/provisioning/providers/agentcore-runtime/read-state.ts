@@ -111,7 +111,9 @@ export async function readCurrentState(
   // (`cli/commands/drift/baseline-keys.ts`, go-to-k/cdkd#6651):
   // RequestHeaderConfiguration, FilesystemConfigurations, HooksConfiguration
   // and ResourceConfigurations ARE compared even when undeclared, so a value
-  // added outside cdkd is drift; CapacityProviderConfiguration is not listed.
+  // added outside cdkd is drift; CapacityProviderConfiguration and
+  // WorkloadIdentityTemplateArn are not listed (AWS refuses adding either
+  // after creation, go-to-k/cdkd#7855).
   result['RequestHeaderConfiguration'] =
     resp.requestHeaderConfiguration !== undefined
       ? camelToPascalCaseKeys(resp.requestHeaderConfiguration, SDK_MAP_KEYS)

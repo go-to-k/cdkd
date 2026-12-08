@@ -165,9 +165,13 @@ function writeSharedRuntimeMembers(
   // CreateAgentRuntime (existing=X86_64, requested=ARM64)"), so every update
   // of such a runtime needs it. AWS also refuses it beside
   // `capacityProviderConfiguration`, a ValidationException cdkd relays.
-  // `WorkloadIdentityTemplateArn` is NOT measured (#7855): it is treated like
-  // the other members of the full-replace `UpdateAgentRuntime`, where
-  // omission clears it.
+  // `WorkloadIdentityTemplateArn` is the one member omission does NOT clear
+  // (MEASURED us-east-1, #7855): `UpdateAgentRuntime` refuses adding it
+  // ("can only be set by CreateAgentRuntime"), accepts a different template,
+  // and accepts an update omitting it while KEEPING the live value.
+  // CloudFormation replaces the runtime when a template drops it, so a
+  // presence toggle is a replacement in replacement-rules
+  // (`workloadIdentityTemplatePresenceToggled`) and never reaches here.
   const cpus = properties['CpuConfigurations'];
   if (Array.isArray(cpus) && cpus.length > 0) {
     input['cpuConfigurations'] = pascalToCamelCaseKeys(cpus, CFN_MAP_KEYS);
@@ -578,8 +582,12 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
       // FilesystemConfigurations / CapacityProviderConfiguration /
       // PlatformVersion / HooksConfiguration / ResourceConfigurations /
       // CpuConfigurations / WorkloadIdentityTemplateArn ride the same call (`writeSharedRuntimeMembers`), so
-      // a removed one is cleared by its omission too. `Tags` is not an
-      // `UpdateAgentRuntime` member: it is diffed below.
+      // a removed one is cleared by its omission too, with three exceptions
+      // (#7855): AWS refuses adding or removing CapacityProviderConfiguration
+      // after creation, as CloudFormation's update fails; AWS keeps a removed
+      // PlatformVersion (V1 stays V1), as CloudFormation does; and a removed
+      // WorkloadIdentityTemplateArn is a replacement (replacement-rules).
+      // `Tags` is not an `UpdateAgentRuntime` member: it is diffed below.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const input: Record<string, any> = {
         agentRuntimeId: physicalId,

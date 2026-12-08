@@ -6,7 +6,8 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
  * container is skipped by drift (#1498), unless the type lists it as a key no
  * other resource fills. An AgentCore runtime's `ResourceConfigurations` set
  * outside cdkd is then reported, and `--revert` sends the empty baseline back;
- * `CapacityProviderConfiguration` (not listed) stays skipped.
+ * `CapacityProviderConfiguration` (not listed: AWS refuses adding it after
+ * creation, go-to-k/cdkd#7855) stays skipped.
  */
 
 vi.mock('../../../src/utils/logger.js', () => ({
