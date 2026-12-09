@@ -40,8 +40,8 @@ describe('findUnwrittenCreateOnlyRefusals', () => {
 
   const ROW = change([['OutpostArn', 'arn:aws:outposts:us-east-1:123456789012:outpost/op-1']]);
 
-  it('labels a row whose only replacement driver is a named, unchanged key', () => {
-    const reasons = findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', ROW]]), {
+  it('labels a row whose only replacement driver is a named, unchanged key', async () => {
+    const reasons = await findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', ROW]]), {
       MySubnet: record(),
     });
     expect(reasons).toHaveLength(1);
@@ -54,13 +54,13 @@ describe('findUnwrittenCreateOnlyRefusals', () => {
     ['an imported record (no evidence)', { acceptedCreateOnlyDrops: undefined }],
     ['a cc-api record', { provisionedBy: 'cc-api' as const }],
     ['a record of another type', { resourceType: 'AWS::EC2::VPC' }],
-  ])('does not label %s', (_label, extra) => {
+  ])('does not label %s', async (_label, extra) => {
     expect(
-      findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', ROW]]), { MySubnet: record(extra) })
+      await findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', ROW]]), { MySubnet: record(extra) })
     ).toEqual([]);
   });
 
-  it('names every route-driving key in the keep list, an un-allowed sibling drop included', () => {
+  it('names every route-driving key in the keep list, an un-allowed sibling drop included', async () => {
     const row: ResourceChange = {
       ...ROW,
       desiredProperties: { ...DECLARED, EnableLniAtDeviceIndex: 1 },
@@ -69,7 +69,7 @@ describe('findUnwrittenCreateOnlyRefusals', () => {
         { path: 'EnableLniAtDeviceIndex', oldValue: undefined, newValue: 1, requiresReplacement: false },
       ],
     };
-    const reasons = findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', row]]), {
+    const reasons = await findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', row]]), {
       MySubnet: record(),
     });
     expect(reasons).toHaveLength(1);
@@ -78,24 +78,24 @@ describe('findUnwrittenCreateOnlyRefusals', () => {
     );
   });
 
-  it('does not label a row another property also replaces', () => {
+  it('does not label a row another property also replaces', async () => {
     const row = change([
       ['OutpostArn', 'arn:aws:outposts:us-east-1:123456789012:outpost/op-1'],
       ['CidrBlock', '10.0.1.0/24'],
     ]);
     expect(
-      findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', row]]), { MySubnet: record() })
+      await findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', row]]), { MySubnet: record() })
     ).toEqual([]);
   });
 
-  it('does not label a row whose value the template changed', () => {
+  it('does not label a row whose value the template changed', async () => {
     const row = change([['OutpostArn', 'arn:aws:outposts:us-east-1:123456789012:outpost/op-2']]);
     expect(
-      findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', row]]), { MySubnet: record() })
+      await findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', row]]), { MySubnet: record() })
     ).toEqual([]);
   });
 
-  it('ignores a row with no record', () => {
-    expect(findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', ROW]]), {})).toEqual([]);
+  it('ignores a row with no record', async () => {
+    expect(await findUnwrittenCreateOnlyRefusals(new Map([['MySubnet', ROW]]), {})).toEqual([]);
   });
 });

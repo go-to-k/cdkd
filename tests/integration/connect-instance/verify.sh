@@ -17,6 +17,8 @@
 #   3. UPDATE (CDKD_TEST_UPDATE=true): contact-flow logs and early media on,
 #      tag `updated`, prefix `chat-v2`; all reach AWS and the instance id is
 #      unchanged (no replacement).
+#   3b. Drop both members from Attributes (CDKD_TEST_ATTRS_REMOVED=true): each
+#      reads false again, as CloudFormation resets a removed member (#7901).
 #   4. Destroy: instance, bucket and state file are gone.
 #   5. Re-deploy at once with the SAME alias under --no-wait: the create must
 #      not trip over anything the delete left settling. The dependents are
@@ -174,7 +176,7 @@ CLEANED_UP=0
 # --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy the Connect instance + storage config"
 T0="$(date +%s)"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_ATTRS_REMOVED node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 DEPLOY_SECS=$(( $(date +%s) - T0 ))
 
@@ -277,7 +279,7 @@ echo "    all four Connect resources CLEAN"
 # --- Phase 3: in-place UPDATE ------------------------------------------------
 echo "==> Phase 3: turn on contact-flow logs and move the transcript prefix"
 T0="$(date +%s)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 UPDATE_SECS=$(( $(date +%s) - T0 ))
 if [ "$(instance_id_by_alias)" != "${INSTANCE_ID}" ]; then
@@ -299,6 +301,22 @@ if [ "$(transcript_target)" != "1 ${ASSOCIATION_ID} ${BUCKET_NAME}/chat-v2" ]; t
 fi
 echo "    updated in place: flow logs on, transcripts -> chat-v2 (update took ${UPDATE_SECS}s)"
 
+# --- Phase 3b: remove two Attributes members, the block staying ---------------
+# CloudFormation turns a removed member off (go-to-k/cdkd#7901); cdkd used to
+# log `updated` and leave both on.
+echo "==> Phase 3b: drop ContactflowLogs and EarlyMedia from Attributes"
+CDKD_TEST_UPDATE=true CDKD_TEST_ATTRS_REMOVED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ "$(instance_id_by_alias)" != "${INSTANCE_ID}" ]; then
+  echo "FAIL: instance was REPLACED by the member removal (${INSTANCE_ID} -> $(instance_id_by_alias))" >&2
+  exit 1
+fi
+if [ "$(flow_logs)" != "false" ] || [ "$(early_media)" != "false" ]; then
+  echo "FAIL: after removing them from Attributes, CONTACTFLOW_LOGS=$(flow_logs) EARLY_MEDIA=$(early_media), expected false false (#7901)" >&2
+  exit 1
+fi
+echo "    removed members turned off: flow logs and early media false"
+
 # --- Phase 4: destroy --------------------------------------------------------
 echo "==> Phase 4: destroy"
 T0="$(date +%s)"
@@ -316,6 +334,7 @@ assert_gone "bucket ${BUCKET_NAME} still exists after destroy" \
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 # Not a cdkd resource: Connect made it when Phase 3 turned contact-flow logs on.
+# (Phase 3b turned them off again; the group stays.)
 aws logs delete-log-group --log-group-name "/aws/connect/${INSTANCE_ALIAS}" \
   --region "${REGION}" >/dev/null 2>&1 || true
 echo "    destroyed (destroy took ${DESTROY_SECS}s)"
@@ -326,7 +345,7 @@ echo "    destroyed (destroy took ${DESTROY_SECS}s)"
 # 1's `false` early media is the case that waits for them.
 echo "==> Phase 5: re-deploy at once with the same alias, --no-wait"
 T0="$(date +%s)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-wait
 NOWAIT_SECS=$(( $(date +%s) - T0 ))
 INSTANCE_ID="$(instance_id_by_alias)"

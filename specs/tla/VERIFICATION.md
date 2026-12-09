@@ -233,7 +233,7 @@ To add a model (the journal is the worked example):
 | src area | Verification files |
 |---|---|
 | `src/deployment/deploy-engine/execute*`, `deploy-flow*`, `src/state/**` (journal, ledger, record) | `journal-crash-consistency-pbt`, `journal-mbt`, `journal-trace`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
-| `src/deployment/dag-executor.ts`, `src/deployment/deploy-engine/create.ts` and `execute/provision-node.ts` (`dag-mbt`'s S10w replays the post-create window, create.ts:448, :458) | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
+| `src/deployment/dag-executor.ts`, `src/deployment/deploy-engine/create.ts` and `execute/provision-node.ts` (`dag-mbt`'s S10w replays the post-create window, create.ts:454, :464) | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
 | `src/deployment/rollback-executor/**`, `src/cli/commands/rollback/**` | `deploy-traits-pbt`, `traits-mbt`, `segments-mbt`, `rollback-replay-order-pbt`, `journal-mbt` |
 | `src/state/lock-manager*` | `lock-trace` (then `run.sh trace`) |
 | a provider's create / delete retry or refusal | `deploy-traits-pbt`, `traits-mbt` |
@@ -257,9 +257,10 @@ Not on a laptop:
 - the full unit suite or a directory of it;
 - more than 10 repetitions of one test.
 
-CI runs these instead. The `tla-models` job runs `run.sh ci`,
-`run.sh mbt all check`, and the lock and journal trace tests followed by
-`run.sh trace`. The unit suite runs every property and MBT test at its fixed
+CI runs these instead. The `tla-models` job runs `run.sh ci` in three
+parallel parts (`run.sh ci <i>/3`, split by model in `CI_SPLIT_MODELS`); the
+`tla-traces` job runs `run.sh mbt all check` and the lock and journal trace
+tests followed by `run.sh trace`. The unit suite runs every property and MBT test at its fixed
 seed. `run.sh bugs` runs nowhere: run each witness you touch with
 `run.sh one`.
 

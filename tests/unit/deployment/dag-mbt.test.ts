@@ -18,7 +18,8 @@
  * exit, nothing a create returned is lost (NoLostLearnedResource). The
  * witness is checked up to its violating step, then for that invariant.
  */
-import { describe, it, expect, vi } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeAll } from 'vite-plus/test';
+import { scalarTypeTreeFor } from '../../../src/provisioning/schema-scalar-coerce.js';
 import type fc from 'fast-check';
 import { registeredForceQuitFlushCount, startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -314,6 +315,14 @@ async function replay(trace: Trace): Promise<void> {
 const file = loadTraces('dag');
 /** Where the running replay is (for a hang's report). */
 const where = { at: '' };
+
+// go-to-k/cdkd#7896: the create path converts its bag through the scalar
+// table, imported on first use; a deploy's pre-flight loads it before any
+// create, but this harness drives `executeDeployment` directly and steps the
+// code turn by turn, so the import's real time would land between two steps.
+beforeAll(async () => {
+  await scalarTypeTreeFor(TYPE);
+});
 
 describe('MBT: specs/tla/dag/CdkdDag.tla (save-chain tail) traces on the real code', () => {
   it('every label of the traces has a mapping', () => {

@@ -34,6 +34,8 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
+await loadProviderClasses();
+
 const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 const STACK = 'S';
 

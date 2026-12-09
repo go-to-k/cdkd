@@ -182,7 +182,7 @@ describe('AWS::EC2::Instance BlockDeviceMappings mapping (issue #5445)', () => {
     ]);
   });
 
-  it.each([['True'], ['1'], ['***'], [1]])(
+  it.each([['1'], ['***'], [1], ['yes']])(
     'refuses an Ebs.Encrypted it cannot read as a boolean (%j) before any AWS call',
     async (value) => {
       const err = await new EC2Provider()

@@ -1,4 +1,5 @@
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import { noteSecretNamedRecord, registerNoEchoAttributes, secretNameBagFor } from '../masking.js';
@@ -141,10 +142,15 @@ export async function resolveUpdateInputs(
   );
   if (noEchoOverrides !== undefined) context.noEchoAttributeOverrides = noEchoOverrides;
   printNestedStackReadsOnly(context, resourceType, secretNameBagFor(engine.secretsRun, logicalId));
-  const resolvedProps = (await engine.resolver.resolve(desiredProps, context)) as Record<
-    string,
-    unknown
-  >;
+  // go-to-k/cdkd#7896: in the schema's scalar types, as CloudFormation sends them.
+  const resolvedProps = await coerceResolvedProperties(
+    engine,
+    logicalId,
+    resourceType,
+    (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>,
+    context.recordedSecretValues,
+    { template, desiredProps }
+  );
   // go-to-k/cdkd#6437: the alias's CodeDeploy names, resolved in the same
   // context; only under `--update-policy`.
   const aliasUpdatePolicy = await resolveAliasUpdatePolicy(

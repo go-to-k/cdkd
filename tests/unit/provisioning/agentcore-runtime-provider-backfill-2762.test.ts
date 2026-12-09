@@ -346,7 +346,10 @@ describe('AgentCoreRuntimeProvider go-to-k/cdkd#2762 backfill', () => {
           PlatformVersion: '',
           Tags: {},
         },
-        { ...BASE, Tags: {} }
+        { ...BASE, Tags: {} },
+        // `drift --revert` marks its readback bag (revert-apply.ts); a
+        // template's `RequestHeaderConfiguration: {}` is refused (#7921).
+        { desiredFromAwsReadback: true }
       );
       const input = inputOf(UpdateAgentRuntimeCommand);
       for (const k of Object.keys(SDK_NEW_FIELDS)) expect(k in input, k).toBe(false);

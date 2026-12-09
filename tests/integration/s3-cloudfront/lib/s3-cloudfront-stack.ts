@@ -229,6 +229,58 @@ export class S3CloudFrontStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'LegacyDistributionId', { value: legacyDistribution.ref });
 
+    // go-to-k/cdkd#7911: a multi-tenant distribution refuses every member it
+    // does not support, even at its off value ("You can't specify the
+    // TrustedSigners field for a multi-tenant distribution"), and the update
+    // used to fill TrustedSigners / SmoothStreaming into each cache behavior,
+    // so EVERY update of one was refused. UPDATE mode changes the comment and
+    // removes a parameter definition's Comment (CloudFormation applies both).
+    // Disabled: it serves nothing, and its destroy skips the disable wait.
+    const tenantDistribution = new cloudfront.CfnDistribution(this, 'TenantDistribution', {
+      distributionConfig: {
+        enabled: false,
+        connectionMode: 'tenant-only',
+        comment: isUpdate ? 'cdkd #7911 tenant-only (updated)' : 'cdkd #7911 tenant-only',
+        origins: [
+          {
+            id: 'tenant-origin',
+            domainName: 'tenant.example.com',
+            customOriginConfig: { originProtocolPolicy: 'https-only' },
+          },
+        ],
+        defaultCacheBehavior: {
+          targetOriginId: 'tenant-origin',
+          viewerProtocolPolicy: 'allow-all',
+          cachePolicyId: cloudfront.CachePolicy.CACHING_OPTIMIZED.cachePolicyId,
+        },
+        cacheBehaviors: [
+          {
+            pathPattern: '/t/*',
+            targetOriginId: 'tenant-origin',
+            viewerProtocolPolicy: 'allow-all',
+            cachePolicyId: cloudfront.CachePolicy.CACHING_OPTIMIZED.cachePolicyId,
+          },
+        ],
+        tenantConfig: {
+          parameterDefinitions: [
+            {
+              name: 'tenantParam',
+              definition: {
+                stringSchema: isUpdate
+                  ? { required: false, defaultValue: 'd1' }
+                  : { required: false, comment: 'cdkd #7911', defaultValue: 'd1' },
+              },
+            },
+          ],
+        },
+        viewerCertificate: {
+          cloudFrontDefaultCertificate: true,
+          minimumProtocolVersion: 'TLSv1.2_2021',
+        },
+      },
+    });
+    new cdk.CfnOutput(this, 'TenantDistributionId', { value: tenantDistribution.ref });
+
     // go-to-k/cdkd#7761: IAM returns a trust policy's Principal.Service list in
     // a varying order (6 of 6 GetRole reads differed from the order sent), and
     // drift compared it by position. One statement holding the list (the L2

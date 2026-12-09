@@ -4,6 +4,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'node:url';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as bedrockagentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as agentcore from '@aws-cdk/aws-bedrock-agentcore-alpha';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -46,6 +47,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * a case flip would change), a RequestHeaderConfiguration allowlist and a
  * SessionStorage FilesystemConfigurations entry; the removal phase drops all
  * three (Tags through UntagResource, the other two by the full replace).
+ * With CDKD_TEST_EMPTY_REQUEST_HEADERS=true the allowlist's struct is
+ * `{}`, which cdkd must refuse as CloudFormation does (issue #7921).
  * PlatformVersion and CapacityProviderConfiguration stay unset: the first
  * has no documented value set, the second needs a capacity provider.
  *
@@ -124,9 +127,18 @@ export class BedrockAgentcoreStack extends cdk.Stack {
       // runtime to Cloud Control.
       const cfn = codeRuntime.node.defaultChild as cdk.CfnResource;
       cfn.addPropertyOverride('Tags', { Env: 'cdkd-integ', lowerKey: 'v2762' });
-      cfn.addPropertyOverride('RequestHeaderConfiguration', {
-        RequestHeaderAllowlist: ['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Cdkd'],
-      });
+      // Issue #7921: verify.sh's Phase 1b empties the allowlist's struct,
+      // which AgentCore and CloudFormation refuse; cdkd must refuse it too.
+      // The L1 setter, not an override: CDK prunes a `{}` override, which
+      // would drop RequestHeaderConfiguration instead.
+      if (process.env.CDKD_TEST_EMPTY_REQUEST_HEADERS === 'true') {
+        (codeRuntime.node.defaultChild as bedrockagentcore.CfnRuntime).requestHeaderConfiguration =
+          {};
+      } else {
+        cfn.addPropertyOverride('RequestHeaderConfiguration', {
+          RequestHeaderAllowlist: ['X-Amzn-Bedrock-AgentCore-Runtime-Custom-Cdkd'],
+        });
+      }
       cfn.addPropertyOverride('FilesystemConfigurations', [
         { SessionStorage: { MountPath: '/mnt/cdkd' } },
       ]);

@@ -2072,7 +2072,9 @@ Checklist when writing or reviewing an `update()`:
   the shape the way CFn does? For a PRESENT block missing a required member,
   the answer is the pre-flight in `src/provisioning/nested-required.ts`, which
   reads the fixtures' per-PATH `nestedRequired` section (inline nested objects
-  included) and refuses only for its measured `CFN_ENFORCED_TYPES`. A
+  included) and refuses only for its measured `CFN_ENFORCED_TYPES`, or the
+  single measured paths of `CFN_ENFORCED_PATHS` where CloudFormation enforces
+  some paths of a type and not others (issue #7908). A
   MISSING top-level required property is refused the same way by
   `src/provisioning/top-level-required.ts` (issue #7571), from each fixture's
   `definitionRequired['#top']` list, for its own measured

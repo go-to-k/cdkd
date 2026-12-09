@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   CreateEventSourceMappingCommand,
+  GetEventSourceMappingCommand,
   UpdateEventSourceMappingCommand,
 } from '@aws-sdk/client-lambda';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
@@ -52,6 +53,12 @@ function kafkaProps(config: Record<string, unknown>): Record<string, unknown> {
     Topics: ['t'],
     SelfManagedKafkaEventSourceConfig: config,
   };
+}
+
+function updateCommand(): UpdateEventSourceMappingCommand {
+  const calls = mockSend.mock.calls.filter((c) => c[0] instanceof UpdateEventSourceMappingCommand);
+  expect(calls).toHaveLength(1);
+  return calls[0]![0] as UpdateEventSourceMappingCommand;
 }
 
 async function captureError(p: Promise<unknown>): Promise<unknown> {
@@ -167,8 +174,6 @@ describe('LambdaEventSourceMappingProvider — ConsumptionMode (issue #3850)', (
     it.each([
       ['Stream to Queue', { ConsumptionMode: 'Queue' }, { ConsumptionMode: 'Stream' }],
       ['Queue to Stream', { ConsumptionMode: 'Stream' }, { ConsumptionMode: 'Queue' }],
-      ['an omitted mode to Queue', { ConsumptionMode: 'Queue' }, {}],
-      ['a removed Queue', {}, { ConsumptionMode: 'Queue' }],
     ])('refuses %s before any AWS call', async (_label, desired, previous) => {
       const error = await captureError(
         provider.update('Esm', UUID, TYPE, kafkaProps(desired), kafkaProps(previous))
@@ -177,6 +182,42 @@ describe('LambdaEventSourceMappingProvider — ConsumptionMode (issue #3850)', (
       expect((error as Error).message).toContain(REFUSAL);
       expect((error as Error).message).toContain('--replace');
       expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    // go-to-k/cdkd#7910: a record naming no mode cannot tell the live one, so
+    // a declared mode is compared against what the mapping reads back.
+    it.each([
+      ['Queue on a live Stream', 'Queue', undefined],
+      ['Stream on a live Queue', 'Stream', 'Queue'],
+    ])('refuses a declared %s when the record names no mode, before any update', async (_label, want, live) => {
+      mockSend.mockResolvedValueOnce(
+        live === undefined ? { UUID } : { UUID, SelfManagedKafkaEventSourceConfig: { ConsumptionMode: live } }
+      );
+      const error = await captureError(
+        provider.update('Esm', UUID, TYPE, kafkaProps({ ConsumptionMode: want }), kafkaProps({}))
+      );
+      expect(error).toBeInstanceOf(ResourceUpdateNotSupportedError);
+      expect((error as Error).message).toContain(REFUSAL);
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      expect(mockSend.mock.calls[0]![0]).toBeInstanceOf(GetEventSourceMappingCommand);
+    });
+
+    // go-to-k/cdkd#7910 (CloudFormation A/B, measured twice): a mode removed
+    // from a block the template still declares is kept, not refused.
+    it('keeps a removed Queue, says so, and reads nothing first', async () => {
+      await provider.update(
+        'Esm',
+        UUID,
+        TYPE,
+        kafkaProps({ ConsumerGroupId: 'g' }),
+        kafkaProps({ ConsumerGroupId: 'g', ConsumptionMode: 'Queue' })
+      );
+      expect(mockWarn).toHaveBeenCalledTimes(1);
+      expect(mockWarn.mock.calls[0]![0]).toContain(
+        'SelfManagedKafkaEventSourceConfig.ConsumptionMode was removed from the template; the mapping keeps Queue, as CloudFormation keeps it'
+      );
+      expect(mockSend.mock.calls[0]![0]).toBeInstanceOf(UpdateEventSourceMappingCommand);
+      expect(JSON.stringify(updateCommand().input)).not.toContain('ConsumptionMode');
     });
 
     it('refuses a removed block that held Queue', async () => {
@@ -201,9 +242,7 @@ describe('LambdaEventSourceMappingProvider — ConsumptionMode (issue #3850)', (
         kafkaProps(previous)
       );
       expect(mockWarn).not.toHaveBeenCalled();
-      const command = mockSend.mock.calls[0]![0] as UpdateEventSourceMappingCommand;
-      expect(command).toBeInstanceOf(UpdateEventSourceMappingCommand);
-      expect(JSON.stringify(command.input)).not.toContain('ConsumptionMode');
+      expect(JSON.stringify(updateCommand().input)).not.toContain('ConsumptionMode');
     });
 
     it.each([
@@ -220,9 +259,7 @@ describe('LambdaEventSourceMappingProvider — ConsumptionMode (issue #3850)', (
       );
       expect(mockWarn).toHaveBeenCalledTimes(1);
       expect(mockWarn.mock.calls[0]![0]).toContain(REFUSAL);
-      const command = mockSend.mock.calls[0]![0] as UpdateEventSourceMappingCommand;
-      expect(command).toBeInstanceOf(UpdateEventSourceMappingCommand);
-      expect(JSON.stringify(command.input)).not.toContain('ConsumptionMode');
+      expect(JSON.stringify(updateCommand().input)).not.toContain('ConsumptionMode');
     });
   });
 });

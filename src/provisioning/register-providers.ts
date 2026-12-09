@@ -21,6 +21,14 @@ export function loadProviderClasses(): Promise<ProviderClasses> {
 }
 
 /**
+ * Whether {@link loadProviderClasses} has run in this module instance. Read by
+ * tests/setup.ts, which refuses a test that pays the first load itself.
+ */
+export function providerClassesRequested(): boolean {
+  return providerClasses !== undefined;
+}
+
+/**
  * Register all SDK providers with the given registry. Called by every command
  * that provisions, reads or deletes resources, with the classes from
  * {@link loadProviderClasses}. Every type is registered.

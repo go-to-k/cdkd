@@ -794,7 +794,8 @@ export async function replayFailedOperationsUnbound(
               logger,
               options.isInterrupted,
               secrets,
-              mask
+              mask,
+              ctx.logOnlyNeedlesFor?.(op.logicalId)
             )
           );
           // go-to-k/cdkd#4434, the `revert` arm's twin, before the redaction below.

@@ -327,6 +327,23 @@ const RUNTIME_REQUIRED: Record<string, Throw> = {
   ),
 };
 
+/**
+ * Removing `RequestHeaderAllowlist` leaves `RequestHeaderConfiguration: {}`,
+ * which AgentCore ("requestHeaderAllowlist must be provided when
+ * requestHeaderConfiguration is specified") and so CloudFormation refuse; the
+ * provider refuses it before any call (go-to-k/cdkd#7921,
+ * agentcore-runtime/empty-structs.ts).
+ */
+const RUNTIME_EMPTY_HEADERS_THROWS: Record<string, Throw> = Object.fromEntries(
+  ALL_DIRECTIONS.map((d) => [
+    `${d}:RequestHeaderConfiguration.RequestHeaderAllowlist`,
+    {
+      why: 'RequestHeaderConfiguration left empty is refused by AgentCore and CloudFormation, and left out UpdateAgentRuntime would clear the live allowlist, so the provider refuses it before any call (#7921, agentcore-runtime/empty-structs.ts)',
+      says: /RequestHeaderConfiguration is empty: it declares none of RequestHeaderAllowlist/,
+    },
+  ])
+);
+
 const RUNTIME_CASE: TypeCase = {
   resourceType: 'AWS::BedrockAgentCore::Runtime',
   provider: () => new AgentCoreRuntimeProvider(),
@@ -353,7 +370,7 @@ const RUNTIME_CASE: TypeCase = {
           },
         },
       },
-      expectedRemovalThrows: RUNTIME_REQUIRED,
+      expectedRemovalThrows: { ...RUNTIME_REQUIRED, ...RUNTIME_EMPTY_HEADERS_THROWS },
     },
     {
       name: 'code artifact',

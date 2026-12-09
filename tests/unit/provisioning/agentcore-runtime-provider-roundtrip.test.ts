@@ -106,7 +106,11 @@ describe('AgentCoreRuntimeProvider read-update round-trip', () => {
       status: 'READY',
     });
 
-    await provider.update('L', RUNTIME_ID, RESOURCE_TYPE, observed!, observed!);
+    // `drift --revert` marks its readback bag (revert-apply.ts); a template's
+    // `RequestHeaderConfiguration: {}` is refused (go-to-k/cdkd#7921).
+    await provider.update('L', RUNTIME_ID, RESOURCE_TYPE, observed!, observed!, {
+      desiredFromAwsReadback: true,
+    });
 
     // Step 3: assertions.
     const updateCall = mockSend.mock.calls.find(

@@ -23,6 +23,7 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { jsonStringFromDocument } from '../../json-document-member.js';
 import {
   toSdkConfigurations,
+  toSdkInstanceGroupAutoScalingPolicy,
   toSdkInstanceTypeConfigs,
   toSdkStepConfigs,
 } from '../../emr-configuration.js';
@@ -416,9 +417,8 @@ export function toInstanceGroupConfig(
     EbsConfiguration: raw['EbsConfiguration'] as
       | import('@aws-sdk/client-emr').EbsConfiguration
       | undefined,
-    AutoScalingPolicy: raw['AutoScalingPolicy'] as
-      | import('@aws-sdk/client-emr').AutoScalingPolicy
-      | undefined,
+    // go-to-k/cdkd#7912: drops each rule's Action.Market, which EMR refuses here.
+    AutoScalingPolicy: toSdkInstanceGroupAutoScalingPolicy(raw['AutoScalingPolicy']),
     CustomAmiId: raw['CustomAmiId'] as string | undefined,
   };
 }

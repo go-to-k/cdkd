@@ -639,6 +639,14 @@ echo "    instance group clean again after the revert"
 # group is deleted while the cluster stays up: a terminating cluster can end
 # the policy on its own, which would hide a delete that left it.
 echo "==> Phase 2c: add a TASK group with an AutoScalingPolicy (this takes ~5-10 min)"
+# go-to-k/cdkd#7912 premise: the policy's rule declares Action.Market, which
+# AddInstanceGroups refused before cdkd dropped it; the deploy below is the arm.
+CDKD_TEST_UPDATE=true,scaled-group node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DECLARED_ACTION_MARKET="$(jq -r '[.Resources[] | select(.Type == "AWS::EMR::InstanceGroupConfig" and .Properties.Name == "cdkd-integ-scaled-task-group") | .Properties.AutoScalingPolicy.Rules[0].Action.Market // "<none>"] | join(",")' "cdk.out/${STACK}.template.json")"
+if [ "${DECLARED_ACTION_MARKET}" != "ON_DEMAND" ]; then
+  echo "FAIL [phase 2c]: #7912 premise: the scaled group's rule declares Action.Market '${DECLARED_ACTION_MARKET}', expected 'ON_DEMAND'" >&2
+  exit 1
+fi
 CDKD_TEST_UPDATE=true,scaled-group node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SCALED_GID="$(state_json | jq -r '.state.resources.ScaledTaskGroup.physicalId // empty')"
@@ -667,6 +675,23 @@ if [ "${POLICY_STATE}" != "ATTACHED" ]; then
   echo "FAIL [phase 2c]: the scaled group's AutoScalingPolicy is '${POLICY_STATE}' after 5 minutes, expected ATTACHED" >&2
   exit 1
 fi
+# go-to-k/cdkd#7912: the declared rule Action.Market is never sent nor stored,
+# so drift must compare the scaled group CLEAN (canonicalizeDriftProperties
+# drops it on both sides), not report it removed.
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${DRIFT_JSON}"
+SCALED_DRIFT_RC=$?
+set -e
+if ! jq -e '
+  ([.[].clean[]? | select(.logicalId == "ScaledTaskGroup")] | length) == 1 and
+  ([.[].drifted[]? | select(.logicalId == "ScaledTaskGroup")] | length) == 0
+' "${DRIFT_JSON}" >/dev/null; then
+  echo "FAIL [phase 2c]: cdkd drift (exit ${SCALED_DRIFT_RC}) does not report ScaledTaskGroup compared and clean with its declared Action.Market (go-to-k/cdkd#7912)" >&2
+  jq -c '[.[].drifted[]? | select(.logicalId == "ScaledTaskGroup")]' "${DRIFT_JSON}" >&2 || true
+  exit 1
+fi
+echo "    scaled group compared and clean with its declared Action.Market (go-to-k/cdkd#7912)"
 # Baseline: the target and the alarm(s) exist, so their absence below is the
 # delete's doing.
 SCALED_TARGET=""
