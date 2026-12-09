@@ -20,6 +20,7 @@
 
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { coerceCfnInteger, configBooleanRefusal } from '../config-shape.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../deployment/prior-attempt-scope.js';
 
@@ -27,10 +28,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A number, or a numeric string (a resolved `Ref` to a Number parameter). */
-function isNumeric(value: unknown): boolean {
-  if (typeof value === 'number') return Number.isFinite(value);
-  return typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value));
+/**
+ * An integer, or a decimal integer string (a resolved `Ref` to a Number
+ * parameter): `coerceCfnInteger`, so `'3.5'` / `'1e2'` / `' 32 '`, which
+ * CloudFormation's Integer type refuses, are refused here too.
+ */
+function isInteger(value: unknown): boolean {
+  return coerceCfnInteger(value) !== undefined;
 }
 
 /**
@@ -43,6 +47,10 @@ export function microvmImageShapeRefusal(properties: Record<string, unknown>): s
   const logging = properties['Logging'];
   if (logging != null) {
     if (!isPlainRecord(logging)) return 'Logging must be an object';
+    // `Disabled` is read with `coerceCfnBoolean` (a String parameter `Ref`
+    // resolves to `'true'`); anything else would silently enable logging.
+    const disabled = configBooleanRefusal(logging, 'Disabled', 'Logging');
+    if (disabled !== undefined) return disabled;
     const cloudWatch = logging['CloudWatch'];
     if (cloudWatch != null && !isPlainRecord(cloudWatch)) {
       return 'Logging.CloudWatch must be an object';
@@ -98,10 +106,10 @@ export function microvmImageShapeRefusal(properties: Record<string, unknown>): s
     const bad = resources.findIndex(
       (r) =>
         !isPlainRecord(r) ||
-        (r['MinimumMemoryInMiB'] != null && !isNumeric(r['MinimumMemoryInMiB']))
+        (r['MinimumMemoryInMiB'] != null && !isInteger(r['MinimumMemoryInMiB']))
     );
     if (bad !== -1) {
-      return `Resources[${bad}] must be an object whose MinimumMemoryInMiB is a number`;
+      return `Resources[${bad}] must be an object whose MinimumMemoryInMiB is an integer`;
     }
   }
   return undefined;

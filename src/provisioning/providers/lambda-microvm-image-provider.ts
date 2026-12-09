@@ -43,6 +43,7 @@ import { reportCreatedResource } from '../created-resource-sink.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markRedactedCause, relayedNameCollision } from '../../deployment/retryable-errors.js';
 import { refuseUnreadableMicrovmImageShape } from './lambda-microvm-image-shape.js';
+import { coerceCfnBoolean } from '../config-shape.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 
 /**
@@ -885,7 +886,9 @@ function mapCodeArtifact(value: unknown): CodeArtifact | undefined {
 
 function mapLogging(value: unknown): Logging | undefined {
   if (!isRecord(value)) return undefined;
-  if (value['Disabled'] === true) return { disabled: {} };
+  // go-to-k/cdkd#7946: CloudFormation coerces a string 'true' (a String
+  // parameter Ref); a strict `=== true` turned it into the default log group.
+  if (coerceCfnBoolean(value['Disabled']) === true) return { disabled: {} };
   const cloudWatch = value['CloudWatch'];
   if (isRecord(cloudWatch)) {
     const cw: { logGroup?: string; logStream?: string } = {};

@@ -61,6 +61,12 @@ const UNREADABLE: Array<[string, Record<string, unknown>]> = [
   ['Logging a list', { Logging: [{ Disabled: true }] }],
   ['Logging.CloudWatch a string', { Logging: { CloudWatch: 'group' } }],
   ['Hooks a string', { Hooks: 'on' }],
+  ['Logging.Disabled a non-boolean string', { Logging: { Disabled: 'yes' } }],
+  ['Logging.Disabled a number', { Logging: { Disabled: 1 } }],
+  ['MinimumMemoryInMiB a decimal string', { Resources: [{ MinimumMemoryInMiB: '3.5' }] }],
+  ['MinimumMemoryInMiB an exponent string', { Resources: [{ MinimumMemoryInMiB: '1e2' }] }],
+  ['MinimumMemoryInMiB a padded string', { Resources: [{ MinimumMemoryInMiB: ' 32 ' }] }],
+  ['MinimumMemoryInMiB a fraction', { Resources: [{ MinimumMemoryInMiB: 3.5 }] }],
   ['Logging.CloudWatch.LogGroup a number', { Logging: { CloudWatch: { LogGroup: 5 } } }],
   ['EnvironmentVariables not a list', { EnvironmentVariables: { A: '1' } }],
   ['EnvironmentVariables entry a string', { EnvironmentVariables: ['A=1'] }],
@@ -83,6 +89,7 @@ const READABLE: Array<[string, Record<string, unknown>]> = [
   ['Logging {Disabled: false}', { Logging: { Disabled: false } }],
   ['Logging CloudWatch', { Logging: { CloudWatch: { LogGroup: '/g' } } }],
   ['Hooks {}', { Hooks: {} }],
+  ['Logging.Disabled a string true', { Logging: { Disabled: 'true' } }],
   ['EnvironmentVariables entries', { EnvironmentVariables: [{ Key: 'A', Value: '1' }] }],
   ['empty lists', { EgressNetworkConnectors: [], AdditionalOsCapabilities: [], EnvironmentVariables: [] }],
   ['MinimumMemoryInMiB a numeric string', { Resources: [{ MinimumMemoryInMiB: '4096' }] }],
@@ -150,3 +157,23 @@ describe('LambdaMicrovmImageProvider unreadable blocks (go-to-k/cdkd#7946)', () 
     expect(update!.input['logging']).toBeUndefined();
   });
 });
+
+describe('LambdaMicrovmImageProvider Logging.Disabled as a string (go-to-k/cdkd#7946)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSend.mockImplementation((cmd: unknown) =>
+      Promise.resolve(
+        cmd instanceof CreateMicrovmImageCommand || cmd instanceof GetMicrovmImageCommand
+          ? { imageArn: ARN, state: 'CREATED' }
+          : {}
+      )
+    );
+  });
+
+  it("disables logging for Disabled: 'true' (a String parameter Ref), as CloudFormation does", async () => {
+    await new LambdaMicrovmImageProvider().create('Img', TYPE, { ...BASE, Logging: { Disabled: 'true' } });
+    const [create] = commandsOf(CreateMicrovmImageCommand) as Array<{ input: Record<string, unknown> }>;
+    expect(create!.input['logging']).toEqual({ disabled: {} });
+  });
+});
+
