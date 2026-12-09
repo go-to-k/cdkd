@@ -80,6 +80,13 @@ const IN_PROGRESS = ['creating'] as const;
  * the delete itself, rounded up.
  */
 export const PRE_DELETE_JOIN_WINDOW_MS = 3 * 60 * 60 * 1_000;
+/**
+ * The window is measured on this machine's clock against AWS's snapshot
+ * start time (no AWS-side "now" is in these responses). It is narrowed by this
+ * margin, so a local clock up to this far behind AWS still never widens it,
+ * and a clock ahead of AWS only narrows it: skew fails closed.
+ */
+export const PRE_DELETE_JOIN_CLOCK_SKEW_MS = 15 * 60 * 1_000;
 const IN_PROGRESS_OR_DONE = ['creating', 'available'] as const;
 
 /**
@@ -370,7 +377,7 @@ export async function joinInFlightPreDeleteDelete(opts: {
   if (state === undefined) return null;
   if (!opts.deletingStatuses.includes(lower(state.status) ?? '')) return undefined;
   const created = state.createdAt === undefined ? Number.NaN : new Date(state.createdAt).getTime();
-  const freshFrom = Date.now() - PRE_DELETE_JOIN_WINDOW_MS;
+  const freshFrom = Date.now() - PRE_DELETE_JOIN_WINDOW_MS + PRE_DELETE_JOIN_CLOCK_SKEW_MS;
   const snapshotId = await findCdkdFinalSnapshot({
     sourceId: opts.sourceId,
     resourceType: opts.resourceType,
@@ -443,16 +450,28 @@ async function confirmSnapshotAvailable(
 ): Promise<void> {
   for (;;) {
     let status: string | undefined;
+    let listingComplete = false;
     try {
       let marker: string | undefined;
       for (let page = 0; page < IN_FLIGHT_SNAPSHOT_MAX_PAGES && status === undefined; page++) {
         const listed = await opts.listSnapshots(marker);
         status = lower(listed.snapshots.find((s) => s.id === snapshotId)?.status);
         marker = listed.marker;
-        if (marker === undefined || marker === '') break;
+        if (marker === undefined || marker === '') {
+          listingComplete = true;
+          break;
+        }
       }
     } catch {
       status = 'unknown';
+    }
+    if (status === undefined && !listingComplete) {
+      throw new CdkdError(
+        `${opts.logicalId} (${opts.sourceId}) was deleted, but its final snapshot ${snapshotId} ` +
+          `could not be read within ${String(IN_FLIGHT_SNAPSHOT_MAX_PAGES)} pages of the snapshot listing. ` +
+          `Check the snapshot before relying on it.`,
+        'FINAL_SNAPSHOT_FAILED'
+      );
     }
     if (status === 'available') return;
     if (status === undefined || (status !== 'creating' && status !== 'unknown')) {

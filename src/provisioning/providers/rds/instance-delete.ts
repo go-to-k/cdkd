@@ -212,6 +212,9 @@ export async function deleteDBInstanceOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
+    // go-to-k/cdkd#7933: a joined delete is latched only once its wait
+    // confirms it, so a wrong join keeps the protection restore.
+    let joinedInFlight = false;
     try {
       if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
         // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
@@ -232,10 +235,11 @@ export async function deleteDBInstanceOnce(
       ) {
         throw deleteError;
       }
+      joinedInFlight = true;
       this.logger.debug(safeMsg`DBInstance ${logicalId} is already deleting; waiting for it`);
     }
     // AWS took the delete: see `deleteDBClusterOnce`.
-    flip.deleteAccepted = true;
+    if (!joinedInFlight) flip.deleteAccepted = true;
     // Not the identifier: it embeds the physical id, which may be secret-derived
     // (#4111). It is `<sanitized physical id>-final-<UTC timestamp>` (docs/cli-destroy.md).
     if (finalSnapshotId) {
@@ -248,6 +252,7 @@ export async function deleteDBInstanceOnce(
 
     // Wait for instance to be fully deleted
     await this.waitForInstanceDeleted(logicalId, physicalId, RDS_DELETE_WAIT_MS);
+    flip.deleteAccepted = true;
   } catch (error) {
     // go-to-k/cdkd#6655: the identity refusals, already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) {

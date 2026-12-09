@@ -213,6 +213,9 @@ export async function deleteDBClusterOnce(
             : { SkipFinalSnapshot: true }),
         })
       );
+    // go-to-k/cdkd#7933: a joined delete is latched only once its wait
+    // confirms it, so a wrong join keeps the protection restore.
+    let joinedInFlight = false;
     try {
       if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
         // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
@@ -247,11 +250,12 @@ export async function deleteDBClusterOnce(
       ) {
         throw deleteError;
       }
+      joinedInFlight = true;
       this.logger.debug(safeMsg`DocDB DBCluster ${logicalId} is already deleting; waiting for it`);
     }
     // AWS took the delete: a later throw is the WAIT failing, and the guard
     // must not be put back on a cluster that is being deleted.
-    flip.deleteAccepted = true;
+    if (!joinedInFlight) flip.deleteAccepted = true;
     // Not the identifier: it embeds the physical id, which may be secret-derived
     // (#4111). It is `<sanitized physical id>-final-<UTC timestamp>` (docs/cli-destroy.md).
     if (finalSnapshotId) {
@@ -264,6 +268,7 @@ export async function deleteDBClusterOnce(
 
     // Wait for cluster to be fully deleted
     await this.waitForClusterDeleted(logicalId, physicalId);
+    flip.deleteAccepted = true;
   } catch (error) {
     if (error instanceof GlobalClusterDetachError) {
       // Not gone, so the destroy / deploy classifiers never read an AWS

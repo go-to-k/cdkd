@@ -299,7 +299,7 @@ interface AtomicDriver {
   kind: 'atomic';
   site: Site;
   snapshotExistsFault?: string;
-  run: (finalSnapshotId: string | undefined) => Promise<unknown>;
+  run: (finalSnapshotId: string | undefined, extra?: Record<string, unknown>) => Promise<unknown>;
 }
 /** The Cloud Control direct deletes: the template names the snapshot. */
 interface DirectDriver {
@@ -324,7 +324,7 @@ const directRun = (forward: typeof memoryDbClusterFinalSnapshot) => () =>
 
 const atomicRun =
   (make: () => { delete: (...args: never[]) => Promise<unknown> }, type: string) =>
-  (finalSnapshotId: string | undefined) =>
+  (finalSnapshotId: string | undefined, extra?: Record<string, unknown>) =>
     (sleepless(make()) as unknown as {
       delete: (
         l: string,
@@ -338,7 +338,12 @@ const atomicRun =
       ID,
       type,
       undefined,
-      finalSnapshotId === undefined ? undefined : { finalSnapshotIdentifier: finalSnapshotId }
+      finalSnapshotId === undefined && extra === undefined
+        ? undefined
+        : {
+            ...(finalSnapshotId !== undefined && { finalSnapshotIdentifier: finalSnapshotId }),
+            ...extra,
+          }
     );
 
 const DRIVERS: Record<string, Driver> = {
@@ -665,6 +670,8 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     vanishes?: boolean;
     /** The group's listing answers an empty first page, the snapshots on page 2. */
     paged?: boolean;
+    /** Once the source is gone, every listing page points at another. */
+    endlessAfterGone?: boolean;
   }): { clients: PreDeleteSnapshotClients; creates: () => number } {
     let creates = 0;
     let probeFails = opts.probeFails === true;
@@ -690,6 +697,9 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
       send: vi.fn((cmd: { constructor: { name: string } }) => {
         const name = cmd.constructor.name;
         if (name === 'DescribeClusterSnapshotsCommand') {
+          if (gone && opts.endlessAfterGone === true) {
+            return Promise.resolve({ Snapshots: [], Marker: 'more' });
+          }
           return Promise.resolve().then(() => ({
             Snapshots: list().map((s) => ({
               SnapshotIdentifier: s.id,
@@ -719,6 +729,9 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
         const name = cmd.constructor.name;
         if (name === 'DescribeSnapshotsCommand') {
           const marker = (cmd as unknown as { input: { Marker?: string } }).input.Marker;
+          if (gone && opts.endlessAfterGone === true) {
+            return Promise.resolve({ Snapshots: [], Marker: 'more' });
+          }
           if (opts.paged === true && marker === undefined) {
             return Promise.resolve({ Snapshots: [], Marker: 'p2' });
           }
@@ -816,6 +829,16 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     await expect(run(world.clients)).rejects.toThrow(/reads 'absent'/);
   });
 
+  it('says the joined snapshot could not be read when the listing outruns its page cap', async () => {
+    const world = clients({
+      statuses: joinReads('deleting'),
+      createdAt: CREATED,
+      snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
+      endlessAfterGone: true,
+    });
+    await expect(run(world.clients)).rejects.toThrow(/could not be read within 20 pages/);
+  });
+
   it('stops waiting on an interrupt, without reporting the delete', async () => {
     const world = clients({
       statuses: joinReads('deleting'),
@@ -895,6 +918,15 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
       },
     ],
     [
+      'a finished cdkd snapshot with no start time reported',
+      { snapshots: [{ id: EARLIER, status: 'available' }] },
+    ],
+    [
+      // Inside 3 h by this clock, outside it once the skew margin is taken off.
+      'a cdkd snapshot finished just inside the window but within the clock-skew margin',
+      { snapshots: [{ id: EARLIER, status: 'available', createdAt: new Date(NOW - 3 * 3600_000 + 5 * 60_000) }] },
+    ],
+    [
       'a cdkd snapshot finished too long ago for this delete',
       { snapshots: [{ id: EARLIER, status: 'available', createdAt: STALE }] },
     ],
@@ -930,3 +962,43 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     );
   });
 });
+
+describe.each(atomic.filter(([type]) => type !== 'AWS::ElastiCache::CacheCluster'))(
+  '%s: a joined delete under --remove-protection',
+  (_type, d) => {
+    it('puts the deletion protection back when the joined delete\'s wait fails', async () => {
+      const site = d.site;
+      let reads = 0;
+      const modifies: Array<Record<string, unknown>> = [];
+      handlers.current = (service, name, input) => {
+        if (service !== site.service) return {};
+        if (name === site.deleteCommand) {
+          deletes.push({ service, name, input });
+          throw awsError(site.stateFault, 'not valid for deletion');
+        }
+        if (name.startsWith('Modify')) {
+          modifies.push(input);
+          return {};
+        }
+        if (name === site.describeCommand) {
+          reads++;
+          // The observe before the flip, the join's status read, then a wait
+          // that cannot read the resource.
+          if (reads === 1) {
+            const answer = site.describe('available', undefined) as Record<string, unknown[]>;
+            const key = Object.keys(answer)[0]!;
+            return { [key]: [{ ...(answer[key]![0] as object), DeletionProtection: true }] };
+          }
+          if (reads === 2) return site.describe('deleting', undefined);
+          throw awsError('AccessDeniedException', 'denied');
+        }
+        return {};
+      };
+      await expect(
+        d.run(undefined, { removeProtection: true })
+      ).rejects.toThrow();
+      expect(deletes).toHaveLength(1);
+      expect(modifies.map((m) => m['DeletionProtection'])).toEqual([false, true]);
+    });
+  }
+);
