@@ -30,6 +30,12 @@ import * as sm from 'aws-cdk-lib/aws-secretsmanager';
  *   declaring `DeleteAutomatedBackups: false`, routed through Cloud Control
  *   by its SDK-unwired `ApplyImmediately`: CloudFormation deletes a replica
  *   without a final snapshot (#6047), and its automated backups are kept.
+ * - `Source`, the replica's source, is a standalone instance with NO
+ *   `DeletionPolicy` (CloudFormation's default `Snapshot`, #4030) declaring
+ *   `DeleteAutomatedBackups: false`, which routes it through Cloud Control
+ *   (go-to-k/cdkd#7906). Destroy hands it to RDS with cdkd's final snapshot
+ *   (`cdkd-fsdp-source-final-<timestamp>`) instead of refusing it, and its
+ *   automated backups are kept.
  *
  * Every resource is Cloud Control-routed (no SDK provider handles these
  * types; the replica by the unwired property); verify.sh asserts that
@@ -99,8 +105,11 @@ export class FinalSnapshotDeleteParametersStack extends cdk.Stack {
       masterUserPassword: `{{resolve:secretsmanager:${password.ref}}}`,
       backupRetentionPeriod: 1,
       publiclyAccessible: false,
+      // go-to-k/cdkd#7906: SDK-unwired, so the instance is routed through
+      // Cloud Control; no DeletionPolicy, so CloudFormation's default
+      // Snapshot governs its delete.
+      deleteAutomatedBackups: false,
     });
-    source.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;
     const replica = new rds.CfnDBInstance(this, 'Replica', {
       dbInstanceIdentifier: `${prefix}-replica`,
       sourceDbInstanceIdentifier: source.ref,

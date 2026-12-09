@@ -36,10 +36,14 @@ vi.mock('../../../src/provisioning/final-snapshot.js', async (importOriginal) =>
   return {
     ...actual,
     createPreDeleteFinalSnapshot: vi.fn(async () => 'snap-1'),
-    // go-to-k/cdkd#6047: the live read-replica read, stubbed so no case
-    // reaches a real RDS client (it answers "not a replica": refuse as before).
-    ccRoutedInstanceTakesNoSnapshot: vi.fn(async () => false),
   };
+});
+// go-to-k/cdkd#6047: the live read-replica read, stubbed so no case reaches a
+// real RDS client (it answers a standalone instance).
+vi.mock('../../../src/provisioning/providers/rds/read-replica.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/provisioning/providers/rds/read-replica.js')>();
+  return { ...actual, describeDBInstanceInRegion: vi.fn(async () => ({})) };
 });
 
 // The process-global the executor falls back to when the context pins no
@@ -2281,9 +2285,9 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
     const del = vi.fn().mockResolvedValue(undefined);
     const { ctx, events } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
-    const state = snapshotState('AWS::RDS::DBInstance', 'cc-api');
+    const state = snapshotState('AWS::DocDB::DBCluster', 'cc-api');
     const result = await replayRollback(
-      [snapshotOp('AWS::RDS::DBInstance')],
+      [snapshotOp('AWS::DocDB::DBCluster')],
       state,
       'S',
       ctx
@@ -2296,13 +2300,32 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
     expect(events.map((e) => e.eventType)).toContain('ROLLBACK_RESOURCE_FAILED');
   });
 
+  it('go-to-k/cdkd#7906: an RDS instance routed via cc-api is deleted with the identifier', async () => {
+    const del = vi.fn().mockResolvedValue(undefined);
+    const { ctx } = makeCtx({ delete: del });
+    ctx.finalSnapshotClients = fakeClients;
+    const state = snapshotState('AWS::RDS::DBInstance', 'cc-api');
+    const result = await replayRollback(
+      [snapshotOp('AWS::RDS::DBInstance')],
+      state,
+      'S',
+      ctx
+    );
+    expect(result.failures).toBe(0);
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(del.mock.calls[0]![4]).toMatchObject({
+      finalSnapshotIdentifier: expect.stringMatching(/^phys-res-final-\d{8}-\d{6}$/),
+    });
+    expect(state['Res']).toBeUndefined();
+  });
+
   it("atomic type falls back to the op's routing when the state record has none", async () => {
     const del = vi.fn().mockResolvedValue(undefined);
     const { ctx } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
     const result = await replayRollback(
-      [snapshotOp('AWS::RDS::DBInstance', 'cc-api')],
-      snapshotState('AWS::RDS::DBInstance'),
+      [snapshotOp('AWS::DocDB::DBCluster', 'cc-api')],
+      snapshotState('AWS::DocDB::DBCluster'),
       'S',
       ctx
     );
@@ -2793,8 +2816,8 @@ describe('replayFailedOperations — DeletionPolicy on a FAILED CREATE (#1362)',
     const del = vi.fn().mockResolvedValue(undefined);
     const { ctx } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
-    const state = stateWithPolicy('AWS::RDS::DBInstance', 'Snapshot', 'cc-api');
-    const op = failedCreate('AWS::RDS::DBInstance');
+    const state = stateWithPolicy('AWS::DocDB::DBCluster', 'Snapshot', 'cc-api');
+    const op = failedCreate('AWS::DocDB::DBCluster');
     const result = await replayFailedOperations([op], state, 'S', ctx);
     expect(del).not.toHaveBeenCalled();
     expect(result.failures).toBe(1);
@@ -3077,7 +3100,7 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
     const state: Record<string, ResourceState> = {
       Res: res({
         physicalId: 'phys-res',
-        resourceType: 'AWS::RDS::DBInstance',
+        resourceType: 'AWS::DocDB::DBCluster',
         deletionPolicy: 'Snapshot',
         provisionedBy: 'cc-api',
       }),
@@ -3087,7 +3110,7 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
         {
           logicalId: 'Res',
           changeType: 'CREATE',
-          resourceType: 'AWS::RDS::DBInstance',
+          resourceType: 'AWS::DocDB::DBCluster',
           physicalId: 'phys-res',
           provisionedBy: 'sdk',
         },
@@ -3109,7 +3132,7 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
     const state: Record<string, ResourceState> = {
       Res: res({
         physicalId: 'phys-res',
-        resourceType: 'AWS::RDS::DBInstance',
+        resourceType: 'AWS::DocDB::DBCluster',
         deletionPolicy: 'Snapshot',
         provisionedBy: 'cc-api',
       }),
@@ -3119,7 +3142,7 @@ describe('ROLLBACK_RESOURCE_FAILED route reporting (#1366)', () => {
         {
           logicalId: 'Res',
           changeType: 'CREATE',
-          resourceType: 'AWS::RDS::DBInstance',
+          resourceType: 'AWS::DocDB::DBCluster',
           physicalId: 'phys-res',
           provisionedBy: 'sdk',
         },

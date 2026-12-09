@@ -53,7 +53,10 @@ a Cloud-Control-routed one is deleted with RDS or Neptune `DeleteDBCluster` /
 `DeleteDBInstance` (`SkipFinalSnapshot=true`) instead whenever the policy
 governing that delete is `Delete`, or `--skip-final-snapshot`
 opts out of a `Snapshot` one (except on a rollback's delete of a replacement's
-new copy, which the flag does not govern). A `DeleteAutomatedBackups` in the
+new copy, which the flag does not govern). Under a `Snapshot` policy, explicit
+or CloudFormation's default for an RDS cluster or standalone instance, the
+same delete carries cdkd's final-snapshot identifier
+(`FinalDBSnapshotIdentifier`) instead. A `DeleteAutomatedBackups` in the
 template is sent with the delete. An RDS cluster in a global cluster is first
 detached from it, as CloudFormation does. The `AWS::ElastiCache::CacheCluster`
 handler takes no such snapshot and stays on Cloud Control.
@@ -69,10 +72,9 @@ These cases still go through Cloud Control:
 
 | Case | Delete |
 | --- | --- |
-| An RDS cluster or standalone RDS instance with no `DeletionPolicy` | CloudFormation's default, `Snapshot`, applies: refused on the Cloud Control route unless `--skip-final-snapshot` (see [Which policy cdkd reads](cli-destroy-guards.md#which-policy-cdkd-reads)). A Neptune cluster's absent default is `Delete`, so it goes through Neptune. |
-| A Neptune cluster that sets `GlobalClusterIdentifier`, or an RDS cluster whose recorded `GlobalClusterIdentifier` is not a plain name | Through Cloud Control, whose handler removes it from the global cluster first; cdkd warns that a snapshot can be left behind. |
+| A Neptune cluster that sets `GlobalClusterIdentifier`, or an RDS cluster whose recorded `GlobalClusterIdentifier` is not a plain name | Through Cloud Control, whose handler removes it from the global cluster first; cdkd warns that a snapshot can be left behind. Under a `Snapshot` policy the delete is refused unless `--skip-final-snapshot`. |
 | A rollback's delete of a replacement's new copy under `UpdateReplacePolicy: Snapshot` | Through Cloud Control, whose handler takes the snapshot, with or without `--skip-final-snapshot`. |
-| An RDS instance on the Cloud Control route under a `Snapshot` policy that AWS reports as a read replica or a cluster member | Through Cloud Control, whose handler takes no snapshot of either, as in CloudFormation. cdkd reads the instance first (`DescribeDBInstances`); one it cannot read is refused. A read replica outside a cluster declaring `DeleteAutomatedBackups: false` is deleted with RDS `DeleteDBInstance` instead, keeping its automated backups. |
+| An RDS instance on the Cloud Control route under a `Snapshot` policy that AWS reports as a read replica or a cluster member | Through Cloud Control, whose handler takes no snapshot of either, as in CloudFormation. cdkd reads the instance first (`DescribeDBInstances`); one it cannot read is deleted through RDS with the final snapshot, which RDS refuses on a read replica. A read replica outside a cluster declaring `DeleteAutomatedBackups: false` is deleted with RDS `DeleteDBInstance` instead, keeping its automated backups. |
 
 ### Which deletes the policy covers
 

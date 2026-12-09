@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   effectiveDeletionPolicy,
   ATOMIC_FINAL_SNAPSHOT_TYPES,
+  CC_ROUTED_SDK_SNAPSHOT_TYPES,
   PRE_DELETE_SNAPSHOT_TYPES,
   buildFinalSnapshotIdentifier,
   ccRoutedFinalSnapshotError,
@@ -73,12 +74,15 @@ describe('the Snapshot-capable type sets', () => {
 });
 
 describe('finalSnapshotMechanism / refusesFinalSnapshot (#1366)', () => {
-  it('atomic types resolve by ROUTE: SDK gets the delete parameter, cc-api is refused', () => {
+  it('atomic types resolve by ROUTE: SDK gets the delete parameter, cc-api goes to the SDK provider or is refused', () => {
     for (const t of ATOMIC_FINAL_SNAPSHOT_TYPES) {
       expect(finalSnapshotMechanism(t, 'sdk')).toBe('atomic-delete-parameter');
       // An unknown route is the legacy-SDK default, not a refusal.
       expect(finalSnapshotMechanism(t, undefined)).toBe('atomic-delete-parameter');
-      expect(finalSnapshotMechanism(t, 'cc-api')).toBe('refuse-cc-routed');
+      // go-to-k/cdkd#7906: an RDS / Neptune type is handed to its SDK provider.
+      expect(finalSnapshotMechanism(t, 'cc-api')).toBe(
+        CC_ROUTED_SDK_SNAPSHOT_TYPES.has(t) ? 'cc-sdk-provider' : 'refuse-cc-routed'
+      );
     }
   });
 
@@ -99,7 +103,8 @@ describe('finalSnapshotMechanism / refusesFinalSnapshot (#1366)', () => {
     // The predicate the plan preview asks. Both polarities pinned per type
     // class so a matrix collapse cannot pass by agreeing everywhere.
     expect(refusesFinalSnapshot('AWS::RDS::DBInstance', 'sdk')).toBe(false);
-    expect(refusesFinalSnapshot('AWS::RDS::DBInstance', 'cc-api')).toBe(true);
+    expect(refusesFinalSnapshot('AWS::RDS::DBInstance', 'cc-api')).toBe(false);
+    expect(refusesFinalSnapshot('AWS::DocDB::DBCluster', 'cc-api')).toBe(true);
     expect(refusesFinalSnapshot('AWS::EC2::Volume', 'cc-api')).toBe(false);
     expect(refusesFinalSnapshot('AWS::S3::Bucket', 'sdk')).toBe(true);
   });

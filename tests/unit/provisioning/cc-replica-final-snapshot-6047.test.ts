@@ -4,9 +4,9 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
  * go-to-k/cdkd#6047: a Cloud Control-routed `AWS::RDS::DBInstance` under
  * `DeletionPolicy: Snapshot` (or `UpdateReplacePolicy: Snapshot`) that is a
  * LIVE read replica, or a live cluster member, is deleted without a final
- * snapshot, as CloudFormation's RDS delete handler does, instead of being refused because Cloud Control has
- * no final-snapshot parameter. Anything the live read cannot confirm keeps the
- * refusal. The destroy site is pinned in
+ * snapshot, as CloudFormation's RDS delete handler does. Anything the live
+ * read cannot confirm takes the final snapshot through the SDK provider
+ * (go-to-k/cdkd#7906), which RDS refuses on a replica. The destroy site is pinned in
  * `tests/unit/cli/destroy-runner-deletion-policy-snapshot.test.ts`; this file
  * pins the shared predicate and the replacement and rollback sites.
  */
@@ -112,7 +112,7 @@ describe('ccRoutedInstanceTakesNoSnapshot', () => {
     expect(log.info).not.toHaveBeenCalled();
   });
 
-  it('a failed read fails closed: false, the reason WARNED (masked), not only at debug', async () => {
+  it('a failed read: false (the snapshot is kept), the reason WARNED (masked), not only at debug', async () => {
     const error = Object.assign(new Error('Access denied reading secret-db-name'), {
       name: 'AccessDenied',
     });
@@ -125,10 +125,21 @@ describe('ccRoutedInstanceTakesNoSnapshot', () => {
     expect(log.warn).toHaveBeenCalledTimes(1);
     const warned = String(log.warn.mock.calls[0]![0]);
     expect(warned).toContain('Could not read whether Replica is a read replica or cluster member');
-    expect(warned).toContain('so its delete is refused');
+    expect(warned).toContain('so it is deleted with one');
     // AWS's reason, through the masker.
     expect(warned).toContain('Access denied reading ***');
     expect(warned).not.toContain('secret-db-name');
+  });
+
+  it('an instance AWS reports gone: false, no warning (the delete settles it)', async () => {
+    mockSend.mockRejectedValue(
+      Object.assign(new Error('DBInstance db-1 not found.'), { name: 'DBInstanceNotFoundFault' })
+    );
+    const log = logger();
+    expect(await ccRoutedInstanceTakesNoSnapshot({ ...base, logger: log })).toBe(false);
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(log.info).not.toHaveBeenCalled();
+    expect(log.debug).toHaveBeenCalledWith(expect.stringContaining('no such instance'));
   });
 
   it.each([
@@ -162,28 +173,35 @@ describe('replacement / engine delete: prepareFinalSnapshotForDelete', () => {
     expect(sentIdentifier()).toBe('db-1');
   });
 
-  it('a cc-api standalone instance: still refused with the Cloud Control error', async () => {
+  it('go-to-k/cdkd#7906: a cc-api standalone instance gets the final-snapshot identifier', async () => {
     liveInstance({});
     await expect(
       prepareFinalSnapshotForDelete(deps(), 'Db', 'AWS::RDS::DBInstance', record, 'Snapshot')
-    ).rejects.toThrow(
-      ccRoutedFinalSnapshotError('Db', 'AWS::RDS::DBInstance', '--skip-final-snapshot').message
-    );
+    ).resolves.toMatch(/^db-1-final-\d{8}-\d{6}$/);
   });
 
-  it('a cc-api instance whose read fails: still refused, the reason warned', async () => {
+  it('a cc-api instance whose read fails: the identifier, the reason warned', async () => {
     mockSend.mockRejectedValue(new Error('Rate exceeded'));
     const d = deps();
     await expect(
       prepareFinalSnapshotForDelete(d, 'Db', 'AWS::RDS::DBInstance', record, 'Snapshot')
-    ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
+    ).resolves.toMatch(/^db-1-final-/);
     expect(d.logger.warn).toHaveBeenCalledWith(expect.stringContaining('Rate exceeded'));
   });
 
-  it('another cc-api atomic type is refused without a read', async () => {
+  it('a cc-api RDS cluster gets the identifier without a read', async () => {
     await expect(
       prepareFinalSnapshotForDelete(deps(), 'Cl', 'AWS::RDS::DBCluster', record, 'Snapshot')
-    ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
+    ).resolves.toMatch(/^db-1-final-/);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('a cc-api DocDB cluster is still refused, without a read', async () => {
+    await expect(
+      prepareFinalSnapshotForDelete(deps(), 'Cl', 'AWS::DocDB::DBCluster', record, 'Snapshot')
+    ).rejects.toThrow(
+      ccRoutedFinalSnapshotError('Cl', 'AWS::DocDB::DBCluster', '--skip-final-snapshot').message
+    );
     expect(mockSend).not.toHaveBeenCalled();
   });
 
@@ -215,17 +233,29 @@ describe('rollback of a CREATE: prepareCreateRollbackFinalSnapshot', () => {
     expect(sentIdentifier()).toBe('db-1');
   });
 
-  it('a cc-api standalone instance: still refused', async () => {
+  it('go-to-k/cdkd#7906: a cc-api standalone instance gets the identifier', async () => {
     liveInstance({});
     await expect(
       prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity)
-    ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
+    ).resolves.toMatch(/^db-1-final-/);
   });
 
-  it('a cc-api instance whose read fails: still refused', async () => {
+  it('a cc-api instance whose read fails: the identifier', async () => {
     mockSend.mockRejectedValue(new Error('throttled'));
     await expect(
       prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity)
+    ).resolves.toMatch(/^db-1-final-/);
+  });
+
+  it('a cc-api DocDB cluster is still refused', async () => {
+    await expect(
+      prepareCreateRollbackFinalSnapshot(
+        { ...op, resourceType: 'AWS::DocDB::DBCluster' },
+        'cc-api',
+        ctx(),
+        identity
+      )
     ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
+    expect(mockSend).not.toHaveBeenCalled();
   });
 });

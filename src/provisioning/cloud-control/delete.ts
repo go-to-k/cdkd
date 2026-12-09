@@ -129,12 +129,18 @@ export async function deleteInIdLogScope(
 
   // Fail closed on `DeletionPolicy: Snapshot` (issue #1352): Cloud Control
   // `DeleteResource` has no final-snapshot parameter, so this provider
-  // CANNOT honor `finalSnapshotIdentifier`. The destroy call sites already
-  // refuse cc-api-routed atomic types before the delete, so this is
-  // defense-in-depth against a future call site passing the field to a
-  // provider that would silently ignore it — the exact silent data loss
-  // the field exists to prevent.
-  if (context?.finalSnapshotIdentifier !== undefined) {
+  // CANNOT honor `finalSnapshotIdentifier` itself. An RDS cluster or
+  // instance, or a Neptune cluster, its SDK provider can delete is handed to
+  // it below with the identifier (go-to-k/cdkd#7906); the call sites refuse
+  // every other cc-api-routed atomic type before the delete, so this is
+  // defense-in-depth against a call site passing the field to a provider
+  // that would silently ignore it — the exact silent data loss the field
+  // exists to prevent. A cluster whose recorded `GlobalClusterIdentifier`
+  // keeps it on Cloud Control is refused here.
+  if (
+    context?.finalSnapshotIdentifier !== undefined &&
+    !deletesThroughSdkProvider(resourceType, properties)
+  ) {
     throw new ProvisioningError(
       `${logicalId} (${resourceType}) requires a final snapshot ` +
         `(DeletionPolicy: Snapshot), but the Cloud Control API delete route has no ` +
@@ -367,13 +373,17 @@ export async function deleteInIdLogScope(
   // provider, never `DeleteResource`. The registry handler takes a final
   // snapshot whenever the request's `snapshotRequested` is null, and Cloud
   // Control always leaves it null, so every Cloud Control delete left an
-  // untagged snapshot behind. A `Snapshot` policy, explicit or
-  // CloudFormation's absent default (#4030), is refused on this route by the
-  // caller, or fails closed above, except for a live RDS read replica
-  // or cluster member (go-to-k/cdkd#6047), which reaches `DeleteResource`
-  // below: the handler takes no snapshot of either.
+  // untagged snapshot behind. Under a `Snapshot` policy, explicit or
+  // CloudFormation's absent default (#4030), the caller builds a
+  // `finalSnapshotIdentifier` and the SDK provider takes that snapshot
+  // (go-to-k/cdkd#7906); a cluster that cannot go there failed closed above.
+  // A live RDS read replica or cluster member (go-to-k/cdkd#6047) carries
+  // no identifier and reaches `DeleteResource` below: the handler takes no
+  // snapshot of either.
   if (
-    (context?.deletionPolicy === 'Delete' || context?.skipFinalSnapshot === true) &&
+    (context?.deletionPolicy === 'Delete' ||
+      context?.skipFinalSnapshot === true ||
+      context?.finalSnapshotIdentifier !== undefined) &&
     SDK_DELETE_FAMILIES.has(resourceType)
   ) {
     if (deletesThroughSdkProvider(resourceType, properties)) {

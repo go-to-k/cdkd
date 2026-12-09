@@ -23,7 +23,7 @@ import {
 import {
   buildFinalSnapshotIdentifier,
   finalSnapshotNamePrefix,
-  ccRoutedInstanceTakesNoSnapshot,
+  ccRoutedFinalSnapshotIdentifier,
   ccRoutedFinalSnapshotError,
   createPreDeleteFinalSnapshot,
   finalSnapshotMechanism,
@@ -619,11 +619,11 @@ function isRestorableBag(bag: unknown): bag is Record<string, unknown> {
  *
  *   - atomic type, SDK-routed → returns the generated identifier for the
  *     provider's atomic final-snapshot delete parameter.
- *   - atomic type, cc-api-routed → refuses (Cloud Control's DeleteResource
- *     has no final-snapshot parameter; `CloudControlProvider.delete` also
- *     fail-closes on the context field as defense-in-depth), unless it
- *     is a live RDS read replica or cluster member: undefined, a plain
- *     delete (go-to-k/cdkd#6047).
+ *   - atomic type, cc-api-routed → an RDS cluster or instance or a Neptune
+ *     cluster returns the identifier, which `CloudControlProvider.delete`
+ *     hands to the SDK provider (go-to-k/cdkd#7906); a live RDS read replica
+ *     or cluster member returns undefined, a plain delete
+ *     (go-to-k/cdkd#6047); any other type refuses.
  *   - `PRE_DELETE_SNAPSHOT_TYPES` → creates the snapshot and waits for it
  *     here, then returns undefined (the subsequent delete is plain).
  *   - anything else Snapshot-tagged → refuses.
@@ -677,21 +677,20 @@ export async function prepareCreateRollbackFinalSnapshot(
       return undefined;
     // Raw values: both builders describe a non-plain id or type themselves
     // (go-to-k/cdkd#4265), so a value described here would be described twice.
+    case 'cc-sdk-provider':
+      // go-to-k/cdkd#7906: handed to the SDK provider with the identifier; a
+      // live RDS read replica or cluster member is deleted without one, as
+      // CloudFormation does (go-to-k/cdkd#6047).
+      return ccRoutedFinalSnapshotIdentifier({
+        resourceType,
+        logicalId,
+        physicalId,
+        region: ctx.region,
+        logger: ctx.logger,
+        skipFlagHint: SKIP_FINAL_SNAPSHOT_FLAG,
+        mask,
+      });
     case 'refuse-cc-routed':
-      // go-to-k/cdkd#6047: a live RDS read replica or cluster member is
-      // deleted without one, as CloudFormation does.
-      if (
-        await ccRoutedInstanceTakesNoSnapshot({
-          resourceType,
-          logicalId,
-          physicalId,
-          region: ctx.region,
-          logger: ctx.logger,
-          mask,
-        })
-      ) {
-        return undefined;
-      }
       throw ccRoutedFinalSnapshotError(logicalId, resourceType, SKIP_FINAL_SNAPSHOT_FLAG);
     case 'refuse-unsupported-type':
       throw unsupportedFinalSnapshotError(logicalId, resourceType, SKIP_FINAL_SNAPSHOT_FLAG);
