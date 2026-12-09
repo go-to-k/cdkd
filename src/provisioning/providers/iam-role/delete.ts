@@ -28,6 +28,12 @@ import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
 import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-holders.js';
+import { getAwsClients } from '../../../utils/aws-clients.js';
+import {
+  hasPendingMappings,
+  pendingMappingsForRole,
+  waitForRoleMappingEnis,
+} from '../../esm-role-interface-wait.js';
 
 /**
  * Delete an IAM role
@@ -172,6 +178,29 @@ export async function deleteImpl(
       // Past one page the profiles are unread: refused, nothing changed.
       if (listed.truncated) refuseHeld({ names: [], truncated: true });
       ownProfiles = listed.entries.filter(isOwn).map((entry) => entry.name);
+    }
+
+    // go-to-k/cdkd#7936: an event source mapping this run deleted under the
+    // role leaves Lambda removing its VPC interfaces, which it does only
+    // while the role exists, and with the role's policies (its
+    // ec2:DeleteNetworkInterface): wait for them BEFORE anything is
+    // stripped. A role no deleted mapping named makes no call here.
+    if (stepZeroRoleId !== undefined && hasPendingMappings()) {
+      // The EC2 client's region, built as the mapping's Lambda client is
+      // (the IAM client's falls back to us-east-1).
+      const ec2 = getAwsClients().ec2;
+      const region = await ec2.config.region();
+      if (pendingMappingsForRole(physicalId, region).length > 0) {
+        await waitForRoleMappingEnis({
+          ec2,
+          roleId: stepZeroRoleId,
+          roleName: physicalId,
+          region,
+          logicalId,
+          resourceType,
+          logger: log,
+        });
+      }
     }
 
     // Step 1: Detach all managed policies

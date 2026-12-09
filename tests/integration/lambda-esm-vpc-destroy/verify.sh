@@ -23,6 +23,13 @@
 #   4. Destroy. The security group's delete must remove the stranded interface
 #      (it is `available`, attached to nothing, and Lambda's provisioning
 #      session made it) and exit 0.
+#   5. go-to-k/cdkd#7936: create a VPC, subnet and security group OUTSIDE the
+#      stack (as an MSK cluster's group is), deploy the mapping into them,
+#      wait for its interface.
+#   6. Destroy. The role's delete must wait for the interfaces Lambda made
+#      under the role (its log line), and no interface of Lambda's
+#      provisioning session may be left in the outside group: nothing of the
+#      stack's cleans that group.
 
 set -euo pipefail
 
@@ -108,6 +115,39 @@ sweep_stranded_enis() { (
   true
 ); }
 
+# The outside network of phase 5, by its Name tag (`None` when absent).
+FOREIGN_TAG="cdkd-7936-foreign"
+foreign_vpc() {
+  aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${FOREIGN_TAG}" \
+    --query 'Vpcs[0].VpcId' --output text
+}
+
+# Best-effort: delete phase 5's outside network, sweeping any interface
+# Lambda's provisioning session stranded in its group first.
+cleanup_foreign() { (
+  set +eu
+  local vpc
+  vpc="$(foreign_vpc 2>/dev/null)"
+  case "${vpc}" in vpc-?*) ;; *) exit 0 ;; esac
+  for sg in $(aws ec2 describe-security-groups --region "${REGION}" \
+    --filters "Name=vpc-id,Values=${vpc}" "Name=group-name,Values=${FOREIGN_TAG}" \
+    --query 'SecurityGroups[].GroupId' --output text 2>/dev/null); do
+    for eni in $(aws ec2 describe-network-interfaces --region "${REGION}" \
+      --filters "Name=group-id,Values=${sg}" "Name=status,Values=available" \
+      "Name=requester-id,Values=*:eni-provisioning-session" \
+      --query 'NetworkInterfaces[].NetworkInterfaceId' --output text 2>/dev/null); do
+      aws ec2 delete-network-interface --network-interface-id "${eni}" --region "${REGION}" >/dev/null 2>&1
+    done
+    aws ec2 delete-security-group --group-id "${sg}" --region "${REGION}" >/dev/null 2>&1
+  done
+  for subnet in $(aws ec2 describe-subnets --region "${REGION}" --filters "Name=vpc-id,Values=${vpc}" \
+    --query 'Subnets[].SubnetId' --output text 2>/dev/null); do
+    aws ec2 delete-subnet --subnet-id "${subnet}" --region "${REGION}" >/dev/null 2>&1
+  done
+  aws ec2 delete-vpc --vpc-id "${vpc}" --region "${REGION}" >/dev/null 2>&1
+  true
+); }
+
 cleanup() {
   echo "==> Cleanup"
   set +eu
@@ -124,6 +164,7 @@ cleanup() {
   fi
   aws lambda delete-function --function-name "${FN}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1
+  cleanup_foreign
   rm -f "${LOG}"
   set -eu
 }
@@ -139,8 +180,10 @@ echo "==> Pre-run cleanup"; cleanup
 # Deploy, then wait (up to 6 min; measured ~1 min) for the mapping's interface.
 # Called in an `||` context, where set -e is off inside: every failing step
 # returns explicitly.
+# Extra synth arguments (phase 5: `-c foreignNet=...`); empty for phases 1-4.
+CTX=()
 deploy_and_wait_for_eni() {
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || return 1
+  node "${LOCAL_DIST}" deploy "${STACK}" ${CTX[@]+"${CTX[@]}"} --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || return 1
   UUID="$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'EventSourceMappings[0].UUID' --output text)" || return 1
   [ -n "${UUID}" ] && [ "${UUID}" != "None" ] || { echo "FAIL: no event source mapping on ${FN}" >&2; exit 1; }
@@ -220,4 +263,37 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1 || true
 echo "    OK: stranded interface removed, security group and state gone"
 
-echo "[verify] PASS — lambda-esm-vpc-destroy (#7934: mapping delete waits until gone; stranded mapping interface cleaned)"
+# --- Phase 5 / 6: the interface in a group outside the stack (#7936) --------
+echo "==> Phase 5: deploy the mapping into a VPC, subnet and security group outside the stack"
+cleanup_foreign
+FVPC="$(aws ec2 create-vpc --cidr-block 10.80.0.0/16 --region "${REGION}" \
+  --tag-specifications "ResourceType=vpc,Tags=[{Key=Name,Value=${FOREIGN_TAG}}]" \
+  --query 'Vpc.VpcId' --output text)"
+AZ="$(aws ec2 describe-availability-zones --region "${REGION}" --query 'AvailabilityZones[0].ZoneName' --output text)"
+FSUBNET="$(aws ec2 create-subnet --vpc-id "${FVPC}" --cidr-block 10.80.0.0/24 --availability-zone "${AZ}" \
+  --region "${REGION}" --query 'Subnet.SubnetId' --output text)"
+FSG="$(aws ec2 create-security-group --vpc-id "${FVPC}" --group-name "${FOREIGN_TAG}" \
+  --description "cdkd #7936 group outside the stack" --region "${REGION}" --query 'GroupId' --output text)"
+case "${FSG}" in sg-?*) ;; *) echo "FAIL: could not create the outside security group (read '${FSG}')" >&2; exit 1 ;; esac
+CTX=(-c "foreignNet=${FSUBNET},${FSG}")
+deploy_and_wait_for_eni || { echo "FAIL: deploy / interface wait failed" >&2; exit 1; }
+[ "${SG}" = "${FSG}" ] || { echo "FAIL: the mapping names ${SG}, not the outside group ${FSG}" >&2; exit 1; }
+
+echo "==> Phase 6: destroy; the role's delete waits for the interfaces made under it"
+if ! node "${LOCAL_DIST}" destroy "${STACK}" "${CTX[@]}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose >"${LOG}" 2>&1; then
+  tail -60 "${LOG}" >&2
+  echo "FAIL: destroy failed with the mapping in an outside group" >&2
+  exit 1
+fi
+if ! grep -q 'Network interfaces of event source mapping(s) Esm under IAM role FnRole is gone' "${LOG}"; then
+  echo "FAIL: the role's delete did not wait for the mapping's interfaces (#7936)" >&2
+  exit 1
+fi
+echo "    OK: the role's delete waited until the mapping's interfaces were gone"
+LEFT="$(mapping_enis "${FSG}")"
+[ -z "${LEFT}" ] || { echo "FAIL: interface(s) of Lambda's provisioning session left in the outside group ${FSG}: ${LEFT} (#7936)" >&2; exit 1; }
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: no interface left in the outside group"
+aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1 || true
+
+echo "[verify] PASS — lambda-esm-vpc-destroy (#7934: mapping delete waits until gone; stranded mapping interface cleaned; #7936: the role waits for the interfaces in an outside group)"

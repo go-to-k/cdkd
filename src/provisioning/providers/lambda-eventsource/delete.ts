@@ -1,7 +1,9 @@
 import {
   DeleteEventSourceMappingCommand,
   GetEventSourceMappingCommand,
+  GetFunctionConfigurationCommand,
   ResourceNotFoundException,
+  type GetEventSourceMappingCommandOutput,
 } from '@aws-sdk/client-lambda';
 import type { LambdaEventSourceMappingProvider } from '../lambda-eventsource-provider.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -10,6 +12,14 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import {
+  ANY_ROLE,
+  KIND_HAS_VPC_INTERFACES,
+  noteMappingDeleteUnderRole,
+  roleNameFromArn,
+} from '../../esm-role-interface-wait.js';
+import { classifyEventSource } from './shared.js';
 
 /**
  * States a mapping passes through on its own; Lambda refuses a delete with
@@ -148,6 +158,39 @@ async function readMappingStateForDelete(
 }
 
 /**
+ * go-to-k/cdkd#7936: tell the execution role's delete that this mapping is
+ * being deleted, so the role is deleted only once Lambda has removed the
+ * mapping's VPC interfaces (`esm-role-interface-wait.ts`). Only a kind that
+ * can have such interfaces pays the one `GetFunctionConfiguration`; an
+ * SQS / Kinesis / DynamoDB mapping makes no extra call. The function still
+ * exists here (the mapping depends on it). An unreadable role registers
+ * {@link ANY_ROLE}: every role this run deletes then checks for interfaces,
+ * rather than none.
+ */
+async function noteMappingDeleteForRole(
+  this: LambdaEventSourceMappingProvider,
+  logicalId: string,
+  mapping: GetEventSourceMappingCommandOutput
+): Promise<void> {
+  if (!KIND_HAS_VPC_INTERFACES[classifyEventSource(mapping)]) return;
+  const region = await this.lambdaClient.config.region();
+  let roleName: string | undefined;
+  try {
+    if (mapping.FunctionArn !== undefined) {
+      const fn = await this.lambdaClient.send(
+        new GetFunctionConfigurationCommand({ FunctionName: mapping.FunctionArn })
+      );
+      roleName = roleNameFromArn(fn.Role);
+    }
+  } catch (error) {
+    this.logger.debug(
+      safeMsg`Event source mapping ${logicalId}: could not read its function's role (${describeAwsFailure(error).summary}); every role this run deletes will check for its interfaces`
+    );
+  }
+  noteMappingDeleteUnderRole(roleName ?? ANY_ROLE, region, logicalId);
+}
+
+/**
  * Delete a Lambda Event Source Mapping
  */
 export async function deleteImpl(
@@ -162,8 +205,11 @@ export async function deleteImpl(
 
   try {
     // Check if mapping still exists
+    let mapping: GetEventSourceMappingCommandOutput;
     try {
-      await this.lambdaClient.send(new GetEventSourceMappingCommand({ UUID: physicalId }));
+      mapping = await this.lambdaClient.send(
+        new GetEventSourceMappingCommand({ UUID: physicalId })
+      );
     } catch (error) {
       if (error instanceof ResourceNotFoundException) {
         const clientRegion = await this.lambdaClient.config.region();
@@ -180,6 +226,7 @@ export async function deleteImpl(
       throw error;
     }
 
+    await noteMappingDeleteForRole.call(this, logicalId, mapping);
     const startedAt = Date.now();
     await deleteWhenSettled.call(this, logicalId, physicalId, resourceType);
     // go-to-k/cdkd#7934: the delete returns with the mapping `Deleting`, as
