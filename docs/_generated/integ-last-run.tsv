@@ -141,7 +141,7 @@ depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 
 deploy-first-force-quit	2026-12-05T01:35:45Z	PASS	161	verify.sh	rc ok, orph clean (#7710 destroy ledger)
 deploy-force-quit-rollback	2026-12-05T09:41:38Z	PASS	220	verify.sh	rc ok, orph clean
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
-destroy-cr-provider-log-group	2026-11-29T09:35:46Z	PASS	188	verify.sh	#7272 at 0042ac1f9; main 23c704a9b FAILs 3/3 (group back 5 s after destroy); rc ok, orph clean
+destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-11-29T12:49:20Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
 destroy-interrupt	2026-11-29T05:09:30Z	PASS	417	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
@@ -628,6 +628,6 @@ wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc
 wafv2-sets-update	2026-11-29T07:35:33Z	PASS	161	verify.sh	#7262 sha ea8dcb434 (rebased onto #7259); rc ok, orph clean (verify.sh asserts)
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep
 wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
-wide-independent	2026-11-28T18:09:29Z	PASS	1439	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-wide-web-functions	2026-11-28T18:09:29Z	PASS	408	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+wide-independent	2026-12-09T04:00:00Z	PASS	969	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
+wide-web-functions	2026-12-09T04:00:00Z	PASS	280	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
