@@ -529,6 +529,8 @@ const GROUP_CASE: TypeCase = {
         'create:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
         'create-vary:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
         'update-vary:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
+        'update-add:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
+        'update-remove:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
       },
       expectedRemovalThrows: {
         'create:JobFlowId': REQUIRED(

@@ -287,6 +287,36 @@ describe('instance-group AutoScalingPolicy Action.Market never reaches EMR (go-t
     }
   }
 
+  it('sends no Put when only a rule Action.Market changed (compared as sent)', async () => {
+    for (const c of CASES) {
+      mockSend.mockReset();
+      routeSend({ ListInstanceGroupsCommand: { InstanceGroups: [attachedGroup(GROUP_ID, 'TASK')] } });
+      await new EMRInstanceGroupConfigProvider({ pollIntervalMs: 0, maxWaitMs: 5000 }).update(
+        'Grp',
+        GROUP_ID,
+        'AWS::EMR::InstanceGroupConfig',
+        { ...GROUP_PROPS, AutoScalingPolicy: structuredClone(c.declared) },
+        { ...GROUP_PROPS, AutoScalingPolicy: structuredClone(c.expected) }
+      );
+      expect(mockSend).not.toHaveBeenCalled();
+    }
+  });
+
+  it('compares drift with a declared Action.Market dropped, idempotently, on both sides', () => {
+    const provider = new EMRInstanceGroupConfigProvider({ pollIntervalMs: 0 });
+    for (const c of CASES) {
+      const declared = { ...GROUP_PROPS, AutoScalingPolicy: structuredClone(c.declared) };
+      const once = provider.canonicalizeDriftProperties('AWS::EMR::InstanceGroupConfig', declared);
+      expect(once).toEqual({ ...GROUP_PROPS, AutoScalingPolicy: c.expected });
+      expect(provider.canonicalizeDriftProperties('AWS::EMR::InstanceGroupConfig', once)).toEqual(once);
+      expect(declared.AutoScalingPolicy).toEqual(c.declared);
+    }
+    const noPolicy = { ...GROUP_PROPS };
+    expect(provider.canonicalizeDriftProperties('AWS::EMR::InstanceGroupConfig', noPolicy)).toBe(noPolicy);
+    const other = { AutoScalingPolicy: CASES[0]!.declared };
+    expect(provider.canonicalizeDriftProperties('AWS::EMR::InstanceFleetConfig', other)).toBe(other);
+  });
+
   it('passes a policy without Rules, a non-object rule or Action, and undefined through as they are', () => {
     expect(toSdkInstanceGroupAutoScalingPolicy(undefined)).toBeUndefined();
     const noRules = { Constraints: { MinCapacity: 1, MaxCapacity: 2 } };
