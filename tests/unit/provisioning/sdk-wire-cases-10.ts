@@ -351,6 +351,10 @@ const CLUSTER_CASE: TypeCase = {
       expectedRemovalThrows: {
         ...TAG_THROWS(ALL_DIRECTIONS, 2),
         'update-remove:Instances.UnhealthyNodeReplacement': UNHEALTHY_REMOVAL_REFUSED,
+        'update-remove:ManagedScalingPolicy.ComputeLimits': {
+          why: 'a ManagedScalingPolicy with no ComputeLimits has nothing to put, and CloudFormation fails that update (measured, go-to-k/cdkd#7946), so update() refuses it',
+          says: /ManagedScalingPolicy declares no ComputeLimits/,
+        },
       },
     },
     {

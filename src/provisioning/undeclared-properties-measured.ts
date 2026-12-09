@@ -193,20 +193,43 @@ export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
  *   `RecordSets[].GeoLocation.<bogus>`): the CREATE failed with `Encountered
  *   unsupported property <key>` before the hosted zone was looked up.
  *
- * Bounds: for the 91 early-validation types only the FIRST closed object was
- * measured, and the gate extends that per-type verdict to every nested path
- * of the type (inferred: early validation checks against the registry schema
- * as a whole). Only ECR Repository and ECS Cluster were measured on every
- * path. `AWS::Route53::RecordSet` and `AWS::ApiGatewayV2::Stage`, whose top
- * level CloudFormation validates off the registry schema
- * ({@link CFN_ACCEPTED_UNDECLARED}), have one nested path measured each; their
- * other paths are listed for measurement in #7949, with the unmeasured types.
+ * - 21 types whose undeclared TOP-level key passed change-set validation
+ *   (us-east-1, 2026-12-10, issue #7949): a CREATE (`--on-failure DELETE`)
+ *   of an otherwise valid template whose references do not exist, so nothing
+ *   could be created, failed on the bogus member alone, at change-set early
+ *   validation or at execution, at every path tried (1-4 per type, nested
+ *   ones included):
+ *   - handler `Model validation failed (#: extraneous key [<key>] ...)`: ECS
+ *     Service + TaskDefinition, Lambda EventSourceMapping, StepFunctions
+ *     StateMachine, KinesisFirehose DeliveryStream, KMS Key, EFS FileSystem +
+ *     AccessPoint, RDS DBProxy + DBProxyTargetGroup, GameLift GameServerGroup;
+ *   - CREATE_FAILED `Properties validation failed ... extraneous key` or
+ *     change-set early validation `Unsupported property`: ApiGateway Method,
+ *     Budgets Budget, EMR Cluster + InstanceFleetConfig + InstanceGroupConfig;
+ *   - `Encountered unsupported propert(y|ies)` / `Unexpected value(s) found`:
+ *     ELBv2 ListenerCertificate, DocDB DBCluster, FSx FileSystem, CloudWatch
+ *     AnomalyDetector, CloudFormation Stack.
  *
- * Measured NOT enforced, so never checked: `AWS::Logs::LogGroup` (`Tags[0]`)
- * and `AWS::EC2::SecurityGroup` (`SecurityGroupIngress[0]`) reached
- * CREATE_COMPLETE, an event naming the extraneous key, as their top-level keys
- * do ({@link CFN_IGNORED_UNDECLARED_TYPES}). A type with no closed nested
- * object, or not listed here, is not checked until measured.
+ * Bounds: for the 91 early-validation types only the FIRST closed object was
+ * measured, and for the #7949 types 1-4 paths each; the gate extends that
+ * per-type verdict to every nested path of the type. That is inferred: it
+ * holds for checks run against the registry schema as a whole (early
+ * validation, handler model validation), and is weakest for the
+ * `Encountered unsupported` / `Unexpected value(s)` group, whose check
+ * CloudFormation runs itself (FSx: 2 of 19 paths, AnomalyDetector: 2 of 11).
+ * A hit is refused only once the live `DescribeType` schema confirms it, so a
+ * wrong inference refuses only a member such a check accepts although the
+ * registry schema lacks it. Every closed path was measured on ECR Repository, ECS
+ * Cluster, `AWS::Route53::RecordSet` (`AliasTarget`, `AZAffinity`,
+ * `CidrRoutingConfig`, `GeoLocation`: early validation, #7949) and
+ * `AWS::ApiGatewayV2::Stage` (`AccessLogSettings`, `DefaultRouteSettings`:
+ * early validation, #7949), the last two being types whose top level
+ * CloudFormation validates off the registry schema
+ * ({@link CFN_ACCEPTED_UNDECLARED}).
+ *
+ * Measured NOT enforced ({@link CFN_IGNORED_NESTED_UNDECLARED_TYPES}), so
+ * never checked. A type with no closed nested object, or not listed here, is
+ * not checked until measured.
  */
 export const CFN_ENFORCED_NESTED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Authorizer',
@@ -303,4 +326,52 @@ export const CFN_ENFORCED_NESTED_UNDECLARED_TYPES: ReadonlySet<string> = new Set
   'AWS::ServiceDiscovery::Service',
   'AWS::SNS::Topic',
   'AWS::SQS::Queue',
+  // Measured at execution, #7949 (see above).
+  'AWS::ApiGateway::Method',
+  'AWS::Budgets::Budget',
+  'AWS::CloudFormation::Stack',
+  'AWS::CloudWatch::AnomalyDetector',
+  'AWS::DocDB::DBCluster',
+  'AWS::ECS::Service',
+  'AWS::ECS::TaskDefinition',
+  'AWS::EFS::AccessPoint',
+  'AWS::EFS::FileSystem',
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+  'AWS::EMR::Cluster',
+  'AWS::EMR::InstanceFleetConfig',
+  'AWS::EMR::InstanceGroupConfig',
+  'AWS::FSx::FileSystem',
+  'AWS::GameLift::GameServerGroup',
+  'AWS::KinesisFirehose::DeliveryStream',
+  'AWS::KMS::Key',
+  'AWS::Lambda::EventSourceMapping',
+  'AWS::RDS::DBProxy',
+  'AWS::RDS::DBProxyTargetGroup',
+  'AWS::StepFunctions::StateMachine',
+]);
+
+/**
+ * Types on which CloudFormation was MEASURED to IGNORE an undeclared member of
+ * a closed nested object, so {@link CFN_ENFORCED_NESTED_UNDECLARED_TYPES}
+ * must never list them: the stack went on past a `Properties validation
+ * failed ... extraneous key` event (a warning, not a failure) and the resource
+ * handler ran without refusing the member.
+ *
+ * - `AWS::Logs::LogGroup` (`Tags[0]`) and `AWS::EC2::SecurityGroup`
+ *   (`SecurityGroupIngress[0]`): CREATE_COMPLETE (2026-12-10, #7944), as their
+ *   top-level keys do ({@link CFN_IGNORED_UNDECLARED_TYPES}).
+ * - `AWS::ElasticLoadBalancingV2::Listener` (`DefaultActions[0]`,
+ *   `DefaultActions[0].FixedResponseConfig`, `Tags[0]`),
+ *   `AWS::Route53::HostedZone` (`HostedZoneConfig`, `VPCs[0]`,
+ *   `HostedZoneTags[0]`) and `AWS::WAFv2::WebACL` (`VisibilityConfig`,
+ *   `Tags[0]`): the CREATE failed only in the service call on a reference
+ *   that does not exist (load balancer, VPC, IP set), after the warning
+ *   (2026-12-10, #7949).
+ */
+export const CFN_IGNORED_NESTED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::SecurityGroup',
+  'AWS::ElasticLoadBalancingV2::Listener',
+  'AWS::Logs::LogGroup',
+  'AWS::Route53::HostedZone',
+  'AWS::WAFv2::WebACL',
 ]);
