@@ -120,7 +120,8 @@ function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
  * `readCurrentState` emits for an unset field, which `drift --revert` hands
  * back — is left out, as an absent one is: `UpdateAgentRuntime` is a full
  * replace, so omitting a field is how it is cleared, and AWS refuses an empty
- * union or platform version rather than reading it as "unset".
+ * union or platform version rather than reading it as "unset". A TEMPLATE's
+ * `RequestHeaderConfiguration: {}` never gets here (#7921, `empty-structs.ts`).
  */
 function writeSharedRuntimeMembers(
   input: Record<string, unknown>,
