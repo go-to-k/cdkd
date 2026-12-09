@@ -34,6 +34,7 @@ import {
 } from '../../../src/provisioning/nested-undeclared-properties.js';
 import {
   CFN_ENFORCED_UNDECLARED_TYPES,
+  CFN_IGNORED_NESTED_UNDECLARED_TYPES,
   CFN_IGNORED_UNDECLARED_TYPES,
 } from '../../../src/provisioning/undeclared-properties-measured.js';
 import { validateUndeclaredProperties } from '../../../src/provisioning/undeclared-properties.js';
@@ -345,6 +346,19 @@ describe('tables', () => {
     expect(CFN_ENFORCED_NESTED_UNDECLARED_TYPES.has('AWS::EC2::SecurityGroup')).toBe(false);
   });
 
+  it('no type measured ignoring a nested member is enforced (#7949)', () => {
+    expect([...CFN_IGNORED_NESTED_UNDECLARED_TYPES].sort()).toEqual([
+      'AWS::EC2::SecurityGroup',
+      'AWS::ElasticLoadBalancingV2::Listener',
+      'AWS::Logs::LogGroup',
+      'AWS::Route53::HostedZone',
+      'AWS::WAFv2::WebACL',
+    ]);
+    for (const type of CFN_IGNORED_NESTED_UNDECLARED_TYPES) {
+      expect(CFN_ENFORCED_NESTED_UNDECLARED_TYPES.has(type), type).toBe(false);
+    }
+  });
+
   it('every enforced type has closed objects in the snapshot, else it is silently unchecked', () => {
     const missing = [...CFN_ENFORCED_NESTED_UNDECLARED_TYPES].filter(
       (type) => (enforcedClosedObjects(type)?.size ?? 0) === 0
@@ -354,8 +368,36 @@ describe('tables', () => {
 
   it('beyond the top-level set, only the execution-measured types are enforced', () => {
     expect(
-      [...CFN_ENFORCED_NESTED_UNDECLARED_TYPES].filter((t) => !CFN_ENFORCED_UNDECLARED_TYPES.has(t))
-    ).toEqual([GROUP]);
+      [...CFN_ENFORCED_NESTED_UNDECLARED_TYPES]
+        .filter((t) => !CFN_ENFORCED_UNDECLARED_TYPES.has(t))
+        .sort()
+    ).toEqual(
+      [
+        GROUP,
+        // #7949: an executed CREATE refused a bogus nested member on each.
+        'AWS::ApiGateway::Method',
+        'AWS::Budgets::Budget',
+        'AWS::CloudFormation::Stack',
+        'AWS::CloudWatch::AnomalyDetector',
+        'AWS::DocDB::DBCluster',
+        'AWS::ECS::Service',
+        'AWS::ECS::TaskDefinition',
+        'AWS::EFS::AccessPoint',
+        'AWS::EFS::FileSystem',
+        'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+        'AWS::EMR::Cluster',
+        'AWS::EMR::InstanceFleetConfig',
+        'AWS::EMR::InstanceGroupConfig',
+        'AWS::FSx::FileSystem',
+        'AWS::GameLift::GameServerGroup',
+        'AWS::KinesisFirehose::DeliveryStream',
+        'AWS::KMS::Key',
+        'AWS::Lambda::EventSourceMapping',
+        'AWS::RDS::DBProxy',
+        'AWS::RDS::DBProxyTargetGroup',
+        'AWS::StepFunctions::StateMachine',
+      ].sort()
+    );
   });
 
   it('the snapshot still lacks AZAffinity on the group record, the measured premise', () => {
