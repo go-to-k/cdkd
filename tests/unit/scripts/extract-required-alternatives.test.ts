@@ -81,6 +81,23 @@ describe('extractRequiredAlternatives', () => {
     expect(() => extractRequiredAlternatives(schema)).toThrow(/'Block' carries two different/);
   });
 
+  it('captures a combinator inside an allOf member, and the properties an allOf member declares', () => {
+    const schema = JSON.stringify({
+      properties: {
+        Block: {
+          allOf: [
+            { oneOf: [{ required: ['A'] }, { required: ['B'] }] },
+            { properties: { Inner: { anyOf: [{ required: ['C'] }, { required: ['D'] }] } } },
+          ],
+        },
+      },
+    });
+    expect(extractRequiredAlternatives(schema)).toEqual({
+      Block: { kind: 'oneOf', arms: [['A'], ['B']] },
+      'Block.Inner': { kind: 'anyOf', arms: [['C'], ['D']] },
+    });
+  });
+
   it('survives a recursive definition', () => {
     const schema = JSON.stringify({
       properties: { Node: { $ref: '#/definitions/Node' } },

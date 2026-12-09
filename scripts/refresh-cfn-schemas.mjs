@@ -788,6 +788,11 @@ export function extractRequiredAlternatives(schemaJson) {
       }
       out.set(key, entry);
     }
+    // `allOf` members all apply at this same path, so a combinator inside one
+    // is the block's own; walking them keeps it inside the coverage ratchet.
+    if (Array.isArray(obj['allOf'])) {
+      for (const member of obj['allOf']) walk(member, prefix, ancestorRefs);
+    }
     const props = obj['properties'];
     if (props && typeof props === 'object' && !Array.isArray(props)) {
       for (const [name, sub] of Object.entries(props)) walk(sub, [...prefix, name], ancestorRefs);
