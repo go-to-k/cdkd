@@ -276,7 +276,7 @@ describe('generated: an omitted DeleteOnTermination is never sent as a default',
       const unreadable = c.des === 'yes';
       const forwardRemoval = declaredBefore && (c.cn === 'forward' || c.cn === 'direct');
       // An unreadable desired value is refused everywhere but a rollback.
-      if (forwardRemoval || (unreadable && c.cn !== 'replay')) {
+      if (forwardRemoval || (unreadable && (c.cn === 'forward' || c.cn === 'direct'))) {
         expect(isRefusedBeforeApplying(result, 'Inst')).toBe(true);
         expect(mutatingCalls()).toEqual([]);
         return;
@@ -346,5 +346,33 @@ describe('create: an unreadable declared DeleteOnTermination (#7905)', () => {
       new EC2Provider().create('Inst', 'AWS::EC2::Instance', { ...BASE, ...ebsBag('no') })
     ).rejects.toThrow(/neither true nor false/);
     expect(mockSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('drift --revert over a state bag declaring an unreadable value', () => {
+  it('is not refused and sends nothing for that device', async () => {
+    await update(bag('yes'), bag(false), { desiredFromAwsReadback: true } as UpdateContext);
+    expect(sentFlags()).toEqual([]);
+  });
+});
+
+describe('create: Encrypted reads case-insensitively, like DeleteOnTermination', () => {
+  const enc = (v: unknown) =>
+    new EC2Provider().buildBlockDeviceMappings(
+      { BlockDeviceMappings: [{ DeviceName: '/dev/sdf', Ebs: { VolumeSize: 8, Encrypted: v } }] },
+      'Inst'
+    )?.[0]?.Ebs?.Encrypted;
+
+  it.each([
+    ['True', true],
+    ['FALSE', false],
+    ['true', true],
+    [false, false],
+  ])('%s -> %s', (v, want) => {
+    expect(enc(v)).toBe(want);
+  });
+
+  it('still refuses a value that is neither', () => {
+    expect(() => enc('yes')).toThrow(/Encrypted is a string that is neither true nor false/);
   });
 });

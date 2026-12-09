@@ -125,7 +125,7 @@ export function buildBlockDeviceMappings(
         DeleteOnTermination: dot ?? true,
       };
       const rawEncrypted = ebs['Encrypted'];
-      const encrypted = this.coerceBool(rawEncrypted);
+      const encrypted = coerceCfnBoolean(rawEncrypted);
       if (encrypted === undefined && rawEncrypted !== undefined && rawEncrypted !== null) {
         // The value is not echoed: it is unreadable by construction and may
         // be a masked or resolved value the user did not mean to print.

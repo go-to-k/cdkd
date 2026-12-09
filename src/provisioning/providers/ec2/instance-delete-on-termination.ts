@@ -94,8 +94,11 @@ export function planDeleteOnTerminationFlips(
         if (had !== want) flips.push({ DeviceName: deviceName, DeleteOnTermination: want });
         return;
       }
-      // An unreadable value a restored STATE record declares cannot be
-      // refused (it would strand the rollback): it takes the snapshot arm.
+      // An unreadable value a STATE-borne bag declares cannot be refused:
+      // the user cannot edit it. `drift --revert` sends nothing for the
+      // device (it has no snapshot to restore from); a rollback revert takes
+      // the snapshot arm below.
+      if (context?.desiredFromAwsReadback === true) return;
       if (context?.replayingState !== true) {
         unreadable.push(deviceName);
         return;
