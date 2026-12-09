@@ -85,13 +85,14 @@ function main(): void {
     .sort()
     .map((f) => JSON.parse(readFileSync(join(FIXTURE_DIR, f), 'utf8')) as SchemaFixture);
   const tables = TABLES.map((t) => ({ ...t, rows: collectNestedRequired(fixtures, t.section) }));
-  for (const { section, rows } of tables) {
-    if (rows.length === 0) {
-      throw new Error(
-        `No ${section} section found in ${FIXTURE_DIR}. ` +
-          'Re-capture the fixtures with `vp run gen:cfn-schemas-from-zip` first.'
-      );
-    }
+  // Only the direct table is never legitimately empty. The combinator and
+  // orphan tables hold a handful of types and may empty on a schema change; a
+  // measured path losing its row fails `nested-required-enforced-paths.test.ts`.
+  if (tables[0]!.rows.length === 0) {
+    throw new Error(
+      `No nestedRequired section found in ${FIXTURE_DIR}. ` +
+        'Re-capture the fixtures with `vp run gen:cfn-schemas-from-zip` first.'
+    );
   }
 
   const render = (rows: Array<[string, Array<[string, string[]]>]>): string =>

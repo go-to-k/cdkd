@@ -176,4 +176,18 @@ describe('arms and orphans (#7953)', () => {
       Geo: { kind: 'oneOf', arms: [['Coordinates'], ['Region']] },
     });
   });
+
+  it('reads a definition reached only from a top-level combinator as reached, not as an orphan', () => {
+    const schema = JSON.stringify({
+      properties: { Name: { type: 'string' } },
+      allOf: [{ $ref: '#/definitions/Top' }],
+      definitions: {
+        Top: { oneOf: [{ required: ['Name'] }, { required: ['Id'] }] },
+      },
+    });
+    expect(extractRequiredAlternatives(schema)).toEqual({
+      '#top': { kind: 'oneOf', arms: [['Id'], ['Name']] },
+    });
+    expect(extractOrphanRequiredAlternatives(schema)).toEqual({});
+  });
 });

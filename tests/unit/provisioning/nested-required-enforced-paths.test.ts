@@ -247,6 +247,40 @@ const ORPHAN_ROOTS_NOT_TEMPLATE_PATHS: ReadonlyMap<string, ReadonlySet<string>> 
 ]);
 
 /**
+ * Each orphan path must be measured (`CFN_ENFORCED_ORPHAN_PATHS`) or sit under
+ * a root listed in {@link ORPHAN_ROOTS_NOT_TEMPLATE_PATHS} that the type does
+ * not declare as a property. Per PATH: a new path under a measured root is a
+ * finding too.
+ */
+function orphanFindings(
+  table: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>
+): string[] {
+  const findings: string[] = [];
+  for (const [type, rows] of table) {
+    const listed = ORPHAN_ROOTS_NOT_TEMPLATE_PATHS.get(type);
+    const properties = fixtureOf(type).properties ?? [];
+    for (const path of rows.keys()) {
+      const root = path.split('.')[0]!;
+      const measured = CFN_ENFORCED_ORPHAN_PATHS.get(type)?.has(path) ?? false;
+      const isListed = listed?.has(root) ?? false;
+      if (measured && isListed) findings.push(`${type} ${path}: measured and its root listed`);
+      else if (!measured && !isListed) findings.push(`${type} ${path}: measure it or list its root`);
+      else if (isListed && properties.includes(root)) {
+        findings.push(`${type} ${path}: ${root} is a declared property`);
+      }
+    }
+  }
+  for (const [type, roots] of ORPHAN_ROOTS_NOT_TEMPLATE_PATHS) {
+    for (const root of roots) {
+      if (![...(table.get(type)?.keys() ?? [])].some((p) => p.split('.')[0] === root)) {
+        findings.push(`${type} ${root}: stale`);
+      }
+    }
+  }
+  return findings;
+}
+
+/**
  * `<type> <path>` of `NESTED_REQUIRED_IN_COMBINATORS` on a measured type,
  * not yet measured itself: passes the pre-flight. Empty today.
  */
@@ -342,33 +376,17 @@ describe('combinator and orphan paths: refused only where measured (#7953)', () 
     expect(refused).toBeGreaterThanOrEqual(575);
   });
 
-  it('classifies every unmeasured orphan root as not a template path', () => {
-    const unclassified: string[] = [];
-    for (const [type, rows] of NESTED_REQUIRED_IN_ORPHANS) {
-      const measuredRoots = new Set(
-        [...(CFN_ENFORCED_ORPHAN_PATHS.get(type) ?? [])].map((p) => p.split('.')[0])
-      );
-      const listed = ORPHAN_ROOTS_NOT_TEMPLATE_PATHS.get(type);
-      const properties = fixtureOf(type).properties ?? [];
-      for (const root of new Set([...rows.keys()].map((p) => p.split('.')[0]!))) {
-        const isListed = listed?.has(root) ?? false;
-        if (measuredRoots.has(root)) {
-          if (isListed) unclassified.push(`${type} ${root}: measured and listed`);
-        } else if (!isListed) {
-          unclassified.push(`${type} ${root}: measure it or list it`);
-        } else if (properties.includes(root)) {
-          unclassified.push(`${type} ${root}: a declared property, not undeclared`);
-        }
-      }
-    }
-    for (const [type, roots] of ORPHAN_ROOTS_NOT_TEMPLATE_PATHS) {
-      for (const root of roots) {
-        if (![...(NESTED_REQUIRED_IN_ORPHANS.get(type)?.keys() ?? [])].some((p) => p.split('.')[0] === root)) {
-          unclassified.push(`${type} ${root}: stale`);
-        }
-      }
-    }
-    expect(unclassified).toEqual([]);
+  it('classifies every orphan PATH: measured, or under a listed undeclared root', () => {
+    expect(orphanFindings(NESTED_REQUIRED_IN_ORPHANS)).toEqual([]);
+  });
+
+  it('flags a new path under a measured root, which the root alone does not cover', () => {
+    const route53 = new Map(NESTED_REQUIRED_IN_ORPHANS.get('AWS::Route53::RecordSet'));
+    route53.set('GeoProximityLocation.Other', ['X']);
+    const table = new Map([...NESTED_REQUIRED_IN_ORPHANS, ['AWS::Route53::RecordSet', route53]]);
+    expect(orphanFindings(table)).toEqual([
+      'AWS::Route53::RecordSet GeoProximityLocation.Other: measure it or list its root',
+    ]);
   });
 
   it('measures or lists every combinator path of a type CloudFormation enforces', () => {

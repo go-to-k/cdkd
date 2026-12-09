@@ -717,17 +717,19 @@ const CONDITIONAL_KEYWORDS = ['not', 'if', 'then', 'else', 'dependentSchemas', '
 
 /**
  * The ROOTS of a schema's orphan definitions: definitions no `$ref` reachable
- * from `properties` names, by ANY keyword (a map value or an arm reaches its
+ * from `from` names, by ANY keyword (a map value or an arm reaches its
  * definition), that no other orphan references either. Orphans referencing
  * only each other (A <-> B) get a root too: each one not reached from a root
  * so far becomes one, in name order. Shared by {@link extractOrphanNestedRequired}
  * and {@link extractOrphanRequiredAlternatives} (issue #7953).
  *
- * @param {Record<string, unknown>} properties
+ * @param {unknown} from where the caller's walk starts: `properties` for the
+ *   nested-required walk, the whole schema minus `definitions` for the
+ *   member-alternatives walk (which reads top-level combinators too)
  * @param {Record<string, unknown>} definitions
  * @returns {string[]}
  */
-function orphanRoots(properties, definitions) {
+function orphanRoots(from, definitions) {
   const defOf = (/** @type {string} */ name) =>
     Object.hasOwn(definitions, name) ? definitions[name] : undefined;
   /** @param {unknown} node @param {Set<string>} into */
@@ -756,7 +758,7 @@ function orphanRoots(properties, definitions) {
   };
   /** @type {Set<string>} */
   const reached = new Set();
-  refsIn(properties, reached);
+  refsIn(from, reached);
   close(reached);
   const orphans = Object.keys(definitions).filter((name) => !reached.has(name));
   const fromOrphans = new Set();
@@ -1038,7 +1040,10 @@ function walkRequiredAlternatives(schemaJson) {
   walk(main, schema, [], new Set(), false);
   const direct = finish(main);
   const orphanOut = new Map();
-  for (const name of orphanRoots(schema.properties, definitions)) {
+  // Reachability from where `walk` started (the schema root, so a top-level
+  // `oneOf` / `allOf` reaches its definitions), never `definitions` itself.
+  const walked = Object.entries(schema).filter(([k]) => k !== 'definitions');
+  for (const name of orphanRoots(walked, definitions)) {
     walk(orphanOut, defOf(name), [name], new Set([name]), false);
   }
   const orphan = finish(orphanOut);
