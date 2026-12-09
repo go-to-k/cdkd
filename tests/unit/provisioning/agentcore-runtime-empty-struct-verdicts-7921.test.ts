@@ -69,7 +69,7 @@ const RUNTIME_ID = 'runtime-12345';
 const RUNTIME_ARN = `arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/${RUNTIME_ID}`;
 
 type Bag = Record<string, unknown>;
-type Input = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Input = Record<string, unknown>;
 
 const schema = JSON.parse(
   readFileSync(
