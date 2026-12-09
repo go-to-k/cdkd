@@ -213,6 +213,10 @@ describe('the measured #7950 cases', () => {
 
 interface SchemaFixture {
   definitionRequired?: Record<string, string[]>;
+  /** Definition name -> member -> JSON kind. */
+  definitionShapes?: Record<string, Record<string, string>>;
+  /** Top level -> every dotted member path beneath it, list indices dropped. */
+  nestedPropertyPaths?: Record<string, string[]>;
 }
 
 function fixtureOf(resourceType: string): SchemaFixture {
@@ -234,6 +238,27 @@ describe('UNCAPTURED_NESTED_REQUIRED: paths the schema capture cannot see', () =
         else if ([...schema].sort().join() !== required.join()) {
           wrong.push(`${type} ${path}: schema requires ${[...schema].sort().join()}`);
         }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('spells each path as the schema fixture declares it', () => {
+    // A misspelt path would refuse nothing, and a template spelt the same way
+    // would not notice. The path must be a declared nested path, or (a top
+    // level the registry schema omits) its last two segments must be a
+    // definition holding the struct as an object member.
+    const wrong: string[] = [];
+    for (const [type, entries] of UNCAPTURED_NESTED_REQUIRED) {
+      const fixture = fixtureOf(type);
+      for (const path of entries.keys()) {
+        const [top, ...rest] = path.split('.');
+        const declared = fixture.nestedPropertyPaths?.[top!] ?? [];
+        const sub = rest.join('.');
+        const inPaths = declared.some((p) => p.replaceAll('.*', '') === sub || p === sub);
+        const [parent, leaf] = path.split('.').slice(-2);
+        const inShapes = fixture.definitionShapes?.[parent!]?.[leaf!] === 'object';
+        if (!inPaths && !inShapes) wrong.push(`${type} ${path}`);
       }
     }
     expect(wrong).toEqual([]);
