@@ -175,16 +175,26 @@ describe('LambdaMicrovmImageProvider', () => {
       });
     });
 
-    it('filters out a Resources entry missing a numeric MinimumMemoryInMiB', async () => {
+    it('drops a Resources entry missing a numeric MinimumMemoryInMiB on a state replay only', async () => {
+      // go-to-k/cdkd#7946: a template create refuses it (CloudFormation does);
+      // a replayed record cannot be edited, so it warns and drops the entry
+      // rather than sending NaN.
+      await expect(
+        provider.create('MyImage', TYPE, {
+          ...minimalProps(),
+          Resources: [{ MinimumMemoryInMiB: 4096 }, { NotMemory: 1 }],
+        })
+      ).rejects.toThrow(/Resources\[1\] must be an object with a numeric MinimumMemoryInMiB/);
+      expect(mockSend).not.toHaveBeenCalled();
+
       mockSend.mockResolvedValueOnce({ imageArn: ARN, state: 'CREATING' });
       mockSend.mockResolvedValueOnce({ state: 'CREATED' });
-
-      await provider.create('MyImage', TYPE, {
-        ...minimalProps(),
-        Resources: [{ MinimumMemoryInMiB: 4096 }, { NotMemory: 1 }],
-      });
-
-      // The malformed entry is dropped rather than sent as NaN.
+      await provider.create(
+        'MyImage',
+        TYPE,
+        { ...minimalProps(), Resources: [{ MinimumMemoryInMiB: 4096 }, { NotMemory: 1 }] },
+        { replayingState: true }
+      );
       expect(callsOfType(CreateMicrovmImageCommand)[0].input.resources).toEqual([
         { minimumMemoryInMiB: 4096 },
       ]);

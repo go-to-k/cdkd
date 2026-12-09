@@ -42,6 +42,7 @@ import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markRedactedCause, relayedNameCollision } from '../../deployment/retryable-errors.js';
+import { refuseUnreadableMicrovmImageShape } from './lambda-microvm-image-shape.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 
 /**
@@ -170,10 +171,17 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    _context?: CreateContext
+    context?: CreateContext
   ): CreateMicrovmImageRequest {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tagList = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    // go-to-k/cdkd#7946: a block the mappers below cannot read, ditto.
+    refuseUnreadableMicrovmImageShape(properties, {
+      logicalId,
+      resourceType,
+      replayingState: context?.replayingState,
+      warn: (message) => this.logger.warn(message),
+    });
 
     const name = properties['Name'] as string | undefined;
     const baseImageArn = properties['BaseImageArn'] as string | undefined;
@@ -290,6 +298,13 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   ): Promise<ResourceUpdateResult> {
     // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+    refuseUnreadableMicrovmImageShape(properties, {
+      logicalId,
+      resourceType,
+      physicalId,
+      replayingState: context?.replayingState,
+      warn: (message) => this.logger.warn(message),
+    });
     this.logger.debug(`Updating MicroVM image ${logicalId}: ${physicalId}`);
 
     // Name is create-only; cdkd's create-only detection routes a Name change to

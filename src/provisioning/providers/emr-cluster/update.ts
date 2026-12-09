@@ -29,6 +29,9 @@ import { EMRInstanceFleetConfigProvider } from '../emr-instance-fleet-config-pro
 import { isSecretDerivedValue, type MaskerFn } from '../../masked-retry-logger.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { unbuildablePolicyKeys, unbuildablePolicyText } from './create.js';
+import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
 import {
   MUTABLE_TOP_LEVEL_PROPS,
   LEFT_IN_PLACE_ON_REMOVAL,
@@ -429,6 +432,36 @@ export async function update(
     instancesPlan = { ...instancesPlan, unhealthyNodeReplacement: false };
   }
 
+  // go-to-k/cdkd#7946: a DECLARED policy block with nothing to put (see
+  // `unbuildablePolicyKeys`) used to route to the policy's Remove call,
+  // deleting the live policy while the deploy reported success. CloudFormation
+  // fails both updates and keeps the live policy (us-west-2, 2026-12-10).
+  // Refused before any call; a rollback replay cannot edit its record, so it
+  // keeps the live policy and warns. (A CREATE with such a block is
+  // CloudFormation parity: the cluster starts with no policy.)
+  const unbuildableKeys = unbuildablePolicyKeys(properties).filter((key) => changed(key));
+  if (unbuildableKeys.length > 0) {
+    const refusal =
+      safeMsg`${logicalId} (AWS::EMR::Cluster): ` + unbuildablePolicyText(unbuildableKeys);
+    if (!context?.replayingState) {
+      // A template error, not an immutable property: never the `--replace`
+      // route (a new cluster would start with no policy at all).
+      throw markRefusedBeforeApplying(
+        markNonRetryable(
+          new ProvisioningError(
+            `Failed to update EMR Cluster ${logicalId}: ${refusal} Nothing was changed.`,
+            resourceType,
+            logicalId,
+            physicalId
+          )
+        )
+      );
+    }
+    this.logger.warn(`${refusal} The rollback leaves the live policy in place.`);
+  }
+  const managedScalingChanged =
+    changed('ManagedScalingPolicy') && !unbuildableKeys.includes('ManagedScalingPolicy');
+
   // A count or capacity that is PRESENT but not a number (a `***` NoEcho
   // value on a rollback replay, an intrinsic left unresolved) would reach
   // the delegates as absent and be sent as 0, scaling a TASK group or fleet
@@ -556,8 +589,8 @@ export async function update(
   const visibleChanged = visibleToSend !== undefined && changed('VisibleToAllUsers');
   const stepConcurrencyChanged =
     changed('StepConcurrencyLevel') && properties['StepConcurrencyLevel'] !== undefined;
-  const managedScalingChanged = changed('ManagedScalingPolicy');
-  const autoTerminationChanged = changed('AutoTerminationPolicy');
+  const autoTerminationChanged =
+    changed('AutoTerminationPolicy') && !unbuildableKeys.includes('AutoTerminationPolicy');
   const tagsChanged = changed('Tags');
 
   if (

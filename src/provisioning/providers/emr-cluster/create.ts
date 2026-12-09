@@ -443,6 +443,55 @@ export function toInstanceFleetConfig(
   };
 }
 
+/**
+ * The policy blocks a template can DECLARE with nothing to put
+ * (go-to-k/cdkd#7946), with the member each needs and what CloudFormation
+ * answers an UPDATE to such a block (us-west-2, 2026-12-10; the live policy
+ * stays). A CREATE with one is CloudFormation parity: the cluster starts with
+ * no policy, as it does from the `RunJobFlow` cdkd sends.
+ */
+const UNBUILDABLE_POLICY_BLOCKS = [
+  {
+    key: 'ManagedScalingPolicy',
+    member: 'ComputeLimits',
+    usable: (block: Record<string, unknown>): boolean => !!block['ComputeLimits'],
+    cfn: '"The input provided is null or empty" (measured with {} and {ScalingStrategy: DEFAULT})',
+  },
+  {
+    key: 'AutoTerminationPolicy',
+    member: 'IdleTimeout',
+    usable: (block: Record<string, unknown>): boolean =>
+      toNumber(block['IdleTimeout']) !== undefined,
+    cfn: '"Exceeded attempts to wait" (NotStabilized; measured with {})',
+  },
+] as const;
+
+/** The declared policy blocks {@link toManagedScalingPolicy} / {@link toAutoTerminationPolicy} have nothing to send for. */
+export function unbuildablePolicyKeys(properties: Record<string, unknown>): string[] {
+  return UNBUILDABLE_POLICY_BLOCKS.filter(({ key, usable }) => {
+    const block = properties[key];
+    if (
+      block === undefined ||
+      block === null ||
+      typeof block !== 'object' ||
+      Array.isArray(block)
+    ) {
+      return false;
+    }
+    return !usable(block as Record<string, unknown>);
+  }).map(({ key }) => key);
+}
+
+/** The refusal sentence for {@link unbuildablePolicyKeys}' result (fixed text: no template value). */
+export function unbuildablePolicyText(keys: readonly string[]): string {
+  return UNBUILDABLE_POLICY_BLOCKS.filter(({ key }) => keys.includes(key))
+    .map(
+      ({ key, member, cfn }) =>
+        `${key} declares no ${member}, so there is no policy to put; CloudFormation fails this update too: ${cfn}. Declare ${member}, or remove the whole ${key} to remove the policy.`
+    )
+    .join(' ');
+}
+
 export function toManagedScalingPolicy(
   this: EMRClusterProvider,
   config: Record<string, unknown> | undefined
@@ -450,10 +499,12 @@ export function toManagedScalingPolicy(
   if (!config) return undefined;
   const limits = config['ComputeLimits'] as Record<string, unknown> | undefined;
   // ComputeLimits is required for a valid managed-scaling policy. Without it
-  // there is nothing to PutManagedScalingPolicy — return undefined so both
-  // create (no ManagedScalingPolicy set) and update (routes to
-  // RemoveManagedScalingPolicy) do the right thing instead of sending an
-  // empty policy AWS rejects.
+  // there is nothing to PutManagedScalingPolicy. On create the cluster starts
+  // with no policy, as under CloudFormation (go-to-k/cdkd#7946: a
+  // `{ScalingStrategy: DEFAULT}` block created a cluster with none). `update()`
+  // refuses such a block first ({@link unbuildablePolicyKeys}), so
+  // its `undefined` -> RemoveManagedScalingPolicy route serves only a REMOVED
+  // block.
   if (!limits) return undefined;
   return {
     ComputeLimits: {
@@ -477,5 +528,7 @@ export function toAutoTerminationPolicy(
   config: Record<string, unknown> | undefined
 ): AutoTerminationPolicy | undefined {
   if (!config) return undefined;
+  // No IdleTimeout: the cluster starts with no policy, as under CloudFormation
+  // (go-to-k/cdkd#7946); `update()` refuses such a block first.
   return { IdleTimeout: toNumber(config['IdleTimeout']) };
 }

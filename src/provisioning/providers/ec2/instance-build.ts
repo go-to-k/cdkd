@@ -43,6 +43,7 @@ import {
   privateDnsNameOptionsRequest,
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { creditSpecificationRefusal } from './instance-update-guards.js';
 
 /**
  * Map the CFn `AWS::EC2::Instance.BlockDeviceMappings` list onto
@@ -341,7 +342,10 @@ export function coerceNumber(this: EC2Provider, value: unknown): number | undefi
  * Build the RunInstances `CreditSpecification` shape from the CFn
  * `CreditSpecification` object. CFn uses `CPUCredits` (capital CPU, the
  * canonical CDK `CfnInstance` emission); accept the SDK-style `CpuCredits`
- * too for hand-authored templates. Returns `undefined` when absent / empty.
+ * too for hand-authored templates. Returns `undefined` when absent / empty:
+ * `CreditSpecification: {}` launches with the family's default credit option,
+ * as under CloudFormation (go-to-k/cdkd#7946, measured; a malformed value is
+ * refused first by `creditSpecificationRefusal`).
  */
 export function buildCreditSpecification(
   this: EC2Provider,
@@ -449,7 +453,10 @@ export function buildLaunchOnlyInstanceOptions(
     // go-to-k/cdkd#7768: a zone id the launch would otherwise drop, and the
     // name + id pair AWS refuses every time.
     instanceIdMemberRefusal(properties, 'AvailabilityZoneId', resourceType) ??
-    instanceZoneNameAndIdRefusal(properties, resourceType);
+    instanceZoneNameAndIdRefusal(properties, resourceType) ??
+    // go-to-k/cdkd#7946: a credit option the launch would otherwise drop
+    // (`CreditSpecification: {}` is accepted: CloudFormation parity).
+    creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
   if (refusal !== undefined) {
     throw markNonRetryable(
       new ProvisioningError(

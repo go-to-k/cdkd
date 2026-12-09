@@ -51,6 +51,10 @@ EMR clusters).
    naming the removed property and saying CloudFormation keeps it too, the live
    value stays `5`, and the companion tag landed. Phase 2
    is the negative control: it changes the property and must not warn.
+2c. **Empty auto-termination policy** (`CDKD_TEST_EMPTY_AUTO_TERMINATION=true`,
+   issue #7946): `AutoTerminationPolicy: {}` has no `IdleTimeout` to put, and
+   CloudFormation fails that update. The deploy must be refused naming the
+   block, and the live `IdleTimeout` must stay `7200`.
 3. **Import round-trip** (issue #1090, follow-up to PR #1080 which added
    the provider's `import()` / `readCurrentState()`). `cdkd orphan
    CdkdEmrClusterExample/Cluster` drops ONLY the cluster row from cdkd
