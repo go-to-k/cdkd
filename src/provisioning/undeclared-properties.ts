@@ -311,7 +311,8 @@ export function buildUndeclaredPropertiesMessage(
   return (
     `The following resources declare a property their type does not have:\n` +
     lines.join('\n') +
-    `\n\nCloudFormation refuses the same template ("Unsupported property [...]"), so ` +
+    `\n\nCloudFormation refuses the same template (when it creates the change set, or ` +
+    `when it creates or updates the resource), so ` +
     `${outcome}. Neither cdkd's CloudFormation schema snapshot (refreshed daily) nor the ` +
     `type's live CloudFormation registry schema lists these properties. Remove them from ` +
     `the template.`
