@@ -43,7 +43,6 @@ import {
 import {
   DELETE_GONE_MAX_WAIT_MS,
   DELETE_GONE_POLL_INTERVAL_MS,
-  goneWaitBudgetMs,
 } from '../../../src/provisioning/providers/lambda-eventsource/delete.js';
 import {
   classifyEventSourceFromProperties,
@@ -184,15 +183,42 @@ describe('LambdaEventSourceMappingProvider.delete waits until the mapping is gon
     expect(sentOf(GetEventSourceMappingCommand)).toBe(2);
   });
 
-  it('shares one half of an explicit --resource-timeout between the settle and gone waits', () => {
+  it('shares one half of an explicit --resource-timeout between the settle and gone waits', async () => {
+    // --resource-timeout 60 s: 30 s for both waits. The delete is refused
+    // `in use` while the mapping reads Creating for ~24 s, then accepted, and
+    // the mapping stays Deleting: the gone wait gets the ~6 s left, not 30 s.
     setResolvedResourceTimeouts({ globalMs: 60_000 });
     try {
-      expect(goneWaitBudgetMs(TYPE, 0)).toBe(30_000);
-      expect(goneWaitBudgetMs(TYPE, 25_000)).toBe(5_000);
-      expect(goneWaitBudgetMs(TYPE, 40_000)).toBe(0);
+      const t0 = Date.now();
+      let accepted = false;
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof DeleteEventSourceMappingCommand) {
+          if (Date.now() - t0 < 24_000) {
+            return Promise.reject(
+              Object.assign(new Error('in use'), { name: 'ResourceInUseException' })
+            );
+          }
+          accepted = true;
+          return Promise.resolve({ UUID, State: 'Deleting' });
+        }
+        if (cmd instanceof GetEventSourceMappingCommand) {
+          return Promise.resolve({ UUID, State: accepted ? 'Deleting' : 'Creating' });
+        }
+        return Promise.resolve({});
+      });
+      let resolved = false;
+      const done = provider
+        .delete('Esm', UUID, TYPE, CASES[0]!.properties, { expectedRegion: 'us-east-1' })
+        .then(() => {
+          resolved = true;
+        });
+      await vi.advanceTimersByTimeAsync(36_000);
+      expect(accepted).toBe(true);
+      expect(resolved).toBe(true);
+      await done;
+      expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       clearResolvedResourceTimeouts();
     }
-    expect(goneWaitBudgetMs(TYPE, 25_000)).toBe(DELETE_GONE_MAX_WAIT_MS);
   });
 });
