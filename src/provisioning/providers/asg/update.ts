@@ -163,7 +163,7 @@ export async function update(
         )
       );
     }
-    this.logger.warn(`${text}; the replay sends no LaunchTemplate and the live one stays.`);
+    this.logger.warn(safeMsg`${text}; the replay sends no LaunchTemplate and the live one stays.`);
   }
   // go-to-k/cdkd#6437: the instance refresh `AutoScalingRollingUpdate` /
   // `AutoScalingInstanceRefresh` asks for (only under `--update-policy`, or a
