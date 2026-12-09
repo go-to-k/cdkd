@@ -91,14 +91,16 @@ const schema = JSON.parse(
 
 /**
  * Structs that still reach the wire without an SDK-required member, each
- * with the reason it is not handled here. A NEW entry needs a CloudFormation
+ * with the reason that is right. A NEW entry needs a CloudFormation
  * measurement first: CloudFormation may refuse the `{}`, keep the live value,
  * or apply a default.
  */
 const KNOWN_UNHANDLED = new Map<string, string>([
   [
     'create:DirectPutSourceConfiguration',
-    'create-only source struct; what CloudFormation does with `{}` is unmeasured',
+    'CloudFormation parity: CloudFormation refuses this create too ("Value at ' +
+      "'directPutSourceConfiguration.throughputHintInMBs' failed to satisfy constraint: " +
+      'Member must not be null", measured, #7902)',
   ],
 ]);
 
@@ -396,7 +398,9 @@ describe('Iceberg SchemaEvolution / TableCreation declared {} (#7902)', () => {
     expect(sent['TableCreationConfiguration']).toEqual({ Enabled: false });
   });
 
-  it('drift --revert of a readback {} leaves it out too', async () => {
+  // Defensive: the readback never emits `{}` here (`pickDefinedDeep` drops an
+  // empty struct), but a `desiredFromAwsReadback` bag holding one is omitted.
+  it('a desiredFromAwsReadback bag holding {} leaves it out too (defensive)', async () => {
     await new FirehoseProvider().update(
       'Fh',
       STREAM,

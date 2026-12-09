@@ -11,9 +11,12 @@
  * gives that result: `UpdateDestination` keeps what it omits, and
  * `CreateDeliveryStream` applies the service default. The measurement cannot
  * tell "left out" from "filled with the default", because `false` is also the
- * service default; an enabled schema evolution is refused outside a database
- * source, so only `TableCreationConfiguration` could tell them apart, and that
- * row is unmeasured.
+ * service default. Neither struct can be enabled on a stream the SDK route
+ * creates: Firehose refuses `Enabled: true` for both on DirectPut and
+ * KinesisStreamAsSource ("Iceberg schema evolution can not be enabled for the
+ * request type of stream", measured through CloudFormation), and a database
+ * source stays on Cloud Control. So `true` -> `{}` cannot occur here. If it
+ * could, a rollback replay to a recorded `{}` would leave a live `true`.
  *
  * Every struct on this list is left out of the request when it declares none
  * of `members` ({@link declaresNoMember}). A struct holding a member is sent
