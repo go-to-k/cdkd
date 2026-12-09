@@ -10,15 +10,24 @@
  * The harness's `update-remove` probe of every nested path (`probe`, in
  * `sdk-wire-harness.ts`) passes both sides' command inputs here; every
  * provider the wire cases cover is in scope, not only patch-op builders.
- * `NESTED_EMPTY_SENDS` lists each empty send that IS the reset: the value the
- * API documents for "none" (CloudFront's `DefaultRootObject` / `WebACLId`,
- * Lambda's `KMSKeyArn`, EventBridge's DLQ `Arn`), measured where the struct's
- * row in `sdk-wire-nested-removals.ts` cites the CloudFormation A/B and the
- * raw API's answer to the request cdkd sends. A row's evidence is that row's
+ * `NESTED_EMPTY_SENDS` lists each empty send its struct's measurement admits:
+ * the struct's row in `sdk-wire-nested-removals.ts` cites a CloudFormation A/B
+ * of removing one of its members. That is per STRUCT, not per send: only
+ * EventBridge's DLQ `Arn` (#7773) and Lambda's `KMSKeyArn` (#7881) had the `''`
+ * itself probed against the raw API; CloudFront documents `''` as "none"; the
+ * ELBv2 attribute `Value` and Pipes `InputTemplate` rows rest on the struct's
+ * #7683 row alone. A row's evidence is that row's
  * (derived in `sdk-wire-nested-empty.test.ts`), so an `UNMEASURED_NESTED`
  * struct, the shape #7943's `AccessLogSetting` had, can never list one.
  * `REQUIRED_MEMBERS_ONLY` rows: CloudFormation refuses the template that drops
  * the member, so no valid template reaches the send.
+ *
+ * Bounds: only an exact `''` (not `'null'` or `' '`); only a send on the
+ * removed member's own name (an SDK rename is out of reach); only a nested
+ * path `nestedRemovalStruct` admits (no list element, no tag top level); no
+ * probe where either run throws; and list indices fold to `*`, so an empty
+ * send the unremoved run already makes at the same `<command> <where>` hides
+ * one more on another element.
  */
 import { REQUIRED_MEMBERS_ONLY } from './sdk-wire-nested-removals.js';
 
