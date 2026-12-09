@@ -34,7 +34,7 @@
               needs once it returned: the DAG runs them right after it.  The
               security group too; the order between the two is either.
      DelSg    security-group.ts:494 on "dependent object",
-              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:78
+              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:82
               (CleanStranded: also an `available`, unattached interface made
               by Lambda's provisioning session, lambda-eni-cleanup.ts:38),
               then sleep and retry, SgBudget attempts (security-group.ts:451,
