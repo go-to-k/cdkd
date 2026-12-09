@@ -161,9 +161,19 @@ const bagWith = (path: string): Bag => {
   return bag;
 };
 
-/** A schema node: a lazy reference, a primitive id, or an encoded shape. */
+/**
+ * A schema node: a lazy reference, a lazy reference wrapped with member
+ * traits (`[() => X$, traits]`), a primitive id, or an encoded shape.
+ */
 type SchemaRef = unknown;
-const resolve = (ref: SchemaRef): unknown => (typeof ref === 'function' ? ref() : ref);
+const resolve = (ref: SchemaRef): unknown => {
+  if (typeof ref === 'function') return ref();
+  if (Array.isArray(ref) && typeof ref[0] === 'function') return resolve(ref[0]);
+  return ref;
+};
+
+/** Every struct path the walker entered, so a skipped subtree shows. */
+const walked = new Set<string>();
 
 /**
  * Every struct member the SDK schema marks required (the first N names of a
@@ -174,6 +184,7 @@ const missingRequired = (value: unknown, ref: SchemaRef, path: string, out: stri
   if (!Array.isArray(shape) || value == null || typeof value !== 'object') return;
   switch (shape[0]) {
     case 3: {
+      walked.add(path);
       const names = shape[4] as string[];
       const members = shape[5] as SchemaRef[];
       const required = (shape[6] as number | undefined) ?? 0;
@@ -272,10 +283,20 @@ async function drive(
   return { sent, missing };
 }
 
+/**
+ * Top-level properties that keep the stream on Cloud Control, whose handler
+ * is CloudFormation's own: no request of cdkd's carries them.
+ */
+const CLOUD_CONTROL_ROOTS = new Set(
+  new FirehoseProvider().unhandledByDesign.get(TYPE)?.keys() ?? []
+);
+
 const POPULATION = Object.entries(schema.propertyTypes)
   .filter(([path, type]) => type === 'object' && requiredOf(path).length === 0)
   .map(([path]) => path)
-  .filter((path) => !path.endsWith('[]'));
+  .filter((path) => !CLOUD_CONTROL_ROOTS.has(path.split('.')[0]!));
+// No list-element struct joins it: each has a required member in the fixture.
+
 
 describe('Firehose empty structs never reach the API without a required member (#7902)', () => {
   it('derives the population from the schema fixture', () => {
@@ -299,6 +320,18 @@ describe('Firehose empty structs never reach the API without a required member (
     // The bags reach the wire: a refusal-before-call everywhere proves nothing.
     expect(createsSent).toBeGreaterThanOrEqual(POPULATION.length - 5);
     expect(updatesSent).toBeGreaterThanOrEqual(60);
+    // ...and the walker enters every destination's request struct.
+    const destinations = Object.keys(schema.propertyTypes).filter(
+      (path) =>
+        !path.includes('.') && path.endsWith(DESTINATION_SUFFIX) && !CLOUD_CONTROL_ROOTS.has(path)
+    );
+    expect(destinations.length).toBeGreaterThanOrEqual(9);
+    expect(CLOUD_CONTROL_ROOTS).toContain('SnowflakeDestinationConfiguration');
+    for (const destination of destinations) {
+      expect(walked).toContain(`Create.${destination}`);
+    }
+    const updateStructs = [...walked].filter((path) => /^Update\.[A-Za-z0-9]+$/.test(path));
+    expect(updateStructs.length).toBeGreaterThanOrEqual(9);
     const unexpected = unhandled.filter((row) => !KNOWN_UNHANDLED.has(row.split(' -> ')[0]!));
     expect(unexpected).toEqual([]);
     // A listed exemption that no longer fires is stale.

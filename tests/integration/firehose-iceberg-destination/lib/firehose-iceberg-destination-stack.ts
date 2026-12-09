@@ -159,12 +159,28 @@ export class FirehoseIcebergDestinationStack extends cdk.Stack {
         },
       },
     });
-    // go-to-k/cdkd#7902: `{}` set raw, so no L1 renderer can drop or fill it.
-    for (const struct of ['SchemaEvolutionConfiguration', 'TableCreationConfiguration']) {
-      stream.addPropertyOverride(
-        `IcebergDestinationConfiguration.${struct}`,
-        isUpdate ? {} : { Enabled: false }
-      );
+    // go-to-k/cdkd#7902: phase 1 declares both structs disabled, phase 2
+    // declares both `{}`. CDK deletes an empty object wherever a resource's
+    // properties are resolved, so phase 2 writes it into the stack's resolved
+    // template.
+    const structs = ['SchemaEvolutionConfiguration', 'TableCreationConfiguration'];
+    if (!isUpdate) {
+      for (const struct of structs) {
+        stream.addPropertyOverride(`IcebergDestinationConfiguration.${struct}`, { Enabled: false });
+      }
+    } else {
+      const template = this as unknown as { _toCloudFormation(): unknown };
+      const synthesize = template._toCloudFormation.bind(this);
+      template._toCloudFormation = () => {
+        const out = synthesize() as {
+          Resources: Record<string, { Properties: Record<string, Record<string, unknown>> }>;
+        };
+        const iceberg = out.Resources[this.resolve(stream.logicalId) as string]!.Properties[
+          'IcebergDestinationConfiguration'
+        ]!;
+        for (const struct of structs) iceberg[struct] = {};
+        return out;
+      };
     }
     stream.addResourceDependency(database);
     for (const table of tables) stream.addResourceDependency(table);
