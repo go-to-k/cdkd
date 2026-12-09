@@ -71,7 +71,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **drift-declared-projection.ts** - Declared-member drift; skips filled defaults (#6854).
 
-- **emr-configuration.ts** - CFn -> SDK converters (renames) for `AWS::EMR::*` blobs; the SDK v3 serializer DROPS unknown members.
+- **emr-configuration.ts** - CFn -> SDK `AWS::EMR::*` converters (SDK DROPS unknown members); strip group `Action.Market` (#7912).
 
 - **dynamodb-warm-throughput.ts** - Both DynamoDB providers. `coerceWarmThroughput`'s `spec` presence IS the sendability predicate (write and drift agree); `isWarmThroughputDecrease` fails OPEN on an unreadable live block: AWS rejects a LOWERING `UpdateTable`.
 

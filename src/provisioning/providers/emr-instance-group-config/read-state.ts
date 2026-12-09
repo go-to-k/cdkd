@@ -1,4 +1,5 @@
 import type { EMRInstanceGroupConfigProvider } from '../emr-instance-group-config-provider.js';
+import { toSdkInstanceGroupAutoScalingPolicy } from '../../emr-configuration.js';
 import {
   InvalidRequestException,
   ListInstanceGroupsCommand,
@@ -142,4 +143,20 @@ function ebsConfigurationOf(
   if (configs.length > 0) out['EbsBlockDeviceConfigs'] = configs;
   if (ebsOptimized !== undefined) out['EbsOptimized'] = ebsOptimized;
   return out;
+}
+
+/**
+ * go-to-k/cdkd#7912: a declared rule `Action.Market` compared as sent (dropped,
+ * `toSdkInstanceGroupAutoScalingPolicy`): EMR stores none on an instance group,
+ * so a record whose drift baseline is its declared properties would otherwise
+ * report it removed. Idempotent; any other bag is returned by identity.
+ */
+export function canonicalizeGroupDriftProperties(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::EMR::InstanceGroupConfig') return properties;
+  const policy = properties['AutoScalingPolicy'];
+  const asSent = toSdkInstanceGroupAutoScalingPolicy(policy);
+  return asSent === policy ? properties : { ...properties, AutoScalingPolicy: asSent };
 }

@@ -214,6 +214,10 @@ export class EmrInstanceConfigsStack extends cdk.Stack {
             {
               name: 'cdkd-integ-scale-out',
               action: {
+                // go-to-k/cdkd#7912: CloudFormation accepts an Action.Market on
+                // an instance group and EMR stores none; AddInstanceGroups
+                // refused the group when cdkd forwarded it.
+                market: 'ON_DEMAND',
                 simpleScalingPolicyConfiguration: {
                   adjustmentType: 'CHANGE_IN_CAPACITY',
                   scalingAdjustment: 1,
