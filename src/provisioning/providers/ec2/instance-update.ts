@@ -25,7 +25,6 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
 import {
   INSTANCE_CREATE_ONLY_SENT,
@@ -86,6 +85,8 @@ export async function updateInstance(
     previousProperties,
     context
   );
+  // go-to-k/cdkd#7946: a Monitoring / CreditSpecification it cannot read.
+  this.guardInPlaceMemberShapes(logicalId, physicalId, resourceType, properties, context);
   // Issue #5446: decided (and every refusal raised) before any mutating
   // call, so a refused update applies nothing.
   const memberPlan = this.planInstanceMemberUpdates(
@@ -175,58 +176,6 @@ export async function updateInstance(
 }
 
 /**
- * Issue #1160: a `DisableApiTermination` the previous template declared and
- * the desired one omits. CloudFormation FAILS that update, from `true` or
- * from `false`, with or without other changes in it, and rolls the whole
- * update back ("No attributes specified": its handler sends an empty
- * ModifyInstanceAttribute). An explicit `true` <-> `false` change is applied.
- * Real A/B, us-east-1: go-to-k/cdkd#1160 issuecomment-6281778130. So a
- * forward deploy REFUSES the removal before any AWS call, and the refusal
- * names the remedy CloudFormation accepts: keep the property and declare
- * `false`.
- *
- * A rollback revert arm (`replayingState`) is undoing a failed deploy that
- * ADDED the property. The user cannot edit a state record, so a refusal there
- * would only strand the rollback. Instead it keeps the live value, and warns
- * when that value was declared `true`. `cdkd drift --revert` names no removed
- * property (`removedProperties` is empty; its previous side is an AWS
- * readback), so neither arm fires there. A direct call with no context falls
- * back to comparing the two bags.
- */
-export function guardTerminationProtectionRemoval(
-  this: EC2Provider,
-  logicalId: string,
-  physicalId: string,
-  resourceType: string,
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
-  context: UpdateContext | undefined
-): void {
-  const removed =
-    context?.removedProperties !== undefined
-      ? context.removedProperties.has('DisableApiTermination')
-      : previousProperties['DisableApiTermination'] !== undefined &&
-        properties['DisableApiTermination'] === undefined;
-  if (!removed) return;
-  if (context?.replayingState === true) {
-    if (this.coerceBool(previousProperties['DisableApiTermination']) === true) {
-      this.logger.warn(
-        safeMsg`${logicalId} (${resourceType}): the state being restored does not declare DisableApiTermination; the rollback leaves termination protection at its current AWS value. Set DisableApiTermination to false to turn termination protection off.`
-      );
-    }
-    return;
-  }
-  throw markNonRetryable(
-    new ProvisioningError(
-      safeMsg`${logicalId} (${resourceType}): DisableApiTermination was removed from the template, and CloudFormation fails that update for an existing instance. Keep it declared, and set it to false to turn termination protection off. The instance was not updated.`,
-      resourceType,
-      logicalId,
-      physicalId
-    )
-  );
-}
-
-/**
  * Apply in-place modifications for four of the five security-focused
  * backfill props (#609). Each is diffed against `previousProperties` so a
  * no-drift round-trip (`update(state, state)`) issues zero mutating calls
@@ -282,8 +231,9 @@ export async function updateInstanceSecurityProps(
   // member plan's stop and start (go-to-k/cdkd#7023).
 
   // Monitoring — MonitorInstances (enable) / UnmonitorInstances (disable).
-  const newMonitoring = this.coerceBool(properties['Monitoring']);
-  const oldMonitoring = this.coerceBool(previousProperties['Monitoring']);
+  // `coerceCfnBoolean`: the same reading `guardInPlaceMemberShapes` accepts.
+  const newMonitoring = coerceCfnBoolean(properties['Monitoring']);
+  const oldMonitoring = coerceCfnBoolean(previousProperties['Monitoring']);
   if (newMonitoring !== undefined && newMonitoring !== oldMonitoring) {
     if (newMonitoring) {
       await this.ec2Client.send(new MonitorInstancesCommand({ InstanceIds: [physicalId] }));
@@ -986,7 +936,6 @@ export function planInstanceVolumes(
 /** The {@link EC2Provider} methods this module defines. */
 export const instanceUpdateMethods = {
   updateInstance,
-  guardTerminationProtectionRemoval,
   updateInstanceSecurityProps,
   planInstanceMemberUpdates,
   planInstanceVolumes,
