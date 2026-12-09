@@ -38,6 +38,8 @@ export function mergeUpdateConfig(
 
   const merged: Record<string, unknown> = { ...currentConfig };
 
+  const liveShape = tenantOnlyLiveShape(currentConfig);
+
   for (const key of Object.keys(previousSdk)) {
     // `Object.hasOwn`, not `in` (issue #3515), on BOTH tests and together:
     // `in` answers true for an inherited `Object.prototype` member, so a
@@ -45,6 +47,9 @@ export function mergeUpdateConfig(
     // fixing only the first test would send it into `structuredClone` of the
     // inherited `Object` function (a DataCloneError) via the second.
     if (Object.hasOwn(templateSdk, key) || key === 'CallerReference') continue;
+    // go-to-k/cdkd#7911: a member a multi-tenant distribution does not carry
+    // has nothing to reset, and sending its default is refused.
+    if (!mayFill(liveShape?.topLevel, key)) continue;
     if (Object.hasOwn(REMOVAL_RESET_DEFAULTS, key)) {
       merged[key] = structuredClone(REMOVAL_RESET_DEFAULTS[key]);
     } else {
@@ -90,8 +95,77 @@ export function mergeUpdateConfig(
         safeMsg`CloudFront Distribution ${logicalId}: the rollback restores a template without IncludeBody on the ${String(eventType)} Lambda@Edge association of cache behavior '${pathPattern ?? 'default'}', so the value the failed deploy applied stays; revert it by declaring IncludeBody.`
       )
   );
-  this.completeRequiredUpdateFields(merged);
+  this.completeRequiredUpdateFields(merged, currentConfig);
   return merged;
+}
+
+/**
+ * The member paths a multi-tenant distribution's live config carries, per
+ * level (go-to-k/cdkd#7911), or `undefined` for any other distribution.
+ *
+ * `UpdateDistribution` refuses every member a multi-tenant
+ * (`ConnectionMode: tenant-only`) distribution does not support, even at its
+ * off value ("You can't specify the TrustedSigners field for a multi-tenant
+ * distribution"), and `GetDistributionConfig` of such a distribution omits
+ * them. Measured us-east-1, 2026-12-09: `TrustedSigners`, `SmoothStreaming`,
+ * `MinTTL`, `ForwardedValues` on a cache behavior and `PriceClass`,
+ * `IsIPV6Enabled`, `Aliases`, `Staging`, `ContinuousDeploymentPolicyId` at
+ * the top level are each refused and absent from the read, while the read sent
+ * back unchanged is accepted. So a value cdkd
+ * fills for an omitted member is sent only where the live read carries that
+ * member ({@link mayFill}); what the template declares is always sent.
+ *
+ * A standard distribution's read returns every member, and the fills stay as
+ * they are there.
+ */
+interface LiveShape {
+  /** Top-level `DistributionConfig` members. */
+  readonly topLevel: ReadonlySet<string>;
+  /** Dotted member paths of any live cache behavior (default or ordered). */
+  readonly behavior: ReadonlySet<string>;
+  /** Dotted member paths of any live origin. */
+  readonly origin: ReadonlySet<string>;
+}
+
+function tenantOnlyLiveShape(currentConfig: Record<string, unknown>): LiveShape | undefined {
+  if (currentConfig['ConnectionMode'] !== 'tenant-only') return undefined;
+  const behaviors = [
+    currentConfig['DefaultCacheBehavior'],
+    ...(listItems(currentConfig['CacheBehaviors']) ?? []),
+  ];
+  return {
+    topLevel: new Set(Object.keys(currentConfig)),
+    behavior: memberPaths(behaviors),
+    origin: memberPaths(listItems(currentConfig['Origins']) ?? []),
+  };
+}
+
+/** Every dotted member path of each record in `records`; lists are not entered. */
+function memberPaths(records: readonly unknown[]): Set<string> {
+  const paths = new Set<string>();
+  const walk = (value: unknown, prefix: string): void => {
+    if (!isRecord(value)) return;
+    for (const [key, child] of Object.entries(value)) {
+      const path = prefix === '' ? key : `${prefix}.${key}`;
+      paths.add(path);
+      walk(child, path);
+    }
+  };
+  for (const record of records) walk(record, '');
+  return paths;
+}
+
+/**
+ * Whether a value cdkd fills for the omitted member `path` may be sent:
+ * always without a live shape; with one, when the live read carries the
+ * member, or when it carries neither the member nor its parent (no live
+ * sample of that kind, e.g. the first custom origin of a distribution with
+ * only S3 origins, says nothing about the member).
+ */
+function mayFill(paths: ReadonlySet<string> | undefined, path: string): boolean {
+  if (paths === undefined || paths.size === 0 || paths.has(path)) return true;
+  const dot = path.lastIndexOf('.');
+  return dot !== -1 && !paths.has(path.slice(0, dot));
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -335,22 +409,43 @@ function fillOriginSslProtocols(
  * fill is absent-only. Legacy `ForwardedValues`-mode TTLs and forwarded
  * values are not filled here but in `convertCacheBehavior` (convert.ts), on
  * create too, and only on a behavior without a `CachePolicyId`
- * (go-to-k/cdkd#7741).
+ * (go-to-k/cdkd#7741). On a multi-tenant distribution, `currentConfig` (the
+ * live read) limits the fills to the members it carries ({@link LiveShape},
+ * go-to-k/cdkd#7911).
  */
 export function completeRequiredUpdateFields(
   this: CloudFrontDistributionProvider,
-  config: Record<string, unknown>
+  config: Record<string, unknown>,
+  currentConfig?: Record<string, unknown>
 ): void {
+  // go-to-k/cdkd#7911: on a multi-tenant distribution a fill is sent only
+  // where the live read carries the member (`LiveShape`).
+  const liveShape = currentConfig === undefined ? undefined : tenantOnlyLiveShape(currentConfig);
+  const originMay = (path: string): boolean => mayFill(liveShape?.origin, path);
+  const behaviorMay = (path: string): boolean => mayFill(liveShape?.behavior, path);
+
   const origins = config['Origins'] as Record<string, unknown> | undefined;
   if (origins && Array.isArray(origins['Items'])) {
     origins['Items'] = (origins['Items'] as Record<string, unknown>[]).map((origin) => {
       const o = { ...origin };
-      if (o['OriginPath'] === undefined) o['OriginPath'] = '';
-      if (o['CustomHeaders'] === undefined) o['CustomHeaders'] = { Quantity: 0, Items: [] };
+      if (o['OriginPath'] === undefined && originMay('OriginPath')) o['OriginPath'] = '';
+      if (o['CustomHeaders'] === undefined && originMay('CustomHeaders')) {
+        o['CustomHeaders'] = { Quantity: 0, Items: [] };
+      }
       if (o['CustomOriginConfig'] && typeof o['CustomOriginConfig'] === 'object') {
         const c = { ...(o['CustomOriginConfig'] as Record<string, unknown>) };
-        if (c['OriginReadTimeout'] === undefined) c['OriginReadTimeout'] = 30;
-        if (c['OriginKeepaliveTimeout'] === undefined) c['OriginKeepaliveTimeout'] = 5;
+        if (
+          c['OriginReadTimeout'] === undefined &&
+          originMay('CustomOriginConfig.OriginReadTimeout')
+        ) {
+          c['OriginReadTimeout'] = 30;
+        }
+        if (
+          c['OriginKeepaliveTimeout'] === undefined &&
+          originMay('CustomOriginConfig.OriginKeepaliveTimeout')
+        ) {
+          c['OriginKeepaliveTimeout'] = 5;
+        }
         o['CustomOriginConfig'] = c;
       }
       return o;
@@ -359,33 +454,29 @@ export function completeRequiredUpdateFields(
 
   const fillBehavior = (behavior: Record<string, unknown>): Record<string, unknown> => {
     const b = { ...behavior };
-    if (b['SmoothStreaming'] === undefined) b['SmoothStreaming'] = false;
+    const fill = (key: string, value: unknown): void => {
+      if (b[key] === undefined && behaviorMay(key)) b[key] = value;
+    };
+    fill('SmoothStreaming', false);
     // "The parameter Compress flag is required" (go-to-k/cdkd#6490);
     // CloudFormation's default for an omitted Compress is false.
-    if (b['Compress'] === undefined) b['Compress'] = false;
-    if (b['FieldLevelEncryptionId'] === undefined) b['FieldLevelEncryptionId'] = '';
-    if (b['LambdaFunctionAssociations'] === undefined) {
-      b['LambdaFunctionAssociations'] = { Quantity: 0, Items: [] };
-    }
-    if (b['FunctionAssociations'] === undefined) {
-      b['FunctionAssociations'] = { Quantity: 0, Items: [] };
-    }
-    if (b['TrustedSigners'] === undefined) {
-      b['TrustedSigners'] = { Enabled: false, Quantity: 0 };
-    }
-    if (b['TrustedKeyGroups'] === undefined) {
-      b['TrustedKeyGroups'] = { Enabled: false, Quantity: 0 };
-    }
+    fill('Compress', false);
+    fill('FieldLevelEncryptionId', '');
+    fill('LambdaFunctionAssociations', { Quantity: 0, Items: [] });
+    fill('FunctionAssociations', { Quantity: 0, Items: [] });
+    fill('TrustedSigners', { Enabled: false, Quantity: 0 });
+    fill('TrustedKeyGroups', { Enabled: false, Quantity: 0 });
     if (b['AllowedMethods'] === undefined) {
-      b['AllowedMethods'] = {
+      fill('AllowedMethods', {
         Quantity: 2,
         Items: ['GET', 'HEAD'],
         CachedMethods: { Quantity: 2, Items: ['GET', 'HEAD'] },
-      };
+      });
     } else if (
       b['AllowedMethods'] &&
       typeof b['AllowedMethods'] === 'object' &&
-      (b['AllowedMethods'] as Record<string, unknown>)['CachedMethods'] === undefined
+      (b['AllowedMethods'] as Record<string, unknown>)['CachedMethods'] === undefined &&
+      behaviorMay('AllowedMethods.CachedMethods')
     ) {
       // Template carried AllowedMethods but no CachedMethods sibling —
       // fill the nested CFn default (GET, HEAD).

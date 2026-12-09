@@ -100,7 +100,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['tags', 'applyTagDiff', 'applyTagDiff', 7],
   ['tags', 'computeTagDiff', 'computeTagDiff', 4],
   ['tags', 'toSdkTags', 'toSdkTags', 1],
-  ['update-config', 'completeRequiredUpdateFields', 'completeRequiredUpdateFields', 1],
+  ['update-config', 'completeRequiredUpdateFields', 'completeRequiredUpdateFields', 2],
   ['update-config', 'mergeUpdateConfig', 'mergeUpdateConfig', 6],
 ];
 
