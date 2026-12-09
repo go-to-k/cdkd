@@ -661,6 +661,10 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     createFault?: string;
     /** What an in-progress snapshot reads once the source is gone (default available). */
     endsAs?: string;
+    /** The snapshot is no longer listed once the source is gone. */
+    vanishes?: boolean;
+    /** The group's listing answers an empty first page, the snapshots on page 2. */
+    paged?: boolean;
   }): { clients: PreDeleteSnapshotClients; creates: () => number } {
     let creates = 0;
     let probeFails = opts.probeFails === true;
@@ -672,6 +676,7 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
         throw awsError('ThrottlingException', 'Rate exceeded');
       }
       if (opts.snapshots instanceof Error) throw opts.snapshots;
+      if (gone && opts.vanishes === true) return [];
       return opts.snapshots.map((s) =>
         gone && s.status === 'creating' ? { ...s, status: opts.endsAs ?? 'available' } : s
       );
@@ -713,6 +718,10 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
       send: vi.fn((cmd: { constructor: { name: string } }) => {
         const name = cmd.constructor.name;
         if (name === 'DescribeSnapshotsCommand') {
+          const marker = (cmd as unknown as { input: { Marker?: string } }).input.Marker;
+          if (opts.paged === true && marker === undefined) {
+            return Promise.resolve({ Snapshots: [], Marker: 'p2' });
+          }
           return Promise.resolve().then(() => ({
             Snapshots: list().map((s) => ({
               SnapshotName: s.id,
@@ -797,6 +806,16 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     await expect(run(world.clients)).rejects.toThrow(/reads 'failed', not 'available'/);
   });
 
+  it('fails when the joined delete\'s snapshot is gone with the source', async () => {
+    const world = clients({
+      statuses: joinReads('deleting'),
+      createdAt: CREATED,
+      snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
+      vanishes: true,
+    });
+    await expect(run(world.clients)).rejects.toThrow(/reads 'absent'/);
+  });
+
   it('stops waiting on an interrupt, without reporting the delete', async () => {
     const world = clients({
       statuses: joinReads('deleting'),
@@ -841,6 +860,16 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
       }
     );
 
+    it('walks the unfiltered listing to its second page', async () => {
+      const world = clients({
+        statuses: joinReads('deleting'),
+        createdAt: CREATED,
+        paged: true,
+        snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
+      });
+      await expect(run(world.clients)).resolves.toBe(EARLIER);
+    });
+
     it('a sibling group sharing cdkd\'s cut name prefix is no proof', async () => {
       const world = clients({
         statuses: joinReads('deleting'),
@@ -857,6 +886,13 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     [
       'only an earlier generation\'s cdkd snapshot',
       { snapshots: [{ id: EARLIER, status: 'available', createdAt: BEFORE }] },
+    ],
+    [
+      'a recent cdkd snapshot taken before this generation was created',
+      {
+        snapshots: [{ id: EARLIER, status: 'available', createdAt: new Date(NOW - 3600_000) }],
+        createdAt: new Date(NOW - 1800_000),
+      },
     ],
     [
       'a cdkd snapshot finished too long ago for this delete',
