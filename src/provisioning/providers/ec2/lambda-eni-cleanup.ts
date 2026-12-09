@@ -5,6 +5,7 @@ import {
   type NetworkInterface,
 } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 
 /** Minimal logger surface used here. */
 type CleanupLogger = { debug(message: string): void };
@@ -99,7 +100,7 @@ export async function cleanupLambdaEnisInScope(
     }
   } catch (err) {
     logger.debug(
-      `${label}: DescribeNetworkInterfaces failed for ${scope.id}: ${describeAwsFailure(err).detail}`
+      safeMsg`${label}: DescribeNetworkInterfaces failed for ${scope.id}: ${describeAwsFailure(err).detail}`
     );
     return;
   }
@@ -107,10 +108,10 @@ export async function cleanupLambdaEnisInScope(
     [...found].map(async ([id, status]) => {
       try {
         await ec2.send(new DeleteNetworkInterfaceCommand({ NetworkInterfaceId: id }));
-        logger.debug(`${label}: deleted Lambda ENI ${id} in ${scope.id}`);
+        logger.debug(safeMsg`${label}: deleted Lambda ENI ${id} in ${scope.id}`);
       } catch (err) {
         logger.debug(
-          `${label}: ENI ${id} (status=${status}) not yet deletable: ${describeAwsFailure(err).detail}`
+          safeMsg`${label}: ENI ${id} (status=${status}) not yet deletable: ${describeAwsFailure(err).detail}`
         );
       }
     })

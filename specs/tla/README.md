@@ -1,6 +1,6 @@
 # TLA+ models of cdkd
 
-Seven models of the parts of cdkd where concurrency, crashes, interleavings or
+Nine models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
 map (every action cites the `file:line` it models), its "Cited files" list and
 its modelling assumptions; this page is the index. How to work on the property
@@ -16,6 +16,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `rollback-order/CdkdRollbackOrder.tla` | The order the rollback replays a failed deploy's completed ops (in-place reverts, create-first and delete-first reversals, the renamed-reversal hoist, CREATE deletes) over 3-4 resources with Ref / DependsOn / grant edges, against an AWS that refuses an op whose referent or grant is not in the state it needs | the class #6423 / #7377 / #7535 (fixed by #6448, #7387, #7537; modelled as `Fix6423`, `Fix7377`, `Fix7537`); its five further shapes F1-F5, #7556 (fixed by one replay order over every op kind, modelled as `Fix7556`) |
 | `observed-restore/CdkdObservedRestore.tla` | The `observedProperties` snapshot a keep-on-removal property's rollback revert and unsettled retry converge to: when it is written (success drain), kept (failed update), dropped (completed update under `--no-rollback`) and read (`restoredObservedProperties`, `currentRecordObservedProperties`), over every sequence of 5 deploys, `cdkd rollback` and out-of-band changes | #7507 / #7545's first design (fixed by #7513 / #7545; modelled as `BlindRollbackReset`, `BlindUnsettledReset`); #7563 (fixed by #7568; modelled as `LiveReadOnAbsent`); #7712's rollback arm (a pre-fix record's level-less logging block reverts to its snapshot; modelled as `LevelLessPrefersSnapshot`) |
 | `create-settle/CdkdCreateSettle.tla` | A provider create AWS accepts whose resource then fails asynchronously while a just-written grant propagates (the EventBridge Pipes create): the settle's failed read, the retire, the bounded re-create over a confirmed-gone name | #7652 (fixed by re-creating on the role-permission StateReason, modelled as `RecreateBudget = 2`) |
+| `esm-residue/CdkdEsmResidue.tla` | `cdkd destroy` of a Lambda event source mapping in a VPC, its execution role and the security group its network interface sits in: Lambda removes the interface only while the role exists, after the mapping is gone (self-managed Kafka) or minutes later (MSK, `late`) | #7934 (fixed: the mapping's delete waits until it is gone, modelled as `WaitGone`; the security group's delete removes an interface Lambda left behind, modelled as `CleanStranded`) |
 
 ## Running
 
@@ -96,6 +97,11 @@ the model changed so that an invariant that held on main no longer does.
 | `observed-restore/L` | `Lag = TRUE`: a readback right after a write may show the old value | UnsettledRetryNeverInvents | violated: assumption config — the snapshot is trusted as read-after-write |
 | `create-settle/S` | `Bound = 2` ticks of propagation, `RecreateBudget = 2` (main: `PIPE_ROLE_PROPAGATION_RECREATES`) | NoPropagationFailureSurfaced, NoCreateOverHeldName, NoUnrecordedPipe, FailLeavesNothing | holds (CI) — #7652 fixed |
 | `create-settle/S-prefix` | as S with `RecreateBudget = 0` (main before #7652: a CREATE_FAILED settle was final) | NoPropagationFailureSurfaced | **violated: #7652**, pre-fix witness |
+| `esm-residue/E` | `Bound = 2`, `SgBudget = 6`, `WaitGone = TRUE`, `CleanStranded = TRUE` (main) | NoSgFailure, NoStrandedEni | holds (CI) — #7934 fixed |
+| `esm-residue/E-prefix` | as E with both off (main before #7934: the delete returned `Deleting`, the role went 2 s later) | NoSgFailure | **violated: #7934**, pre-fix witness |
+| `esm-residue/E-wait-prefix` | as E with `CleanStranded = FALSE`: the wait alone | NoSgFailure | violated: an MSK interface released after the mapping is gone, its role already deleted (measured) |
+| `esm-residue/E-clean-prefix` | as E with `WaitGone = FALSE`: the cleanup alone | NoStrandedEni | violated: an interface in a security group the stack does not own is never cleaned |
+| `esm-residue/E-late-foreign` | as E | NoStrandedEniAnywhere | violated: assumption config — a late (MSK) interface in a foreign security group can outlive the role; CloudFormation's slower delete (117 s measured) lets Lambda remove it first |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

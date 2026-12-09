@@ -41,7 +41,7 @@ const SUBNET = 'subnet-0aaaaaaaaaaaaaaa1';
 const OTHER_SG = 'sg-0bbbbbbbbbbbbbbb2';
 const OTHER_SUBNET = 'subnet-0bbbbbbbbbbbbbbb2';
 const ROLE_SESSION = 'AROAXXXJN2LN5TCLRWLQS:eni-provisioning-session';
-const ATTACHED = { AttachmentId: 'eni-attach-0123', Status: 'attached', InstanceOwnerId: '991155373940' };
+const ATTACHED = { AttachmentId: 'eni-attach-0123', Status: 'attached' as const, InstanceOwnerId: '991155373940' };
 
 interface Eni extends NetworkInterface {
   /** Whether the cleanup may delete it. */
