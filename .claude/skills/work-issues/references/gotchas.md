@@ -43,7 +43,8 @@
   list-resources --type-name AWS::EC2::PlacementGroup --region us-east-1`
   first, and relay or fix on no cause (a lane's or yours) unprobed (#7132 run).
   A lane brief that calls AWS carries that probe before EACH phase, and a stop
-  on "security token invalid" (#7538).
+  on "security token invalid" (#7538); the PARENT runs it before DISPATCHING
+  any AWS lane, never `sts get-caller-identity` (all 7 #7683 batch-9 lanes died on it).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
   at the reset time**, scheduled when the limit is ANNOUNCED.
 - **Qualify every published issue/PR reference as `owner/repo#N`** — a bare `#N`

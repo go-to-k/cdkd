@@ -80,7 +80,9 @@ else UNATTRIBUTED (#4981). Size it for ONE context (§8-d probe alone, then
 batches), each run's fixture,
 `pid=<N>` (bare digits), log, state
 prefix appended as a line to `<scratch>/integ-<PR>.live` at launch. BEFORE
-dispatching, the PARENT runs `/run-integ` step 4's live-lock check and lists
+dispatching, the PARENT greps every `<scratch>/integ-*.live` and every runner
+brief still out for the fixture (a lock exists only once a deploy starts: two
+runners got `route53` at once, #7683 batch 9), runs `/run-integ` step 4's live-lock check and lists
 open PRs touching each fixture: a held one gets a lock watcher, not a runner
 (#5190). An open peer PR changing `src/` the lane's new arm RELIES ON or exercises
 merges first, and the lane rebases before its integ (#6673; #6872's arm needed #6857). The PARENT Monitors those PIDs (`timeout_ms` 1800000,
