@@ -99,14 +99,16 @@ describe.each(ruleCases)('$name', ({ resourceType, rule, arrays }) => {
       expect(violations.map((v) => v.kind)).toEqual(rule.refuseSeveral ? ['several'] : []);
     });
 
-    it('passes two alternatives when one of them is only an intrinsic', () => {
+    it('passes two alternatives when one of them is only an intrinsic or null', () => {
       const second = rule.arms[1]!;
-      const both = {
-        ...fill(rule.arms[0]!),
-        ...fill(second),
-        [second.find((member) => !rule.arms[0]!.includes(member))!]: REF,
-      };
-      expect(check(resourceType, rule, both, arrays)).toEqual([]);
+      for (const value of [REF, IF_NO_VALUE, null]) {
+        const both = {
+          ...fill(rule.arms[0]!),
+          ...fill(second),
+          [second.find((member) => !rule.arms[0]!.includes(member))!]: value,
+        };
+        expect(check(resourceType, rule, both, arrays), JSON.stringify(value)).toEqual([]);
+      }
     });
   }
 });

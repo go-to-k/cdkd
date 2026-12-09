@@ -27,6 +27,7 @@ import {
   holdsAllKnownMetrics,
 } from './shared.js';
 import { launchTemplateRefusal } from './core.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -60,7 +61,7 @@ export function createPreflight(
         new ProvisioningError(`${text} — the group was not created`, resourceType, logicalId)
       );
     }
-    warn?.(`${text}; the replayed create sends no LaunchTemplate.`);
+    warn?.(safeMsg`${text}; the replayed create sends no LaunchTemplate.`);
   }
 
   // A malformed list would otherwise reach the SDK cast as `string[]`, whose

@@ -186,9 +186,10 @@ export function buildLaunchTemplate(
   // a straight readCurrentState → update round-trip on `drift --revert`
   // would hit this. Prefer the ID (canonical, doesn't change on LT
   // rename) and only fall back to Name when ID is absent.
-  if (lt.LaunchTemplateId !== undefined) {
+  // `!= null` matches launchTemplateRefusal: a null id is no id (#7942).
+  if (lt.LaunchTemplateId != null) {
     out.LaunchTemplateId = lt.LaunchTemplateId;
-    if (lt.LaunchTemplateName !== undefined) {
+    if (lt.LaunchTemplateName != null) {
       // User templated BOTH — AWS would reject the resulting Create /
       // Update otherwise; we silently prefer the ID. Surface the
       // choice in --verbose so a user wondering why their Name didn't
@@ -197,7 +198,7 @@ export function buildLaunchTemplate(
         `buildLaunchTemplate: both LaunchTemplateId (${lt.LaunchTemplateId}) and LaunchTemplateName (${lt.LaunchTemplateName}) templated; dropping Name`
       );
     }
-  } else if (lt.LaunchTemplateName !== undefined) {
+  } else if (lt.LaunchTemplateName != null) {
     out.LaunchTemplateName = lt.LaunchTemplateName;
   }
   if (lt.Version !== undefined) {

@@ -94,7 +94,19 @@ const sent = (command: unknown): unknown[] =>
 
 describe('launchTemplateRefusal (#7942)', () => {
   it.each(UNSENDABLE)('refuses %s', (_label, value) => {
-    expect(launchTemplateRefusal({ LaunchTemplate: value })).toBeDefined();
+    const isObject = typeof value === 'object' && value !== null && !Array.isArray(value);
+    expect(launchTemplateRefusal({ LaunchTemplate: value })).toMatch(
+      isObject ? /declares neither LaunchTemplateId nor LaunchTemplateName/ : /^LaunchTemplate is not an object$/
+    );
+  });
+
+  it('a null id beside a name sends the name, never a null id', () => {
+    const provider = new ASGProvider();
+    expect(
+      provider.buildLaunchTemplate({
+        LaunchTemplate: { LaunchTemplateId: null, LaunchTemplateName: 'my-lt', Version: '1' },
+      })
+    ).toEqual({ LaunchTemplateName: 'my-lt', Version: '1' });
   });
 
   it.each([
@@ -172,9 +184,15 @@ describe('ASGProvider — a declared LaunchTemplate is never dropped (#7942)', (
     });
 
     it('a state-replay create warns and sends no LaunchTemplate', async () => {
-      await provider
+      // The create may fail AFTER the call (the mocked group never appears);
+      // what matters is that it was not refused and the call went out.
+      const outcome = await provider
         .create('MyAsg', TYPE, { ...BASE, LaunchTemplate: value }, { replayingState: true })
-        .catch(() => undefined);
+        .then(
+          () => undefined,
+          (error: Error) => error
+        );
+      expect(outcome?.message ?? '').not.toMatch(/declares neither|is not an object/);
       const creates = sent(CreateAutoScalingGroupCommand) as Array<{ input: Record<string, unknown> }>;
       expect(creates).toHaveLength(1);
       expect(creates[0]!.input).not.toHaveProperty('LaunchTemplate');

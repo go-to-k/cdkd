@@ -763,11 +763,26 @@ export function extractRequiredAlternatives(schemaJson) {
           ? arm.required.filter((/** @type {unknown} */ m) => typeof m === 'string')
           : []
       );
-      if (required.some((members) => members.length === 0)) continue;
+      // No arm requiring anything: a value-type union, not member alternatives.
+      if (required.every((members) => members.length === 0)) continue;
+      // Some arms requiring members and some not is a shape this capture does
+      // not model; refuse it LOUDLY so a refresh cannot let it slip past the
+      // coverage test.
+      if (required.some((members) => members.length === 0)) {
+        throw new Error(
+          `extractRequiredAlternatives: ${kind} at '${prefix.join('.') || '#top'}' mixes arms that require members with arms that do not; classify it by hand`
+        );
+      }
+      const key = prefix.length === 0 ? '#top' : prefix.join('.');
+      if (out.has(key) && out.get(key)?.kind !== kind) {
+        throw new Error(
+          `extractRequiredAlternatives: '${key}' carries both oneOf and anyOf member alternatives; classify it by hand`
+        );
+      }
       const sorted = required
         .map((members) => [...members].sort())
         .sort((a, b) => a.join('+').localeCompare(b.join('+')));
-      out.set(prefix.length === 0 ? '#top' : prefix.join('.'), { kind, arms: sorted });
+      out.set(key, { kind, arms: sorted });
     }
     const props = obj['properties'];
     if (props && typeof props === 'object' && !Array.isArray(props)) {

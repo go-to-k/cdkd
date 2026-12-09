@@ -40,14 +40,35 @@ describe('extractRequiredAlternatives', () => {
     });
   });
 
-  it('skips a combinator with any arm that requires nothing (a value-type union)', () => {
+  it('skips a combinator none of whose arms requires anything (a value-type union)', () => {
     const schema = JSON.stringify({
       properties: {
-        KeyId: { anyOf: [{ relationshipRef: { typeName: 'AWS::KMS::Key' } }, { required: ['X'] }] },
+        KeyId: { anyOf: [{ relationshipRef: { typeName: 'AWS::KMS::Key' } }, { type: 'string' }] },
         Shape: { oneOf: [{ type: 'array' }, { type: 'object' }] },
       },
     });
     expect(extractRequiredAlternatives(schema)).toEqual({});
+  });
+
+  it('refuses loudly a combinator mixing requiring and non-requiring arms', () => {
+    const schema = JSON.stringify({
+      properties: {
+        KeyId: { anyOf: [{ relationshipRef: { typeName: 'AWS::KMS::Key' } }, { required: ['X'] }] },
+      },
+    });
+    expect(() => extractRequiredAlternatives(schema)).toThrow(/KeyId.*mixes arms/);
+  });
+
+  it('refuses loudly oneOf and anyOf alternatives on one block', () => {
+    const schema = JSON.stringify({
+      properties: {
+        Block: {
+          oneOf: [{ required: ['A'] }, { required: ['B'] }],
+          anyOf: [{ required: ['C'] }, { required: ['D'] }],
+        },
+      },
+    });
+    expect(() => extractRequiredAlternatives(schema)).toThrow(/'Block' carries both/);
   });
 
   it('survives a recursive definition', () => {
