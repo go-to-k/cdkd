@@ -1,5 +1,6 @@
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { CdkdError } from '../utils/error-handler.js';
+import { safeMsg } from '../utils/display-safe.js';
 import { logicalIdShown, resourceTypeShown } from './composite-id.js';
 import { buildFinalSnapshotIdentifier } from './final-snapshot/shared.js';
 
@@ -364,7 +365,7 @@ export async function ccRoutedInstanceTakesNoSnapshot(input: {
     // SDK provider's delete settles it (region-checked), so no warning.
     if ((error as { name?: unknown } | null)?.name === 'DBInstanceNotFoundFault') {
       logger.debug?.(
-        `${logicalIdShown(logicalId)}: DescribeDBInstances reports no such instance; its delete settles it`
+        safeMsg`${logicalId}: DescribeDBInstances reports no such instance; its delete settles it`
       );
       return false;
     }
