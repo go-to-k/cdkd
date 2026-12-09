@@ -1814,6 +1814,25 @@ describe('EMRClusterProvider polling + error paths', () => {
     expect(mockSend.mock.calls.length).toBe(0);
   });
 
+  it('still removes both policies on drift --revert, whose readback spells no policy as {}', async () => {
+    routeSend({
+      RemoveManagedScalingPolicyCommand: {},
+      RemoveAutoTerminationPolicyCommand: {},
+      DescribeClusterCommand: clusterOf('WAITING'),
+    });
+    const policy = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 4 } };
+    await newProvider().update(
+      'MyCluster',
+      CLUSTER_ID,
+      RESOURCE_TYPE,
+      { ...BASE_PROPS, ManagedScalingPolicy: {}, AutoTerminationPolicy: {} },
+      { ...BASE_PROPS, ManagedScalingPolicy: policy, AutoTerminationPolicy: { IdleTimeout: 60 } },
+      { desiredFromAwsReadback: true }
+    );
+    expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(1);
+    expect(callsOf(RemoveAutoTerminationPolicyCommand)).toHaveLength(1);
+  });
+
   it('does not refuse an unchanged unbuildable block (no new write is asked for)', async () => {
     routeSend({ DescribeClusterCommand: clusterOf('WAITING'), ModifyClusterCommand: {} });
     await newProvider().update(

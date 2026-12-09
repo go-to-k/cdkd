@@ -438,8 +438,12 @@ export async function update(
   // fails both updates and keeps the live policy (us-west-2, 2026-12-10).
   // Refused before any call; a rollback replay cannot edit its record, so it
   // keeps the live policy and warns. (A CREATE with such a block is
-  // CloudFormation parity: the cluster starts with no policy.)
-  const unbuildableKeys = unbuildablePolicyKeys(properties).filter((key) => changed(key));
+  // CloudFormation parity: the cluster starts with no policy.) Not on
+  // `drift --revert`: its desired bag is a readback, where `{}` is how
+  // `readCurrentState` reports NO policy, so the Remove is the revert.
+  const unbuildableKeys = context?.desiredFromAwsReadback
+    ? []
+    : unbuildablePolicyKeys(properties).filter((key) => changed(key));
   if (unbuildableKeys.length > 0) {
     const refusal =
       safeMsg`${logicalId} (AWS::EMR::Cluster): ` + unbuildablePolicyText(unbuildableKeys);
