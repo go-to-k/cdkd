@@ -63,7 +63,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import { ECS_SERVICE_EMPTY_STRUCT_VERDICTS } from '../../../src/provisioning/providers/ecs/empty-structs.js';
-import { CFN_ENFORCED_TYPES } from '../../../src/provisioning/nested-required.js';
+import {
+  CFN_ENFORCED_TYPES,
+  enforcedNestedRequired,
+} from '../../../src/provisioning/nested-required.js';
 import {
   emptyStructRefusal as s3EmptyStructRefusal,
   refuseEmptyStruct as s3RefuseEmptyStruct,
@@ -120,7 +123,7 @@ const bagWith = (path: string): Bag => {
     const here = segments.slice(0, i + 1).join('.');
     const struct: Bag = {};
     if (i < segments.length - 1) {
-      for (const member of schema.nestedRequired[here.replaceAll('[]', '')] ?? []) {
+      for (const member of enforcedNestedRequired(TYPE)?.get(here.replaceAll('[]', '')) ?? []) {
         struct[member] = placeholder(`${here}.${member}`);
       }
     }
@@ -182,7 +185,7 @@ describe('the population is every required-free object struct of the schema', ()
     expect(CFN_ENFORCED_TYPES.has(TYPE)).toBe(true);
     const derived = Object.entries(schema.propertyShapes)
       .filter(
-        ([path, shape]) => shape === 'object' && !schema.nestedRequired[path.replaceAll('[]', '')]
+        ([path, shape]) => shape === 'object' && !enforcedNestedRequired(TYPE)?.has(path.replaceAll('[]', ''))
       )
       .map(([path]) => path)
       .sort();

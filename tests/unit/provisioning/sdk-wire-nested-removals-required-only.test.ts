@@ -3,7 +3,10 @@
  * DERIVED, never hand-trusted. A row takes it only when BOTH hold:
  *
  * - the committed schema fixture declares members under the struct
- *   (`nestedPropertyPaths`) and lists every one of them in `nestedRequired`;
+ *   (`nestedPropertyPaths`), and every one of them is required by the list
+ *   the gate checks: the fixture's `nestedRequired`, or for a measured path
+ *   its capture cannot see, `UNCAPTURED_NESTED_REQUIRED` (pinned to the
+ *   schema definition's `required` list);
  * - CloudFormation was MEASURED to enforce the type's nested `required`
  *   list at that struct's path (`CFN_ENFORCED_TYPES` / `CFN_ENFORCED_PATHS`,
  *   src/provisioning/nested-required.ts). A
@@ -68,7 +71,8 @@ function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
   const typed = key.replaceAll('.*', '[]');
   if (!key.endsWith('*') && schema.propertyTypes?.[`${typed}[]`] !== undefined) return false;
   const segs = key.split('.').filter((s) => s !== '*');
-  if (enforcedNestedRequired(resourceType)?.has(segs.join('.')) !== true) return false;
+  const enforced = enforcedNestedRequired(resourceType)?.get(segs.join('.'));
+  if (enforced === undefined) return false;
   const [top, ...rest] = segs;
   if (!top || !(schema.properties ?? []).includes(top)) return false;
   const all = schema.nestedPropertyPaths?.[top] ?? [];
@@ -80,7 +84,7 @@ function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
   if (members.length === 0) return false;
   // The list the gate checks: the fixture's `nestedRequired`, plus the
   // measured paths its capture cannot see (UNCAPTURED_NESTED_REQUIRED).
-  const required = new Set(enforcedNestedRequired(resourceType)?.get(segs.join('.')) ?? []);
+  const required = new Set(enforced);
   return members.every((m) => required.has(m));
 }
 
