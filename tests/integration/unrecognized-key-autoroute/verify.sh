@@ -333,6 +333,15 @@ synth_modes "typo,display3,readonly,loggroup"
 LG_LOGICAL_ID=$(jq -r --arg n "${LG_NAME}" '.Resources | to_entries[] | select(.value.Type == "AWS::Logs::LogGroup" and .value.Properties.LogGroupName == $n) | .key' "${TEMPLATE}")
 [ -n "${LG_LOGICAL_ID}" ] || { echo "FAIL: the loggroup template has no ${LG_TYPE} named ${LG_NAME}" >&2; exit 1; }
 [ "$(tprop "${LG_LOGICAL_ID}" "${UNKNOWN_KEY}")" = '"v1"' ] || { echo "FAIL: the log group does not carry ${UNKNOWN_KEY}" >&2; exit 1; }
+# Issue 7958: three more CloudFormation-ignoring types, each carrying the key.
+IGNORED_TYPES="AWS::WAFv2::WebACL AWS::Route53::HostedZone AWS::EC2::SecurityGroupIngress"
+IGNORED_IDS=""
+for t in ${IGNORED_TYPES}; do
+  id=$(jq -r --arg t "${t}" '[.Resources | to_entries[] | select(.value.Type == $t) | .key] | if length == 1 then .[0] else "" end' "${TEMPLATE}")
+  [ -n "${id}" ] || { echo "FAIL: the loggroup template has no single ${t}" >&2; exit 1; }
+  [ "$(tprop "${id}" "${UNKNOWN_KEY}")" = '"v1"' ] || { echo "FAIL: ${id} (${t}) does not carry ${UNKNOWN_KEY}" >&2; exit 1; }
+  IGNORED_IDS="${IGNORED_IDS} ${id}=${t}"
+done
 synth_modes "typo,display3,readonly,loggroup,cclg"
 CC_LG_LOGICAL_ID=$(jq -r --arg n "${CC_LG_NAME}" '.Resources | to_entries[] | select(.value.Type == "AWS::Logs::LogGroup" and .value.Properties.LogGroupName == $n) | .key' "${TEMPLATE}")
 [ -n "${CC_LG_LOGICAL_ID}" ] || { echo "FAIL: the cclg template has no ${LG_TYPE} named ${CC_LG_NAME}" >&2; exit 1; }
@@ -471,7 +480,19 @@ LGMODEL=$(aws cloudcontrol get-resource --type-name "${LG_TYPE}" --identifier "$
 if grep -qF "${UNKNOWN_KEY}" <<<"${LGMODEL}"; then
   echo "FAIL (phase 6b): the live log group carries ${UNKNOWN_KEY}: ${LGMODEL}" >&2; exit 1
 fi
-echo "    OK: deployed on sdk, warned, key absent live"
+for pair in ${IGNORED_IDS}; do
+  id="${pair%%=*}"; t="${pair#*=}"
+  if grep -qF "${id} (${t}): routing via Cloud Control API" <<<"${PLAIN6B}"; then
+    echo "FAIL (phase 6b): cdkd announced a Cloud Control route for ${id} (${t})" >&2; exit 1
+  fi
+  W=$(grep -F "${id} (${t}):" <<<"${PLAIN6B}" | grep -F 'will NOT reach AWS' || true)
+  [ -n "${W}" ] || { echo "FAIL (phase 6b): no 'will NOT reach AWS' warn for ${id} (${t})" >&2; exit 1; }
+  grep -qF "nor this type's live CloudFormation registry schema" <<<"${W}" || {
+    echo "FAIL (phase 6b): the warn for ${id} does not name the live registry schema check: ${W}" >&2; exit 1; }
+  L=$(record "${id}" '.provisionedBy')
+  [ "${L}" = "sdk" ] || { echo "FAIL (phase 6b): ${id} (${t}) recorded provisionedBy=${L}, expected sdk" >&2; exit 1; }
+done
+echo "    OK: deployed on sdk, warned, key absent live (log group); WebACL / HostedZone / SecurityGroupIngress on sdk and warned (7958)"
 
 # cc_lg_model -- the second log group's live Cloud Control model (JSON text).
 cc_lg_model() {
@@ -564,6 +585,13 @@ LGLEFT=$(aws logs describe-log-groups --log-group-name-prefix "${LG_NAME}" --reg
 CCLEFT=$(aws logs describe-log-groups --log-group-name-prefix "${CC_LG_NAME}" --region "${REGION}" \
   --query "length(logGroups[?logGroupName=='${CC_LG_NAME}'])" --output text)
 [ "${CCLEFT}" = "0" ] || { echo "FAIL: log group ${CC_LG_NAME} still exists after destroy" >&2; exit 1; }
+ZONE_NAME="$(printf '%s' "${STACK}" | tr '[:upper:]' '[:lower:]').cdkd-integ-probe.com."
+ZLEFT=$(aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" \
+  --query "length(HostedZones[?Name=='${ZONE_NAME}'])" --output text)
+[ "${ZLEFT}" = "0" ] || { echo "FAIL: hosted zone ${ZONE_NAME} still exists after destroy" >&2; exit 1; }
+ALEFT=$(aws wafv2 list-web-acls --scope REGIONAL --region "${REGION}" \
+  --query "length(WebACLs[?Name=='${STACK}-acl'])" --output text)
+[ "${ALEFT}" = "0" ] || { echo "FAIL: web ACL ${STACK}-acl still exists after destroy" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"

@@ -45,7 +45,8 @@
  *   ELBv2 Listener, Route53 HostedZone and WAFv2 WebACL logged `Properties
  *   validation failed ... extraneous key` as a CREATE_IN_PROGRESS warning, and
  *   the handler went on to the service call that failed on the missing
- *   reference, as without the key.
+ *   reference, as without the key. With real references they deploy: see
+ *   {@link CFN_IGNORED_UNDECLARED_TYPES}.
  */
 export const CFN_ENFORCED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Account',
@@ -214,10 +215,22 @@ export const CFN_ACCEPTED_UNDECLARED: ReadonlyMap<string, ReadonlySet<string>> =
  * the key unapplied (an event names it `extraneous`). Cloud Control refuses
  * the same key, so `cfn-ignored-properties.ts` keeps such a key off the Cloud
  * Control route once the live registry schema confirms the type lacks it.
+ *
+ * The same measurement with real resources (us-east-1, 2026-12-10, #7958;
+ * one stack created WITH the key, one created without and updated to add it)
+ * reached CREATE_COMPLETE and UPDATE_COMPLETE, the key named only in a
+ * `Properties validation failed ... extraneous key` IN_PROGRESS event, on EC2
+ * SecurityGroupIngress (on a security group in the default VPC), ELBv2
+ * Listener (an HTTP fixed-response listener on an internet-facing ALB),
+ * Route53 HostedZone (public) and WAFv2 WebACL (REGIONAL, no rules).
  */
 export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroup',
+  'AWS::EC2::SecurityGroupIngress',
+  'AWS::ElasticLoadBalancingV2::Listener',
   'AWS::Logs::LogGroup',
+  'AWS::Route53::HostedZone',
+  'AWS::WAFv2::WebACL',
 ]);
 
 /**
