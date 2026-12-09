@@ -5,11 +5,15 @@
  * The CloudFormation schema leaves the member optional, so the template
  * passes CloudFormation's validation. Forwarding the empty struct makes
  * Firehose refuse the request (`... failed to satisfy constraint: Member must
- * not be null`). CloudFormation instead leaves the struct out: measured
- * against CloudFormation (go-to-k/cdkd#7683 batch 8), an update to `{}`
- * succeeds and the live value stays as it was. A request without the struct
- * has the same effect: `UpdateDestination` keeps what it omits, and
- * `CreateDeliveryStream` applies the service default.
+ * not be null`). CloudFormation accepts it: measured against CloudFormation
+ * (go-to-k/cdkd#7683 batch 8), an update from `{ Enabled: false }` to `{}`
+ * succeeds and live keeps `Enabled: false`. A request without the struct
+ * gives that result: `UpdateDestination` keeps what it omits, and
+ * `CreateDeliveryStream` applies the service default. The measurement cannot
+ * tell "left out" from "filled with the default", because `false` is also the
+ * service default; an enabled schema evolution is refused outside a database
+ * source, so only `TableCreationConfiguration` could tell them apart, and that
+ * row is unmeasured.
  *
  * Every struct on this list is left out of the request when it declares none
  * of `members` ({@link declaresNoMember}). A struct holding a member is sent
