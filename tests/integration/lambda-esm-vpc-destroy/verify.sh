@@ -70,11 +70,12 @@ SG_DESCRIPTION="cdkd #7934 event source mapping interfaces"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="$(mktemp -t lambda-esm-vpc-destroy.XXXXXX)"
 
-# The stack's security group, by its fixed description (empty when none).
+# The stack's security group, by its fixed description (`None` when none). A
+# failed read fails the caller under set -e.
 stack_sg() {
   aws ec2 describe-security-groups --region "${REGION}" \
     --filters "Name=description,Values=${SG_DESCRIPTION}" \
-    --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null | grep -E '^sg-[0-9a-f]+$' || true
+    --query 'SecurityGroups[0].GroupId' --output text
 }
 
 # `<id> <status>` of each interface Lambda's provisioning session made in $1.
@@ -115,9 +116,9 @@ cleanup() {
       --query 'EventSourceMappings[].UUID' --output text 2>/dev/null); do
       aws lambda delete-event-source-mapping --uuid "${uuid}" --region "${REGION}" >/dev/null 2>&1
     done
-    node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1
+    node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     sweep_stranded_enis
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
@@ -136,12 +137,17 @@ trap '(exit 143); cleanup; exit 143' TERM
 echo "==> Pre-run cleanup"; cleanup
 
 # Deploy, then wait (up to 6 min; measured ~1 min) for the mapping's interface.
+# Called in an `||` context, where set -e is off inside: every failing step
+# returns explicitly.
 deploy_and_wait_for_eni() {
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || return 1
   SG="$(stack_sg)"
-  [ -n "${SG}" ] || { echo "FAIL: the stack's security group was not found" >&2; exit 1; }
+  case "${SG}" in
+    sg-?*) ;;
+    *) echo "FAIL: the stack's security group was not found (read '${SG}')" >&2; exit 1 ;;
+  esac
   UUID="$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
-    --query 'EventSourceMappings[0].UUID' --output text)"
+    --query 'EventSourceMappings[0].UUID' --output text)" || return 1
   [ -n "${UUID}" ] && [ "${UUID}" != "None" ] || { echo "FAIL: no event source mapping on ${FN}" >&2; exit 1; }
   ENI=""
   for _ in $(seq 1 36); do
@@ -155,7 +161,7 @@ deploy_and_wait_for_eni() {
 
 # --- Phase 1 / 2: deploy, destroy ------------------------------------------
 echo "==> Phase 1: deploy"
-deploy_and_wait_for_eni
+deploy_and_wait_for_eni || { echo "FAIL: deploy / interface wait failed" >&2; exit 1; }
 
 echo "==> Phase 2: destroy"
 START=$(date +%s)
@@ -178,7 +184,7 @@ echo "    OK: mapping, interface, security group and state gone"
 
 # --- Phase 3 / 4: a stranded interface -------------------------------------
 echo "==> Phase 3: deploy again, then strand the interface as cdkd did before the fix"
-deploy_and_wait_for_eni
+deploy_and_wait_for_eni || { echo "FAIL: deploy / interface wait failed" >&2; exit 1; }
 aws lambda delete-event-source-mapping --uuid "${UUID}" --region "${REGION}" >/dev/null
 aws iam detach-role-policy --role-name "${ROLE}" \
   --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
