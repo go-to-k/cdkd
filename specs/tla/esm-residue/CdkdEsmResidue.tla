@@ -23,16 +23,18 @@
      src/provisioning/providers/ec2/security-group.ts
 
    Code map:
-     DelEsm   delete.ts:172 DeleteEventSourceMapping, then (WaitGone)
-              delete.ts:184 waitForGoneAfterDelete until GetEventSourceMapping answers
+     DelEsm   delete.ts:184 DeleteEventSourceMapping, then (WaitGone)
+              delete.ts:196 waitForGoneAfterDelete until GetEventSourceMapping answers
               not-found.  Its cap (15 min) outlasts every measured window,
-              so the cap is not modelled; past it the wait warns and returns
+              so the cap (shared with the settle wait under an explicit
+              --resource-timeout, goneWaitBudgetMs) is not modelled; past it
+              the wait warns and returns
               (the WaitGone = FALSE behaviour).
      DelRole  the role (and the function) depend on nothing the mapping
               needs once it returned: the DAG runs them right after it.  The
               security group too; the order between the two is either.
      DelSg    security-group.ts:494 on "dependent object",
-              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:77
+              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:78
               (CleanStranded: also an `available`, unattached interface made
               by Lambda's provisioning session, lambda-eni-cleanup.ts:38),
               then sleep and retry, SgBudget attempts (security-group.ts:451,
