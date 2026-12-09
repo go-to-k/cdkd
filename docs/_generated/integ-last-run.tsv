@@ -333,7 +333,7 @@ lambda-destinations	2026-11-29T12:44:13Z	PASS	72	verify.sh	rc ok, orph clean; #7
 lambda-durable-replacement	2026-12-08T16:50:10Z	PASS	221	verify.sh	rc ok, orph clean; #7885 KMSKeyArn drift/revert phase 1a
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-documentdb	2026-11-29T09:42:10Z	PASS	1011	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-esm-self-managed-kafka	2026-12-05T08:19:03Z	PASS	260	verify.sh	PR #7740 sha b76db4d05 (#7727); rc=0, orph clean
+lambda-esm-self-managed-kafka	2026-12-09T01:25:00Z	PASS	296	verify.sh	rc ok, orph clean
 lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok, orph clean
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-layer-version-update	2026-11-30T08:33:54Z	PASS	350	verify.sh	rc ok, orph clean; #7362 phase 1.6 revert refusal
