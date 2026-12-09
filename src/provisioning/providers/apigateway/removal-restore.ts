@@ -220,6 +220,60 @@ export function withKeptRemovals(
   return desired;
 }
 
+/** The `AccessLogSetting` members a template removal keeps (go-to-k/cdkd#7943). */
+const ACCESS_LOG_MEMBERS = ['DestinationArn', 'Format'] as const;
+
+/**
+ * go-to-k/cdkd#7943: the access-log block the update diffs, with each member
+ * the desired block omits while the previous block declares it set to the
+ * value to hold. CloudFormation keeps a member the template drops while the
+ * block stays, down to an empty `{}` (real CloudFormation A/B, us-east-1:
+ * `Format`, then `DestinationArn`, removed; both stayed live and the updates
+ * completed), and API Gateway accepts no empty reset of either ("Access Log
+ * value must not be empty"). So no arm sends one:
+ *
+ * - a template update holds the previous value (nothing sent);
+ * - a rollback revert holds what the restored record OBSERVED for the member;
+ *   a snapshot without it, no snapshot, or an unusable value: keep and warn
+ *   (there is no reset to send);
+ * - a `cdkd drift --revert` whose readback baseline lacks the member: keep
+ *   and warn, for the same reason.
+ *
+ * A block dropped whole stays `withKeptRemovals`'s (`remove /accessLogSettings`
+ * is the reset there, and API Gateway accepts it).
+ *
+ * @param warn the readback path's warning sink (a replay warns through `mode`).
+ */
+export function withKeptAccessLogMembers(
+  accessLog: Readonly<Record<string, unknown>>,
+  prevAccessLog: unknown,
+  mode: KeepMode,
+  logicalId: string,
+  warn: (message: string) => void
+): Record<string, unknown> {
+  const held: Record<string, unknown> = { ...accessLog };
+  if (!isPlainObjectBlock(prevAccessLog)) return held;
+  const snapshotLog =
+    mode.kind === 'replay' ? mode.restoredObservedProperties?.['AccessLogSetting'] : undefined;
+  for (const member of ACCESS_LOG_MEMBERS) {
+    if (held[member] !== undefined || prevAccessLog[member] === undefined) continue;
+    held[member] = prevAccessLog[member];
+    if (mode.kind === 'template') continue;
+    const observed = isPlainObjectBlock(snapshotLog) ? snapshotLog[member] : undefined;
+    if (typeof observed === 'string' && observed !== '' && !isRedactedRecordedValue(observed)) {
+      held[member] = observed;
+      continue;
+    }
+    const side = mode.kind === 'replay' ? "restored template's" : "revert baseline's";
+    (mode.kind === 'replay' ? mode.warn : warn)(
+      `${logicalId} (AWS::ApiGateway::Stage): the ${side} AccessLogSetting declares no ` +
+        `${member}, but API Gateway accepts no empty access-log ${member}, so the live one ` +
+        `stays. Declare AccessLogSetting.${member} to set it.`
+    );
+  }
+  return held;
+}
+
 /**
  * go-to-k/cdkd#7869: the canary `StageVariableOverrides` the update diffs,
  * with each key the desired map omits while the previous map declares it set
