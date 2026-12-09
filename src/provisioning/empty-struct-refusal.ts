@@ -187,7 +187,9 @@ export function emptyStructRefusal(
  *   no-write probe): throws a plain `Error`, which the provider wraps with
  *   the logical id before any AWS call.
  * - None, with `onUnusable` (a state replay or `drift --revert`): warns and
- *   returns `true`; the builder then sends what a pre-fix binary sent.
+ *   returns `true`; the builder then sends what a pre-fix binary sent. A type
+ *   whose readback writes `{}` for "unset" skips the call on `drift --revert`
+ *   instead (`agentcore-runtime/empty-structs.ts`).
  */
 export function refuseEmptyStruct(
   policy: EmptyStructPolicy,

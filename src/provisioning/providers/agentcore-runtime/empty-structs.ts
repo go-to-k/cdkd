@@ -119,7 +119,14 @@ const VERDICT_ROWS = [
     'CapacityProviderConfiguration.OperatingSystemConfiguration.Linux',
     { kind: 'forward', evidence: UNMEASURED },
   ],
-  ['EnvironmentVariables', { kind: 'forward', evidence: UNMEASURED }],
+  [
+    'EnvironmentVariables',
+    {
+      kind: 'forward',
+      evidence:
+        '#7921 API probe (us-west-2): UpdateAgentRuntime accepted {} and left no environment variables',
+    },
+  ],
   [
     'FilesystemConfigurations[]',
     {
