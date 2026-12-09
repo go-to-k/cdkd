@@ -1630,7 +1630,8 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
   function installSnapshotPlan(
     resourceType: string,
     provisionedBy: 'sdk' | 'cc-api',
-    kind: 'completed' | 'failed'
+    kind: 'completed' | 'failed',
+    opProperties: Record<string, unknown> = {}
   ): FakeBackend {
     const op = {
       logicalId: 'D',
@@ -1640,7 +1641,8 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
       // The JOURNAL deliberately disagrees with the record below, so a label
       // reading the journaled route instead of the effective one is visible.
       provisionedBy: 'sdk',
-      ...(kind === 'failed' && { attemptedProperties: {} }),
+      ...(kind === 'completed' && { properties: opProperties }),
+      ...(kind === 'failed' && { attemptedProperties: opProperties }),
     };
     return installSetup({
       listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
@@ -1685,17 +1687,31 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
   async function planLines(
     resourceType: string,
     provisionedBy: 'sdk' | 'cc-api',
-    kind: 'completed' | 'failed'
+    kind: 'completed' | 'failed',
+    opProperties: Record<string, unknown> = {}
   ): Promise<string[]> {
     const { getLogger } = await import('../../../../src/utils/logger.js');
     const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;
-    installSnapshotPlan(resourceType, provisionedBy, kind);
+    installSnapshotPlan(resourceType, provisionedBy, kind, opProperties);
     await rollbackCommand('S', {
       ...baseOpts,
       ...(kind === 'failed' && { revertFailed: true }),
     }).catch(() => undefined); // a refused plan exits 2; the label is the subject
     return info.mock.calls.map((c) => String(c[0]));
   }
+
+  it.each(['completed', 'failed'] as const)(
+    'go-to-k/cdkd#7906: %s CREATE, a cc-api Neptune cluster in a global cluster: the plan reads the op bag and says it will REFUSE',
+    async (kind) => {
+      const refused = await planLines('AWS::Neptune::DBCluster', 'cc-api', kind, {
+        GlobalClusterIdentifier: 'g1',
+      });
+      expect(refused.some((l) => /will REFUSE it/.test(l))).toBe(true);
+      vi.clearAllMocks();
+      const handed = await planLines('AWS::Neptune::DBCluster', 'cc-api', kind, {});
+      expect(handed.some((l) => /final snapshot, then delete/.test(l))).toBe(true);
+    }
+  );
 
   it('completed CREATE, cc-api-routed atomic type with no SDK hand-off: the plan says it will REFUSE', async () => {
     const lines = await planLines('AWS::DocDB::DBCluster', 'cc-api', 'completed');

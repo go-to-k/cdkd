@@ -2319,6 +2319,22 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
     expect(state['Res']).toBeUndefined();
   });
 
+  it('go-to-k/cdkd#7906: a cc-api Neptune cluster whose op bag names a global cluster: REFUSED before the delete', async () => {
+    const del = vi.fn().mockResolvedValue(undefined);
+    const { ctx } = makeCtx({ delete: del });
+    ctx.finalSnapshotClients = fakeClients;
+    const state = snapshotState('AWS::Neptune::DBCluster', 'cc-api');
+    const result = await replayRollback(
+      [{ ...snapshotOp('AWS::Neptune::DBCluster'), properties: { GlobalClusterIdentifier: 'g1' } }],
+      state,
+      'S',
+      ctx
+    );
+    expect(del).not.toHaveBeenCalled();
+    expect(result.failures).toBe(1);
+    expect(state['Res']).toBeDefined();
+  });
+
   it("atomic type falls back to the op's routing when the state record has none", async () => {
     const del = vi.fn().mockResolvedValue(undefined);
     const { ctx } = makeCtx({ delete: del });
@@ -2827,6 +2843,22 @@ describe('replayFailedOperations — DeletionPolicy on a FAILED CREATE (#1362)',
     // unsupported-shape arm below (same failures/kept-record/no-delete
     // outcome), so a matrix that collapsed to always-refuse would look green.
     expect(loggedLines().some((l) => /cc-api/.test(l))).toBe(true);
+  });
+
+  it('go-to-k/cdkd#7906: a cc-api Neptune cluster whose attempted bag names a global cluster: REFUSED before the delete', async () => {
+    const del = vi.fn().mockResolvedValue(undefined);
+    const { ctx } = makeCtx({ delete: del });
+    ctx.finalSnapshotClients = fakeClients;
+    const state = stateWithPolicy('AWS::Neptune::DBCluster', 'Snapshot', 'cc-api');
+    const op = {
+      ...failedCreate('AWS::Neptune::DBCluster'),
+      attemptedProperties: { GlobalClusterIdentifier: 'g1' },
+    };
+    const result = await replayFailedOperations([op], state, 'S', ctx);
+    expect(del).not.toHaveBeenCalled();
+    expect(result.failures).toBe(1);
+    expect(state['Res']).toBeDefined();
+    expect(loggedLines().some((l) => /no final-snapshot delete parameter/.test(l))).toBe(true);
   });
 
   it('Snapshot on a shape cdkd cannot snapshot: REFUSES instead of plain-deleting', async () => {
