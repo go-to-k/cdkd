@@ -99,6 +99,16 @@ export function mergeUpdateConfig(
   return merged;
 }
 
+/** The member paths a live distribution config carries, per level (go-to-k/cdkd#7911). */
+interface LiveShape {
+  /** Top-level `DistributionConfig` members. */
+  readonly topLevel: ReadonlySet<string>;
+  /** Dotted member paths of any live cache behavior (default or ordered). */
+  readonly behavior: ReadonlySet<string>;
+  /** Dotted member paths of any live origin. */
+  readonly origin: ReadonlySet<string>;
+}
+
 /**
  * The member paths a multi-tenant distribution's live config carries, per
  * level (go-to-k/cdkd#7911), or `undefined` for any other distribution.
@@ -120,15 +130,6 @@ export function mergeUpdateConfig(
  * distribution accepts a carried member's CloudFormation default (e.g. the
  * `ViewerCertificate` reset's `MinimumProtocolVersion: TLSv1`) is not measured.
  */
-interface LiveShape {
-  /** Top-level `DistributionConfig` members. */
-  readonly topLevel: ReadonlySet<string>;
-  /** Dotted member paths of any live cache behavior (default or ordered). */
-  readonly behavior: ReadonlySet<string>;
-  /** Dotted member paths of any live origin. */
-  readonly origin: ReadonlySet<string>;
-}
-
 function tenantOnlyLiveShape(currentConfig: Record<string, unknown>): LiveShape | undefined {
   if (currentConfig['ConnectionMode'] !== 'tenant-only') return undefined;
   const behaviors = [
