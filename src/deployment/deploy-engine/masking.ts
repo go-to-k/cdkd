@@ -152,6 +152,12 @@ export class SecretsRunState {
    */
   fingerprintNoEchoValues: RecordedSecretValues | undefined = undefined;
   /**
+   * go-to-k/cdkd#7896: the `NoEcho` values plus their literal `Fn::Split`
+   * pieces (`noEchoValueAndSplitPieceBag`), the scalar conversion's skip corpus
+   * beside the fingerprint one, which holds whole values only. Reset per `deploy()`.
+   */
+  noEchoSplitPieces: RecordedSecretValues | undefined = undefined;
+  /**
    * go-to-k/cdkd#7050: the diff's `subFloorDisplayTainted` set, so the
    * approval's broadening table masks on the same resources as the diff's
    * replacement line. Set by `calculateDeployDiff`; reset per `deploy()`.
@@ -250,20 +256,7 @@ export function diffLogMasker(
   resources: Readonly<Record<string, ResourceState>>
 ): SecretMasker {
   const inherited = deps.options.inheritedSecrets;
-  const noEchoValues: RecordedSecretValues = new Map();
-  // The pieces of every literal `Fn::Split` over a `NoEcho` value too
-  // (go-to-k/cdkd#4049), for a property that stopped reading one.
-  const noEchoNames = new Set(
-    Object.entries(template.Parameters ?? {})
-      .filter(([, definition]) => declaresNoEcho(definition))
-      .map(([name]) => name)
-  );
-  const splitDelimiters = literalSplitDelimitersOf(template, noEchoNames);
-  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
-    if (declaresNoEcho(definition) && Object.hasOwn(parameterValues, name)) {
-      recordLogOnlyParameterValue(noEchoValues, parameterValues[name], splitDelimiters);
-    }
-  }
+  const noEchoValues = noEchoValueAndSplitPieceBag(template, parameterValues);
   const stateNames: RecordedSecretValues = new Map();
   const union = createUnionSecretMasker([diffSecrets, noEchoValues, stateNames, inherited]);
   let judged = false;
@@ -917,4 +910,30 @@ export function printingSecretsFor(
   const registry = run.secretNameNeedles.get(logicalId);
   if (!hasMaskableValues(registry)) return secrets;
   return unionOfSecretBags([secrets, registry]);
+}
+
+/**
+ * Every `NoEcho` parameter value of the template as a log-only needle, plus
+ * the pieces of every literal `Fn::Split` over one (go-to-k/cdkd#4049): the
+ * diff log masker's bag, and the scalar conversion's skip corpus on the deploy
+ * (`SecretsRunState.noEchoSplitPieces`, go-to-k/cdkd#7896), so a value the
+ * masker knows by its text is never sent in another spelling.
+ */
+export function noEchoValueAndSplitPieceBag(
+  template: CloudFormationTemplate,
+  parameterValues: Readonly<Record<string, unknown>>
+): RecordedSecretValues {
+  const bag: RecordedSecretValues = new Map();
+  const noEchoNames = new Set(
+    Object.entries(template.Parameters ?? {})
+      .filter(([, definition]) => declaresNoEcho(definition))
+      .map(([name]) => name)
+  );
+  const splitDelimiters = literalSplitDelimitersOf(template, noEchoNames);
+  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+    if (declaresNoEcho(definition) && Object.hasOwn(parameterValues, name)) {
+      recordLogOnlyParameterValue(bag, parameterValues[name], splitDelimiters);
+    }
+  }
+  return bag;
 }

@@ -7,6 +7,7 @@ import {
   findHandledUnwrittenCreateOnly,
   unwrittenCreateOnlyReplacement,
 } from '../../../provisioning/property-coverage.js';
+import { convertScalars, type DiffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import {
   findNestedStackTypeChanges,
@@ -118,12 +119,14 @@ export function findUnroutableDropRefusals(
  * state-chosen, so each takes `displayIdent`; the property names come from the
  * record's evidence field, so they do too. Exported for its unit test.
  */
-export function findUnwrittenCreateOnlyRefusals(
+export async function findUnwrittenCreateOnlyRefusals(
   changes: ReadonlyMap<string, ResourceChange>,
   stateResources: Record<string, ResourceState>,
   /** Omitted, every type counts as routable. See {@link CcRouteUnavailableReason}. */
-  ccRouteUnavailableReason?: CcRouteUnavailableReason
-): string[] {
+  ccRouteUnavailableReason?: CcRouteUnavailableReason,
+  /** go-to-k/cdkd#7896: the diff's scalar-conversion scope, so both sides read as it compared them. */
+  scalarConversion?: DiffScalarConversion
+): Promise<string[]> {
   const reasons: string[] = [];
   for (const [logicalId, change] of changes) {
     if (change.changeType !== 'UPDATE') continue;
@@ -145,10 +148,20 @@ export function findUnwrittenCreateOnlyRefusals(
     const propertyChanges = change.propertyChanges ?? [];
     const desired: Record<string, unknown> = { ...(change.desiredProperties ?? {}) };
     for (const pc of propertyChanges) desired[pc.path] = pc.newValue;
+    // go-to-k/cdkd#7896: both sides in the schema's scalar types, as the
+    // diff compared them and as the deploy's refusal reads them.
     const keys = unwrittenCreateOnlyReplacement(
       change.resourceType,
-      record.properties ?? {},
-      desired,
+      (
+        await convertScalars(change.resourceType, record.properties ?? {}, {
+          ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
+        })
+      ).properties,
+      (
+        await convertScalars(change.resourceType, desired, {
+          ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
+        })
+      ).properties,
       new Set<string>(),
       acceptedCreateOnlyDropsOf(record),
       propertyChanges.filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
@@ -301,4 +314,41 @@ export function previewTypeAndServiceTokenRefusals(
     ...serviceTokens.refused.map((refusal) => serviceTokenBlockingReason(refusal, maskForLog))
   );
   return { blocking, warnings: serviceTokens.deferred.map(deferredServiceTokenWarning) };
+}
+
+/**
+ * The deploy refusals `cdkd diff` reports as WARNINGS: the #2790 row
+ * ({@link findUnwrittenCreateOnlyRefusals}) and, with a route predicate, the
+ * pre-flight refusal of a route-driving key on a type with no Cloud Control
+ * route (issue #5600). Warnings, not blocking reasons: the deploy refuses the
+ * second only without `--prefer-sdk-route`, so a stack always deployed WITH
+ * the flag would otherwise exit 3 on every `cdkd diff`.
+ */
+export async function deployRefusalWarnings(
+  changes: ReadonlyMap<string, ResourceChange>,
+  stateResources: Record<string, ResourceState>,
+  options: {
+    template: CloudFormationTemplate;
+    ccRouteUnavailableReason: CcRouteUnavailableReason | undefined;
+    conditionSettled: (name: string) => boolean;
+    scalarConversion?: DiffScalarConversion;
+  }
+): Promise<string[]> {
+  const reasons = await findUnwrittenCreateOnlyRefusals(
+    changes,
+    stateResources,
+    options.ccRouteUnavailableReason,
+    options.scalarConversion
+  );
+  if (options.ccRouteUnavailableReason !== undefined) {
+    reasons.push(
+      ...findUnroutableDropRefusals(
+        options.template,
+        stateResources,
+        options.ccRouteUnavailableReason,
+        options.conditionSettled
+      )
+    );
+  }
+  return reasons;
 }

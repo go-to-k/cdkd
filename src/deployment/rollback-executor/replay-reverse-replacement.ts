@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { convertReplayedScalars } from '../scalar-coerce.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import { namesSameResource } from '../superseded-resources.js';
 import { nameGenerationOf } from '../../state/name-generation.js';
@@ -551,10 +552,15 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   // implements it today (grep: the interface declaration and the engine's
   // dispatch are the only hits), so the two agree — but the first
   // implementor makes rollback mint a different name than deploy.
+  // go-to-k/cdkd#7896: sent in the schema's scalar types; the record keeps its own.
+  const sentPrevProps = await convertReplayedScalars(oldType, resolvedPrevProps, [
+    secrets,
+    ctx.logOnlyNeedlesFor?.(op.logicalId),
+  ]);
   const replayCreateProps = (): Record<string, unknown> => ({
     ...(createProvisionedBy === 'cc-api'
-      ? applyDefaultNameForFallback(op.logicalId, oldType, resolvedPrevProps)
-      : resolvedPrevProps),
+      ? applyDefaultNameForFallback(op.logicalId, oldType, sentPrevProps)
+      : sentPrevProps),
   });
   // Issue #4024: the prefix flag the OLD resource was created under,
   // which may not be the failed deploy's. BOTH creates below and the

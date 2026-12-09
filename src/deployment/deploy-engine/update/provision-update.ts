@@ -17,6 +17,8 @@ import { CHANGED_PROPERTIES_CONSUMER_TYPES } from '../../../provisioning/changed
 import { markNonRetryable } from '../../retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { recordedProtectionEvidence } from '../../../provisioning/recorded-protection.js';
+import { convertScalars } from '../../scalar-coerce.js';
+import { deploySecretCorpora } from '../coerce-resolved.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import {
   type PropertyChange,
@@ -898,7 +900,14 @@ export async function provisionUpdate(
   ) {
     const unwritten = unwrittenCreateOnlyReplacement(
       resourceType,
-      currentProps,
+      // go-to-k/cdkd#7896: the record in the schema's scalar types, as the
+      // diff compared it and as `desiredForSkipCheck` already is, so the
+      // refusal and the replacement the diff planned read the same values.
+      (
+        await convertScalars(resourceType, currentProps, {
+          secretCorpora: deploySecretCorpora(engine, updateSecrets),
+        })
+      ).properties,
       desiredForSkipCheck,
       allowedForRecord,
       createOnlyEvidence,

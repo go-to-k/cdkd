@@ -55,7 +55,7 @@
    snapshot) and whether P is in `unsettledProperties`.
 
    CODE MAP (main):
-     CREATE   Init.  The create's capture (create.ts:474) is drained on the
+     CREATE   Init.  The create's capture (create.ts:480) is drained on the
               success path (deploy-flow.ts:790, observed-capture.ts:222-283),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
@@ -204,7 +204,7 @@
           level off.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:104-111); P stays
-          unsettled only if declared and not shown (replay-revert.ts:797).
+          unsettled only if declared and not shown (replay-revert.ts:798).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:753 passes the

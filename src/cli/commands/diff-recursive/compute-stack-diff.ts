@@ -1,4 +1,5 @@
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
+import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { stripControlChars, stripForDisplay } from '../../../utils/regexp.js';
 import {
   findUpdatePolicyReplacementRefusals,
@@ -62,11 +63,7 @@ import {
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
-import {
-  previewTypeAndServiceTokenRefusals,
-  findUnroutableDropRefusals,
-  findUnwrittenCreateOnlyRefusals,
-} from './refusals.js';
+import { previewTypeAndServiceTokenRefusals, deployRefusalWarnings } from './refusals.js';
 import {
   standInTokensOf,
   credentialAttributeNeedles,
@@ -240,6 +237,12 @@ export async function computeStackDiff(
   // preview moves. Seeded with the recorded credential attributes (#7388), so
   // the resolver's lines and an encoding of one (`Fn::Base64`) mask too.
   const derivedNames: RecordedSecretValues = credentialAttributeNeedles(currentState);
+  // go-to-k/cdkd#7896: converted with the deploy's scope, every bag the masker reads.
+  const scalarConversion = diffScalarConversion(
+    [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
+    template,
+    { parameters, conditions, unknown: stillUnknown }
+  );
   const splitDelimiters = literalSplitDelimitersOf(
     template,
     new Set(
@@ -554,7 +557,9 @@ export async function computeStackDiff(
       options.updatePolicy === true,
       // go-to-k/cdkd#7316: the renames the deploy's prefix naming makes, in the
       // `--prefix-user-supplied-names` scope `diff.ts` sets as the deploy does.
-      prefixRenameIdsForPlan(stackName, stateForDiff)
+      prefixRenameIdsForPlan(stackName, stateForDiff),
+      // go-to-k/cdkd#7896: both sides converted as the deploy converts its bag.
+      scalarConversion
     );
   // go-to-k/cdkd#6871: the rows the deploy updates for their child's tags, then
   // go-to-k/cdkd#7089's `--replace-resource` plan, as the deploy's flow runs them.
@@ -669,27 +674,14 @@ export async function computeStackDiff(
             )
     ),
   ];
-  for (const reason of findUnwrittenCreateOnlyRefusals(
-    changes,
-    stateForDiff.resources,
-    ccRouteUnavailableReason
-  )) {
+  for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
+    template: effectiveTemplate,
+    ccRouteUnavailableReason,
+    conditionSettled: (name) =>
+      conditions !== undefined && Object.hasOwn(conditions, name) && !stillUnknown.includes(name),
+    scalarConversion,
+  })) {
     logger.warn(printing.mask(reason));
-  }
-
-  // The deploy's pre-flight refusal of a route-driving key on a type with no
-  // Cloud Control route (issue #5600). A WARNING for the reason above: the
-  // deploy refuses it only without `--prefer-sdk-route`, so a stack always
-  // deployed WITH the flag would otherwise exit 3 on every `cdkd diff`.
-  if (ccRouteUnavailableReason !== undefined) {
-    const refusals = findUnroutableDropRefusals(
-      effectiveTemplate,
-      stateForDiff.resources,
-      ccRouteUnavailableReason,
-      (name) =>
-        conditions !== undefined && Object.hasOwn(conditions, name) && !stillUnknown.includes(name)
-    );
-    for (const reason of refusals) logger.warn(printing.mask(reason));
   }
 
   // Issue #1921: the Outputs section, resolved through the SAME resolver /

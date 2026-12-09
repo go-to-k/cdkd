@@ -542,9 +542,10 @@ guard. Neither bag takes precedence; either one proving a retention is
 enough. That is what lets a retention set OUT OF BAND (the console,
 `aws logs put-retention-policy`) count, and a record imported by
 `cdkd import --migrate-from-cloudformation` whose template never declared the
-property. The value is COERCED rather than type-tested, so the stringly-typed
-`RetentionInDays: '30'` a hand-written L1 or an `Fn::Sub` result produces
-counts as 30 rather than as no retention. A zero recorded in one bag never
+property. The value is COERCED rather than type-tested, so a record holding the string
+`'30'` (written by an older cdkd, or by `cdkd import` from a template spelling
+it so) counts as 30 rather than as no retention; a deploy itself records the
+number, converted to the schema's type. A zero recorded in one bag never
 cancels a positive recorded in the other: zero is never-expire, which is not a
 statement that the group is empty.
 
