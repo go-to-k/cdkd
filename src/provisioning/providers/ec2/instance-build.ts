@@ -63,7 +63,10 @@ import type { EC2Provider } from '../ec2-provider.js';
  *
  * Booleans and integers may arrive stringly typed from an
  * intrinsic-resolved value, so they are coerced at the wire boundary.
- * `DeleteOnTermination` keeps its pre-#5445 default of `true` when absent:
+ * A declared `DeleteOnTermination` that reads as neither boolean is refused
+ * (a warning on a state-record replay, which keeps the default;
+ * go-to-k/cdkd#7905). `DeleteOnTermination` keeps its pre-#5445 default of
+ * `true` when absent:
  * this builder serves the launch only. An update never sends a default for
  * the omitted member (go-to-k/cdkd#7905, `planDeleteOnTerminationFlips`).
  * An `Encrypted` that is present but reads as neither boolean (`"True"`,
@@ -79,7 +82,8 @@ import type { EC2Provider } from '../ec2-provider.js';
 export function buildBlockDeviceMappings(
   this: EC2Provider,
   properties: Record<string, unknown>,
-  logicalId: string
+  logicalId: string,
+  onUnreadable?: (message: string) => void
 ): BlockDeviceMapping[] | undefined {
   const mappings = properties['BlockDeviceMappings'] as Array<Record<string, unknown>> | undefined;
   if (!mappings || !Array.isArray(mappings)) return undefined;
@@ -97,10 +101,28 @@ export function buildBlockDeviceMappings(
       result.NoDevice = '';
     }
     if (ebs) {
+      // go-to-k/cdkd#7905: a declared DeleteOnTermination that reads as
+      // neither boolean ('0', 'no') is refused rather than launched as `true`.
+      // A state-record replay (`onUnreadable`) warns and keeps the default.
+      const rawDot = ebs['DeleteOnTermination'];
+      const dot = coerceCfnBoolean(rawDot);
+      if (dot === undefined && rawDot != null) {
+        const message = `EC2 Instance ${logicalId}: BlockDeviceMappings[${index}].Ebs.DeleteOnTermination is a ${typeof rawDot} that is neither true nor false. Set it to true or false`;
+        if (onUnreadable === undefined) {
+          throw new ProvisioningError(
+            `${message}; cdkd refuses to launch the volume with a deletion setting it cannot read.`,
+            'AWS::EC2::Instance',
+            logicalId
+          );
+        }
+        onUnreadable(
+          `${message}; the instance is launched with DeleteOnTermination true, the default.`
+        );
+      }
       result.Ebs = {
         VolumeSize: this.coerceNumber(ebs['VolumeSize']),
         VolumeType: ebs['VolumeType'] as VolumeType | undefined,
-        DeleteOnTermination: this.coerceBool(ebs['DeleteOnTermination']) ?? true,
+        DeleteOnTermination: dot ?? true,
       };
       const rawEncrypted = ebs['Encrypted'];
       const encrypted = this.coerceBool(rawEncrypted);

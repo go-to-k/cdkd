@@ -76,7 +76,11 @@ export function createInstancePreflight(
   // Built before any AWS call: it refuses an `Ebs.Encrypted` it cannot read
   // as a boolean (issue #5445), which must stop the create, not launch an
   // instance whose volume silently drops the declared encryption.
-  const blockDeviceMappings = this.buildBlockDeviceMappings(properties, logicalId);
+  const blockDeviceMappings = this.buildBlockDeviceMappings(
+    properties,
+    logicalId,
+    replayWarn(this.logger, context).onUnusable
+  );
   // go-to-k/cdkd#5630: refused before any AWS call too.
   const launchOnlyOptions = this.buildLaunchOnlyInstanceOptions(
     properties,

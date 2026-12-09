@@ -127,7 +127,9 @@ const replay = (restored?: Record<string, unknown>): UpdateContext =>
 describe('a template that removes DeleteOnTermination (#7905)', () => {
   it.each([
     ['false (the measured case)', false],
+    ['true (measured too)', true],
     ["the string 'false'", 'false'],
+    ["the string 'TRUE'", 'TRUE'],
     ['an unreadable value', 'yes'],
   ])('refuses the removal of %s before any mutating call, as CloudFormation fails it', async (_n, was) => {
     const err = await update(bag(OMIT), bag(was), FORWARD).catch((e: unknown) => e);
@@ -146,22 +148,10 @@ describe('a template that removes DeleteOnTermination (#7905)', () => {
 
   it('names every refused device, and applies the declared flip of none', async () => {
     await expect(update(bag(OMIT, true, OMIT, OMIT), bag(false, false, 'false', true), FORWARD)).rejects.toThrow(
-      /of \/dev\/sdf, \/dev\/sdh was removed/
+      /of \/dev\/sdf, \/dev\/sdh, \/dev\/sdi was removed/
     );
     expect(mutatingCalls()).toEqual([]);
   });
-
-  it.each([
-    ['true', true],
-    ["the string 'TRUE'", 'TRUE'],
-  ])(
-    'a removed recorded %s sends nothing and is not refused: the volume keeps the launch default',
-    async (_n, was) => {
-      await update({ ...bag(OMIT), Tags: [{ Key: 'k', Value: 'v' }] }, bag(was), FORWARD);
-      expect(sentFlags()).toEqual([]);
-      expect(mutatingCalls().map((c) => c.name)).toEqual(['CreateTagsCommand']);
-    }
-  );
 
   it('a record that never declared it is no removal: nothing is sent', async () => {
     await update({ ...bag(OMIT), Tags: [{ Key: 'k', Value: 'v' }] }, bag(OMIT), FORWARD);
@@ -230,7 +220,7 @@ describe('a rollback revert to a record without DeleteOnTermination', () => {
     expect(sentFlags()).toEqual([]);
     expect(logs.warn).toHaveBeenCalledTimes(1);
     expect(String(logs.warn.mock.calls[0]![0])).toMatch(
-      /does not declare BlockDeviceMappings Ebs\.DeleteOnTermination of \/dev\/sdf.*leaves it at the value the failed deploy set/
+      /declares no readable BlockDeviceMappings Ebs\.DeleteOnTermination for \/dev\/sdf.*leaves it at the value the failed deploy set/
     );
   });
 
@@ -246,7 +236,9 @@ describe('a rollback revert to a record without DeleteOnTermination', () => {
 // is neither declared by the desired side nor read from the restored snapshot.
 describe('generated: an omitted DeleteOnTermination is never sent as a default', () => {
   const RECORDED = [OMIT, true, false, 'true', 'false', 'TRUE'];
-  const DESIRED_OMITTED = [OMIT, null];
+  // OMIT / null: the member removed; 'yes': a declared value that reads as
+  // neither boolean.
+  const DESIRED_OMITTED = [OMIT, null, 'yes'];
   const SNAPSHOTS: Array<[string, Record<string, unknown> | undefined, boolean | undefined]> = [
     ['no snapshot', undefined, undefined],
     ['observed true', observed(true), true],
@@ -281,23 +273,78 @@ describe('generated: an omitted DeleteOnTermination is never sent as a default',
         (e: unknown) => e
       );
       const declaredBefore = c.rec !== OMIT;
-      const recordedTrue = String(c.rec).toLowerCase() === 'true';
-      const forwardRemoval =
-        declaredBefore && !recordedTrue && (c.cn === 'forward' || c.cn === 'direct');
-      if (forwardRemoval) {
+      const unreadable = c.des === 'yes';
+      const forwardRemoval = declaredBefore && (c.cn === 'forward' || c.cn === 'direct');
+      // An unreadable desired value is refused everywhere but a rollback.
+      if (forwardRemoval || (unreadable && c.cn !== 'replay')) {
         expect(isRefusedBeforeApplying(result, 'Inst')).toBe(true);
         expect(mutatingCalls()).toEqual([]);
         return;
       }
       expect(result).toBe('ok');
       const sent = sentFlags();
-      if (c.cn === 'replay' && declaredBefore && c.obs !== undefined) {
-        // Only ever the snapshot's reading, and only when it differs.
-        const had = String(c.rec).toLowerCase() === 'true';
+      if (c.cn === 'replay' && (declaredBefore || unreadable) && c.obs !== undefined) {
+        // Only ever the snapshot's reading, and only when it differs from
+        // the failed record's (a record without one always differs).
+        const had = declaredBefore ? String(c.rec).toLowerCase() === 'true' : undefined;
         expect(sent).toEqual(c.obs === had ? [] : [['/dev/sdf', c.obs]]);
       } else {
         expect(sent).toEqual([]);
       }
     }
   );
+});
+
+describe('a rollback revert to a record declaring an unreadable value', () => {
+  it('is not refused: it restores the observed reading', async () => {
+    await update(bag('yes'), bag(false), replay(observed(true)));
+    expect(sentFlags()).toEqual([['/dev/sdf', true]]);
+  });
+
+  it('with no usable reading, sends nothing and warns', async () => {
+    await update(bag('yes'), bag(false), replay(undefined));
+    expect(sentFlags()).toEqual([]);
+    expect(logs.warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('create: an unreadable declared DeleteOnTermination (#7905)', () => {
+  const ebsBag = (dot: unknown) => ({
+    BlockDeviceMappings: [
+      { DeviceName: '/dev/sdf', Ebs: { VolumeSize: 8, ...(dot !== OMIT && { DeleteOnTermination: dot }) } },
+    ],
+  });
+  const build = (dot: unknown, warn?: (m: string) => void) =>
+    new EC2Provider().buildBlockDeviceMappings(ebsBag(dot), 'Inst', warn)?.[0]?.Ebs?.DeleteOnTermination;
+
+  it.each([['0'], ['no'], ['yes'], [1], [{}]])('refuses %j on the template path', (dot) => {
+    expect(() => build(dot)).toThrow(
+      /BlockDeviceMappings\[0\]\.Ebs\.DeleteOnTermination is a \w+ that is neither true nor false/
+    );
+  });
+
+  it.each([
+    [OMIT, true],
+    [null, true],
+    [true, true],
+    [false, false],
+    ['false', false],
+    ['FALSE', false],
+    ['True', true],
+  ])('%s launches with %s', (dot, want) => {
+    expect(build(dot)).toBe(want);
+  });
+
+  it('a state-record replay warns and launches with the default instead', () => {
+    const warn = vi.fn();
+    expect(build('no', warn)).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/neither true nor false.*launched with DeleteOnTermination true/));
+  });
+
+  it('create() refuses before RunInstances on the template path', async () => {
+    await expect(
+      new EC2Provider().create('Inst', 'AWS::EC2::Instance', { ...BASE, ...ebsBag('no') })
+    ).rejects.toThrow(/neither true nor false/);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
 });
