@@ -23,19 +23,23 @@
      src/provisioning/providers/ec2/security-group.ts
 
    Code map:
-     DelEsm   delete.ts deleteImpl: DeleteEventSourceMapping, then (WaitGone)
-              waitForGoneAfterDelete until GetEventSourceMapping answers
+     DelEsm   delete.ts:172 DeleteEventSourceMapping, then (WaitGone)
+              delete.ts:184 waitForGoneAfterDelete until GetEventSourceMapping answers
               not-found.  Its cap (15 min) outlasts every measured window,
               so the cap is not modelled; past it the wait warns and returns
               (the WaitGone = FALSE behaviour).
      DelRole  the role (and the function) depend on nothing the mapping
               needs once it returned: the DAG runs them right after it.  The
               security group too; the order between the two is either.
-     DelSg    security-group.ts deleteSecurityGroup: on "dependent object",
-              cleanupSecurityGroupLambdaEnis (CleanStranded: also an
-              `available`, unattached interface made by Lambda's provisioning
-              session, lambda-eni-cleanup.ts isStrandedLambdaProvisionedEni),
-              then sleep and retry, SgBudget attempts.
+     DelSg    security-group.ts:494 on "dependent object",
+              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:77
+              (CleanStranded: also an `available`, unattached interface made
+              by Lambda's provisioning session, lambda-eni-cleanup.ts:38),
+              then sleep and retry, SgBudget attempts (security-group.ts:451,
+              10 on main; 6 here covers 2 * Bound ticks of AWS windows).
+              The subnet's delete runs the same cleanup
+              (subnet-attributes.ts cleanupSubnetLambdaEnis); one group
+              stands for both.
      foreign  the interface sits in a security group the stack does not own
               (an MSK cluster's, a broker's): no DelSg; what is left there is
               the user's.
