@@ -4179,6 +4179,7 @@
     "--snapshot-identifier",
     "--snapshot-ids",
     "--snapshot-name",
+    "--snapshot-source",
     "--snapshot-type",
     "--software-token-mfa-configuration",
     "--source",
