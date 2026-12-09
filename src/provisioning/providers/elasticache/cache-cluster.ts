@@ -7,7 +7,9 @@ import {
   type LogDeliveryConfigurationRequest,
   type NetworkType,
   type IpDiscovery,
+  DescribeSnapshotsCommand,
 } from '@aws-sdk/client-elasticache';
+import { finalSnapshotNamePrefix } from '../../final-snapshot/shared.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -177,13 +179,15 @@ export async function deleteCacheCluster(
       // A delete already under way (an earlier attempt whose wait ran out)
       // is waited on, not failed: AWS refuses a second DeleteCacheCluster
       // with InvalidCacheClusterState. Confirmed by the cluster's STATUS,
-      // never by the message. NOT when this delete asked for a final
-      // snapshot: the delete in flight never took THIS request, so waiting
-      // on it would report a snapshot that may not exist (#1352).
+      // never by the message. When this delete asks for a final snapshot,
+      // only when the delete in flight is taking one of cdkd's own
+      // (go-to-k/cdkd#7915): a delete that never took a snapshot request
+      // would otherwise be reported as one that did (#1352).
       if (
-        finalSnapshotId !== undefined ||
         (deleteError as { name?: string } | undefined)?.name !== 'InvalidCacheClusterStateFault' ||
-        (await this.describeCacheCluster(physicalId))?.CacheClusterStatus !== 'deleting'
+        (await this.describeCacheCluster(physicalId))?.CacheClusterStatus !== 'deleting' ||
+        (finalSnapshotId !== undefined &&
+          !(await this.inFlightDeleteTakesFinalSnapshot(physicalId, resourceType, finalSnapshotId)))
       ) {
         throw deleteError;
       }
@@ -221,6 +225,36 @@ export async function deleteCacheCluster(
           cause
         )
     );
+  }
+}
+
+/**
+ * go-to-k/cdkd#7915: whether the delete already under way for `cacheClusterId`
+ * is taking a cdkd final snapshot: one named `finalSnapshotId` (this run's
+ * earlier attempt, whose post-delete wait failed), or one of cdkd's
+ * `<id>-final-<timestamp>` names still `creating` (a previous run's delete
+ * whose wait ran out). `false` on any read failure, so the caller fails as
+ * before rather than report a snapshot it did not see.
+ */
+export async function inFlightDeleteTakesFinalSnapshot(
+  this: ElastiCacheProvider,
+  cacheClusterId: string,
+  resourceType: string,
+  finalSnapshotId: string
+): Promise<boolean> {
+  const prefix = finalSnapshotNamePrefix(cacheClusterId, resourceType);
+  try {
+    const response = await this.getClient().send(
+      new DescribeSnapshotsCommand({ CacheClusterId: cacheClusterId })
+    );
+    return (response.Snapshots ?? []).some(
+      (snapshot) =>
+        snapshot.SnapshotName === finalSnapshotId ||
+        (snapshot.SnapshotName?.startsWith(prefix) === true &&
+          snapshot.SnapshotStatus === 'creating')
+    );
+  } catch {
+    return false;
   }
 }
 

@@ -41,8 +41,15 @@ function awsError(name: string, message = name): Error {
   return Object.assign(new Error(message), { name });
 }
 
-/** Describes answer `statuses` in order, then report the cluster gone. */
-function script(deleteResult: Error | undefined, statuses: string[]): void {
+/**
+ * Describes answer `statuses` in order, then report the cluster gone.
+ * `snapshots` is what DescribeSnapshots lists (an Error rejects it).
+ */
+function script(
+  deleteResult: Error | undefined,
+  statuses: string[],
+  snapshots: Array<{ SnapshotName: string; SnapshotStatus: string }> | Error = []
+): void {
   const queue = [...statuses];
   send.mockImplementation((cmd) => {
     const name = cmd.constructor.name as string;
@@ -55,8 +62,18 @@ function script(deleteResult: Error | undefined, statuses: string[]): void {
         ? Promise.reject(awsError('CacheClusterNotFoundFault', 'gone'))
         : Promise.resolve({ CacheClusters: [{ CacheClusterStatus: status }] });
     }
+    if (name === 'DescribeSnapshotsCommand') {
+      return snapshots instanceof Error
+        ? Promise.reject(snapshots)
+        : Promise.resolve({ Snapshots: snapshots });
+    }
     return Promise.resolve({});
   });
+}
+
+function deletesSent(): number {
+  return send.mock.calls.filter((c) => c[0].constructor.name === 'DeleteCacheClusterCommand')
+    .length;
 }
 
 describe('ElastiCacheProvider cache-cluster delete (issue #4029)', () => {
@@ -97,16 +114,54 @@ describe('ElastiCacheProvider cache-cluster delete (issue #4029)', () => {
     await expect(provider.delete('Cache', 'c-1', TYPE)).resolves.toBeUndefined();
   });
 
-  it('a Snapshot-policy delete never absorbs an in-flight delete: its snapshot was never taken', async () => {
-    script(awsError('InvalidCacheClusterStateFault', 'has state: deleting'), ['deleting']);
+  it.each([
+    ['no snapshot of the cluster', []],
+    ['only another, finished cdkd final snapshot', [{ SnapshotName: 'c-1-final-20261201-000000', SnapshotStatus: 'available' }]],
+    ['a snapshot in progress that is not cdkd\'s', [{ SnapshotName: 'manual-1', SnapshotStatus: 'creating' }]],
+    ['an unreadable snapshot listing', awsError('ThrottlingException', 'Rate exceeded')],
+  ] as const)(
+    'a Snapshot-policy delete does not absorb an in-flight delete taking no cdkd snapshot (%s)',
+    async (_label, snapshots) => {
+      script(
+        awsError('InvalidCacheClusterStateFault', 'has state: deleting'),
+        ['deleting'],
+        snapshots as never
+      );
 
-    await expect(
-      provider.delete('Cache', 'c-1', TYPE, undefined, { finalSnapshotIdentifier: 'snap-b' })
-    ).rejects.toThrow('Failed to delete CacheCluster Cache');
-    expect(
-      send.mock.calls.filter((c) => c[0].constructor.name === 'DescribeCacheClustersCommand')
-    ).toHaveLength(0);
-  });
+      await expect(
+        provider.delete('Cache', 'c-1', TYPE, undefined, {
+          finalSnapshotIdentifier: 'c-1-final-20261209-000000',
+        })
+      ).rejects.toThrow('Failed to delete CacheCluster Cache');
+      expect(deletesSent()).toBe(1);
+    }
+  );
+
+  // go-to-k/cdkd#7915: a retry (this run's, after a failed wait) or a re-run
+  // (after the wait ran out) finds its own snapshot-taking delete in flight.
+  it.each([
+    ['this run\'s snapshot, already available', 'c-1-final-20261209-000000', 'available'],
+    ['this run\'s snapshot, still creating', 'c-1-final-20261209-000000', 'creating'],
+    ['an earlier run\'s cdkd snapshot, still creating', 'c-1-final-20261208-230000', 'creating'],
+  ])(
+    'a Snapshot-policy delete waits for an in-flight delete taking %s, without a second delete',
+    async (_label, SnapshotName, SnapshotStatus) => {
+      script(awsError('InvalidCacheClusterStateFault', 'has state: deleting'), ['deleting'], [
+        { SnapshotName, SnapshotStatus },
+      ]);
+
+      await expect(
+        provider.delete('Cache', 'c-1', TYPE, undefined, {
+          finalSnapshotIdentifier: 'c-1-final-20261209-000000',
+        })
+      ).resolves.toBeUndefined();
+      expect(deletesSent()).toBe(1);
+      const listed = send.mock.calls.find(
+        (c) => c[0].constructor.name === 'DescribeSnapshotsCommand'
+      );
+      expect(listed?.[0].input).toEqual({ CacheClusterId: 'c-1' });
+    }
+  );
 
   it('the same refusal for any OTHER state fails the delete', async () => {
     script(awsError('InvalidCacheClusterStateFault', 'has state: modifying'), ['modifying']);

@@ -228,9 +228,13 @@ export function sdkDeleteFamilyOf(resourceType: string): SdkDeleteFamily | undef
 }
 
 /**
- * Whether `CloudControlProvider.delete` hands this resource to its SDK
- * provider instead of issuing `DeleteResource` (issues #3993, #4029), once the
- * delete's governing policy is `Delete` or `--skip-final-snapshot` opted out.
+ * Whether `CloudControlProvider.delete` hands this RDS / Neptune resource to
+ * its SDK provider instead of issuing `DeleteResource` (issues #3993, #4029,
+ * #7906), under a `Delete` policy, `--skip-final-snapshot` or a final-snapshot
+ * identifier. Only the {@link SDK_DELETE_FAMILIES} types: a cache cluster's
+ * hand-off (final snapshot only, go-to-k/cdkd#7915) is the
+ * {@link SNAPSHOT_SDK_DELETE_FAMILIES} branch of `deleteInIdLogScope`; every
+ * family's delegate is {@link sdkDeleteFamilyOf}'s.
  *
  * The RDS registry handlers take a final snapshot whenever the handler
  * request's `snapshotRequested` is null (`BooleanUtils.isNotFalse`), and
@@ -251,8 +255,8 @@ export function deletesThroughSdkProvider(
   properties: Record<string, unknown> | undefined
 ): boolean {
   // One rule with the final-snapshot call sites and the rollback preview
-  // (go-to-k/cdkd#7906); these families are a subset of theirs, pinned by a
-  // test (the rest, SNAPSHOT_SDK_DELETE_FAMILIES, hand off only a snapshot).
+  // (go-to-k/cdkd#7906, `ccSdkHandOffAccepts`), restricted to the families
+  // handed off under every policy.
   return SDK_DELETE_FAMILIES.has(resourceType) && ccSdkHandOffAccepts(resourceType, properties);
 }
 
