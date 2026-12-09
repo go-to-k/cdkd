@@ -23,6 +23,8 @@ export declare function extractDefinitionRequired(
   schemaJson: string
 ): Record<string, string[]>;
 export declare function extractNestedRequired(schemaJson: string): Record<string, string[]>;
+export declare function extractCombinatorNestedRequired(schemaJson: string): Record<string, string[]>;
+export declare function extractOrphanNestedRequired(schemaJson: string): Record<string, string[]>;
 export declare function extractRequiredAlternatives(
   schemaJson: string
 ): Record<string, { kind: 'oneOf' | 'anyOf'; arms: string[][] }>;
