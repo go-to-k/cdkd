@@ -237,7 +237,7 @@ const ESM_CASE: TypeCase = {
   createOnly: new Set([...createOnlyOf('AWS::Lambda::EventSourceMapping'), ...UPDATE_REFUSED]),
   exempt: {},
   nestedExempt: {
-    'SelfManagedKafkaEventSourceConfig.ConsumptionMode': `UpdateEventSourceMapping refuses a change (measured live, lambda-eventsource/shared.ts, KAFKA_CONSUMPTION_MODE_KEY, issue #3850), so update() refuses it before any call and never names the member; create sends it, pinned by lambda-eventsource-provider-consumption-mode.test.ts`,
+    'SelfManagedKafkaEventSourceConfig.ConsumptionMode': `UpdateEventSourceMapping refuses a change (measured live, lambda-eventsource/shared.ts, KAFKA_CONSUMPTION_MODE_KEY, issue #3850), so update() refuses a declared change before any call and never names the member; a removed mode keeps the live one, as CloudFormation does (go-to-k/cdkd#7910, lambda-eventsource/consumption-mode.ts); create sends it, pinned by lambda-eventsource-provider-consumption-mode.test.ts and lambda-eventsource-consumption-mode-removal-7910.test.ts`,
   },
   targets: [
     {
