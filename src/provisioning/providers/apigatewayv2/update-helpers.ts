@@ -126,6 +126,39 @@ export function droppedKeys(
 }
 
 /**
+ * The value to send for a KEPT struct (Api `CorsConfiguration`, Authorizer
+ * `JwtConfiguration`) whose template dropped some members (#7900).
+ *
+ * `UpdateApi` / `UpdateAuthorizer` merge the struct member by member: an
+ * omitted member is KEPT, so sending only the members still declared leaves a
+ * dropped one live (a removed CORS header, method, origin or exposed header
+ * stays allowed) while the update reports success. CloudFormation clears a
+ * dropped LIST member and keeps a dropped scalar (#7683 batch 8 A/B:
+ * `AllowHeaders` / `AllowMethods` / `ExposeHeaders` cleared, `MaxAge` /
+ * `AllowCredentials` kept; removing JWT `Audience` is refused with "Audience
+ * list must have at least 1 item"). The raw API matches when the list is sent
+ * EMPTY (direct probe 2026-12-09: `AllowHeaders: []` clears it, an omitted
+ * one is kept; `Audience: []` draws that same refusal).
+ *
+ * So every member that was a list in `previous` and is absent from `next` is
+ * sent as `[]`; scalars are left out, as before. Decided on the previous
+ * value's SHAPE, not on a list of member names, so every list member of
+ * either struct is covered. A non-object `next` is returned unchanged.
+ */
+export function structWithDroppedListsCleared(
+  this: ApiGatewayV2Provider,
+  next: unknown,
+  previous: unknown
+): unknown {
+  if (next == null || typeof next !== 'object' || Array.isArray(next)) return next;
+  const result: Record<string, unknown> = { ...(next as Record<string, unknown>) };
+  for (const key of this.droppedKeys(next, previous)) {
+    if (Array.isArray((previous as Record<string, unknown>)[key])) result[key] = [];
+  }
+  return result;
+}
+
+/**
  * Send a delete that is idempotent by intent.
  *
  * These removal deletes run AFTER the merge-Update in the same update, so a

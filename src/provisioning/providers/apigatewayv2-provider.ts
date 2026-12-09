@@ -72,6 +72,7 @@ import {
   serviceIntegrationParameters,
   clearableUpdate,
   droppedKeys,
+  structWithDroppedListsCleared,
   sendTolerantOfNotFound,
   applyStageRemovals,
   deleteRouteRequestParameters,
@@ -544,7 +545,8 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
-    log: MaskedLogSinks
+    log: MaskedLogSinks,
+    restoreFromAws = false
   ): Promise<ResourceUpdateResult> {
     return updateApi.call(
       this,
@@ -553,7 +555,8 @@ export class ApiGatewayV2Provider implements ResourceProvider {
       resourceType,
       properties,
       previousProperties,
-      log
+      log,
+      restoreFromAws
     );
   }
 
@@ -662,6 +665,10 @@ export class ApiGatewayV2Provider implements ResourceProvider {
 
   droppedKeys(next: unknown, previous: unknown): string[] {
     return droppedKeys.call(this, next, previous);
+  }
+
+  structWithDroppedListsCleared(next: unknown, previous: unknown): unknown {
+    return structWithDroppedListsCleared.call(this, next, previous);
   }
 
   sendTolerantOfNotFound(send: () => Promise<unknown>): Promise<void> {

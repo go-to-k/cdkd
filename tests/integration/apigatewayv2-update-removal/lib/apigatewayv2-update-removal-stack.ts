@@ -197,9 +197,25 @@ export class ApiGatewayV2UpdateRemovalStack extends cdk.Stack {
     // integration covers. It rides its own API because `int_id_by_type`
     // requires exactly one integration per (api, type) pair, and the main
     // API's HTTP_PROXY slot is taken.
+    //
+    // Issue #7900: this API also carries the CORS member-removal arm. Phase 2
+    // drops the AllowHeaders / ExposeHeaders lists and the MaxAge scalar while
+    // the block stays. UpdateApi keeps an omitted member, so cdkd must send the
+    // dropped lists as `[]`. CloudFormation clears them and keeps MaxAge (real
+    // A/B, #7683 batch 8). The main API cannot carry this: phase 2 removes its
+    // whole CorsConfiguration.
     const flatApi = new apigwv2.CfnApi(this, 'FlatApi', {
       name: `${this.stackName}-flat`,
       protocolType: 'HTTP',
+      corsConfiguration: update
+        ? { allowOrigins: ['https://example.com'], allowMethods: ['GET'] }
+        : {
+            allowOrigins: ['https://example.com'],
+            allowMethods: ['GET'],
+            allowHeaders: ['x-cdkd-a'],
+            exposeHeaders: ['x-cdkd-e'],
+            maxAge: 300,
+          },
     });
     new apigwv2.CfnIntegration(this, 'FlatIntegration', {
       apiId: flatApi.ref,
