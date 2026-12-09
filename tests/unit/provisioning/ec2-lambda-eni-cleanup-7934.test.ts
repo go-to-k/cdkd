@@ -34,7 +34,10 @@ import {
   type NetworkInterface,
 } from '@aws-sdk/client-ec2';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
-import { isStrandedLambdaProvisionedEni } from '../../../src/provisioning/providers/ec2/lambda-eni-cleanup.js';
+import {
+  cleanupLambdaEnisInScope,
+  isStrandedLambdaProvisionedEni,
+} from '../../../src/provisioning/providers/ec2/lambda-eni-cleanup.js';
 
 const SG = 'sg-0aaaaaaaaaaaaaaa1';
 const SUBNET = 'subnet-0aaaaaaaaaaaaaaa1';
@@ -217,5 +220,66 @@ describe('Lambda ENI cleanup on a security group / subnet delete (#7934)', () =>
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(done).resolves.toBeUndefined();
     expect(deleted).toContain(POPULATION[0]!.NetworkInterfaceId);
+  });
+
+  describe('the listing itself (direct)', () => {
+    const logger = { debug: vi.fn() };
+    const stranded = (n: number, fields: Partial<NetworkInterface> = {}): NetworkInterface => ({
+      NetworkInterfaceId: `eni-9${String(n).padStart(16, '0')}`,
+      Status: 'available',
+      RequesterId: ROLE_SESSION,
+      Groups: [{ GroupId: SG }],
+      SubnetId: SUBNET,
+      Description: 'hash',
+      ...fields,
+    });
+    function deletesFor(pages: (token: string | undefined) => { NetworkInterfaces: NetworkInterface[]; NextToken?: string }): string[] {
+      const out: string[] = [];
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof DescribeNetworkInterfacesCommand) {
+          // Only the stranded-arm listing returns pages; the description arm none.
+          if ((cmd.input.Filters ?? []).some((f) => f.Name === 'description')) {
+            return Promise.resolve({ NetworkInterfaces: [] });
+          }
+          return Promise.resolve(pages(cmd.input.NextToken));
+        }
+        if (cmd instanceof DeleteNetworkInterfaceCommand) {
+          out.push(cmd.input.NetworkInterfaceId!);
+          return Promise.resolve({});
+        }
+        return Promise.resolve({});
+      });
+      return out;
+    }
+
+    it('deletes what every page lists (pagination)', async () => {
+      const deletes = deletesFor((t) =>
+        t === undefined
+          ? { NetworkInterfaces: [stranded(1)], NextToken: 'p2' }
+          : { NetworkInterfaces: [stranded(2)] }
+      );
+      await cleanupLambdaEnisInScope({ send: mockSend } as never, logger, 't', { name: 'group-id', id: SG });
+      expect(deletes.sort()).toEqual([stranded(1).NetworkInterfaceId, stranded(2).NetworkInterfaceId].sort());
+    });
+
+    it('stops on a token cycle (A -> B -> A)', async () => {
+      let calls = 0;
+      deletesFor((t) => {
+        calls++;
+        if (calls > 10) throw new Error('pagination loops');
+        return { NetworkInterfaces: [], NextToken: t === 'A' ? 'B' : 'A' };
+      });
+      await cleanupLambdaEnisInScope({ send: mockSend } as never, logger, 't', { name: 'group-id', id: SG });
+      expect(calls).toBeLessThanOrEqual(3);
+    });
+
+    it.each([
+      ['group-id', SG, { Groups: [{ GroupId: OTHER_SG }] }],
+      ['subnet-id', SUBNET, { SubnetId: OTHER_SUBNET }],
+    ] as const)('re-checks the %s scope on the listed interface (a filter that leaks)', async (name, id, outside) => {
+      const deletes = deletesFor(() => ({ NetworkInterfaces: [stranded(1, outside), stranded(2)] }));
+      await cleanupLambdaEnisInScope({ send: mockSend } as never, logger, 't', { name, id });
+      expect(deletes).toEqual([stranded(2).NetworkInterfaceId]);
+    });
   });
 });

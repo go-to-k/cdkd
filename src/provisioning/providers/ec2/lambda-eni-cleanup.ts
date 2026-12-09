@@ -49,14 +49,17 @@ async function describe(
   filters: Array<{ Name: string; Values: string[] }>
 ): Promise<NetworkInterface[]> {
   const out: NetworkInterface[] = [];
+  const seen = new Set<string>();
   let nextToken: string | undefined;
   do {
     const resp = await ec2.send(
       new DescribeNetworkInterfacesCommand({ Filters: filters, NextToken: nextToken })
     );
     out.push(...(resp.NetworkInterfaces ?? []));
-    // A repeated token would loop forever.
-    nextToken = resp.NextToken === nextToken ? undefined : resp.NextToken;
+    // A token seen before (A -> B -> A) would loop forever.
+    nextToken = resp.NextToken;
+    if (nextToken !== undefined && seen.has(nextToken)) nextToken = undefined;
+    if (nextToken !== undefined) seen.add(nextToken);
   } while (nextToken);
   return out;
 }
@@ -65,7 +68,8 @@ async function describe(
  * Best-effort: delete the Lambda interfaces that keep a security group or
  * subnet from being deleted, then return; the caller retries its delete.
  *
- * Two kinds are selected, each listed inside `scope` only:
+ * Two kinds are selected, each listed inside `scope` only (the scope and
+ * each selecting field are re-checked on the listed interface):
  *  - a function's VPC interfaces, by Lambda's description (any status: an
  *    in-use one simply refuses the delete and is retried next round);
  *  - an event source mapping's interface Lambda can no longer remove
@@ -83,6 +87,11 @@ export async function cleanupLambdaEnisInScope(
 ): Promise<void> {
   const where = { Name: scope.name, Values: [scope.id] };
   const found = new Map<string, string>();
+  // The scope is re-checked on the listed interface, not trusted to the filter.
+  const inScope = (ni: NetworkInterface): boolean =>
+    scope.name === 'group-id'
+      ? (ni.Groups ?? []).some((g) => g.GroupId === scope.id)
+      : ni.SubnetId === scope.id;
   // Each listing on its own: a throttled one must not cost the other's deletes.
   const list = async (
     filters: Array<{ Name: string; Values: string[] }>,
@@ -90,7 +99,7 @@ export async function cleanupLambdaEnisInScope(
   ): Promise<void> => {
     try {
       for (const ni of await describe(ec2, [where, ...filters])) {
-        if (ni.NetworkInterfaceId && keep(ni)) {
+        if (ni.NetworkInterfaceId && inScope(ni) && keep(ni)) {
           found.set(ni.NetworkInterfaceId, ni.Status ?? 'unknown');
         }
       }
@@ -100,7 +109,9 @@ export async function cleanupLambdaEnisInScope(
       );
     }
   };
-  await list([{ Name: 'description', Values: [LAMBDA_VPC_ENI_DESCRIPTION_GLOB] }], () => true);
+  await list([{ Name: 'description', Values: [LAMBDA_VPC_ENI_DESCRIPTION_GLOB] }], (ni) =>
+    (ni.Description ?? '').startsWith(LAMBDA_VPC_ENI_DESCRIPTION_GLOB.slice(0, -1))
+  );
   await list(
     [
       { Name: 'status', Values: ['available'] },
