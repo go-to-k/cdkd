@@ -4,7 +4,7 @@
   "homeRegions": {"AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1"},
   "types": {
     "AWS::ACMPCA::Certificate": [["ApiPassthrough"],["CertificateAuthorityArn"],["CertificateSigningRequest"],["SigningAlgorithm"],["TemplateArn"],["Validity"],["ValidityNotBefore"]],
-    "AWS::ACMPCA::CertificateAuthority": [["CsrExtensions"],["KeyAlgorithm"],["KeyStorageSecurityStandard"],["SigningAlgorithm"],["Subject"],["Type"],["UsageMode"]],
+    "AWS::ACMPCA::CertificateAuthority": [["CsrExtensions"],["KeyAlgorithm"],["KeyStorageSecurityStandard"],["ServiceAffiliation"],["SigningAlgorithm"],["Subject"],["Type"],["UsageMode"]],
     "AWS::ACMPCA::CertificateAuthorityActivation": [["CertificateAuthorityArn"]],
     "AWS::ACMPCA::Permission": [["Actions"],["CertificateAuthorityArn"],["Principal"],["SourceAccount"]],
     "AWS::AIOps::InvestigationGroup": [["Name"],["RetentionInDays"]],
@@ -515,6 +515,7 @@
     "AWS::DRS::ReplicationConfigurationTemplate": [],
     "AWS::DRS::SourceNetwork": [["OriginAccountID"],["OriginRegion"],["VpcID"]],
     "AWS::DSQL::Cluster": [],
+    "AWS::DSQL::Stream": [["ClusterIdentifier"],["Format"],["Ordering"],["TargetDefinition"]],
     "AWS::DataBrew::Dataset": [["Name"]],
     "AWS::DataBrew::Job": [["Name"],["Type"]],
     "AWS::DataBrew::Project": [["Name"]],

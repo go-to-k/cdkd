@@ -35,7 +35,13 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   [
     'AWS::ACMPCA::CertificateAuthority',
-    [['CsrExtensions'], ['KeyStorageSecurityStandard'], ['RevocationConfiguration'], ['Subject']],
+    [
+      ['CsrExtensions'],
+      ['KeyStorageSecurityStandard'],
+      ['RevocationConfiguration'],
+      ['ServiceAffiliation'],
+      ['Subject'],
+    ],
   ],
   ['AWS::ACMPCA::CertificateAuthorityActivation', [['Certificate'], ['CertificateChain']]],
   ['AWS::ACMPCA::Permission', []],
@@ -1022,6 +1028,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::DRS::ReplicationConfigurationTemplate', []],
   ['AWS::DRS::SourceNetwork', []],
   ['AWS::DSQL::Cluster', [['KmsEncryptionKey']]],
+  ['AWS::DSQL::Stream', []],
   [
     'AWS::DynamoDB::GlobalTable',
     [
@@ -1211,7 +1218,10 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::EC2::VerifiedAccessGroup', []],
   ['AWS::EC2::VerifiedAccessInstance', []],
   ['AWS::EC2::VerifiedAccessTrustProvider', [['NativeApplicationOidcOptions', 'ClientSecret']]],
-  ['AWS::EC2::Volume', [['OutpostArn']]],
+  [
+    'AWS::EC2::Volume',
+    [['MultiAvailabilityZoneConfiguration', 'ForceDetachStandby'], ['OutpostArn']],
+  ],
   ['AWS::EC2::VolumeAttachment', []],
   [
     'AWS::EC2::VPC',
@@ -3127,6 +3137,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['HostedRotationLambda', 'KmsKeyArn'],
       ['HostedRotationLambda', 'MasterSecretArn'],
       ['HostedRotationLambda', 'MasterSecretKmsKeyArn'],
+      ['HostedRotationLambda', 'PermissionsBoundaryArn'],
       ['HostedRotationLambda', 'RotationLambdaName'],
       ['HostedRotationLambda', 'RotationType'],
       ['HostedRotationLambda', 'Runtime'],
@@ -3512,7 +3523,7 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   [
     'AWS::ACMPCA::CertificateAuthority',
-    [['CsrExtensions'], ['KeyStorageSecurityStandard'], ['Subject']],
+    [['CsrExtensions'], ['KeyStorageSecurityStandard'], ['ServiceAffiliation'], ['Subject']],
   ],
   ['AWS::AgentRegistry::RegistryRecord', [['RegistryId']]],
   ['AWS::Amplify::Webhook', [['AppId']]],

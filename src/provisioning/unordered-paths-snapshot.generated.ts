@@ -1550,6 +1550,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ],
   ['AWS::DRS::SourceNetwork', ['Tags[]']],
   ['AWS::DSQL::Cluster', ['MetricGroups[]', 'MultiRegionProperties.Clusters[]', 'Tags[]']],
+  ['AWS::DSQL::Stream', ['Tags[]']],
   [
     'AWS::DynamoDB::GlobalTable',
     [
@@ -1722,7 +1723,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ],
   ],
   ['AWS::EC2::VerifiedAccessTrustProvider', ['Tags[]']],
-  ['AWS::EC2::Volume', ['Tags[]']],
+  ['AWS::EC2::Volume', ['MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[]', 'Tags[]']],
   ['AWS::EC2::VPC', ['CidrBlockAssociations[]', 'Ipv6CidrBlocks[]', 'Tags[]']],
   ['AWS::EC2::VPCBlockPublicAccessExclusion', ['Tags[]']],
   ['AWS::EC2::VPCEncryptionControl', ['Tags[]']],
@@ -3628,6 +3629,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ],
   ['AWS::QLDB::Stream', ['Tags[]']],
   ['AWS::QuickSight::Assignment', ['Identities.<key>[]']],
+  ['AWS::QuickSight::Flow', ['Tags[]']],
   ['AWS::QuickSight::Folder', ['Permissions.Actions[]', 'Permissions[]', 'Tags[]']],
   ['AWS::QuickSight::OAuthClientApplication', ['Tags[]']],
   ['AWS::QuickSight::Space', ['Permissions.Actions[]', 'Permissions[]', 'Resources[]', 'Tags[]']],
