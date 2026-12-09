@@ -283,7 +283,8 @@ const INSTANCE_KEPT = (member: string): string =>
  * replacement-rules/predicates.ts:102, rules.ts:667; CloudFormation measured, go-to-k/cdkd#5446),
  * so `update()` never applies it (${SRC}:8371-8381). The DeleteOnTermination
  * flips themselves reach the wire (ModifyInstanceAttribute), which the
- * update-add / update-remove probes of `Ebs.DeleteOnTermination` observe; its
+ * update-add probe of `Ebs.DeleteOnTermination` observes (its update-remove is
+ * refused, go-to-k/cdkd#7905); its
  * update-vary drops the whole Ebs block from the base, a replacing change.
  */
 const BDM_REASON = `a BlockDeviceMappings change other than a DeleteOnTermination-only one is routed to replacement (replacement-rules.ts:96, 1098; go-to-k/cdkd#5446), so update() applies none of it (${SRC}:8371-8381)`;
@@ -550,6 +551,10 @@ const INSTANCE_CASE: TypeCase = tc(
           'update-remove:InstanceInitiatedShutdownBehavior': {
             why: `CloudFormation fails an update that removes InstanceInitiatedShutdownBehavior ("No attributes specified", measured, go-to-k/cdkd#5630), so update() refuses it before any call (planInstanceMemberUpdates)`,
             says: /InstanceInitiatedShutdownBehavior was removed from the template, and CloudFormation fails that update/,
+          },
+          'update-remove:BlockDeviceMappings.0.Ebs.DeleteOnTermination': {
+            why: 'CloudFormation fails an update that removes Ebs.DeleteOnTermination with the Ebs kept (InternalFailure, rolled back, the volume kept false; measured, go-to-k/cdkd#7905), so update() refuses it before any call (planDeleteOnTerminationFlips) instead of sending the launch default true',
+            says: /BlockDeviceMappings Ebs\.DeleteOnTermination of \/dev\/xvda was removed from the template, and CloudFormation fails that update/,
           },
           'update-remove:EbsOptimized': {
             why: 'CloudFormation fails an update that removes EbsOptimized ("No attributes specified", measured, go-to-k/cdkd#7023), so update() refuses it before any call (planInstanceEbsOptimized)',
