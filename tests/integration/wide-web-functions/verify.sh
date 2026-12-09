@@ -173,6 +173,7 @@ cleanup() {
   if [ -n "${WORK}" ] && [ -d "${WORK}" ]; then
     rm -rf "${WORK}"
   fi
+  set -euo pipefail
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT

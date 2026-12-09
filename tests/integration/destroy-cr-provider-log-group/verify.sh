@@ -110,6 +110,7 @@ cleanup() {
       ;;
   esac
   rm -f "${DESTROY_LOG}"
+  set -euo pipefail
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
