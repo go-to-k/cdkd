@@ -325,6 +325,14 @@ export function dbInstanceInFlightSite(
         throw error;
       }
     },
+    readSourceCreatedAt: async () => {
+      try {
+        return (await this.describeDBInstance(physicalId))?.InstanceCreateTime;
+      } catch (error) {
+        if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return undefined;
+        throw error;
+      }
+    },
     listSnapshots: async (marker) => {
       const response = await this.getClient().send(
         new DescribeDBSnapshotsCommand({
@@ -336,6 +344,7 @@ export function dbInstanceInFlightSite(
         snapshots: (response.DBSnapshots ?? []).map((s) => ({
           id: s.DBSnapshotIdentifier,
           status: s.Status,
+          sourceCreatedAt: s.InstanceCreateTime,
         })),
         marker: response.Marker,
       };

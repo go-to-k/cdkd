@@ -253,6 +253,14 @@ function cacheClusterInFlightSite(
         throw error;
       }
     },
+    readSourceCreatedAt: async () => {
+      try {
+        return (await this.describeCacheCluster(cacheClusterId))?.CacheClusterCreateTime;
+      } catch (error) {
+        if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) return undefined;
+        throw error;
+      }
+    },
     listSnapshots: async (marker) => {
       const response = await this.getClient().send(
         new DescribeSnapshotsCommand({
@@ -264,6 +272,7 @@ function cacheClusterInFlightSite(
         snapshots: (response.Snapshots ?? []).map((s) => ({
           id: s.SnapshotName,
           status: s.SnapshotStatus,
+          sourceCreatedAt: s.CacheClusterCreateTime,
         })),
         marker: response.Marker,
       };

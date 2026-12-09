@@ -159,6 +159,16 @@ cleanup() {
       fi
     done < "${IDS_FILE}"
   fi
+  # go-to-k/cdkd#7933: the out-of-band delete's snapshot, by name, once it is
+  # no longer `creating` (a delete of an in-progress snapshot is refused).
+  if [ -n "${INFLIGHT_SNAP:-}" ]; then
+    for _ in $(seq 1 30); do
+      del_out=$(aws elasticache delete-snapshot --snapshot-name "${INFLIGHT_SNAP}" \
+        --region "${REGION}" 2>&1) && break
+      case "${del_out}" in *SnapshotNotFound*) break ;; esac
+      sleep 20
+    done
+  fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --skip-final-snapshot --yes >/dev/null 2>&1
@@ -236,13 +246,20 @@ aws elasticache delete-replication-group --replication-group-id "${GROUP_ID}" \
 
 # --- Phase 2: destroy (pre-delete snapshot machinery, #1353) ----------------
 echo "==> Phase 2: cdkd destroy (pre-delete final snapshots for both types)"
+DESTROY_LOG=$(mktemp)
 if ! node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force; then
+  --force 2>&1 | tee "${DESTROY_LOG}"; then
   echo "FAIL: destroy did not wait for the replication group delete already under way with cdkd's final snapshot (go-to-k/cdkd#7933)" >&2
   exit 1
 fi
+# The join itself, not a group that finished deleting before destroy reached it.
+if ! grep -qF "is already being deleted after cdkd's final snapshot ${INFLIGHT_SNAP}" "${DESTROY_LOG}"; then
+  echo "FAIL: destroy did not join the replication group delete already under way (go-to-k/cdkd#7933)" >&2
+  exit 1
+fi
+rm -f "${DESTROY_LOG}"
 
 assert_gone "Redshift cluster still exists after destroy" \
   aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"

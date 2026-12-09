@@ -46,6 +46,19 @@ export interface ListedSnapshot {
   readonly id: string | undefined;
   readonly status: string | undefined;
   readonly createdAt?: Date | string | undefined;
+  /**
+   * When AWS created the SOURCE resource this snapshot was taken of (RDS
+   * `InstanceCreateTime` / `ClusterCreateTime`, ElastiCache
+   * `CacheClusterCreateTime`): equal to the live resource's, the snapshot is
+   * of this generation.
+   */
+  readonly sourceCreatedAt?: Date | string | undefined;
+  /**
+   * `false` when the listing could not be narrowed to the source and this
+   * snapshot names another one (an unfiltered listing, where cdkd's name
+   * prefix is cut and two sources may share it).
+   */
+  readonly sourceOk?: boolean;
 }
 
 /** One page of a source's snapshot listing. */
@@ -61,6 +74,12 @@ export const DELETE_STATUS_LAG_REREADS = 4;
 export const DELETE_STATUS_LAG_INTERVAL_MS = 5_000;
 
 const IN_PROGRESS = ['creating'] as const;
+/**
+ * How old a finished pre-delete snapshot may be and still prove the delete in
+ * flight followed it: the snapshot wait's cap, the Redshift settle wait and
+ * the delete itself, rounded up.
+ */
+export const PRE_DELETE_JOIN_WINDOW_MS = 3 * 60 * 60 * 1_000;
 const IN_PROGRESS_OR_DONE = ['creating', 'available'] as const;
 
 /**
@@ -83,11 +102,11 @@ function lower(value: string | undefined): string | undefined {
  * (or was) taken, else `undefined`, also on any read failure:
  *
  * - `ownId` in one of `ownStatuses` (default `creating` / `available`);
- * - a generated name ({@link generatedFinalSnapshotName}) in one of
- *   `generatedStatuses` (default `creating`); a finished one, when
- *   `createdAtOrAfter` is given, only when started at or after it (one whose
- *   start AWS does not report is then no proof). An in-progress one needs no
- *   bound: it cannot span two generations of the resource.
+ * - a generated name ({@link generatedFinalSnapshotName}) still `creating`
+ *   (it cannot span two generations of the resource), or `available` when
+ *   `finishedIsThisGeneration` says it is of the live resource (unset: never).
+ *
+ * A snapshot whose `sourceOk` is `false` is never proof.
  *
  * Status compares case-insensitively (Redshift Serverless answers upper case).
  */
@@ -99,31 +118,23 @@ export async function findCdkdFinalSnapshot(opts: {
   readonly ownStatuses?: readonly string[];
   /** `false` when the name is the template's, not cdkd's (a direct delete). */
   readonly matchGenerated?: boolean;
-  readonly generatedStatuses?: readonly string[];
-  readonly createdAtOrAfter?: Date | string | undefined;
+  readonly finishedIsThisGeneration?: ((snapshot: ListedSnapshot) => boolean) | undefined;
 }): Promise<string | undefined> {
   const ownStatuses = opts.ownStatuses ?? IN_PROGRESS_OR_DONE;
-  const generatedStatuses = opts.generatedStatuses ?? IN_PROGRESS;
   const generated =
     opts.matchGenerated === false
       ? undefined
       : generatedFinalSnapshotName(opts.sourceId, opts.resourceType);
-  const bound =
-    opts.createdAtOrAfter === undefined ? undefined : new Date(opts.createdAtOrAfter).getTime();
   const proves = (snapshot: ListedSnapshot): boolean => {
     const status = lower(snapshot.status);
     if (snapshot.id === undefined || status === undefined) return false;
+    if (snapshot.sourceOk === false) return false;
     if (opts.ownId !== undefined && snapshot.id === opts.ownId && ownStatuses.includes(status)) {
       return true;
     }
     if (generated === undefined || !generated.test(snapshot.id)) return false;
-    if (!generatedStatuses.includes(status)) return false;
-    if (bound === undefined || status === 'creating') return true;
-    return (
-      snapshot.createdAt !== undefined &&
-      !Number.isNaN(bound) &&
-      new Date(snapshot.createdAt).getTime() >= bound
-    );
+    if (status === 'creating') return true;
+    return status === 'available' && opts.finishedIsThisGeneration?.(snapshot) === true;
   };
   try {
     let marker: string | undefined;
@@ -175,6 +186,21 @@ export interface InFlightDeleteSite {
    * delete in flight took it. Unset, the name is cdkd's timestamped one.
    */
   readonly templateNamedSnapshot?: boolean;
+  /**
+   * When AWS created the live resource (`undefined` when unknown or gone;
+   * throws when unreadable). Given, a cdkd final snapshot already `available`
+   * whose `sourceCreatedAt` equals it proves a delete of THIS generation took
+   * it: the atomic types snapshot only inside their own delete. That is a
+   * re-run after the wait ran out, when the snapshot is usually done.
+   */
+  readonly readSourceCreatedAt?: () => Promise<Date | string | undefined>;
+}
+
+/** Same instant, both known. */
+function sameInstant(a: Date | string | undefined, b: Date | string | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  const x = new Date(a).getTime();
+  return !Number.isNaN(x) && x === new Date(b).getTime();
 }
 
 /**
@@ -188,12 +214,18 @@ export function rdsFamilyClusterInFlightSite(opts: {
   readonly physicalId: string;
   readonly resourceType: string;
   /** The cluster as `DescribeDBClusters` answers it; throws when unreadable. */
-  readonly describe: () => Promise<{ Status?: string | undefined } | undefined>;
+  readonly describe: () => Promise<
+    { Status?: string | undefined; ClusterCreateTime?: Date | undefined } | undefined
+  >;
   readonly isNotFound: (error: unknown) => boolean;
   /** `DescribeDBClusterSnapshots` for this cluster at `marker`. */
   readonly describeSnapshots: (marker: string | undefined) => Promise<{
     DBClusterSnapshots?:
-      | Array<{ DBClusterSnapshotIdentifier?: string | undefined; Status?: string | undefined }>
+      | Array<{
+          DBClusterSnapshotIdentifier?: string | undefined;
+          Status?: string | undefined;
+          ClusterCreateTime?: Date | undefined;
+        }>
       | undefined;
     Marker?: string | undefined;
   }>;
@@ -215,12 +247,21 @@ export function rdsFamilyClusterInFlightSite(opts: {
         throw error;
       }
     },
+    readSourceCreatedAt: async () => {
+      try {
+        return (await opts.describe())?.ClusterCreateTime;
+      } catch (error) {
+        if (opts.isNotFound(error)) return undefined;
+        throw error;
+      }
+    },
     listSnapshots: async (marker) => {
       const response = await opts.describeSnapshots(marker);
       return {
         snapshots: (response.DBClusterSnapshots ?? []).map((s) => ({
           id: s.DBClusterSnapshotIdentifier,
           status: s.Status,
+          sourceCreatedAt: s.ClusterCreateTime,
         })),
         marker: response.Marker,
       };
@@ -241,6 +282,14 @@ export async function joinsInFlightDelete(
   if (site.faults !== 'any' && !isAwsFault(error, site.faults)) return false;
   if (finalSnapshotId !== undefined) {
     const templateNamed = site.templateNamedSnapshot === true;
+    let liveCreatedAt: Date | string | undefined;
+    if (!templateNamed && site.readSourceCreatedAt !== undefined) {
+      try {
+        liveCreatedAt = await site.readSourceCreatedAt();
+      } catch {
+        liveCreatedAt = undefined;
+      }
+    }
     return (
       (await findCdkdFinalSnapshot({
         sourceId: site.sourceId,
@@ -249,6 +298,8 @@ export async function joinsInFlightDelete(
         ownId: finalSnapshotId,
         ownStatuses: templateNamed ? IN_PROGRESS : IN_PROGRESS_OR_DONE,
         matchGenerated: !templateNamed,
+        finishedIsThisGeneration: (snapshot) =>
+          sameInstant(snapshot.sourceCreatedAt, liveCreatedAt),
       })) !== undefined
     );
   }
@@ -286,13 +337,17 @@ export interface PreDeleteSourceState {
  * measured) AND one of cdkd's generated final snapshots of THIS generation of
  * the source exists, in progress or done: the pre-delete flow finishes the
  * snapshot before it sends the delete, so an earlier run's delete leaves an
- * `available` one. Started at or after the source's creation, so a snapshot of an earlier generation under
- * the same name is no proof; with no creation time, only an in-progress one.
+ * `available` one. A finished one counts only when it started after the
+ * source's creation (an earlier generation under the same name is no proof)
+ * and within {@link PRE_DELETE_JOIN_WINDOW_MS} (a cdkd delete follows its
+ * snapshot at once, so an older one came from a delete that did not happen);
+ * with no creation time, only an in-progress one.
  *
- * Joined, it waits until the source is gone and returns the snapshot's id;
- * `null` when the source is already gone; `undefined` when not joinable, so
- * the caller refuses: a delete taking no cdkd snapshot is never reported as
- * one that did.
+ * Joined, it waits until the source is gone, then until that snapshot reads
+ * `available`, and returns its id; `null` when the source is already gone
+ * (nothing left to snapshot, as the caller's own not-found arm answers);
+ * `undefined` when not joinable, so the caller refuses: a delete taking no
+ * cdkd snapshot is never reported as one that did.
  */
 export async function joinInFlightPreDeleteDelete(opts: {
   readonly sourceId: string;
@@ -315,13 +370,16 @@ export async function joinInFlightPreDeleteDelete(opts: {
   if (state === undefined) return null;
   if (!opts.deletingStatuses.includes(lower(state.status) ?? '')) return undefined;
   const created = state.createdAt === undefined ? Number.NaN : new Date(state.createdAt).getTime();
-  const bound = Number.isNaN(created) ? undefined : created;
+  const freshFrom = Date.now() - PRE_DELETE_JOIN_WINDOW_MS;
   const snapshotId = await findCdkdFinalSnapshot({
     sourceId: opts.sourceId,
     resourceType: opts.resourceType,
     listPage: opts.listSnapshots,
-    generatedStatuses: bound === undefined ? IN_PROGRESS : IN_PROGRESS_OR_DONE,
-    createdAtOrAfter: bound === undefined ? undefined : new Date(bound),
+    finishedIsThisGeneration: (snapshot) => {
+      if (Number.isNaN(created) || snapshot.createdAt === undefined) return false;
+      const started = new Date(snapshot.createdAt).getTime();
+      return started >= created && started >= freshFrom;
+    },
   });
   if (snapshotId === undefined) return undefined;
   opts.logger.info(
@@ -347,7 +405,10 @@ export async function joinInFlightPreDeleteDelete(opts: {
       );
       now = { status: 'unknown', createdAt: undefined };
     }
-    if (now === undefined) return snapshotId;
+    if (now === undefined) {
+      await confirmSnapshotAvailable(opts, snapshotId, deadline);
+      return snapshotId;
+    }
     if (lower(now.status) === 'available') {
       throw new CdkdError(
         `The delete of ${opts.logicalId} (${opts.sourceId}) already under way stopped: the ${opts.noun} ` +
@@ -362,5 +423,52 @@ export async function joinInFlightPreDeleteDelete(opts: {
         'FINAL_SNAPSHOT_TIMEOUT'
       );
     }
+  }
+}
+
+/**
+ * After a joined pre-delete delete, the snapshot it followed must read
+ * `available` before the delete is reported done (a `creating` one may still
+ * fail). Polled through the same source listing.
+ */
+async function confirmSnapshotAvailable(
+  opts: {
+    readonly sourceId: string;
+    readonly logicalId: string;
+    readonly listSnapshots: (marker: string | undefined) => Promise<SnapshotPage>;
+    readonly stop?: (() => boolean) | undefined;
+  },
+  snapshotId: string,
+  deadline: number
+): Promise<void> {
+  for (;;) {
+    let status: string | undefined;
+    try {
+      let marker: string | undefined;
+      for (let page = 0; page < IN_FLIGHT_SNAPSHOT_MAX_PAGES && status === undefined; page++) {
+        const listed = await opts.listSnapshots(marker);
+        status = lower(listed.snapshots.find((s) => s.id === snapshotId)?.status);
+        marker = listed.marker;
+        if (marker === undefined || marker === '') break;
+      }
+    } catch {
+      status = 'unknown';
+    }
+    if (status === 'available') return;
+    if (status === undefined || (status !== 'creating' && status !== 'unknown')) {
+      throw new CdkdError(
+        `${opts.logicalId} (${opts.sourceId}) was deleted, but its final snapshot ${snapshotId} ` +
+          `reads '${status ?? 'absent'}', not 'available'. Check the snapshot before relying on it.`,
+        'FINAL_SNAPSHOT_FAILED'
+      );
+    }
+    if (Date.now() >= deadline || opts.stop?.() === true) {
+      throw new CdkdError(
+        `${opts.logicalId} (${opts.sourceId}) was deleted; its final snapshot ${snapshotId} did not ` +
+          `read 'available' before cdkd stopped waiting. Check the snapshot, then re-run.`,
+        'FINAL_SNAPSHOT_TIMEOUT'
+      );
+    }
+    await finalSnapshotDelays.sleep(PRE_DELETE_SNAPSHOT_POLL_INTERVAL_MS);
   }
 }

@@ -309,7 +309,8 @@ export async function createRedshiftFinalSnapshot(
       }
       const head = `Failed to create the final snapshot for ${logicalId} (${clusterId}) required by DeletionPolicy: Snapshot`;
       throw finalSnapshotFailure(
-        `${head}: ${failureSentence(logger, head, createError)} The cluster was NOT deleted.`,
+        `${head}: ${failureSentence(logger, head, createError)} The cluster was NOT deleted; ` +
+          `if it is busy, re-run once it reads available.`,
         createError
       );
     }
@@ -434,6 +435,7 @@ export async function createReplicationGroupFinalSnapshot(
   // snapshot would actually be created.
   let snapshotSource: { ReplicationGroupId: string } | { CacheClusterId: string };
   let deletingAtDescribe = false;
+  const groupMembers = new Set<string>();
   try {
     const described = await client.send(
       new DescribeReplicationGroupsCommand({ ReplicationGroupId: replicationGroupId })
@@ -445,6 +447,7 @@ export async function createReplicationGroupFinalSnapshot(
       );
       return null;
     }
+    for (const member of group.MemberClusters ?? []) groupMembers.add(member);
     if (group.Status === 'deleting') {
       // Its members may already be gone; the in-flight join below decides.
       deletingAtDescribe = true;
@@ -494,6 +497,7 @@ export async function createReplicationGroupFinalSnapshot(
             new DescribeReplicationGroupsCommand({ ReplicationGroupId: replicationGroupId })
           );
           const group = described.ReplicationGroups?.[0];
+          for (const member of group?.MemberClusters ?? []) groupMembers.add(member);
           return group === undefined
             ? undefined
             : { status: group.Status, createdAt: group.ReplicationGroupCreateTime };
@@ -518,6 +522,11 @@ export async function createReplicationGroupFinalSnapshot(
             id: snap.SnapshotName,
             status: snap.SnapshotStatus,
             createdAt: snap.NodeSnapshots?.[0]?.SnapshotCreateTime,
+            // Unfiltered, and cdkd's name prefix cuts the group id, so a
+            // sibling group's snapshot can share it: only one of THIS group.
+            sourceOk:
+              snap.ReplicationGroupId === replicationGroupId ||
+              (snap.CacheClusterId !== undefined && groupMembers.has(snap.CacheClusterId)),
           })),
           marker: page.Marker,
         };
@@ -527,7 +536,15 @@ export async function createReplicationGroupFinalSnapshot(
     });
   if (deletingAtDescribe) {
     // No snapshot call: a group already `deleting` cannot be snapshotted.
-    const joined = options.refuseUnsnapshottableState === true ? undefined : await joinRg();
+    if (options.refuseUnsnapshottableState === true) {
+      throw new CdkdError(
+        `Replication group ${replicationGroupId} (${logicalId}) is already being deleted and cannot ` +
+          `be snapshotted, and this delete of a replaced copy does not join a delete under way. ` +
+          `The replication group was NOT deleted by cdkd and its record is kept.`,
+        'FINAL_SNAPSHOT_FAILED'
+      );
+    }
+    const joined = await joinRg();
     if (joined !== undefined) return joined;
     throw new CdkdError(
       `Replication group ${replicationGroupId} (${logicalId}) is already being deleted, and not ` +
@@ -604,7 +621,8 @@ export async function createReplicationGroupFinalSnapshot(
       }
       const head = `Failed to create the final snapshot for ${logicalId} (${replicationGroupId}) required by DeletionPolicy: Snapshot`;
       throw finalSnapshotFailure(
-        `${head}: ${failureSentence(logger, head, createError)} The replication group was NOT deleted.`,
+        `${head}: ${failureSentence(logger, head, createError)} The replication group was NOT deleted; ` +
+          `if it is busy, re-run once it reads available.`,
         createError
       );
     }
