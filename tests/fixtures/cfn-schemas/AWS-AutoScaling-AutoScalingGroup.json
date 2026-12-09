@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::AutoScaling::AutoScalingGroup",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AutoScalingGroupARN",
     "AutoScalingGroupName",
@@ -862,6 +862,177 @@
       "interruptible-capacity-reservation",
       "on-demand",
       "on-demand-capacity-reservation"
+    ]
+  },
+  "closedObjectMembers": {
+    "AvailabilityZoneDistribution": [
+      "CapacityDistributionStrategy"
+    ],
+    "AvailabilityZoneImpairmentPolicy": [
+      "ImpairedZoneHealthCheckBehavior",
+      "ZonalShiftEnabled"
+    ],
+    "CapacityReservationSpecification": [
+      "CapacityReservationPreference",
+      "CapacityReservationTarget"
+    ],
+    "CapacityReservationSpecification.CapacityReservationTarget": [
+      "CapacityReservationIds",
+      "CapacityReservationResourceGroupArns"
+    ],
+    "InstanceLifecyclePolicy": [
+      "RetentionTriggers"
+    ],
+    "InstanceLifecyclePolicy.RetentionTriggers": [
+      "TerminateHookAbandon"
+    ],
+    "InstanceMaintenancePolicy": [
+      "MaxHealthyPercentage",
+      "MinHealthyPercentage"
+    ],
+    "LaunchTemplate": [
+      "LaunchTemplateId",
+      "LaunchTemplateName",
+      "Version"
+    ],
+    "LifecycleHookSpecificationList": [
+      "DefaultResult",
+      "HeartbeatTimeout",
+      "LifecycleHookName",
+      "LifecycleTransition",
+      "NotificationMetadata",
+      "NotificationTargetARN",
+      "RoleARN"
+    ],
+    "MetricsCollection": [
+      "Granularity",
+      "Metrics"
+    ],
+    "MixedInstancesPolicy": [
+      "InstancesDistribution",
+      "LaunchTemplate"
+    ],
+    "MixedInstancesPolicy.InstancesDistribution": [
+      "DistributionSegments",
+      "OnDemandAllocationStrategy",
+      "OnDemandBaseCapacity",
+      "OnDemandPercentageAboveBaseCapacity",
+      "SpotAllocationStrategy",
+      "SpotInstancePools",
+      "SpotMaxPrice"
+    ],
+    "MixedInstancesPolicy.InstancesDistribution.DistributionSegments": [
+      "TargetCapacityTypes"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate": [
+      "LaunchTemplateSpecification",
+      "Overrides"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.LaunchTemplateSpecification": [
+      "LaunchTemplateId",
+      "LaunchTemplateName",
+      "Version"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides": [
+      "ImageId",
+      "InstanceRequirements",
+      "InstanceType",
+      "LaunchTemplateSpecification",
+      "WeightedCapacity"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements": [
+      "AcceleratorCount",
+      "AcceleratorManufacturers",
+      "AcceleratorNames",
+      "AcceleratorTotalMemoryMiB",
+      "AcceleratorTypes",
+      "AllowedInstanceTypes",
+      "BareMetal",
+      "BaselineEbsBandwidthMbps",
+      "BaselinePerformanceFactors",
+      "BurstablePerformance",
+      "CpuManufacturers",
+      "ExcludedInstanceTypes",
+      "InstanceGenerations",
+      "LocalStorage",
+      "LocalStorageTypes",
+      "MaxSpotPriceAsPercentageOfOptimalOnDemandPrice",
+      "MemoryGiBPerVCpu",
+      "MemoryMiB",
+      "NetworkBandwidthGbps",
+      "NetworkInterfaceCount",
+      "OnDemandMaxPricePercentageOverLowestPrice",
+      "RequireHibernateSupport",
+      "SpotMaxPricePercentageOverLowestPrice",
+      "TotalLocalStorageGB",
+      "VCpuCount"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorCount": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorTotalMemoryMiB": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselineEbsBandwidthMbps": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors": [
+      "Cpu"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors.Cpu": [
+      "References"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors.Cpu.References": [
+      "InstanceFamily"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryGiBPerVCpu": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryMiB": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkBandwidthGbps": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkInterfaceCount": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.TotalLocalStorageGB": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.VCpuCount": [
+      "Max",
+      "Min"
+    ],
+    "MixedInstancesPolicy.LaunchTemplate.Overrides.LaunchTemplateSpecification": [
+      "LaunchTemplateId",
+      "LaunchTemplateName",
+      "Version"
+    ],
+    "NotificationConfiguration": [
+      "NotificationTypes",
+      "TopicARN"
+    ],
+    "NotificationConfigurations": [
+      "NotificationTypes",
+      "TopicARN"
+    ],
+    "Tags": [
+      "Key",
+      "PropagateAtLaunch",
+      "Value"
+    ],
+    "TrafficSources": [
+      "Identifier",
+      "Type"
     ]
   }
 }

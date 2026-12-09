@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGateway::Stage",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AccessLogSetting",
     "CacheClusterEnabled",
@@ -194,5 +194,33 @@
     "Tags[].Value": "string",
     "TracingEnabled": "boolean",
     "Variables": "object"
+  },
+  "closedObjectMembers": {
+    "AccessLogSetting": [
+      "DestinationArn",
+      "Format"
+    ],
+    "CanarySetting": [
+      "DeploymentId",
+      "PercentTraffic",
+      "StageVariableOverrides",
+      "UseStageCache"
+    ],
+    "MethodSettings": [
+      "CacheDataEncrypted",
+      "CacheTtlInSeconds",
+      "CachingEnabled",
+      "DataTraceEnabled",
+      "HttpMethod",
+      "LoggingLevel",
+      "MetricsEnabled",
+      "ResourcePath",
+      "ThrottlingBurstLimit",
+      "ThrottlingRateLimit"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

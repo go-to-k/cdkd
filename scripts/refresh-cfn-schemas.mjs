@@ -52,6 +52,9 @@ import AdmZip from 'adm-zip';
 // `gen:cfn-schemas-from-zip` task passes. Duplicating the parser in plain JS
 // instead would re-open the two-spellings drift this import exists to close.
 import { parseCreateOnlyPropertyPointers } from '../src/provisioning/create-only-paths.ts';
+// Same reason (issue #7944): the nested undeclared-member pre-flight confirms
+// a snapshot hit against the live schema with this function.
+import { extractClosedObjectMembers } from '../src/provisioning/closed-object-members.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
@@ -1127,6 +1130,7 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
   const propertyShapes = extractPropertyShapes(schemaJson);
   const { propertyTypes, propertyEnums } = extractPropertyTypes(schemaJson);
   const conditionalCreateOnlyPropertyPaths = extractConditionalCreateOnlyPropertyPaths(schemaJson);
+  const closedObjectMembers = extractClosedObjectMembers(JSON.parse(schemaJson)) ?? {};
   return {
     resourceType,
     generatedAt,
@@ -1167,6 +1171,10 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
     // harness checks every property bag against. Same omit-when-empty rule.
     ...(Object.keys(propertyTypes).length > 0 ? { propertyTypes } : {}),
     ...(Object.keys(propertyEnums).length > 0 ? { propertyEnums } : {}),
+    // The per-PATH member lists of CLOSED nested objects (issue #7944), read
+    // by the deploy pre-flight through `scripts/gen-closed-object-members.ts`.
+    // Same omit-when-empty rule.
+    ...(Object.keys(closedObjectMembers).length > 0 ? { closedObjectMembers } : {}),
   };
 }
 

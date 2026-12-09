@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Glue::Table",
-  "generatedAt": "2026-10-08",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CatalogId",
     "DatabaseName",
@@ -573,5 +573,137 @@
     "TableInput.ViewDefinition.SubObjects[]": "string",
     "TableInput.ViewExpandedText": "string",
     "TableInput.ViewOriginalText": "string"
+  },
+  "closedObjectMembers": {
+    "OpenTableFormatInput": [
+      "IcebergInput"
+    ],
+    "OpenTableFormatInput.IcebergInput": [
+      "IcebergTableInput",
+      "MetadataOperation",
+      "Version"
+    ],
+    "OpenTableFormatInput.IcebergInput.IcebergTableInput": [
+      "Location",
+      "PartitionSpec",
+      "Properties",
+      "Schema",
+      "WriteOrder"
+    ],
+    "OpenTableFormatInput.IcebergInput.IcebergTableInput.PartitionSpec": [
+      "Fields",
+      "SpecId"
+    ],
+    "OpenTableFormatInput.IcebergInput.IcebergTableInput.PartitionSpec.Fields": [
+      "FieldId",
+      "Name",
+      "SourceId",
+      "Transform"
+    ],
+    "OpenTableFormatInput.IcebergInput.IcebergTableInput.Schema": [
+      "Fields",
+      "IdentifierFieldIds",
+      "SchemaId",
+      "Type"
+    ],
+    "OpenTableFormatInput.IcebergInput.IcebergTableInput.Schema.Fields": [
+      "Doc",
+      "Id",
+      "Name",
+      "Required",
+      "Type"
+    ],
+    "OpenTableFormatInput.IcebergInput.IcebergTableInput.WriteOrder": [
+      "Fields",
+      "OrderId"
+    ],
+    "OpenTableFormatInput.IcebergInput.IcebergTableInput.WriteOrder.Fields": [
+      "Direction",
+      "NullOrder",
+      "SourceId",
+      "Transform"
+    ],
+    "TableInput": [
+      "Description",
+      "Name",
+      "Owner",
+      "Parameters",
+      "PartitionKeys",
+      "Retention",
+      "StorageDescriptor",
+      "TableType",
+      "TargetTable",
+      "ViewDefinition",
+      "ViewExpandedText",
+      "ViewOriginalText"
+    ],
+    "TableInput.PartitionKeys": [
+      "Comment",
+      "Name",
+      "Type"
+    ],
+    "TableInput.StorageDescriptor": [
+      "BucketColumns",
+      "Columns",
+      "Compressed",
+      "InputFormat",
+      "Location",
+      "NumberOfBuckets",
+      "OutputFormat",
+      "Parameters",
+      "SchemaReference",
+      "SerdeInfo",
+      "SkewedInfo",
+      "SortColumns",
+      "StoredAsSubDirectories"
+    ],
+    "TableInput.StorageDescriptor.Columns": [
+      "Comment",
+      "Name",
+      "Type"
+    ],
+    "TableInput.StorageDescriptor.SchemaReference": [
+      "SchemaId",
+      "SchemaVersionId",
+      "SchemaVersionNumber"
+    ],
+    "TableInput.StorageDescriptor.SchemaReference.SchemaId": [
+      "RegistryName",
+      "SchemaArn",
+      "SchemaName"
+    ],
+    "TableInput.StorageDescriptor.SerdeInfo": [
+      "Name",
+      "Parameters",
+      "SerializationLibrary"
+    ],
+    "TableInput.StorageDescriptor.SkewedInfo": [
+      "SkewedColumnNames",
+      "SkewedColumnValueLocationMaps",
+      "SkewedColumnValues"
+    ],
+    "TableInput.StorageDescriptor.SortColumns": [
+      "Column",
+      "SortOrder"
+    ],
+    "TableInput.TargetTable": [
+      "CatalogId",
+      "DatabaseName",
+      "Name",
+      "Region"
+    ],
+    "TableInput.ViewDefinition": [
+      "Definer",
+      "IsProtected",
+      "Representations",
+      "SubObjects"
+    ],
+    "TableInput.ViewDefinition.Representations": [
+      "Dialect",
+      "DialectVersion",
+      "ValidationConnection",
+      "ViewExpandedText",
+      "ViewOriginalText"
+    ]
   }
 }

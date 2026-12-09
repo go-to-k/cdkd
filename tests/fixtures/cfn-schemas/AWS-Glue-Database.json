@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Glue::Database",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CatalogId",
     "DatabaseInput",
@@ -125,5 +125,32 @@
     "DatabaseInput.TargetDatabase.DatabaseName": "string",
     "DatabaseInput.TargetDatabase.Region": "string",
     "DatabaseName": "string"
+  },
+  "closedObjectMembers": {
+    "DatabaseInput": [
+      "CreateTableDefaultPermissions",
+      "Description",
+      "FederatedDatabase",
+      "LocationUri",
+      "Name",
+      "Parameters",
+      "TargetDatabase"
+    ],
+    "DatabaseInput.CreateTableDefaultPermissions": [
+      "Permissions",
+      "Principal"
+    ],
+    "DatabaseInput.CreateTableDefaultPermissions.Principal": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "DatabaseInput.FederatedDatabase": [
+      "ConnectionName",
+      "Identifier"
+    ],
+    "DatabaseInput.TargetDatabase": [
+      "CatalogId",
+      "DatabaseName",
+      "Region"
+    ]
   }
 }

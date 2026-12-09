@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Lambda::EventSourceMapping",
-  "generatedAt": "2026-09-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AmazonManagedKafkaEventSourceConfig",
     "BatchSize",
@@ -485,6 +485,88 @@
       "VIRTUAL_HOST",
       "VPC_SECURITY_GROUP",
       "VPC_SUBNET"
+    ]
+  },
+  "closedObjectMembers": {
+    "AmazonManagedKafkaEventSourceConfig": [
+      "ConsumerGroupId",
+      "SchemaRegistryConfig"
+    ],
+    "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig": [
+      "AccessConfigs",
+      "EventRecordFormat",
+      "SchemaRegistryURI",
+      "SchemaValidationConfigs"
+    ],
+    "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs": [
+      "Type",
+      "URI"
+    ],
+    "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs": [
+      "Attribute"
+    ],
+    "DestinationConfig": [
+      "OnFailure"
+    ],
+    "DestinationConfig.OnFailure": [
+      "Destination"
+    ],
+    "DocumentDBEventSourceConfig": [
+      "CollectionName",
+      "DatabaseName",
+      "FullDocument"
+    ],
+    "FilterCriteria": [
+      "Filters"
+    ],
+    "FilterCriteria.Filters": [
+      "Pattern"
+    ],
+    "LoggingConfig": [
+      "SystemLogLevel"
+    ],
+    "MetricsConfig": [
+      "Metrics"
+    ],
+    "ProvisionedPollerConfig": [
+      "MaximumPollers",
+      "MinimumPollers",
+      "PollerGroupName"
+    ],
+    "ScalingConfig": [
+      "MaximumConcurrency"
+    ],
+    "SelfManagedEventSource": [
+      "Endpoints"
+    ],
+    "SelfManagedEventSource.Endpoints": [
+      "KafkaBootstrapServers"
+    ],
+    "SelfManagedKafkaEventSourceConfig": [
+      "ConsumerGroupId",
+      "ConsumptionMode",
+      "SchemaRegistryConfig"
+    ],
+    "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig": [
+      "AccessConfigs",
+      "EventRecordFormat",
+      "SchemaRegistryURI",
+      "SchemaValidationConfigs"
+    ],
+    "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs": [
+      "Type",
+      "URI"
+    ],
+    "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs": [
+      "Attribute"
+    ],
+    "SourceAccessConfigurations": [
+      "Type",
+      "URI"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

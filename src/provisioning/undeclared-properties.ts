@@ -1,6 +1,8 @@
 /**
  * Pre-flight rule: a resource must not declare a top-level property its type
  * does not have (issue [#7573](https://github.com/go-to-k/cdkd/issues/7573)).
+ * Its nested half, a member a closed nested object does not have, lives in
+ * `nested-undeclared-properties.ts` (#7944) and is refused in the same error.
  *
  * CloudFormation refuses such a template at change-set creation
  * (`Unsupported property [Tags]`), before any handler runs. cdkd accepted it:
@@ -61,14 +63,24 @@ import {
   CFN_ACCEPTED_UNDECLARED,
   CFN_ENFORCED_UNDECLARED_TYPES,
 } from './undeclared-properties-measured.js';
+import {
+  confirmNestedUndeclaredMembers,
+  findNestedUndeclaredMembers,
+  liveRegistryClosedObjects,
+  type LiveClosedObjects,
+  type NestedUndeclaredCandidate,
+} from './nested-undeclared-properties.js';
 
 export { CFN_ACCEPTED_UNDECLARED, CFN_ENFORCED_UNDECLARED_TYPES };
 
-/** One resource declaring one or more top-level properties its type lacks. */
+/** One resource declaring one or more properties its type lacks. */
 export interface UndeclaredPropertyViolation {
   readonly logicalId: string;
   readonly resourceType: string;
-  /** The undeclared keys, sorted. */
+  /**
+   * The undeclared top-level keys, sorted, then any nested members by
+   * template path (`RecordSets[0].AZAffinity`, #7944).
+   */
   readonly properties: readonly string[];
 }
 
@@ -196,9 +208,11 @@ function errorName(error: unknown): string {
 
 /**
  * Refuse, before this stack writes anything, every resource declaring a
- * top-level property its type does not have (see the module header). One
- * error for all of them, like the other pre-flight checks. A nested child is
- * checked when its own deploy starts, after its parent's earlier rows.
+ * top-level property its type does not have (see the module header), or a
+ * nested member its closed schema object does not have
+ * (`nested-undeclared-properties.ts`, #7944). One error for all of them, like
+ * the other pre-flight checks. A nested child is checked when its own deploy
+ * starts, after its parent's earlier rows.
  */
 export async function validateUndeclaredProperties(
   resources: Iterable<{
@@ -210,16 +224,53 @@ export async function validateUndeclaredProperties(
   allowedKeys: ReadonlySet<string>,
   liveSchemaProperties: LiveSchemaProperties = liveRegistrySchemaProperties,
   /** What the refusal left undone; `cdkd import` names its state write (#7590). */
-  outcome = 'nothing was deployed'
+  outcome = 'nothing was deployed',
+  liveClosedObjects: LiveClosedObjects = liveRegistryClosedObjects
 ): Promise<void> {
   const candidates: UndeclaredPropertyViolation[] = [];
+  const nestedCandidates: NestedUndeclaredCandidate[] = [];
+  /** Template order, so the error lists resources as the template does. */
+  const order: string[] = [];
   for (const { logicalId, resourceType, properties } of resources) {
+    order.push(logicalId);
     const found = findUndeclaredProperties(resourceType, properties, conditions, allowedKeys);
     if (found.length > 0) candidates.push({ logicalId, resourceType, properties: found });
+    const nested = findNestedUndeclaredMembers(resourceType, properties, conditions);
+    if (nested.length > 0) nestedCandidates.push({ logicalId, resourceType, members: nested });
   }
-  if (candidates.length === 0) return;
-  const confirmed = await confirmUndeclaredProperties(candidates, liveSchemaProperties);
-  if (confirmed.length > 0) throw new Error(buildUndeclaredPropertiesMessage(confirmed, outcome));
+  if (candidates.length === 0 && nestedCandidates.length === 0) return;
+  const [confirmed, confirmedNested] = await Promise.all([
+    candidates.length > 0 ? confirmUndeclaredProperties(candidates, liveSchemaProperties) : [],
+    nestedCandidates.length > 0
+      ? confirmNestedUndeclaredMembers(nestedCandidates, liveClosedObjects)
+      : [],
+  ]);
+  const violations = mergeViolations(confirmed, confirmedNested).sort(
+    (a, b) => order.indexOf(a.logicalId) - order.indexOf(b.logicalId)
+  );
+  if (violations.length > 0) throw new Error(buildUndeclaredPropertiesMessage(violations, outcome));
+}
+
+/**
+ * One violation per resource: its top-level keys first, then its nested
+ * members by template path (`RecordSets[0].AZAffinity`).
+ */
+function mergeViolations(
+  topLevel: readonly UndeclaredPropertyViolation[],
+  nested: readonly NestedUndeclaredCandidate[]
+): UndeclaredPropertyViolation[] {
+  const byId = new Map<string, UndeclaredPropertyViolation>();
+  for (const v of topLevel) byId.set(v.logicalId, v);
+  for (const n of nested) {
+    const paths = n.members.map((m) => m.display);
+    const prior = byId.get(n.logicalId);
+    byId.set(n.logicalId, {
+      logicalId: n.logicalId,
+      resourceType: n.resourceType,
+      properties: [...(prior?.properties ?? []), ...paths],
+    });
+  }
+  return [...byId.values()];
 }
 
 /** The aggregated refusal for every confirmed violation. */

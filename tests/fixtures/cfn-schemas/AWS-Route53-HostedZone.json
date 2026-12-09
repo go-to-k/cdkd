@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Route53::HostedZone",
-  "generatedAt": "2026-11-20",
+  "generatedAt": "2026-12-09",
   "properties": [
     "DelegationSetId",
     "HostedZoneConfig",
@@ -221,6 +221,37 @@
     "HostedZoneFeatures.ChangeHistory.Status": [
       "DISABLED",
       "ENABLED"
+    ]
+  },
+  "closedObjectMembers": {
+    "HostedZoneConfig": [
+      "Comment",
+      "HostedZoneTier"
+    ],
+    "HostedZoneFeatures": [
+      "ChangeGuardrails",
+      "ChangeHistory",
+      "EnableAcceleratedRecovery",
+      "EnablePublicDNSFallback"
+    ],
+    "HostedZoneFeatures.ChangeGuardrails": [
+      "Name",
+      "Status"
+    ],
+    "HostedZoneFeatures.ChangeHistory": [
+      "RetentionStartsAt",
+      "Status"
+    ],
+    "HostedZoneTags": [
+      "Key",
+      "Value"
+    ],
+    "QueryLoggingConfig": [
+      "CloudWatchLogsLogGroupArn"
+    ],
+    "VPCs": [
+      "VPCId",
+      "VPCRegion"
     ]
   }
 }

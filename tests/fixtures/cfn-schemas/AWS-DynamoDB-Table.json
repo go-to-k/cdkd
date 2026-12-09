@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::DynamoDB::Table",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "AttributeDefinitions",
@@ -762,6 +762,147 @@
     "VectorIndexes[].SearchSchema[].SearchSchemaElementType": [
       "HASH",
       "INLINE_FILTER"
+    ]
+  },
+  "closedObjectMembers": {
+    "AttributeDefinitions": [
+      "AttributeName",
+      "AttributeType"
+    ],
+    "ContributorInsightsSpecification": [
+      "Enabled",
+      "Mode"
+    ],
+    "GlobalSecondaryIndexes": [
+      "ContributorInsightsSpecification",
+      "IndexName",
+      "KeySchema",
+      "OnDemandThroughput",
+      "Projection",
+      "ProvisionedThroughput",
+      "WarmThroughput"
+    ],
+    "GlobalSecondaryIndexes.ContributorInsightsSpecification": [
+      "Enabled",
+      "Mode"
+    ],
+    "GlobalSecondaryIndexes.KeySchema": [
+      "AttributeName",
+      "KeyType"
+    ],
+    "GlobalSecondaryIndexes.OnDemandThroughput": [
+      "MaxReadRequestUnits",
+      "MaxWriteRequestUnits"
+    ],
+    "GlobalSecondaryIndexes.Projection": [
+      "NonKeyAttributes",
+      "ProjectionType"
+    ],
+    "GlobalSecondaryIndexes.ProvisionedThroughput": [
+      "ReadCapacityUnits",
+      "WriteCapacityUnits"
+    ],
+    "GlobalSecondaryIndexes.WarmThroughput": [
+      "ReadUnitsPerSecond",
+      "WriteUnitsPerSecond"
+    ],
+    "ImportSourceSpecification": [
+      "InputCompressionType",
+      "InputFormat",
+      "InputFormatOptions",
+      "S3BucketSource"
+    ],
+    "ImportSourceSpecification.InputFormatOptions": [
+      "Csv"
+    ],
+    "ImportSourceSpecification.InputFormatOptions.Csv": [
+      "Delimiter",
+      "HeaderList"
+    ],
+    "ImportSourceSpecification.S3BucketSource": [
+      "S3Bucket",
+      "S3BucketOwner",
+      "S3KeyPrefix"
+    ],
+    "KinesisStreamSpecification": [
+      "ApproximateCreationDateTimePrecision",
+      "StreamArn"
+    ],
+    "LocalSecondaryIndexes": [
+      "IndexName",
+      "KeySchema",
+      "Projection"
+    ],
+    "LocalSecondaryIndexes.KeySchema": [
+      "AttributeName",
+      "KeyType"
+    ],
+    "LocalSecondaryIndexes.Projection": [
+      "NonKeyAttributes",
+      "ProjectionType"
+    ],
+    "OnDemandThroughput": [
+      "MaxReadRequestUnits",
+      "MaxWriteRequestUnits"
+    ],
+    "PointInTimeRecoverySpecification": [
+      "PointInTimeRecoveryEnabled",
+      "RecoveryPeriodInDays"
+    ],
+    "ProvisionedThroughput": [
+      "ReadCapacityUnits",
+      "WriteCapacityUnits"
+    ],
+    "ResourcePolicy": [
+      "PolicyDocument"
+    ],
+    "SSESpecification": [
+      "KMSMasterKeyId",
+      "SSEEnabled",
+      "SSEType"
+    ],
+    "StreamSpecification": [
+      "ResourcePolicy",
+      "StreamViewType",
+      "Tags"
+    ],
+    "StreamSpecification.ResourcePolicy": [
+      "PolicyDocument"
+    ],
+    "StreamSpecification.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "TimeToLiveSpecification": [
+      "AttributeName",
+      "Enabled"
+    ],
+    "VectorIndexes": [
+      "Dimensions",
+      "DistanceFunction",
+      "IndexName",
+      "Projection",
+      "SearchSchema",
+      "VectorAttribute"
+    ],
+    "VectorIndexes.Projection": [
+      "NonKeyAttributes",
+      "ProjectionType"
+    ],
+    "VectorIndexes.SearchSchema": [
+      "AttributeName",
+      "SearchSchemaElementType"
+    ],
+    "VectorIndexes.VectorAttribute": [
+      "AttributeName"
+    ],
+    "WarmThroughput": [
+      "ReadUnitsPerSecond",
+      "WriteUnitsPerSecond"
     ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Logs::DeliverySource",
-  "generatedAt": "2026-11-18",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "DeliverySourceConfiguration",
@@ -105,6 +105,12 @@
     ],
     "StatusReason": [
       "RESOURCE_DELETED"
+    ]
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

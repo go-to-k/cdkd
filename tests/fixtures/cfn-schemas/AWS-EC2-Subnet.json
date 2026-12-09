@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EC2::Subnet",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AssignIpv6AddressOnCreation",
     "AvailabilityZone",
@@ -191,5 +191,19 @@
     "Tags[].Key": "string",
     "Tags[].Value": "string",
     "VpcId": "string"
+  },
+  "closedObjectMembers": {
+    "BlockPublicAccessStates": [
+      "InternetGatewayBlockMode"
+    ],
+    "PrivateDnsNameOptionsOnLaunch": [
+      "EnableResourceNameDnsAAAARecord",
+      "EnableResourceNameDnsARecord",
+      "HostnameType"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

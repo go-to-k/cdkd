@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGateway::Deployment",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "DeploymentCanarySettings",
     "DeploymentId",
@@ -247,5 +247,58 @@
     "StageDescription.TracingEnabled": "boolean",
     "StageDescription.Variables": "object",
     "StageName": "string"
+  },
+  "closedObjectMembers": {
+    "DeploymentCanarySettings": [
+      "PercentTraffic",
+      "StageVariableOverrides",
+      "UseStageCache"
+    ],
+    "StageDescription": [
+      "AccessLogSetting",
+      "CacheClusterEnabled",
+      "CacheClusterSize",
+      "CacheDataEncrypted",
+      "CacheTtlInSeconds",
+      "CachingEnabled",
+      "CanarySetting",
+      "ClientCertificateId",
+      "DataTraceEnabled",
+      "Description",
+      "DocumentationVersion",
+      "LoggingLevel",
+      "MethodSettings",
+      "MetricsEnabled",
+      "Tags",
+      "ThrottlingBurstLimit",
+      "ThrottlingRateLimit",
+      "TracingEnabled",
+      "Variables"
+    ],
+    "StageDescription.AccessLogSetting": [
+      "DestinationArn",
+      "Format"
+    ],
+    "StageDescription.CanarySetting": [
+      "PercentTraffic",
+      "StageVariableOverrides",
+      "UseStageCache"
+    ],
+    "StageDescription.MethodSettings": [
+      "CacheDataEncrypted",
+      "CacheTtlInSeconds",
+      "CachingEnabled",
+      "DataTraceEnabled",
+      "HttpMethod",
+      "LoggingLevel",
+      "MetricsEnabled",
+      "ResourcePath",
+      "ThrottlingBurstLimit",
+      "ThrottlingRateLimit"
+    ],
+    "StageDescription.Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

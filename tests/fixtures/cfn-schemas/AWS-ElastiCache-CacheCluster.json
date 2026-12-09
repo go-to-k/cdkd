@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ElastiCache::CacheCluster",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AZMode",
     "AutoMinorVersionUpgrade",
@@ -284,5 +284,35 @@
     "TransitEncryptionEnabled": "boolean",
     "VpcSecurityGroupIds": "array",
     "VpcSecurityGroupIds[]": "string"
+  },
+  "closedObjectMembers": {
+    "ConfigurationEndpoint": [
+      "Address",
+      "Port"
+    ],
+    "LogDeliveryConfigurations": [
+      "DestinationDetails",
+      "DestinationType",
+      "LogFormat",
+      "LogType"
+    ],
+    "LogDeliveryConfigurations.DestinationDetails": [
+      "CloudWatchLogsDetails",
+      "KinesisFirehoseDetails"
+    ],
+    "LogDeliveryConfigurations.DestinationDetails.CloudWatchLogsDetails": [
+      "LogGroup"
+    ],
+    "LogDeliveryConfigurations.DestinationDetails.KinesisFirehoseDetails": [
+      "DeliveryStream"
+    ],
+    "RedisEndpoint": [
+      "Address",
+      "Port"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::S3::Bucket",
-  "generatedAt": "2026-11-30",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AbacStatus",
     "AccelerateConfiguration",
@@ -1956,6 +1956,404 @@
     "WebsiteConfiguration.RoutingRules[].RedirectRule.Protocol": [
       "http",
       "https"
+    ]
+  },
+  "closedObjectMembers": {
+    "AccelerateConfiguration": [
+      "AccelerationStatus"
+    ],
+    "AnalyticsConfigurations": [
+      "Id",
+      "Prefix",
+      "StorageClassAnalysis",
+      "TagFilters"
+    ],
+    "AnalyticsConfigurations.StorageClassAnalysis": [
+      "DataExport"
+    ],
+    "AnalyticsConfigurations.StorageClassAnalysis.DataExport": [
+      "Destination",
+      "OutputSchemaVersion"
+    ],
+    "AnalyticsConfigurations.StorageClassAnalysis.DataExport.Destination": [
+      "BucketAccountId",
+      "BucketArn",
+      "Format",
+      "Prefix"
+    ],
+    "AnalyticsConfigurations.TagFilters": [
+      "Key",
+      "Value"
+    ],
+    "BucketEncryption": [
+      "ServerSideEncryptionConfiguration"
+    ],
+    "BucketEncryption.ServerSideEncryptionConfiguration": [
+      "BlockedEncryptionTypes",
+      "BucketKeyEnabled",
+      "ServerSideEncryptionByDefault"
+    ],
+    "BucketEncryption.ServerSideEncryptionConfiguration.BlockedEncryptionTypes": [
+      "EncryptionType"
+    ],
+    "BucketEncryption.ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault": [
+      "KMSMasterKeyID",
+      "SSEAlgorithm"
+    ],
+    "CorsConfiguration": [
+      "CorsRules"
+    ],
+    "CorsConfiguration.CorsRules": [
+      "AllowedHeaders",
+      "AllowedMethods",
+      "AllowedOrigins",
+      "ExposedHeaders",
+      "Id",
+      "MaxAge"
+    ],
+    "IntelligentTieringConfigurations": [
+      "Id",
+      "Prefix",
+      "Status",
+      "TagFilters",
+      "Tierings"
+    ],
+    "IntelligentTieringConfigurations.TagFilters": [
+      "Key",
+      "Value"
+    ],
+    "IntelligentTieringConfigurations.Tierings": [
+      "AccessTier",
+      "Days"
+    ],
+    "InventoryConfigurations": [
+      "Destination",
+      "Enabled",
+      "Id",
+      "IncludedObjectVersions",
+      "OptionalFields",
+      "Prefix",
+      "ScheduleFrequency"
+    ],
+    "InventoryConfigurations.Destination": [
+      "BucketAccountId",
+      "BucketArn",
+      "Format",
+      "Prefix"
+    ],
+    "LifecycleConfiguration": [
+      "Rules",
+      "TransitionDefaultMinimumObjectSize"
+    ],
+    "LifecycleConfiguration.Rules": [
+      "AbortIncompleteMultipartUpload",
+      "ExpirationDate",
+      "ExpirationInDays",
+      "ExpiredObjectDeleteMarker",
+      "Id",
+      "NoncurrentVersionExpiration",
+      "NoncurrentVersionExpirationInDays",
+      "NoncurrentVersionTransition",
+      "NoncurrentVersionTransitions",
+      "ObjectSizeGreaterThan",
+      "ObjectSizeLessThan",
+      "Prefix",
+      "Status",
+      "TagFilters",
+      "Transition",
+      "Transitions"
+    ],
+    "LifecycleConfiguration.Rules.AbortIncompleteMultipartUpload": [
+      "DaysAfterInitiation"
+    ],
+    "LifecycleConfiguration.Rules.NoncurrentVersionExpiration": [
+      "NewerNoncurrentVersions",
+      "NoncurrentDays"
+    ],
+    "LifecycleConfiguration.Rules.NoncurrentVersionTransition": [
+      "NewerNoncurrentVersions",
+      "StorageClass",
+      "TransitionInDays"
+    ],
+    "LifecycleConfiguration.Rules.NoncurrentVersionTransitions": [
+      "NewerNoncurrentVersions",
+      "StorageClass",
+      "TransitionInDays"
+    ],
+    "LifecycleConfiguration.Rules.TagFilters": [
+      "Key",
+      "Value"
+    ],
+    "LifecycleConfiguration.Rules.Transition": [
+      "StorageClass",
+      "TransitionDate",
+      "TransitionInDays"
+    ],
+    "LifecycleConfiguration.Rules.Transitions": [
+      "StorageClass",
+      "TransitionDate",
+      "TransitionInDays"
+    ],
+    "LoggingConfiguration": [
+      "DestinationBucketName",
+      "LogFilePrefix",
+      "TargetObjectKeyFormat"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix": [
+      "PartitionDateSource"
+    ],
+    "MetadataConfiguration": [
+      "AnnotationTableConfiguration",
+      "Destination",
+      "InventoryTableConfiguration",
+      "JournalTableConfiguration"
+    ],
+    "MetadataConfiguration.AnnotationTableConfiguration": [
+      "ConfigurationState",
+      "EncryptionConfiguration",
+      "Role",
+      "TableArn",
+      "TableName"
+    ],
+    "MetadataConfiguration.AnnotationTableConfiguration.EncryptionConfiguration": [
+      "KmsKeyArn",
+      "SseAlgorithm"
+    ],
+    "MetadataConfiguration.Destination": [
+      "TableBucketArn",
+      "TableBucketType",
+      "TableNamespace"
+    ],
+    "MetadataConfiguration.InventoryTableConfiguration": [
+      "ConfigurationState",
+      "EncryptionConfiguration",
+      "TableArn",
+      "TableName"
+    ],
+    "MetadataConfiguration.InventoryTableConfiguration.EncryptionConfiguration": [
+      "KmsKeyArn",
+      "SseAlgorithm"
+    ],
+    "MetadataConfiguration.JournalTableConfiguration": [
+      "EncryptionConfiguration",
+      "RecordExpiration",
+      "TableArn",
+      "TableName"
+    ],
+    "MetadataConfiguration.JournalTableConfiguration.EncryptionConfiguration": [
+      "KmsKeyArn",
+      "SseAlgorithm"
+    ],
+    "MetadataConfiguration.JournalTableConfiguration.RecordExpiration": [
+      "Days",
+      "Expiration"
+    ],
+    "MetadataTableConfiguration": [
+      "S3TablesDestination"
+    ],
+    "MetadataTableConfiguration.S3TablesDestination": [
+      "TableArn",
+      "TableBucketArn",
+      "TableName",
+      "TableNamespace"
+    ],
+    "MetricsConfigurations": [
+      "AccessPointArn",
+      "Id",
+      "Prefix",
+      "TagFilters"
+    ],
+    "MetricsConfigurations.TagFilters": [
+      "Key",
+      "Value"
+    ],
+    "NotificationConfiguration": [
+      "EventBridgeConfiguration",
+      "LambdaConfigurations",
+      "QueueConfigurations",
+      "TopicConfigurations"
+    ],
+    "NotificationConfiguration.EventBridgeConfiguration": [
+      "EventBridgeEnabled"
+    ],
+    "NotificationConfiguration.LambdaConfigurations": [
+      "Event",
+      "Filter",
+      "Function"
+    ],
+    "NotificationConfiguration.LambdaConfigurations.Filter": [
+      "S3Key"
+    ],
+    "NotificationConfiguration.LambdaConfigurations.Filter.S3Key": [
+      "Rules"
+    ],
+    "NotificationConfiguration.LambdaConfigurations.Filter.S3Key.Rules": [
+      "Name",
+      "Value"
+    ],
+    "NotificationConfiguration.QueueConfigurations": [
+      "Event",
+      "Filter",
+      "Queue"
+    ],
+    "NotificationConfiguration.QueueConfigurations.Filter": [
+      "S3Key"
+    ],
+    "NotificationConfiguration.QueueConfigurations.Filter.S3Key": [
+      "Rules"
+    ],
+    "NotificationConfiguration.QueueConfigurations.Filter.S3Key.Rules": [
+      "Name",
+      "Value"
+    ],
+    "NotificationConfiguration.TopicConfigurations": [
+      "Event",
+      "Filter",
+      "Topic"
+    ],
+    "NotificationConfiguration.TopicConfigurations.Filter": [
+      "S3Key"
+    ],
+    "NotificationConfiguration.TopicConfigurations.Filter.S3Key": [
+      "Rules"
+    ],
+    "NotificationConfiguration.TopicConfigurations.Filter.S3Key.Rules": [
+      "Name",
+      "Value"
+    ],
+    "ObjectLockConfiguration": [
+      "ObjectLockEnabled",
+      "Rule"
+    ],
+    "ObjectLockConfiguration.Rule": [
+      "DefaultRetention"
+    ],
+    "ObjectLockConfiguration.Rule.DefaultRetention": [
+      "Days",
+      "DefaultEventHold",
+      "Mode",
+      "Years"
+    ],
+    "ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold": [
+      "Days",
+      "Years"
+    ],
+    "OwnershipControls": [
+      "Rules"
+    ],
+    "OwnershipControls.Rules": [
+      "ObjectOwnership"
+    ],
+    "PublicAccessBlockConfiguration": [
+      "BlockPublicAcls",
+      "BlockPublicPolicy",
+      "IgnorePublicAcls",
+      "RestrictPublicBuckets"
+    ],
+    "ReplicationConfiguration": [
+      "Role",
+      "Rules"
+    ],
+    "ReplicationConfiguration.Rules": [
+      "DeleteMarkerReplication",
+      "Destination",
+      "Filter",
+      "Id",
+      "Prefix",
+      "Priority",
+      "SourceSelectionCriteria",
+      "Status"
+    ],
+    "ReplicationConfiguration.Rules.DeleteMarkerReplication": [
+      "Status"
+    ],
+    "ReplicationConfiguration.Rules.Destination": [
+      "AccessControlTranslation",
+      "Account",
+      "Bucket",
+      "EncryptionConfiguration",
+      "Metrics",
+      "ReplicationTime",
+      "StorageClass"
+    ],
+    "ReplicationConfiguration.Rules.Destination.AccessControlTranslation": [
+      "Owner"
+    ],
+    "ReplicationConfiguration.Rules.Destination.EncryptionConfiguration": [
+      "ReplicaKmsKeyID"
+    ],
+    "ReplicationConfiguration.Rules.Destination.Metrics": [
+      "EventThreshold",
+      "Status"
+    ],
+    "ReplicationConfiguration.Rules.Destination.Metrics.EventThreshold": [
+      "Minutes"
+    ],
+    "ReplicationConfiguration.Rules.Destination.ReplicationTime": [
+      "Status",
+      "Time"
+    ],
+    "ReplicationConfiguration.Rules.Destination.ReplicationTime.Time": [
+      "Minutes"
+    ],
+    "ReplicationConfiguration.Rules.Filter": [
+      "And",
+      "Prefix",
+      "TagFilter"
+    ],
+    "ReplicationConfiguration.Rules.Filter.And": [
+      "Prefix",
+      "TagFilters"
+    ],
+    "ReplicationConfiguration.Rules.Filter.And.TagFilters": [
+      "Key",
+      "Value"
+    ],
+    "ReplicationConfiguration.Rules.Filter.TagFilter": [
+      "Key",
+      "Value"
+    ],
+    "ReplicationConfiguration.Rules.SourceSelectionCriteria": [
+      "ReplicaModifications",
+      "SseKmsEncryptedObjects"
+    ],
+    "ReplicationConfiguration.Rules.SourceSelectionCriteria.ReplicaModifications": [
+      "Status"
+    ],
+    "ReplicationConfiguration.Rules.SourceSelectionCriteria.SseKmsEncryptedObjects": [
+      "Status"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "VersioningConfiguration": [
+      "Status"
+    ],
+    "WebsiteConfiguration": [
+      "ErrorDocument",
+      "IndexDocument",
+      "RedirectAllRequestsTo",
+      "RoutingRules"
+    ],
+    "WebsiteConfiguration.RedirectAllRequestsTo": [
+      "HostName",
+      "Protocol"
+    ],
+    "WebsiteConfiguration.RoutingRules": [
+      "RedirectRule",
+      "RoutingRuleCondition"
+    ],
+    "WebsiteConfiguration.RoutingRules.RedirectRule": [
+      "HostName",
+      "HttpRedirectCode",
+      "Protocol",
+      "ReplaceKeyPrefixWith",
+      "ReplaceKeyWith"
+    ],
+    "WebsiteConfiguration.RoutingRules.RoutingRuleCondition": [
+      "HttpErrorCodeReturnedEquals",
+      "KeyPrefixEquals"
     ]
   }
 }

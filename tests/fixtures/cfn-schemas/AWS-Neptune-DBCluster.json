@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Neptune::DBCluster",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AssociatedRoles",
     "AvailabilityZones",
@@ -248,6 +248,20 @@
     "NetworkType": [
       "DUAL",
       "IPV4"
+    ]
+  },
+  "closedObjectMembers": {
+    "AssociatedRoles": [
+      "FeatureName",
+      "RoleArn"
+    ],
+    "ServerlessScalingConfiguration": [
+      "MaxCapacity",
+      "MinCapacity"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

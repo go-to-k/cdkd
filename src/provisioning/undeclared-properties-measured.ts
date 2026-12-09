@@ -176,3 +176,122 @@ export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroup',
   'AWS::Logs::LogGroup',
 ]);
+
+/**
+ * Types on which CloudFormation was MEASURED to refuse an undeclared member of
+ * a CLOSED nested object (us-east-1, 2026-12-10, issue #7944; read by
+ * `nested-undeclared-properties.ts`). One template per type put a bogus member
+ * in the first closed object of its schema:
+ *
+ * - 91 types: a CREATE change set (never executed) FAILED early validation
+ *   with `Unsupported property [<key>]` at the nested path
+ *   (`/Resources/R/Properties/<Prop>` or `/<Prop>/0`).
+ * - ECR Repository (all 5 closed paths) and ECS Cluster (all 7): the change
+ *   set was created, the CREATE failed before any API call with `Model
+ *   validation failed (#: extraneous key [<key>] is not permitted)`.
+ * - Route53 RecordSetGroup (`RecordSets[].AZAffinity` and
+ *   `RecordSets[].GeoLocation.<bogus>`): the CREATE failed with `Encountered
+ *   unsupported property <key>` before the hosted zone was looked up.
+ *
+ * Measured NOT enforced, so never checked: `AWS::Logs::LogGroup` (`Tags[0]`)
+ * and `AWS::EC2::SecurityGroup` (`SecurityGroupIngress[0]`) reached
+ * CREATE_COMPLETE, an event naming the extraneous key, as their top-level keys
+ * do ({@link CFN_IGNORED_UNDECLARED_TYPES}). A type with no closed nested
+ * object, or not listed here, is not checked until measured.
+ */
+export const CFN_ENFORCED_NESTED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
+  'AWS::ApiGateway::Authorizer',
+  'AWS::ApiGateway::Deployment',
+  'AWS::ApiGateway::RestApi',
+  'AWS::ApiGateway::Stage',
+  'AWS::ApiGatewayV2::Api',
+  'AWS::ApiGatewayV2::Authorizer',
+  'AWS::ApiGatewayV2::Integration',
+  'AWS::ApiGatewayV2::Stage',
+  'AWS::AppConfig::Environment',
+  'AWS::AppSync::DataSource',
+  'AWS::AppSync::GraphQLApi',
+  'AWS::AppSync::Resolver',
+  'AWS::AutoScaling::AutoScalingGroup',
+  'AWS::BedrockAgentCore::Evaluator',
+  'AWS::BedrockAgentCore::Runtime',
+  'AWS::CertificateManager::Certificate',
+  'AWS::CloudFront::CloudFrontOriginAccessIdentity',
+  'AWS::CloudFront::Distribution',
+  'AWS::CloudFront::OriginAccessControl',
+  'AWS::CloudTrail::Trail',
+  'AWS::CloudWatch::Alarm',
+  'AWS::CodeBuild::Project',
+  'AWS::CodeCommit::Repository',
+  'AWS::Cognito::UserPool',
+  'AWS::Connect::Instance',
+  'AWS::DLM::LifecyclePolicy',
+  'AWS::DocDB::DBInstance',
+  'AWS::DocDB::DBSubnetGroup',
+  'AWS::DynamoDB::GlobalTable',
+  'AWS::DynamoDB::Table',
+  'AWS::EC2::EIP',
+  'AWS::EC2::Instance',
+  'AWS::EC2::InternetGateway',
+  'AWS::EC2::NatGateway',
+  'AWS::EC2::NetworkAcl',
+  'AWS::EC2::NetworkAclEntry',
+  'AWS::EC2::RouteTable',
+  'AWS::EC2::Subnet',
+  'AWS::EC2::VPC',
+  'AWS::EC2::VPCEndpoint',
+  'AWS::ECR::Repository',
+  'AWS::ECS::Cluster',
+  'AWS::ElastiCache::CacheCluster',
+  'AWS::ElastiCache::SubnetGroup',
+  'AWS::ElasticLoadBalancingV2::LoadBalancer',
+  'AWS::ElasticLoadBalancingV2::TargetGroup',
+  'AWS::Events::EventBus',
+  'AWS::Events::Rule',
+  'AWS::Glue::Connection',
+  'AWS::Glue::Crawler',
+  'AWS::Glue::Database',
+  'AWS::Glue::Job',
+  'AWS::Glue::SecurityConfiguration',
+  'AWS::Glue::Table',
+  'AWS::Glue::Trigger',
+  'AWS::IAM::Group',
+  'AWS::IAM::Role',
+  'AWS::IAM::User',
+  'AWS::Kinesis::Stream',
+  'AWS::Kinesis::StreamConsumer',
+  'AWS::Lambda::EventInvokeConfig',
+  'AWS::Lambda::Function',
+  'AWS::Lambda::LayerVersion',
+  'AWS::Lambda::MicrovmImage',
+  'AWS::Lambda::NetworkConnector',
+  'AWS::Lambda::Url',
+  'AWS::Lambda::WebFunctionEndpoint',
+  'AWS::Lambda::WebFunctionRevision',
+  'AWS::Logs::Delivery',
+  'AWS::Logs::DeliveryDestination',
+  'AWS::Logs::DeliverySource',
+  'AWS::Neptune::DBCluster',
+  'AWS::Neptune::DBInstance',
+  'AWS::Neptune::DBSubnetGroup',
+  'AWS::Pipes::Pipe',
+  'AWS::RDS::DBCluster',
+  'AWS::RDS::DBInstance',
+  'AWS::RDS::DBProxyEndpoint',
+  'AWS::RDS::DBSubnetGroup',
+  'AWS::Route53::RecordSet',
+  'AWS::Route53::RecordSetGroup',
+  'AWS::S3::Bucket',
+  'AWS::S3Express::DirectoryBucket',
+  'AWS::S3Tables::Table',
+  'AWS::S3Tables::TableBucket',
+  'AWS::S3Vectors::VectorBucket',
+  'AWS::Scheduler::Schedule',
+  'AWS::SecretsManager::Secret',
+  'AWS::ServiceDiscovery::HttpNamespace',
+  'AWS::ServiceDiscovery::PrivateDnsNamespace',
+  'AWS::ServiceDiscovery::PublicDnsNamespace',
+  'AWS::ServiceDiscovery::Service',
+  'AWS::SNS::Topic',
+  'AWS::SQS::Queue',
+]);

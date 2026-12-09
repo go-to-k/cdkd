@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::DocDB::DBCluster",
-  "generatedAt": "2026-10-31",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AvailabilityZones",
     "BackupRetentionPeriod",
@@ -162,6 +162,16 @@
     ]
   },
   "nestedRequired": {
+    "ServerlessV2ScalingConfiguration": [
+      "MaxCapacity",
+      "MinCapacity"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "closedObjectMembers": {
     "ServerlessV2ScalingConfiguration": [
       "MaxCapacity",
       "MinCapacity"
