@@ -79,6 +79,11 @@ Minimal EC2 Instance deployment example for cdkd.
   As in CloudFormation, detailed monitoring is turned off and the other two keep their values.
   Phase 1e also drops `DisableApiTermination` (`CDKD_TEST_DAT=remove`). CloudFormation fails that
   update, so cdkd refuses it before any AWS call. Phase 1f declares `false` and Phase 1g declares `true` again; both are applied.
+- Removing `BlockDeviceMappings[].Ebs.DeleteOnTermination` (issue #7905). Phase 1g1
+  (`CDKD_TEST_DOT_7905=false`) turns `PublicInstance`'s `/dev/sdf` flag off in place. Phase 1g2
+  (`=remove`) drops the member and adds a marker tag. CloudFormation fails that update and keeps
+  `false`, so cdkd refuses it before any AWS call: no tag lands and the flag stays `false`.
+  Phase 1g3 declares `true` again, so the destroy deletes the volume.
 
 ## Deploy
 

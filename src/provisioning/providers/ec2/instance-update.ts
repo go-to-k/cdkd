@@ -48,6 +48,7 @@ import {
   ssmAssociationsAwsRefusal,
 } from './instance-support.js';
 import * as settle from './instance-settle-wait.js';
+import { planDeleteOnTerminationFlips } from './instance-delete-on-termination.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 export async function updateInstance(
@@ -337,7 +338,9 @@ export async function updateInstanceSecurityProps(
  *    the instance gets its VPC's `default` group. (Without a `SubnetId`
  *    CloudFormation replaces; the replacement rule routes that.)
  *  - `BlockDeviceMappings`: only a `DeleteOnTermination` change is in place;
- *    everything else is routed to replacement.
+ *    everything else is routed to replacement. A removed
+ *    `DeleteOnTermination` FAILS the update (go-to-k/cdkd#7905), so it is
+ *    refused; see `planDeleteOnTerminationFlips`.
  *  - `InstanceInitiatedShutdownBehavior` (go-to-k/cdkd#5630, measured
  *    2026-11-04): in place, no interruption; a removal FAILS the update, so
  *    it is refused here.
@@ -750,7 +753,8 @@ export function planInstanceMemberUpdates(
 
   // BlockDeviceMappings: only a DeleteOnTermination-only change reaches an
   // in-place update; anything else the replacement rule routes away, and
-  // what is left here (a readback bag, a direct call) has no API.
+  // what is left here (a readback bag, a direct call) has no API. An omitted
+  // member is never sent as a default (go-to-k/cdkd#7905).
   const beforeBdm = previousProperties['BlockDeviceMappings'];
   const afterBdm = properties['BlockDeviceMappings'];
   if (
@@ -759,19 +763,12 @@ export function planInstanceMemberUpdates(
       context.changedProperties.has('BlockDeviceMappings')) &&
     blockDeviceMappingsDifferOnlyInDeleteOnTermination(beforeBdm, afterBdm)
   ) {
-    const flips: Array<{ DeviceName: string; DeleteOnTermination: boolean }> = [];
-    (afterBdm as Array<Record<string, unknown>>).forEach((m, i) => {
-      const before = (beforeBdm as Array<Record<string, unknown>>)[i];
-      const read = (x: Record<string, unknown> | undefined): boolean | undefined => {
-        const ebs = x?.['Ebs'] as Record<string, unknown> | undefined;
-        if (ebs === undefined || ebs === null) return undefined;
-        return this.coerceBool(ebs['DeleteOnTermination']) ?? true;
-      };
-      const want = read(m);
-      if (want !== undefined && want !== read(before) && typeof m['DeviceName'] === 'string') {
-        flips.push({ DeviceName: m['DeviceName'], DeleteOnTermination: want });
-      }
-    });
+    const flips = planDeleteOnTerminationFlips(
+      afterBdm as unknown[],
+      beforeBdm as unknown[],
+      context,
+      { logicalId, physicalId, resourceType, warn: (m) => this.logger.warn(m) }
+    );
     if (flips.length > 0) plan.deleteOnTermination = flips;
   }
 

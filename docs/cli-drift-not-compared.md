@@ -239,6 +239,7 @@ of the report.
 | An ELBv2 attribute AWS stopped returning | AWS changes that set on its own. |
 | A name with the stack-name prefix | It is the same name. |
 | An IAM user's `PasswordResetRequired` cleared where the template sets `true` | IAM clears it when the user sets a new password at sign-in. The reverse is still drift. |
+| An IAM user's `PasswordResetRequired` where the template's `LoginProfile` does not set it | The template does not manage it: a deploy leaves it as it is, as CloudFormation does, and IAM clears it at sign-in. |
 
 ### Keys recorded empty
 
