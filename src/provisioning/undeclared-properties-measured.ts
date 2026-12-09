@@ -18,18 +18,35 @@
  *
  * Measured NOT enforced, so never checked: `AWS::Logs::LogGroup` and
  * `AWS::EC2::SecurityGroup` accepted the change set AND the update (an event
- * names the extraneous key; the stack reaches UPDATE_COMPLETE). Not measured
- * past the change set (it was created), so not checked: ApiGateway Method,
- * Budgets Budget, CloudFormation Stack + WaitCondition, CloudWatch
- * AnomalyDetector, DocDB DBCluster, EC2 SecurityGroupIngress, ECS Service +
- * TaskDefinition, EFS AccessPoint + FileSystem, ELBv2 Listener +
- * ListenerCertificate, EMR Cluster + InstanceFleetConfig +
- * InstanceGroupConfig, FSx FileSystem, GameLift GameServerGroup, IAM AccessKey
- * + UserToGroupAddition, KinesisFirehose DeliveryStream, KMS Alias + Key,
- * Lambda EventSourceMapping, RDS DBProxy + DBProxyTargetGroup, Route53
- * HostedZone + RecordSetGroup, StepFunctions StateMachine, WAFv2 WebACL. The
- * two BedrockAgentCore types without a CloudFormation type in us-east-1
- * (Browser, CodeInterpreter) were not measurable.
+ * names the extraneous key; the stack reaches UPDATE_COMPLETE). The two
+ * BedrockAgentCore types without a CloudFormation type in us-east-1 (Browser,
+ * CodeInterpreter) were not measurable.
+ *
+ * The 30 types whose bogus key passed the change set were measured at
+ * EXECUTION (us-east-1, 2026-12-10, #7949 / #7958): a CREATE (`--on-failure
+ * DELETE`) of a template valid except for one bogus top-level key, whose
+ * references do not exist so nothing could be created. Without the key, the
+ * same template failed on the missing reference.
+ *
+ * - 26 refused the key, so they are listed below:
+ *   - handler `Model validation failed (#: extraneous key [<key>] ...)`: ECS
+ *     Service + TaskDefinition, Lambda EventSourceMapping, StepFunctions
+ *     StateMachine, KinesisFirehose DeliveryStream, KMS Key + Alias, EFS
+ *     FileSystem + AccessPoint, RDS DBProxy + DBProxyTargetGroup, GameLift
+ *     GameServerGroup;
+ *   - CREATE_FAILED `Properties validation failed ... extraneous key`:
+ *     ApiGateway Method, Budgets Budget, EMR Cluster + InstanceFleetConfig +
+ *     InstanceGroupConfig;
+ *   - CREATE_FAILED `Encountered unsupported propert(y|ies) ...`: ELBv2
+ *     ListenerCertificate, DocDB DBCluster, FSx FileSystem, CloudWatch
+ *     AnomalyDetector, CloudFormation Stack + WaitCondition, IAM AccessKey +
+ *     UserToGroupAddition, Route53 RecordSetGroup.
+ * - 4 did NOT refuse it, so they are never checked: EC2 SecurityGroupIngress,
+ *   ELBv2 Listener, Route53 HostedZone and WAFv2 WebACL logged `Properties
+ *   validation failed ... extraneous key` as a CREATE_IN_PROGRESS warning, and
+ *   the handler went on to the service call that failed on the missing
+ *   reference, as without the key. With real references they deploy: see
+ *   {@link CFN_IGNORED_UNDECLARED_TYPES}.
  */
 export const CFN_ENFORCED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Account',
@@ -150,6 +167,33 @@ export const CFN_ENFORCED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ServiceDiscovery::PrivateDnsNamespace',
   'AWS::ServiceDiscovery::PublicDnsNamespace',
   'AWS::ServiceDiscovery::Service',
+  // Measured at execution, #7949 / #7958 (see above).
+  'AWS::ApiGateway::Method',
+  'AWS::Budgets::Budget',
+  'AWS::CloudFormation::Stack',
+  'AWS::CloudFormation::WaitCondition',
+  'AWS::CloudWatch::AnomalyDetector',
+  'AWS::DocDB::DBCluster',
+  'AWS::ECS::Service',
+  'AWS::ECS::TaskDefinition',
+  'AWS::EFS::AccessPoint',
+  'AWS::EFS::FileSystem',
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+  'AWS::EMR::Cluster',
+  'AWS::EMR::InstanceFleetConfig',
+  'AWS::EMR::InstanceGroupConfig',
+  'AWS::FSx::FileSystem',
+  'AWS::GameLift::GameServerGroup',
+  'AWS::IAM::AccessKey',
+  'AWS::IAM::UserToGroupAddition',
+  'AWS::KinesisFirehose::DeliveryStream',
+  'AWS::KMS::Alias',
+  'AWS::KMS::Key',
+  'AWS::Lambda::EventSourceMapping',
+  'AWS::RDS::DBProxy',
+  'AWS::RDS::DBProxyTargetGroup',
+  'AWS::Route53::RecordSetGroup',
+  'AWS::StepFunctions::StateMachine',
 ]);
 
 /**
@@ -171,10 +215,22 @@ export const CFN_ACCEPTED_UNDECLARED: ReadonlyMap<string, ReadonlySet<string>> =
  * the key unapplied (an event names it `extraneous`). Cloud Control refuses
  * the same key, so `cfn-ignored-properties.ts` keeps such a key off the Cloud
  * Control route once the live registry schema confirms the type lacks it.
+ *
+ * The same measurement with real resources (us-east-1, 2026-12-10, #7958;
+ * one stack created WITH the key, one created without and updated to add it)
+ * reached CREATE_COMPLETE and UPDATE_COMPLETE, the key named only in a
+ * `Properties validation failed ... extraneous key` IN_PROGRESS event, on EC2
+ * SecurityGroupIngress (on a security group in the default VPC), ELBv2
+ * Listener (an HTTP fixed-response listener on an internet-facing ALB),
+ * Route53 HostedZone (public) and WAFv2 WebACL (REGIONAL, no rules).
  */
 export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroup',
+  'AWS::EC2::SecurityGroupIngress',
+  'AWS::ElasticLoadBalancingV2::Listener',
   'AWS::Logs::LogGroup',
+  'AWS::Route53::HostedZone',
+  'AWS::WAFv2::WebACL',
 ]);
 
 /**

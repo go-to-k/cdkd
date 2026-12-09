@@ -97,12 +97,51 @@ describe('findUndeclaredProperties', () => {
     for (const type of [
       'AWS::Logs::LogGroup',
       'AWS::EC2::SecurityGroup',
-      'AWS::KMS::Key',
+      // Measured at execution NOT to refuse an undeclared top-level key (#7958).
+      'AWS::EC2::SecurityGroupIngress',
+      'AWS::ElasticLoadBalancingV2::Listener',
+      'AWS::Route53::HostedZone',
+      'AWS::WAFv2::WebACL',
       'AWS::CloudFormation::CustomResource',
       'Custom::Thing',
       'AWS::Nope::Nope',
     ]) {
       expect(findUndeclaredProperties(type, { CdkdBogus7573: 'x' }, {})).toEqual([]);
+    }
+  });
+
+  it('types measured at execution to refuse an undeclared top-level key are checked (#7958)', () => {
+    for (const type of [
+      'AWS::ApiGateway::Method',
+      'AWS::Budgets::Budget',
+      'AWS::CloudFormation::Stack',
+      'AWS::CloudFormation::WaitCondition',
+      'AWS::CloudWatch::AnomalyDetector',
+      'AWS::DocDB::DBCluster',
+      'AWS::ECS::Service',
+      'AWS::ECS::TaskDefinition',
+      'AWS::EFS::AccessPoint',
+      'AWS::EFS::FileSystem',
+      'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+      'AWS::EMR::Cluster',
+      'AWS::EMR::InstanceFleetConfig',
+      'AWS::EMR::InstanceGroupConfig',
+      'AWS::FSx::FileSystem',
+      'AWS::GameLift::GameServerGroup',
+      'AWS::IAM::AccessKey',
+      'AWS::IAM::UserToGroupAddition',
+      'AWS::KinesisFirehose::DeliveryStream',
+      'AWS::KMS::Alias',
+      'AWS::KMS::Key',
+      'AWS::Lambda::EventSourceMapping',
+      'AWS::RDS::DBProxy',
+      'AWS::RDS::DBProxyTargetGroup',
+      'AWS::Route53::RecordSetGroup',
+      'AWS::StepFunctions::StateMachine',
+    ]) {
+      expect(findUndeclaredProperties(type, { CdkdBogus7958: 'x' }, {}), type).toEqual([
+        'CdkdBogus7958',
+      ]);
     }
   });
 

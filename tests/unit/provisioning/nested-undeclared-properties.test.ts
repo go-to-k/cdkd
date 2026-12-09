@@ -366,38 +366,10 @@ describe('tables', () => {
     expect(missing).toEqual([]);
   });
 
-  it('beyond the top-level set, only the execution-measured types are enforced', () => {
+  it('every nested-enforced type is enforced at the top level too (#7949 types measured there in #7958)', () => {
     expect(
-      [...CFN_ENFORCED_NESTED_UNDECLARED_TYPES]
-        .filter((t) => !CFN_ENFORCED_UNDECLARED_TYPES.has(t))
-        .sort()
-    ).toEqual(
-      [
-        GROUP,
-        // #7949: an executed CREATE refused a bogus nested member on each.
-        'AWS::ApiGateway::Method',
-        'AWS::Budgets::Budget',
-        'AWS::CloudFormation::Stack',
-        'AWS::CloudWatch::AnomalyDetector',
-        'AWS::DocDB::DBCluster',
-        'AWS::ECS::Service',
-        'AWS::ECS::TaskDefinition',
-        'AWS::EFS::AccessPoint',
-        'AWS::EFS::FileSystem',
-        'AWS::ElasticLoadBalancingV2::ListenerCertificate',
-        'AWS::EMR::Cluster',
-        'AWS::EMR::InstanceFleetConfig',
-        'AWS::EMR::InstanceGroupConfig',
-        'AWS::FSx::FileSystem',
-        'AWS::GameLift::GameServerGroup',
-        'AWS::KinesisFirehose::DeliveryStream',
-        'AWS::KMS::Key',
-        'AWS::Lambda::EventSourceMapping',
-        'AWS::RDS::DBProxy',
-        'AWS::RDS::DBProxyTargetGroup',
-        'AWS::StepFunctions::StateMachine',
-      ].sort()
-    );
+      [...CFN_ENFORCED_NESTED_UNDECLARED_TYPES].filter((t) => !CFN_ENFORCED_UNDECLARED_TYPES.has(t))
+    ).toEqual([]);
   });
 
   it('the snapshot still lacks AZAffinity on the group record, the measured premise', () => {

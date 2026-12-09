@@ -1,8 +1,11 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as sns from 'aws-cdk-lib/aws-sns';
+import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 
 /**
  * A top-level template key the type does not have is REFUSED before anything
@@ -12,7 +15,8 @@ import * as sns from 'aws-cdk-lib/aws-sns';
  * (issue [3713](https://github.com/go-to-k/cdkd/issues/3713)); a key the SDK
  * provider writes anyway (`AWS::IAM::ManagedPolicy` `Tags`) was applied.
  *
- * covers: AWS::SNS::Topic, AWS::IAM::ManagedPolicy, AWS::Logs::LogGroup
+ * covers: AWS::SNS::Topic, AWS::IAM::ManagedPolicy, AWS::Logs::LogGroup,
+ *   AWS::WAFv2::WebACL, AWS::Route53::HostedZone, AWS::EC2::SecurityGroupIngress
  *
  * WHY `AWS::SNS::Topic`. It has an SDK provider (a fresh deploy records
  * `provisionedBy: 'sdk'`), CloudFormation was measured to refuse an undeclared
@@ -36,7 +40,9 @@ import * as sns from 'aws-cdk-lib/aws-sns';
  *   fresh    -- PLUS a SECOND topic carrying the typo key from creation.
  *   loggroup -- PLUS a log group carrying the typo key from creation: a type
  *               CloudFormation IGNORES such a key on (issue 7587), so it
- *               deploys on the SDK route with the key unsent.
+ *               deploys on the SDK route with the key unsent. It also
+ *               creates a WAFv2 WebACL, a Route53 HostedZone and an EC2
+ *               SecurityGroupIngress carrying the key (issue 7958).
  *   cclg     -- PLUS a SECOND log group carrying the typo key AND a
  *               `ResourcePolicyDocument`, which its SDK provider does not
  *               write, so it routes through Cloud Control for that reason
@@ -113,6 +119,38 @@ export class UnrecognizedKeyAutorouteStack extends cdk.Stack {
         retentionInDays: 1,
       });
       group.addPropertyOverride('CdkdIntegUnknownKey', 'v1');
+
+      // Three more types CloudFormation was measured to ignore such a key on
+      // (CREATE_COMPLETE and UPDATE_COMPLETE, issue 7958). The fourth, ELBv2
+      // Listener, needs a load balancer and is covered by unit tests only.
+      const acl = new wafv2.CfnWebACL(this, 'IgnoredKeyWebAcl', {
+        name: `${this.stackName}-acl`,
+        scope: 'REGIONAL',
+        defaultAction: { allow: {} },
+        visibilityConfig: {
+          sampledRequestsEnabled: false,
+          cloudWatchMetricsEnabled: false,
+          metricName: 'cdkd-integ-acl',
+        },
+      });
+      acl.addPropertyOverride('CdkdIntegUnknownKey', 'v1');
+      // A public zone for a name nobody delegates: free if deleted within 12 h.
+      const zone = new route53.CfnHostedZone(this, 'IgnoredKeyHostedZone', {
+        name: `${this.stackName.toLowerCase()}.cdkd-integ-probe.com`,
+      });
+      zone.addPropertyOverride('CdkdIntegUnknownKey', 'v1');
+      // No VpcId: the region's default VPC.
+      const sg = new ec2.CfnSecurityGroup(this, 'IgnoredKeySecurityGroup', {
+        groupDescription: 'cdkd integ 7958',
+      });
+      const ingress = new ec2.CfnSecurityGroupIngress(this, 'IgnoredKeyIngress', {
+        groupId: sg.attrGroupId,
+        ipProtocol: 'tcp',
+        fromPort: 443,
+        toPort: 443,
+        cidrIp: '10.255.0.0/16',
+      });
+      ingress.addPropertyOverride('CdkdIntegUnknownKey', 'v1');
     }
 
     if (updateMode.includes('cclg')) {
