@@ -209,7 +209,7 @@ ecr	2026-12-03T10:42:06Z	PASS	80	standard	rc ok, destroy 0 errors, orph clean (#
 ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-08T18:05:51Z	PASS	491	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; rebased sha
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
-ecs-fargate	2026-12-03T10:42:06Z	PASS	471	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
+ecs-fargate	2026-12-09T19:44:25Z	PASS	456	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
 ecs-gateway-role-propagation	2026-11-29T12:52:37Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
@@ -321,7 +321,7 @@ iot-topic-rule-role	2026-11-29T09:58:34Z	PASS	704	verify.sh	rc ok, orph clean; #
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph clean (#7634)
 kinesisvideo-empty-tags-update	2026-12-07T00:24:49Z	PASS	206	verify.sh	rc ok, orph clean, #7799 empty-key retry
-kms-encryption	2026-12-02T12:55:06Z	PASS	146	verify.sh	#7604 sha 71c18ae51 plain KMS key delete path; rc ok, orph clean
+kms-encryption	2026-12-09T19:44:25Z	PASS	145	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-09T00:57:14Z	PASS	120	verify.sh	rc ok, orph clean; #7896 broad regression
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -589,7 +589,7 @@ sns-subscription-replay-policy	2026-12-03T19:15:51Z	PASS	76	verify.sh	#7538 batc
 sns-subscription-update	2026-12-07T18:08:37Z	PASS	205	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 sns-topic-attr-removal	2026-11-29T12:42:46Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
-sqs-esm-max-concurrency	2026-12-02T05:09:11Z	PASS	185	verify.sh	rc ok, orph clean; KMS keys PendingDeletion
+sqs-esm-max-concurrency	2026-12-09T19:44:25Z	PASS	200	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
 sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 ssm-document-replace	2026-11-29T11:24:00Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
@@ -602,7 +602,7 @@ stage-assets	2026-11-29T13:43:27Z	PASS	198	verify.sh	rc ok, orph clean; #7208 fu
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
-stepfunctions	2026-12-03T15:38:23Z	PASS	150	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+stepfunctions	2026-12-09T19:44:25Z	PASS	145	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
 stepfunctions-logging	2026-12-02T03:05:27Z	PASS	201	verify.sh	rc ok, orph clean; #7538 removal keep
 stepfunctions-removal-keep	2026-12-05T01:16:27Z	PASS	140	verify.sh	rc ok, destroy 0 errors 0 orphans (6 deleted); Phase 1b removed Level resets to OFF (#7712); pre-fix probe RED at Phase 1b (ALL kept)
 stepfunctions-s3-definition	2026-11-29T12:56:59Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
