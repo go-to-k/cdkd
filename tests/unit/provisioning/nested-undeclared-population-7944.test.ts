@@ -52,7 +52,7 @@ const cases = [...CFN_ENFORCED_NESTED_UNDECLARED_TYPES].flatMap((type) =>
 describe('every closed path of every enforced type', () => {
   it('the population is the size the measurement covered (a floor, not a count)', () => {
     expect(CFN_ENFORCED_NESTED_UNDECLARED_TYPES.size).toBeGreaterThanOrEqual(94);
-    expect(cases.length).toBeGreaterThanOrEqual(850);
+    expect(cases.length).toBeGreaterThanOrEqual(870);
   });
 
   it('refuses a bogus member at the path, as an object and as an array element', () => {
@@ -102,7 +102,7 @@ describe('the closed-object snapshot against the fixtures other extractions', ()
     const wrong: string[] = [];
     // A legacy schema (no `handlers`) yields no `propertyShapes` at all.
     const shaped = withSection.filter((f) => f.propertyShapes !== undefined);
-    expect(shaped.length).toBeGreaterThanOrEqual(100);
+    expect(shaped.length).toBeGreaterThanOrEqual(115);
     for (const f of shaped) {
       // `propertyShapes` marks array elements `[]`; closed paths are array-transparent.
       const objectPaths = new Set(

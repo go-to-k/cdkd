@@ -222,6 +222,38 @@ describe('validateUndeclaredProperties with nested members', () => {
     );
   });
 
+  it('a type with a top-level and a nested hit is described once', async () => {
+    const TOPIC = 'AWS::SNS::Topic';
+    describeType.mockResolvedValue({
+      Schema: JSON.stringify({
+        properties: {
+          Tags: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { Key: {}, Value: {} },
+            },
+          },
+        },
+      }),
+    });
+    await expect(
+      validateUndeclaredProperties(
+        [
+          {
+            logicalId: 'T',
+            resourceType: TOPIC,
+            properties: { Typo: 1, Tags: [{ Key: 'k', Value: 'v', Bad: 1 }] },
+          },
+        ],
+        {},
+        new Set()
+      )
+    ).rejects.toThrow(/T \(AWS::SNS::Topic\): properties Typo, Tags\[0\]\.Bad/);
+    expect(describeType).toHaveBeenCalledTimes(1);
+  });
+
   it('makes no live read when nothing is nominated', async () => {
     const reader = vi.fn(async () => table({}));
     await validateUndeclaredProperties(

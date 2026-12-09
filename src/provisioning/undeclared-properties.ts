@@ -67,6 +67,7 @@ import {
   confirmNestedUndeclaredMembers,
   findNestedUndeclaredMembers,
   liveRegistryClosedObjects,
+  registryClosedObjects,
   type LiveClosedObjects,
   type NestedUndeclaredCandidate,
 } from './nested-undeclared-properties.js';
@@ -183,9 +184,16 @@ export function parseSchemaPropertyNames(
  * The default {@link LiveSchemaProperties}: `DescribeType` through the shared
  * throttle-aware limiter. Every failure is a doubt, logged at debug.
  */
-export const liveRegistrySchemaProperties: LiveSchemaProperties = async (resourceType) => {
+export const liveRegistrySchemaProperties: LiveSchemaProperties = (resourceType) =>
+  registrySchemaProperties(resourceType, describeTypeWithThrottleRetry);
+
+/** {@link liveRegistrySchemaProperties} reading through `describe`. */
+async function registrySchemaProperties(
+  resourceType: string,
+  describe: (resourceType: string) => Promise<{ Schema?: string | undefined }>
+): Promise<ReadonlySet<string> | undefined> {
   try {
-    const out = await describeTypeWithThrottleRetry(resourceType);
+    const out = await describe(resourceType);
     const names = parseSchemaPropertyNames(out.Schema);
     if (names === undefined) {
       getLogger().debug(
@@ -199,7 +207,7 @@ export const liveRegistrySchemaProperties: LiveSchemaProperties = async (resourc
     );
     return undefined;
   }
-};
+}
 
 /** An error's `name`, never its message (which may echo request data). */
 function errorName(error: unknown): string {
@@ -239,11 +247,28 @@ export async function validateUndeclaredProperties(
     if (nested.length > 0) nestedCandidates.push({ logicalId, resourceType, members: nested });
   }
   if (candidates.length === 0 && nestedCandidates.length === 0) return;
+  // A type with both a top-level and a nested hit is described ONCE: the
+  // default readers share one in-flight `DescribeType` per type.
+  const described = new Map<string, Promise<{ Schema?: string | undefined }>>();
+  const describeOnce = (type: string) => {
+    let read = described.get(type);
+    if (read === undefined) {
+      read = describeTypeWithThrottleRetry(type);
+      described.set(type, read);
+    }
+    return read;
+  };
+  const readTop: LiveSchemaProperties =
+    liveSchemaProperties === liveRegistrySchemaProperties
+      ? (type) => registrySchemaProperties(type, describeOnce)
+      : liveSchemaProperties;
+  const readNested: LiveClosedObjects =
+    liveClosedObjects === liveRegistryClosedObjects
+      ? (type) => registryClosedObjects(type, describeOnce)
+      : liveClosedObjects;
   const [confirmed, confirmedNested] = await Promise.all([
-    candidates.length > 0 ? confirmUndeclaredProperties(candidates, liveSchemaProperties) : [],
-    nestedCandidates.length > 0
-      ? confirmNestedUndeclaredMembers(nestedCandidates, liveClosedObjects)
-      : [],
+    candidates.length > 0 ? confirmUndeclaredProperties(candidates, readTop) : [],
+    nestedCandidates.length > 0 ? confirmNestedUndeclaredMembers(nestedCandidates, readNested) : [],
   ]);
   const violations = mergeViolations(confirmed, confirmedNested).sort(
     (a, b) => order.indexOf(a.logicalId) - order.indexOf(b.logicalId)

@@ -94,7 +94,8 @@ Daily, on `bot/cfn-schema-refresh/<YYYY-MM-DD>`:
    ships a delta of its own: a withdrawn property loses the row that made it
    route through Cloud Control and becomes unrecognized. On a type the
    undeclared-property pre-flight checks (#7573), any template still carrying
-   it is refused before deploy, since the live schema lacks it too. Elsewhere a
+   it is refused before deploy, since the live schema lacks it too; the same
+   holds for a member withdrawn from a closed nested object (#7944). Elsewhere a
    new resource, or a changed value, still routes and Cloud Control rejects
    the key AWS withdrew; an existing resource carrying it unchanged stays on
    the SDK path with a warn. The entry says which of the two things

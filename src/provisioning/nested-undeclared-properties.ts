@@ -189,9 +189,19 @@ export function parseSchemaClosedObjects(
  * The default {@link LiveClosedObjects}: `DescribeType` through the shared
  * throttle-aware limiter. Every failure is a doubt, logged at debug.
  */
-export const liveRegistryClosedObjects: LiveClosedObjects = async (resourceType) => {
+export const liveRegistryClosedObjects: LiveClosedObjects = (resourceType) =>
+  registryClosedObjects(resourceType, describeTypeWithThrottleRetry);
+
+/**
+ * {@link liveRegistryClosedObjects} reading through `describe`, so one
+ * pre-flight shares a type's single `DescribeType` with the top-level check.
+ */
+export async function registryClosedObjects(
+  resourceType: string,
+  describe: (resourceType: string) => Promise<{ Schema?: string | undefined }>
+): Promise<ClosedObjectTable | undefined> {
   try {
-    const out = await describeTypeWithThrottleRetry(resourceType);
+    const out = await describe(resourceType);
     const table = parseSchemaClosedObjects(out.Schema);
     if (table === undefined) {
       getLogger().debug(
@@ -205,7 +215,7 @@ export const liveRegistryClosedObjects: LiveClosedObjects = async (resourceType)
     );
     return undefined;
   }
-};
+}
 
 /** One resource's nominated nested members. */
 export interface NestedUndeclaredCandidate {

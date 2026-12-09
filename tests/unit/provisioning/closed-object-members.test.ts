@@ -103,6 +103,48 @@ describe('extractClosedObjectMembers', () => {
     });
   });
 
+  it('a definition two sibling paths share is listed at both', () => {
+    const schema = {
+      definitions: { T: closed({ M: str }) },
+      properties: { A: { $ref: '#/definitions/T' }, B: { $ref: '#/definitions/T' } },
+    };
+    expect(extractClosedObjectMembers(schema)).toEqual({ A: ['M'], B: ['M'] });
+  });
+
+  it('an unfollowed reference or a key-free arm opens the path and everything below', () => {
+    const schema = {
+      definitions: {
+        Node: closed({ Inner: { anyOf: [{ $ref: '#/definitions/Node' }, closed({ Z: str })] } }),
+      },
+      properties: {
+        OtherPointer: { anyOf: [{ $ref: '#/properties/Kept' }, closed({ A: str })] },
+        Missing: { anyOf: [{ $ref: '#/definitions/Nope' }, closed({ A: str })] },
+        // The recursion stops at `Root.Inner`, whose other arm alone is not
+        // the whole member list.
+        Root: { $ref: '#/definitions/Node' },
+        RequiredOnly: { type: 'object', oneOf: [closed({ A: str }), { required: ['B'] }] },
+        // The node closes its own list, so a `required` arm adds no member.
+        OwnClosed: { ...closed({ A: str, B: str }), oneOf: [{ required: ['A'] }, { required: ['B'] }] },
+        Kept: closed({ K: str }),
+      },
+    };
+    expect(extractClosedObjectMembers(schema)).toEqual({
+      Kept: ['K'],
+      OwnClosed: ['A', 'B'],
+      Root: ['Inner'],
+    });
+  });
+
+  it('a type list naming object is free-form; tuple items are walked', () => {
+    const schema = {
+      properties: {
+        ObjectOrString: { type: ['object', 'string'], oneOf: [{ type: ['object', 'string'] }, closed({ A: str })] },
+        Tuple: { type: 'array', items: [closed({ First: str }), str] },
+      },
+    };
+    expect(extractClosedObjectMembers(schema)).toEqual({ Tuple: ['First'] });
+  });
+
   it('a recursive definition stops at its own ancestor, and depth is capped', () => {
     const schema = {
       definitions: { Node: closed({ Value: str, Child: { $ref: '#/definitions/Node' } }) },
