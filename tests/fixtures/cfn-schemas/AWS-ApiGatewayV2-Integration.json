@@ -104,6 +104,12 @@
       "Value"
     ]
   },
+  "orphanNestedRequired": {
+    "Tag": [
+      "Key",
+      "Value"
+    ]
+  },
   "propertyShapes": {
     "RequestParameters": "object",
     "RequestTemplates": "object",

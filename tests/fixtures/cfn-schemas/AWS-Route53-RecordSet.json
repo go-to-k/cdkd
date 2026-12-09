@@ -164,6 +164,12 @@
       "LocationName"
     ]
   },
+  "orphanNestedRequired": {
+    "GeoProximityLocation.Coordinates": [
+      "Latitude",
+      "Longitude"
+    ]
+  },
   "requiredAlternatives": {
     "#top": {
       "kind": "oneOf",
@@ -184,6 +190,22 @@
         ],
         [
           "CountryCode"
+        ]
+      ]
+    }
+  },
+  "orphanRequiredAlternatives": {
+    "GeoProximityLocation": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "AWSRegion"
+        ],
+        [
+          "Coordinates"
+        ],
+        [
+          "LocalZoneGroup"
         ]
       ]
     }

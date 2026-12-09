@@ -60,6 +60,16 @@ export interface RequiredAlternativesRule {
  * CloudFormation at UPDATE execution ("Exactly one of LaunchTemplateId and
  * LaunchTemplateName must be specified") at each path; the two-arm case was not
  * measured.
+ *
+ * Route53 RecordSet `GeoProximityLocation` sits under a definition the
+ * registry schema declares but no property reaches (fixture section
+ * `orphanRequiredAlternatives`, #7953). Measured 2026-12-10 in us-east-1, one
+ * CREATE change set per case, none executed: `{Bias: 10}` was refused at early
+ * validation naming all three arms ("Required property [AWSRegion] /
+ * [LocalZoneGroup] / [Coordinates] not found"); `AWSRegion` + `LocalZoneGroup`
+ * and `AWSRegion` + `Coordinates` were each refused there too (naming the
+ * remaining arm), while `AWSRegion` alone and `LocalZoneGroup` alone were
+ * `CREATE_COMPLETE`.
  */
 export const REQUIRED_ALTERNATIVES: ReadonlyMap<string, readonly RequiredAlternativesRule[]> =
   new Map<string, readonly RequiredAlternativesRule[]>([
@@ -226,6 +236,11 @@ export const REQUIRED_ALTERNATIVES: ReadonlyMap<string, readonly RequiredAlterna
       [
         { path: '', arms: [['HostedZoneId'], ['HostedZoneName']], refuseSeveral: true },
         { path: 'GeoLocation', arms: [['ContinentCode'], ['CountryCode']], refuseSeveral: true },
+        {
+          path: 'GeoProximityLocation',
+          arms: [['AWSRegion'], ['Coordinates'], ['LocalZoneGroup']],
+          refuseSeveral: true,
+        },
       ],
     ],
     [

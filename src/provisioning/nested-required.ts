@@ -24,8 +24,9 @@
  *   `AWS::NoValue`). Every doubt passes through: a false refusal blocks a valid
  *   deploy with no escape hatch, a missed one reaches AWS as it did before.
  * - {@link CFN_ENFORCED_TYPES} (whole types) and {@link CFN_ENFORCED_PATHS}
- *   (single paths) gate the check; {@link UNCAPTURED_NESTED_REQUIRED} adds
- *   measured paths the schema capture cannot see. A schema's `required`
+ *   (single paths) gate the check; {@link CFN_ENFORCED_COMBINATOR_PATHS} and
+ *   {@link CFN_ENFORCED_ORPHAN_PATHS} add measured paths the schema reaches
+ *   only through a combinator or an unreferenced definition. A schema's `required`
  *   list is NOT evidence that CloudFormation enforces it: measured, CFn accepted
  *   an `AWS::Logs::LogGroup` tag with neither `Key` nor `Value`, and sent an
  *   `AWS::EC2::SecurityGroup` ingress rule without `IpProtocol` to the EC2 API.
@@ -36,7 +37,11 @@
  * remedy (declare the missing member) is always available.
  */
 import { hasOwnKey } from '../utils/own-keys.js';
-import { NESTED_REQUIRED } from './nested-required.generated.js';
+import {
+  NESTED_REQUIRED,
+  NESTED_REQUIRED_IN_COMBINATORS,
+  NESTED_REQUIRED_IN_ORPHANS,
+} from './nested-required.generated.js';
 
 /**
  * Types whose nested `required` lists CloudFormation was MEASURED to enforce.
@@ -287,81 +292,69 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
   ],
 ]);
 
-/** A measured path the generated table cannot hold, with its schema definition. */
-export interface UncapturedNestedRequired {
-  /** The schema definition the struct is a `$ref` to; tests compare its `required`. */
-  readonly definition: string;
-  /** Its required members, sorted. */
-  readonly required: readonly string[];
-}
-
 /**
- * Nested `required` lists CloudFormation was MEASURED to enforce at paths the
- * generated `NESTED_REQUIRED` table does not hold (issue
- * [#7950](https://github.com/go-to-k/cdkd/issues/7950)). The schema capture
- * (`extractNestedRequired` in `scripts/refresh-cfn-schemas.mjs`) walks only
- * `properties`, `$ref` and `items`, so it misses two shapes:
+ * Paths of `NESTED_REQUIRED_IN_COMBINATORS` (a struct the schema declares only
+ * inside a `oneOf` / `anyOf` arm or an `allOf` member) whose `required` list
+ * CloudFormation was MEASURED to enforce. Kept apart from
+ * {@link CFN_ENFORCED_TYPES}: a type's whole-type measurement emptied only
+ * the blocks of `NESTED_REQUIRED`, so a combinator path a schema refresh adds
+ * passes until measured, even on a type enforced whole (issue
+ * [#7953](https://github.com/go-to-k/cdkd/issues/7953)).
  *
- * - a struct declared inside a `oneOf` arm's `properties`: BedrockAgentCore
- *   Runtime's `PrivateEndpoint` declares `ManagedVpcResource` and
- *   `SelfManagedLatticeResource` only in its arms;
- * - a struct under a top-level property the registry schema does not declare:
- *   Route53 RecordSet's `GeoProximityLocation` (its definitions are in the
- *   schema, the property is not).
- *
- * Every member of every entry was refused at early validation
- * (`Required property [X] not found`) by a CREATE change set (us-east-1, none
- * executed), and the #7683 batch 9 A/B saw cdkd send each one: AWS answered
- * with a `ValidationException`, an HTTP 500, or a Route53 XML parse error.
- * An entry leaves once the capture reaches its path (a test fails then).
+ * BedrockAgentCore Runtime's `PrivateEndpoint` declares `ManagedVpcResource`
+ * and `SelfManagedLatticeResource` only in its arms. Every member of each was
+ * refused at early validation (`Required property [X] not found`) by a CREATE
+ * change set (us-east-1, none executed), and the #7683 batch 9 A/B saw cdkd
+ * send each one: AWS answered with a `ValidationException` or an HTTP 500
+ * (issue [#7950](https://github.com/go-to-k/cdkd/issues/7950)).
  */
-export const UNCAPTURED_NESTED_REQUIRED: ReadonlyMap<
-  string,
-  ReadonlyMap<string, UncapturedNestedRequired>
-> = new Map([
+export const CFN_ENFORCED_COMBINATOR_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [
     'AWS::BedrockAgentCore::Runtime',
-    new Map([
-      [
-        'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource',
-        {
-          definition: 'ManagedVpcResource',
-          required: ['EndpointIpAddressType', 'SubnetIds', 'VpcIdentifier'],
-        },
-      ],
-      [
-        'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.SelfManagedLatticeResource',
-        { definition: 'SelfManagedLatticeResource', required: ['ResourceConfigurationIdentifier'] },
-      ],
-      [
-        'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource',
-        {
-          definition: 'ManagedVpcResource',
-          required: ['EndpointIpAddressType', 'SubnetIds', 'VpcIdentifier'],
-        },
-      ],
-      [
-        'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource',
-        { definition: 'SelfManagedLatticeResource', required: ['ResourceConfigurationIdentifier'] },
-      ],
-    ]),
-  ],
-  [
-    'AWS::Route53::RecordSet',
-    new Map([
-      [
-        'GeoProximityLocation.Coordinates',
-        { definition: 'Coordinates', required: ['Latitude', 'Longitude'] },
-      ],
+    new Set([
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.SelfManagedLatticeResource',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource',
     ]),
   ],
 ]);
 
 /**
+ * Paths of `NESTED_REQUIRED_IN_ORPHANS` (under a schema definition no property
+ * reaches, keyed `<Definition>.<path>`) that are TEMPLATE paths
+ * CloudFormation was MEASURED to enforce: the registry schema omits the
+ * top-level property, CloudFormation accepts it under the definition's name
+ * (issue [#7953](https://github.com/go-to-k/cdkd/issues/7953)).
+ *
+ * Route53 RecordSet's `GeoProximityLocation`: both members of `Coordinates`
+ * were refused at early validation (`Required property [X] not found`) by a
+ * CREATE change set (us-east-1, none executed), and the #7683 batch 9 A/B saw
+ * cdkd send it: Route53 answered with an XML parse error (issue
+ * [#7950](https://github.com/go-to-k/cdkd/issues/7950)).
+ */
+export const CFN_ENFORCED_ORPHAN_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['AWS::Route53::RecordSet', new Set(['GeoProximityLocation.Coordinates'])],
+]);
+
+/** The rows of `table` for `resourceType` at the measured `paths`. */
+function measuredRows(
+  table: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>,
+  measured: ReadonlyMap<string, ReadonlySet<string>>,
+  resourceType: string
+): Array<[string, readonly string[]]> {
+  const rows = table.get(resourceType);
+  const paths = measured.get(resourceType);
+  if (!rows || !paths) return [];
+  return [...rows].filter(([path]) => paths.has(path));
+}
+
+/**
  * The nested `required` lists the pre-flight checks for a type: the whole
  * `NESTED_REQUIRED` table for a {@link CFN_ENFORCED_TYPES} type, its measured
  * paths for a {@link CFN_ENFORCED_PATHS} type, nothing otherwise; plus the
- * type's {@link UNCAPTURED_NESTED_REQUIRED} paths.
+ * type's measured combinator and orphan paths
+ * ({@link CFN_ENFORCED_COMBINATOR_PATHS}, {@link CFN_ENFORCED_ORPHAN_PATHS}).
  */
 export function enforcedNestedRequired(
   resourceType: string
@@ -374,12 +367,12 @@ export function enforcedNestedRequired(
     const paths = CFN_ENFORCED_PATHS.get(resourceType);
     if (paths) enforced = new Map([...table].filter(([path]) => paths.has(path)));
   }
-  const uncaptured = UNCAPTURED_NESTED_REQUIRED.get(resourceType);
-  if (!uncaptured) return enforced;
-  return new Map([
-    ...(enforced ?? []),
-    ...[...uncaptured].map(([path, entry]): [string, readonly string[]] => [path, entry.required]),
-  ]);
+  const unreached = [
+    ...measuredRows(NESTED_REQUIRED_IN_COMBINATORS, CFN_ENFORCED_COMBINATOR_PATHS, resourceType),
+    ...measuredRows(NESTED_REQUIRED_IN_ORPHANS, CFN_ENFORCED_ORPHAN_PATHS, resourceType),
+  ];
+  if (unreached.length === 0) return enforced;
+  return new Map([...(enforced ?? []), ...unreached]);
 }
 
 /** One present nested block missing one or more required members. */

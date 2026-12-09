@@ -645,6 +645,24 @@
       "WorkloadIdentityArn"
     ]
   },
+  "combinatorNestedRequired": {
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource": [
+      "EndpointIpAddressType",
+      "SubnetIds",
+      "VpcIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.SelfManagedLatticeResource": [
+      "ResourceConfigurationIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource": [
+      "EndpointIpAddressType",
+      "SubnetIds",
+      "VpcIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource": [
+      "ResourceConfigurationIdentifier"
+    ]
+  },
   "requiredAlternatives": {
     "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations": {
       "kind": "oneOf",

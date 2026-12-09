@@ -2,7 +2,8 @@
  * Population check for the member-alternatives pre-flight (issue #7942).
  *
  * Every `oneOf` / `anyOf` of member alternatives in a registered type's schema
- * (the fixtures' `requiredAlternatives` section, captured by
+ * (the fixtures' `requiredAlternatives` section, plus `orphanRequiredAlternatives`
+ * under definitions no property reaches (#7953), captured by
  * `scripts/refresh-cfn-schemas.mjs`) must be either a measured rule of
  * `REQUIRED_ALTERNATIVES` with the schema's exact arms, or listed below as
  * measured NOT enforced. A schema refresh that adds one fails here until it is
@@ -21,6 +22,8 @@ interface Fixture {
   resourceType?: string;
   nestedPropertyPaths?: Record<string, string[]>;
   requiredAlternatives?: Record<string, { kind: 'oneOf' | 'anyOf'; arms: string[][] }>;
+  /** Keyed `<Definition>.<path>`: a template path only where a rule was measured there. */
+  orphanRequiredAlternatives?: Record<string, { kind: 'oneOf' | 'anyOf'; arms: string[][] }>;
 }
 
 const fixtures: Fixture[] = readdirSync(FIXTURES)
@@ -28,7 +31,10 @@ const fixtures: Fixture[] = readdirSync(FIXTURES)
   .map((name) => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8')) as Fixture);
 
 const schemaRows = fixtures.flatMap((fixture) =>
-  Object.entries(fixture.requiredAlternatives ?? {}).map(([key, value]) => ({
+  Object.entries({
+    ...fixture.orphanRequiredAlternatives,
+    ...fixture.requiredAlternatives,
+  }).map(([key, value]) => ({
     resourceType: fixture.resourceType!,
     path: key === '#top' ? '' : key,
     ...value,
@@ -64,9 +70,13 @@ const key = (row: { resourceType: string; path: string }): string =>
 
 describe('required-alternatives coverage', () => {
   it('captures the schema population it was measured on (floor)', () => {
-    // 23 combinators across 10 types at capture time (2026-12-10). A drop
-    // means the capture broke, not that the schemas changed.
-    expect(schemaRows.length).toBeGreaterThanOrEqual(23);
+    // 24 combinators across 10 types at capture time (2026-12-10), one of
+    // them under an orphan definition (#7953). A drop means the capture
+    // broke, not that the schemas changed.
+    expect(schemaRows.length).toBeGreaterThanOrEqual(24);
+    expect(
+      fixtures.some((f) => Object.keys(f.orphanRequiredAlternatives ?? {}).length > 0)
+    ).toBe(true);
   });
 
   it('classifies every schema combinator: a measured rule with the same arms, or NOT_ENFORCED', () => {

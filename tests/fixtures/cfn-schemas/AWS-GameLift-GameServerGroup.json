@@ -145,6 +145,11 @@
       "InstanceType"
     ]
   },
+  "orphanNestedRequired": {
+    "GameServerGroup.InstanceDefinitions": [
+      "InstanceType"
+    ]
+  },
   "propertyShapes": {
     "AutoScalingPolicy": "object",
     "AutoScalingPolicy.TargetTrackingConfiguration": "object",

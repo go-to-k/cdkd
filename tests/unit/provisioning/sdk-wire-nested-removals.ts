@@ -26,8 +26,10 @@
  *   `sdk-wire-coverage.test.ts`, and only goes down.
  * - `REQUIRED_MEMBERS_ONLY` marks a row only when BOTH hold: the schema
  *   fixture (`tests/fixtures/cfn-schemas/`, `nestedPropertyPaths` +
- *   `nestedRequired`, or a measured path its capture cannot see,
- *   `UNCAPTURED_NESTED_REQUIRED`) declares EVERY member of the struct required, and
+ *   `nestedRequired`, or at a measured combinator or orphan path
+ *   `CFN_ENFORCED_COMBINATOR_PATHS` / `CFN_ENFORCED_ORPHAN_PATHS` read from
+ *   `combinatorNestedRequired` / `orphanNestedRequired`) declares EVERY member
+ *   of the struct required, and
  *   CloudFormation was MEASURED to enforce the nested `required` list at
  *   that struct's path (`CFN_ENFORCED_TYPES` for a whole type,
  *   `CFN_ENFORCED_PATHS` for one path, in src/provisioning/nested-required.ts).

@@ -159,6 +159,20 @@ describe('the #7942 templates', () => {
     );
   });
 
+  it('refuses a Route53 GeoProximityLocation with no or two alternatives (measured, #7953)', () => {
+    const kinds = (geo: Record<string, unknown>) =>
+      findRequiredAlternativesViolations('AWS::Route53::RecordSet', {
+        HostedZoneName: 'example.com.',
+        GeoProximityLocation: geo,
+      }).map((v) => [v.path, v.kind]);
+    expect(kinds({ Bias: 10 })).toEqual([['GeoProximityLocation', 'none']]);
+    expect(kinds({ AWSRegion: 'us-east-1', LocalZoneGroup: 'z' })).toEqual([
+      ['GeoProximityLocation', 'several'],
+    ]);
+    expect(kinds({ AWSRegion: 'us-east-1' })).toEqual([]);
+    expect(kinds({ LocalZoneGroup: 'z', Bias: 1 })).toEqual([]);
+  });
+
   it('names its properties for a top-level rule', () => {
     const [violation] = findRequiredAlternativesViolations('AWS::Route53::RecordSet', {
       Name: 'a.example.com.',

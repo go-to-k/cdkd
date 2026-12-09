@@ -14,8 +14,8 @@
  * The population is every object struct of the type's schema with no
  * `required` member; a struct with one is refused before any call by
  * `nested-required.ts` (`AWS::BedrockAgentCore::Runtime` is in
- * `CFN_ENFORCED_TYPES`; the `PrivateEndpoint` arm structs are listed in its
- * `UNCAPTURED_NESTED_REQUIRED`, #7950).
+ * `CFN_ENFORCED_TYPES`; the `PrivateEndpoint` arm structs are measured
+ * paths of its `CFN_ENFORCED_COMBINATOR_PATHS`, #7950, #7953).
  * `agentcore-runtime-empty-struct-verdicts-7921.test.ts` derives that
  * population from `enforcedNestedRequired()`, requires one row here for
  * each struct, and drives `{}` through `create()` and `update()` for every

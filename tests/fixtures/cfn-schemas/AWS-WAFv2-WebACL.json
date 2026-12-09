@@ -2298,6 +2298,11 @@
       "SampledRequestsEnabled"
     ]
   },
+  "orphanNestedRequired": {
+    "ExcludedRules": [
+      "Name"
+    ]
+  },
   "propertyShapes": {
     "AnalyticsConfig": "object",
     "ApplicationConfig": "object",
