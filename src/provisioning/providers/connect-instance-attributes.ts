@@ -96,16 +96,71 @@ export function attributesFromList(
   return out;
 }
 
+/** What a rollback revert hands {@link removedAttributeResets}; `undefined` on every other caller. */
+export interface AttributesReplay {
+  restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
+}
+
 /**
- * The `false` resets an update owes (go-to-k/cdkd#7901): every member the
- * previous record declared that the desired block no longer does.
- * CloudFormation writes `false` for such a member (measured, us-east-1:
- * `ContactflowLogs`, `UseCustomTTSVoices` and `ContactLens` each removed
- * while the block stayed), whatever the instance's own default for it.
+ * The writes an update owes for every member the previous record declared
+ * and the desired block no longer does (go-to-k/cdkd#7901).
+ *
+ * - A TEMPLATE update writes `false`: CloudFormation does (measured,
+ *   us-east-1: `ContactflowLogs`, `UseCustomTTSVoices` and `ContactLens` each
+ *   removed while the block stayed), whatever the instance's own default.
+ * - A rollback revert (`replay` set) runs the diff BACKWARD: the member is one
+ *   the FAILED deploy added, and the restored record never declared it, so
+ *   `false` says nothing about what AWS held before. It puts back what the
+ *   restored record's `observedProperties` read (`readCurrentState` emits
+ *   every member AWS reports), unless that is the value the failed deploy
+ *   declared. With no usable reading it sends nothing and names the members
+ *   in `warn`: `replayingState` alone never licenses turning a feature off.
  */
 export function removedAttributeResets(
   previous: ReadonlyMap<string, boolean>,
-  desired: ReadonlyMap<string, boolean>
+  desired: ReadonlyMap<string, boolean>,
+  replay: AttributesReplay | undefined,
+  warn: (keys: string[]) => void
 ): Array<[string, boolean]> {
-  return [...previous.keys()].filter((key) => !desired.has(key)).map((key) => [key, false]);
+  const removed = [...previous.keys()].filter((key) => !desired.has(key));
+  if (replay === undefined) return removed.map((key) => [key, false]);
+  const snapshot = replay.restoredObservedProperties?.['Attributes'];
+  const observed =
+    snapshot !== null && typeof snapshot === 'object' && !Array.isArray(snapshot)
+      ? (snapshot as Record<string, unknown>)
+      : {};
+  const writes: Array<[string, boolean]> = [];
+  const unknown: string[] = [];
+  for (const key of removed) {
+    const value = Object.hasOwn(observed, key) ? observed[key] : undefined;
+    if (typeof value !== 'boolean') unknown.push(key);
+    else if (value !== previous.get(key)) writes.push([key, value]);
+  }
+  if (unknown.length > 0) warn(unknown);
+  return writes;
+}
+
+/**
+ * On an update retrying `Attributes` an earlier failed update left unsettled
+ * (go-to-k/cdkd#5380): the members neither the record nor the template
+ * declares, put back to the record's pre-deploy reading
+ * (`UpdateContext.currentRecordObservedProperties`). The failed attempt may
+ * have written one (a member its template added, then dropped again by
+ * this template), and neither bag remembers it. A member with no usable
+ * reading sends nothing.
+ */
+export function unsettledUndeclaredRestores(
+  previous: ReadonlyMap<string, boolean>,
+  desired: ReadonlyMap<string, boolean>,
+  currentRecordObserved: Readonly<Record<string, unknown>> | undefined
+): Array<[string, boolean]> {
+  const snapshot = currentRecordObserved?.['Attributes'];
+  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return [];
+  const writes: Array<[string, boolean]> = [];
+  for (const key of Object.keys(CONNECT_INSTANCE_ATTRIBUTE_TYPES)) {
+    if (previous.has(key) || desired.has(key) || !Object.hasOwn(snapshot, key)) continue;
+    const value = (snapshot as Record<string, unknown>)[key];
+    if (typeof value === 'boolean') writes.push([key, value]);
+  }
+  return writes;
 }

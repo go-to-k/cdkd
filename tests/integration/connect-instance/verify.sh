@@ -176,7 +176,7 @@ CLEANED_UP=0
 # --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy the Connect instance + storage config"
 T0="$(date +%s)"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_ATTRS_REMOVED node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 DEPLOY_SECS=$(( $(date +%s) - T0 ))
 
@@ -279,7 +279,7 @@ echo "    all four Connect resources CLEAN"
 # --- Phase 3: in-place UPDATE ------------------------------------------------
 echo "==> Phase 3: turn on contact-flow logs and move the transcript prefix"
 T0="$(date +%s)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 UPDATE_SECS=$(( $(date +%s) - T0 ))
 if [ "$(instance_id_by_alias)" != "${INSTANCE_ID}" ]; then
@@ -345,7 +345,7 @@ echo "    destroyed (destroy took ${DESTROY_SECS}s)"
 # 1's `false` early media is the case that waits for them.
 echo "==> Phase 5: re-deploy at once with the same alias, --no-wait"
 T0="$(date +%s)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-wait
 NOWAIT_SECS=$(( $(date +%s) - T0 ))
 INSTANCE_ID="$(instance_id_by_alias)"

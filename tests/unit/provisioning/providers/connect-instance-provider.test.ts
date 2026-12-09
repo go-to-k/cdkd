@@ -550,6 +550,41 @@ describe('ConnectInstanceProvider', () => {
       expect(sent.sort()).toEqual(removable.map((k) => `${CONNECT_INSTANCE_ATTRIBUTE_TYPES[k]}=false`).sort());
     });
 
+    // A rollback revert runs the diff backward: the "removed" member is one the FAILED deploy added.
+    describe('a member the failed deploy added, on a rollback revert', () => {
+      const restored = baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } });
+      const failed = baseProps({
+        Attributes: { InboundCalls: true, OutboundCalls: false, ContactLens: true, ContactflowLogs: false },
+      });
+      it.each([
+        ['the pre-deploy reading differs: put it back', { ContactLens: false, ContactflowLogs: true }, ['CONTACT_LENS=false', 'CONTACTFLOW_LOGS=true']],
+        ['the pre-deploy reading equals the failed value: send nothing', { ContactLens: true, ContactflowLogs: false }, []],
+        ['one member read, the other not', { ContactLens: false }, ['CONTACT_LENS=false']],
+      ])('%s', async (_label, observed, sent) => {
+        mockSend.mockResolvedValue({});
+        await provider.update('Inst', ARN, TYPE, restored, failed, {
+          replayingState: true,
+          restoredObservedProperties: { Attributes: { InboundCalls: true, OutboundCalls: false, ...observed } },
+        });
+        expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual(sent);
+      });
+
+      it.each([
+        ['no snapshot', undefined],
+        ['no Attributes in the snapshot', {}],
+        ['a redacted Attributes', { Attributes: '***' }],
+        ['non-boolean members', { Attributes: { ContactLens: '***', ContactflowLogs: 'true' } }],
+      ])('sends nothing and warns with %s', async (_label, snapshot) => {
+        mockSend.mockResolvedValue({});
+        await provider.update('Inst', ARN, TYPE, restored, failed, {
+          replayingState: true,
+          restoredObservedProperties: snapshot as Record<string, unknown> | undefined,
+        });
+        expect(sentOf(UpdateInstanceAttributeCommand)).toHaveLength(0);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('ContactLens, ContactflowLogs'));
+      });
+    });
+
     it('sends nothing when nothing changed', async () => {
       await provider.update('Inst', ARN, TYPE, baseProps(), baseProps());
       expect(mockSend).not.toHaveBeenCalled();
@@ -574,6 +609,23 @@ describe('ConnectInstanceProvider', () => {
       expect(sentOf(TagResourceCommand)[0]?.input).toEqual({ resourceArn: ARN, tags: { a: '1' } });
       expect(markUnsettled).toHaveBeenCalledWith('Attributes');
       expect(markUnsettled).toHaveBeenCalledWith('Tags');
+    });
+
+    it('puts back a member neither bag declares from the pre-deploy reading, when Attributes is unsettled', async () => {
+      // A failed update added ContactflowLogs and wrote it; this template drops it again.
+      mockSend.mockResolvedValue({});
+      const both = baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } });
+      await provider.update('Inst', ARN, TYPE, both, both, {
+        unsettledProperties: new Set(['Attributes']),
+        currentRecordObservedProperties: {
+          Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: false, ContactLens: '***' },
+        },
+      });
+      expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual([
+        'INBOUND_CALLS=true',
+        'OUTBOUND_CALLS=false',
+        'CONTACTFLOW_LOGS=false',
+      ]);
     });
 
     it('marks Attributes unsettled before an attribute write', async () => {

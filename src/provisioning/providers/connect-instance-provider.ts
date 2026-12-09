@@ -47,6 +47,7 @@ import {
   attributesFromList,
   readAttributes,
   removedAttributeResets,
+  unsettledUndeclaredRestores,
 } from './connect-instance-attributes.js';
 import type {
   CreateContext,
@@ -684,11 +685,30 @@ export class ConnectInstanceProvider implements ResourceProvider {
     const previous = readAttributes(previousProperties['Attributes']).values;
     const changed = [...desired].filter(([key, flag]) => previous.get(key) !== flag);
     const unsettled = context?.unsettledProperties?.has('Attributes') === true;
-    // A removed member resets to `false`, as CloudFormation does (#7901). A
-    // state-borne block read only in part resets nothing: its unusable
-    // members keep their live values.
-    const resets = partial ? [] : removedAttributeResets(previous, desired);
-    const toWrite = [...(unsettled ? desired : changed), ...resets];
+    // A removed member resets to `false`, as CloudFormation does (#7901); a
+    // rollback revert puts back the pre-deploy reading instead. A state-borne
+    // block read only in part resets nothing: its unusable members keep their
+    // live values.
+    const resets = partial
+      ? []
+      : removedAttributeResets(
+          previous,
+          desired,
+          context?.replayingState === true
+            ? { restoredObservedProperties: context.restoredObservedProperties }
+            : undefined,
+          (keys) =>
+            this.logger.warn(
+              safeMsg`${logicalId} (${resourceType}): the restored Attributes does not declare ${keys.join(', ')} and cdkd recorded no usable pre-deploy reading of it, so the value the failed deploy set stays. Declare it to set it.`
+            )
+        );
+    const toWrite = [
+      ...(unsettled ? desired : changed),
+      ...resets,
+      ...(unsettled && !partial
+        ? unsettledUndeclaredRestores(previous, desired, context?.currentRecordObservedProperties)
+        : []),
+    ];
 
     const desiredTags = refuseMalformedDesiredTags(
       properties['Tags'],
