@@ -2,7 +2,7 @@
 # Run cdkd's TLA+ models with TLC. See specs/tla/README.md.
 #
 #   specs/tla/run.sh fetch          download the pinned tla2tools.jar (checksum-verified)
-#   specs/tla/run.sh ci [only|except <model>...]  every config whose invariants hold on main
+#   specs/tla/run.sh ci [<i>/<n>]   every config whose invariants hold on main (or CI's part i)
 #   specs/tla/run.sh bugs           every bug-reproducing / assumption config (must still FAIL)
 #   specs/tla/run.sh one lock/A     one config, output as-is
 #   specs/tla/run.sh trace <dir>    check the lock traces in <dir>/TraceData.tla
@@ -255,18 +255,29 @@ mbt() {
   return "$failed"
 }
 
-# CI splits `ci` across parallel jobs by model: each part names its models with
-# `only`, and one `except` part names them all, so the parts cover CI_CONFIGS
-# whatever is added to it.
+# CI splits `ci` across parallel jobs: `run.sh ci <i>/<n>`. Part i (i < n)
+# checks the i-th model of CI_SPLIT_MODELS, and part n every other model, so
+# the parts cover CI_CONFIGS whatever is added to it. n must be one more than
+# the models listed, so a matrix that drops a part is refused, not left short.
+CI_SPLIT_MODELS="rollback-order lock"
+
 ci_configs() {
-  local mode=${1:-} entry model m hit
-  [ -n "$mode" ] && shift
-  case "$mode" in '' | only | except) ;; *) echo "usage: run.sh ci [only|except <model>...]" >&2; return 64 ;; esac
-  [ -z "$mode" ] || [ "$#" -gt 0 ] || { echo "run.sh ci $mode: name at least one model" >&2; return 64; }
+  local sel=${1:-} split i n entry model m hit
+  [ -n "$sel" ] || { printf '%s\n' $CI_CONFIGS; return; }
+  read -r -a split <<<"$CI_SPLIT_MODELS"
+  i=${sel%%/*} n=${sel#*/}
+  if ! [[ "$sel" =~ ^[0-9]+/[0-9]+$ ]] || [ "$n" -ne $((${#split[@]} + 1)) ] || [ "$i" -lt 1 ] || [ "$i" -gt "$n" ]; then
+    echo "usage: run.sh ci [<i>/<n>], n = $((${#split[@]} + 1)) (one part per CI_SPLIT_MODELS entry, plus the rest)" >&2
+    return 64
+  fi
   for entry in $CI_CONFIGS; do
     model=${entry%%/*} hit=no
-    for m in "$@"; do [ "$m" = "$model" ] && hit=yes; done
-    case "$mode/$hit" in only/no | except/yes) continue ;; esac
+    for m in "${split[@]}"; do [ "$m" = "$model" ] && hit=yes; done
+    if [ "$i" -lt "$n" ]; then
+      [ "$model" = "${split[$((i - 1))]}" ] || continue
+    else
+      [ "$hit" = no ] || continue
+    fi
     printf '%s\n' "$entry"
   done
 }
@@ -276,9 +287,10 @@ case "${1:-}" in
   mbt) mbt "${2:-}" "${3:-}" ;;
   ci)
     # Assigned first, so a refused selector stops the script under `set -e`; an
-    # empty selection (a misspelled model) is refused rather than passing green.
-    configs="$(ci_configs "${@:2}")"
-    [ -n "$configs" ] || { echo "run.sh ci ${*:2}: no config selected" >&2; exit 64; }
+    # empty selection (a CI_SPLIT_MODELS entry with no config) is refused
+    # rather than passing green.
+    configs="$(ci_configs "${2:-}")"
+    [ -n "$configs" ] || { echo "run.sh ci ${2:-}: no config selected" >&2; exit 64; }
     expect_all hold $configs ;;
   bugs) expect_all violate $BUG_CONFIGS ;;
   one) run_cfg "${2:?usage: run.sh one <model>/<config>}" ;;

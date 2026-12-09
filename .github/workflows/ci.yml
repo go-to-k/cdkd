@@ -597,10 +597,10 @@ jobs:
   #
   # TLC is split across a matrix by model, because one job running every config
   # took ~10.5 min and set CI's wall clock (rollback-order/O4 alone ~160 s,
-  # lock/D and lock/E ~55 s each, 2 workers). The `rest` part selects every
-  # model the others do not name (`run.sh ci except ...`), so a model added to
-  # CI_CONFIGS is always checked; its `except` list must name every `only` part.
-  # The MBT and trace steps run once, in `rest`.
+  # lock/D and lock/E ~55 s each, 2 workers). run.sh owns the split
+  # (CI_SPLIT_MODELS): the last part takes every model the others do not, so a
+  # model added to CI_CONFIGS is always checked. The MBT and trace steps are
+  # the tla-traces job below.
   #
   # `run.sh bugs` (every bug-reproducing and assumption config) is NOT run.
   # The `-prefix` witnesses of the journal, segments and traits models, and
@@ -615,28 +615,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: rollback-order
-            select: only rollback-order
-          - part: lock
-            select: only lock
-          - part: rest
-            select: except rollback-order lock
+        # `run.sh ci <part>/<job-total>`: one part per CI_SPLIT_MODELS entry in
+        # run.sh plus the rest; run.sh refuses a job-total that does not match.
+        part: [1, 2, 3]
     env:
       # The runner's 4 vCPUs; run.sh defaults to 2 for a developer's machine.
       TLC_WORKERS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
-
-      - if: matrix.part == 'rest'
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
-        with:
-          node-version: "26"
-          cache: true
-          run-install: false
-
-      - if: matrix.part == 'rest'
-        run: vp install --frozen-lockfile
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -645,16 +631,37 @@ jobs:
 
       # tla2tools.jar is pinned by version AND sha256 in run.sh.
       - name: model-check the configs whose invariants hold on main
-        run: specs/tla/run.sh ci ${{ matrix.select }}
+        run: specs/tla/run.sh ci ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # The MBT fixture check and the trace harness, split from tla-models so that
+  # matrix runs TLC only.
+  tla-traces:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
+        with:
+          node-version: "26"
+          cache: true
+          run-install: false
+
+      - run: vp install --frozen-lockfile
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
 
       # The model-based tests replay these TLC traces on the real code
       # (tests/unit/deployment/*-mbt.test.ts); a model change must regenerate them.
       - name: the committed MBT traces are current
-        if: matrix.part == 'rest'
         run: specs/tla/run.sh mbt all check
 
       - name: record lock and journal traces from the real code
-        if: matrix.part == 'rest'
         env:
           CDKD_TLA_TRACE_DIR: ${{ runner.temp }}/tla-traces
         run: >-
@@ -663,7 +670,6 @@ jobs:
           tests/unit/deployment/journal-mbt.test.ts
 
       - name: every recorded trace is a behavior of CdkdLock and CdkdJournal
-        if: matrix.part == 'rest'
         run: specs/tla/run.sh trace "${RUNNER_TEMP}/tla-traces"
 
   # The only name THIS workflow contributes to the `main` branch ruleset's
@@ -720,6 +726,7 @@ jobs:
         windows-env-precedence,
         release-pr-not-stale,
         tla-models,
+        tla-traces,
       ]
     runs-on: ubuntu-latest
     # observed at least 5 s -- a shell loop over six strings.
@@ -733,7 +740,7 @@ jobs:
       # Must equal the length of `needs:` above. Both halves are read out of
       # this file by tests/unit/scripts/ci-ok-gate.test.ts, which also asserts
       # `needs:` covers every other job — so this cannot drift silently.
-      EXPECTED_UPSTREAM: '6'
+      EXPECTED_UPSTREAM: '7'
     steps:
       - name: every upstream job succeeded or was skipped
         run: |
