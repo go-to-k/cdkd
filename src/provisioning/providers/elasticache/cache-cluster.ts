@@ -9,7 +9,10 @@ import {
   type IpDiscovery,
   DescribeSnapshotsCommand,
 } from '@aws-sdk/client-elasticache';
-import { finalSnapshotNamePrefix } from '../../final-snapshot/shared.js';
+import {
+  joinsInFlightDelete,
+  type InFlightDeleteSite,
+} from '../../final-snapshot/in-flight-delete.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -179,15 +182,14 @@ export async function deleteCacheCluster(
       // A delete already under way (an earlier attempt whose wait ran out)
       // is waited on, not failed: AWS refuses a second DeleteCacheCluster
       // with InvalidCacheClusterState. Confirmed by the cluster's STATUS,
-      // never by the message. When this delete asks for a final snapshot,
-      // only when the delete in flight is taking one of cdkd's own
-      // (go-to-k/cdkd#7915): a delete that never took a snapshot request
-      // would otherwise be reported as one that did (#1352).
+      // never by the message; under a final snapshot, by the snapshot the
+      // delete in flight is taking (go-to-k/cdkd#7915, #7933).
       if (
-        (deleteError as { name?: string } | undefined)?.name !== 'InvalidCacheClusterStateFault' ||
-        (await this.describeCacheCluster(physicalId))?.CacheClusterStatus !== 'deleting' ||
-        (finalSnapshotId !== undefined &&
-          !(await this.inFlightDeleteTakesFinalSnapshot(physicalId, resourceType, finalSnapshotId)))
+        !(await joinsInFlightDelete(
+          deleteError,
+          finalSnapshotId,
+          cacheClusterInFlightSite.call(this, physicalId, resourceType)
+        ))
       ) {
         throw deleteError;
       }
@@ -229,45 +231,53 @@ export async function deleteCacheCluster(
 }
 
 /**
- * go-to-k/cdkd#7915: whether the delete already under way for `cacheClusterId`
- * is taking a cdkd final snapshot: one named `finalSnapshotId` that is
- * `creating` or `available` (this run's earlier attempt, whose post-delete
- * wait failed; a `failed` or `deleting` one is no snapshot), or one of cdkd's
- * `<id>-final-<timestamp>` names still `creating` (a previous run's delete
- * whose wait ran out), on any page of the listing. `false` on any read
- * failure, so the caller fails as before rather than report a snapshot it did
- * not see.
+ * go-to-k/cdkd#7933: the cache cluster's reads for `joinsInFlightDelete`.
+ * Measured on #7933: a second delete is refused with
+ * `InvalidCacheClusterState`, the cluster reading `deleting`.
  */
-export async function inFlightDeleteTakesFinalSnapshot(
+function cacheClusterInFlightSite(
   this: ElastiCacheProvider,
   cacheClusterId: string,
-  resourceType: string,
-  finalSnapshotId: string
-): Promise<boolean> {
-  const prefix = finalSnapshotNamePrefix(cacheClusterId, resourceType);
-  try {
-    let marker: string | undefined;
-    do {
+  resourceType: string
+): InFlightDeleteSite {
+  return {
+    sourceId: cacheClusterId,
+    resourceType,
+    faults: ['InvalidCacheClusterStateFault'],
+    deletingStatuses: ['deleting'],
+    readStatus: async () => {
+      try {
+        return (await this.describeCacheCluster(cacheClusterId))?.CacheClusterStatus ?? 'unknown';
+      } catch (error) {
+        if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) return undefined;
+        throw error;
+      }
+    },
+    readSourceCreatedAt: async () => {
+      try {
+        return (await this.describeCacheCluster(cacheClusterId))?.CacheClusterCreateTime;
+      } catch (error) {
+        if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) return undefined;
+        throw error;
+      }
+    },
+    listSnapshots: async (marker) => {
       const response = await this.getClient().send(
         new DescribeSnapshotsCommand({
           CacheClusterId: cacheClusterId,
           ...(marker !== undefined ? { Marker: marker } : {}),
         })
       );
-      const found = (response.Snapshots ?? []).some(
-        (snapshot) =>
-          (snapshot.SnapshotName === finalSnapshotId &&
-            (snapshot.SnapshotStatus === 'creating' || snapshot.SnapshotStatus === 'available')) ||
-          (snapshot.SnapshotName?.startsWith(prefix) === true &&
-            snapshot.SnapshotStatus === 'creating')
-      );
-      if (found) return true;
-      marker = response.Marker;
-    } while (marker !== undefined && marker !== '');
-    return false;
-  } catch {
-    return false;
-  }
+      return {
+        snapshots: (response.Snapshots ?? []).map((s) => ({
+          id: s.SnapshotName,
+          status: s.SnapshotStatus,
+          sourceCreatedAt: s.CacheClusterCreateTime,
+        })),
+        marker: response.Marker,
+      };
+    },
+  };
 }
 
 export async function describeCacheCluster(this: ElastiCacheProvider, cacheClusterId: string) {

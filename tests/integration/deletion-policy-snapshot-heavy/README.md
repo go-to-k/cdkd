@@ -10,7 +10,12 @@ Snapshot-capable types that complete cdkd's coverage (issue #1353):
   destroy must run the ElastiCache `CreateSnapshot` (replication-group form)
   + wait before the CC-routed delete.
 
-Flow: deploy both → `cdkd destroy` → assert both resources gone AND a ready
+Before the destroy, the replication group's delete is started out of band
+with a final snapshot under a cdkd-generated name, standing in for an earlier
+destroy whose wait ran out (go-to-k/cdkd#7933). The destroy must wait for that
+delete and keep its snapshot instead of failing on the refused snapshot call.
+
+Flow: deploy both → out-of-band group delete → `cdkd destroy` → assert both resources gone AND a ready
 cdkd-prefixed (`<physicalId>-final-<ts>`) snapshot exists for each → delete
 the snapshot artifacts (a real user would keep them) → zero orphans.
 

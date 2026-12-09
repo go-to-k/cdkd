@@ -836,15 +836,23 @@ describe('createRedshiftFinalSnapshot', () => {
     expect(send.mock.calls[1][0].input.Marker).toBe('page2');
   });
 
-  it('treats an already-deleting cluster as gone rather than failing permanently', async () => {
+  it('go-to-k/cdkd#7933: refuses an unsnapshottable cluster whose delete took no cdkd snapshot', async () => {
+    // Before #7933 this was read as "likely already deleting" and the delete
+    // went ahead without a snapshot. The join arms are in
+    // `in-flight-final-snapshot-delete-7933.test.ts`.
     const deleting = Object.assign(new Error('Cluster is not in a valid state'), {
       name: 'InvalidClusterStateFault',
     });
-    const send = vi.fn().mockResolvedValueOnce({ Snapshots: [] }).mockRejectedValueOnce(deleting);
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({ Snapshots: [] })
+      .mockRejectedValueOnce(deleting)
+      .mockResolvedValueOnce({ Clusters: [{ ClusterStatus: 'deleting' }] })
+      .mockResolvedValueOnce({ Snapshots: [] });
 
     await expect(
       createRedshiftFinalSnapshot(mockRedshift(send), 'my-cluster', 'Db', logger)
-    ).resolves.toBeNull();
+    ).rejects.toThrow(/The cluster was NOT deleted/);
   });
 
   it('go-to-k/cdkd#6463: refuses an unsnapshottable cluster when asked to, rather than skip its snapshot', async () => {
@@ -1083,7 +1091,7 @@ describe('createReplicationGroupFinalSnapshot', () => {
     expect(send.mock.calls.map((c) => c[0].constructor.name)).toContain('CreateSnapshotCommand');
   });
 
-  it('treats an already-deleting replication group as gone', async () => {
+  it('go-to-k/cdkd#7933: refuses a deleting replication group whose delete took no cdkd snapshot', async () => {
     const deleting = Object.assign(new Error('not in a valid state'), {
       name: 'InvalidReplicationGroupStateFault',
     });
@@ -1091,11 +1099,13 @@ describe('createReplicationGroupFinalSnapshot', () => {
       .fn()
       .mockResolvedValueOnce(modeDisabled)
       .mockResolvedValueOnce({ Snapshots: [] })
-      .mockRejectedValueOnce(deleting);
+      .mockRejectedValueOnce(deleting)
+      .mockResolvedValueOnce({ ReplicationGroups: [{ Status: 'deleting' }] })
+      .mockResolvedValueOnce({ Snapshots: [] });
 
     await expect(
       createReplicationGroupFinalSnapshot(mockElastiCache(send), 'my-group', 'Cache', logger)
-    ).resolves.toBeNull();
+    ).rejects.toThrow(/The replication group was NOT deleted/);
   });
 
   it.each([
@@ -1262,8 +1272,11 @@ describe('createPreDeleteFinalSnapshot dispatcher', () => {
         refuseUnsnapshottableState: true,
       })
     ).rejects.toThrow(/NOT deleted/);
-    // Without the option, the existing "likely already deleting" skip.
-    await expect(createPreDeleteFinalSnapshot(type, 'src', 'Src', make(), logger)).resolves.toBeNull();
+    // Without the option an unproven state is refused too (go-to-k/cdkd#7933):
+    // these mocks answer nothing to the in-flight reads.
+    await expect(createPreDeleteFinalSnapshot(type, 'src', 'Src', make(), logger)).rejects.toThrow(
+      /NOT deleted/
+    );
   });
 
   it('go-to-k/cdkd#6463: threads the reuse bound to the EBS implementation', async () => {

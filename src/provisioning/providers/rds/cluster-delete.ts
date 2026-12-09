@@ -1,6 +1,7 @@
 import {
   type DBCluster,
   DeleteDBClusterCommand,
+  DescribeDBClusterSnapshotsCommand,
   ModifyDBClusterCommand,
   DescribeGlobalClustersCommand,
   RemoveFromGlobalClusterCommand,
@@ -30,6 +31,10 @@ import {
   deleteAfterProtectionFlipWithFinalSnapshot,
   PROTECTION_FLIP_RETRY_WAIT_MS,
 } from '../deletion-protection-compensation.js';
+import {
+  joinsInFlightDelete,
+  rdsFamilyClusterInFlightSite,
+} from '../../final-snapshot/in-flight-delete.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { isClusterBusyRefusal } from './cluster-members.js';
@@ -276,15 +281,49 @@ export async function deleteDBClusterOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
-    if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
-      // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
-      await this.deleteAfterProtectionFlip(logicalId, physicalId, sendDelete);
-    } else {
-      await sendDelete();
+    // go-to-k/cdkd#7933: a joined delete is latched only once its wait
+    // confirms it, so a wrong join keeps the protection restore.
+    let joinedInFlight = false;
+    try {
+      if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
+        // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
+        await this.deleteAfterProtectionFlip(logicalId, physicalId, sendDelete);
+      } else {
+        await sendDelete();
+      }
+    } catch (deleteError) {
+      // go-to-k/cdkd#7933: a delete already under way (an earlier attempt
+      // whose wait failed) is waited on, not failed; under a final snapshot
+      // only when it is taking cdkd's snapshot of this cluster. Never resent
+      // without the snapshot: AWS accepts that while one runs.
+      if (
+        !(await joinsInFlightDelete(
+          deleteError,
+          finalSnapshotId,
+          rdsFamilyClusterInFlightSite({
+            physicalId,
+            resourceType,
+            describe: () => this.describeDBCluster(physicalId),
+            isNotFound: (error) => this.isNotFoundError(error, 'DBClusterNotFoundFault'),
+            describeSnapshots: (marker) =>
+              this.getClient().send(
+                new DescribeDBClusterSnapshotsCommand({
+                  DBClusterIdentifier: physicalId,
+                  ...(marker !== undefined ? { Marker: marker } : {}),
+                })
+              ),
+            sleep: (ms) => this.sleep(ms),
+          })
+        ))
+      ) {
+        throw deleteError;
+      }
+      joinedInFlight = true;
+      this.logger.debug(safeMsg`DBCluster ${logicalId} is already deleting; waiting for it`);
     }
     // AWS took the delete: a later throw is the WAIT failing, and the guard
     // must not be put back on a cluster that is being deleted.
-    flip.deleteAccepted = true;
+    if (!joinedInFlight) flip.deleteAccepted = true;
     // Not the identifier: it embeds the physical id, which may be secret-derived
     // (#4111). It is `<sanitized physical id>-final-<UTC timestamp>` (docs/cli-destroy.md).
     if (finalSnapshotId) {
@@ -297,6 +336,7 @@ export async function deleteDBClusterOnce(
 
     // Wait for cluster to be fully deleted
     await this.waitForClusterDeleted(logicalId, physicalId, RDS_DELETE_WAIT_MS);
+    flip.deleteAccepted = true;
   } catch (error) {
     // go-to-k/cdkd#6655: the identity refusals, already worded (no AWS text)
     // and marked; raised before any write, so never `markDeleteStarted`.

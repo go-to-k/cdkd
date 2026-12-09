@@ -1,5 +1,10 @@
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import type { DirectDeleteLogger } from '../write-only-delete-parameters.js';
+import {
+  joinsInFlightDelete,
+  type InFlightDeleteSite,
+} from '../../final-snapshot/in-flight-delete.js';
 
 /**
  * go-to-k/cdkd#7515: the delete-then-wait every `DirectDelete` sends, so each
@@ -65,6 +70,15 @@ export async function deleteThenWaitGone(opts: {
   status: () => Promise<string | undefined>;
   /** What a wait that stops early leaves behind (`waitForGoneAfterDelete`). */
   consequence?: string;
+  /**
+   * go-to-k/cdkd#7933: the template's final snapshot this delete sends, and
+   * the site's reads. A refused delete then waits for one already under way
+   * when that delete is taking this snapshot (`joinsInFlightDelete`).
+   */
+  inFlight?: {
+    finalSnapshotName: string;
+    site: Omit<InFlightDeleteSite, 'readStatus' | 'templateNamedSnapshot'>;
+  };
 }): Promise<void> {
   try {
     await opts.remove();
@@ -76,7 +90,19 @@ export async function deleteThenWaitGone(opts: {
       gone = false;
     }
     if (gone) return;
-    throw error;
+    if (
+      opts.inFlight === undefined ||
+      !(await joinsInFlightDelete(error, opts.inFlight.finalSnapshotName, {
+        ...opts.inFlight.site,
+        readStatus: opts.status,
+        templateNamedSnapshot: true,
+      }))
+    ) {
+      throw error;
+    }
+    opts.logger.debug(
+      safeMsg`${opts.what} is already deleting with its final snapshot; waiting for it`
+    );
   }
   await waitForGoneAfterDelete({
     what: opts.what,
