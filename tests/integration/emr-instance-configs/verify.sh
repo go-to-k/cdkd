@@ -639,6 +639,14 @@ echo "    instance group clean again after the revert"
 # group is deleted while the cluster stays up: a terminating cluster can end
 # the policy on its own, which would hide a delete that left it.
 echo "==> Phase 2c: add a TASK group with an AutoScalingPolicy (this takes ~5-10 min)"
+# go-to-k/cdkd#7912 premise: the policy's rule declares Action.Market, which
+# AddInstanceGroups refused before cdkd dropped it; the deploy below is the arm.
+CDKD_TEST_UPDATE=true,scaled-group node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DECLARED_ACTION_MARKET="$(jq -r '[.Resources[] | select(.Type == "AWS::EMR::InstanceGroupConfig" and .Properties.Name == "cdkd-integ-scaled-task-group") | .Properties.AutoScalingPolicy.Rules[0].Action.Market // "<none>"] | join(",")' "cdk.out/${STACK}.template.json")"
+if [ "${DECLARED_ACTION_MARKET}" != "ON_DEMAND" ]; then
+  echo "FAIL [phase 2c]: #7912 premise: the scaled group's rule declares Action.Market '${DECLARED_ACTION_MARKET}', expected 'ON_DEMAND'" >&2
+  exit 1
+fi
 CDKD_TEST_UPDATE=true,scaled-group node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SCALED_GID="$(state_json | jq -r '.state.resources.ScaledTaskGroup.physicalId // empty')"
