@@ -339,7 +339,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       # `fetch-depth: 0` is load-bearing: suites that compare this branch
       # against `origin/main` cannot resolve that ref at the default depth 1,
@@ -595,6 +595,13 @@ jobs:
   # path filter on the modelled files would miss drift arriving through a
   # dependency. A few minutes, in parallel with check-build-test.
   #
+  # TLC is split across a matrix by model, because one job running every config
+  # took ~10.5 min and set CI's wall clock (rollback-order/O4 alone ~160 s,
+  # lock/D and lock/E ~55 s each, 2 workers). The `rest` part selects every
+  # model the others do not name (`run.sh ci except ...`), so a model added to
+  # CI_CONFIGS is always checked; its `except` list must name every `only` part.
+  # The MBT and trace steps run once, in `rest`.
+  #
   # `run.sh bugs` (every bug-reproducing and assumption config) is NOT run.
   # The `-prefix` witnesses of the journal, segments and traits models, and
   # dag/S10-prefix, are:
@@ -605,16 +612,31 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: rollback-order
+            select: only rollback-order
+          - part: lock
+            select: only lock
+          - part: rest
+            select: except rollback-order lock
+    env:
+      # The runner's 4 vCPUs; run.sh defaults to 2 for a developer's machine.
+      TLC_WORKERS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
+      - if: matrix.part == 'rest'
+        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
         with:
           node-version: "26"
           cache: true
           run-install: false
 
-      - run: vp install --frozen-lockfile
+      - if: matrix.part == 'rest'
+        run: vp install --frozen-lockfile
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -623,14 +645,16 @@ jobs:
 
       # tla2tools.jar is pinned by version AND sha256 in run.sh.
       - name: model-check the configs whose invariants hold on main
-        run: specs/tla/run.sh ci
+        run: specs/tla/run.sh ci ${{ matrix.select }}
 
       # The model-based tests replay these TLC traces on the real code
       # (tests/unit/deployment/*-mbt.test.ts); a model change must regenerate them.
       - name: the committed MBT traces are current
+        if: matrix.part == 'rest'
         run: specs/tla/run.sh mbt all check
 
       - name: record lock and journal traces from the real code
+        if: matrix.part == 'rest'
         env:
           CDKD_TLA_TRACE_DIR: ${{ runner.temp }}/tla-traces
         run: >-
@@ -639,6 +663,7 @@ jobs:
           tests/unit/deployment/journal-mbt.test.ts
 
       - name: every recorded trace is a behavior of CdkdLock and CdkdJournal
+        if: matrix.part == 'rest'
         run: specs/tla/run.sh trace "${RUNNER_TEMP}/tla-traces"
 
   # The only name THIS workflow contributes to the `main` branch ruleset's
