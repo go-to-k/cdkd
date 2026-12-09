@@ -376,14 +376,16 @@ export async function updateAuthorizer(
   }
   // JwtConfiguration: CloudFormation KEEPS the live value when it is removed,
   // alone or beside another change (real CloudFormation A/B, #1160), so
-  // removal sends nothing. Pass through on change only.
-  if (
-    properties['JwtConfiguration'] !== undefined &&
-    !this.deepEqual(properties['JwtConfiguration'], previousProperties['JwtConfiguration'])
-  ) {
-    input.JwtConfiguration = properties[
-      'JwtConfiguration'
-    ] as UpdateAuthorizerCommandInput['JwtConfiguration'];
+  // removal sends nothing. Pass through on change only. UpdateAuthorizer merges
+  // the struct's members, so a list member (`Audience`) dropped from a KEPT
+  // block is sent as `[]`, which AWS refuses for a JWT authorizer, as it does
+  // for CloudFormation (#7900).
+  const jwt = this.structWithDroppedListsCleared(
+    properties['JwtConfiguration'],
+    previousProperties['JwtConfiguration']
+  );
+  if (jwt !== undefined && !this.deepEqual(jwt, previousProperties['JwtConfiguration'])) {
+    input.JwtConfiguration = jwt as UpdateAuthorizerCommandInput['JwtConfiguration'];
     changed = true;
   }
   // AuthorizerUri: CloudFormation KEEPS the live value when it is removed,

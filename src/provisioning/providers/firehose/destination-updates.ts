@@ -13,6 +13,7 @@ import {
   type SnowflakeDestinationUpdate,
 } from '@aws-sdk/client-firehose';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { omittedWhenEmpty } from './empty-structs.js';
 
 /**
  * Recover `CurrentDeliveryStreamVersionId` + `DestinationId` from
@@ -667,12 +668,26 @@ export function mapIcebergConfigToUpdate(
       'DestinationTableConfigurationList'
     ] as IcebergDestinationUpdate['DestinationTableConfigurationList'];
   }
-  if (config['SchemaEvolutionConfiguration'] !== undefined) {
+  // go-to-k/cdkd#7902: an empty struct is left out, as CloudFormation does;
+  // Firehose refuses it (`Enabled` must not be null).
+  if (
+    config['SchemaEvolutionConfiguration'] !== undefined &&
+    !omittedWhenEmpty(
+      'IcebergDestinationConfiguration.SchemaEvolutionConfiguration',
+      config['SchemaEvolutionConfiguration']
+    )
+  ) {
     result.SchemaEvolutionConfiguration = config[
       'SchemaEvolutionConfiguration'
     ] as IcebergDestinationUpdate['SchemaEvolutionConfiguration'];
   }
-  if (config['TableCreationConfiguration'] !== undefined) {
+  if (
+    config['TableCreationConfiguration'] !== undefined &&
+    !omittedWhenEmpty(
+      'IcebergDestinationConfiguration.TableCreationConfiguration',
+      config['TableCreationConfiguration']
+    )
+  ) {
     result.TableCreationConfiguration = config[
       'TableCreationConfiguration'
     ] as IcebergDestinationUpdate['TableCreationConfiguration'];

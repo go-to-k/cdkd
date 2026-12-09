@@ -33,7 +33,7 @@ const RECORD = { ...WRITTEN, [KEY]: { StorageClass: 'INTELLIGENT_TIERING' } };
 const EVIDENCE = new Set([KEY]);
 const NONE = new Set<string>();
 
-it('PREMISE: StorageClassConfiguration is HANDLED now, and the type has no create-only drop left', () => {
+it('PREMISE: StorageClassConfiguration is HANDLED now, and the type has no create-only drop left', async () => {
   const cov = getPropertyCoverage(TYPE);
   if (!cov) throw new Error(`${TYPE} lost its property-coverage record`);
   expect(cov.handled.has(KEY)).toBe(true);
@@ -42,7 +42,7 @@ it('PREMISE: StorageClassConfiguration is HANDLED now, and the type has no creat
   expect(cov.createOnlyDrops.size).toBe(0);
 });
 
-it('PREMISE: on AWS::EC2::Subnet, CidrBlock is handled and top-level create-only, OutpostArn a create-only drop', () => {
+it('PREMISE: on AWS::EC2::Subnet, CidrBlock is handled and top-level create-only, OutpostArn a create-only drop', async () => {
   const cov = getPropertyCoverage('AWS::EC2::Subnet');
   if (!cov) throw new Error('AWS::EC2::Subnet lost its property-coverage record');
   expect(cov.handled.has('CidrBlock')).toBe(true);
@@ -53,19 +53,19 @@ it('PREMISE: on AWS::EC2::Subnet, CidrBlock is handled and top-level create-only
 });
 
 describe('findHandledUnwrittenCreateOnly', () => {
-  it('names an evidence key the record holds and the provider now writes', () => {
+  it('names an evidence key the record holds and the provider now writes', async () => {
     expect(findHandledUnwrittenCreateOnly(TYPE, RECORD, EVIDENCE)).toEqual([KEY]);
   });
 
-  it('ignores a key the record no longer holds', () => {
+  it('ignores a key the record no longer holds', async () => {
     expect(findHandledUnwrittenCreateOnly(TYPE, WRITTEN, EVIDENCE)).toEqual([]);
   });
 
-  it('ignores a record with no evidence (an import, a Cloud Control create)', () => {
+  it('ignores a record with no evidence (an import, a Cloud Control create)', async () => {
     expect(findHandledUnwrittenCreateOnly(TYPE, RECORD, NONE)).toEqual([]);
   });
 
-  it('ignores a handled key the schema snapshot does not mark create-only: an update sends it', () => {
+  it('ignores a handled key the schema snapshot does not mark create-only: an update sends it', async () => {
     // Compaction is handled and mutable (PutTableMaintenanceConfiguration).
     const record = { ...RECORD, Compaction: { Status: 'enabled' } };
     expect(findHandledUnwrittenCreateOnly(TYPE, record, new Set(['Compaction']))).toEqual([]);
@@ -76,7 +76,7 @@ describe('findHandledUnwrittenCreateOnly', () => {
     ).toEqual({ acceptedCreateOnlyDrops: undefined });
   });
 
-  it('ignores a key that is create-only only BELOW the top level: the writer never named one', () => {
+  it('ignores a key that is create-only only BELOW the top level: the writer never named one', async () => {
     // AWS::Glue::Table's create-only path is TableInput/Name, not TableInput.
     const record = { DatabaseName: 'db', CatalogId: '1', TableInput: { Name: 't' } };
     expect(
@@ -84,27 +84,27 @@ describe('findHandledUnwrittenCreateOnly', () => {
     ).toEqual([]);
   });
 
-  it('ignores an evidence name the type does not handle, and a type with no coverage', () => {
+  it('ignores an evidence name the type does not handle, and a type with no coverage', async () => {
     expect(findHandledUnwrittenCreateOnly(TYPE, { ...RECORD, Bogus: 1 }, new Set(['Bogus']))).toEqual([]);
     expect(findHandledUnwrittenCreateOnly('Custom::Thing', RECORD, EVIDENCE)).toEqual([]);
   });
 });
 
 describe('the comparison narrowing (withoutUnwrittenSdkUnwiredProperties)', () => {
-  it('removes the key from the record side, so an unchanged template reads it as an addition', () => {
+  it('removes the key from the record side, so an unchanged template reads it as an addition', async () => {
     expect(withoutUnwrittenSdkUnwiredProperties(TYPE, RECORD, RECORD, NONE, EVIDENCE)).toEqual(
       WRITTEN
     );
   });
 
-  it('removes it under an allow set naming it too: no flag can accept a handled key', () => {
+  it('removes it under an allow set naming it too: no flag can accept a handled key', async () => {
     const allowed = new Set([`${TYPE}:${KEY}`]);
     expect(withoutUnwrittenSdkUnwiredProperties(TYPE, RECORD, RECORD, allowed, EVIDENCE)).toEqual(
       WRITTEN
     );
   });
 
-  it('KEEPS a key whose template value differs from the record: the refusal would not cover it', () => {
+  it('KEEPS a key whose template value differs from the record: the refusal would not cover it', async () => {
     // Only a canonicalizer could call these equal (5 vs "5"); the refusal's
     // test is raw. Stripping it would make an added create-only key that the
     // refusal does not cover: a replacement with no opt-in.
@@ -116,42 +116,42 @@ describe('the comparison narrowing (withoutUnwrittenSdkUnwiredProperties)', () =
     expect(findUnwrittenCreateOnlyDrops(TYPE, record, desired, NONE, EVIDENCE)).toEqual([]);
   });
 
-  it('removes a key the template no longer declares: AWS never held it', () => {
+  it('removes a key the template no longer declares: AWS never held it', async () => {
     expect(withoutUnwrittenSdkUnwiredProperties(TYPE, RECORD, WRITTEN, NONE, EVIDENCE)).toEqual(
       WRITTEN
     );
   });
 
-  it('keeps the record unchanged (by reference) without evidence', () => {
+  it('keeps the record unchanged (by reference) without evidence', async () => {
     expect(withoutUnwrittenSdkUnwiredProperties(TYPE, RECORD, RECORD, NONE, NONE)).toBe(RECORD);
   });
 });
 
 describe('the refusal predicate (findUnwrittenCreateOnlyDrops / unwrittenCreateOnlyReplacement)', () => {
-  it('fires for a handled key the template still asks for unchanged', () => {
+  it('fires for a handled key the template still asks for unchanged', async () => {
     expect(findUnwrittenCreateOnlyDrops(TYPE, RECORD, RECORD, NONE, EVIDENCE)).toEqual([KEY]);
     expect(unwrittenCreateOnlyReplacement(TYPE, RECORD, RECORD, NONE, EVIDENCE, [KEY])).toEqual([
       KEY,
     ]);
   });
 
-  it('does not fire when the template changed the value: that replacement happens anyway', () => {
+  it('does not fire when the template changed the value: that replacement happens anyway', async () => {
     const changed = { ...WRITTEN, [KEY]: { StorageClass: 'STANDARD' } };
     expect(findUnwrittenCreateOnlyDrops(TYPE, RECORD, changed, NONE, EVIDENCE)).toEqual([]);
   });
 
-  it('does not fire when the template removed the key', () => {
+  it('does not fire when the template removed the key', async () => {
     expect(findUnwrittenCreateOnlyDrops(TYPE, RECORD, WRITTEN, NONE, EVIDENCE)).toEqual([]);
   });
 
-  it('does not fire without evidence, or when another path also replaces', () => {
+  it('does not fire without evidence, or when another path also replaces', async () => {
     expect(unwrittenCreateOnlyReplacement(TYPE, RECORD, RECORD, NONE, NONE, [KEY])).toEqual([]);
     expect(
       unwrittenCreateOnlyReplacement(TYPE, RECORD, RECORD, NONE, EVIDENCE, [KEY, 'OpenTableFormat'])
     ).toEqual([]);
   });
 
-  it('returns a still-dropped key and a handled one together, sorted', () => {
+  it('returns a still-dropped key and a handled one together, sorted', async () => {
     // AWS::EC2::Subnet still has OutpostArn as a create-only drop and
     // handles CidrBlock: a record naming both reports both.
     const subnet = { VpcId: 'vpc-1', CidrBlock: '10.0.0.0/24', OutpostArn: 'arn:aws:outposts:us-east-1:123456789012:outpost/op-1' };
@@ -168,7 +168,7 @@ describe('the refusal predicate (findUnwrittenCreateOnlyDrops / unwrittenCreateO
 });
 
 describe('the writer (acceptedCreateOnlyDropsField)', () => {
-  it('an in-place update CARRIES a handled key the record still holds', () => {
+  it('an in-place update CARRIES a handled key the record still holds', async () => {
     expect(
       acceptedCreateOnlyDropsField(RECORD, TYPE, 'sdk', 'in-place', {
         acceptedCreateOnlyDrops: [KEY],
@@ -176,7 +176,7 @@ describe('the writer (acceptedCreateOnlyDropsField)', () => {
     ).toEqual({ acceptedCreateOnlyDrops: [KEY] });
   });
 
-  it('an in-place update drops it once the record no longer holds it', () => {
+  it('an in-place update drops it once the record no longer holds it', async () => {
     expect(
       acceptedCreateOnlyDropsField(WRITTEN, TYPE, 'sdk', 'in-place', {
         acceptedCreateOnlyDrops: [KEY],
@@ -184,7 +184,7 @@ describe('the writer (acceptedCreateOnlyDropsField)', () => {
     ).toEqual({ acceptedCreateOnlyDrops: undefined });
   });
 
-  it('a new resource drops it: the provider that built it sent the key', () => {
+  it('a new resource drops it: the provider that built it sent the key', async () => {
     expect(
       acceptedCreateOnlyDropsField(RECORD, TYPE, 'sdk', 'new-resource', {
         acceptedCreateOnlyDrops: [KEY],
@@ -192,13 +192,13 @@ describe('the writer (acceptedCreateOnlyDropsField)', () => {
     ).toEqual({ acceptedCreateOnlyDrops: undefined });
   });
 
-  it('an in-place update never asserts a handled key without previous evidence', () => {
+  it('an in-place update never asserts a handled key without previous evidence', async () => {
     expect(acceptedCreateOnlyDropsField(RECORD, TYPE, 'sdk', 'in-place', {})).toEqual({
       acceptedCreateOnlyDrops: undefined,
     });
   });
 
-  it('a Cloud Control write clears it', () => {
+  it('a Cloud Control write clears it', async () => {
     expect(
       acceptedCreateOnlyDropsField(RECORD, TYPE, 'cc-api', 'in-place', {
         acceptedCreateOnlyDrops: [KEY],
@@ -210,7 +210,7 @@ describe('the writer (acceptedCreateOnlyDropsField)', () => {
 describe('the refusal text (unwrittenCreateOnlyRefusal)', () => {
   const base = { logicalId: 'IcebergTable', resourceType: TYPE, nested: false };
 
-  it('says the provider now writes the key, names no route, and offers removing it', () => {
+  it('says the provider now writes the key, names no route, and offers removing it', async () => {
     const msg = unwrittenCreateOnlyRefusal({
       ...base,
       unwritten: [KEY],
@@ -228,7 +228,7 @@ describe('the refusal text (unwrittenCreateOnlyRefusal)', () => {
     expect(msg).not.toContain('--prefer-sdk-route AWS::');
   });
 
-  it('with a still-dropped key too, names the route and keeps only the drops in --prefer-sdk-route', () => {
+  it('with a still-dropped key too, names the route and keeps only the drops in --prefer-sdk-route', async () => {
     const msg = unwrittenCreateOnlyRefusal({
       ...base,
       unwritten: ['OutpostArn', 'CidrBlock'],
@@ -245,7 +245,7 @@ describe('the refusal text (unwrittenCreateOnlyRefusal)', () => {
     expect(msg).not.toContain('cdkd import');
   });
 
-  it('names the cdkd import way out, unless inside a nested child', () => {
+  it('names the cdkd import way out, unless inside a nested child', async () => {
     const input = { ...base, unwritten: [KEY], routeDriving: [], nowWritten: [KEY] };
     const top = unwrittenCreateOnlyRefusal(input);
     expect(top).toContain("cdkd import with --resource 'IcebergTable=PHYSICAL_ID'");
@@ -261,7 +261,7 @@ describe('the refusal text (unwrittenCreateOnlyRefusal)', () => {
     expect(nested).toContain('--replace (which creates the new resource before deleting');
   });
 
-  it('adds the protection note only with evidence, naming the opt-in flags', () => {
+  it('adds the protection note only with evidence, naming the opt-in flags', async () => {
     const input = { ...base, unwritten: [KEY], routeDriving: [], nowWritten: [KEY] };
     expect(unwrittenCreateOnlyRefusal(input)).not.toContain('AWS refuses to delete');
     const msg = unwrittenCreateOnlyRefusal({
@@ -280,7 +280,7 @@ describe('the refusal text (unwrittenCreateOnlyRefusal)', () => {
     expect(nested).not.toContain('--recreate-via-cc-api');
   });
 
-  it('keeps the #2790 text byte-identical when nothing is handled', () => {
+  it('keeps the #2790 text byte-identical when nothing is handled', async () => {
     const input = { ...base, unwritten: [KEY], routeDriving: [KEY] };
     expect(unwrittenCreateOnlyRefusal({ ...input, nowWritten: [] })).toBe(
       unwrittenCreateOnlyRefusal(input)
@@ -310,8 +310,8 @@ describe('the `cdkd diff` preview (findUnwrittenCreateOnlyRefusals)', () => {
     acceptedCreateOnlyDrops: [KEY],
   };
 
-  it('labels the row and says no --prefer-sdk-route keeps it', () => {
-    const reasons = findUnwrittenCreateOnlyRefusals(new Map([['IcebergTable', row]]), {
+  it('labels the row and says no --prefer-sdk-route keeps it', async () => {
+    const reasons = await findUnwrittenCreateOnlyRefusals(new Map([['IcebergTable', row]]), {
       IcebergTable: record,
     });
     expect(reasons).toHaveLength(1);
@@ -321,10 +321,10 @@ describe('the `cdkd diff` preview (findUnwrittenCreateOnlyRefusals)', () => {
     expect(reasons[0]).not.toContain('a deploy passing --prefer-sdk-route');
   });
 
-  it('with a still-dropped key too, keeps only the drops in --prefer-sdk-route', () => {
+  it('with a still-dropped key too, keeps only the drops in --prefer-sdk-route', async () => {
     const SUBNET = 'AWS::EC2::Subnet';
     const subnet = { VpcId: 'vpc-1', CidrBlock: '10.0.0.0/24', OutpostArn: 'arn:aws:outposts:us-east-1:123456789012:outpost/op-1' };
-    const reasons = findUnwrittenCreateOnlyRefusals(
+    const reasons = await findUnwrittenCreateOnlyRefusals(
       new Map([
         [
           'MySubnet',

@@ -529,9 +529,13 @@ describe('a replacement restoring from the cluster it deletes (go-to-k/cdkd#5638
 
     it.each([
       ['an unparseable RestoreTime', { RestoreTime: 'yesterday', SourceDBInstanceIdentifier: 'another-db' }, /RestoreTime must be an ISO 8601 timestamp/],
-      ['a UseLatestRestorableTime that is no boolean', { UseLatestRestorableTime: 'yes', SourceDBInstanceIdentifier: 'another-db' }, /UseLatestRestorableTime must be true or false/],
+      // go-to-k/cdkd#7896: where the deploy resolved the bag, 'yes' is refused by the schema scalar
+      // check first (as CloudFormation refuses it); a path handed the bag directly meets the guard.
+      ['a UseLatestRestorableTime that is no boolean', { UseLatestRestorableTime: 'yes', SourceDBInstanceIdentifier: 'another-db' }, /#\/UseLatestRestorableTime: expected type: Boolean, found: String|UseLatestRestorableTime must be true or false/],
+      ['a UseLatestRestorableTime that is no scalar', { UseLatestRestorableTime: ['true'], SourceDBInstanceIdentifier: 'another-db' }, /UseLatestRestorableTime must be true or false/],
       ['a SourceDbiResourceId that is no string', { RestoreTime: '2026-11-01T00:00:00Z', SourceDbiResourceId: ['db-1'] }, /SourceDbiResourceId must be a string/],
-      ['a SourceDBInstanceAutomatedBackupsArn that is no string', { RestoreTime: '2026-11-01T00:00:00Z', SourceDBInstanceAutomatedBackupsArn: 7 }, /SourceDBInstanceAutomatedBackupsArn must be a string/],
+      // Not a number: since go-to-k/cdkd#7896 a number on a string member is sent as its text, as CloudFormation does.
+      ['a SourceDBInstanceAutomatedBackupsArn that is no string', { RestoreTime: '2026-11-01T00:00:00Z', SourceDBInstanceAutomatedBackupsArn: ['arn'] }, /SourceDBInstanceAutomatedBackupsArn must be a string/],
       ['no Engine and no source', { UseLatestRestorableTime: true }, /cannot read its engine; declare Engine or a source/],
     ] as const)('refuses %s on every path before any delete or read', async (_n, desired, message) => {
       for (const [path, run] of paths) {

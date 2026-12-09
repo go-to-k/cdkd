@@ -332,6 +332,14 @@ if [ "$(int_field "${FLAT_AID}" "${FLAT_INT_ID}" 'ResponseParameters."404"."appe
   echo "FAIL: Phase 1 flat-spelled ResponseParameters not delivered (got '$(int_field "${FLAT_AID}" "${FLAT_INT_ID}" 'ResponseParameters."404"')')" >&2
   exit 1
 fi
+# Issue #7900, phase 1: the FlatApi CORS block carries every member phase 2
+# drops, so the phase 2 removal assertion below starts from a known-set value.
+if [ "$(api_field "${FLAT_AID}" 'CorsConfiguration.AllowHeaders[0]')" != "x-cdkd-a" ] \
+  || [ "$(api_field "${FLAT_AID}" 'CorsConfiguration.ExposeHeaders[0]')" != "x-cdkd-e" ] \
+  || [ "$(api_field "${FLAT_AID}" 'CorsConfiguration.MaxAge')" != "300" ]; then
+  echo "FAIL: Phase 1 FlatApi CorsConfiguration not live (got '$(api_field "${FLAT_AID}" 'CorsConfiguration')')" >&2
+  exit 1
+fi
 
 if [ "$(int_field "${AID}" "${EVENTS_INT_ID}" 'IntegrationSubtype')" != "EventBridge-PutEvents" ] \
   || [ "$(int_field "${AID}" "${EVENTS_INT_ID}" 'CredentialsArn')" = "None" ] \
@@ -566,6 +574,21 @@ FLAT_H="$(int_field "${FLAT_AID}" "${FLAT_INT_ID}" 'ResponseParameters."404"."ap
 FLAT_S="$(int_field "${FLAT_AID}" "${FLAT_INT_ID}" 'ResponseParameters."404"."overwrite:statuscode"')"
 if [ "${FLAT_H}" != "flat-updated" ] || [ "${FLAT_S}" != "204" ]; then
   echo "FAIL: flat-spelled ResponseParameters not updated (header='${FLAT_H}' status='${FLAT_S}')" >&2; exit 1
+fi
+# Issue #7900: phase 2 dropped AllowHeaders / ExposeHeaders (lists) and MaxAge
+# (scalar) while the CORS block stayed. UpdateApi keeps an omitted member, so
+# without the fix both lists stay live. CloudFormation clears the lists and
+# keeps MaxAge (real A/B). `None` = absent; an empty string is a probe error.
+FC_AH="$(api_field "${FLAT_AID}" 'CorsConfiguration.AllowHeaders')"
+FC_EH="$(api_field "${FLAT_AID}" 'CorsConfiguration.ExposeHeaders')"
+FC_MA="$(api_field "${FLAT_AID}" 'CorsConfiguration.MaxAge')"
+FC_AO="$(api_field "${FLAT_AID}" 'CorsConfiguration.AllowOrigins[0]')"
+FC_AM="$(api_field "${FLAT_AID}" 'CorsConfiguration.AllowMethods[0]')"
+if [ "${FC_AH}" != "None" ] || [ "${FC_EH}" != "None" ]; then
+  echo "FAIL: FlatApi CORS lists dropped from the template still live (issue #7900): AllowHeaders='${FC_AH}' ExposeHeaders='${FC_EH}'" >&2; exit 1
+fi
+if [ "${FC_MA}" != "300" ] || [ "${FC_AO}" != "https://example.com" ] || [ "${FC_AM}" != "GET" ]; then
+  echo "FAIL: FlatApi CORS members CloudFormation keeps were lost (issue #7900): MaxAge='${FC_MA}' AllowOrigins='${FC_AO}' AllowMethods='${FC_AM}'" >&2; exit 1
 fi
 EV_DT="$(int_field "${AID}" "${EVENTS_INT_ID}" 'RequestParameters.DetailType')"
 EV_ST="$(int_field "${AID}" "${EVENTS_INT_ID}" 'IntegrationSubtype')"

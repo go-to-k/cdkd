@@ -15,7 +15,9 @@
  * free when the first read agrees.
  *
  * A note holds identities only: a managed policy ARN, a principal or policy
- * name, a permissions boundary ARN, a security group rule's removal key. Never
+ * name, a permissions boundary ARN, a security group rule's removal key, or
+ * the `'true'` / `'false'` login profile reset flag an IAM user's write sent
+ * for a profile that declares none (go-to-k/cdkd#7898). Never
  * a policy document or a rule description. Held in memory, never logged or
  * persisted.
  *
@@ -24,6 +26,10 @@
  * could meet each other's note. That fails safe: a foreign note only makes a
  * capture wait for, or leave out, an entry this write did not remove, which
  * can only make drift report more, never hide a grant.
+ * The IAM user reset-flag note is the exception (its value, not an identity,
+ * is recorded): a foreign one could set a capture's flag, so the capture
+ * honours it only for a record that declares no flag (go-to-k/cdkd#7898),
+ * where the template manages nothing and drift skips the path.
  *
  * Lifecycle:
  *  - recorded by the removal call that succeeded, after any skip that keeps

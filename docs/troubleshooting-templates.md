@@ -16,6 +16,7 @@ On this page:
 - ["The following resources declare mutually exclusive properties"](#the-following-resources-declare-mutually-exclusive-properties)
 - ["The following resources declare a nested property block without a member it requires"](#the-following-resources-declare-a-nested-property-block-without-a-member-it-requires)
 - ["Properties validation failed": a list where an object is expected, or the reverse](#properties-validation-failed-a-list-where-an-object-is-expected-or-the-reverse)
+- ["Properties validation failed": a scalar of the wrong type](#properties-validation-failed-a-scalar-of-the-wrong-type)
 - ["The following custom resources pass a secure dynamic reference"](#the-following-custom-resources-pass-a-secure-dynamic-reference)
 - ["OpenTableFormatInput.IcebergInput.IcebergTableInput cannot be deployed" on a Glue table](#opentableformatinput-iceberginput-icebergtableinput-cannot-be-deployed-on-a-glue-table)
 - ["SelfManagedKafkaEventSourceConfig.ConsumptionMode cannot be changed on an existing event source mapping"](#selfmanagedkafkaeventsourceconfig-consumptionmode-cannot-be-changed-on-an-existing-event-source-mapping)
@@ -181,13 +182,60 @@ overrides the refusal.
 
 ### What the kind check does not refuse
 
-- Only a list against an object is refused. A scalar mismatch is left to
-  CloudFormation's and the service's own checks.
+- Only a list against an object is refused. A scalar of the wrong type is
+  converted or refused as described in the next section.
 - A property is checked only where the schema admits exactly one of the two
   kinds.
 - A value that is an unresolved intrinsic (`Ref`, `Fn::If`, `Fn::Split`) is
   not refused.
 - Array elements are named by index (`Tags[1]`).
+
+## "Properties validation failed": a scalar of the wrong type
+
+```
+Properties validation failed: the following resources declare a scalar cdkd cannot send in its resource type's schema type:
+  - Alarm (AWS::CloudWatch::Alarm): #/EvaluationPeriods: expected type: Integer, found: String (CloudFormation refuses it too)
+```
+
+CloudFormation converts a template scalar to the type its schema declares, and
+cdkd does the same before it calls AWS: a number or a boolean becomes a string
+where the schema wants a string, a string of digits becomes an integer, a
+decimal string becomes a number, and `true` / `false` in any case become a
+boolean. CDK's typed L1 classes always emit the declared type, so this matters
+for templates brought in with `CfnInclude`, a hand-written `--app cdk.out`, or
+a `Ref` to a `Number` parameter.
+
+A value CloudFormation refuses to convert is refused before any AWS call:
+`"abc"`, `"2.5"` or `"2.0"` for an integer, `"yes"` or `"0"` for a boolean,
+text with surrounding spaces for any number. Give the property a value of its
+schema type. A literal in the template is refused before the deploy starts; a
+value an intrinsic resolves to is refused before that resource is created or
+updated, with `found` naming the type, never the value.
+
+A property whose value comes from a secret (a `{{resolve:secretsmanager:...}}`
+reference or a `NoEcho` parameter), even in part, is sent as resolved and not
+converted, so its secret never takes a form cdkd's state redaction cannot find.
+Spell such a value in its schema type.
+
+One more refusal is cdkd's own: CloudFormation sends a number for a string
+member spelled as the template wrote it (`2.0` as `"2.0"`, `1e21` as
+`"1.0E21"`). cdkd reads the number after JSON parsing, so it sends any
+whole number as its digits (`2.0` as `"2"`, `1.5e7` as `"15000000"`) and
+refuses a fraction below 0.001 or from 10,000,000 up, and an integer beyond
+2^53, asking you to write the value as a quoted string. Quote a value whose
+exact text matters. On an integer or number member, digits beyond 2^53 are
+refused even when quoted: CloudFormation accepts them, but cdkd cannot send
+them exactly. A number text that overflows (`"1e400"`) is refused too, since
+what CloudFormation does with it is not measured. Each line says which of
+these it is; only "(CloudFormation refuses it too)" is a value CloudFormation
+also refuses.
+
+A `Ref` to a `Number` parameter on a string member is sent as the parameter's
+text, as CloudFormation sends it: `007` stays `"007"`, `2.0` stays `"2.0"`,
+also through an `Fn::If`, and when passed to a nested stack's parameters. This
+holds for a value you supply and for a `Default` written as a string; a
+numeric `"Default": 2.0` is already the number `2` once the template is parsed,
+so it is sent as `"2"`.
 
 ## "The following custom resources pass a secure dynamic reference"
 

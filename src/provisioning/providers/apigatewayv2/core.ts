@@ -258,7 +258,8 @@ export async function update(
         resourceType,
         properties,
         previousProperties,
-        log
+        log,
+        context?.desiredFromAwsReadback === true
       );
     case 'AWS::ApiGatewayV2::Stage':
       return this.updateStage(

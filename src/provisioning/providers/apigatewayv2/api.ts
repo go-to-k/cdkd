@@ -398,7 +398,8 @@ export async function updateApi(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  log: MaskedLogSinks
+  log: MaskedLogSinks,
+  restoreFromAws = false
 ): Promise<ResourceUpdateResult> {
   if (
     properties['ProtocolType'] !== undefined &&
@@ -443,19 +444,33 @@ export async function updateApi(
   // CorsConfiguration: CloudFormation RESETS it on removal (real CloudFormation
   // A/B, #5004; measured again, #7506), so cdkd keeps the reset. Set here on change; REMOVAL is handled
   // out-of-band via DeleteCorsConfiguration below (an empty Cors in UpdateApi does not
-  // clear it — live-probed #1160).
-  if (
-    properties['CorsConfiguration'] !== undefined &&
-    !this.deepEqual(properties['CorsConfiguration'], previousProperties['CorsConfiguration'])
-  ) {
-    input.CorsConfiguration = properties[
-      'CorsConfiguration'
-    ] as UpdateApiCommandInput['CorsConfiguration'];
+  // clear it — live-probed #1160). UpdateApi merges the struct's members, so a
+  // list member dropped from a KEPT block is sent as `[]` (#7900).
+  //
+  // Under `cdkd drift --revert` the target is the AWS read-back, which spells an
+  // HTTP API with no CORS as `CorsConfiguration: {}` (`readApi`). That target
+  // means "no CORS", so it is reverted with DeleteCorsConfiguration: sending
+  // `{}` would clear only the lists and leave a live MaxAge / AllowCredentials.
+  // A TEMPLATE `{}` is not touched by this arm.
+  const corsRevertedToNone =
+    restoreFromAws &&
+    isEmptyPlainObject(properties['CorsConfiguration']) &&
+    previousProperties['CorsConfiguration'] !== undefined &&
+    !isEmptyPlainObject(previousProperties['CorsConfiguration']);
+  const cors = corsRevertedToNone
+    ? undefined
+    : this.structWithDroppedListsCleared(
+        properties['CorsConfiguration'],
+        previousProperties['CorsConfiguration']
+      );
+  if (cors !== undefined && !this.deepEqual(cors, previousProperties['CorsConfiguration'])) {
+    input.CorsConfiguration = cors as UpdateApiCommandInput['CorsConfiguration'];
     changed = true;
   }
   const corsRemoved =
-    properties['CorsConfiguration'] === undefined &&
-    previousProperties['CorsConfiguration'] !== undefined;
+    corsRevertedToNone ||
+    (properties['CorsConfiguration'] === undefined &&
+      previousProperties['CorsConfiguration'] !== undefined);
   // DisableExecuteApiEndpoint: CloudFormation KEEPS the live value when it is removed (real
   // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
   // means "unchanged" in this API. Pass through on change only.
@@ -591,4 +606,13 @@ export async function updateApi(
         )
     );
   }
+}
+
+function isEmptyPlainObject(value: unknown): boolean {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value as Record<string, unknown>).length === 0
+  );
 }

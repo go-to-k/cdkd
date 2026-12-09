@@ -40,12 +40,12 @@
    may fail hard and trigger the automatic rollback).
 
    Paths (one per run):
-     fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
+     fwd      create P, C, F (create.ts:354 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-single.ts:259); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:366,
-              replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget
+              replay-retry.ts:470, budget replay-retry.ts:430)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
      destroy  delete F, C, P (delete-resource.ts:390 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)
@@ -94,8 +94,8 @@
                       still names the deleted id, C never reached).  The
                       failed-op replay re-creates P from the journaled
                       record under a new id
-                      (replay-failed-replaced-deleted.ts:249), notes the move
-                      (:335 `noteRecreatedOldMove`), and the reader sweep
+                      (replay-failed-replaced-deleted.ts:255), notes the move
+                      (:341 `noteRecreatedOldMove`), and the reader sweep
                       re-points C (`rp`, replay-completed.ts:536, seeded by
                       `reversalUpstreams`).                 RepointRecreated
                       (TRUE on main; FALSE = main before #7725, the

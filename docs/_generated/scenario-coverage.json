@@ -3383,6 +3383,11 @@
       "scenarios": []
     },
     {
+      "name": "schema-scalar-coerce",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "schema-v10-to-v11-migration",
       "annotated": true,
       "scenarios": [
@@ -5016,6 +5021,7 @@
     "sagemaker-domain-vpc",
     "schedule-group-rename-rollback",
     "scheduler-custom-group",
+    "schema-scalar-coerce",
     "schema-v6-to-v7-migration",
     "schema-v7-to-v8-migration",
     "sdk-to-cc-autoroute",
