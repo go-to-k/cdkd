@@ -290,7 +290,7 @@ if ! node "${LOCAL_DIST}" destroy "${STACK}" "${CTX[@]}" --state-bucket "${STATE
   echo "FAIL: destroy failed with the mapping in an outside group" >&2
   exit 1
 fi
-if ! grep -q 'Network interfaces of event source mapping(s) Esm under IAM role FnRole is gone' "${LOG}"; then
+if ! grep -qE 'Network interfaces of event source mapping\(s\) Esm under IAM role FnRole[0-9A-F]* is gone' "${LOG}"; then
   echo "FAIL: the role's delete did not wait for the mapping's interfaces (#7936)" >&2
   exit 1
 fi
