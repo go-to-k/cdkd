@@ -14,7 +14,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import {
   DeleteEventSourceMappingCommand,
   GetEventSourceMappingCommand,
-  GetFunctionConfigurationCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-lambda';
 import { DescribeNetworkInterfacesCommand } from '@aws-sdk/client-ec2';
@@ -46,15 +45,13 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { LambdaEventSourceMappingProvider } from '../../../src/provisioning/providers/lambda-eventsource-provider.js';
 import { IAMRoleProvider } from '../../../src/provisioning/providers/iam-role-provider.js';
 import {
-  ANY_ROLE,
   KIND_HAS_VPC_INTERFACES,
   ROLE_ENI_MAX_WAIT_MS,
   ROLE_ENI_POLL_INTERVAL_MS,
-  hasPendingMappings,
-  pendingMappingsForRole,
-  resetPendingMappingRoles,
-  roleNameFromArn,
+  pendingMappingsInRegion,
+  resetPendingMappings,
 } from '../../../src/provisioning/esm-role-interface-wait.js';
+import { isInterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 import {
   classifyEventSource,
   type EventSourceKind,
@@ -64,6 +61,17 @@ const UUID = 'abcdef12-3456-7890-abcd-ef1234567890';
 const ROLE = 'b8-eni5-role';
 const ROLE_ID = 'AROAEXAMPLEROLEID1234';
 const FN_ARN = 'arn:aws:lambda:us-west-2:123456789012:function:fn';
+const interrupt = vi.hoisted(() => ({ on: false }));
+vi.mock('../../../src/provisioning/interrupt-watch.js', async (orig) => {
+  const real = await orig<typeof import('../../../src/provisioning/interrupt-watch.js')>();
+  return {
+    ...real,
+    startInterruptWatch: (label: string) => {
+      const w = real.startInterruptWatch(label);
+      return { ...w, isInterrupted: () => interrupt.on || w.isInterrupted() };
+    },
+  };
+});
 const REQUESTER = `${ROLE_ID}:eni-provisioning-session`;
 
 /**
@@ -92,7 +100,7 @@ function notFound(): ResourceNotFoundException {
 }
 
 /** A mapping that is gone on the first read after its delete. */
-function lambdaWith(read: Record<string, unknown>, fnRole: () => unknown): void {
+function lambdaWith(read: Record<string, unknown>): void {
   let deleted = false;
   lambdaSend.mockImplementation((cmd: unknown) => {
     if (cmd instanceof DeleteEventSourceMappingCommand) {
@@ -104,7 +112,6 @@ function lambdaWith(read: Record<string, unknown>, fnRole: () => unknown): void 
         ? Promise.reject(notFound())
         : Promise.resolve({ UUID, State: 'Enabled', FunctionArn: FN_ARN, ...read });
     }
-    if (cmd instanceof GetFunctionConfigurationCommand) return Promise.resolve(fnRole());
     return Promise.resolve({});
   });
 }
@@ -149,7 +156,6 @@ function enis(reads: number): void {
   });
 }
 
-const roleArn = (name: string) => `arn:aws:iam::123456789012:role/service-role/${name}`;
 
 describe('event source mapping interfaces outlive the mapping: the role waits (#7936)', () => {
   let esm: LambdaEventSourceMappingProvider;
@@ -158,7 +164,8 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
-    resetPendingMappingRoles();
+    resetPendingMappings();
+    interrupt.on = false;
     iamSent = [];
     esm = new LambdaEventSourceMappingProvider();
     role = new IAMRoleProvider();
@@ -172,23 +179,16 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
     for (const kind of KINDS) expect(classifyEventSource(READS[kind])).toBe(kind);
   });
 
-  it('roleNameFromArn reads the name after any path', () => {
-    expect(roleNameFromArn(roleArn(ROLE))).toBe(ROLE);
-    expect(roleNameFromArn(`arn:aws-cn:iam::123456789012:role/${ROLE}`)).toBe(ROLE);
-    expect(roleNameFromArn('not-an-arn')).toBeUndefined();
-    expect(roleNameFromArn(undefined)).toBeUndefined();
-  });
-
   // Generated over every kind: a kind that can have VPC interfaces registers
-  // (one GetFunctionConfiguration) and its role waits; any other makes no
-  // extra call and its role's delete makes no EC2 call.
+  // (no API call) and the role's delete waits for the interfaces under ITS
+  // role id; any other kind leaves the role's delete with no EC2 call.
   it.each(KINDS)('%s: registers iff it can have VPC interfaces, and the role delete follows', async (kind) => {
-    lambdaWith(READS[kind], () => ({ Role: roleArn(ROLE) }));
+    lambdaWith(READS[kind]);
     enis(2);
     await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
-    const fnReads = lambdaSend.mock.calls.filter((c) => c[0] instanceof GetFunctionConfigurationCommand);
-    expect(fnReads.length).toBe(KIND_HAS_VPC_INTERFACES[kind] ? 1 : 0);
-    expect(pendingMappingsForRole(ROLE, 'us-west-2')).toEqual(KIND_HAS_VPC_INTERFACES[kind] ? ['Esm'] : []);
+    // existence read + delete + gone read: nothing extra for the registry
+    expect(lambdaSend).toHaveBeenCalledTimes(3);
+    expect(pendingMappingsInRegion('us-west-2')).toEqual(KIND_HAS_VPC_INTERFACES[kind] ? ['Esm'] : []);
 
     const done = role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
     await vi.advanceTimersByTimeAsync(ROLE_ENI_POLL_INTERVAL_MS * 3);
@@ -204,23 +204,11 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
       const firstStrip = iamSent.indexOf('ListAttachedRolePoliciesCommand');
       expect(lastListing).toBeGreaterThan(-1);
       expect(firstStrip).toBeGreaterThan(lastListing);
-      // Consumed: a later delete of the same role name waits no more.
-      expect(pendingMappingsForRole(ROLE, 'us-west-2')).toEqual([]);
     } else {
       expect(listings).toBe(0);
     }
     expect(iamSent).toContain('DeleteRoleCommand');
     expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('a role no deleted mapping named makes no EC2 call, even with another role registered', async () => {
-    lambdaWith(READS.kafka, () => ({ Role: roleArn('other-role') }));
-    enis(5);
-    await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
-    expect(hasPendingMappings()).toBe(true);
-    await role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
-    expect(ec2Send).not.toHaveBeenCalled();
-    expect(iamSent).toContain('DeleteRoleCommand');
   });
 
   it('with no mapping deleted at all, the role delete touches no EC2 client', async () => {
@@ -229,28 +217,53 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
     expect(ec2Send).not.toHaveBeenCalled();
   });
 
-  it("an unreadable function role registers every role (fails toward waiting)", async () => {
-    lambdaWith(READS.kafka, () => {
-      throw Object.assign(new Error('denied'), { name: 'AccessDeniedException' });
-    });
-    enis(1);
+  it("a role with no interface under it lists once and is deleted at once (a replaced role's successor)", async () => {
+    lambdaWith(READS.kafka);
+    enis(0);
     await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
-    expect(pendingMappingsForRole('any-role-name', 'us-west-2')).toEqual(['Esm']);
-    expect(pendingMappingsForRole(ANY_ROLE, 'us-west-2')).toEqual(['Esm']);
-    const done = role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
-    await vi.advanceTimersByTimeAsync(ROLE_ENI_POLL_INTERVAL_MS * 2);
-    await done;
-    expect(ec2Send).toHaveBeenCalledTimes(2);
+    await role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
+    expect(ec2Send).toHaveBeenCalledTimes(1);
+    expect(iamSent).toContain('DeleteRoleCommand');
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('a mapping registered in another region does not make this region\'s role wait', async () => {
-    lambdaWith(READS.kafka, () => ({ Role: roleArn(ROLE) }));
+  it('a mapping deleted in another region does not make this region\'s roles list', async () => {
+    lambdaWith(READS.kafka);
     await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
-    expect(pendingMappingsForRole(ROLE, 'eu-west-1')).toEqual([]);
+    expect(pendingMappingsInRegion('eu-west-1')).toEqual([]);
+  });
+
+  it('Ctrl-C during the wait throws an interruption and leaves the role unstripped', async () => {
+    lambdaWith(READS.kafka);
+    enis(Number.MAX_SAFE_INTEGER);
+    await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
+    const done = role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
+    const settled = done.then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    await vi.advanceTimersByTimeAsync(ROLE_ENI_POLL_INTERVAL_MS);
+    interrupt.on = true;
+    await vi.advanceTimersByTimeAsync(ROLE_ENI_POLL_INTERVAL_MS * 2);
+    const error = await settled;
+    expect(isInterruptedWaitError(error)).toBe(true);
+    expect(iamSent).not.toContain('ListAttachedRolePoliciesCommand');
+    expect(iamSent).not.toContain('DeleteRoleCommand');
+  });
+
+  it('a caller without ec2:DescribeNetworkInterfaces is not warned, and the role is deleted', async () => {
+    lambdaWith(READS.kafka);
+    ec2Send.mockRejectedValue(
+      Object.assign(new Error('not authorized'), { name: 'UnauthorizedOperation', $metadata: {} })
+    );
+    await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
+    await role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
+    expect(warn).not.toHaveBeenCalled();
+    expect(iamSent).toContain('DeleteRoleCommand');
   });
 
   it('stops at the cap, warns naming each interface, and still deletes the role', async () => {
-    lambdaWith(READS.kafka, () => ({ Role: roleArn(ROLE) }));
+    lambdaWith(READS.kafka);
     enis(Number.MAX_SAFE_INTEGER);
     await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
     const done = role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
@@ -266,9 +279,9 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
   });
 
   it('an unreadable listing warns and lets the role be deleted', async () => {
-    lambdaWith(READS.kafka, () => ({ Role: roleArn(ROLE) }));
+    lambdaWith(READS.kafka);
     ec2Send.mockRejectedValue(
-      Object.assign(new Error('not authorized'), { name: 'UnauthorizedOperation', $metadata: {} })
+      Object.assign(new Error('bad filter'), { name: 'InvalidParameterValue', $metadata: {} })
     );
     await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
     await role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });

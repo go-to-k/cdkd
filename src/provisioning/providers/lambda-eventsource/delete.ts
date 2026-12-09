@@ -1,7 +1,6 @@
 import {
   DeleteEventSourceMappingCommand,
   GetEventSourceMappingCommand,
-  GetFunctionConfigurationCommand,
   ResourceNotFoundException,
   type GetEventSourceMappingCommandOutput,
 } from '@aws-sdk/client-lambda';
@@ -12,13 +11,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import {
-  ANY_ROLE,
-  KIND_HAS_VPC_INTERFACES,
-  noteMappingDeleteUnderRole,
-  roleNameFromArn,
-} from '../../esm-role-interface-wait.js';
+import { KIND_HAS_VPC_INTERFACES, noteMappingDelete } from '../../esm-role-interface-wait.js';
 import { classifyEventSource } from './shared.js';
 
 /**
@@ -158,36 +151,20 @@ async function readMappingStateForDelete(
 }
 
 /**
- * go-to-k/cdkd#7936: tell the execution role's delete that this mapping is
- * being deleted, so the role is deleted only once Lambda has removed the
- * mapping's VPC interfaces (`esm-role-interface-wait.ts`). Only a kind that
- * can have such interfaces pays the one `GetFunctionConfiguration`; an
- * SQS / Kinesis / DynamoDB mapping makes no extra call. The function still
- * exists here (the mapping depends on it). An unreadable role registers
- * {@link ANY_ROLE}: every role this run deletes then checks for interfaces,
- * rather than none.
+ * go-to-k/cdkd#7936: tell the role deletes that follow that a mapping able to
+ * have VPC interfaces is being deleted in this region, so each role is
+ * deleted only once Lambda has removed the interfaces made under it
+ * (`esm-role-interface-wait.ts`). No API call: an SQS / Kinesis / DynamoDB
+ * mapping registers nothing, and a run without such a mapping costs a role's
+ * delete nothing.
  */
-async function noteMappingDeleteForRole(
+async function noteMappingDeleteForRoles(
   this: LambdaEventSourceMappingProvider,
   logicalId: string,
   mapping: GetEventSourceMappingCommandOutput
 ): Promise<void> {
   if (!KIND_HAS_VPC_INTERFACES[classifyEventSource(mapping)]) return;
-  const region = await this.lambdaClient.config.region();
-  let roleName: string | undefined;
-  try {
-    if (mapping.FunctionArn !== undefined) {
-      const fn = await this.lambdaClient.send(
-        new GetFunctionConfigurationCommand({ FunctionName: mapping.FunctionArn })
-      );
-      roleName = roleNameFromArn(fn.Role);
-    }
-  } catch (error) {
-    this.logger.debug(
-      safeMsg`Event source mapping ${logicalId}: could not read its function's role (${describeAwsFailure(error).summary}); every role this run deletes will check for its interfaces`
-    );
-  }
-  noteMappingDeleteUnderRole(roleName ?? ANY_ROLE, region, logicalId);
+  noteMappingDelete(await this.lambdaClient.config.region(), logicalId);
 }
 
 /**
@@ -226,7 +203,7 @@ export async function deleteImpl(
       throw error;
     }
 
-    await noteMappingDeleteForRole.call(this, logicalId, mapping);
+    await noteMappingDeleteForRoles.call(this, logicalId, mapping);
     const startedAt = Date.now();
     await deleteWhenSettled.call(this, logicalId, physicalId, resourceType);
     // go-to-k/cdkd#7934: the delete returns with the mapping `Deleting`, as

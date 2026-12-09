@@ -26,10 +26,13 @@
 #   5. go-to-k/cdkd#7936: create a VPC, subnet and security group OUTSIDE the
 #      stack (as an MSK cluster's group is), deploy the mapping into them,
 #      wait for its interface.
-#   6. Destroy. The role's delete must wait for the interfaces Lambda made
-#      under the role (its log line), and no interface of Lambda's
-#      provisioning session may be left in the outside group: nothing of the
-#      stack's cleans that group.
+#   6. Destroy. The role's delete must reach the wait for the interfaces
+#      Lambda made under the role (its log line: at least one listing), and no
+#      interface of Lambda's provisioning session may be left in the outside
+#      group: nothing of the stack's cleans that group. A self-managed Kafka
+#      interface goes with the mapping, so this proves the wait is reached,
+#      not MSK's late release (minutes after the mapping is gone), which needs
+#      a cluster and was measured by hand for #7936.
 
 set -euo pipefail
 
@@ -269,7 +272,9 @@ cleanup_foreign
 FVPC="$(aws ec2 create-vpc --cidr-block 10.80.0.0/16 --region "${REGION}" \
   --tag-specifications "ResourceType=vpc,Tags=[{Key=Name,Value=${FOREIGN_TAG}}]" \
   --query 'Vpc.VpcId' --output text)"
-AZ="$(aws ec2 describe-availability-zones --region "${REGION}" --query 'AvailabilityZones[0].ZoneName' --output text)"
+# Not use1-az3: Lambda refuses VPC networking there.
+AZ="$(aws ec2 describe-availability-zones --region "${REGION}" \
+  --query "AvailabilityZones[?ZoneId!='use1-az3'] | [0].ZoneName" --output text)"
 FSUBNET="$(aws ec2 create-subnet --vpc-id "${FVPC}" --cidr-block 10.80.0.0/24 --availability-zone "${AZ}" \
   --region "${REGION}" --query 'Subnet.SubnetId' --output text)"
 FSG="$(aws ec2 create-security-group --vpc-id "${FVPC}" --group-name "${FOREIGN_TAG}" \
@@ -279,7 +284,7 @@ CTX=(-c "foreignNet=${FSUBNET},${FSG}")
 deploy_and_wait_for_eni || { echo "FAIL: deploy / interface wait failed" >&2; exit 1; }
 [ "${SG}" = "${FSG}" ] || { echo "FAIL: the mapping names ${SG}, not the outside group ${FSG}" >&2; exit 1; }
 
-echo "==> Phase 6: destroy; the role's delete waits for the interfaces made under it"
+echo "==> Phase 6: destroy; the role's delete reaches the wait for the interfaces made under it"
 if ! node "${LOCAL_DIST}" destroy "${STACK}" "${CTX[@]}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose >"${LOG}" 2>&1; then
   tail -60 "${LOG}" >&2
   echo "FAIL: destroy failed with the mapping in an outside group" >&2
@@ -289,7 +294,7 @@ if ! grep -q 'Network interfaces of event source mapping(s) Esm under IAM role F
   echo "FAIL: the role's delete did not wait for the mapping's interfaces (#7936)" >&2
   exit 1
 fi
-echo "    OK: the role's delete waited until the mapping's interfaces were gone"
+echo "    OK: the role's delete listed the interfaces under it and found none left"
 LEFT="$(mapping_enis "${FSG}")"
 [ -z "${LEFT}" ] || { echo "FAIL: interface(s) of Lambda's provisioning session left in the outside group ${FSG}: ${LEFT} (#7936)" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

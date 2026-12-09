@@ -31,9 +31,10 @@ import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-hol
 import { getAwsClients } from '../../../utils/aws-clients.js';
 import {
   hasPendingMappings,
-  pendingMappingsForRole,
+  pendingMappingsInRegion,
   waitForRoleMappingEnis,
 } from '../../esm-role-interface-wait.js';
+import { isInterruptedWaitError } from '../../interrupt-watch.js';
 
 /**
  * Delete an IAM role
@@ -180,21 +181,27 @@ export async function deleteImpl(
       ownProfiles = listed.entries.filter(isOwn).map((entry) => entry.name);
     }
 
-    // go-to-k/cdkd#7936: an event source mapping this run deleted under the
-    // role leaves Lambda removing its VPC interfaces, which it does only
-    // while the role exists, and with the role's policies (its
-    // ec2:DeleteNetworkInterface): wait for them BEFORE anything is
-    // stripped. A role no deleted mapping named makes no call here.
+    // go-to-k/cdkd#7936: an event source mapping this run deleted in the
+    // region leaves Lambda removing its VPC interfaces, which it does only
+    // while the role they were made under exists, and with that role's
+    // policies (its ec2:DeleteNetworkInterface): wait for those under THIS
+    // role BEFORE anything is stripped. In a run that deleted no such mapping
+    // this makes no call.
     if (stepZeroRoleId !== undefined && hasPendingMappings()) {
       // The EC2 client's region, built as the mapping's Lambda client is
-      // (the IAM client's falls back to us-east-1).
+      // (the IAM client's falls back to us-east-1). A client that cannot say
+      // its region skips the wait rather than failing the role's delete.
       const ec2 = getAwsClients().ec2;
-      const region = await ec2.config.region();
-      if (pendingMappingsForRole(physicalId, region).length > 0) {
+      const region = await ec2.config.region().catch((regionError: unknown) => {
+        log.debug(
+          `Not waiting for event source mapping interfaces: no EC2 region (${regionError instanceof Error ? regionError.name : typeof regionError})`
+        );
+        return undefined;
+      });
+      if (region !== undefined && pendingMappingsInRegion(region).length > 0) {
         await waitForRoleMappingEnis({
           ec2,
           roleId: stepZeroRoleId,
-          roleName: physicalId,
           region,
           logicalId,
           resourceType,
@@ -279,6 +286,8 @@ export async function deleteImpl(
 
     log.debug(`Successfully deleted IAM role ${logicalId}`);
   } catch (error) {
+    // Ctrl-C during the #7936 wait: an interruption, the role left as it was.
+    if (isInterruptedWaitError(error)) throw error;
     // The identity refusals: already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     // The instance-profile refusal: worded, masked and marked above.

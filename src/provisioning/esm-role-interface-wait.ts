@@ -5,6 +5,9 @@ import {
 } from '@aws-sdk/client-ec2';
 import type { EventSourceKind } from './providers/lambda-eventsource/shared.js';
 import { waitForGoneAfterDelete } from './delete-gone-wait.js';
+import { startInterruptWatch } from './interrupt-watch.js';
+import { describeAwsFailure } from '../utils/aws-failure-text.js';
+import { safeMsg } from '../utils/display-safe.js';
 
 /**
  * go-to-k/cdkd#7936: an IAM role's delete waits until Lambda has removed the
@@ -53,28 +56,22 @@ export const KIND_HAS_VPC_INTERFACES: Readonly<Record<EventSourceKind, boolean>>
   unknown: true,
 };
 
-/** A role name the mapping's function could not be read for: every role waits. */
-export const ANY_ROLE = '*';
-
-type PendingEntry = { readonly region: string; readonly mapping: string };
-
-/** Role name -> mappings this process deleted under it (per region). */
-const pending = new Map<string, PendingEntry[]>();
-
 /**
- * Record that `mapping` (a logical id, for the messages) is being deleted
- * under the execution role `roleName` (or {@link ANY_ROLE}) in `region`.
+ * Region -> logical ids of the mappings this process deleted there. Keyed by
+ * REGION, not by the function's role: an interface carries the role id that
+ * was current when Lambda created it, so a deploy that replaces the role and
+ * removes the mapping leaves the interfaces under the OLD role, which a key
+ * read from the function at the mapping's delete would miss. Every role
+ * deleted afterwards in the region checks the interfaces under its own role
+ * id instead: one listing, and a wait only when one is there.
  */
-export function noteMappingDeleteUnderRole(
-  roleName: string,
-  region: string,
-  mapping: string
-): void {
-  const list = pending.get(roleName) ?? [];
-  if (!list.some((e) => e.region === region && e.mapping === mapping)) {
-    list.push({ region, mapping });
-  }
-  pending.set(roleName, list);
+const pending = new Map<string, Set<string>>();
+
+/** Record that `mapping` (a logical id, for the messages) is being deleted in `region`. */
+export function noteMappingDelete(region: string, mapping: string): void {
+  const set = pending.get(region) ?? new Set<string>();
+  set.add(mapping);
+  pending.set(region, set);
 }
 
 /** Whether any mapping delete was recorded (no client touched otherwise). */
@@ -82,36 +79,14 @@ export function hasPendingMappings(): boolean {
   return pending.size > 0;
 }
 
-/**
- * The mappings deleted under `roleName` in `region` (named, or under
- * {@link ANY_ROLE}). No API call: the common role delete stops here.
- */
-export function pendingMappingsForRole(roleName: string, region: string): string[] {
-  const out = new Set<string>();
-  for (const key of [roleName, ANY_ROLE]) {
-    for (const e of pending.get(key) ?? []) if (e.region === region) out.add(e.mapping);
-  }
-  return [...out];
-}
-
-/** Drop the role's entries once its wait ran (never the {@link ANY_ROLE} ones). */
-export function clearPendingMappingsForRole(roleName: string, region: string): void {
-  if (roleName === ANY_ROLE) return;
-  const kept = (pending.get(roleName) ?? []).filter((e) => e.region !== region);
-  if (kept.length === 0) pending.delete(roleName);
-  else pending.set(roleName, kept);
+/** The mappings deleted in `region`. No API call: the common role delete stops here. */
+export function pendingMappingsInRegion(region: string): string[] {
+  return [...(pending.get(region) ?? [])];
 }
 
 /** Tests only. */
-export function resetPendingMappingRoles(): void {
+export function resetPendingMappings(): void {
   pending.clear();
-}
-
-/** The role name of an execution role ARN (`arn:...:role/<path>/<name>`). */
-export function roleNameFromArn(arn: string | undefined): string | undefined {
-  if (arn === undefined) return undefined;
-  const m = /^arn:[^:]+:iam::[^:]*:role\/(?:.*\/)?([^/]+)$/.exec(arn);
-  return m?.[1];
 }
 
 /** How often, and how long, the role's delete waits for the interfaces. */
@@ -129,6 +104,13 @@ export function mappingEniRequesterId(roleId: string): string {
   return `${roleId}:eni-provisioning-session`;
 }
 
+function isAuthorizationError(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null)?.name;
+  return (
+    name === 'UnauthorizedOperation' || name === 'AccessDenied' || name === 'AccessDeniedException'
+  );
+}
+
 /**
  * The role's mapping interfaces still present: `undefined` when none, else a
  * short listing (`eni-... in-use in sg-...`) the wait logs and, at its cap,
@@ -136,19 +118,34 @@ export function mappingEniRequesterId(roleId: string): string {
  */
 async function describeRoleMappingEnis(
   ec2: EC2Client,
-  roleId: string
+  roleId: string,
+  logger: { debug(message: string): void }
 ): Promise<string | undefined> {
   const requester = mappingEniRequesterId(roleId);
   const found: NetworkInterface[] = [];
   const seen = new Set<string>();
   let nextToken: string | undefined;
   do {
-    const resp = await ec2.send(
-      new DescribeNetworkInterfacesCommand({
-        Filters: [{ Name: 'requester-id', Values: [requester] }],
-        NextToken: nextToken,
-      })
-    );
+    let resp;
+    try {
+      resp = await ec2.send(
+        new DescribeNetworkInterfacesCommand({
+          Filters: [{ Name: 'requester-id', Values: [requester] }],
+          NextToken: nextToken,
+        })
+      );
+    } catch (error) {
+      // A caller without ec2:DescribeNetworkInterfaces: every role deleted in
+      // such a run would otherwise warn, though none may have an interface.
+      // Debug, and the role's delete goes on as before #7936.
+      if (isAuthorizationError(error)) {
+        logger.debug(
+          safeMsg`DescribeNetworkInterfaces refused (${describeAwsFailure(error).summary}); not waiting for event source mapping interfaces`
+        );
+        return undefined;
+      }
+      throw error;
+    }
     found.push(...(resp.NetworkInterfaces ?? []).filter((ni) => ni.RequesterId === requester));
     nextToken = resp.NextToken;
     if (nextToken !== undefined && seen.has(nextToken)) nextToken = undefined;
@@ -165,7 +162,7 @@ async function describeRoleMappingEnis(
 
 /**
  * Before a role is stripped and deleted: when this process deleted an event
- * source mapping under it, wait (bounded) until Lambda has removed every
+ * source mapping in the region, wait (bounded) until Lambda has removed every
  * interface its provisioning session made under the role.
  *
  * Every interface under the role is waited for, not only the deleted
@@ -173,13 +170,15 @@ async function describeRoleMappingEnis(
  * names the role, not the mapping. A mapping of the same role this run does
  * NOT delete keeps its interfaces `in-use`; the wait then stops at its cap and
  * warns naming each interface, and the role is deleted as CloudFormation
- * deletes it. Every non-gone exit (cap, interrupt, an unreadable listing)
- * warns and returns: the role's delete is never failed by this wait.
+ * deletes it. The cap and an unreadable listing warn and return: the role's
+ * delete is never failed by them. An interrupt (Ctrl-C) throws instead: the
+ * role stays, with its record, so Lambda can still remove the interfaces and
+ * a re-run deletes it; going on would strand them right after the user
+ * stopped the run.
  */
 export async function waitForRoleMappingEnis(opts: {
   ec2: EC2Client;
   roleId: string;
-  roleName: string;
   region: string;
   logicalId: string;
   resourceType: string;
@@ -189,26 +188,33 @@ export async function waitForRoleMappingEnis(opts: {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }): Promise<void> {
-  const mappings = pendingMappingsForRole(opts.roleName, opts.region);
+  const mappings = pendingMappingsInRegion(opts.region);
   if (mappings.length === 0) return;
   const what = `Network interfaces of event source mapping(s) ${mappings.join(', ')} under IAM role ${opts.logicalId}`;
-  await waitForGoneAfterDelete({
-    what,
-    resourceType: opts.resourceType,
-    describe: () => describeRoleMappingEnis(opts.ec2, opts.roleId),
-    stopped:
-      `IAM role ${opts.logicalId}: cdkd stopped waiting for Lambda to remove the network ` +
-      `interfaces of event source mapping(s) ${mappings.join(', ')} before deleting the role`,
-    consequence:
-      'Lambda removes such an interface only while the role exists: once the role is deleted ' +
-      'it stays `available` and blocks the delete of its security group and subnets ' +
-      '(aws ec2 delete-network-interface removes it). An interface still `in-use` can belong ' +
-      'to another event source mapping that uses this role.',
-    logger: opts.logger,
-    pollIntervalMs: opts.pollIntervalMs ?? ROLE_ENI_POLL_INTERVAL_MS,
-    maxWaitMs: opts.maxWaitMs ?? ROLE_ENI_MAX_WAIT_MS,
-    ...(opts.sleep ? { sleep: opts.sleep } : {}),
-    ...(opts.now ? { now: opts.now } : {}),
-  });
-  clearPendingMappingsForRole(opts.roleName, opts.region);
+  // Per wait (providers serve concurrent resources): seen by the helper's own
+  // watch too, which warns and returns; this one turns that into a throw.
+  const watch = startInterruptWatch(`${what} wait`);
+  try {
+    await waitForGoneAfterDelete({
+      what,
+      resourceType: opts.resourceType,
+      describe: () => describeRoleMappingEnis(opts.ec2, opts.roleId, opts.logger),
+      stopped:
+        `IAM role ${opts.logicalId}: cdkd stopped waiting for Lambda to remove the network ` +
+        `interfaces of event source mapping(s) ${mappings.join(', ')} before deleting the role`,
+      consequence:
+        'Lambda removes such an interface only while the role exists: once the role is deleted ' +
+        'it stays `available` and blocks the delete of its security group and subnets ' +
+        '(aws ec2 delete-network-interface removes it). An interface still `in-use` can belong ' +
+        'to another event source mapping that uses this role.',
+      logger: opts.logger,
+      pollIntervalMs: opts.pollIntervalMs ?? ROLE_ENI_POLL_INTERVAL_MS,
+      maxWaitMs: opts.maxWaitMs ?? ROLE_ENI_MAX_WAIT_MS,
+      ...(opts.sleep ? { sleep: opts.sleep } : {}),
+      ...(opts.now ? { now: opts.now } : {}),
+    });
+    if (watch.isInterrupted()) throw watch.onInterrupted();
+  } finally {
+    watch.dispose();
+  }
 }
