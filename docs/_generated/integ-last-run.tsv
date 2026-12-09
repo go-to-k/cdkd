@@ -41,7 +41,7 @@ backup	2026-11-28T19:52:02Z	PASS	90	verify.sh	lane B #7208 destroy-dag sha 015a9
 basic	2026-12-02T08:18:24Z	PASS	110	standard	rc ok, orph clean; at 9dbcd5cbd (#7589)
 batch	2026-11-28T19:04:50Z	PASS	211	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
-bedrock-agentcore	2026-12-08T13:12:46Z	PASS	1047	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
+bedrock-agentcore	2026-12-09T01:48:03Z	PASS	1018	verify.sh	rc ok, orph clean
 bench-ccapi	2026-11-29T12:53:47Z	PASS	87	standard	rc ok, orph clean; #7208 full sweep
 bench-cdk-sample	2026-12-03T10:18:48Z	PASS	486	standard	rc ok, orph clean, #7635 @0185fb7c8
 bench-sdk	2026-11-29T13:02:27Z	PASS	38	standard	rc ok, orph clean; #7208 full sweep
