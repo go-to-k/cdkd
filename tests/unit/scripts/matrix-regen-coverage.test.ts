@@ -102,6 +102,7 @@ describe('CI regenerates through gen:all-matrices (#1417)', () => {
         'gen:nested-key-coverage',
         'gen:nested-required',
         'gen:property-shape',
+        'gen:property-scalar-types',
         'gen:property-coverage',
         'gen:provider-replace-branches',
         'gen:ref-segment-coverage',

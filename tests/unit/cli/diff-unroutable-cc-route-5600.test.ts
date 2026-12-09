@@ -206,11 +206,11 @@ describe('cdkd diff on a type with no Cloud Control route (#5600)', () => {
     expect(settled).not.toContain('if condition');
   });
 
-  it('offers no Cloud Control opt-in on a create-only row of such a type', () => {
-    expect(findUnwrittenCreateOnlyRefusals(docDbRow, docDbState)[0]).toContain(
+  it('offers no Cloud Control opt-in on a create-only row of such a type', async () => {
+    expect((await findUnwrittenCreateOnlyRefusals(docDbRow, docDbState))[0]).toContain(
       '--recreate-via-cc-api'
     );
-    const [text, ...rest] = findUnwrittenCreateOnlyRefusals(docDbRow, docDbState, reasonOf);
+    const [text, ...rest] = await findUnwrittenCreateOnlyRefusals(docDbRow, docDbState, reasonOf);
     expect(rest).toEqual([]);
     expect(text).not.toContain('--recreate-via-cc-api');
     expect(text).toContain('--prefer-sdk-route');
@@ -242,8 +242,8 @@ describe('cdkd diff on a type with no Cloud Control route (#5600)', () => {
       },
     } as unknown as StackState['resources'];
 
-    it('keeps the routable wording with no predicate', () => {
-      const [text] = findUnwrittenCreateOnlyRefusals(
+    it('keeps the routable wording with no predicate', async () => {
+      const [text] = await findUnwrittenCreateOnlyRefusals(
         nowWrittenRow({ DBClusterIdentifier: 'same' }),
         nowWrittenState
       );
@@ -252,8 +252,8 @@ describe('cdkd diff on a type with no Cloud Control route (#5600)', () => {
       );
     });
 
-    it('names only --replace when no other key drives the route', () => {
-      const [text, ...rest] = findUnwrittenCreateOnlyRefusals(
+    it('names only --replace when no other key drives the route', async () => {
+      const [text, ...rest] = await findUnwrittenCreateOnlyRefusals(
         nowWrittenRow({ DBClusterIdentifier: 'same' }),
         nowWrittenState,
         reasonOf
@@ -264,8 +264,8 @@ describe('cdkd diff on a type with no Cloud Control route (#5600)', () => {
       expect(text).not.toContain('whatever --prefer-sdk-route names');
     });
 
-    it('names the flag the pre-flight check needs beside a sibling drop', () => {
-      const [text, ...rest] = findUnwrittenCreateOnlyRefusals(
+    it('names the flag the pre-flight check needs beside a sibling drop', async () => {
+      const [text, ...rest] = await findUnwrittenCreateOnlyRefusals(
         nowWrittenRow({ DBClusterIdentifier: 'same', UseLatestRestorableTime: true }),
         nowWrittenState,
         reasonOf

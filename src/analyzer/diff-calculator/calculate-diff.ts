@@ -38,6 +38,7 @@ import { isPlainReferenceTo } from '../../deployment/recreate-target-readers.js'
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
+import { convertScalars, type DiffScalarConversion } from '../../deployment/scalar-coerce.js';
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
 import {
@@ -183,7 +184,15 @@ export async function calculateDiff(
    * go-to-k/cdkd#7316: the records the run's stack-name prefix naming renames
    * on their next update, and which way (`prefixRenameIdsForPlan`). Absent: none.
    */
-  prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>
+  prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>,
+  /**
+   * go-to-k/cdkd#7896: what the scalar conversion of both sides needs beyond
+   * the type, the same as the deploy's (`deploy-engine/coerce-resolved.ts`):
+   * the secrets the diff's resolution recorded and the run's `NoEcho` /
+   * inherited ones (a key one served is compared as resolved), and each
+   * `Number` parameter's text. Absent, nothing is skipped.
+   */
+  scalarConversion?: DiffScalarConversion
 ): Promise<Map<string, ResourceChange>> {
   const changes = new Map<string, ResourceChange>();
 
@@ -345,9 +354,36 @@ export async function calculateDiff(
       // a naive comparison would short-circuit on the intrinsic node and miss the
       // change. Resolving desired props against current state first avoids that.
       const rawDesiredProps = desiredResource.Properties || {};
-      const resolvedDesiredProps = resolveFn
-        ? await this.resolveBestEffort(rawDesiredProps, resolveFn)
-        : rawDesiredProps;
+      // go-to-k/cdkd#7896: BOTH sides in the schema's scalar types, through the
+      // helper the deploy converts its resolved bag with before provisioning and
+      // recording it. The desired side then matches what a deploy records, and a
+      // record an older cdkd wrote as the template spelled it (`"5"` on an
+      // integer member) compares equal instead of planning an update, or a
+      // replacement on a create-only member. An unconvertible value, a mask
+      // or a `{{resolve:...}}` string stays as it is on both sides.
+      const resolvedDesiredProps = (
+        await convertScalars(
+          desiredResource.Type,
+          resolveFn ? await this.resolveBestEffort(rawDesiredProps, resolveFn) : rawDesiredProps,
+          {
+            ...(scalarConversion?.secretCorpora && {
+              secretCorpora: scalarConversion.secretCorpora,
+            }),
+            ...(scalarConversion?.parameterText && {
+              numberParameters: {
+                template: rawDesiredProps,
+                text: scalarConversion.parameterText,
+                ...(scalarConversion.conditions && { conditions: scalarConversion.conditions }),
+              },
+            }),
+          }
+        )
+      ).properties;
+      const recordedForCompare = (
+        await convertScalars(desiredResource.Type, currentResource.properties, {
+          ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
+        })
+      ).properties;
       // Narrow the same way the provider narrows what it SENDS, so a
       // deliberate narrowing (issue #1591) is not re-read as a change the
       // user made. Applied AFTER resolution: the provider decides on
@@ -408,7 +444,7 @@ export async function calculateDiff(
               desiredResource.Type,
               resolvedDesiredProps,
               allowedUnsupportedProperties,
-              currentResource.properties
+              recordedForCompare
             )
           : resolvedDesiredProps;
       // A create-only drop the record names in `acceptedCreateOnlyDrops`
@@ -419,12 +455,12 @@ export async function calculateDiff(
       const currentAfterDrops = sdkRouted
         ? withoutUnwrittenSdkUnwiredProperties(
             desiredResource.Type,
-            currentResource.properties,
+            recordedForCompare,
             resolvedDesiredProps,
             allowedUnsupportedProperties ?? new Set<string>(),
             acceptedCreateOnlyDropsOf(currentResource)
           )
-        : currentResource.properties;
+        : recordedForCompare;
 
       const desiredPropsForCompare = canonicalizeProperties
         ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
@@ -644,7 +680,13 @@ export async function calculateDiff(
         // Property and/or attribute changed -> UPDATE
         const providerReplacement =
           propertyChanges.length > 0
-            ? providerReplacementReason(desiredResource.Type, currentResource, resolvedDesiredProps)
+            ? providerReplacementReason(
+                desiredResource.Type,
+                recordedForCompare === currentResource.properties
+                  ? currentResource
+                  : { ...currentResource, properties: recordedForCompare },
+                resolvedDesiredProps
+              )
             : undefined;
         changes.set(logicalId, {
           logicalId,

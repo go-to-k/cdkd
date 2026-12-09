@@ -217,13 +217,14 @@ describe('DeployEngine — success-path tail ordering', () => {
     const h = buildHarness({ gate: { journal: journalGate } });
 
     const deploying = h.engine.deploy(stackName, template);
-    // Let everything up to the blocked journal delete run.
-    await new Promise((resolve) => setImmediate(resolve));
+    // Let everything up to the blocked journal delete run. Waited for rather
+    // than one `setImmediate`: the pre-flight loads the scalar-type table on
+    // first use (go-to-k/cdkd#7896), which takes more than one macrotask.
+    await vi.waitFor(() => expect(h.order).toContain('journal:start'), { timeout: 2000 });
 
     // If the two were still serialized behind the journal delete, the exports
-    // update would not have started yet.
-    expect(h.order).toContain('journal:start');
-    expect(h.order).toContain('exports:start');
+    // update would never start while the journal delete is held.
+    await vi.waitFor(() => expect(h.order).toContain('exports:start'), { timeout: 1000 });
 
     releaseJournal();
     await deploying;

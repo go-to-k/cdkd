@@ -30,7 +30,7 @@
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:116 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:223, replay-revert.ts:80;
+                  (replay-reverse-replacement.ts:224, replay-revert.ts:80;
                   every revert here succeeds, so the #7724 guard that keeps
                   the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
@@ -149,7 +149,7 @@
      A5  A delete-first reversal's delete of the new resource is never refused
          in use: the forward deleted the old one under the same references.
      A6  A completed op's record carries the NEW template's dependencies, any
-         other record its old ones (create.ts:402; a failed deploy refreshes
+         other record its old ones (create.ts:408; a failed deploy refreshes
          none, record-shape.ts:97). *)
 EXTENDS Naturals, Sequences, FiniteSets
 

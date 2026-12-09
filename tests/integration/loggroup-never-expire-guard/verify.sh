@@ -14,7 +14,9 @@
 #      with a retention they would exercise the `has-retention` branch and pass
 #      vacuously). The THIRD is issue #2521's `StringRetLg`, whose template
 #      spells the retention as the string '30'; assert AWS reports 30 and that
-#      cdkd RECORDED the string, which is that arm's premise.
+#      cdkd RECORDED the number 30: since go-to-k/cdkd#7896 a template scalar
+#      is converted to its schema's type (integer here) before it is sent and
+#      recorded, as CloudFormation converts it.
 #   2. Seed one log stream + one event into the DATA group; assert the EMPTY
 #      group still has zero streams. These are the two probe inputs.
 #   3. PRE-FLIGHT, positive: `--recreate-via-cc-api DataLg` with NO consent flag
@@ -40,12 +42,17 @@
 #      EMPTY, so before the fix the guard's `typeof === 'number'` test answered
 #      `null`, the probe found no streams, and the recreate was ALLOWED — while
 #      an identical group with a numeric `30` was refused from the bag alone.
+#      Since go-to-k/cdkd#7896 the record holds the converted NUMBER 30 (a
+#      STRING record now comes only from an older cdkd or `cdkd import`, which
+#      `stateful-types.test.ts` covers), so this phase proves the refusal from
+#      the recorded bag of a template that spelled it as a string. It no
+#      longer discriminates the guard's own string coercion (#2521): with the
+#      record numeric, reverting that coercion leaves this phase green, so
+#      that half is pinned by `stateful-types.test.ts` alone.
 #      The phase asserts the refusal AND the `has-retention` reason, so a
 #      refusal arriving via the probe cannot satisfy it — and phase 1 deploys
-#      with `--no-capture-observed-state` so the OTHER half of the same fix
-#      (the two-bag read) cannot satisfy it either: with the observed bag
-#      populated, `readCurrentState` would have put a NUMERIC 30 in it and the
-#      phase would pass with the coercion reverted.
+#      with `--no-capture-observed-state` so the refusal is read from
+#      `properties`, not from an observed bag.
 #   4c. ISSUE #2521, the OBSERVED-bag arm, run on the very group phase 4 just
 #      proved is allowed through. A retention is set OUT OF BAND
 #      (`aws logs put-retention-policy`), `cdkd state refresh-observed` captures
@@ -442,13 +449,12 @@ assert_has_retention_refusal() { # $1 = phase label, $2 = output
 
 # --- Phase 1: deploy the three log groups ----------------------------------
 echo "==> Phase 1: deploy two log groups with NO retention policy, plus one whose retention is the STRING '30'"
-# `--no-capture-observed-state` is what makes phase 4b DISCRIMINATING, and
+# `--no-capture-observed-state` keeps phase 4b reading `properties`, and
 # without it that phase is a duplicate of 4c. `readCurrentState` records
 # `RetentionInDays: <number>` for every log group a successful CREATE touches,
 # so with the capture on, `StringRetLg`'s observed bag would hold a NUMERIC 30
-# -- and the guard, which reads either bag, would answer `has-retention`
-# through the observed route with the string coercion reverted. The phase
-# would stay green against the very defect it exists for.
+# and the guard, which reads either bag, would answer `has-retention` through
+# the observed route instead.
 #
 # Phase 4c populates the observed bags again -- stack-wide, via
 # `cdkd state refresh-observed`, which is what its own arm needs -- so nothing
@@ -481,13 +487,15 @@ if [ "${STRING_RET}" != "30" ]; then
   echo "FAIL: ${STRING_RET_LG} reports retention '${STRING_RET}', expected 30 — the template's STRING '30' did not reach AWS as a number, so issue #2521's coercion arm has nothing to test" >&2
   exit 1
 fi
-# ...and the same value as cdkd RECORDED it, which is the input the guard reads.
-# Asserting the raw JSON, not the rendered text: `30` and `"30"` render alike
-# and are opposite premises, and it is the STRING that the pre-fix
-# `typeof === 'number'` test answered `null` for.
+# ...and the value cdkd RECORDED, the input the guard reads. go-to-k/cdkd#7896:
+# the template's STRING '30' is converted to the schema's integer before it is
+# sent and recorded, as CloudFormation converts it, so the record holds the
+# NUMBER. Asserting the raw JSON, not the rendered text: `30` and `"30"` render
+# alike, and a `"30"` here means the conversion did not run (the provider's own
+# coercion, #2521, still made AWS report 30 above).
 STRING_RET_RECORDED="$(state_property_json "${STRING_RET_LG}" properties)"
-if [ "${STRING_RET_RECORDED}" != '"30"' ]; then
-  echo "FAIL: cdkd recorded RetentionInDays as ${STRING_RET_RECORDED} for ${STRING_RET_LG}, expected the JSON string \"30\" — the guard's coercion arm is only exercised while the RECORDED value is a string" >&2
+if [ "${STRING_RET_RECORDED}" != '30' ]; then
+  echo "FAIL: cdkd recorded RetentionInDays as ${STRING_RET_RECORDED} for ${STRING_RET_LG}, expected the JSON number 30 — go-to-k/cdkd#7896's conversion of a template scalar to its schema type did not reach the record" >&2
   exit 1
 fi
 # ...and the observed bag must be ABSENT, which is the other half of what
@@ -689,12 +697,12 @@ echo "    logical id: string-retention=${STRING_RET_LOGICAL_ID}"
 # of them, or inserting a plain deploy, would revert this phase to a duplicate
 # of 4c with nothing red. One S3 read buys the invariant a check at the point
 # it is CONSUMED.
-# BOTH premises, re-taken together: the arm needs the STRING in `properties`
-# as much as it needs the observed bag empty, and phase 1's copy of that one
-# is just as far back.
+# BOTH premises, re-taken together: the arm needs the retention in
+# `properties` (the converted number, go-to-k/cdkd#7896) as much as it needs
+# the observed bag empty, and phase 1's copy of that one is just as far back.
 STRING_RET_RECORDED_P4B="$(state_property_json "${STRING_RET_LG}" properties)"
-if [ "${STRING_RET_RECORDED_P4B}" != '"30"' ]; then
-  echo "FAIL: phase 4b: properties records RetentionInDays as ${STRING_RET_RECORDED_P4B} for ${STRING_RET_LG}, expected the JSON string \"30\" — the coercion arm is only exercised while the RECORDED value is a string" >&2
+if [ "${STRING_RET_RECORDED_P4B}" != '30' ]; then
+  echo "FAIL: phase 4b: properties records RetentionInDays as ${STRING_RET_RECORDED_P4B} for ${STRING_RET_LG}, expected the JSON number 30 — the refusal must come from the recorded bag" >&2
   exit 1
 fi
 STRING_RET_OBSERVED_P4B="$(state_property_json "${STRING_RET_LG}" observedProperties)"
