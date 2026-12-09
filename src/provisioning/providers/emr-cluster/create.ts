@@ -110,7 +110,7 @@ export function createPreflight(
         new ProvisioningError(text + '. The cluster was not created.', resourceType, logicalId)
       );
     }
-    this.logger.warn(text + '; the replayed create launches without it.');
+    this.logger.warn(safeMsg`${text}; the replayed create launches without it.`);
   }
 
   try {

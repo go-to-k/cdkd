@@ -87,7 +87,7 @@ export function guardCreditSpecificationShape(
   const refusal = creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
   if (refusal === undefined) return;
   if (context?.replayingState === true) {
-    this.logger.warn(refusal + '. The rollback leaves the live credit option as it is.');
+    this.logger.warn(safeMsg`${refusal}. The rollback leaves the live credit option as it is.`);
     return;
   }
   throw refusedBeforeApplying(
