@@ -139,7 +139,7 @@ cache_snapshots_named() { # usage: <name prefix>
 delete_cache_snapshot() { # usage: <snapshot name>
   local status
   for _ in $(seq 1 90); do
-    status=$(aws elasticache describe-snapshots --snapshot-name "$1" --region "${REGION}" --query 'Snapshots[0].SnapshotStatus' --output text 2>/dev/null)
+    status=$(aws elasticache describe-snapshots --snapshot-name "$1" --region "${REGION}" --query 'Snapshots[0].SnapshotStatus' --output text 2>/dev/null || true)
     [ "${status}" = "available" ] && break
     sleep 10
   done
@@ -370,16 +370,25 @@ if [ -n "${LEAKS}" ]; then
 fi
 echo "    OK: no snapshot of ${AURORA_ID}, ${NEPTUNE_ID} or ${CACHE_ID} since ${RUN_START}Z (issue #4029)"
 
-# --- State-version sweep, on the success path ------------------------------
-# The bucket is VERSIONED: `aws s3 rm` and destroy leave every prior state
-# version readable. Disarm the trap first; nothing is left for cleanup to do.
-trap - EXIT INT TERM
+# SnapCache's final snapshot, deleted while the trap is still armed, so a
+# failure here still reaches cleanup. DeleteSnapshot is asynchronous: poll
+# (up to 10 minutes) until the listing no longer shows it.
 SNAPS=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}* for cleanup" >&2; exit 1; }
 for snap in ${SNAPS}; do
   delete_cache_snapshot "${snap}"
 done
-LEFT=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}* after cleanup" >&2; exit 1; }
+for _ in $(seq 1 60); do
+  LEFT=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}* after cleanup" >&2; exit 1; }
+  [ -z "${LEFT}" ] && break
+  sleep 10
+done
 [ -z "${LEFT}" ] || { echo "FAIL: cleanup left snapshot(s) of ${SNAPCACHE_ID}: ${LEFT}" >&2; exit 1; }
+echo "    OK: cleanup deleted ${SNAPCACHE_ID}'s final snapshot"
+
+# --- State-version sweep, on the success path ------------------------------
+# The bucket is VERSIONED: `aws s3 rm` and destroy leave every prior state
+# version readable. Disarm the trap first; nothing is left for cleanup to do.
+trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-final-snapshot-handlers state teardown"
 
