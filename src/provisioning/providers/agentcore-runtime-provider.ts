@@ -38,6 +38,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { pascalToCamelCaseKeys, camelToPascalCaseKeys } from './agentcore-case-convert.js';
+import { refuseEmptyRuntimeStructs, runtimeBagSource } from './agentcore-runtime/empty-structs.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -119,7 +120,8 @@ function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
  * `readCurrentState` emits for an unset field, which `drift --revert` hands
  * back — is left out, as an absent one is: `UpdateAgentRuntime` is a full
  * replace, so omitting a field is how it is cleared, and AWS refuses an empty
- * union or platform version rather than reading it as "unset".
+ * union or platform version rather than reading it as "unset". A TEMPLATE's
+ * `RequestHeaderConfiguration: {}` never gets here (#7921, `empty-structs.ts`).
  */
 function writeSharedRuntimeMembers(
   input: Record<string, unknown>,
@@ -568,6 +570,15 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
 
     // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     desiredRuntimeTags(properties['Tags'], resourceType, logicalId, physicalId);
+    // go-to-k/cdkd#7921: an empty struct CloudFormation refuses, before any call.
+    refuseEmptyRuntimeStructs(
+      properties,
+      resourceType,
+      logicalId,
+      physicalId,
+      runtimeBagSource(context),
+      (m) => this.logger.warn(m)
+    );
     const mask = maskerOrIdentity(context?.maskSecrets);
 
     try {
