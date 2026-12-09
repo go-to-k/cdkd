@@ -34,9 +34,10 @@ import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.
  * - DELETE: a replica is deleted without a final snapshot whatever its
  *   `DeletionPolicy`, as the delete handler skips it for a replica (RDS
  *   refuses `FinalDBSnapshotIdentifier` on one). A replica on the Cloud
- *   Control route is let through the same way (go-to-k/cdkd#6047,
+ *   Control route goes to `DeleteResource` without one (go-to-k/cdkd#6047,
  *   `ccRoutedInstanceTakesNoSnapshot` in `final-snapshot.ts`, which also
- *   lets through a live cluster member).
+ *   lets through a live cluster member); any other instance there is handed
+ *   to this provider with the snapshot (go-to-k/cdkd#7906).
  *
  * - `SourceRegion` (go-to-k/cdkd#5640): the handler refuses a region the SDK
  *   does not know ("Unknown source region", `Validations.validateSourceRegion`)

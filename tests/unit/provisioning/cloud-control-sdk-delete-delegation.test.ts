@@ -193,9 +193,16 @@ describe('CloudControlProvider.delete sends RDS clusters and instances to the SD
     }
   );
 
-  it('DeletionPolicy: Snapshot is still refused BEFORE the delegate runs', async () => {
+  it('go-to-k/cdkd#7906: DeletionPolicy: Snapshot is delegated WITH the final-snapshot identifier', async () => {
+    const context = { finalSnapshotIdentifier: 'snap-1', deletionPolicy: 'Snapshot' };
+    await provider.delete('Db', 'db-1', CLUSTER, {}, context);
+    expect(mockRdsDelete).toHaveBeenCalledWith('Db', 'db-1', CLUSTER, {}, context);
+    expect(ccCommandNames()).not.toContain('DeleteResourceCommand');
+  });
+
+  it('DeletionPolicy: Snapshot on a cluster it cannot delegate is still refused BEFORE any call', async () => {
     await expect(
-      provider.delete('Db', 'db-1', CLUSTER, {}, {
+      provider.delete('Db', 'db-1', CLUSTER, { GlobalClusterIdentifier: { Ref: 'G' } }, {
         finalSnapshotIdentifier: 'snap-1',
         deletionPolicy: 'Snapshot',
       })
