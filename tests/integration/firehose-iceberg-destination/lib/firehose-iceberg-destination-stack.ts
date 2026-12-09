@@ -33,12 +33,15 @@ export const ROLE_NAME_PREFIX = 'CdkdFirehoseIceberg5636Role';
  * `FailedDataOnly`, the only value Firehose accepts for Iceberg today (the
  * SDK's member docs), so no phase can change it.
  *
- * `SchemaEvolutionConfiguration` and `TableCreationConfiguration` are left out:
- * Firehose refuses an enabled schema evolution on a DirectPut stream
- * ("Iceberg schema evolution can not be enabled for the request type of
+ * `SchemaEvolutionConfiguration` and `TableCreationConfiguration` are only
+ * ever disabled: Firehose refuses an enabled schema evolution on a DirectPut
+ * stream ("Iceberg schema evolution can not be enabled for the request type of
  * stream", InvalidArgumentException, measured 2026-11-02 on both routes), and
- * AWS documents both only for a database source, which needs a reachable
- * database. Their mapping is pinned by the unit tests only.
+ * AWS documents both only for a database source. Phase 1 declares both as
+ * `{ Enabled: false }`; phase 2 declares both `{}` (go-to-k/cdkd#7902):
+ * CloudFormation accepts that and keeps `Enabled: false`, while cdkd used to
+ * forward the empty struct and Firehose refused the update ("Member must not
+ * be null").
  *
  * With table creation off, Firehose requires each destination table to exist
  * at create (glue:GetTable, measured 2026-11-02), so both tables are real
@@ -156,6 +159,13 @@ export class FirehoseIcebergDestinationStack extends cdk.Stack {
         },
       },
     });
+    // go-to-k/cdkd#7902: `{}` set raw, so no L1 renderer can drop or fill it.
+    for (const struct of ['SchemaEvolutionConfiguration', 'TableCreationConfiguration']) {
+      stream.addPropertyOverride(
+        `IcebergDestinationConfiguration.${struct}`,
+        isUpdate ? {} : { Enabled: false }
+      );
+    }
     stream.addResourceDependency(database);
     for (const table of tables) stream.addResourceDependency(table);
 

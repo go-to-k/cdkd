@@ -30,11 +30,13 @@
 # the stream reached ACTIVE, the phase-2 update applied in place, and the
 # read-back table entry held exactly the two templated keys.
 #
-# SchemaEvolutionConfiguration and TableCreationConfiguration are not
-# templated: an enabled schema evolution is refused on a DirectPut stream
+# SchemaEvolutionConfiguration and TableCreationConfiguration are only ever
+# disabled: an enabled schema evolution is refused on a DirectPut stream
 # (InvalidArgumentException "Iceberg schema evolution can not be enabled for
-# the request type of stream", measured 2026-11-02), and AWS documents both
-# only for a database source. They are pinned by the unit tests only.
+# the request type of stream", measured 2026-11-02). Phase 1 templates both as
+# { Enabled: false }, phase 2 as {} (#7902): the phase-2 deploy must succeed
+# (it failed with Firehose's "Member must not be null" before the fix) and
+# both stay disabled, as CloudFormation leaves them.
 #
 # The backup mode stays FailedDataOnly in both phases: it is the only value
 # Firehose accepts for Iceberg (the SDK's member docs) and also its default,
@@ -252,6 +254,11 @@ assert_phase_members() { # usage: assert_phase_members <desc json> <mode> <inter
   assert_eq "RetryOptions.DurationInSeconds" "$(jq -r '.RetryOptions.DurationInSeconds' <<<"${desc}")" "$4"
   assert_eq "destination table" \
     "$(jq -r '.DestinationTableConfigurationList | map(.DestinationTableName) | join(",")' <<<"${desc}")" "$5"
+  # #7902: phase 1 declares both { Enabled: false }, phase 2 both {}.
+  assert_eq "SchemaEvolutionConfiguration.Enabled" \
+    "$(jq -r '.SchemaEvolutionConfiguration.Enabled // "<absent>"' <<<"${desc}")" "false"
+  assert_eq "TableCreationConfiguration.Enabled" \
+    "$(jq -r '.TableCreationConfiguration.Enabled // "<absent>"' <<<"${desc}")" "false"
 }
 
 # --- Phase 1: deploy ---------------------------------------------------------
