@@ -38,7 +38,7 @@ athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok,
 athena-workgroup-update	2026-12-01T13:09:19Z	PASS	136	verify.sh	rc ok, orph clean
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 backup	2026-11-28T19:52:02Z	PASS	90	verify.sh	lane B #7208 destroy-dag sha 015a927c1; 1st run deploy IAM-propagation flake (tag:GetResources not authorized), re-run PASS rc ok
-basic	2026-12-02T08:18:24Z	PASS	110	standard	rc ok, orph clean; at 9dbcd5cbd (#7589)
+basic	2026-12-09T18:16:31Z	PASS	110	standard	sha 0d37f8081, rc ok, orph clean
 batch	2026-11-28T19:04:50Z	PASS	211	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
 bedrock-agentcore	2026-12-09T01:48:03Z	PASS	1018	verify.sh	rc ok, orph clean
@@ -521,8 +521,8 @@ rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, o
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-11-29T11:35:04Z	PASS	159	verify.sh	rc ok, orph clean; #7208 full sweep
-route53	2026-12-07T18:08:37Z	PASS	581	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean; Phase 2.6z diff of record rename beside zone replacement WILL_REPLACE
-route53-drift-import	2026-11-29T12:33:53Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
+route53	2026-12-09T18:25:06Z	PASS	625	verify.sh	sha 0d37f8081, rc ok, orph clean
+route53-drift-import	2026-12-09T18:16:42Z	PASS	121	verify.sh	sha 0d37f8081, rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-asset-deploy	2026-11-29T12:58:24Z	PASS	54	verify.sh	rc ok, orph clean; #7208 full sweep
