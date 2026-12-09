@@ -3801,6 +3801,7 @@
     "--filter-name-prefix",
     "--filter-pattern",
     "--filters",
+    "--final-snapshot-identifier",
     "--finding-publishing-frequency",
     "--firewall-name",
     "--force-delete",

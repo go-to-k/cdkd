@@ -62,8 +62,12 @@ export const elastiCacheServerlessCacheFinalSnapshot: DirectDelete = {
       properties,
       `ElastiCache serverless cache ${physicalId}`
     );
-    const { ElastiCacheClient, DeleteServerlessCacheCommand, DescribeServerlessCachesCommand } =
-      await import('@aws-sdk/client-elasticache');
+    const {
+      ElastiCacheClient,
+      DeleteServerlessCacheCommand,
+      DescribeServerlessCachesCommand,
+      DescribeServerlessCacheSnapshotsCommand,
+    } = await import('@aws-sdk/client-elasticache');
     const client = new ElastiCacheClient({ ...ambientClientDefaults(), region });
     try {
       await deleteThenWaitGone({
@@ -86,6 +90,32 @@ export const elastiCacheServerlessCacheFinalSnapshot: DirectDelete = {
             const cache = response.ServerlessCaches?.[0];
             return cache === undefined ? undefined : { status: cache.Status };
           }, ['ServerlessCacheNotFoundFault']),
+        // go-to-k/cdkd#7933: the refusal class is the API's documented one,
+        // not measured.
+        inFlight: {
+          finalSnapshotName: snapshotName,
+          site: {
+            sourceId: physicalId,
+            resourceType: 'AWS::ElastiCache::ServerlessCache',
+            faults: ['InvalidServerlessCacheStateFault'],
+            deletingStatuses: ['deleting'],
+            listSnapshots: async (marker) => {
+              const response = await client.send(
+                new DescribeServerlessCacheSnapshotsCommand({
+                  ServerlessCacheName: physicalId,
+                  ...(marker !== undefined && { NextToken: marker }),
+                })
+              );
+              return {
+                snapshots: (response.ServerlessCacheSnapshots ?? []).map((s) => ({
+                  id: s.ServerlessCacheSnapshotName,
+                  status: s.Status,
+                })),
+                marker: response.NextToken,
+              };
+            },
+          },
+        },
       });
     } finally {
       client.destroy();
@@ -103,8 +133,12 @@ export const memoryDbClusterFinalSnapshot: DirectDelete = {
   run: async ({ region, physicalId, properties, logger }) => {
     const snapshotName = snapshotNameToSend(properties, `MemoryDB cluster ${physicalId}`);
     const multiRegion = properties?.['MultiRegionClusterName'];
-    const { MemoryDBClient, DeleteClusterCommand, DescribeClustersCommand } =
-      await import('@aws-sdk/client-memorydb');
+    const {
+      MemoryDBClient,
+      DeleteClusterCommand,
+      DescribeClustersCommand,
+      DescribeSnapshotsCommand,
+    } = await import('@aws-sdk/client-memorydb');
     const client = new MemoryDBClient({ ...ambientClientDefaults(), region });
     try {
       await deleteThenWaitGone({
@@ -129,6 +163,32 @@ export const memoryDbClusterFinalSnapshot: DirectDelete = {
             const cluster = response.Clusters?.[0];
             return cluster === undefined ? undefined : { status: cluster.Status };
           }, ['ClusterNotFoundFault']),
+        // go-to-k/cdkd#7933, measured: a second delete is refused with
+        // `InvalidClusterStateFault` while the cluster reads `deleting`.
+        inFlight: {
+          finalSnapshotName: snapshotName,
+          site: {
+            sourceId: physicalId,
+            resourceType: 'AWS::MemoryDB::Cluster',
+            faults: ['InvalidClusterStateFault'],
+            deletingStatuses: ['deleting'],
+            listSnapshots: async (marker) => {
+              const response = await client.send(
+                new DescribeSnapshotsCommand({
+                  ClusterName: physicalId,
+                  ...(marker !== undefined && { NextToken: marker }),
+                })
+              );
+              return {
+                snapshots: (response.Snapshots ?? []).map((s) => ({
+                  id: s.Name,
+                  status: s.Status,
+                })),
+                marker: response.NextToken,
+              };
+            },
+          },
+        },
       });
     } finally {
       client.destroy();
@@ -156,8 +216,12 @@ export const redshiftServerlessNamespaceFinalSnapshot: DirectDelete = {
       `Redshift Serverless namespace ${physicalId}`
     );
     const retention = declaredRetentionPeriod(properties?.['FinalSnapshotRetentionPeriod']);
-    const { RedshiftServerlessClient, DeleteNamespaceCommand, GetNamespaceCommand } =
-      await import('@aws-sdk/client-redshift-serverless');
+    const {
+      RedshiftServerlessClient,
+      DeleteNamespaceCommand,
+      GetNamespaceCommand,
+      ListSnapshotsCommand,
+    } = await import('@aws-sdk/client-redshift-serverless');
     const client = new RedshiftServerlessClient({ ...ambientClientDefaults(), region });
     try {
       await deleteThenWaitGone({
@@ -180,6 +244,32 @@ export const redshiftServerlessNamespaceFinalSnapshot: DirectDelete = {
             );
             return { status: response.namespace?.status };
           }, ['ResourceNotFoundException']),
+        // go-to-k/cdkd#7933: the refusal class is the API's documented one,
+        // not measured.
+        inFlight: {
+          finalSnapshotName: snapshotName,
+          site: {
+            sourceId: physicalId,
+            resourceType: 'AWS::RedshiftServerless::Namespace',
+            faults: ['ConflictException'],
+            deletingStatuses: ['deleting'],
+            listSnapshots: async (marker) => {
+              const response = await client.send(
+                new ListSnapshotsCommand({
+                  namespaceName: physicalId,
+                  ...(marker !== undefined && { nextToken: marker }),
+                })
+              );
+              return {
+                snapshots: (response.snapshots ?? []).map((s) => ({
+                  id: s.snapshotName,
+                  status: s.status,
+                })),
+                marker: response.nextToken,
+              };
+            },
+          },
+        },
       });
     } finally {
       client.destroy();
