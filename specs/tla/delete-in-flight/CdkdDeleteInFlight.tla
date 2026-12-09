@@ -44,7 +44,14 @@
        "foreign" (anyone else's, a sibling's sharing cdkd's cut name prefix,
        or an earlier generation's under the same name).
    Not modelled: AWS accepting a second delete WITH the snapshot dropped
-   (Aurora / Neptune / DocDB do, measured): cdkd never sends one. *)
+   (Aurora / Neptune / DocDB do, measured): cdkd never sends one.
+   Narrower than Kind = "atomic" here: the direct delete
+   (`deleteThenWaitGone`, `templateNamedSnapshot: true`) names the template's
+   snapshot, which may be an earlier generation's, so it joins only on "own"
+   still `creating` and never on "earlier"; "own" `available` while the
+   resource still reads deleting fails that attempt (fail closed, so
+   SnapshotBehindOk still holds; OwnRetryJoins does not in that window), and
+   a later attempt that reads the resource gone returns before the join. *)
 EXTENDS Naturals
 
 CONSTANTS Kind, Mode, MaxRetries
