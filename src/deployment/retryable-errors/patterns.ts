@@ -66,6 +66,17 @@ export const IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   // because of explicit deny" from a different service won't false-
   // positive into the retry loop.
   'Firehose is unable to assume role',
+  // Firehose's second wording of the same race (issue #7918): a few seconds
+  // after the role's create, once the first phrasing stops, CreateDeliveryStream
+  // is refused with "The security token included in the request is invalid.
+  // Ensure that the provided IAM role associated with firehose is not
+  // deleted." CloudTrail (CreateDeliveryStream, 2026-12-09 00:48:54Z, 4 s after
+  // the role's create) shows the role existed; a plain re-run succeeded. Only
+  // Firehose's own sentence is matched. The bare "The security token included
+  // in the request is invalid" is NOT added: it is also what a real
+  // credential problem (expired or revoked token) returns, and retrying that
+  // would only delay the failure.
+  'Ensure that the provided IAM role associated with firehose is not deleted',
   // IoT's wording of the same race (issue #6559): an `AWS::IoT::TopicRule`
   // created through Cloud Control seconds after its action role is refused
   // with "AWS IoT (iot.amazonaws.com) is unable to assume role
