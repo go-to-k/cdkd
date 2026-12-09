@@ -56,6 +56,9 @@ vi.mock('../../../../src/utils/aws-clients.js', () => ({
 vi.mock('../../../../src/utils/role-arn.js', () => ({ applyRoleArnIfSet: vi.fn() }));
 
 import { createRefactorCommand } from '../../../../src/cli/commands/refactor.js';
+import { loadProviderClasses } from '../../../../src/provisioning/register-providers.js';
+
+await loadProviderClasses();
 
 function stack(stackName: string, messages?: unknown[]): unknown {
   return { stackName, template: { Resources: {} }, ...(messages && { messages }) };

@@ -8,6 +8,8 @@ import {
   registerAllProviders,
 } from '../../../src/provisioning/register-providers.js';
 
+await loadProviderClasses();
+
 /**
  * Fences for the lists on public docs pages that are DERIVED from source.
  *

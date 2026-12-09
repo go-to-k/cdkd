@@ -40,6 +40,9 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { ResourceTimeoutError } from '../../../src/utils/error-handler.js';
 import { RESOURCE_TYPE_MAX_LENGTH } from '../../../src/utils/resource-type-shape.js';
+import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+
+await loadProviderClasses();
 
 /** Collecting recorder that captures every event the runner emits. */
 class CollectingRecorder implements DeploymentEventRecorder {
