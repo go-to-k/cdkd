@@ -800,16 +800,16 @@ function walkNestedRequired(schemaJson) {
     }
   }
 
-  /** @param {Lists} lists */
-  const finish = (lists) => {
-    /** @type {Record<string, string[]>} */
-    const result = {};
-    for (const key of [...lists.keys()].sort()) {
-      const members = [...(lists.get(key) ?? [])].sort();
-      if (members.length > 0) result[key] = members;
-    }
-    return result;
-  };
+  // `Object.fromEntries` and `Object.hasOwn`, not `result[key] =` and `in`: a
+  // property named `__proto__` or `constructor` stays an ordinary key.
+  /** @param {Lists} lists @returns {Record<string, string[]>} */
+  const finish = (lists) =>
+    Object.fromEntries(
+      [...lists.keys()]
+        .sort()
+        .map((key) => /** @type {[string, string[]]} */ ([key, [...(lists.get(key) ?? [])].sort()]))
+        .filter(([, members]) => members.length > 0)
+    );
 
   const main = { direct: new Map(), combinator: new Map() };
   for (const [topName, sub] of Object.entries(properties)) {
@@ -817,7 +817,7 @@ function walkNestedRequired(schemaJson) {
   }
   const direct = finish(main.direct);
   const combinator = finish(main.combinator);
-  for (const key of Object.keys(combinator)) if (key in direct) delete combinator[key];
+  for (const key of Object.keys(combinator)) if (Object.hasOwn(direct, key)) delete combinator[key];
 
   // Orphans: the definitions no `$ref` reachable from `properties` names, by
   // ANY keyword (a map value or an arm reaches its definition). The roots are

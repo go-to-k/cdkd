@@ -195,6 +195,22 @@ describe('extractCombinatorNestedRequired (#7953)', () => {
     });
     expect(extractNestedRequired(memberDep)).toEqual({ P: ['C'] });
   });
+  it('keeps a member named like an Object.prototype key as an ordinary path', () => {
+    const struct = { type: 'object', required: ['K'], properties: { K: {} } };
+    const schema = JSON.stringify({
+      properties: {
+        constructor: struct,
+        P: {
+          properties: { constructor: struct },
+          oneOf: [{ properties: { ['__proto__']: struct, constructor: struct } }],
+        },
+      },
+    });
+    const combinator = extractCombinatorNestedRequired(schema);
+    expect(Object.keys(combinator)).toEqual(['P.__proto__']);
+    expect(Object.hasOwn(combinator, 'P.__proto__')).toBe(true);
+    expect(extractNestedRequired(schema)).toEqual({ constructor: ['K'], 'P.constructor': ['K'] });
+  });
 });
 
 describe('extractOrphanNestedRequired (#7953)', () => {
