@@ -43,7 +43,10 @@ import {
   privateDnsNameOptionsRequest,
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { creditSpecificationRefusal } from './instance-update-guards.js';
+import {
+  creditSpecificationRefusal,
+  enaSrdSpecificationRefusal,
+} from './instance-update-guards.js';
 
 /**
  * Map the CFn `AWS::EC2::Instance.BlockDeviceMappings` list onto
@@ -175,7 +178,8 @@ export function buildRunInstancesMonitoring(
   this: EC2Provider,
   properties: Record<string, unknown>
 ): { Enabled: boolean } | undefined {
-  const enabled = this.coerceBool(properties['Monitoring']);
+  // `coerceCfnBoolean`: the reading the launch's refusal accepts (#7946).
+  const enabled = coerceCfnBoolean(properties['Monitoring']);
   if (enabled === undefined) return undefined;
   return { Enabled: enabled };
 }
@@ -307,7 +311,9 @@ export function buildNetworkInterfaces(
  * Map a CFn `NetworkInterfaces[].EnaSrdSpecification` (ENA Express) onto
  * the RunInstances `EnaSrdSpecificationRequest` (issue #5445: it used to be
  * dropped on create). Field names match; the booleans are coerced. Returns
- * undefined when the block is absent or sets nothing.
+ * undefined when the block is absent or sets nothing (`{}` is CloudFormation
+ * parity, measured; an unreadable value is refused first,
+ * `enaSrdSpecificationRefusal`).
  */
 export function buildEnaSrdSpecification(
   this: EC2Provider,
@@ -316,11 +322,11 @@ export function buildEnaSrdSpecification(
   if (raw === null || typeof raw !== 'object') return undefined;
   const spec = raw as Record<string, unknown>;
   const result: EnaSrdSpecificationRequest = {};
-  const enabled = this.coerceBool(spec['EnaSrdEnabled']);
+  const enabled = coerceCfnBoolean(spec['EnaSrdEnabled']);
   if (enabled !== undefined) result.EnaSrdEnabled = enabled;
   const udp = spec['EnaSrdUdpSpecification'];
   if (udp !== null && typeof udp === 'object') {
-    const udpEnabled = this.coerceBool((udp as Record<string, unknown>)['EnaSrdUdpEnabled']);
+    const udpEnabled = coerceCfnBoolean((udp as Record<string, unknown>)['EnaSrdUdpEnabled']);
     if (udpEnabled !== undefined) result.EnaSrdUdpSpecification = { EnaSrdUdpEnabled: udpEnabled };
   }
   return Object.keys(result).length > 0 ? result : undefined;
@@ -456,7 +462,11 @@ export function buildLaunchOnlyInstanceOptions(
     instanceZoneNameAndIdRefusal(properties, resourceType) ??
     // go-to-k/cdkd#7946: a credit option the launch would otherwise drop
     // (`CreditSpecification: {}` is accepted: CloudFormation parity).
-    creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
+    creditSpecificationRefusal(properties['CreditSpecification'], resourceType) ??
+    // go-to-k/cdkd#7946: monitoring and ENA Express values the launch would
+    // otherwise drop (CloudFormation fails both, measured).
+    configBooleanRefusal(properties, 'Monitoring', resourceType) ??
+    enaSrdSpecificationRefusal(properties['NetworkInterfaces'], resourceType);
   if (refusal !== undefined) {
     throw markNonRetryable(
       new ProvisioningError(

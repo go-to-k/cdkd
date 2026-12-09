@@ -7,7 +7,7 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { configStringRefusal } from '../../config-shape.js';
+import { configBooleanRefusal, configStringRefusal } from '../../config-shape.js';
 import { refusedBeforeApplying } from './instance-support.js';
 
 /**
@@ -75,8 +75,13 @@ export function guardTerminationProtectionRemoval(
  * kept, #7683 batch 8) and launches with the instance family's default on a
  * create (`unlimited` for a t3.nano, us-west-2, 2026-12-10) — exactly what
  * the request with no credit option does.
+ *
+ * Also a `Monitoring` that is not a boolean: the update used to skip it
+ * (`coerceBool` read nothing), while CloudFormation fails it ("Model
+ * validation failed (#/Monitoring: expected type: Boolean, found: String)",
+ * measured with `'yes'`, us-west-2, 2026-12-10).
  */
-export function guardCreditSpecificationShape(
+export function guardInPlaceMemberShapes(
   this: EC2Provider,
   logicalId: string,
   physicalId: string,
@@ -84,10 +89,12 @@ export function guardCreditSpecificationShape(
   properties: Record<string, unknown>,
   context: UpdateContext | undefined
 ): void {
-  const refusal = creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
+  const refusal =
+    configBooleanRefusal(properties, 'Monitoring', resourceType) ??
+    creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
   if (refusal === undefined) return;
   if (context?.replayingState === true) {
-    this.logger.warn(safeMsg`${refusal}. The rollback leaves the live credit option as it is.`);
+    this.logger.warn(safeMsg`${refusal}. The rollback leaves the live value as it is.`);
     return;
   }
   throw refusedBeforeApplying(
@@ -112,8 +119,41 @@ export function creditSpecificationRefusal(
   );
 }
 
+/**
+ * go-to-k/cdkd#7946: why a `NetworkInterfaces[].EnaSrdSpecification` cannot
+ * be read, or `undefined`. A non-boolean `EnaSrdEnabled` / `EnaSrdUdpEnabled`
+ * or a non-object block used to be dropped from RunInstances; CloudFormation
+ * fails each ("Model validation failed (#/NetworkInterfaces/0/
+ * EnaSrdSpecification/EnaSrdEnabled: expected type: Boolean, found: String)";
+ * a string `EnaSrdUdpSpecification` fails template validation; us-west-2,
+ * 2026-12-10). `EnaSrdSpecification: {}` is parity: CloudFormation launched
+ * the instance with no ENA Express setting, as the request without it does.
+ */
+export function enaSrdSpecificationRefusal(
+  networkInterfaces: unknown,
+  resourceType: string
+): string | undefined {
+  if (!Array.isArray(networkInterfaces)) return undefined;
+  for (const [i, ni] of networkInterfaces.entries()) {
+    if (ni === null || typeof ni !== 'object' || Array.isArray(ni)) continue;
+    const spec = (ni as Record<string, unknown>)['EnaSrdSpecification'];
+    const path = `${resourceType} NetworkInterfaces[${i}].EnaSrdSpecification`;
+    const refusal =
+      configBooleanRefusal(spec, 'EnaSrdEnabled', path) ??
+      (spec !== null && typeof spec === 'object'
+        ? configBooleanRefusal(
+            (spec as Record<string, unknown>)['EnaSrdUdpSpecification'],
+            'EnaSrdUdpEnabled',
+            `${path}.EnaSrdUdpSpecification`
+          )
+        : undefined);
+    if (refusal !== undefined) return refusal;
+  }
+  return undefined;
+}
+
 /** The {@link EC2Provider} methods this module defines. */
 export const instanceUpdateGuardMethods = {
   guardTerminationProtectionRemoval,
-  guardCreditSpecificationShape,
+  guardInPlaceMemberShapes,
 };

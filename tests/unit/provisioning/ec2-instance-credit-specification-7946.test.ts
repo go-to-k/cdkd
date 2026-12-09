@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import { ModifyInstanceCreditSpecificationCommand, RunInstancesCommand } from '@aws-sdk/client-ec2';
+import {
+  ModifyInstanceCreditSpecificationCommand,
+  MonitorInstancesCommand,
+  RunInstancesCommand,
+} from '@aws-sdk/client-ec2';
 
 // go-to-k/cdkd#7946: a CreditSpecification with no readable credit option
 // (not an object, or a CPUCredits that is not a string) used to be dropped
@@ -110,7 +114,7 @@ describe('EC2 Instance CreditSpecification with no readable credit option (go-to
         { replayingState: true }
       );
       expect(sent(ModifyInstanceCreditSpecificationCommand)).toHaveLength(0);
-      expect(warn.mock.calls.some((c) => /leaves the live credit option/.test(String(c[0])))).toBe(
+      expect(warn.mock.calls.some((c) => /leaves the live value/.test(String(c[0])))).toBe(
         true
       );
     });
@@ -140,3 +144,65 @@ describe('EC2 Instance CreditSpecification with no readable credit option (go-to
     });
   });
 });
+
+// go-to-k/cdkd#7946 siblings: a non-boolean Monitoring, and an unreadable
+// ENA Express block. CloudFormation fails both ("Model validation failed ...
+// expected type: Boolean, found: String", measured with 'yes'); an empty
+// EnaSrdSpecification {} is parity (the launch has no ENA Express setting).
+const NI = { DeviceIndex: '0', SubnetId: 'subnet-1' };
+
+describe('EC2 Instance Monitoring / EnaSrdSpecification it cannot read (go-to-k/cdkd#7946)', () => {
+  let provider: EC2Provider;
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    warn.mockReset();
+    mockSend.mockResolvedValue({});
+    provider = new EC2Provider();
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['Monitoring a non-boolean string', { Monitoring: 'yes' }],
+    ['Monitoring a number', { Monitoring: 1 }],
+    ['EnaSrdEnabled a non-boolean string', { NetworkInterfaces: [{ ...NI, EnaSrdSpecification: { EnaSrdEnabled: 'yes' } }] }],
+    ['EnaSrdSpecification a string', { NetworkInterfaces: [{ ...NI, EnaSrdSpecification: 'on' }] }],
+    ['EnaSrdUdpSpecification a string', { NetworkInterfaces: [{ ...NI, EnaSrdSpecification: { EnaSrdUdpSpecification: 'x' } }] }],
+    ['EnaSrdUdpEnabled a non-boolean', { NetworkInterfaces: [{ ...NI, EnaSrdSpecification: { EnaSrdUdpSpecification: { EnaSrdUdpEnabled: 'on' } } }] }],
+  ])('refuses the launch for %s before any call', async (_label, overlay) => {
+    const err = await caught(() => provider.create('Web', TYPE, { ...BASE, ...overlay }));
+    expect(err).toBeInstanceOf(ProvisioningError);
+    expect(isMarkedNonRetryable(err)).toBe(true);
+    expect(sent(RunInstancesCommand)).toHaveLength(0);
+  });
+
+  it('refuses an update to a non-boolean Monitoring before any call', async () => {
+    const err = await caught(() =>
+      provider.update('Web', 'i-1', TYPE, { ...BASE, Monitoring: 'yes' }, { ...BASE, Monitoring: false })
+    );
+    expect(err).toBeInstanceOf(ProvisioningError);
+    expect(isRefusedBeforeApplying(err, 'Web')).toBe(true);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('warns and leaves monitoring alone on a rollback replay', async () => {
+    await provider.update('Web', 'i-1', TYPE, { ...BASE, Monitoring: 'yes' }, { ...BASE, Monitoring: false }, {
+      replayingState: true,
+    });
+    expect(sent(MonitorInstancesCommand)).toHaveLength(0);
+    expect(warn.mock.calls.some((c) => /Monitoring must be a boolean/.test(String(c[0])))).toBe(true);
+  });
+
+  it('reads a capitalised "True" the same way the refusal accepts it', async () => {
+    await provider.create('Web', TYPE, { ...BASE, Monitoring: 'True' }).catch(() => undefined);
+    expect(sent(RunInstancesCommand)[0]!.input['Monitoring']).toEqual({ Enabled: true });
+  });
+
+  it('accepts EnaSrdSpecification {} and sends no ENA Express setting (CloudFormation parity)', async () => {
+    await provider
+      .create('Web', TYPE, { ...BASE, NetworkInterfaces: [{ ...NI, EnaSrdSpecification: {} }] })
+      .catch(() => undefined);
+    const nis = sent(RunInstancesCommand)[0]!.input['NetworkInterfaces'] as Array<Record<string, unknown>>;
+    expect(nis[0]!['EnaSrdSpecification']).toBeUndefined();
+  });
+});
+

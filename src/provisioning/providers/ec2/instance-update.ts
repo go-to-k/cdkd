@@ -85,8 +85,8 @@ export async function updateInstance(
     previousProperties,
     context
   );
-  // go-to-k/cdkd#7946: a CreditSpecification with no readable credit option.
-  this.guardCreditSpecificationShape(logicalId, physicalId, resourceType, properties, context);
+  // go-to-k/cdkd#7946: a Monitoring / CreditSpecification it cannot read.
+  this.guardInPlaceMemberShapes(logicalId, physicalId, resourceType, properties, context);
   // Issue #5446: decided (and every refusal raised) before any mutating
   // call, so a refused update applies nothing.
   const memberPlan = this.planInstanceMemberUpdates(
@@ -231,8 +231,9 @@ export async function updateInstanceSecurityProps(
   // member plan's stop and start (go-to-k/cdkd#7023).
 
   // Monitoring — MonitorInstances (enable) / UnmonitorInstances (disable).
-  const newMonitoring = this.coerceBool(properties['Monitoring']);
-  const oldMonitoring = this.coerceBool(previousProperties['Monitoring']);
+  // `coerceCfnBoolean`: the same reading `guardInPlaceMemberShapes` accepts.
+  const newMonitoring = coerceCfnBoolean(properties['Monitoring']);
+  const oldMonitoring = coerceCfnBoolean(previousProperties['Monitoring']);
   if (newMonitoring !== undefined && newMonitoring !== oldMonitoring) {
     if (newMonitoring) {
       await this.ec2Client.send(new MonitorInstancesCommand({ InstanceIds: [physicalId] }));
