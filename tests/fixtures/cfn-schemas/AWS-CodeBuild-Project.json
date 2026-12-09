@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::CodeBuild::Project",
-  "generatedAt": "2026-10-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "Artifacts",
@@ -826,5 +826,177 @@
     "VpcConfig.Subnets": "array",
     "VpcConfig.Subnets[]": "string",
     "VpcConfig.VpcId": "string"
+  },
+  "closedObjectMembers": {
+    "Artifacts": [
+      "ArtifactIdentifier",
+      "EncryptionDisabled",
+      "Location",
+      "Name",
+      "NamespaceType",
+      "OverrideArtifactName",
+      "Packaging",
+      "Path",
+      "Type"
+    ],
+    "BuildBatchConfig": [
+      "BatchReportMode",
+      "CombineArtifacts",
+      "Restrictions",
+      "ServiceRole",
+      "TimeoutInMins"
+    ],
+    "BuildBatchConfig.Restrictions": [
+      "ComputeTypesAllowed",
+      "FleetsAllowed",
+      "MaximumBuildsAllowed"
+    ],
+    "Cache": [
+      "CacheNamespace",
+      "Location",
+      "Modes",
+      "Type"
+    ],
+    "Environment": [
+      "Certificate",
+      "ComputeType",
+      "DockerServer",
+      "EnvironmentVariables",
+      "Fleet",
+      "HostKernel",
+      "Image",
+      "ImagePullCredentialsType",
+      "PrivilegedMode",
+      "RegistryCredential",
+      "Type"
+    ],
+    "Environment.DockerServer": [
+      "ComputeType",
+      "SecurityGroupIds"
+    ],
+    "Environment.EnvironmentVariables": [
+      "Name",
+      "Type",
+      "Value"
+    ],
+    "Environment.Fleet": [
+      "FleetArn"
+    ],
+    "Environment.RegistryCredential": [
+      "Credential",
+      "CredentialProvider"
+    ],
+    "FileSystemLocations": [
+      "Identifier",
+      "Location",
+      "MountOptions",
+      "MountPoint",
+      "Type"
+    ],
+    "LogsConfig": [
+      "CloudWatchLogs",
+      "S3Logs"
+    ],
+    "LogsConfig.CloudWatchLogs": [
+      "GroupName",
+      "Status",
+      "StreamName"
+    ],
+    "LogsConfig.S3Logs": [
+      "EncryptionDisabled",
+      "Location",
+      "Status"
+    ],
+    "SecondaryArtifacts": [
+      "ArtifactIdentifier",
+      "EncryptionDisabled",
+      "Location",
+      "Name",
+      "NamespaceType",
+      "OverrideArtifactName",
+      "Packaging",
+      "Path",
+      "Type"
+    ],
+    "SecondarySourceVersions": [
+      "SourceIdentifier",
+      "SourceVersion"
+    ],
+    "SecondarySources": [
+      "Auth",
+      "BuildSpec",
+      "BuildStatusConfig",
+      "GitCloneDepth",
+      "GitSubmodulesConfig",
+      "InsecureSsl",
+      "Location",
+      "ReportBuildStatus",
+      "SourceIdentifier",
+      "Type"
+    ],
+    "SecondarySources.Auth": [
+      "Resource",
+      "Type"
+    ],
+    "SecondarySources.BuildStatusConfig": [
+      "Context",
+      "TargetUrl"
+    ],
+    "SecondarySources.GitSubmodulesConfig": [
+      "FetchSubmodules"
+    ],
+    "Source": [
+      "Auth",
+      "BuildSpec",
+      "BuildStatusConfig",
+      "GitCloneDepth",
+      "GitSubmodulesConfig",
+      "InsecureSsl",
+      "Location",
+      "ReportBuildStatus",
+      "SourceIdentifier",
+      "Type"
+    ],
+    "Source.Auth": [
+      "Resource",
+      "Type"
+    ],
+    "Source.BuildStatusConfig": [
+      "Context",
+      "TargetUrl"
+    ],
+    "Source.GitSubmodulesConfig": [
+      "FetchSubmodules"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "Triggers": [
+      "BuildType",
+      "FilterGroups",
+      "PullRequestBuildPolicy",
+      "ScopeConfiguration",
+      "Webhook"
+    ],
+    "Triggers.FilterGroups": [
+      "ExcludeMatchedPattern",
+      "Pattern",
+      "Type"
+    ],
+    "Triggers.PullRequestBuildPolicy": [
+      "ApproverRoles",
+      "RequiresCommentApproval"
+    ],
+    "Triggers.ScopeConfiguration": [
+      "Domain",
+      "Name",
+      "Scope"
+    ],
+    "VpcConfig": [
+      "SecurityGroupIds",
+      "Subnets",
+      "VpcId"
+    ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EMR::InstanceFleetConfig",
-  "generatedAt": "2026-10-09",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ClusterId",
     "InstanceFleetId",
@@ -320,5 +320,73 @@
     "ResizeSpecifications.SpotResizeSpecification.TimeoutDurationMinutes": "integer",
     "TargetOnDemandCapacity": "integer",
     "TargetSpotCapacity": "integer"
+  },
+  "closedObjectMembers": {
+    "InstanceTypeConfigs": [
+      "BidPrice",
+      "BidPriceAsPercentageOfOnDemandPrice",
+      "Configurations",
+      "CustomAmiId",
+      "EbsConfiguration",
+      "InstanceType",
+      "Priority",
+      "WeightedCapacity"
+    ],
+    "InstanceTypeConfigs.Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "InstanceTypeConfigs.EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ],
+    "LaunchSpecifications": [
+      "OnDemandSpecification",
+      "SpotSpecification"
+    ],
+    "LaunchSpecifications.OnDemandSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions"
+    ],
+    "LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "LaunchSpecifications.SpotSpecification": [
+      "AllocationStrategy",
+      "BlockDurationMinutes",
+      "TimeoutAction",
+      "TimeoutDurationMinutes"
+    ],
+    "ResizeSpecifications": [
+      "OnDemandResizeSpecification",
+      "SpotResizeSpecification"
+    ],
+    "ResizeSpecifications.OnDemandResizeSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions",
+      "TimeoutDurationMinutes"
+    ],
+    "ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "ResizeSpecifications.SpotResizeSpecification": [
+      "AllocationStrategy",
+      "TimeoutDurationMinutes"
+    ]
   }
 }

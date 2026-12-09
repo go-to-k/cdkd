@@ -2080,7 +2080,11 @@ Checklist when writing or reviewing an `update()`:
   `definitionRequired['#top']` list, for its own measured
   `CFN_ENFORCED_TOP_LEVEL_TYPES`; a top-level key the type does NOT have, by
   `src/provisioning/undeclared-properties.ts` (issue #7573), which confirms
-  each hit against the live `DescribeType` schema before refusing. A provider
+  each hit against the live `DescribeType` schema before refusing; a NESTED
+  member a closed schema object (fixed member list, never a map or free-form
+  object) does not have, by `src/provisioning/nested-undeclared-properties.ts`
+  (issue #7944), from each fixture's `closedObjectMembers` section, for its
+  measured `CFN_ENFORCED_NESTED_UNDECLARED_TYPES`, confirmed the same way. A provider
   writing a property the schema lacks fails `undeclared-properties.test.ts`
   until CloudFormation's verdict on it is measured.
   Answering the second question no longer needs a live `describe-type`: since

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGatewayV2::Authorizer",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ApiId",
     "AuthorizerCredentialsArn",
@@ -91,5 +91,11 @@
     "JwtConfiguration.Audience[]": "string",
     "JwtConfiguration.Issuer": "string",
     "Name": "string"
+  },
+  "closedObjectMembers": {
+    "JwtConfiguration": [
+      "Audience",
+      "Issuer"
+    ]
   }
 }

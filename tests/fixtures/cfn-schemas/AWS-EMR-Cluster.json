@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EMR::Cluster",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AdditionalInfo",
     "Applications",
@@ -1978,6 +1978,541 @@
       "CONTINUE",
       "TERMINATE_CLUSTER",
       "TERMINATE_JOB_FLOW"
+    ]
+  },
+  "closedObjectMembers": {
+    "Applications": [
+      "AdditionalInfo",
+      "Args",
+      "Name",
+      "Version"
+    ],
+    "AutoTerminationPolicy": [
+      "IdleTimeout"
+    ],
+    "BootstrapActions": [
+      "Name",
+      "ScriptBootstrapAction"
+    ],
+    "BootstrapActions.ScriptBootstrapAction": [
+      "Args",
+      "Path"
+    ],
+    "Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "Instances": [
+      "AdditionalMasterSecurityGroups",
+      "AdditionalSlaveSecurityGroups",
+      "CoreInstanceFleet",
+      "CoreInstanceGroup",
+      "Ec2KeyName",
+      "Ec2SubnetId",
+      "Ec2SubnetIds",
+      "EmrManagedMasterSecurityGroup",
+      "EmrManagedSlaveSecurityGroup",
+      "HadoopVersion",
+      "KeepJobFlowAliveWhenNoSteps",
+      "MasterInstanceFleet",
+      "MasterInstanceGroup",
+      "Placement",
+      "ServiceAccessSecurityGroup",
+      "TaskInstanceFleets",
+      "TaskInstanceGroups",
+      "TerminationProtected",
+      "UnhealthyNodeReplacement"
+    ],
+    "Instances.CoreInstanceFleet": [
+      "InstanceTypeConfigs",
+      "LaunchSpecifications",
+      "Name",
+      "ResizeSpecifications",
+      "TargetOnDemandCapacity",
+      "TargetSpotCapacity"
+    ],
+    "Instances.CoreInstanceFleet.InstanceTypeConfigs": [
+      "BidPrice",
+      "BidPriceAsPercentageOfOnDemandPrice",
+      "Configurations",
+      "CustomAmiId",
+      "EbsConfiguration",
+      "InstanceType",
+      "Priority",
+      "WeightedCapacity"
+    ],
+    "Instances.CoreInstanceFleet.InstanceTypeConfigs.Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ],
+    "Instances.CoreInstanceFleet.LaunchSpecifications": [
+      "OnDemandSpecification",
+      "SpotSpecification"
+    ],
+    "Instances.CoreInstanceFleet.LaunchSpecifications.OnDemandSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions"
+    ],
+    "Instances.CoreInstanceFleet.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "Instances.CoreInstanceFleet.LaunchSpecifications.SpotSpecification": [
+      "AllocationStrategy",
+      "BlockDurationMinutes",
+      "TimeoutAction",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.CoreInstanceFleet.ResizeSpecifications": [
+      "OnDemandResizeSpecification",
+      "SpotResizeSpecification"
+    ],
+    "Instances.CoreInstanceFleet.ResizeSpecifications.OnDemandResizeSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.CoreInstanceFleet.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "Instances.CoreInstanceFleet.ResizeSpecifications.SpotResizeSpecification": [
+      "AllocationStrategy",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.CoreInstanceGroup": [
+      "AutoScalingPolicy",
+      "BidPrice",
+      "Configurations",
+      "CustomAmiId",
+      "EbsConfiguration",
+      "InstanceCount",
+      "InstanceType",
+      "Market",
+      "Name"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy": [
+      "Constraints",
+      "Rules"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy.Constraints": [
+      "MaxCapacity",
+      "MinCapacity"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules": [
+      "Action",
+      "Description",
+      "Name",
+      "Trigger"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action": [
+      "Market",
+      "SimpleScalingPolicyConfiguration"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration": [
+      "AdjustmentType",
+      "CoolDown",
+      "ScalingAdjustment"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger": [
+      "CloudWatchAlarmDefinition"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition": [
+      "ComparisonOperator",
+      "Dimensions",
+      "EvaluationPeriods",
+      "MetricName",
+      "Namespace",
+      "Period",
+      "Statistic",
+      "Threshold",
+      "Unit"
+    ],
+    "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Dimensions": [
+      "Key",
+      "Value"
+    ],
+    "Instances.CoreInstanceGroup.Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "Instances.CoreInstanceGroup.EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "Instances.CoreInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "Instances.CoreInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ],
+    "Instances.MasterInstanceFleet": [
+      "InstanceTypeConfigs",
+      "LaunchSpecifications",
+      "Name",
+      "ResizeSpecifications",
+      "TargetOnDemandCapacity",
+      "TargetSpotCapacity"
+    ],
+    "Instances.MasterInstanceFleet.InstanceTypeConfigs": [
+      "BidPrice",
+      "BidPriceAsPercentageOfOnDemandPrice",
+      "Configurations",
+      "CustomAmiId",
+      "EbsConfiguration",
+      "InstanceType",
+      "Priority",
+      "WeightedCapacity"
+    ],
+    "Instances.MasterInstanceFleet.InstanceTypeConfigs.Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ],
+    "Instances.MasterInstanceFleet.LaunchSpecifications": [
+      "OnDemandSpecification",
+      "SpotSpecification"
+    ],
+    "Instances.MasterInstanceFleet.LaunchSpecifications.OnDemandSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions"
+    ],
+    "Instances.MasterInstanceFleet.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "Instances.MasterInstanceFleet.LaunchSpecifications.SpotSpecification": [
+      "AllocationStrategy",
+      "BlockDurationMinutes",
+      "TimeoutAction",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.MasterInstanceFleet.ResizeSpecifications": [
+      "OnDemandResizeSpecification",
+      "SpotResizeSpecification"
+    ],
+    "Instances.MasterInstanceFleet.ResizeSpecifications.OnDemandResizeSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.MasterInstanceFleet.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "Instances.MasterInstanceFleet.ResizeSpecifications.SpotResizeSpecification": [
+      "AllocationStrategy",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.MasterInstanceGroup": [
+      "AutoScalingPolicy",
+      "BidPrice",
+      "Configurations",
+      "CustomAmiId",
+      "EbsConfiguration",
+      "InstanceCount",
+      "InstanceType",
+      "Market",
+      "Name"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy": [
+      "Constraints",
+      "Rules"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy.Constraints": [
+      "MaxCapacity",
+      "MinCapacity"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules": [
+      "Action",
+      "Description",
+      "Name",
+      "Trigger"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action": [
+      "Market",
+      "SimpleScalingPolicyConfiguration"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration": [
+      "AdjustmentType",
+      "CoolDown",
+      "ScalingAdjustment"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger": [
+      "CloudWatchAlarmDefinition"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition": [
+      "ComparisonOperator",
+      "Dimensions",
+      "EvaluationPeriods",
+      "MetricName",
+      "Namespace",
+      "Period",
+      "Statistic",
+      "Threshold",
+      "Unit"
+    ],
+    "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Dimensions": [
+      "Key",
+      "Value"
+    ],
+    "Instances.MasterInstanceGroup.Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "Instances.MasterInstanceGroup.EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "Instances.MasterInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "Instances.MasterInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ],
+    "Instances.Placement": [
+      "AvailabilityZone"
+    ],
+    "Instances.TaskInstanceFleets": [
+      "InstanceTypeConfigs",
+      "LaunchSpecifications",
+      "Name",
+      "ResizeSpecifications",
+      "TargetOnDemandCapacity",
+      "TargetSpotCapacity"
+    ],
+    "Instances.TaskInstanceFleets.InstanceTypeConfigs": [
+      "BidPrice",
+      "BidPriceAsPercentageOfOnDemandPrice",
+      "Configurations",
+      "CustomAmiId",
+      "EbsConfiguration",
+      "InstanceType",
+      "Priority",
+      "WeightedCapacity"
+    ],
+    "Instances.TaskInstanceFleets.InstanceTypeConfigs.Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ],
+    "Instances.TaskInstanceFleets.LaunchSpecifications": [
+      "OnDemandSpecification",
+      "SpotSpecification"
+    ],
+    "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions"
+    ],
+    "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "Instances.TaskInstanceFleets.LaunchSpecifications.SpotSpecification": [
+      "AllocationStrategy",
+      "BlockDurationMinutes",
+      "TimeoutAction",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.TaskInstanceFleets.ResizeSpecifications": [
+      "OnDemandResizeSpecification",
+      "SpotResizeSpecification"
+    ],
+    "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification": [
+      "AllocationStrategy",
+      "CapacityReservationOptions",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions": [
+      "CapacityReservationPreference",
+      "CapacityReservationResourceGroupArn",
+      "UsageStrategy"
+    ],
+    "Instances.TaskInstanceFleets.ResizeSpecifications.SpotResizeSpecification": [
+      "AllocationStrategy",
+      "TimeoutDurationMinutes"
+    ],
+    "Instances.TaskInstanceGroups": [
+      "AutoScalingPolicy",
+      "BidPrice",
+      "Configurations",
+      "CustomAmiId",
+      "EbsConfiguration",
+      "InstanceCount",
+      "InstanceType",
+      "Market",
+      "Name"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy": [
+      "Constraints",
+      "Rules"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy.Constraints": [
+      "MaxCapacity",
+      "MinCapacity"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules": [
+      "Action",
+      "Description",
+      "Name",
+      "Trigger"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action": [
+      "Market",
+      "SimpleScalingPolicyConfiguration"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration": [
+      "AdjustmentType",
+      "CoolDown",
+      "ScalingAdjustment"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger": [
+      "CloudWatchAlarmDefinition"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition": [
+      "ComparisonOperator",
+      "Dimensions",
+      "EvaluationPeriods",
+      "MetricName",
+      "Namespace",
+      "Period",
+      "Statistic",
+      "Threshold",
+      "Unit"
+    ],
+    "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Dimensions": [
+      "Key",
+      "Value"
+    ],
+    "Instances.TaskInstanceGroups.Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "Instances.TaskInstanceGroups.EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "Instances.TaskInstanceGroups.EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "Instances.TaskInstanceGroups.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ],
+    "KerberosAttributes": [
+      "ADDomainJoinPassword",
+      "ADDomainJoinUser",
+      "CrossRealmTrustPrincipalPassword",
+      "KdcAdminPassword",
+      "Realm"
+    ],
+    "ManagedScalingPolicy": [
+      "ComputeLimits",
+      "ScalingStrategy",
+      "UtilizationPerformanceIndex"
+    ],
+    "ManagedScalingPolicy.ComputeLimits": [
+      "MaximumCapacityUnits",
+      "MaximumCoreCapacityUnits",
+      "MaximumOnDemandCapacityUnits",
+      "MinimumCapacityUnits",
+      "UnitType"
+    ],
+    "MonitoringConfiguration": [
+      "CloudWatchLogConfiguration"
+    ],
+    "MonitoringConfiguration.CloudWatchLogConfiguration": [
+      "Enabled",
+      "EncryptionKeyArn",
+      "LogGroupName",
+      "LogStreamNamePrefix",
+      "LogTypes"
+    ],
+    "PlacementGroupConfigs": [
+      "InstanceRole",
+      "PlacementStrategy"
+    ],
+    "Steps": [
+      "ActionOnFailure",
+      "HadoopJarStep",
+      "Name"
+    ],
+    "Steps.HadoopJarStep": [
+      "Args",
+      "Jar",
+      "MainClass",
+      "StepProperties"
+    ],
+    "Steps.HadoopJarStep.StepProperties": [
+      "Key",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

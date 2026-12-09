@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EC2::VPCEndpoint",
-  "generatedAt": "2026-11-24",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CreationTimestamp",
     "DnsEntries",
@@ -213,6 +213,18 @@
       "Resource",
       "ServiceNetwork",
       "Tunnel"
+    ]
+  },
+  "closedObjectMembers": {
+    "DnsOptions": [
+      "DnsRecordIpType",
+      "PrivateDnsOnlyForInboundResolverEndpoint",
+      "PrivateDnsPreference",
+      "PrivateDnsSpecifiedDomains"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::RDS::DBProxy",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Auth",
     "DBProxyArn",
@@ -186,6 +186,19 @@
     "TargetConnectionNetworkType": [
       "IPV4",
       "IPV6"
+    ]
+  },
+  "closedObjectMembers": {
+    "Auth": [
+      "AuthScheme",
+      "ClientPasswordAuthType",
+      "Description",
+      "IAMAuth",
+      "SecretArn"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

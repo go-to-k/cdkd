@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Logs::Delivery",
-  "generatedAt": "2026-11-18",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "DeliveryDestinationArn",
@@ -99,5 +99,11 @@
     "Tags[]": "object",
     "Tags[].Key": "string",
     "Tags[].Value": "string"
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

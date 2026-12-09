@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Cognito::UserPool",
-  "generatedAt": "2026-11-19",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AccountRecoverySetting",
     "AdminCreateUserConfig",
@@ -691,6 +691,152 @@
     "WebAuthnFactorConfiguration": [
       "MULTI_FACTOR_WITH_USER_VERIFICATION",
       "SINGLE_FACTOR"
+    ]
+  },
+  "closedObjectMembers": {
+    "AccountRecoverySetting": [
+      "RecoveryMechanisms"
+    ],
+    "AccountRecoverySetting.RecoveryMechanisms": [
+      "Name",
+      "Priority"
+    ],
+    "AdminCreateUserConfig": [
+      "AllowAdminCreateUserOnly",
+      "InviteMessageTemplate",
+      "UnusedAccountValidityDays"
+    ],
+    "AdminCreateUserConfig.InviteMessageTemplate": [
+      "EmailMessage",
+      "EmailSubject",
+      "SMSMessage"
+    ],
+    "DcrConfiguration": [
+      "AllowedScopes",
+      "AuthenticatedGrantTypes",
+      "EnableStatus",
+      "OpenDcrEnabled",
+      "OpenDcrGrantTypes"
+    ],
+    "DeviceConfiguration": [
+      "ChallengeRequiredOnNewDevice",
+      "DeviceOnlyRememberedOnUserPrompt"
+    ],
+    "EmailConfiguration": [
+      "ConfigurationSet",
+      "EmailSendingAccount",
+      "From",
+      "ReplyToEmailAddress",
+      "SourceArn"
+    ],
+    "IssuerConfiguration": [
+      "Type"
+    ],
+    "KeyConfiguration": [
+      "KeyType",
+      "KmsKeyArn"
+    ],
+    "LambdaConfig": [
+      "CreateAuthChallenge",
+      "CustomEmailSender",
+      "CustomMessage",
+      "CustomSMSSender",
+      "DefineAuthChallenge",
+      "InboundFederation",
+      "KMSKeyID",
+      "PostAuthentication",
+      "PostConfirmation",
+      "PreAuthentication",
+      "PreSignUp",
+      "PreTokenGeneration",
+      "PreTokenGenerationConfig",
+      "UserMigration",
+      "VerifyAuthChallengeResponse"
+    ],
+    "LambdaConfig.CustomEmailSender": [
+      "LambdaArn",
+      "LambdaVersion"
+    ],
+    "LambdaConfig.CustomSMSSender": [
+      "LambdaArn",
+      "LambdaVersion"
+    ],
+    "LambdaConfig.InboundFederation": [
+      "LambdaArn",
+      "LambdaVersion"
+    ],
+    "LambdaConfig.PreTokenGenerationConfig": [
+      "LambdaArn",
+      "LambdaVersion"
+    ],
+    "Policies": [
+      "PasswordPolicy",
+      "SignInPolicy"
+    ],
+    "Policies.PasswordPolicy": [
+      "MinimumLength",
+      "PasswordHistorySize",
+      "RequireLowercase",
+      "RequireNumbers",
+      "RequireSymbols",
+      "RequireUppercase",
+      "TemporaryPasswordValidityDays"
+    ],
+    "Policies.SignInPolicy": [
+      "AllowedFirstAuthFactors"
+    ],
+    "Schema": [
+      "AttributeDataType",
+      "DeveloperOnlyAttribute",
+      "Mutable",
+      "Name",
+      "NumberAttributeConstraints",
+      "Required",
+      "StringAttributeConstraints"
+    ],
+    "Schema.NumberAttributeConstraints": [
+      "MaxValue",
+      "MinValue"
+    ],
+    "Schema.StringAttributeConstraints": [
+      "MaxLength",
+      "MinLength"
+    ],
+    "SmsConfiguration": [
+      "EumsSms",
+      "ExternalId",
+      "SnsCallerArn",
+      "SnsRegion"
+    ],
+    "SmsConfiguration.EumsSms": [
+      "CallerArn",
+      "ConfigurationSetName",
+      "ExternalId",
+      "InEntityId",
+      "InTemplateId",
+      "OriginationIdentity",
+      "Region"
+    ],
+    "UserAttributeUpdateSettings": [
+      "AttributesRequireVerificationBeforeUpdate"
+    ],
+    "UserPoolAddOns": [
+      "AdvancedSecurityAdditionalFlows",
+      "AdvancedSecurityMode"
+    ],
+    "UserPoolAddOns.AdvancedSecurityAdditionalFlows": [
+      "CustomAuthMode"
+    ],
+    "UsernameConfiguration": [
+      "CaseSensitive"
+    ],
+    "VerificationMessageTemplate": [
+      "DefaultEmailOption",
+      "EmailMessage",
+      "EmailMessageByLink",
+      "EmailSubject",
+      "EmailSubjectByLink",
+      "SmsMessage"
     ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGatewayV2::Integration",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ApiId",
     "ConnectionId",
@@ -131,5 +131,10 @@
     "TimeoutInMillis": "integer",
     "TlsConfig": "object",
     "TlsConfig.ServerNameToVerify": "string"
+  },
+  "closedObjectMembers": {
+    "TlsConfig": [
+      "ServerNameToVerify"
+    ]
   }
 }

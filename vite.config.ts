@@ -541,6 +541,10 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-property-shape.ts',
         cache: false,
       },
+      'gen:closed-object-members': {
+        command: 'node --experimental-strip-types scripts/gen-closed-object-members.ts',
+        cache: false,
+      },
       // go-to-k/cdkd#7896: every registry type's single-scalar property paths,
       // the table `schema-scalar-coerce.ts` converts template scalars by.
       'gen:property-scalar-types': {
@@ -896,6 +900,7 @@ export default defineConfig({
           'vp run gen:nested-required',
           'vp run gen:top-level-required',
           'vp run gen:property-shape',
+          'vp run gen:closed-object-members',
           'vp run gen:property-scalar-types',
           'vp run gen:unordered-paths',
           // The property-coverage codegen writes a raw multi-line shape while

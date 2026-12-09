@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Route53::RecordSet",
-  "generatedAt": "2026-11-20",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AZAffinity",
     "AliasTarget",
@@ -236,6 +236,26 @@
     "Failover": [
       "PRIMARY",
       "SECONDARY"
+    ]
+  },
+  "closedObjectMembers": {
+    "AZAffinity": [
+      "LocationId",
+      "LocationType"
+    ],
+    "AliasTarget": [
+      "DNSName",
+      "EvaluateTargetHealth",
+      "HostedZoneId"
+    ],
+    "CidrRoutingConfig": [
+      "CollectionId",
+      "LocationName"
+    ],
+    "GeoLocation": [
+      "ContinentCode",
+      "CountryCode",
+      "SubdivisionCode"
     ]
   }
 }

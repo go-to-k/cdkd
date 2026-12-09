@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Glue::Connection",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CatalogId",
     "ConnectionInput",
@@ -254,5 +254,60 @@
     "ConnectionInput.ValidateForComputeEnvironments[]": "string",
     "Name": "string",
     "Tags": "object"
+  },
+  "closedObjectMembers": {
+    "ConnectionInput": [
+      "AthenaProperties",
+      "AuthenticationConfiguration",
+      "ConnectionProperties",
+      "ConnectionType",
+      "Description",
+      "MatchCriteria",
+      "Name",
+      "PhysicalConnectionRequirements",
+      "PythonProperties",
+      "SparkProperties",
+      "ValidateCredentials",
+      "ValidateForComputeEnvironments"
+    ],
+    "ConnectionInput.AuthenticationConfiguration": [
+      "AuthenticationType",
+      "BasicAuthenticationCredentials",
+      "CustomAuthenticationCredentials",
+      "KmsKeyArn",
+      "OAuth2Properties",
+      "SecretArn"
+    ],
+    "ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials": [
+      "Password",
+      "Username"
+    ],
+    "ConnectionInput.AuthenticationConfiguration.OAuth2Properties": [
+      "AuthorizationCodeProperties",
+      "OAuth2ClientApplication",
+      "OAuth2Credentials",
+      "OAuth2GrantType",
+      "TokenUrl",
+      "TokenUrlParametersMap"
+    ],
+    "ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties": [
+      "AuthorizationCode",
+      "RedirectUri"
+    ],
+    "ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2ClientApplication": [
+      "AWSManagedClientApplicationReference",
+      "UserManagedClientApplicationClientId"
+    ],
+    "ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials": [
+      "AccessToken",
+      "JwtToken",
+      "RefreshToken",
+      "UserManagedClientApplicationClientSecret"
+    ],
+    "ConnectionInput.PhysicalConnectionRequirements": [
+      "AvailabilityZone",
+      "SecurityGroupIdList",
+      "SubnetId"
+    ]
   }
 }
