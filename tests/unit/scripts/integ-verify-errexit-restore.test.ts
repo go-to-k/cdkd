@@ -32,8 +32,16 @@ interface Violation {
 function findLeakingFunctions(script: string): Violation[] {
   const lines = script.split('\n');
   const out: Violation[] = [];
+  const ranges: Array<[number, number]> = [];
   for (let i = 0; i < lines.length; i++) {
-    const head = /^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{\s*$/.exec(lines[i]);
+    if (!/^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{\s*(#.*)?$/.test(lines[i])) continue;
+    let e = i + 1;
+    while (e < lines.length && !/^\}/.test(lines[e])) e++;
+    ranges.push([i, e]);
+    i = e;
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const head = /^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{\s*(#.*)?$/.exec(lines[i]);
     if (!head) continue;
     let end = i + 1;
     while (end < lines.length && !/^\}/.test(lines[end])) end++;
@@ -42,7 +50,7 @@ function findLeakingFunctions(script: string): Violation[] {
     for (let k = i + 1; k < end; k++) {
       const s = lines[k].trim();
       if (s === '' || s.startsWith('#')) continue;
-      if (s === '(' || s.endsWith('(')) depth++;
+      if (s === '(') depth++;
       else if (s === ')') depth = Math.max(0, depth - 1);
       // `( set +eu ...` opens a subshell on the same line; its options die with it.
       const oneLineSubshell = s.startsWith('(');
@@ -54,11 +62,19 @@ function findLeakingFunctions(script: string): Violation[] {
         else off.delete(opt);
       }
     }
-    const called = lines.some(
-      (l, k) =>
-        (k < i || k > end) &&
-        new RegExp(`^\\s*(if ! )?${head[1]}(\\s*\\|\\|\\s*\\S+)?\\s*;?\\s*(then)?$`).test(l),
-    );
+    // A bare call line (with or without arguments / `if` / `&&` / `||`) from the
+    // script body. `trap` lines never match. A call whose next line restores the
+    // options (`set -e...`) is safe.
+    const callRe = new RegExp(`^\\s*(if !\\s*)?${head[1]}(\\s|;|$)`);
+    // Only calls from the script body count: a call from inside another function
+    // is as safe as that function is, and is judged when that function is.
+    const called = lines.some((l, k) => {
+      if (k >= i && k <= end) return false;
+      if (ranges.some(([a, b]) => k >= a && k <= b) || !callRe.test(l)) return false;
+      let n = k + 1;
+      while (n < lines.length && (lines[n].trim() === '' || lines[n].trim().startsWith('#'))) n++;
+      return !(n < lines.length && /^\s*set -[a-z]*e/.test(lines[n]));
+    });
     if (off.size > 0 && called) {
       out.push({
         fn: head[1],
@@ -112,6 +128,15 @@ describe('findLeakingFunctions', () => {
 
   it('flags the same function once the script body calls it', () => {
     expect(findLeakingFunctions('cleanup() {\n  set +eu\n}\ncleanup || true\n')).toHaveLength(1);
+  });
+
+  it('sees a header with a trailing comment and a call with arguments', () => {
+    const v = findLeakingFunctions('sweep() { # best effort\n  set +eu\n}\nsweep "$x" >/dev/null\n');
+    expect(v).toHaveLength(1);
+  });
+
+  it('accepts a call whose next line restores the options', () => {
+    expect(findLeakingFunctions('sweep() {\n  set +eu\n}\nsweep\nset -eu\n')).toEqual([]);
   });
 
   it('ignores `set +eu` inside a ( ... ) subshell', () => {
