@@ -105,6 +105,9 @@
 # replace each answer a transitional state; the update now waits it out, so the
 # settled values are read (no poll) right after the deploy returns, and the
 # drift baseline the deploy recorded carries them.
+# Phases 1g1-1g3 are the go-to-k/cdkd#7905 arm: PublicInstance's /dev/sdf
+# DeleteOnTermination turned false in place, its removal refused before any
+# call (marker tag absent, the volume still false), then true again.
 #
 # Authored against a RAW L1 `ec2.CfnInstance` because the L2 construct does not
 # expose the five #609 security-backfill props this fixture verifies -- see the
@@ -238,6 +241,14 @@ cleanup() {
   set +eu
   if [ -n "${DRIFT_JSON:-}" ]; then
     rm -f "${DRIFT_JSON}"
+  fi
+  if [ -n "${PUBLIC_INSTANCE_ID:-}" ]; then
+    # go-to-k/cdkd#7905: a run stopped between Phases 1g1 and 1g3 leaves
+    # /dev/sdf at DeleteOnTermination false; turn it back on before anything
+    # terminates the instance, so the volume does not outlive it.
+    aws ec2 modify-instance-attribute --instance-id "${PUBLIC_INSTANCE_ID}" \
+      --block-device-mappings '[{"DeviceName":"/dev/sdf","Ebs":{"DeleteOnTermination":true}}]' \
+      --region "${REGION}" >/dev/null 2>&1 || true
   fi
   if [ -n "${NET_PROBE_TAG:-}" ]; then
     # go-to-k/cdkd#4606: the throwaway VPC, subnet and security group of the
@@ -1774,6 +1785,51 @@ if [ "${P1G_DNS_READER_VALUE}" != "${P1_DNS_NAME}" ]; then
   exit 1
 fi
 echo "    OK: #5630 the PrivateDnsName reader holds ${P1G_DNS_READER_VALUE} before the hostname change"
+
+# --- Phases 1g1-1g3: a removed BlockDeviceMappings DeleteOnTermination (go-to-k/cdkd#7905)
+# CloudFormation A/B (#7683 batch 8): a volume declared DeleteOnTermination
+# false, then the member removed with its Ebs kept, FAILS the update and stays
+# false. cdkd used to send true, arming the volume for deletion. The same
+# Phase 1g environment rides along, so only PublicInstance's /dev/sdf changes.
+read_sdf_dot() {
+  aws ec2 describe-instances --instance-ids "${PUBLIC_INSTANCE_ID}" --region "${REGION}" \
+    --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdf'].Ebs.DeleteOnTermination | [0]" \
+    --output text
+}
+echo "==> Phase 1g1: /dev/sdf DeleteOnTermination true -> false, in place (issue #7905)"
+removal_deploy P1G1_OUTPUT ok CDKD_TEST_REMOVAL=true CDKD_TEST_IP_READER=true CDKD_TEST_DOT_7905=false
+P1G1_PUBLIC_ID=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -r '.outputs.PublicInstanceId // ""')
+if [ "${P1G1_PUBLIC_ID}" != "${PUBLIC_INSTANCE_ID}" ]; then
+  echo "FAIL: issue #7905 -- the DeleteOnTermination-only change replaced PublicInstance ('${PUBLIC_INSTANCE_ID}' -> '${P1G1_PUBLIC_ID}'); it is in place" >&2
+  exit 1
+fi
+poll_until "/dev/sdf DeleteOnTermination after declaring false" "False" read_sdf_dot
+echo "    OK: /dev/sdf DeleteOnTermination is False on the same instance (issue #7905)"
+
+echo "==> Phase 1g2: removing /dev/sdf DeleteOnTermination is refused (issue #7905)"
+removal_deploy P1G2_OUTPUT any CDKD_TEST_REMOVAL=true CDKD_TEST_IP_READER=true CDKD_TEST_DOT_7905=remove
+if ! grep -qF "BlockDeviceMappings Ebs.DeleteOnTermination of /dev/sdf was removed from the template, and CloudFormation fails that update" <<<"${P1G2_OUTPUT}"; then
+  echo "FAIL: issue #7905 -- the deploy removing /dev/sdf DeleteOnTermination was not refused (log above); CloudFormation fails that update" >&2
+  exit 1
+fi
+P1G2_TAG=$(aws ec2 describe-tags --region "${REGION}" \
+  --filters "Name=resource-id,Values=${PUBLIC_INSTANCE_ID}" "Name=key,Values=Cdkd7905Refused" \
+  --query 'length(Tags)' --output text)
+if [ "${P1G2_TAG}" != "0" ]; then
+  echo "FAIL: issue #7905 -- the refused update still applied its tag change (Cdkd7905Refused count ${P1G2_TAG}); the refusal must come before any call" >&2
+  exit 1
+fi
+P1G2_DOT=$(read_sdf_dot)
+if [ "${P1G2_DOT}" != "False" ]; then
+  echo "FAIL: issue #7905 -- /dev/sdf DeleteOnTermination is '${P1G2_DOT}' after the refused removal; it must stay False" >&2
+  exit 1
+fi
+echo "    OK: removal refused before any call: no tag, /dev/sdf DeleteOnTermination still False (issue #7905)"
+
+echo "==> Phase 1g3: /dev/sdf DeleteOnTermination declared true again (issue #7905)"
+removal_deploy P1G3_OUTPUT ok CDKD_TEST_REMOVAL=true CDKD_TEST_IP_READER=true
+poll_until "/dev/sdf DeleteOnTermination after declaring true again" "True" read_sdf_dot
+echo "    OK: /dev/sdf DeleteOnTermination is True again; the destroy deletes the volume (issue #7905)"
 
 # Phase 1h (issue #5446): InstanceType t3.micro -> t3.small, SecurityGroupIds
 # moved to the stack's second group, and UserData added, in ONE deploy.
