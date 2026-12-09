@@ -247,7 +247,10 @@ deploys and tears it down. **UNIQUE stack names only**:
 the account may hold the maintainer's production
 stacks. After teardown, sweep for orphans it cannot reach (`/aws/lambda/*` log
 groups, RETAIN resources, Secrets in recovery, KMS keys pending deletion), then
-run AGENTS.md's leftover check, which the `deployments/` store survives.
+run AGENTS.md's leftover check, which the `deployments/` store survives. A
+leftover a delete could not remove (a `DELETE_FAILED` stack, an in-use ENI) is
+a cdkd-bug candidate before it is cleanup: A/B it first (#7934, found only
+when the maintainer asked).
 
 **The independent review round is the ORCHESTRATOR's; a LANE's own reviewers
 never substitute for it** (#2383) — they are its children and

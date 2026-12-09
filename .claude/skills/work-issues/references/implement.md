@@ -143,6 +143,9 @@ log with AWS's error (a dropped required member fails `CfnInclude`'s synth: the
 parent greps all lanes' logs for `CfnSynthesisError`, #7810). Pin a CURRENT
 `aws-cdk-lib`; assert synthesized Properties == input after EVERY synth: a stale
 L1 drops unknown nested members (4 false-DECISION lanes, #7883).
+`MAX_NESTED_UNMEASURED` is an exact count every row change moves: merge the
+batch ledger PR FIRST; a fix lane records its own row after that merge and
+rebases to the actual count (batches 5, 7 and 8 each re-conflicted every open PR).
 
 ### 5-e. Mutation probes
 
@@ -189,13 +192,15 @@ tree, allowed files, "do NOT touch other lanes' files; STOP and report
 if the fix needs a forbidden one or meets a design branch (options plus what
 CFn does, never a lenient pick of its own; #5109)", any premise you
 did not measure as a hypothesis for it to measure, never as fact (#5664) — an
-AWS precondition (call ORDER, a value AWS may refuse) too: probe it on ONE
+AWS precondition (call ORDER, a value AWS may refuse, which list or key a
+response puts an item under — #7937's arm failed live on one) too: probe it on ONE
 throwaway resource before a mock or fixture arm encodes it, and SHIP the probed
 literals verbatim — a probe proves only the values it SENT (#5830), so a pattern
 ANCHORS on AWS's documented constraint or ≥2 samples, `+` where no length is
 documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
-SHAPE — the FINAL report IS the deliverable**, since a lane's tool output
+SHAPE — the FINAL report IS the deliverable, sent ONCE** (a measurement agent
+sent it 4 times, #7683 batch 8), since a lane's tool output
 never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
 the empty `verify.md` §8-c grep ruling one out, and its §5-c class, a
 BEHAVIORAL one with its `specs/tla/` config pair (#7624). **Name the parent's `SendMessage` address, `main`**, and say a
@@ -233,7 +238,10 @@ A subagent's Bash bypasses the PreToolUse hooks.
   reviewer's prompt (#7683 run). Before EVERY push the lane also runs every
   `tests/unit/scripts/*.test.ts` fence (over 20 files, so `rx -- vp test run
   <files>`): `--changed` never selects a fence that READS files rather than
-  imports them (#7538).
+  imports them (#7538), and `vp run gen:all-matrices` plus
+  `vp run integ-ledger-normalize`, committing until `git status --porcelain`
+  is empty — fix rounds and `verify.sh`-only edits too (3 CI rounds lost, #7683
+  batch 8).
 - **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**:
   none of its cases is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
