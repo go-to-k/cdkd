@@ -22,7 +22,9 @@
  * `REQUIRED_MEMBERS_ONLY` rows: CloudFormation refuses the template that drops
  * the member, so no valid template reaches the send.
  *
- * Bounds: only an exact `''` (not `'null'` or `' '`); only a send on the
+ * Bounds: only the template path (the probe's `update()` takes no
+ * `replayingState` / `desiredFromAwsReadback` context, so a `''` sent only on a
+ * rollback replay or a `drift --revert` is out of reach); only an exact `''` (not `'null'` or `' '`); only a send on the
  * removed member's own name (an SDK rename is out of reach); only a nested
  * path `nestedRemovalStruct` admits (no list element, no tag top level); no
  * probe where either run throws; and list indices fold to `*`, so an empty
