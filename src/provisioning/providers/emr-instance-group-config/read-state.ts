@@ -156,9 +156,7 @@ export function canonicalizeGroupDriftProperties(
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   if (resourceType !== 'AWS::EMR::InstanceGroupConfig') return properties;
-  if (properties['AutoScalingPolicy'] === undefined) return properties;
-  return {
-    ...properties,
-    AutoScalingPolicy: toSdkInstanceGroupAutoScalingPolicy(properties['AutoScalingPolicy']),
-  };
+  const policy = properties['AutoScalingPolicy'];
+  const asSent = toSdkInstanceGroupAutoScalingPolicy(policy);
+  return asSent === policy ? properties : { ...properties, AutoScalingPolicy: asSent };
 }

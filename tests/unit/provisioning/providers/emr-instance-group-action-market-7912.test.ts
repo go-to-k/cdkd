@@ -311,6 +311,8 @@ describe('instance-group AutoScalingPolicy Action.Market never reaches EMR (go-t
       expect(provider.canonicalizeDriftProperties('AWS::EMR::InstanceGroupConfig', once)).toEqual(once);
       expect(declared.AutoScalingPolicy).toEqual(c.declared);
     }
+    const noMarket = { ...GROUP_PROPS, AutoScalingPolicy: CASES[0]!.expected };
+    expect(provider.canonicalizeDriftProperties('AWS::EMR::InstanceGroupConfig', noMarket)).toBe(noMarket);
     const noPolicy = { ...GROUP_PROPS };
     expect(provider.canonicalizeDriftProperties('AWS::EMR::InstanceGroupConfig', noPolicy)).toBe(noPolicy);
     const other = { AutoScalingPolicy: CASES[0]!.declared };

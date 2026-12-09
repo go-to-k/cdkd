@@ -115,16 +115,18 @@ export function toSdkInstanceTypeConfigs(value: unknown): InstanceTypeConfig[] |
 export function toSdkInstanceGroupAutoScalingPolicy(value: unknown): AutoScalingPolicy | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value) || !Array.isArray(value['Rules'])) return value as AutoScalingPolicy;
-  return {
-    ...value,
-    Rules: value['Rules'].map((rule: unknown) => {
-      if (!isRecord(rule) || !isRecord(rule['Action']) || !('Market' in rule['Action'])) {
-        return rule;
-      }
-      const action = Object.fromEntries(
-        Object.entries(rule['Action']).filter(([key]) => key !== 'Market')
-      );
-      return { ...rule, Action: action };
-    }),
-  } as AutoScalingPolicy;
+  let dropped = false;
+  const rules = value['Rules'].map((rule: unknown) => {
+    if (!isRecord(rule) || !isRecord(rule['Action']) || !('Market' in rule['Action'])) {
+      return rule;
+    }
+    dropped = true;
+    const action = Object.fromEntries(
+      Object.entries(rule['Action']).filter(([key]) => key !== 'Market')
+    );
+    return { ...rule, Action: action };
+  });
+  // Nothing to drop: the policy itself, so a caller can tell "unchanged" by identity.
+  if (!dropped) return value as unknown as AutoScalingPolicy;
+  return { ...value, Rules: rules } as AutoScalingPolicy;
 }
