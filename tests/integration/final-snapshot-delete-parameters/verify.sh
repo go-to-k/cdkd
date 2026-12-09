@@ -145,6 +145,9 @@ delete_source_final_snapshots() { (
     aws rds wait db-snapshot-available --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
     aws rds delete-db-snapshot --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1 \
       && echo "    cleanup: deleted the source's final snapshot ${snap}"
+    # RDS lists a snapshot still `deleting`: the stale / cleanup checks below
+    # must not see it.
+    aws rds wait db-snapshot-deleted --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
   done
 ) }
 

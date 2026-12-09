@@ -437,7 +437,8 @@ export async function replayFailedOperationsUnbound(
               op,
               deleteProvisionedBy,
               ctx,
-              mask
+              mask,
+              op.attemptedProperties
             );
           }
           logger.info(

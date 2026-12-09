@@ -83,6 +83,10 @@ import { SDK_DELETE_FAMILIES } from '../../../src/provisioning/cloud-control/del
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { prepareCreateFirstFinalSnapshot } from '../../../src/deployment/deploy-engine/replacement/delete-context.js';
 import type { ReplacementDeps } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
+import { prepareCreateRollbackFinalSnapshot } from '../../../src/deployment/rollback-executor/names.js';
+import type { RollbackExecutorContext } from '../../../src/deployment/rollback-executor/types.js';
+import { snapshotNote } from '../../../src/cli/commands/rollback/render.js';
+import { planItemWillBeRefused } from '../../../src/cli/commands/rollback/preview.js';
 
 const REGION = 'eu-west-1';
 
@@ -225,6 +229,29 @@ describe('a cluster its record keeps on Cloud Control is refused BEFORE any dele
           'Snapshot'
         )
       ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
+    }
+  );
+
+  it.each(KEPT)(
+    '%s: a rollback of its CREATE refuses before the delete, and the preview says so',
+    async (_l, type, properties) => {
+      const ctx = { region: REGION, logger: logger() } as unknown as RollbackExecutorContext;
+      await expect(
+        prepareCreateRollbackFinalSnapshot(
+          { logicalId: 'Cl', resourceType: type, physicalId: 'db-1' },
+          'cc-api',
+          ctx,
+          (t) => t,
+          properties
+        )
+      ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
+      // The preview reads the same rule: it keeps the record and labels a refusal.
+      expect(finalSnapshotMechanism(type, 'cc-api', properties)).toBe('refuse-cc-routed');
+      expect(planItemWillBeRefused(type, 'cc-api', false, properties)).toBe(true);
+      expect(snapshotNote(type, 'cc-api', false, properties)).toContain('will REFUSE it');
+      // Without the membership the same type is handed off, in both.
+      expect(planItemWillBeRefused(type, 'cc-api', false, {})).toBe(false);
+      expect(snapshotNote(type, 'cc-api', false, {})).toContain('final snapshot, then delete');
     }
   );
 

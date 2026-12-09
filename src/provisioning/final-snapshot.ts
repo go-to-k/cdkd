@@ -95,6 +95,30 @@ export const CC_ROUTED_SDK_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Whether `CloudControlProvider.delete` can hand this record to its SDK
+ * provider (issues #3993, #4029, go-to-k/cdkd#7906), for a
+ * {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} type: an RDS instance always; a
+ * cluster unless its record names a global cluster cdkd cannot detach it
+ * from. An RDS cluster's `GlobalClusterIdentifier` must be a string
+ * (`RDSProvider` detaches it by that name); a Neptune cluster may record none
+ * (`NeptuneProvider` has no detach). `false` for any other type. Pure, so the
+ * plan preview, the call sites and `deletesThroughSdkProvider` read one rule.
+ */
+export function ccSdkHandOffAccepts(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): boolean {
+  if (!CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType)) return false;
+  if (resourceType === 'AWS::RDS::DBInstance') return true;
+  const globalCluster = properties?.['GlobalClusterIdentifier'];
+  if (globalCluster === undefined || globalCluster === null) return true;
+  if (resourceType === 'AWS::Neptune::DBCluster') {
+    return typeof globalCluster === 'string' && globalCluster.trim() === '';
+  }
+  return typeof globalCluster === 'string';
+}
+
+/**
  * The `DeletionPolicy` a delete must honor: the recorded one, or, when none
  * is recorded, CloudFormation's DEFAULT (issue #4030). That default is
  * `Delete` for every type except `AWS::RDS::DBCluster` and an
@@ -141,13 +165,14 @@ export function replacementDeletePolicy(updateReplacePolicy: string | undefined)
  *   - `pre-delete-snapshot`: cdkd snapshots explicitly first via
  *     `createPreDeleteFinalSnapshot`, then deletes plainly.
  *   - `cc-sdk-provider`: a {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} type routed
- *     through Cloud Control. The executing site builds the identifier
+ *     through Cloud Control whose record {@link ccSdkHandOffAccepts}. The executing site builds the identifier
  *     ({@link ccRoutedFinalSnapshotIdentifier}) and `CloudControlProvider.delete`
  *     hands the delete to the type's SDK provider, which takes the snapshot
  *     (go-to-k/cdkd#7906). A live RDS read replica or cluster member, which a
  *     pure (type, route) matrix cannot see, is deleted without one
  *     (go-to-k/cdkd#6047).
  *   - `refuse-cc-routed`: any other atomic type routed through Cloud Control,
+ *     or a cluster its record keeps there (a global-cluster membership),
  *     whose `DeleteResource` has no final-snapshot parameter
  *     ({@link ccRoutedFinalSnapshotError}).
  *   - `refuse-unsupported-type`: no mechanism at all
@@ -177,11 +202,13 @@ export type FinalSnapshotMechanism =
  */
 export function finalSnapshotMechanism(
   resourceType: string,
-  provisionedBy: 'sdk' | 'cc-api' | undefined
+  provisionedBy: 'sdk' | 'cc-api' | undefined,
+  /** The properties the delete sends, where the caller holds them. */
+  properties?: Record<string, unknown>
 ): FinalSnapshotMechanism {
   if (ATOMIC_FINAL_SNAPSHOT_TYPES.has(resourceType)) {
     if (provisionedBy !== 'cc-api') return 'atomic-delete-parameter';
-    return CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType) ? 'cc-sdk-provider' : 'refuse-cc-routed';
+    return ccSdkHandOffAccepts(resourceType, properties) ? 'cc-sdk-provider' : 'refuse-cc-routed';
   }
   if (PRE_DELETE_SNAPSHOT_TYPES.has(resourceType)) return 'pre-delete-snapshot';
   return 'refuse-unsupported-type';
@@ -193,9 +220,10 @@ export function finalSnapshotMechanism(
  */
 export function refusesFinalSnapshot(
   resourceType: string,
-  provisionedBy: 'sdk' | 'cc-api' | undefined
+  provisionedBy: 'sdk' | 'cc-api' | undefined,
+  properties?: Record<string, unknown>
 ): boolean {
-  const mechanism = finalSnapshotMechanism(resourceType, provisionedBy);
+  const mechanism = finalSnapshotMechanism(resourceType, provisionedBy, properties);
   return mechanism === 'refuse-cc-routed' || mechanism === 'refuse-unsupported-type';
 }
 
@@ -208,9 +236,10 @@ export function refusesFinalSnapshot(
 export function plannedFinalSnapshotRefused(
   resourceType: string,
   provisionedBy: 'sdk' | 'cc-api' | undefined,
-  skipFinalSnapshot: boolean
+  skipFinalSnapshot: boolean,
+  properties?: Record<string, unknown>
 ): boolean {
-  return !skipFinalSnapshot && refusesFinalSnapshot(resourceType, provisionedBy);
+  return !skipFinalSnapshot && refusesFinalSnapshot(resourceType, provisionedBy, properties);
 }
 
 /**
@@ -265,11 +294,10 @@ export function ccRoutedFinalSnapshotError(
  * (destroy, a deploy's removal and replacement deletes, rollback):
  *
  *   - outside {@link CC_ROUTED_SDK_SNAPSHOT_TYPES}, or a cluster whose
- *     `properties` (when the caller holds the record) keep it on Cloud Control
- *     (`deletesThroughSdkProvider`: a global-cluster membership cdkd cannot
+ *     `properties` (the bag the delete sends) keep it on Cloud Control
+ *     ({@link ccSdkHandOffAccepts}: a global-cluster membership cdkd cannot
  *     detach): refused ({@link ccRoutedFinalSnapshotError}) before any
- *     delete. Without `properties`, `CloudControlProvider.delete` fails
- *     closed on that cluster instead;
+ *     delete;
  *   - a live RDS read replica or cluster member
  *     ({@link ccRoutedInstanceTakesNoSnapshot}): `undefined`, a plain Cloud
  *     Control delete, whose handler takes no snapshot of either
@@ -292,19 +320,12 @@ export async function ccRoutedFinalSnapshotIdentifier(input: {
   };
   skipFlagHint: string;
   mask?: (text: string) => string;
-  /** The deleted record's properties, where the caller holds them. */
+  /** The properties the delete sends: `CloudControlProvider.delete` judges the hand-off on them. */
   properties?: Record<string, unknown> | undefined;
 }): Promise<string | undefined> {
   const { resourceType, logicalId, physicalId, skipFlagHint } = input;
-  if (!CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType)) {
+  if (!ccSdkHandOffAccepts(resourceType, input.properties)) {
     throw ccRoutedFinalSnapshotError(logicalId, resourceType, skipFlagHint);
-  }
-  if ('properties' in input) {
-    // Loaded on demand: the Cloud Control guards stay off the startup path.
-    const { deletesThroughSdkProvider } = await import('./cloud-control/delete-guards.js');
-    if (!deletesThroughSdkProvider(resourceType, input.properties)) {
-      throw ccRoutedFinalSnapshotError(logicalId, resourceType, skipFlagHint);
-    }
   }
   if (await ccRoutedInstanceTakesNoSnapshot(input)) return undefined;
   return buildFinalSnapshotIdentifier(physicalId, resourceType);

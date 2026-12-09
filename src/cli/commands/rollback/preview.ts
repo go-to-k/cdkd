@@ -241,9 +241,15 @@ export async function previewNestedChildRevert(
 export function planItemWillBeRefused(
   resourceType: string,
   effectiveProvisionedBy: 'sdk' | 'cc-api' | undefined,
-  skipFinalSnapshot: boolean
+  skipFinalSnapshot: boolean,
+  properties?: Record<string, unknown>
 ): boolean {
-  return plannedFinalSnapshotRefused(resourceType, effectiveProvisionedBy, skipFinalSnapshot);
+  return plannedFinalSnapshotRefused(
+    resourceType,
+    effectiveProvisionedBy,
+    skipFinalSnapshot,
+    properties
+  );
 }
 
 /**
@@ -266,7 +272,12 @@ export function applyPlanToPreview(
         // and its route is stamped from it — drop it and that item silently
         // falls back to the journaled route, the #1366 defect one layer up.
         if (
-          planItemWillBeRefused(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot)
+          planItemWillBeRefused(
+            op.resourceType,
+            item.effectiveProvisionedBy,
+            skipFinalSnapshot,
+            op.properties
+          )
         ) {
           break;
         }
@@ -311,7 +322,12 @@ export function applyFailedPlanToPreview(
       case 'delete-failed-create-with-final-snapshot':
         // Same refusal carve-out as the completed-op path (issue #1368).
         if (
-          planItemWillBeRefused(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot)
+          planItemWillBeRefused(
+            op.resourceType,
+            item.effectiveProvisionedBy,
+            skipFinalSnapshot,
+            op.attemptedProperties
+          )
         ) {
           break;
         }

@@ -173,17 +173,28 @@ export function stackRegionDescribedNote(): string {
 export function snapshotNote(
   resourceType: string,
   effectiveProvisionedBy: 'sdk' | 'cc-api' | undefined,
-  skipFinalSnapshot: boolean
+  skipFinalSnapshot: boolean,
+  /** The properties the delete sends (a global-cluster membership refuses, go-to-k/cdkd#7906). */
+  properties?: Record<string, unknown>
 ): string {
   if (skipFinalSnapshot) {
     return 'DeletionPolicy Snapshot — NO final snapshot (--skip-final-snapshot)';
   }
   // A Cloud Control-routed RDS / Neptune type is not refused: its SDK
-  // provider takes the snapshot (go-to-k/cdkd#7906).
-  if (refusesFinalSnapshot(resourceType, effectiveProvisionedBy)) {
+  // provider takes the snapshot (go-to-k/cdkd#7906), unless its properties
+  // keep it on Cloud Control.
+  if (refusesFinalSnapshot(resourceType, effectiveProvisionedBy, properties)) {
     return (
       'DeletionPolicy Snapshot — cdkd cannot snapshot this resource; the rollback will ' +
       'REFUSE it (re-run with --skip-final-snapshot to delete without one)'
+    );
+  }
+  // go-to-k/cdkd#6047: a pure preview cannot read the instance, so it names
+  // the case the replay deletes without one, on either route.
+  if (resourceType === 'AWS::RDS::DBInstance') {
+    return (
+      'DeletionPolicy Snapshot — final snapshot, then delete (none for a read replica ' +
+      'or cluster member, as in CloudFormation)'
     );
   }
   return 'DeletionPolicy Snapshot — final snapshot, then delete';
@@ -328,7 +339,7 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
       // `--skip-final-snapshot` (go-to-k/cdkd#4214).
       return (
         `  - delete   ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) ` +
-        `[${snapshotNote(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot)}]`
+        `[${snapshotNote(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot, op.properties)}]`
       );
     case 'orphan-retain':
       return `  - orphan   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy Retain — left in AWS]`;
@@ -488,7 +499,7 @@ export function failedActionLabel(
       // As `delete-with-final-snapshot` in `actionLabel` (go-to-k/cdkd#4214).
       return (
         `  - delete   ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) [FAILED create, ` +
-        `${snapshotNote(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot)}]`
+        `${snapshotNote(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot, op.attemptedProperties)}]`
       );
     case 'orphan-failed-create-retain':
       return `  - orphan   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED create, DeletionPolicy Retain — left in AWS]`;

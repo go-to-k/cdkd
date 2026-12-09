@@ -6,6 +6,7 @@ import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../../deployment/recorded-identity-attributes.js';
 import { recordedIdentityId } from '../recorded-identity.js';
+import { ccSdkHandOffAccepts } from '../final-snapshot.js';
 import type { DeleteContext } from '../region-check.js';
 
 /**
@@ -226,15 +227,9 @@ export function deletesThroughSdkProvider(
   resourceType: string,
   properties: Record<string, unknown> | undefined
 ): boolean {
-  const family = SDK_DELETE_FAMILIES.get(resourceType);
-  if (family === undefined) return false;
-  if (resourceType === 'AWS::RDS::DBInstance') return true;
-  const globalCluster = properties?.['GlobalClusterIdentifier'];
-  if (globalCluster === undefined || globalCluster === null) return true;
-  if (family === 'neptune') {
-    return typeof globalCluster === 'string' && globalCluster.trim() === '';
-  }
-  return typeof globalCluster === 'string';
+  // One rule with the final-snapshot call sites and the rollback preview
+  // (go-to-k/cdkd#7906); the families are the same set, pinned by a test.
+  return SDK_DELETE_FAMILIES.has(resourceType) && ccSdkHandOffAccepts(resourceType, properties);
 }
 
 /**

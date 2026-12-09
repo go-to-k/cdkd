@@ -641,7 +641,12 @@ export async function prepareCreateRollbackFinalSnapshot(
    * The op's masker (issue #4037): the snapshot lines name the physical id and
    * a snapshot id built from it, at INFO.
    */
-  mask: MaskerFn
+  mask: MaskerFn,
+  /**
+   * The properties the delete sends (go-to-k/cdkd#7906): a cluster they keep
+   * on Cloud Control is refused here, before the delete, as the preview says.
+   */
+  properties?: Record<string, unknown>
 ): Promise<string | undefined> {
   const attemptStartedAt = Date.now();
   const { logicalId, resourceType } = op;
@@ -651,7 +656,7 @@ export async function prepareCreateRollbackFinalSnapshot(
   const physicalId = op.physicalId!;
   // ONE matrix, shared with the plan preview (issue #1366) so the label the
   // user confirms cannot promise a snapshot this function is about to refuse.
-  switch (finalSnapshotMechanism(resourceType, provisionedBy)) {
+  switch (finalSnapshotMechanism(resourceType, provisionedBy, properties)) {
     case 'atomic-delete-parameter':
       return buildFinalSnapshotIdentifier(physicalId, resourceType);
     case 'pre-delete-snapshot':
@@ -689,6 +694,7 @@ export async function prepareCreateRollbackFinalSnapshot(
         logger: ctx.logger,
         skipFlagHint: SKIP_FINAL_SNAPSHOT_FLAG,
         mask,
+        properties,
       });
     case 'refuse-cc-routed':
       throw ccRoutedFinalSnapshotError(logicalId, resourceType, SKIP_FINAL_SNAPSHOT_FLAG);
