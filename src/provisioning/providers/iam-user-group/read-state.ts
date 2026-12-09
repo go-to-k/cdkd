@@ -36,6 +36,7 @@ import {
 } from '../../settle-own-write-members.js';
 import { readPrincipalLists } from '../../iam-policy-targets.js';
 import { takeOwnWriteRemovals } from '../../own-write-removals.js';
+import { sentUndeclaredResetFlag } from './login-profile-restore.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
 
@@ -337,7 +338,13 @@ export async function readUserCurrentState(
   const tags = readbackUserTags(user.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
   if (properties?.['LoginProfile'] != null) {
-    const profile = await readLoginProfile.call(this, physicalId, properties, ownWrite);
+    const profile = await readLoginProfile.call(
+      this,
+      physicalId,
+      properties,
+      ownWrite,
+      sentUndeclaredResetFlag(removed)
+    );
     if (profile !== undefined) result['LoginProfile'] = profile;
   } else {
     result['LoginProfile'] = await readUndeclaredLoginProfile.call(
@@ -449,11 +456,17 @@ async function readLoginProfile(
   this: IAMUserGroupProvider,
   userName: string,
   properties: Record<string, unknown>,
-  afterOwnWrite: boolean
+  afterOwnWrite: boolean,
+  sentUndeclared?: boolean
 ): Promise<Record<string, unknown> | undefined> {
   const declared = properties['LoginProfile'] as Record<string, unknown>;
+  // A sent-flag note counts only for a record that declares no flag: a
+  // declared one is the baseline, whatever a (possibly foreign) note says.
+  const flagDeclared = declared['PasswordResetRequired'] != null;
+  if (flagDeclared) sentUndeclared = undefined;
   const declaredShape = {
-    PasswordResetRequired: coerceCfnBoolean(declared['PasswordResetRequired']) === true,
+    PasswordResetRequired:
+      sentUndeclared ?? coerceCfnBoolean(declared['PasswordResetRequired']) === true,
   };
   let read: Record<string, unknown> | undefined;
   try {
@@ -469,6 +482,18 @@ async function readLoginProfile(
     if (!(err instanceof NoSuchEntityException)) throw err;
   }
   if (!afterOwnWrite) return read;
+  // go-to-k/cdkd#7898: a record without the flag sends none on a template
+  // update, so IAM's flag is the one it held before; only a profile not
+  // visible yet takes the declared shape. A flag the write DID send for it (a
+  // rollback revert's restored reading, a create's default) was noted, and is
+  // that shape: a read still showing the old flag is not frozen in.
+  if (
+    declared['PasswordResetRequired'] == null &&
+    sentUndeclared === undefined &&
+    read !== undefined
+  ) {
+    return read;
+  }
   return read?.['PasswordResetRequired'] === declaredShape.PasswordResetRequired
     ? read
     : declaredShape;
@@ -523,10 +548,27 @@ async function readUndeclaredLoginProfile(
 
 /**
  * Drift paths no read answers: a user's `LoginProfile.Password`, write-only in
- * IAM (go-to-k/cdkd#6755).
+ * IAM (go-to-k/cdkd#6755). Also `LoginProfile.PasswordResetRequired` when the
+ * record declares the profile without it (go-to-k/cdkd#7898): cdkd then never
+ * writes the flag on update (CloudFormation keeps it), and IAM clears it
+ * itself at the user's next sign-in, so a change is no drift from anything
+ * the template set. It is still READ, for a rollback revert's snapshot.
  */
-export function getDriftUnknownPaths(this: IAMUserGroupProvider, resourceType: string): string[] {
-  return resourceType === 'AWS::IAM::User' ? ['LoginProfile.Password'] : [];
+export function getDriftUnknownPaths(
+  this: IAMUserGroupProvider,
+  resourceType: string,
+  properties?: Record<string, unknown>
+): string[] {
+  if (resourceType !== 'AWS::IAM::User') return [];
+  const profile = properties?.['LoginProfile'];
+  const flagUndeclared =
+    typeof profile === 'object' &&
+    profile !== null &&
+    !Array.isArray(profile) &&
+    (profile as Record<string, unknown>)['PasswordResetRequired'] == null;
+  return flagUndeclared
+    ? ['LoginProfile.Password', 'LoginProfile.PasswordResetRequired']
+    : ['LoginProfile.Password'];
 }
 
 /**

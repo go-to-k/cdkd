@@ -121,6 +121,10 @@ export const CASES_IAM_SECRETS: TypeCase[] = [
             'a previous LoginProfile without a Password is a readback: the live password is unknown',
           'update-remove:LoginProfile.Password':
             'a desired LoginProfile without a Password is a readback: there is no password to send',
+          // go-to-k/cdkd#7898: CloudFormation keeps the live flag when the
+          // template removes it (the profile kept), so update() sends nothing.
+          'update-remove:LoginProfile.PasswordResetRequired':
+            'a removed PasswordResetRequired is kept, as CloudFormation keeps it',
         },
         expectedRemovalThrows: TAG_THROWS(['create', 'update-add', 'update-remove'], 2),
       },

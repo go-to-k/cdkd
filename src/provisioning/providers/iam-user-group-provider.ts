@@ -503,8 +503,8 @@ export class IAMUserGroupProvider implements ResourceProvider {
     return resourceType === 'AWS::IAM::User' ? ['Groups'] : [];
   }
 
-  getDriftUnknownPaths(resourceType: string): string[] {
-    return getDriftUnknownPaths.call(this, resourceType);
+  getDriftUnknownPaths(resourceType: string, properties?: Record<string, unknown>): string[] {
+    return getDriftUnknownPaths.call(this, resourceType, properties);
   }
 
   readCurrentState(
