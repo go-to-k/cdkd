@@ -51,8 +51,9 @@ const cases = [...CFN_ENFORCED_NESTED_UNDECLARED_TYPES].flatMap((type) =>
 
 describe('every closed path of every enforced type', () => {
   it('the population is the size the measurement covered (a floor, not a count)', () => {
-    expect(CFN_ENFORCED_NESTED_UNDECLARED_TYPES.size).toBeGreaterThanOrEqual(94);
-    expect(cases.length).toBeGreaterThanOrEqual(870);
+    // 94 types measured in #7944, 21 more in #7949.
+    expect(CFN_ENFORCED_NESTED_UNDECLARED_TYPES.size).toBeGreaterThanOrEqual(115);
+    expect(cases.length).toBeGreaterThanOrEqual(1340);
   });
 
   it('refuses a bogus member at the path, as an object and as an array element', () => {
