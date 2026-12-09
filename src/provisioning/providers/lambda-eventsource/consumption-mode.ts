@@ -22,8 +22,11 @@ import {
  *   declaring the other one is refused rather than silently ignored.
  *
  * A removed or malformed BLOCK keeps the comparison it always had (the mode it
- * implies is `Stream`): what CloudFormation does there is not measured, and a
- * block naming a ConsumerGroupId is refused for its own reason (#7538). The one
+ * implies is `Stream`). CloudFormation fails that update too: removing a
+ * `{ ConsumerGroupId, ConsumptionMode: Queue }` block makes it replace the
+ * mapping create-first, Lambda answers 409, and the stack rolls back with the
+ * mapping unchanged (#7683 batch 8, us-west-2). A block naming a ConsumerGroupId
+ * is refused for its own reason (#7538). The one
  * exception is a removed block whose record names no mode, the record a kept
  * removal leaves: that compares `Stream` with the live mode (`read-live`), so a
  * mapping still in Queue is refused as before rather than passed silently.

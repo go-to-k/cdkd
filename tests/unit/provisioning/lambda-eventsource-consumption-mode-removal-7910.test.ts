@@ -103,7 +103,7 @@ function oracle(c: Case): { change: boolean; readsLive: boolean; kept: boolean }
       ? { change: want !== 'Stream', readsLive: false, kept: false }
       : { change: want !== effective(c.liveMode), readsLive: true, kept: false };
   if (c.desiredShape === 'absent') {
-    // A removed block: unmeasured in CloudFormation, so the comparison it always
+    // A removed block: CloudFormation fails it too (measured), so the comparison it always
     // had, except that a recorded block naming no mode (what a kept removal
     // leaves) is compared with the live mode.
     if (c.previousShape === 'bare' && c.previousMode === undefined) return againstUnrecorded('Stream');
