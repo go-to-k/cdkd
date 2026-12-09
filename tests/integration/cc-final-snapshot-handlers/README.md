@@ -8,8 +8,13 @@ and each with `DeletionPolicy: Delete`:
 - a Redis `AWS::ElastiCache::CacheCluster`, moved onto Cloud Control in phase 2
   with `--recreate-via-cc-api`.
 
+A fourth, `SnapCache` (go-to-k/cdkd#7915), is a Redis cache cluster moved onto
+Cloud Control the same way but declaring `DeletionPolicy: Snapshot`. Destroy
+must hand it to ElastiCache with cdkd's final snapshot instead of refusing it.
+
 `verify.sh` deploys, asserts the routing and the recorded policies, destroys, and
-fails if any of the three has a snapshot created after the run began. Cleanup
+fails if any of the three has a snapshot created after the run began, or if
+`SnapCache` does not have exactly one, cdkd's `cdkd-ccfs-snapcache-final-*`. Cleanup
 deletes any such snapshot. Before the fix, the Aurora and Neptune handlers each
 left one; the cache handler left none.
 

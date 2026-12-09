@@ -75,8 +75,17 @@ export { nodesToRemove } from './elasticache/shared.js';
 export class ElastiCacheProvider implements ResourceProvider {
   private client?: ElastiCacheClient;
   private createClient?: ElastiCacheClient;
-  private readonly providerRegion = ambientRegion();
+  private readonly providerRegion: string | undefined;
   logger: ConsoleLogger = getLogger().child('ElastiCacheProvider');
+
+  /**
+   * `region` pins the client instead of the ambient region: the Cloud Control
+   * final-snapshot delete hand-off (go-to-k/cdkd#7915) passes its OWN
+   * client's region, which is the one its recorded-region pre-flight vetted.
+   */
+  constructor(options?: { region?: string }) {
+    this.providerRegion = options?.region ?? ambientRegion();
+  }
 
   wrapCaughtError(
     mask: MaskerFn | undefined,

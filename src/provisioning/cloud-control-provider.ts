@@ -45,9 +45,10 @@ import {
   deleteImpl,
   deleteInIdLogScope,
   deleteThroughCloudControl,
-  sdkDeleteDelegateInCcRegion,
   ec2ClientInCcRegion,
 } from './cloud-control/delete.js';
+import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
+import type { SdkDeleteFamily } from './cloud-control/delete-guards.js';
 import {
   assertRecordedRegionAgainstClient,
   confirmDeleteTargetIdentity,
@@ -201,15 +202,16 @@ export class CloudControlProvider implements ResourceProvider {
   readonly PROTECTION_FLIP_TRANSIENT_GRACE_MS = 10_000;
 
   /**
-   * The SDK provider per family a Cloud Control-routed RDS or Neptune delete
-   * goes through (issues #3993, #4029; see {@link deletesThroughSdkProvider}),
+   * The SDK provider per family a Cloud Control-routed RDS or Neptune delete,
+   * or a cache cluster's final-snapshot delete, goes through (issues #3993,
+   * #4029, go-to-k/cdkd#7915; see {@link deletesThroughSdkProvider}),
    * and the region its client is pinned to. Kept across calls, not built per call:
    * its `--remove-protection` compensation registry latches across a
    * re-entered delete (`deletion-protection-compensation.ts`), which a fresh
    * provider per call would forget.
    */
   readonly sdkDeleteDelegates = new Map<
-    'rds' | 'neptune',
+    SdkDeleteFamily,
     { region: string; provider: ResourceProvider }
   >();
 

@@ -275,10 +275,10 @@ export async function deleteStackResource(
         );
       } else if (ATOMIC_FINAL_SNAPSHOT_TYPES.has(resource.resourceType)) {
         // cc-api-routed atomic type: Cloud Control DeleteResource has no
-        // final-snapshot parameter, so an RDS / Neptune one goes to its SDK
-        // provider with the identifier (go-to-k/cdkd#7906), any other is
-        // refused, and a live RDS read replica or cluster member is deleted
-        // without one, as CloudFormation does (go-to-k/cdkd#6047).
+        // final-snapshot parameter, so an RDS / Neptune one or a cache cluster
+        // goes to its SDK provider with the identifier (#7906, #7915), any
+        // other is refused, and a live RDS read replica or cluster member is
+        // deleted without one, as CloudFormation does (go-to-k/cdkd#6047).
         finalSnapshotIdentifier = await ccRoutedFinalSnapshotIdentifier({
           resourceType: resource.resourceType,
           logicalId,

@@ -235,9 +235,10 @@ path that deletes one.
 - **A resource cdkd cannot snapshot.** The plan labels it
   `cdkd cannot snapshot this resource; the rollback will REFUSE it`. The
   rollback then fails that one operation and keeps the journal. An RDS
-  cluster or instance, or a Neptune cluster, managed through Cloud Control is
-  not refused: the rollback deletes it through RDS or Neptune with the
-  snapshot, and an RDS read replica or cluster member without one, as
+  cluster or instance, a Neptune cluster or an ElastiCache cache cluster
+  managed through Cloud Control is not refused: the rollback deletes it
+  through RDS, Neptune or ElastiCache with the snapshot, and an RDS read
+  replica or cluster member without one, as
   CloudFormation does. See
   [When cdkd refuses to delete](cli-destroy-guards.md#when-cdkd-refuses-to-delete).
 

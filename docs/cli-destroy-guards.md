@@ -288,11 +288,11 @@ The rollback row covers the automatic rollback, `cdkd rollback` and
 replacement's create made the new copy and then failed, the rollback deletes
 that copy under its `DeletionPolicy`.
 
-A type cdkd cannot snapshot fails at every one of these deletes, and so does a
-DocumentDB cluster or ElastiCache cache cluster it manages through Cloud
-Control. An RDS cluster or instance, or a Neptune cluster, it manages through
-Cloud Control is deleted through RDS or Neptune with the snapshot. An RDS read
-replica or cluster member is deleted without a snapshot at each of them.
+A type cdkd cannot snapshot fails at every one of these deletes. An RDS
+cluster or instance, a Neptune cluster or an ElastiCache cache cluster it
+manages through Cloud Control is deleted through RDS, Neptune or ElastiCache
+with the snapshot. An RDS read replica or cluster member is deleted without a
+snapshot at each of them.
 
 ### Re-running after a failed destroy
 

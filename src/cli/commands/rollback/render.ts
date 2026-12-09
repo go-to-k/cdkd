@@ -180,8 +180,9 @@ export function snapshotNote(
   if (skipFinalSnapshot) {
     return 'DeletionPolicy Snapshot — NO final snapshot (--skip-final-snapshot)';
   }
-  // A Cloud Control-routed RDS / Neptune type is not refused: its SDK
-  // provider takes the snapshot (go-to-k/cdkd#7906), unless its properties
+  // A Cloud Control-routed RDS / Neptune type or cache cluster is not
+  // refused: its SDK provider takes the snapshot (go-to-k/cdkd#7906,
+  // go-to-k/cdkd#7915), unless its properties
   // keep it on Cloud Control.
   if (refusesFinalSnapshot(resourceType, effectiveProvisionedBy, properties)) {
     return (

@@ -78,31 +78,41 @@ export const PRE_DELETE_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * go-to-k/cdkd#7906: the atomic types whose Cloud Control-routed delete under a
- * `Snapshot` policy is handed to their SDK provider with the final-snapshot
- * identifier, as `CloudControlProvider.delete` already hands them under a
- * `Delete` policy (#3993, #4029). The keys of `SDK_DELETE_FAMILIES`
+ * go-to-k/cdkd#7906, go-to-k/cdkd#7915: the atomic types whose Cloud
+ * Control-routed delete under a `Snapshot` policy is handed to their SDK
+ * provider with the final-snapshot identifier. The RDS and Neptune ones are
+ * also handed there under a `Delete` policy (#3993, #4029); the cache cluster
+ * only under `Snapshot`, since its Cloud Control handler takes no snapshot of
+ * its own (measured by `cc-final-snapshot-handlers`). The keys of
+ * `SDK_DELETE_FAMILIES` and `SNAPSHOT_SDK_DELETE_FAMILIES`
  * (`cloud-control/delete-guards.ts`), pinned equal by
  * `cc-routed-final-snapshot-7906.test.ts`; kept here so this module loads no
- * Cloud Control code. `AWS::DocDB::DBCluster` and
- * `AWS::ElastiCache::CacheCluster` are not among them, so a Cloud
- * Control-routed one under `Snapshot` is still refused.
+ * Cloud Control code. The cache cluster's Cloud Control identifier is its
+ * `ClusterName` (the schema's only `primaryIdentifier`), the cache cluster id
+ * `ElastiCacheProvider` deletes by.
+ *
+ * `AWS::DocDB::DBCluster` is the one atomic type left out: Cloud Control has
+ * no handlers for it (`SDK_PROVIDER_NON_PROVISIONABLE_TYPES`), so cdkd never
+ * routes it there and no Cloud Control record of it exists to hand off; a
+ * record claiming one is refused (`cc-routed-snapshot-class-7915.test.ts`).
  */
 export const CC_ROUTED_SDK_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
   'AWS::Neptune::DBCluster',
+  'AWS::ElastiCache::CacheCluster',
 ]);
 
 /**
  * Whether `CloudControlProvider.delete` can hand this record to its SDK
- * provider (issues #3993, #4029, go-to-k/cdkd#7906), for a
- * {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} type: an RDS instance always; a
- * cluster unless its record names a global cluster cdkd cannot detach it
- * from. An RDS cluster's `GlobalClusterIdentifier` must be a string
- * (`RDSProvider` detaches it by that name); a Neptune cluster may record none
- * (`NeptuneProvider` has no detach). `false` for any other type. Pure, so the
- * plan preview, the call sites and `deletesThroughSdkProvider` read one rule.
+ * provider (issues #3993, #4029, go-to-k/cdkd#7906, go-to-k/cdkd#7915), for
+ * a {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} type: an RDS instance or a cache
+ * cluster always; a cluster unless its record names a global cluster cdkd
+ * cannot detach it from. An RDS cluster's `GlobalClusterIdentifier` must be
+ * a string (`RDSProvider` detaches it by that name); a Neptune cluster may
+ * record none (`NeptuneProvider` has no detach). `false` for any other type.
+ * Pure, so the plan preview, the call sites and `deletesThroughSdkProvider`
+ * read one rule.
  */
 export function ccSdkHandOffAccepts(
   resourceType: string,
@@ -110,6 +120,7 @@ export function ccSdkHandOffAccepts(
 ): boolean {
   if (!CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType)) return false;
   if (resourceType === 'AWS::RDS::DBInstance') return true;
+  if (resourceType === 'AWS::ElastiCache::CacheCluster') return true;
   const globalCluster = properties?.['GlobalClusterIdentifier'];
   if (globalCluster === undefined || globalCluster === null) return true;
   if (resourceType === 'AWS::Neptune::DBCluster') {

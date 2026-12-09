@@ -236,7 +236,8 @@ export async function previewNestedChildRevert(
  * never runs — the same question `snapshotNote` answers for the label,
  * asked with the same predicate and the same route, so the label and the
  * previewed state cannot disagree. A Cloud Control-routed RDS or Neptune type
- * is not refused: its SDK provider takes the snapshot (go-to-k/cdkd#7906).
+ * or cache cluster is not refused: its SDK provider takes the snapshot
+ * (go-to-k/cdkd#7906, go-to-k/cdkd#7915).
  */
 export function planItemWillBeRefused(
   resourceType: string,

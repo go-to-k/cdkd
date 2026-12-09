@@ -34,11 +34,7 @@ import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
 import { ccProtectionProperty, ccProtectionSite } from '../cc-protection-properties.js';
 import { slowCcOperationTimeoutMs } from '../slow-cc-operation-timeouts.js';
-import type {
-  ResourceProvider,
-  ResourceDeleteResult,
-  IndeterminateGuard,
-} from '../../types/resource.js';
+import type { ResourceDeleteResult, IndeterminateGuard } from '../../types/resource.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import {
   isTransientPollFailure,
@@ -47,6 +43,7 @@ import {
 } from './poll-failure.js';
 import {
   SDK_DELETE_FAMILIES,
+  SNAPSHOT_SDK_DELETE_FAMILIES,
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
@@ -57,6 +54,7 @@ import { clientCertificateRefusal } from './apigw-stage-referent.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { getAccountInfo } from '../../deployment/intrinsic-function-resolver.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { ccSdkHandOffAccepts } from '../final-snapshot.js';
 import {
   IPAM_CIDR_HAS_ALLOCATIONS,
   ipamPoolCidrReleaseBudgetMs,
@@ -130,8 +128,9 @@ export async function deleteInIdLogScope(
   // Fail closed on `DeletionPolicy: Snapshot` (issue #1352): Cloud Control
   // `DeleteResource` has no final-snapshot parameter, so this provider
   // CANNOT honor `finalSnapshotIdentifier` itself. An RDS cluster or
-  // instance, or a Neptune cluster, its SDK provider can delete is handed to
-  // it below with the identifier (go-to-k/cdkd#7906); the call sites refuse
+  // instance, a Neptune cluster or a cache cluster its SDK provider can
+  // delete is handed to it below with the identifier (go-to-k/cdkd#7906,
+  // go-to-k/cdkd#7915); the call sites refuse
   // every other cc-api-routed atomic type before the delete, so this is
   // defense-in-depth against a call site passing the field to a provider
   // that would silently ignore it — the exact silent data loss the field
@@ -139,7 +138,7 @@ export async function deleteInIdLogScope(
   // keeps it on Cloud Control is refused here.
   if (
     context?.finalSnapshotIdentifier !== undefined &&
-    !deletesThroughSdkProvider(resourceType, properties)
+    !ccSdkHandOffAccepts(resourceType, properties)
   ) {
     throw new ProvisioningError(
       `${logicalId} (${resourceType}) requires a final snapshot ` +
@@ -380,6 +379,19 @@ export async function deleteInIdLogScope(
   // A live RDS read replica or cluster member (go-to-k/cdkd#6047) carries
   // no identifier and reaches `DeleteResource` below: the handler takes no
   // snapshot of either.
+  // go-to-k/cdkd#7915: a cache cluster goes to its SDK provider only for the
+  // final snapshot; its handler takes none of its own, so any other delete
+  // stays on `DeleteResource`.
+  if (
+    context?.finalSnapshotIdentifier !== undefined &&
+    SNAPSHOT_SDK_DELETE_FAMILIES.has(resourceType)
+  ) {
+    const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
+    return withIndeterminateGuard(
+      await delegate.delete(logicalId, physicalId, resourceType, properties, context),
+      indeterminateGuard
+    );
+  }
   if (
     (context?.deletionPolicy === 'Delete' ||
       context?.skipFinalSnapshot === true ||
@@ -890,52 +902,6 @@ async function awaitIpamPoolCidrRelease(
     allowRecheck,
     sleep: (ms) => this.sleep(ms),
   });
-}
-
-/**
- * The SDK delete delegate for this type's family (issues #3993, #4029), its
- * client pinned to THIS provider's Cloud Control client region: the region the recorded-region
- * pre-flight vetted. An ambient-region client can differ from it (a command
- * that swaps the AWS clients without the environment), and RDS identifiers
- * are names, so a delete there could remove a same-named resource in
- * another region and then read its absence as success. An unresolvable
- * region is refused, as `ec2ClientInCcRegion` does for a volume.
- */
-export async function sdkDeleteDelegateInCcRegion(
-  this: CloudControlProvider,
-  resourceType: string,
-  logicalId: string,
-  physicalId: string
-): Promise<ResourceProvider> {
-  let ccRegion: string | undefined;
-  try {
-    ccRegion = canonicalizeRegion((await this.cloudControlClient.config.region())?.trim());
-  } catch {
-    ccRegion = undefined;
-  }
-  if (ccRegion === undefined || ccRegion === '') {
-    throw markNonRetryable(
-      new ProvisioningError(
-        `Refusing to delete ${logicalId} (${resourceType}, ${physicalId}): cdkd could not ` +
-          `resolve the Cloud Control client's region, so it cannot show the SDK delete ` +
-          `would reach this resource. Re-run with --region set to the stack's region.`,
-        resourceType,
-        logicalId,
-        physicalId
-      )
-    );
-  }
-  const family = SDK_DELETE_FAMILIES.get(resourceType)!;
-  const cached = this.sdkDeleteDelegates.get(family);
-  if (cached !== undefined && cached.region === ccRegion) return cached.provider;
-  const provider: ResourceProvider =
-    family === 'rds'
-      ? new (await import('../providers/rds-provider.js')).RDSProvider({ region: ccRegion })
-      : new (await import('../providers/neptune-provider.js')).NeptuneProvider({
-          region: ccRegion,
-        });
-  this.sdkDeleteDelegates.set(family, { region: ccRegion, provider });
-  return provider;
 }
 
 /**
