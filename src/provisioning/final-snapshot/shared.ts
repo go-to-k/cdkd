@@ -141,11 +141,11 @@ export function finalSnapshotFailure(message: string, error: unknown): CdkdError
 /** How a caller narrows a pre-delete final snapshot (go-to-k/cdkd#6463). */
 export interface PreDeleteSnapshotOptions {
   /**
-   * Refuse, rather than skip the snapshot, when AWS says the source is not in
-   * a snapshottable state. Set by the deletes of a replaced resource's old
-   * copy, which may run long after the replacement against a live copy (a
-   * paused Redshift cluster, a modifying replication group), where "likely
-   * already deleting" would delete it unsnapshotted.
+   * Refuse outright when AWS says the source is not in a snapshottable state,
+   * never joining a delete already under way (go-to-k/cdkd#7933). Set by the
+   * deletes of a replaced resource's old copy, which may run long after the
+   * replacement against a live copy (a paused Redshift cluster, a modifying
+   * replication group).
    */
   refuseUnsnapshottableState?: boolean;
   /**
