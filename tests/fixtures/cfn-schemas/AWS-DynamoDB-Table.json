@@ -575,6 +575,15 @@
       "AttributeName"
     ]
   },
+  "orphanNestedRequired": {
+    "DeprecatedKeySchema": [
+      "HashKeyElement"
+    ],
+    "DeprecatedKeySchema.HashKeyElement": [
+      "AttributeName",
+      "AttributeType"
+    ]
+  },
   "requiredAlternatives": {
     "GlobalSecondaryIndexes.WarmThroughput": {
       "kind": "anyOf",

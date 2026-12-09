@@ -639,19 +639,17 @@ export function extractDefinitionRequired(schemaJson) {
  * and it also captures an INLINE nested object's `required`, which has no
  * definition name to hang an entry on.
  *
- * The walk follows only `properties`, `$ref` and `items`, and that restriction
- * is load-bearing — every other container would put a `required` list at a path
- * where it does NOT hold:
- *
- * - a combinator arm (`oneOf` / `anyOf` / `allOf`) is an ALTERNATIVE, so an arm's
- *   `required` recorded at the shared path would refuse a payload matching the
- *   OTHER arm;
- * - `additionalProperties` / `patternProperties` values sit under a
- *   user-chosen KEY, so recording them at the map's own path would apply the
- *   value's `required` to the map object itself.
- *
- * Skipping them under-refuses, which is the safe direction for a pre-flight
- * refusal. Should one path ever be reached twice with different lists, the
+ * This table holds only what the walk reaches through `properties`, `$ref`
+ * and `items`. A struct reached through a combinator is captured by
+ * {@link extractCombinatorNestedRequired}, and one under a definition no
+ * property reaches by {@link extractOrphanNestedRequired}, each into its own
+ * fixture section: the pre-flight refuses a path of those two only once it
+ * is measured, so a schema refresh that adds one cannot widen what a type
+ * enforced whole refuses (issue #7953). Map values
+ * (`additionalProperties` / `patternProperties`) sit under a user-chosen KEY,
+ * so recording them at the map's own path would apply the value's `required`
+ * to the map object itself; they are left out, which under-refuses (the safe
+ * direction). Should one path ever be reached twice with different lists, the
  * INTERSECTION is kept, for the same reason.
  *
  * The capture says what the SCHEMA requires, not what CloudFormation enforces:
@@ -664,56 +662,202 @@ export function extractDefinitionRequired(schemaJson) {
  * @returns {Record<string, string[]>}
  */
 export function extractNestedRequired(schemaJson) {
+  return walkNestedRequired(schemaJson).direct;
+}
+
+/**
+ * The nested `required` lists the walk reaches only THROUGH a combinator
+ * (issue #7953): a struct declared inside a `oneOf` / `anyOf` arm's
+ * `properties` (BedrockAgentCore Runtime's `PrivateEndpoint.ManagedVpcResource`),
+ * and every list inside an `allOf` member, whose members all apply at their
+ * shared path (two members' own lists there are intersected like any path
+ * reached twice, which under-refuses). Keyed like {@link extractNestedRequired};
+ * a path that table already holds is left out here.
+ *
+ * An arm's OWN `required` list (and that of the definition an arm `$ref`s) is
+ * never recorded: it is an ALTERNATIVE, recorded at the shared path it would
+ * refuse a payload matching another arm. `extractRequiredAlternatives` owns
+ * it. The same holds for the arm's `items`, which sit at the same path.
+ *
+ * @param {string} schemaJson
+ * @returns {Record<string, string[]>}
+ */
+export function extractCombinatorNestedRequired(schemaJson) {
+  return walkNestedRequired(schemaJson).combinator;
+}
+
+/**
+ * The nested `required` lists under a definition no property reaches, by any
+ * keyword (issue #7953). Route53 RecordSet's registry schema carries the
+ * `GeoProximityLocation` definition but not the property, while
+ * CloudFormation accepts and enforces the property. Each root definition is
+ * walked as if it were a top-level property named after it, so its key is
+ * `<Definition>.<path>` (its own list at `<Definition>`). That spelling is a
+ * template path only when the template property shares the definition's name,
+ * which a measured entry in `src/provisioning/nested-required.ts` asserts.
+ *
+ * @param {string} schemaJson
+ * @returns {Record<string, string[]>}
+ */
+export function extractOrphanNestedRequired(schemaJson) {
+  return walkNestedRequired(schemaJson).orphan;
+}
+
+/**
+ * Schema keywords that make a `required` list CONDITIONAL. The capture has no
+ * shape for a condition, so meeting one throws rather than drops the list
+ * (none occurs in the committed fixtures' schemas, 2026-12-10). The ARRAY
+ * form of `dependencies` (`{A: ['B']}`, "B is required when A is set") names
+ * members, never a struct, and is left to the provider.
+ */
+const CONDITIONAL_KEYWORDS = ['not', 'if', 'then', 'else', 'dependentSchemas', 'dependentRequired'];
+
+/**
+ * The one walk behind {@link extractNestedRequired},
+ * {@link extractCombinatorNestedRequired} and {@link extractOrphanNestedRequired}.
+ *
+ * @param {string} schemaJson
+ * @returns {{direct: Record<string, string[]>, combinator: Record<string, string[]>, orphan: Record<string, string[]>}}
+ */
+function walkNestedRequired(schemaJson) {
   /** @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}} */
   const schema = JSON.parse(schemaJson);
-  if (!schema.properties || typeof schema.properties !== 'object') return {};
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
+  const properties =
+    schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
 
-  /** @type {Map<string, Set<string>>} */
-  const out = new Map();
+  /** @typedef {Map<string, Set<string>>} Lists */
   /**
+   * @param {Lists} out
+   * @param {readonly string[]} prefix
+   * @param {unknown} required
+   */
+  const record = (out, prefix, required) => {
+    if (!Array.isArray(required)) return;
+    const members = new Set(required.filter((m) => typeof m === 'string'));
+    const key = prefix.join('.');
+    const seen = out.get(key);
+    out.set(key, seen ? new Set([...seen].filter((m) => members.has(m))) : members);
+  };
+
+  /**
+   * @param {{direct: Lists, combinator: Lists}} out
    * @param {unknown} node
    * @param {readonly string[]} prefix
    * @param {ReadonlySet<string>} ancestorRefs
+   * @param {boolean} inCombinator reached through a combinator member
+   * @param {boolean} isArm the node is a `oneOf` / `anyOf` arm (or what one
+   *   `$ref`s / lists in `items`): its own `required` is an alternative
    */
-  function walk(node, prefix, ancestorRefs) {
+  function walk(out, node, prefix, ancestorRefs, inCombinator, isArm) {
     if (node === null || typeof node !== 'object' || Array.isArray(node)) return;
     if (prefix.length >= MAX_NESTED_PATH_DEPTH) return;
     const obj = /** @type {Record<string, unknown>} */ (node);
+    const where = prefix.join('.') || '#top';
+    for (const keyword of CONDITIONAL_KEYWORDS) {
+      if (obj[keyword] !== undefined) {
+        throw new Error(
+          `extractNestedRequired: '${where}' carries \`${keyword}\`, a conditional this capture does not model; classify it by hand`
+        );
+      }
+    }
+    const deps = obj['dependencies'];
+    if (deps && typeof deps === 'object') {
+      for (const [name, dep] of Object.entries(deps)) {
+        if (!Array.isArray(dep)) {
+          throw new Error(
+            `extractNestedRequired: '${where}' carries a schema dependency on '${name}', a conditional this capture does not model; classify it by hand`
+          );
+        }
+      }
+    }
     const ref = obj['$ref'];
     if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
       const defName = ref.slice('#/definitions/'.length);
       if (!ancestorRefs.has(defName)) {
-        walk(definitions[defName], prefix, new Set([...ancestorRefs, defName]));
+        walk(out, definitions[defName], prefix, new Set([...ancestorRefs, defName]), inCombinator, isArm);
       }
     }
-    const required = obj['required'];
-    if (Array.isArray(required)) {
-      const members = new Set(required.filter((m) => typeof m === 'string'));
-      const key = prefix.join('.');
-      const seen = out.get(key);
-      out.set(key, seen ? new Set([...seen].filter((m) => members.has(m))) : members);
+    if (!isArm) record(inCombinator ? out.combinator : out.direct, prefix, obj['required']);
+    for (const kind of ['oneOf', 'anyOf']) {
+      const arms = obj[kind];
+      if (Array.isArray(arms)) {
+        for (const arm of arms) walk(out, arm, prefix, ancestorRefs, true, true);
+      }
+    }
+    if (Array.isArray(obj['allOf'])) {
+      for (const member of obj['allOf']) walk(out, member, prefix, ancestorRefs, true, isArm);
     }
     const props = obj['properties'];
     if (props && typeof props === 'object' && !Array.isArray(props)) {
-      for (const [name, sub] of Object.entries(props)) walk(sub, [...prefix, name], ancestorRefs);
+      for (const [name, sub] of Object.entries(props)) {
+        walk(out, sub, [...prefix, name], ancestorRefs, inCombinator, false);
+      }
     }
     if (obj['items'] && typeof obj['items'] === 'object') {
-      walk(obj['items'], prefix, ancestorRefs);
+      walk(out, obj['items'], prefix, ancestorRefs, inCombinator, isArm);
     }
   }
 
-  for (const [topName, sub] of Object.entries(schema.properties)) {
-    walk(sub, [topName], new Set());
+  /** @param {Lists} lists */
+  const finish = (lists) => {
+    /** @type {Record<string, string[]>} */
+    const result = {};
+    for (const key of [...lists.keys()].sort()) {
+      const members = [...(lists.get(key) ?? [])].sort();
+      if (members.length > 0) result[key] = members;
+    }
+    return result;
+  };
+
+  const main = { direct: new Map(), combinator: new Map() };
+  for (const [topName, sub] of Object.entries(properties)) {
+    walk(main, sub, [topName], new Set(), false, false);
   }
-  /** @type {Record<string, string[]>} */
-  const result = {};
-  for (const key of [...out.keys()].sort()) {
-    const members = [...(out.get(key) ?? [])].sort();
-    if (members.length > 0) result[key] = members;
+  const direct = finish(main.direct);
+  const combinator = finish(main.combinator);
+  for (const key of Object.keys(combinator)) if (key in direct) delete combinator[key];
+
+  // Orphans: the definitions no `$ref` reachable from `properties` names, by
+  // ANY keyword (a map value or an arm reaches its definition). The roots are
+  // those no other orphan references either.
+  /** @param {unknown} node @param {Set<string>} into */
+  const refsIn = (node, into) => {
+    if (node === null || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const n of node) refsIn(n, into);
+      return;
+    }
+    for (const [k, v] of Object.entries(node)) {
+      if (k === '$ref' && typeof v === 'string' && v.startsWith('#/definitions/')) {
+        into.add(v.slice('#/definitions/'.length));
+      } else refsIn(v, into);
+    }
+  };
+  const reached = new Set();
+  refsIn(properties, reached);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const name of [...reached]) {
+      const inner = new Set();
+      refsIn(definitions[name], inner);
+      for (const r of inner) if (!reached.has(r)) (reached.add(r), (grew = true));
+    }
   }
-  return result;
+  const orphans = Object.keys(definitions).filter((name) => !reached.has(name));
+  const fromOrphans = new Set();
+  for (const name of orphans) {
+    const inner = new Set();
+    refsIn(definitions[name], inner);
+    for (const r of inner) if (r !== name) fromOrphans.add(r);
+  }
+  const orphanOut = { direct: new Map(), combinator: new Map() };
+  for (const name of orphans.filter((n) => !fromOrphans.has(n)).sort()) {
+    walk(orphanOut, definitions[name], [name], new Set([name]), false, false);
+  }
+  const orphan = finish(new Map([...orphanOut.combinator, ...orphanOut.direct]));
+  return { direct, combinator, orphan };
 }
 
 /**
@@ -1223,6 +1367,8 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
   const definitionShapes = extractDefinitionShapes(schemaJson);
   const definitionRequired = extractDefinitionRequired(schemaJson);
   const nestedRequired = extractNestedRequired(schemaJson);
+  const combinatorNestedRequired = extractCombinatorNestedRequired(schemaJson);
+  const orphanNestedRequired = extractOrphanNestedRequired(schemaJson);
   const requiredAlternatives = extractRequiredAlternatives(schemaJson);
   const propertyShapes = extractPropertyShapes(schemaJson);
   const { propertyTypes, propertyEnums } = extractPropertyTypes(schemaJson);
@@ -1261,6 +1407,11 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
     // The per-PATH twin (issue #1802), read by the deploy pre-flight through
     // `scripts/gen-nested-required.ts`. Same omit-when-empty rule.
     ...(Object.keys(nestedRequired).length > 0 ? { nestedRequired } : {}),
+    // The lists reached only through a combinator, or under a definition no
+    // property reaches (issue #7953); the pre-flight refuses their paths only
+    // once measured. Same omit-when-empty rule.
+    ...(Object.keys(combinatorNestedRequired).length > 0 ? { combinatorNestedRequired } : {}),
+    ...(Object.keys(orphanNestedRequired).length > 0 ? { orphanNestedRequired } : {}),
     // The member alternatives (issue #7942), held to the measured pre-flight
     // table by a coverage test. Same omit-when-empty rule.
     ...(Object.keys(requiredAlternatives).length > 0 ? { requiredAlternatives } : {}),

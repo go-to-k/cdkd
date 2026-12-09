@@ -4,9 +4,9 @@
  *
  * - the committed schema fixture declares members under the struct
  *   (`nestedPropertyPaths`), and every one of them is required by the list
- *   the gate checks: the fixture's `nestedRequired`, or for a measured path
- *   its capture cannot see, `UNCAPTURED_NESTED_REQUIRED` (pinned to the
- *   schema definition's `required` list);
+ *   the gate checks (`enforcedNestedRequired`): the fixture's
+ *   `nestedRequired`, or at a measured combinator or orphan path its
+ *   `combinatorNestedRequired` / `orphanNestedRequired` (#7953);
  * - CloudFormation was MEASURED to enforce the type's nested `required`
  *   list at that struct's path (`CFN_ENFORCED_TYPES` / `CFN_ENFORCED_PATHS`,
  *   src/provisioning/nested-required.ts). A
@@ -83,7 +83,7 @@ function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
     .map((p) => p.slice(prefix.length));
   if (members.length === 0) return false;
   // The list the gate checks: the fixture's `nestedRequired`, plus the
-  // measured paths its capture cannot see (UNCAPTURED_NESTED_REQUIRED).
+  // measured combinator and orphan paths (#7953).
   const required = new Set(enforced);
   return members.every((m) => required.has(m));
 }

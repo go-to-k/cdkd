@@ -1,14 +1,21 @@
 /**
- * The capture (`extractNestedRequired`) and codegen (`collectNestedRequired`)
- * behind the nested `required` pre-flight (issue #1802).
+ * The capture (`extractNestedRequired` and its two siblings) and codegen
+ * (`collectNestedRequired`) behind the nested `required` pre-flight (issues
+ * #1802, #7953).
  *
- * The capture's restriction to `properties` / `$ref` / `items` is the part
- * that matters: a `required` list recorded from a combinator arm or a map
- * value would put it at a path where it does not hold, and the runtime would
- * refuse a valid template.
+ * Where a list is filed is the part that matters: `nestedRequired` holds only
+ * what `properties` / `$ref` / `items` reach, a list reached through a
+ * combinator goes to `combinatorNestedRequired` and one under an unreferenced
+ * definition to `orphanNestedRequired`, which the pre-flight reads only for
+ * measured paths. An arm's own list is never recorded: at the shared path it
+ * would refuse a payload matching another arm.
  */
 import { describe, it, expect } from 'vite-plus/test';
-import { extractNestedRequired } from '../../../scripts/refresh-cfn-schemas.mjs';
+import {
+  extractCombinatorNestedRequired,
+  extractNestedRequired,
+  extractOrphanNestedRequired,
+} from '../../../scripts/refresh-cfn-schemas.mjs';
 import { collectNestedRequired } from '../../../scripts/gen-nested-required.ts';
 
 describe('extractNestedRequired', () => {
@@ -83,7 +90,177 @@ describe('extractNestedRequired', () => {
   });
 });
 
+describe('extractCombinatorNestedRequired (#7953)', () => {
+  const armSchema = {
+    properties: {
+      Endpoint: { $ref: '#/definitions/Endpoint' },
+      List: { type: 'array', items: { $ref: '#/definitions/Endpoint' } },
+      RefArms: { oneOf: [{ $ref: '#/definitions/A' }, { $ref: '#/definitions/B' }] },
+      Both: { allOf: [{ $ref: '#/definitions/A' }, { required: ['Z'], properties: { Z: {} } }] },
+      Plain: { $ref: '#/definitions/A' },
+      Map: { type: 'object', additionalProperties: { oneOf: [{ $ref: '#/definitions/A' }] } },
+    },
+    definitions: {
+      // The Runtime PrivateEndpoint shape: each arm declares its own struct.
+      Endpoint: {
+        type: 'object',
+        oneOf: [
+          {
+            type: 'object',
+            properties: { Vpc: { $ref: '#/definitions/Vpc' } },
+            required: ['Vpc'],
+            additionalProperties: false,
+          },
+          {
+            type: 'object',
+            properties: { Lattice: { type: 'object', required: ['Id'], properties: { Id: {} } } },
+            required: ['Lattice'],
+          },
+        ],
+      },
+      Vpc: { type: 'object', required: ['SubnetIds', 'VpcId'], properties: { SubnetIds: {}, VpcId: {} } },
+      A: {
+        type: 'object',
+        required: ['X'],
+        properties: { X: {}, Inner: { $ref: '#/definitions/Vpc' } },
+      },
+      B: { type: 'object', required: ['Y'], properties: { Y: {} } },
+    },
+  };
+
+  it("captures each arm-declared struct with its path, and never an arm's own list", () => {
+    const schema = JSON.stringify(armSchema);
+    expect(extractCombinatorNestedRequired(schema)).toEqual({
+      'Endpoint.Lattice': ['Id'],
+      'Endpoint.Vpc': ['SubnetIds', 'VpcId'],
+      'List.Lattice': ['Id'],
+      'List.Vpc': ['SubnetIds', 'VpcId'],
+      // An arm that `$ref`s a definition: the definition's own list (X, Y) is
+      // the alternative and stays out; its nested struct is captured.
+      'RefArms.Inner': ['SubnetIds', 'VpcId'],
+      // allOf members' own lists (X, Z) meet at one path and are INTERSECTED,
+      // as any path reached twice: empty, so nothing (under-refuses, safe).
+      'Both.Inner': ['SubnetIds', 'VpcId'],
+    });
+  });
+
+  it('leaves nestedRequired exactly as the walk without combinators gives it', () => {
+    const schema = JSON.stringify(armSchema);
+    expect(extractNestedRequired(schema)).toEqual({
+      Plain: ['X'],
+      'Plain.Inner': ['SubnetIds', 'VpcId'],
+    });
+  });
+
+  it('omits a path nestedRequired already holds', () => {
+    const schema = JSON.stringify({
+      properties: {
+        P: {
+          $ref: '#/definitions/Vpc',
+          oneOf: [{ properties: { SubnetIds: {} } }],
+          properties: { Sub: { $ref: '#/definitions/Vpc' } },
+          anyOf: [{ properties: { Sub: { $ref: '#/definitions/Vpc' } } }],
+        },
+      },
+      definitions: {
+        Vpc: { type: 'object', required: ['SubnetIds'], properties: { SubnetIds: {} } },
+      },
+    });
+    expect(extractNestedRequired(schema)).toEqual({ P: ['SubnetIds'], 'P.Sub': ['SubnetIds'] });
+    expect(extractCombinatorNestedRequired(schema)).toEqual({});
+  });
+
+  it.each([
+    ['not', { not: { required: ['A'] } }],
+    ['if', { if: { required: ['A'] }, then: { required: ['B'] } }],
+    ['dependentRequired', { dependentRequired: { A: ['B'] } }],
+    ['dependentSchemas', { dependentSchemas: { A: { required: ['B'] } } }],
+  ])('throws on a conditional it cannot model (%s), never skips it', (keyword, node) => {
+    const schema = JSON.stringify({
+      properties: { P: { oneOf: [{ properties: { S: { type: 'object', ...node } } }] } },
+    });
+    expect(() => extractCombinatorNestedRequired(schema)).toThrow(keyword);
+    expect(() => extractNestedRequired(schema)).toThrow(keyword);
+  });
+
+  it('throws on a schema-form dependency and accepts the member-list form', () => {
+    const schemaDep = JSON.stringify({
+      properties: { P: { type: 'object', dependencies: { A: { required: ['B'] } } } },
+    });
+    expect(() => extractNestedRequired(schemaDep)).toThrow("schema dependency on 'A'");
+    const memberDep = JSON.stringify({
+      properties: {
+        P: { type: 'object', required: ['C'], dependencies: { A: ['B'] }, properties: { C: {} } },
+      },
+    });
+    expect(extractNestedRequired(memberDep)).toEqual({ P: ['C'] });
+  });
+});
+
+describe('extractOrphanNestedRequired (#7953)', () => {
+  it('walks each unreferenced root definition as a property named after it', () => {
+    const schema = JSON.stringify({
+      properties: {
+        Used: { $ref: '#/definitions/Used' },
+        Map: { type: 'object', additionalProperties: { $ref: '#/definitions/MapValue' } },
+        Arm: { oneOf: [{ $ref: '#/definitions/ArmValue' }] },
+      },
+      definitions: {
+        Used: { type: 'object', required: ['U'], properties: { U: {} } },
+        MapValue: { type: 'object', required: ['M'], properties: { M: {} } },
+        ArmValue: { type: 'object', required: ['A'], properties: { A: {} } },
+        // The Route53 GeoProximityLocation shape: an orphan whose own list is
+        // only arm alternatives, holding a struct with a plain list.
+        Geo: {
+          type: 'object',
+          oneOf: [{ required: ['Region'] }, { required: ['Coordinates'] }],
+          properties: { Region: {}, Coordinates: { $ref: '#/definitions/Coordinates' } },
+        },
+        Coordinates: { type: 'object', required: ['Lat', 'Long'], properties: { Lat: {}, Long: {} } },
+        // Reached only from another orphan: under that orphan, not a root.
+        Deprecated: {
+          type: 'object',
+          required: ['Key'],
+          properties: { Key: { $ref: '#/definitions/DeprecatedKey' } },
+        },
+        DeprecatedKey: { type: 'object', required: ['Name'], properties: { Name: {} } },
+      },
+    });
+    expect(extractOrphanNestedRequired(schema)).toEqual({
+      'Geo.Coordinates': ['Lat', 'Long'],
+      Deprecated: ['Key'],
+      'Deprecated.Key': ['Name'],
+    });
+  });
+
+  it('captures nothing when every definition is reached', () => {
+    const schema = JSON.stringify({
+      properties: { P: { $ref: '#/definitions/D' } },
+      definitions: { D: { type: 'object', required: ['A'], properties: { A: {} } } },
+    });
+    expect(extractOrphanNestedRequired(schema)).toEqual({});
+  });
+});
+
 describe('collectNestedRequired', () => {
+  it('reads the named section only', () => {
+    const fixtures = [
+      {
+        resourceType: 'AWS::A::T',
+        nestedRequired: { P: ['a'] },
+        combinatorNestedRequired: { Q: ['b'] },
+        orphanNestedRequired: { R: ['c'] },
+      },
+    ];
+    expect(collectNestedRequired(fixtures)).toEqual([['AWS::A::T', [['P', ['a']]]]]);
+    expect(collectNestedRequired(fixtures, 'combinatorNestedRequired')).toEqual([
+      ['AWS::A::T', [['Q', ['b']]]],
+    ]);
+    expect(collectNestedRequired(fixtures, 'orphanNestedRequired')).toEqual([
+      ['AWS::A::T', [['R', ['c']]]],
+    ]);
+  });
+
   it('sorts types, paths and members, and skips fixtures without the section', () => {
     expect(
       collectNestedRequired([
