@@ -296,6 +296,15 @@ const UNHEALTHY_REMOVAL_REFUSED: Throw = {
   says: /removing Instances\.UnhealthyNodeReplacement fails under CloudFormation/,
 };
 
+/**
+ * go-to-k/cdkd#7912: an instance group's `AutoScalingPolicy.Rules[].Action.Market`
+ * is dropped before every send (`toSdkInstanceGroupAutoScalingPolicy`): EMR keeps
+ * no such member on a group and `AddInstanceGroups` refuses it, while
+ * CloudFormation accepts it and stores nothing.
+ */
+const ACTION_MARKET_DROPPED =
+  "dropped by toSdkInstanceGroupAutoScalingPolicy: EMR keeps no Action.Market on an instance group and refuses it on AddInstanceGroups, where CloudFormation accepts it and stores nothing (go-to-k/cdkd#7912)";
+
 const CLUSTER_CASE: TypeCase = {
   resourceType: 'AWS::EMR::Cluster',
   provider: () => new EMRClusterProvider({ pollIntervalMs: 0 }),
@@ -320,6 +329,18 @@ const CLUSTER_CASE: TypeCase = {
         },
       },
       expectedSilent: {
+        ...Object.fromEntries(
+          ['create', 'create-vary'].flatMap((probe) =>
+            [
+              'CoreInstanceGroup',
+              'MasterInstanceGroup',
+              'TaskInstanceGroups.0',
+            ].map((group) => [
+              `${probe}:Instances.${group}.AutoScalingPolicy.Rules.0.Action.Market`,
+              ACTION_MARKET_DROPPED,
+            ])
+          )
+        ),
         'update-vary:Instances.UnhealthyNodeReplacement':
           "the vary probe's base drops all of Instances, a replacing change refused before any call; the 'unhealthy node replacement' bag varies it alone",
         'update-remove:StepConcurrencyLevel':
@@ -504,6 +525,11 @@ const GROUP_CASE: TypeCase = {
     {
       name: 'every property',
       bag: { JobFlowId: CLUSTER_ID, InstanceRole: 'TASK', ...INSTANCE_GROUP('task') },
+      expectedSilent: {
+        'create:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
+        'create-vary:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
+        'update-vary:AutoScalingPolicy.Rules.0.Action.Market': ACTION_MARKET_DROPPED,
+      },
       expectedRemovalThrows: {
         'create:JobFlowId': REQUIRED(
           'JobFlowId is required: create() refuses a group without its cluster before any call (emr-instance-group-config-provider.ts:314-321)',

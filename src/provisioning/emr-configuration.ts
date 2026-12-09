@@ -1,4 +1,9 @@
-import type { Configuration, InstanceTypeConfig, StepConfig } from '@aws-sdk/client-emr';
+import type {
+  AutoScalingPolicy,
+  Configuration,
+  InstanceTypeConfig,
+  StepConfig,
+} from '@aws-sdk/client-emr';
 
 /**
  * CFn -> SDK shape converters for the two `AWS::EMR::*` nested blobs whose CFn
@@ -88,4 +93,40 @@ export function toSdkInstanceTypeConfigs(value: unknown): InstanceTypeConfig[] |
       Configurations: toSdkConfigurations(instanceTypeConfig['Configurations']),
     } as InstanceTypeConfig;
   });
+}
+
+/**
+ * CFn instance-group `AutoScalingPolicy` -> SDK `AutoScalingPolicy`, with each
+ * rule's `Action.Market` dropped (go-to-k/cdkd#7912).
+ *
+ * The CFn schema admits `Rules[].Action.Market` and CloudFormation accepts it,
+ * but EMR keeps no such member on an instance group: the live `Action` holds
+ * only `SimpleScalingPolicyConfiguration`. Sent, `AddInstanceGroups` refuses
+ * the whole group ("Auto Scaling Action parameter MarketType is only required
+ * for Instance Fleets."), where CloudFormation creates it. Measured on
+ * `AddInstanceGroups` (#7683 batch 8); dropped on every instance-group path
+ * that sends a policy (`RunJobFlow`'s instance groups, `AddInstanceGroups`,
+ * `PutAutoScalingPolicy`), since the member reaches nothing on any of them.
+ *
+ * Every other member passes through untouched, and a non-object policy, rule
+ * or action (an unresolved intrinsic, a malformed template) passes through as
+ * it is, so AWS surfaces its own validation error.
+ */
+export function toSdkInstanceGroupAutoScalingPolicy(
+  value: unknown
+): AutoScalingPolicy | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || !Array.isArray(value['Rules'])) return value as AutoScalingPolicy;
+  return {
+    ...value,
+    Rules: value['Rules'].map((rule: unknown) => {
+      if (!isRecord(rule) || !isRecord(rule['Action']) || !('Market' in rule['Action'])) {
+        return rule;
+      }
+      const action = Object.fromEntries(
+        Object.entries(rule['Action']).filter(([key]) => key !== 'Market')
+      );
+      return { ...rule, Action: action };
+    }),
+  } as AutoScalingPolicy;
 }

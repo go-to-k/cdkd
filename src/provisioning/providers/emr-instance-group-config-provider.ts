@@ -17,7 +17,10 @@ import { deployReplaceCommand } from '../../utils/pasteable-command.js';
 import { describeAwsFailure, describeAwsStatusReason } from '../../utils/aws-failure-text.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
-import { toSdkConfigurations } from '../emr-configuration.js';
+import {
+  toSdkConfigurations,
+  toSdkInstanceGroupAutoScalingPolicy,
+} from '../emr-configuration.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
 import { createMaskedLogSinks, maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import {
@@ -503,9 +506,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       EbsConfiguration: properties['EbsConfiguration'] as
         | import('@aws-sdk/client-emr').EbsConfiguration
         | undefined,
-      AutoScalingPolicy: properties['AutoScalingPolicy'] as
-        | import('@aws-sdk/client-emr').AutoScalingPolicy
-        | undefined,
+      // go-to-k/cdkd#7912: drops each rule's Action.Market, which EMR refuses here.
+      AutoScalingPolicy: toSdkInstanceGroupAutoScalingPolicy(properties['AutoScalingPolicy']),
       CustomAmiId: properties['CustomAmiId'] as string | undefined,
     };
   }
@@ -623,9 +625,9 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
             physicalId
           );
         }
-        const policy = properties['AutoScalingPolicy'] as
-          | import('@aws-sdk/client-emr').AutoScalingPolicy
-          | undefined;
+        // go-to-k/cdkd#7912: the same conversion create() sends, so a rule's
+        // Action.Market (no member of an instance group's policy) is dropped.
+        const policy = toSdkInstanceGroupAutoScalingPolicy(properties['AutoScalingPolicy']);
         context?.markUnsettled?.('AutoScalingPolicy');
         if (policy) {
           const put = await this.getClient().send(
