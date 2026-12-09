@@ -21,6 +21,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 
 ```bash
 specs/tla/run.sh ci            # every config whose invariants hold on main (CI runs this)
+specs/tla/run.sh ci 2/3        # one of CI's parallel parts (split in CI_SPLIT_MODELS)
 specs/tla/run.sh bugs          # every bug-reproducing / assumption config: each must still FAIL
 specs/tla/run.sh one lock/A    # one config, TLC output as-is
 specs/tla/run.sh trace <dir>   # TLC over recorded lock traces (see below)

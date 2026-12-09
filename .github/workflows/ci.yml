@@ -339,7 +339,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       # `fetch-depth: 0` is load-bearing: suites that compare this branch
       # against `origin/main` cannot resolve that ref at the default depth 1,
@@ -595,12 +595,47 @@ jobs:
   # path filter on the modelled files would miss drift arriving through a
   # dependency. A few minutes, in parallel with check-build-test.
   #
+  # TLC is split across a matrix by model, because one job running every config
+  # took ~10.5 min and set CI's wall clock (rollback-order/O4 alone ~160 s,
+  # lock/D and lock/E ~55 s each, 2 workers). run.sh owns the split
+  # (CI_SPLIT_MODELS): the last part takes every model the others do not, so a
+  # model added to CI_CONFIGS is always checked. The MBT and trace steps are
+  # the tla-traces job below.
+  #
   # `run.sh bugs` (every bug-reproducing and assumption config) is NOT run.
   # The `-prefix` witnesses of the journal, segments and traits models, and
   # dag/S10-prefix, are:
   # `run.sh mbt all check` model-checks each one again to compare its
   # counterexample with the committed MBT trace.
   tla-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # `run.sh ci <part>/<job-total>`: one part per CI_SPLIT_MODELS entry in
+        # run.sh plus the rest; run.sh refuses a job-total that does not match.
+        part: [1, 2, 3]
+    env:
+      # The runner's 4 vCPUs; run.sh defaults to 2 for a developer's machine.
+      TLC_WORKERS: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # tla2tools.jar is pinned by version AND sha256 in run.sh.
+      - name: model-check the configs whose invariants hold on main
+        run: specs/tla/run.sh ci ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # The MBT fixture check and the trace harness, split from tla-models so that
+  # matrix runs TLC only.
+  tla-traces:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -620,10 +655,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-
-      # tla2tools.jar is pinned by version AND sha256 in run.sh.
-      - name: model-check the configs whose invariants hold on main
-        run: specs/tla/run.sh ci
 
       # The model-based tests replay these TLC traces on the real code
       # (tests/unit/deployment/*-mbt.test.ts); a model change must regenerate them.
@@ -695,6 +726,7 @@ jobs:
         windows-env-precedence,
         release-pr-not-stale,
         tla-models,
+        tla-traces,
       ]
     runs-on: ubuntu-latest
     # observed at least 5 s -- a shell loop over six strings.
@@ -708,7 +740,7 @@ jobs:
       # Must equal the length of `needs:` above. Both halves are read out of
       # this file by tests/unit/scripts/ci-ok-gate.test.ts, which also asserts
       # `needs:` covers every other job — so this cannot drift silently.
-      EXPECTED_UPSTREAM: '6'
+      EXPECTED_UPSTREAM: '7'
     steps:
       - name: every upstream job succeeded or was skipped
         run: |

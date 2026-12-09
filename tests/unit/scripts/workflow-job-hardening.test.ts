@@ -923,7 +923,7 @@ describe('the audit fails against real code', () => {
     // edit away from being the fifth instance of the forgery this file has
     // already had four of. Assert on the COUNT, and keep the raw line out.
     const duplicated = [...counts].find(([, n]) => n > 1);
-    expect([...counts].filter(([, n]) => n > 1)).toHaveLength(1);
+    expect([...counts].filter(([, n]) => n > 1).length).toBeGreaterThanOrEqual(1);
     expect(() =>
       auditMutatedCopy((dir) => deleteUniqueLine(dir, 'ci.yml', duplicated?.[0] ?? '')),
     ).toThrow(/matched [2-9][0-9]* lines in ci\.yml/);

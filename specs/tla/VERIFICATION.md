@@ -257,9 +257,10 @@ Not on a laptop:
 - the full unit suite or a directory of it;
 - more than 10 repetitions of one test.
 
-CI runs these instead. The `tla-models` job runs `run.sh ci`,
-`run.sh mbt all check`, and the lock and journal trace tests followed by
-`run.sh trace`. The unit suite runs every property and MBT test at its fixed
+CI runs these instead. The `tla-models` job runs `run.sh ci` in three
+parallel parts (`run.sh ci <i>/3`, split by model in `CI_SPLIT_MODELS`); the
+`tla-traces` job runs `run.sh mbt all check` and the lock and journal trace
+tests followed by `run.sh trace`. The unit suite runs every property and MBT test at its fixed
 seed. `run.sh bugs` runs nowhere: run each witness you touch with
 `run.sh one`.
 
