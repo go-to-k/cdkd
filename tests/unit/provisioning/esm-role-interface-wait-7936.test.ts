@@ -247,6 +247,8 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
     await vi.advanceTimersByTimeAsync(ROLE_ENI_POLL_INTERVAL_MS * 2);
     const error = await settled;
     expect(isInterruptedWaitError(error)).toBe(true);
+    // Passed through as is, never wrapped as a failed delete.
+    expect(String((error as Error).message)).not.toMatch(/^Failed to delete IAM role/);
     expect(iamSent).not.toContain('ListAttachedRolePoliciesCommand');
     expect(iamSent).not.toContain('DeleteRoleCommand');
   });

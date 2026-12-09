@@ -203,8 +203,8 @@ export async function waitForRoleMappingEnis(opts: {
         `IAM role ${opts.logicalId}: cdkd stopped waiting for Lambda to remove the network ` +
         `interfaces of event source mapping(s) ${mappings.join(', ')} before deleting the role`,
       consequence:
-        'Lambda removes such an interface only while the role exists: once the role is deleted ' +
-        'it stays `available` and blocks the delete of its security group and subnets ' +
+        'Lambda removes such an interface only while the role exists: one left when the role is ' +
+        'deleted stays `available` and blocks the delete of its security group and subnets ' +
         '(aws ec2 delete-network-interface removes it). An interface still `in-use` can belong ' +
         'to another event source mapping that uses this role.',
       logger: opts.logger,

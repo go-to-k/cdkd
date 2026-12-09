@@ -76,6 +76,15 @@ export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
   // SecurityGroup must be deleted AFTER its standalone rules. A VPC
   // Lambda's ENI order is per resource (`computeLambdaVpcEdges`).
   'AWS::EC2::SecurityGroup': ['AWS::EC2::SecurityGroupIngress', 'AWS::EC2::SecurityGroupEgress'],
+
+  // go-to-k/cdkd#7936: a role must be deleted AFTER an event source mapping
+  // deleted in the same pass. Lambda removes a VPC mapping's interfaces only
+  // while the role they were made under exists, and the role's delete waits
+  // for them only once a mapping's delete has registered
+  // (`esm-role-interface-wait.ts`). A destroy already orders mapping ->
+  // function -> role; this covers the pairs with no recorded edge: an old
+  // role a replacement superseded beside a mapping the template removed.
+  'AWS::IAM::Role': ['AWS::Lambda::EventSourceMapping'],
 };
 
 /**

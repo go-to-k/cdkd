@@ -26,6 +26,7 @@
      src/provisioning/providers/lambda-eventsource/delete.ts
      src/provisioning/esm-role-interface-wait.ts
      src/provisioning/providers/iam-role/delete.ts
+     src/analyzer/implicit-delete-deps.ts
      src/provisioning/providers/ec2/lambda-eni-cleanup.ts
      src/provisioning/providers/ec2/security-group.ts
 
@@ -40,7 +41,11 @@
               the wait warns and returns
               (the WaitGone = FALSE behaviour).
      DelRole  the role (and the function) depend on nothing the mapping
-              needs once it returned: the DAG runs them right after it.  The
+              needs once it returned: the DAG runs them right after it.  A
+              role with no recorded edge to the mapping (an old copy a
+              replacement superseded) is still ordered after it by the type
+              pair in src/analyzer/implicit-delete-deps.ts (Role after
+              EventSourceMapping), so DelRole follows DelEsm in every pass.  The
               security group too; the order between the two is either.
               With RoleWaitsEni, iam-role/delete.ts:202 waitForRoleMappingEnis
               (esm-role-interface-wait.ts:179) first lists the interfaces whose
