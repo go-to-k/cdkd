@@ -63,7 +63,9 @@ import type { EC2Provider } from '../ec2-provider.js';
  *
  * Booleans and integers may arrive stringly typed from an
  * intrinsic-resolved value, so they are coerced at the wire boundary.
- * `DeleteOnTermination` keeps its pre-#5445 default of `true` when absent.
+ * `DeleteOnTermination` keeps its pre-#5445 default of `true` when absent:
+ * this builder serves the launch only. An update never sends a default for
+ * the omitted member (go-to-k/cdkd#7905, `planDeleteOnTerminationFlips`).
  * An `Encrypted` that is present but reads as neither boolean (`"True"`,
  * `"1"`, a masked value) is refused rather than omitted: omitting it would
  * launch the volume under the account default, the very drop #5445 fixed.
