@@ -52,6 +52,27 @@ export class LambdaEsmVpcDestroyStack extends cdk.Stack {
       managedPolicies: [
         iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaVPCAccessExecutionRole'),
       ],
+      // A self-managed Kafka mapping in a VPC also needs the VPC / subnet /
+      // security-group reads (Lambda refuses the create with "Cannot access
+      // security groups ... ec2:DescribeSecurityGroups" without them). Inline,
+      // so phase 3 can delete the role the way cdkd did before #7934.
+      inlinePolicies: {
+        EsmVpcAccess: new iam.PolicyDocument({
+          statements: [
+            new iam.PolicyStatement({
+              actions: [
+                'ec2:CreateNetworkInterface',
+                'ec2:DeleteNetworkInterface',
+                'ec2:DescribeNetworkInterfaces',
+                'ec2:DescribeSecurityGroups',
+                'ec2:DescribeSubnets',
+                'ec2:DescribeVpcs',
+              ],
+              resources: ['*'],
+            }),
+          ],
+        }),
+      },
     });
 
     const fn = new lambda.Function(this, 'Fn', {

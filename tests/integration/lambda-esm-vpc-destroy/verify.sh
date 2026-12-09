@@ -192,6 +192,7 @@ deploy_and_wait_for_eni || { echo "FAIL: deploy / interface wait failed" >&2; ex
 aws lambda delete-event-source-mapping --uuid "${UUID}" --region "${REGION}" >/dev/null
 aws iam detach-role-policy --role-name "${ROLE}" \
   --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+aws iam delete-role-policy --role-name "${ROLE}" --policy-name EsmVpcAccess
 aws iam delete-role --role-name "${ROLE}"
 STATUS=""
 for _ in $(seq 1 60); do

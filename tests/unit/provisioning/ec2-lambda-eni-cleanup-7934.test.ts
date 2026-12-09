@@ -273,10 +273,11 @@ describe('Lambda ENI cleanup on a security group / subnet delete (#7934)', () =>
       expect(calls).toBeLessThanOrEqual(3);
     });
 
-    it.each([
+    const LEAKS: Array<['group-id' | 'subnet-id', string, Partial<NetworkInterface>]> = [
       ['group-id', SG, { Groups: [{ GroupId: OTHER_SG }] }],
       ['subnet-id', SUBNET, { SubnetId: OTHER_SUBNET }],
-    ] as const)('re-checks the %s scope on the listed interface (a filter that leaks)', async (name, id, outside) => {
+    ];
+    it.each(LEAKS)('re-checks the %s scope on the listed interface (a filter that leaks)', async (name, id, outside) => {
       const deletes = deletesFor(() => ({ NetworkInterfaces: [stranded(1, outside), stranded(2)] }));
       await cleanupLambdaEnisInScope({ send: mockSend } as never, logger, 't', { name, id });
       expect(deletes).toEqual([stranded(2).NetworkInterfaceId]);
