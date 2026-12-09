@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ElasticLoadBalancingV2::TargetGroup",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "HealthCheckEnabled",
     "HealthCheckIntervalSeconds",
@@ -221,5 +221,25 @@
     "Targets[].QuicServerId": "string",
     "UnhealthyThresholdCount": "integer",
     "VpcId": "string"
+  },
+  "closedObjectMembers": {
+    "Matcher": [
+      "GrpcCode",
+      "HttpCode"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "TargetGroupAttributes": [
+      "Key",
+      "Value"
+    ],
+    "Targets": [
+      "AvailabilityZone",
+      "Id",
+      "Port",
+      "QuicServerId"
+    ]
   }
 }

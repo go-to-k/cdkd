@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::RDS::DBProxyEndpoint",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "DBProxyEndpointArn",
     "DBProxyEndpointName",
@@ -114,6 +114,12 @@
     "TargetRole": [
       "READ_ONLY",
       "READ_WRITE"
+    ]
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

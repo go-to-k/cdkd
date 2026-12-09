@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::FSx::FileSystem",
-  "generatedAt": "2026-12-04",
+  "generatedAt": "2026-12-09",
   "properties": [
     "BackupId",
     "DNSName",
@@ -481,6 +481,144 @@
     ],
     "WindowsConfiguration.FsrmConfiguration": [
       "FsrmServiceEnabled"
+    ]
+  },
+  "closedObjectMembers": {
+    "LustreConfiguration": [
+      "AutoImportPolicy",
+      "AutomaticBackupRetentionDays",
+      "CopyTagsToBackups",
+      "DailyAutomaticBackupStartTime",
+      "DataCompressionType",
+      "DataReadCacheConfiguration",
+      "DeploymentType",
+      "DriveCacheType",
+      "EfaEnabled",
+      "ExportPath",
+      "ImportPath",
+      "ImportedFileChunkSize",
+      "LogConfiguration",
+      "MetadataConfiguration",
+      "PerUnitStorageThroughput",
+      "ThroughputCapacity",
+      "WeeklyMaintenanceStartTime"
+    ],
+    "LustreConfiguration.DataReadCacheConfiguration": [
+      "SizeGiB",
+      "SizingMode"
+    ],
+    "LustreConfiguration.LogConfiguration": [
+      "Destination",
+      "Level"
+    ],
+    "LustreConfiguration.MetadataConfiguration": [
+      "Iops",
+      "Mode"
+    ],
+    "OntapConfiguration": [
+      "AutomaticBackupRetentionDays",
+      "DailyAutomaticBackupStartTime",
+      "DeploymentType",
+      "DiskIopsConfiguration",
+      "EndpointIpAddressRange",
+      "EndpointIpv6AddressRange",
+      "FsxAdminPassword",
+      "HAPairs",
+      "PreferredSubnetId",
+      "RouteTableIds",
+      "ThroughputCapacity",
+      "ThroughputCapacityPerHAPair",
+      "WeeklyMaintenanceStartTime"
+    ],
+    "OntapConfiguration.DiskIopsConfiguration": [
+      "Iops",
+      "Mode"
+    ],
+    "OpenZFSConfiguration": [
+      "AutomaticBackupRetentionDays",
+      "CopyTagsToBackups",
+      "CopyTagsToVolumes",
+      "DailyAutomaticBackupStartTime",
+      "DeploymentType",
+      "DiskIopsConfiguration",
+      "EndpointIpAddressRange",
+      "EndpointIpv6AddressRange",
+      "Options",
+      "PreferredSubnetId",
+      "ReadCacheConfiguration",
+      "RootVolumeConfiguration",
+      "RouteTableIds",
+      "ThroughputCapacity",
+      "WeeklyMaintenanceStartTime"
+    ],
+    "OpenZFSConfiguration.DiskIopsConfiguration": [
+      "Iops",
+      "Mode"
+    ],
+    "OpenZFSConfiguration.ReadCacheConfiguration": [
+      "SizeGiB",
+      "SizingMode"
+    ],
+    "OpenZFSConfiguration.RootVolumeConfiguration": [
+      "CopyTagsToSnapshots",
+      "DataCompressionType",
+      "NfsExports",
+      "ReadOnly",
+      "RecordSizeKiB",
+      "UserAndGroupQuotas"
+    ],
+    "OpenZFSConfiguration.RootVolumeConfiguration.NfsExports": [
+      "ClientConfigurations"
+    ],
+    "OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations": [
+      "Clients",
+      "Options"
+    ],
+    "OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas": [
+      "Id",
+      "StorageCapacityQuotaGiB",
+      "Type"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "WindowsConfiguration": [
+      "ActiveDirectoryId",
+      "Aliases",
+      "AuditLogConfiguration",
+      "AutomaticBackupRetentionDays",
+      "CopyTagsToBackups",
+      "DailyAutomaticBackupStartTime",
+      "DeploymentType",
+      "DiskIopsConfiguration",
+      "FsrmConfiguration",
+      "PreferredSubnetId",
+      "SelfManagedActiveDirectoryConfiguration",
+      "ThroughputCapacity",
+      "WeeklyMaintenanceStartTime"
+    ],
+    "WindowsConfiguration.AuditLogConfiguration": [
+      "AuditLogDestination",
+      "FileAccessAuditLogLevel",
+      "FileShareAccessAuditLogLevel"
+    ],
+    "WindowsConfiguration.DiskIopsConfiguration": [
+      "Iops",
+      "Mode"
+    ],
+    "WindowsConfiguration.FsrmConfiguration": [
+      "EventLogDestination",
+      "FsrmServiceEnabled"
+    ],
+    "WindowsConfiguration.SelfManagedActiveDirectoryConfiguration": [
+      "DnsIps",
+      "DomainJoinServiceAccountSecret",
+      "DomainName",
+      "FileSystemAdministratorsGroup",
+      "OrganizationalUnitDistinguishedName",
+      "Password",
+      "UserName"
     ]
   }
 }

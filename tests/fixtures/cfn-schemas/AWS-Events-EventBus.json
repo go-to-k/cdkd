@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Events::EventBus",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "DeadLetterConfig",
@@ -117,6 +117,19 @@
       "INFO",
       "OFF",
       "TRACE"
+    ]
+  },
+  "closedObjectMembers": {
+    "DeadLetterConfig": [
+      "Arn"
+    ],
+    "LogConfig": [
+      "IncludeDetail",
+      "Level"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

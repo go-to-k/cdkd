@@ -331,6 +331,30 @@ export class Route53Stack extends cdk.Stack {
     });
     // The name lookup needs the zone to exist first.
     recordGroup.node.addDependency(zone);
+    // go-to-k/cdkd#7944 (verify.sh Phase 2.7f, never deployed): `azgroup`
+    // prepends an AZ-affinity record to the group. `AZAffinity` is a member
+    // of AWS::Route53::RecordSet only, so CloudFormation refuses the group
+    // ("Encountered unsupported property AZAffinity") and cdkd must refuse it
+    // before writing anything. A raw override: the L1 prop does not exist.
+    // grp-b's value changes too, an ordinary change a pre-fix run applies.
+    if (renameModes.includes('azgroup')) {
+      recordGroup.addPropertyOverride('RecordSets', [
+        {
+          Name: `aza-grp.${groupZoneName}`,
+          Type: 'A',
+          TTL: '300',
+          ResourceRecords: ['198.51.100.15'],
+          SetIdentifier: 'aza-grp-1',
+          AZAffinity: { LocationType: 'Region', LocationId: this.region },
+        },
+        ...(recordGroup.recordSets as route53.CfnRecordSetGroup.RecordSetProperty[]).map((r) => ({
+          Name: r.name,
+          Type: r.type,
+          TTL: r.ttl,
+          ResourceRecords: r.name.startsWith('grp-b.') ? ['"v3"'] : r.resourceRecords,
+        })),
+      ]);
+    }
 
     // Issue #6537: a RecordSet switching from HostedZoneName to the same
     // zone's HostedZoneId under `name` updates in place instead of replacing

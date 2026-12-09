@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EMR::InstanceGroupConfig",
-  "generatedAt": "2026-09-24",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AutoScalingPolicy",
     "BidPrice",
@@ -387,5 +387,67 @@
     "JobFlowId": "string",
     "Market": "string",
     "Name": "string"
+  },
+  "closedObjectMembers": {
+    "AutoScalingPolicy": [
+      "Constraints",
+      "Rules"
+    ],
+    "AutoScalingPolicy.Constraints": [
+      "MaxCapacity",
+      "MinCapacity"
+    ],
+    "AutoScalingPolicy.Rules": [
+      "Action",
+      "Description",
+      "Name",
+      "Trigger"
+    ],
+    "AutoScalingPolicy.Rules.Action": [
+      "Market",
+      "SimpleScalingPolicyConfiguration"
+    ],
+    "AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration": [
+      "AdjustmentType",
+      "CoolDown",
+      "ScalingAdjustment"
+    ],
+    "AutoScalingPolicy.Rules.Trigger": [
+      "CloudWatchAlarmDefinition"
+    ],
+    "AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition": [
+      "ComparisonOperator",
+      "Dimensions",
+      "EvaluationPeriods",
+      "MetricName",
+      "Namespace",
+      "Period",
+      "Statistic",
+      "Threshold",
+      "Unit"
+    ],
+    "AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Dimensions": [
+      "Key",
+      "Value"
+    ],
+    "Configurations": [
+      "Classification",
+      "ConfigurationProperties",
+      "Configurations"
+    ],
+    "EbsConfiguration": [
+      "EbsBlockDeviceConfigs",
+      "EbsOptimized"
+    ],
+    "EbsConfiguration.EbsBlockDeviceConfigs": [
+      "VolumeSpecification",
+      "VolumesPerInstance"
+    ],
+    "EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification": [
+      "Iops",
+      "SizeInGB",
+      "Throughput",
+      "VolumeType"
+    ]
   }
 }

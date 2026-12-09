@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Budgets::Budget",
-  "generatedAt": "2026-10-14",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Budget",
     "Id",
@@ -402,5 +402,90 @@
     "ResourceTags[]": "object",
     "ResourceTags[].Key": "string",
     "ResourceTags[].Value": "string"
+  },
+  "closedObjectMembers": {
+    "Budget": [
+      "AutoAdjustData",
+      "BillingViewArn",
+      "BudgetLimit",
+      "BudgetName",
+      "BudgetType",
+      "CostFilters",
+      "CostTypes",
+      "FilterExpression",
+      "Metrics",
+      "PlannedBudgetLimits",
+      "TimePeriod",
+      "TimeUnit"
+    ],
+    "Budget.AutoAdjustData": [
+      "AutoAdjustType",
+      "HistoricalOptions"
+    ],
+    "Budget.AutoAdjustData.HistoricalOptions": [
+      "BudgetAdjustmentPeriod"
+    ],
+    "Budget.BudgetLimit": [
+      "Amount",
+      "Unit"
+    ],
+    "Budget.CostTypes": [
+      "IncludeCredit",
+      "IncludeDiscount",
+      "IncludeOtherSubscription",
+      "IncludeRecurring",
+      "IncludeRefund",
+      "IncludeSubscription",
+      "IncludeSupport",
+      "IncludeTax",
+      "IncludeUpfront",
+      "UseAmortized",
+      "UseBlended"
+    ],
+    "Budget.FilterExpression": [
+      "And",
+      "CostCategories",
+      "Dimensions",
+      "Not",
+      "Or",
+      "Tags"
+    ],
+    "Budget.FilterExpression.CostCategories": [
+      "Key",
+      "MatchOptions",
+      "Values"
+    ],
+    "Budget.FilterExpression.Dimensions": [
+      "Key",
+      "MatchOptions",
+      "Values"
+    ],
+    "Budget.FilterExpression.Tags": [
+      "Key",
+      "MatchOptions",
+      "Values"
+    ],
+    "Budget.TimePeriod": [
+      "End",
+      "Start"
+    ],
+    "NotificationsWithSubscribers": [
+      "Notification",
+      "Subscribers"
+    ],
+    "NotificationsWithSubscribers.Notification": [
+      "ComparisonOperator",
+      "NotificationType",
+      "Threshold",
+      "ThresholdType"
+    ],
+    "NotificationsWithSubscribers.Subscribers": [
+      "Address",
+      "SubscriptionType"
+    ],
+    "ResourceTags": [
+      "Key",
+      "Value"
+    ]
   }
 }

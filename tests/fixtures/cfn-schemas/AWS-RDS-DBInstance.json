@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::RDS::DBInstance",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AdditionalStorageVolumes",
     "AllocatedStorage",
@@ -665,6 +665,54 @@
     "ProcessorFeatures[].Name": [
       "coreCount",
       "threadsPerCore"
+    ]
+  },
+  "closedObjectMembers": {
+    "AdditionalStorageVolumes": [
+      "AllocatedStorage",
+      "Iops",
+      "MaxAllocatedStorage",
+      "StorageOperationPercentProgress",
+      "StorageOperationStatus",
+      "StorageThroughput",
+      "StorageType",
+      "VolumeName"
+    ],
+    "AssociatedRoles": [
+      "FeatureName",
+      "RoleArn"
+    ],
+    "CertificateDetails": [
+      "CAIdentifier",
+      "ValidTill"
+    ],
+    "Endpoint": [
+      "Address",
+      "HostedZoneId",
+      "Port"
+    ],
+    "ListenerEndpoint": [
+      "Address",
+      "HostedZoneId",
+      "Port"
+    ],
+    "MasterUserSecret": [
+      "KmsKeyId",
+      "SecretArn"
+    ],
+    "ProcessorFeatures": [
+      "Name",
+      "Value"
+    ],
+    "StatusInfos": [
+      "Message",
+      "Normal",
+      "Status",
+      "StatusType"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

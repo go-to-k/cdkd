@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGatewayV2::Api",
-  "generatedAt": "2026-09-09",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ApiEndpoint",
     "ApiId",
@@ -157,5 +157,21 @@
     "Tags": "object",
     "Target": "string",
     "Version": "string"
+  },
+  "closedObjectMembers": {
+    "BodyS3Location": [
+      "Bucket",
+      "Etag",
+      "Key",
+      "Version"
+    ],
+    "CorsConfiguration": [
+      "AllowCredentials",
+      "AllowHeaders",
+      "AllowMethods",
+      "AllowOrigins",
+      "ExposeHeaders",
+      "MaxAge"
+    ]
   }
 }

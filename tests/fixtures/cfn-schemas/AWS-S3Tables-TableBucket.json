@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::S3Tables::TableBucket",
-  "generatedAt": "2026-11-12",
+  "generatedAt": "2026-12-09",
   "properties": [
     "EncryptionConfiguration",
     "LoggingConfiguration",
@@ -272,6 +272,48 @@
     "UnreferencedFileRemoval.Status": [
       "Disabled",
       "Enabled"
+    ]
+  },
+  "closedObjectMembers": {
+    "EncryptionConfiguration": [
+      "KMSKeyArn",
+      "SSEAlgorithm"
+    ],
+    "LoggingConfiguration": [
+      "TargetBucket",
+      "TargetObjectKeyFormat",
+      "TargetPrefix"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat": [
+      "PartitionedPrefix"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix": [
+      "PartitionDateSource"
+    ],
+    "MetricsConfiguration": [
+      "Status"
+    ],
+    "ReplicationConfiguration": [
+      "Role",
+      "Rules"
+    ],
+    "ReplicationConfiguration.Rules": [
+      "Destinations"
+    ],
+    "ReplicationConfiguration.Rules.Destinations": [
+      "DestinationTableBucketARN"
+    ],
+    "StorageClassConfiguration": [
+      "StorageClass"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "UnreferencedFileRemoval": [
+      "NoncurrentDays",
+      "Status",
+      "UnreferencedDays"
     ]
   }
 }

@@ -52,6 +52,9 @@ import AdmZip from 'adm-zip';
 // `gen:cfn-schemas-from-zip` task passes. Duplicating the parser in plain JS
 // instead would re-open the two-spellings drift this import exists to close.
 import { parseCreateOnlyPropertyPointers } from '../src/provisioning/create-only-paths.ts';
+// Same reason (issue #7944): the nested undeclared-member pre-flight confirms
+// a snapshot hit against the live schema with this function.
+import { extractClosedObjectMembers } from '../src/provisioning/closed-object-members.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
@@ -714,6 +717,102 @@ export function extractNestedRequired(schemaJson) {
 }
 
 /**
+ * Extract, per property PATH, every `oneOf` / `anyOf` whose arms each require a
+ * member set — "declare exactly one of" / "at least one of" (issue #7942). Read
+ * by `tests/unit/provisioning/required-alternatives-coverage.test.ts`, which
+ * holds each one to the measured pre-flight table in
+ * `src/provisioning/required-alternatives.ts` or to its unmeasured list.
+ *
+ * Keyed like {@link extractNestedRequired} (dotted path, arrays transparent),
+ * plus `#top` for a combinator on the resource's own properties. Only a
+ * combinator ALL of whose arms carry a non-empty `required` list is captured:
+ * an arm without one (a `relationshipRef` or a bare `type`) makes the
+ * combinator a value-type union, not member alternatives. Arms are sorted, and
+ * members within an arm.
+ *
+ * @param {string} schemaJson
+ * @returns {Record<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>}
+ */
+export function extractRequiredAlternatives(schemaJson) {
+  /** @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>} & Record<string, unknown>} */
+  const schema = JSON.parse(schemaJson);
+  if (!schema.properties || typeof schema.properties !== 'object') return {};
+  const definitions =
+    schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
+
+  /** @type {Map<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>} */
+  const out = new Map();
+  /**
+   * @param {unknown} node
+   * @param {readonly string[]} prefix
+   * @param {ReadonlySet<string>} ancestorRefs
+   */
+  function walk(node, prefix, ancestorRefs) {
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) return;
+    if (prefix.length >= MAX_NESTED_PATH_DEPTH) return;
+    const obj = /** @type {Record<string, unknown>} */ (node);
+    const ref = obj['$ref'];
+    if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
+      const defName = ref.slice('#/definitions/'.length);
+      if (!ancestorRefs.has(defName)) {
+        walk(definitions[defName], prefix, new Set([...ancestorRefs, defName]));
+      }
+    }
+    for (const kind of /** @type {const} */ (['oneOf', 'anyOf'])) {
+      const arms = obj[kind];
+      if (!Array.isArray(arms) || arms.length === 0) continue;
+      const required = arms.map((arm) =>
+        arm && typeof arm === 'object' && Array.isArray(arm.required)
+          ? arm.required.filter((/** @type {unknown} */ m) => typeof m === 'string')
+          : []
+      );
+      // No arm requiring anything: a value-type union, not member alternatives.
+      if (required.every((members) => members.length === 0)) continue;
+      // Some arms requiring members and some not is a shape this capture does
+      // not model; refuse it LOUDLY so a refresh cannot let it slip past the
+      // coverage test.
+      if (required.some((members) => members.length === 0)) {
+        throw new Error(
+          `extractRequiredAlternatives: ${kind} at '${prefix.join('.') || '#top'}' mixes arms that require members with arms that do not; classify it by hand`
+        );
+      }
+      const key = prefix.length === 0 ? '#top' : prefix.join('.');
+      const sorted = required
+        .map((members) => [...members].sort())
+        .sort((a, b) => a.join('+').localeCompare(b.join('+')));
+      const entry = { kind, arms: sorted };
+      // Two combinators at one path (oneOf beside anyOf, or a node's own
+      // beside its `$ref` target's) would otherwise overwrite each other.
+      const seen = out.get(key);
+      if (seen && JSON.stringify(seen) !== JSON.stringify(entry)) {
+        throw new Error(
+          `extractRequiredAlternatives: '${key}' carries two different member-alternative combinators; classify it by hand`
+        );
+      }
+      out.set(key, entry);
+    }
+    // `allOf` members all apply at this same path, so a combinator inside one
+    // is the block's own; walking them keeps it inside the coverage ratchet.
+    if (Array.isArray(obj['allOf'])) {
+      for (const member of obj['allOf']) walk(member, prefix, ancestorRefs);
+    }
+    const props = obj['properties'];
+    if (props && typeof props === 'object' && !Array.isArray(props)) {
+      for (const [name, sub] of Object.entries(props)) walk(sub, [...prefix, name], ancestorRefs);
+    }
+    if (obj['items'] && typeof obj['items'] === 'object') {
+      walk(obj['items'], prefix, ancestorRefs);
+    }
+  }
+
+  walk(schema, [], new Set());
+  /** @type {Record<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>} */
+  const result = {};
+  for (const key of [...out.keys()].sort()) result[key] = /** @type {never} */ (out.get(key));
+  return result;
+}
+
+/**
  * @typedef {object} ShapeNode
  * @property {Set<string> | undefined} types JSON kinds the node admits
  *   (`array` / `object` / `scalar`); `undefined` admits anything.
@@ -1124,9 +1223,11 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
   const definitionShapes = extractDefinitionShapes(schemaJson);
   const definitionRequired = extractDefinitionRequired(schemaJson);
   const nestedRequired = extractNestedRequired(schemaJson);
+  const requiredAlternatives = extractRequiredAlternatives(schemaJson);
   const propertyShapes = extractPropertyShapes(schemaJson);
   const { propertyTypes, propertyEnums } = extractPropertyTypes(schemaJson);
   const conditionalCreateOnlyPropertyPaths = extractConditionalCreateOnlyPropertyPaths(schemaJson);
+  const closedObjectMembers = extractClosedObjectMembers(JSON.parse(schemaJson)) ?? {};
   return {
     resourceType,
     generatedAt,
@@ -1160,6 +1261,9 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
     // The per-PATH twin (issue #1802), read by the deploy pre-flight through
     // `scripts/gen-nested-required.ts`. Same omit-when-empty rule.
     ...(Object.keys(nestedRequired).length > 0 ? { nestedRequired } : {}),
+    // The member alternatives (issue #7942), held to the measured pre-flight
+    // table by a coverage test. Same omit-when-empty rule.
+    ...(Object.keys(requiredAlternatives).length > 0 ? { requiredAlternatives } : {}),
     // The per-PATH array / object kinds (issue #4357), read by the deploy
     // pre-flight through `scripts/gen-property-shape.ts`. Same omit-when-empty rule.
     ...(Object.keys(propertyShapes).length > 0 ? { propertyShapes } : {}),
@@ -1167,6 +1271,10 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
     // harness checks every property bag against. Same omit-when-empty rule.
     ...(Object.keys(propertyTypes).length > 0 ? { propertyTypes } : {}),
     ...(Object.keys(propertyEnums).length > 0 ? { propertyEnums } : {}),
+    // The per-PATH member lists of CLOSED nested objects (issue #7944), read
+    // by the deploy pre-flight through `scripts/gen-closed-object-members.ts`.
+    // Same omit-when-empty rule.
+    ...(Object.keys(closedObjectMembers).length > 0 ? { closedObjectMembers } : {}),
   };
 }
 

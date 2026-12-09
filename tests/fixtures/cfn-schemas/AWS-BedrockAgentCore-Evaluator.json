@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::BedrockAgentCore::Evaluator",
-  "generatedAt": "2026-10-16",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CreatedAt",
     "Description",
@@ -339,6 +339,69 @@
       "Value"
     ]
   },
+  "requiredAlternatives": {
+    "EvaluatorConfig": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "CodeBased"
+        ],
+        [
+          "Derived"
+        ],
+        [
+          "LlmAsAJudge"
+        ]
+      ]
+    },
+    "EvaluatorConfig.Derived.ModelConfig": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "BedrockEvaluatorModelConfig"
+        ],
+        [
+          "ResponsesEvaluatorModelConfig"
+        ]
+      ]
+    },
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "BedrockEvaluatorModelConfig"
+        ],
+        [
+          "ResponsesEvaluatorModelConfig"
+        ]
+      ]
+    },
+    "EvaluatorConfig.LlmAsAJudge.RatingScale": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "Categorical"
+        ],
+        [
+          "MultiDimensional"
+        ],
+        [
+          "Numerical"
+        ]
+      ]
+    },
+    "EvaluatorConfig.LlmAsAJudge.RatingScale.MultiDimensional.DimensionRatingScale": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "Categorical"
+        ],
+        [
+          "Numerical"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "EvaluatorConfig": "object",
     "EvaluatorConfig.CodeBased": "object",
@@ -484,6 +547,115 @@
       "DELETING",
       "UPDATE_FAILED",
       "UPDATING"
+    ]
+  },
+  "closedObjectMembers": {
+    "EvaluatorConfig": [
+      "CodeBased",
+      "Derived",
+      "LlmAsAJudge"
+    ],
+    "EvaluatorConfig.CodeBased": [
+      "LambdaConfig"
+    ],
+    "EvaluatorConfig.CodeBased.LambdaConfig": [
+      "LambdaArn",
+      "LambdaTimeoutInSeconds"
+    ],
+    "EvaluatorConfig.Derived": [
+      "BaseEvaluatorId",
+      "ModelConfig"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig": [
+      "BedrockEvaluatorModelConfig",
+      "ResponsesEvaluatorModelConfig"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig": [
+      "AdditionalModelRequestFields",
+      "InferenceConfig",
+      "ModelId"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig": [
+      "MaxTokens",
+      "StopSequences",
+      "Temperature",
+      "TopP"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig": [
+      "MaxOutputTokens",
+      "ModelId",
+      "Reasoning",
+      "Temperature",
+      "TopP"
+    ],
+    "EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": [
+      "Effort"
+    ],
+    "EvaluatorConfig.LlmAsAJudge": [
+      "Instructions",
+      "ModelConfig",
+      "RatingScale"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig": [
+      "BedrockEvaluatorModelConfig",
+      "ResponsesEvaluatorModelConfig"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig": [
+      "AdditionalModelRequestFields",
+      "InferenceConfig",
+      "ModelId"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig": [
+      "MaxTokens",
+      "StopSequences",
+      "Temperature",
+      "TopP"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig": [
+      "MaxOutputTokens",
+      "ModelId",
+      "Reasoning",
+      "Temperature",
+      "TopP"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.Reasoning": [
+      "Effort"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.RatingScale": [
+      "Categorical",
+      "MultiDimensional",
+      "Numerical"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.RatingScale.Categorical": [
+      "Definition",
+      "Label"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.RatingScale.MultiDimensional": [
+      "DimensionInstruction",
+      "DimensionName",
+      "DimensionRatingScale"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.RatingScale.MultiDimensional.DimensionRatingScale": [
+      "Categorical",
+      "Numerical"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.RatingScale.MultiDimensional.DimensionRatingScale.Categorical": [
+      "Definition",
+      "Label"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.RatingScale.MultiDimensional.DimensionRatingScale.Numerical": [
+      "Definition",
+      "Label",
+      "Value"
+    ],
+    "EvaluatorConfig.LlmAsAJudge.RatingScale.Numerical": [
+      "Definition",
+      "Label",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

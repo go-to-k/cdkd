@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Glue::SecurityConfiguration",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "EncryptionConfiguration",
     "Name"
@@ -90,5 +90,24 @@
     "EncryptionConfiguration.S3Encryptions[].KmsKeyArn": "string",
     "EncryptionConfiguration.S3Encryptions[].S3EncryptionMode": "string",
     "Name": "string"
+  },
+  "closedObjectMembers": {
+    "EncryptionConfiguration": [
+      "CloudWatchEncryption",
+      "JobBookmarksEncryption",
+      "S3Encryptions"
+    ],
+    "EncryptionConfiguration.CloudWatchEncryption": [
+      "CloudWatchEncryptionMode",
+      "KmsKeyArn"
+    ],
+    "EncryptionConfiguration.JobBookmarksEncryption": [
+      "JobBookmarksEncryptionMode",
+      "KmsKeyArn"
+    ],
+    "EncryptionConfiguration.S3Encryptions": [
+      "KmsKeyArn",
+      "S3EncryptionMode"
+    ]
   }
 }

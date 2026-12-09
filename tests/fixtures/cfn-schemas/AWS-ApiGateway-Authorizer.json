@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGateway::Authorizer",
-  "generatedAt": "2026-11-20",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AuthType",
     "AuthorizerCredentials",
@@ -159,5 +159,22 @@
     "ProviderARNs[]": "string",
     "RestApiId": "string",
     "Type": "string"
+  },
+  "closedObjectMembers": {
+    "JwtConfiguration": [
+      "DefaultAlgorithms",
+      "Issuers"
+    ],
+    "JwtConfiguration.Issuers": [
+      "AdditionalClaims",
+      "Audiences",
+      "Issuer"
+    ],
+    "JwtConfiguration.Issuers.AdditionalClaims": [
+      "ClaimName",
+      "ExpectedValues",
+      "Format",
+      "Required"
+    ]
   }
 }

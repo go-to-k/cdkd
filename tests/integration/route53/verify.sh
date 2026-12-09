@@ -49,6 +49,11 @@
 # again under the default wait, which must send no GetChange (the SDK call log
 # counts both).
 #
+# go-to-k/cdkd#7944: Phase 2.7f adds an AZAffinity member to a RecordSetGroup
+# entry (a member of RecordSet only) and asserts the deploy is refused before
+# any write: refusal text naming RecordSets[0].AZAffinity, the record not
+# live, the group's other change unapplied, state unchanged.
+#
 # Issue #6549: Phase 3a protects a record (CreateResourceRecordSetProtections,
 # through the SDK) and asserts destroy FAILS on it, naming the protection,
 # with the record still live and still in state; Phase 3b lifts it and
@@ -1463,6 +1468,61 @@ if [ "${INSYNC_GETS}" != "0" ]; then
 fi
 echo "    OK [2.7e]: the default deploy returned with the change live and no GetChange"
 rm -rf "${INSYNC_DIR}"
+
+# --- Phase 2.7f: a nested member the group schema lacks is refused (#7944) ---
+# `azgroup` prepends an AZ-affinity record to the RecordSetGroup and changes
+# grp-b's value. `AZAffinity` is a member of AWS::Route53::RecordSet only, so
+# CloudFormation refuses the group at create ("Encountered unsupported
+# property AZAffinity", measured 2026-12-10). The undeclared-member
+# pre-flight must refuse the deploy before writing anything: pre-fix, cdkd
+# created the record with AZAffinity live and applied grp-b's change.
+echo "==> Phase 2.7f: RecordSetGroup entry with AZAffinity is refused before any write (go-to-k/cdkd#7944)"
+AZGROUP_LOG=$(mktemp)
+set +e
+CDKD_TEST_RENAME=name,swap,insync,insync2,azgroup node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes >"${AZGROUP_LOG}" 2>&1
+AZGROUP_RC=$?
+set -e
+AZGROUP_PLAIN=$(sed -E 's/\x1b\[[0-9;]*m//g' "${AZGROUP_LOG}")
+rm -f "${AZGROUP_LOG}"
+printf '%s\n' "${AZGROUP_PLAIN}"
+if [ "${AZGROUP_RC}" -eq 0 ]; then
+  echo "FAIL [2.7f]: the deploy carrying RecordSets[0].AZAffinity on a RecordSetGroup SUCCEEDED; CloudFormation refuses it (#7944)" >&2
+  exit 1
+fi
+# Sentinel: the refusal's own header. A deploy failing for another reason,
+# or a reworded refusal, prints neither line.
+if ! grep -qF "The following resources declare a property their type does not have" <<<"${AZGROUP_PLAIN}"; then
+  echo "FAIL [2.7f]: the deploy failed (rc=${AZGROUP_RC}) without the undeclared-property refusal (#7944)" >&2
+  exit 1
+fi
+if ! grep -qE "RecordGroup[^ ]* \(AWS::Route53::RecordSetGroup\): propert(y|ies) .*RecordSets\[0\]\.AZAffinity" <<<"${AZGROUP_PLAIN}"; then
+  echo "FAIL [2.7f]: the refusal does not name RecordGroup's RecordSets[0].AZAffinity (#7944)" >&2
+  exit 1
+fi
+# Nothing was written: the AZ-affinity record is not live, grp-b keeps "v2",
+# and state records no AZAffinity.
+AZGROUP_RECORDS=$(list_zone_records)
+expect_records "${AZGROUP_RECORDS}" "aza-grp.${ZONE_NAME}" A "aza-grp-1" 0 "[2.7f] the refused group's AZ-affinity record was created live (#7944)"
+GRP_B_AFTER_REFUSAL=$(printf '%s' "${AZGROUP_RECORDS}" | jq -r --arg n "grp-b.${ZONE_NAME}" \
+  '[.ResourceRecordSets[] | select(.Name == $n and .Type == "TXT") | .ResourceRecords[].Value] | join(",")')
+if [ "${GRP_B_AFTER_REFUSAL}" != '"v2"' ]; then
+  echo "FAIL [2.7f]: grp-b is '${GRP_B_AFTER_REFUSAL}' after the refused deploy, expected '\"v2\"' (the group was written, #7944)" >&2
+  exit 1
+fi
+AZGROUP_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
+if [ -z "${AZGROUP_STATE}" ]; then
+  echo "FAIL [2.7f]: could not read state after the refused deploy" >&2
+  exit 1
+fi
+AZGROUP_STATE_ROW=$(printf '%s' "${AZGROUP_STATE}" | jq -c '[(.resources.RecordGroup.properties.RecordSets // null | length), ([.resources.RecordGroup.properties.RecordSets[]? | select(has("AZAffinity"))] | length)]')
+if [ "${AZGROUP_STATE_ROW}" != "[3,0]" ]; then
+  echo "FAIL [2.7f]: state's RecordGroup [record count, records with AZAffinity] is ${AZGROUP_STATE_ROW}, expected [3,0] (the refused group was recorded, #7944)" >&2
+  exit 1
+fi
+echo "    OK [2.7f]: the deploy was refused naming RecordSets[0].AZAffinity, and nothing was written"
 
 # --- Phase 3: destroy -------------------------------------------------
 # Issue #6549: protect the renamed A record first. Route 53 refuses its DELETE

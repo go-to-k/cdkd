@@ -91,6 +91,7 @@ describe('CI regenerates through gen:all-matrices (#1417)', () => {
       [
         'cli-flag-coverage',
         'gen:async-operation-waits',
+        'gen:closed-object-members',
         'format',
         'gen:drift-readback-coverage',
         'gen:enrichment-coverage',

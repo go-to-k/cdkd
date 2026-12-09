@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Kinesis::StreamConsumer",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ConsumerARN",
     "ConsumerCreationTimestamp",
@@ -89,5 +89,11 @@
     "Tags[]": "object",
     "Tags[].Key": "string",
     "Tags[].Value": "string"
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }
