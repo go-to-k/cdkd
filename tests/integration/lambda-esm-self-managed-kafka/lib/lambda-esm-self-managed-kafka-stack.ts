@@ -80,6 +80,9 @@ import {
  * so the deploy must fail, and with --replace must recreate the mapping.
  * `stream-sp` also adds a StartingPosition, the create-only change a real move
  * off Queue makes: the create-first replacement must collide and delete nothing.
+ * go-to-k/cdkd#7910: `removed` drops only the mode (the block keeps its
+ * ConsumerGroupId), which CloudFormation completes keeping Queue, so the deploy
+ * must succeed; `queue` declares Queue again.
  */
 export class LambdaEsmSelfManagedKafkaStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -204,10 +207,16 @@ export class LambdaEsmSelfManagedKafkaStack extends cdk.Stack {
       },
       sourceAccessConfigurations: [{ type: 'SASL_SCRAM_512_AUTH', uri: secret.secretArn }],
     });
-    queueEsm.addPropertyOverride(
-      'SelfManagedKafkaEventSourceConfig.ConsumptionMode',
-      modeChange === undefined ? 'Queue' : 'Stream'
-    );
+    // go-to-k/cdkd#7910: a ConsumerGroupId in every phase keeps the block in
+    // the template when CDKD_TEST_ESM_MODE=removed drops only the mode, the
+    // shape CloudFormation was measured on (it keeps the live Queue). `queue`
+    // declares Queue again, as the unset env does.
+    queueEsm.addPropertyOverride('SelfManagedKafkaEventSourceConfig.ConsumerGroupId', 'cdkd-7910-group');
+    if (modeChange !== 'removed')
+      queueEsm.addPropertyOverride(
+        'SelfManagedKafkaEventSourceConfig.ConsumptionMode',
+        modeChange === undefined || modeChange === 'queue' ? 'Queue' : 'Stream'
+      );
     if (modeChange === 'stream-sp') queueEsm.addPropertyOverride('StartingPosition', 'TRIM_HORIZON');
     if (fn.role !== undefined) queueEsm.node.addDependency(fn.role);
 

@@ -12,7 +12,9 @@
 # also pins the authorizer private endpoint's tag keys, sent and read back
 # verbatim (issue #5433), and the issue #2762 backfill: the top-level Tags,
 # RequestHeaderConfiguration and FilesystemConfigurations reach AWS on the
-# SDK route, and the removal phase clears all three. Then destroys clean.
+# SDK route, and the removal phase clears all three. Phase 1b redeploys
+# with RequestHeaderConfiguration {} and expects the refusal (issue #7921).
+# Then destroys clean.
 #
 # Required env vars:
 #   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -64,11 +66,12 @@ AUTH_POOL_LOGICAL_ID="AuthPool6048658F"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DRIFT_JSON="$(mktemp)"
+EMPTY_HEADERS_LOG="$(mktemp)"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${DRIFT_JSON}"
+  rm -f "${DRIFT_JSON}" "${EMPTY_HEADERS_LOG}"
   destroy_rc=0
   if [ -x "${LOCAL_DIST}" ]; then
     env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
@@ -254,6 +257,37 @@ if [ "${RT_CLEAN}" != "1" ] || [ "${RT_DRIFTED}" != "0" ]; then
   exit 1
 fi
 echo "    OK: code runtime reads back drift-clean, tag keys intact (issue #5433)"
+
+# --- Phase 1b: an emptied RequestHeaderConfiguration is refused (#7921) ---
+# AgentCore, and so CloudFormation, refuses `RequestHeaderConfiguration: {}`
+# ("requestHeaderAllowlist must be provided when requestHeaderConfiguration is
+# specified"); a pre-fix cdkd left it out of the full-replace UpdateAgentRuntime,
+# exited 0 and cleared the live allowlist. The deploy must fail before any call
+# and leave the allowlist in place.
+echo "==> Phase 1b: RequestHeaderConfiguration {} is refused (issue #7921)"
+set +e
+env -u CDKD_TEST_REMOVAL CDKD_TEST_EMPTY_REQUEST_HEADERS=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes >"${EMPTY_HEADERS_LOG}" 2>&1
+EMPTY_HEADERS_RC=$?
+set -e
+if [ "${EMPTY_HEADERS_RC}" -eq 0 ]; then
+  echo "FAIL (issue #7921): the deploy with RequestHeaderConfiguration {} exited 0; CloudFormation refuses it" >&2
+  tail -40 "${EMPTY_HEADERS_LOG}" >&2
+  exit 1
+fi
+if ! grep -qF 'RequestHeaderConfiguration is empty: it declares none of RequestHeaderAllowlist' "${EMPTY_HEADERS_LOG}"; then
+  echo "FAIL (issue #7921): the deploy failed (rc=${EMPTY_HEADERS_RC}) without the empty-struct refusal:" >&2
+  tail -40 "${EMPTY_HEADERS_LOG}" >&2
+  exit 1
+fi
+P1B_BACKFILL=$(backfill_fields "${RUNTIME_ID}")
+if [ "${P1B_BACKFILL}" != "${P1_BACKFILL_EXPECTED}" ]; then
+  echo "FAIL (issue #7921): the refused deploy changed code runtime ${RUNTIME_ID}: expected ${P1_BACKFILL_EXPECTED}, got ${P1B_BACKFILL}" >&2
+  exit 1
+fi
+echo "    OK: RequestHeaderConfiguration {} refused before any call, live allowlist kept (issue #7921)"
 
 # --- Phase 2: REMOVAL drops the five fields (issue #1160) ---------------
 echo "==> Phase 2: removal (drop Description, AuthorizerConfiguration, ProtocolConfiguration, LifecycleConfiguration, EnvironmentVariables)"

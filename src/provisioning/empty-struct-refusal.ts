@@ -27,6 +27,9 @@
  *   the request carries it.
  * - `refusedByPreflight`: another pre-flight check already refuses it before
  *   any AWS call.
+ * - `omitted`: the provider leaves the empty struct out of the request, and
+ *   the live result was measured (or follows from the API) to be the one
+ *   CloudFormation's request leaves.
  */
 
 import { NESTED_REQUIRED } from './nested-required.generated.js';
@@ -47,7 +50,9 @@ export type EmptyStructVerdict =
   | { readonly kind: 'forward'; readonly evidence: string }
   | { readonly kind: 'filled'; readonly evidence: string }
   /** Another pre-flight check refuses it before any AWS call; `evidence` names it. */
-  | { readonly kind: 'refusedByPreflight'; readonly evidence: string };
+  | { readonly kind: 'refusedByPreflight'; readonly evidence: string }
+  /** Left out of the request with CloudFormation's live result; `evidence` cites it. */
+  | { readonly kind: 'omitted'; readonly evidence: string };
 
 /** One type's verdict table and how its refusals read. */
 export interface EmptyStructPolicy {
@@ -182,7 +187,9 @@ export function emptyStructRefusal(
  *   no-write probe): throws a plain `Error`, which the provider wraps with
  *   the logical id before any AWS call.
  * - None, with `onUnusable` (a state replay or `drift --revert`): warns and
- *   returns `true`; the builder then sends what a pre-fix binary sent.
+ *   returns `true`; the builder then sends what a pre-fix binary sent. A type
+ *   whose readback writes `{}` for "unset" skips the call on `drift --revert`
+ *   instead (`agentcore-runtime/empty-structs.ts`).
  */
 export function refuseEmptyStruct(
   policy: EmptyStructPolicy,

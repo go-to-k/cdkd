@@ -53,7 +53,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 81;
+export const MAX_NESTED_UNMEASURED = 80;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 146;
@@ -299,7 +299,6 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'LifecycleConfiguration': '#7683',
     'NetworkConfiguration': UNMEASURED_NESTED,
     'NetworkConfiguration.NetworkModeConfig': REQUIRED_MEMBERS_ONLY,
-    'RequestHeaderConfiguration': UNMEASURED_NESTED,
     'ResourceConfigurations.*': REQUIRED_MEMBERS_ONLY,
   },
   'AWS::Budgets::Budget': {

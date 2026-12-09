@@ -1,4 +1,5 @@
 import {
+  GetEventSourceMappingCommand,
   UpdateEventSourceMappingCommand,
   TagResourceCommand,
   UntagResourceCommand,
@@ -21,7 +22,6 @@ import {
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import {
   classifyEventSourceFromProperties,
-  consumptionModeOf,
   DEFAULT_BATCH_SIZE_BY_KIND,
   documentDbConfigForUpdate,
   EVENT_SOURCE_KIND_LABEL,
@@ -37,6 +37,7 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import { waitForMappingSettled } from './settle-wait.js';
 import { removedKmsKeyArn, type MappingReplay } from './kms-restore.js';
 import { removedSourceAccessConfigurations } from './source-access-restore.js';
+import { consumptionModeCheck, liveConsumptionModeDiffers } from './consumption-mode.js';
 
 /**
  * Update a Lambda Event Source Mapping
@@ -102,15 +103,17 @@ export async function update(
         `(UpdateEventSourceMapping does not take it, and CloudFormation refuses the change too)`
     );
   }
-  if (
-    JSON.stringify(consumptionModeOf(properties)) !==
-    JSON.stringify(consumptionModeOf(previousProperties))
-  ) {
-    refuseChange(
-      `SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} cannot be changed on an ` +
-        `existing event source mapping (UpdateEventSourceMapping refuses it)`
+  // go-to-k/cdkd#7910: only a DECLARED mode is a change; a removed one keeps
+  // the live mode, as CloudFormation keeps it (`consumption-mode.ts`).
+  const consumptionModeRefusal =
+    `SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} cannot be changed on an ` +
+    `existing event source mapping (UpdateEventSourceMapping refuses it)`;
+  const modeCheck = consumptionModeCheck(properties, previousProperties, { restoring });
+  if (modeCheck.kind === 'refuse') refuseChange(consumptionModeRefusal);
+  if (modeCheck.kind === 'kept')
+    log.warn(
+      safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode, or deploy with --replace to recreate the mapping in the default mode.`
     );
-  }
   // go-to-k/cdkd#7538: removing a Kafka config block that names a
   // ConsumerGroupId fails in CloudFormation: its handler re-creates the
   // mapping for that change, and the create is refused while this mapping
@@ -163,6 +166,12 @@ export async function update(
     );
   }
   try {
+    if (modeCheck.kind === 'read-live') {
+      const live = await this.lambdaClient.send(
+        new GetEventSourceMappingCommand({ UUID: physicalId })
+      );
+      if (liveConsumptionModeDiffers(modeCheck.want, live)) refuseChange(consumptionModeRefusal);
+    }
     return await this.applyUpdate(
       logicalId,
       physicalId,
