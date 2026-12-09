@@ -230,11 +230,13 @@ export async function deleteCacheCluster(
 
 /**
  * go-to-k/cdkd#7915: whether the delete already under way for `cacheClusterId`
- * is taking a cdkd final snapshot: one named `finalSnapshotId` (this run's
- * earlier attempt, whose post-delete wait failed), or one of cdkd's
+ * is taking a cdkd final snapshot: one named `finalSnapshotId` that is
+ * `creating` or `available` (this run's earlier attempt, whose post-delete
+ * wait failed; a `failed` or `deleting` one is no snapshot), or one of cdkd's
  * `<id>-final-<timestamp>` names still `creating` (a previous run's delete
- * whose wait ran out). `false` on any read failure, so the caller fails as
- * before rather than report a snapshot it did not see.
+ * whose wait ran out), on any page of the listing. `false` on any read
+ * failure, so the caller fails as before rather than report a snapshot it did
+ * not see.
  */
 export async function inFlightDeleteTakesFinalSnapshot(
   this: ElastiCacheProvider,
@@ -244,15 +246,25 @@ export async function inFlightDeleteTakesFinalSnapshot(
 ): Promise<boolean> {
   const prefix = finalSnapshotNamePrefix(cacheClusterId, resourceType);
   try {
-    const response = await this.getClient().send(
-      new DescribeSnapshotsCommand({ CacheClusterId: cacheClusterId })
-    );
-    return (response.Snapshots ?? []).some(
-      (snapshot) =>
-        snapshot.SnapshotName === finalSnapshotId ||
-        (snapshot.SnapshotName?.startsWith(prefix) === true &&
-          snapshot.SnapshotStatus === 'creating')
-    );
+    let marker: string | undefined;
+    do {
+      const response = await this.getClient().send(
+        new DescribeSnapshotsCommand({
+          CacheClusterId: cacheClusterId,
+          ...(marker !== undefined ? { Marker: marker } : {}),
+        })
+      );
+      const found = (response.Snapshots ?? []).some(
+        (snapshot) =>
+          (snapshot.SnapshotName === finalSnapshotId &&
+            (snapshot.SnapshotStatus === 'creating' || snapshot.SnapshotStatus === 'available')) ||
+          (snapshot.SnapshotName?.startsWith(prefix) === true &&
+            snapshot.SnapshotStatus === 'creating')
+      );
+      if (found) return true;
+      marker = response.Marker;
+    } while (marker !== undefined && marker !== '');
+    return false;
   } catch {
     return false;
   }
