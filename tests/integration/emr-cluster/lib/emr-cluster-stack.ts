@@ -65,9 +65,10 @@ export class EmrClusterStack extends cdk.Stack {
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
     const isRemoval = process.env.CDKD_TEST_REMOVAL === 'true';
-    // go-to-k/cdkd#7946: Phase 2c declares an AutoTerminationPolicy with no
-    // IdleTimeout, which the update must refuse (CloudFormation fails it).
-    const isEmptyAutoTermination = process.env.CDKD_TEST_EMPTY_AUTO_TERMINATION === 'true';
+    // go-to-k/cdkd#7946: Phase 2c declares a ManagedScalingPolicy that is not
+    // an object, which the update must refuse before any call (CloudFormation
+    // refuses it at template validation; cdkd used to send a Remove, exit 0).
+    const isMalformedScalingPolicy = process.env.CDKD_TEST_MALFORMED_SCALING_POLICY === 'true';
     // go-to-k/cdkd#5418: Phase 3c of `verify.sh` adds an
     // `Instances.AdditionalMasterSecurityGroups` entry, which CloudFormation
     // answers by REPLACING the cluster.
@@ -143,7 +144,7 @@ export class EmrClusterStack extends cdk.Stack {
       // Cap orphan cost if a destroy is ever skipped. 1h/2h are well beyond
       // the normal deploy+verify+destroy window, so it never races the test.
       // The UPDATE phase bumps it to exercise PutAutoTerminationPolicy.
-      autoTerminationPolicy: isEmptyAutoTermination ? {} : { idleTimeout: isUpdate ? 7200 : 3600 },
+      autoTerminationPolicy: { idleTimeout: isUpdate ? 7200 : 3600 },
       // Issue #1383: CFn spells the property bag `ConfigurationProperties`
       // while the SDK member is `Properties`, so the AWS SDK v3 serializer
       // silently dropped EVERY application configuration and the cluster came
@@ -231,6 +232,9 @@ export class EmrClusterStack extends cdk.Stack {
         ...(isRemoval ? [{ key: 'removal', value: 'yes' }] : []),
       ],
     });
+    if (isMalformedScalingPolicy) {
+      cluster.addPropertyOverride('ManagedScalingPolicy', 'not-a-policy');
+    }
 
     // IAM must exist before RunJobFlow references the roles / instance profile.
     cluster.node.addDependency(serviceRole, ec2Role, instanceProfile);

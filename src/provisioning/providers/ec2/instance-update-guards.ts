@@ -87,12 +87,12 @@ export function guardCreditSpecificationShape(
   const refusal = creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
   if (refusal === undefined) return;
   if (context?.replayingState === true) {
-    this.logger.warn(`${refusal}. The rollback leaves the live credit option as it is.`);
+    this.logger.warn(refusal + '. The rollback leaves the live credit option as it is.');
     return;
   }
   throw refusedBeforeApplying(
     new ProvisioningError(
-      `${refusal}. The instance ${logicalId} was not updated.`,
+      refusal + safeMsg`. The instance ${logicalId} was not updated.`,
       resourceType,
       logicalId,
       physicalId
@@ -111,3 +111,9 @@ export function creditSpecificationRefusal(
     configStringRefusal(value, 'CpuCredits', '', path)
   );
 }
+
+/** The {@link EC2Provider} methods this module defines. */
+export const instanceUpdateGuardMethods = {
+  guardTerminationProtectionRemoval,
+  guardCreditSpecificationShape,
+};

@@ -41,6 +41,7 @@ import { sgIngressCreateMethods } from './ec2/sg-ingress-create.js';
 import { sgIngressUpdateMethods } from './ec2/sg-ingress-update.js';
 import { instanceCreateMethods } from './ec2/instance-create.js';
 import { instanceUpdateMethods } from './ec2/instance-update.js';
+import { instanceUpdateGuardMethods } from './ec2/instance-update-guards.js';
 import { instanceApplyMethods } from './ec2/instance-apply.js';
 import { instanceLifecycleMethods } from './ec2/instance-lifecycle.js';
 import { instanceBuildMethods } from './ec2/instance-build.js';
@@ -101,6 +102,7 @@ type EC2ProviderMixins = typeof orphansMethods &
   typeof sgIngressUpdateMethods &
   typeof instanceCreateMethods &
   typeof instanceUpdateMethods &
+  typeof instanceUpdateGuardMethods &
   typeof instanceApplyMethods &
   typeof instanceLifecycleMethods &
   typeof instanceBuildMethods &
@@ -828,6 +830,7 @@ for (const methods of [
   sgIngressUpdateMethods,
   instanceCreateMethods,
   instanceUpdateMethods,
+  instanceUpdateGuardMethods,
   instanceApplyMethods,
   instanceLifecycleMethods,
   instanceBuildMethods,

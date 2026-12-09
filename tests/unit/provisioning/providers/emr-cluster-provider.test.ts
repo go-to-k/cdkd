@@ -1726,8 +1726,8 @@ describe('EMRClusterProvider polling + error paths', () => {
       expect(callsOf(PutManagedScalingPolicyCommand)).toHaveLength(0);
     });
 
-    it('keeps the live policy and warns on a rollback replay', async () => {
-      routeSend({ DescribeClusterCommand: clusterOf('WAITING') });
+    it('removes the live policy on a rollback replay (the record means no policy)', async () => {
+      routeSend({ RemoveManagedScalingPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
       await newProvider().update(
         'MyCluster',
         CLUSTER_ID,
@@ -1736,9 +1736,8 @@ describe('EMRClusterProvider polling + error paths', () => {
         { ...BASE_PROPS, ManagedScalingPolicy: policy },
         { replayingState: true }
       );
-      expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(0);
+      expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(1);
       expect(callsOf(PutManagedScalingPolicyCommand)).toHaveLength(0);
-      expect(providerWarn().some((m) => /leaves the live policy in place/.test(m))).toBe(true);
     });
 
     it('creates the cluster with no policy, as CloudFormation does', async () => {
@@ -1754,96 +1753,46 @@ describe('EMRClusterProvider polling + error paths', () => {
     });
   });
 
-  // go-to-k/cdkd#7946: the same for an AutoTerminationPolicy with no
-  // IdleTimeout: CloudFormation fails the update (NotStabilized, the live
-  // policy stays) and creates the cluster with no policy.
-  describe.each([
-    ['an empty block', {}],
-    ['a non-numeric IdleTimeout', { IdleTimeout: 'soon' }],
-  ])('a declared AutoTerminationPolicy with no IdleTimeout (%s)', (_label, declared) => {
-    it('refuses the update before any call', async () => {
-      routeSend({ DescribeClusterCommand: clusterOf('WAITING') });
-      const error = await newProvider()
-        .update(
-          'MyCluster',
-          CLUSTER_ID,
-          RESOURCE_TYPE,
-          { ...BASE_PROPS, AutoTerminationPolicy: declared },
-          { ...BASE_PROPS, AutoTerminationPolicy: { IdleTimeout: 3600 } }
-        )
-        .then(
-          () => undefined,
-          (e: unknown) => e
-        );
-      expect(error).toBeInstanceOf(ProvisioningError);
-      expect(String((error as Error).message)).toMatch(/AutoTerminationPolicy declares no IdleTimeout/);
-      expect(isMarkedNonRetryable(error)).toBe(true);
-      expect(isRefusedBeforeApplying(error, 'MyCluster')).toBe(true);
-      expect(callsOf(RemoveAutoTerminationPolicyCommand)).toHaveLength(0);
-      expect(callsOf(PutAutoTerminationPolicyCommand)).toHaveLength(0);
-    });
-
-    it('keeps the live policy and warns on a rollback replay, still applying the rest', async () => {
-      routeSend({ DescribeClusterCommand: clusterOf('WAITING'), ModifyClusterCommand: {} });
-      await newProvider().update(
-        'MyCluster',
-        CLUSTER_ID,
-        RESOURCE_TYPE,
-        { ...BASE_PROPS, AutoTerminationPolicy: declared, StepConcurrencyLevel: 5 },
-        { ...BASE_PROPS, AutoTerminationPolicy: { IdleTimeout: 3600 }, StepConcurrencyLevel: 1 },
-        { replayingState: true }
-      );
-      expect(callsOf(RemoveAutoTerminationPolicyCommand)).toHaveLength(0);
-      expect(callsOf(ModifyClusterCommand)).toHaveLength(1);
-      expect(providerWarn().some((m) => /AutoTerminationPolicy declares no IdleTimeout/.test(m))).toBe(true);
-    });
+  it('does not refuse a ManagedScalingPolicy with no ComputeLimits over no live policy', async () => {
+    // The record holds no buildable policy, so nothing live is at stake.
+    routeSend({ RemoveManagedScalingPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
+    await newProvider().update(
+      'MyCluster',
+      CLUSTER_ID,
+      RESOURCE_TYPE,
+      { ...BASE_PROPS, ManagedScalingPolicy: { ScalingStrategy: 'DEFAULT' } },
+      { ...BASE_PROPS, ManagedScalingPolicy: {} }
+    );
+    expect(callsOf(PutManagedScalingPolicyCommand)).toHaveLength(0);
   });
 
-  it('names both blocks when both are declared with nothing to put', async () => {
-    routeSend({ DescribeClusterCommand: clusterOf('WAITING') });
-    const policy = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 4 } };
-    await expect(
-      newProvider().update(
-        'MyCluster',
-        CLUSTER_ID,
-        RESOURCE_TYPE,
-        { ...BASE_PROPS, ManagedScalingPolicy: {}, AutoTerminationPolicy: {} },
-        { ...BASE_PROPS, ManagedScalingPolicy: policy, AutoTerminationPolicy: { IdleTimeout: 60 } }
-      )
-    ).rejects.toThrow(/ManagedScalingPolicy declares no ComputeLimits.*AutoTerminationPolicy declares no IdleTimeout/s);
-    expect(mockSend.mock.calls.length).toBe(0);
-  });
-
-  it('still removes both policies on drift --revert, whose readback spells no policy as {}', async () => {
-    routeSend({
-      RemoveManagedScalingPolicyCommand: {},
-      RemoveAutoTerminationPolicyCommand: {},
-      DescribeClusterCommand: clusterOf('WAITING'),
-    });
+  it('still removes the policy on drift --revert, whose readback spells no policy as {}', async () => {
+    routeSend({ RemoveManagedScalingPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
     const policy = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 4 } };
     await newProvider().update(
       'MyCluster',
       CLUSTER_ID,
       RESOURCE_TYPE,
-      { ...BASE_PROPS, ManagedScalingPolicy: {}, AutoTerminationPolicy: {} },
-      { ...BASE_PROPS, ManagedScalingPolicy: policy, AutoTerminationPolicy: { IdleTimeout: 60 } },
+      { ...BASE_PROPS, ManagedScalingPolicy: {} },
+      { ...BASE_PROPS, ManagedScalingPolicy: policy },
       { desiredFromAwsReadback: true }
     );
     expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(1);
-    expect(callsOf(RemoveAutoTerminationPolicyCommand)).toHaveLength(1);
   });
 
-  it('does not refuse an unchanged unbuildable block (no new write is asked for)', async () => {
-    routeSend({ DescribeClusterCommand: clusterOf('WAITING'), ModifyClusterCommand: {} });
+  // AutoTerminationPolicy {} keeps its Remove: CloudFormation fails that update
+  // too (NotStabilized, measured), but #7683 batch 8 recorded cdkd's Remove as a
+  // deliberate DECISION row. A create with it starts with no policy (parity).
+  it('still removes the auto-termination policy for an empty block (the #7683 DECISION row)', async () => {
+    routeSend({ RemoveAutoTerminationPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
     await newProvider().update(
       'MyCluster',
       CLUSTER_ID,
       RESOURCE_TYPE,
-      { ...BASE_PROPS, AutoTerminationPolicy: {}, StepConcurrencyLevel: 5 },
-      { ...BASE_PROPS, AutoTerminationPolicy: {}, StepConcurrencyLevel: 1 }
+      { ...BASE_PROPS, AutoTerminationPolicy: {} },
+      { ...BASE_PROPS, AutoTerminationPolicy: { IdleTimeout: 3600 } }
     );
-    expect(callsOf(RemoveAutoTerminationPolicyCommand)).toHaveLength(0);
-    expect(callsOf(ModifyClusterCommand)).toHaveLength(1);
+    expect(callsOf(RemoveAutoTerminationPolicyCommand)).toHaveLength(1);
   });
 
   it('creates the cluster with no auto-termination policy for an empty block, as CloudFormation does', async () => {
@@ -1853,6 +1802,45 @@ describe('EMRClusterProvider polling + error paths', () => {
     });
     await newProvider().create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS, AutoTerminationPolicy: {} });
     expect(callsOf(RunJobFlowCommand)[0]!.input['AutoTerminationPolicy']).toEqual({ IdleTimeout: undefined });
+  });
+
+  describe.each([
+    ['ManagedScalingPolicy', 'x'],
+    ['ManagedScalingPolicy', [{ ComputeLimits: {} }]],
+    ['AutoTerminationPolicy', 'x'],
+  ])('a %s that is not an object (%j)', (key, value) => {
+    it('refuses the create before any call', async () => {
+      const error = await newProvider()
+        .create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS, [key]: value })
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+      expect(String((error as Error).message)).toContain(`${key} of EMR Cluster MyCluster is not an object`);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('refuses the update before any call', async () => {
+      routeSend({ DescribeClusterCommand: clusterOf('WAITING') });
+      const error = await newProvider()
+        .update('MyCluster', CLUSTER_ID, RESOURCE_TYPE, { ...BASE_PROPS, [key]: value }, { ...BASE_PROPS })
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect(isRefusedBeforeApplying(error, 'MyCluster')).toBe(true);
+      expect(String((error as Error).message)).toContain(`${key} is not an object`);
+    });
+
+    it('warns and launches without it on a replayed create', async () => {
+      routeSend({ RunJobFlowCommand: { JobFlowId: CLUSTER_ID }, DescribeClusterCommand: [clusterOf('WAITING')] });
+      await newProvider().create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS, [key]: value }, { replayingState: true });
+      expect(callsOf(RunJobFlowCommand)).toHaveLength(1);
+      expect(providerWarn().some((m) => m.includes('the replayed create launches without it'))).toBe(true);
+    });
   });
 
   it('still removes the policy when the whole ManagedScalingPolicy is removed', async () => {

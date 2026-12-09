@@ -49,10 +49,6 @@ import {
 import * as settle from './instance-settle-wait.js';
 import { planDeleteOnTerminationFlips } from './instance-delete-on-termination.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import {
-  guardCreditSpecificationShape,
-  guardTerminationProtectionRemoval,
-} from './instance-update-guards.js';
 
 export async function updateInstance(
   this: EC2Provider,
@@ -939,8 +935,6 @@ export function planInstanceVolumes(
 /** The {@link EC2Provider} methods this module defines. */
 export const instanceUpdateMethods = {
   updateInstance,
-  guardTerminationProtectionRemoval,
-  guardCreditSpecificationShape,
   updateInstanceSecurityProps,
   planInstanceMemberUpdates,
   planInstanceVolumes,

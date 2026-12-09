@@ -31,8 +31,8 @@
 #      deploy succeeds and warns naming the removed property and saying
 #      CloudFormation keeps it too, the live StepConcurrencyLevel stays 5 (cdkd
 #      sends no reset), and the companion tag landed.
-#   2c. Re-deploy with CDKD_TEST_EMPTY_AUTO_TERMINATION=true (issue #7946):
-#      AutoTerminationPolicy {} must be refused and the live IdleTimeout kept.
+#   2c. Re-deploy with CDKD_TEST_MALFORMED_SCALING_POLICY=true (issue #7946):
+#      a non-object ManagedScalingPolicy must be refused before any call.
 #   3. Import round-trip (issue #1090, follow-up to PR #1080 which added the
 #      provider's `import()` / `readCurrentState()`): drop ONLY the cluster
 #      row from cdkd state via `cdkd orphan <stack>/<constructPath>` (AWS
@@ -818,35 +818,35 @@ if [ "${REMOVAL_TAG_P2B}" != "yes" ]; then
 fi
 echo "    removal left in place (StepConcurrencyLevel 5) beside an applied change (tag removal=yes)"
 
-# --- Phase 2c: a declared AutoTerminationPolicy with nothing to put (issue #7946)
-# `AutoTerminationPolicy: {}` used to route to RemoveAutoTerminationPolicy and
-# delete the live policy while the deploy exited 0. CloudFormation fails that
-# update and keeps the policy (measured), so cdkd must refuse it before any
-# call: the deploy fails naming the block, and the live IdleTimeout stays 7200.
-echo "==> Phase 2c: re-deploy with AutoTerminationPolicy {} (must be refused, policy kept)"
+# --- Phase 2c: a declared ManagedScalingPolicy cdkd cannot build (issue #7946)
+# `ManagedScalingPolicy: 'not-a-policy'` used to route to
+# RemoveManagedScalingPolicy and exit 0. CloudFormation refuses it at template
+# validation, so cdkd must refuse it before any call: the deploy fails naming
+# the block, and the cluster's other settings (IdleTimeout 7200) are untouched.
+echo "==> Phase 2c: re-deploy with a non-object ManagedScalingPolicy (must be refused)"
 PHASE2C_LOG="$(mktemp)"
 set +e
-CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_EMPTY_AUTO_TERMINATION=true \
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_MALFORMED_SCALING_POLICY=true \
   node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${PHASE2C_LOG}"
 PHASE2C_RC=${PIPESTATUS[0]}
 set -e
-IDLE_P2C="$(aws emr get-auto-termination-policy --cluster-id "${CID_P2B}" --region "${REGION}" \
-  --query 'AutoTerminationPolicy.IdleTimeout' --output text 2>/dev/null || true)"
-if [ "${IDLE_P2C}" != "7200" ]; then
-  echo "FAIL [phase 2c / #7946]: expected the live AutoTerminationPolicy IdleTimeout to stay 7200, got '${IDLE_P2C}' (the declared-but-empty block removed it)" >&2
-  exit 1
-fi
 if [ "${PHASE2C_RC}" -eq 0 ]; then
-  echo "FAIL [phase 2c / #7946]: the deploy exited 0 for an AutoTerminationPolicy with no IdleTimeout; cdkd must refuse it" >&2
+  echo "FAIL [phase 2c / #7946]: the deploy exited 0 for a non-object ManagedScalingPolicy; cdkd must refuse it" >&2
   exit 1
 fi
 PHASE2C_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${PHASE2C_LOG}")"
-if ! grep -qF "AutoTerminationPolicy declares no IdleTimeout" <<<"${PHASE2C_PLAIN}"; then
-  echo "FAIL [phase 2c / #7946]: the deploy failed (exit ${PHASE2C_RC}) without the refusal naming AutoTerminationPolicy" >&2
+if ! grep -qF "ManagedScalingPolicy is not an object" <<<"${PHASE2C_PLAIN}"; then
+  echo "FAIL [phase 2c / #7946]: the deploy failed (exit ${PHASE2C_RC}) without the refusal naming ManagedScalingPolicy" >&2
   exit 1
 fi
-echo "    refused before any call; live IdleTimeout stays 7200"
+IDLE_P2C="$(aws emr get-auto-termination-policy --cluster-id "${CID_P2B}" --region "${REGION}" \
+  --query 'AutoTerminationPolicy.IdleTimeout' --output text)"
+if [ "${IDLE_P2C}" != "7200" ]; then
+  echo "FAIL [phase 2c / #7946]: the refused deploy changed the cluster (IdleTimeout '${IDLE_P2C}', expected 7200)" >&2
+  exit 1
+fi
+echo "    refused before any call; the cluster is unchanged"
 
 # --- Phase 3: import round-trip (issue #1090) ----------------------------
 # Adopt the LIVE cluster back into cdkd state after dropping its row. This is

@@ -100,6 +100,18 @@ export function createPreflight(
 
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // go-to-k/cdkd#7946: so is a policy block that is not an object; a state
+  // replay cannot edit its record, so it warns and launches without it.
+  const nonObject = nonObjectPolicyBlock(properties);
+  if (nonObject !== undefined) {
+    const text = safeMsg`${nonObject} of EMR Cluster ${logicalId} is not an object, and CloudFormation refuses it too`;
+    if (!context?.replayingState) {
+      throw markNonRetryable(
+        new ProvisioningError(text + '. The cluster was not created.', resourceType, logicalId)
+      );
+    }
+    this.logger.warn(text + '; the replayed create launches without it.');
+  }
 
   try {
     // Build the RunJobFlow input under the create's wrap so a malformed
@@ -444,52 +456,38 @@ export function toInstanceFleetConfig(
 }
 
 /**
- * The policy blocks a template can DECLARE with nothing to put
- * (go-to-k/cdkd#7946), with the member each needs and what CloudFormation
- * answers an UPDATE to such a block (us-west-2, 2026-12-10; the live policy
- * stays). A CREATE with one is CloudFormation parity: the cluster starts with
- * no policy, as it does from the `RunJobFlow` cdkd sends.
+ * Whether a DECLARED `ManagedScalingPolicy` has no `ComputeLimits`, so
+ * {@link toManagedScalingPolicy} has no policy to put (go-to-k/cdkd#7946).
+ * CloudFormation creates the cluster with no policy for such a block, but
+ * FAILS an update to it ("The input provided is null or empty", measured with
+ * `{}` and `{ScalingStrategy: DEFAULT}` in us-west-2 on 2026-12-10; the live
+ * policy stays): `update()` refuses it on a deploy, `create()` matches the
+ * create.
+ *
+ * `AutoTerminationPolicy: {}` is NOT refused: CloudFormation fails that update
+ * too (NotStabilized), but #7683 batch 8 recorded cdkd's Remove as a deliberate
+ * DECISION row (`sdk-wire-nested-removals.ts`), and a create with it is parity
+ * (the cluster starts with no policy, measured).
  */
-const UNBUILDABLE_POLICY_BLOCKS = [
-  {
-    key: 'ManagedScalingPolicy',
-    member: 'ComputeLimits',
-    usable: (block: Record<string, unknown>): boolean => !!block['ComputeLimits'],
-    cfn: '"The input provided is null or empty" (measured with {} and {ScalingStrategy: DEFAULT})',
-  },
-  {
-    key: 'AutoTerminationPolicy',
-    member: 'IdleTimeout',
-    usable: (block: Record<string, unknown>): boolean =>
-      toNumber(block['IdleTimeout']) !== undefined,
-    cfn: '"Exceeded attempts to wait" (NotStabilized; measured with {})',
-  },
-] as const;
-
-/** The declared policy blocks {@link toManagedScalingPolicy} / {@link toAutoTerminationPolicy} have nothing to send for. */
-export function unbuildablePolicyKeys(properties: Record<string, unknown>): string[] {
-  return UNBUILDABLE_POLICY_BLOCKS.filter(({ key, usable }) => {
-    const block = properties[key];
-    if (
-      block === undefined ||
-      block === null ||
-      typeof block !== 'object' ||
-      Array.isArray(block)
-    ) {
-      return false;
-    }
-    return !usable(block as Record<string, unknown>);
-  }).map(({ key }) => key);
+export function managedScalingPolicyUnbuildable(properties: Record<string, unknown>): boolean {
+  const block = properties['ManagedScalingPolicy'];
+  if (block === undefined || block === null) return false;
+  // A non-object block (CloudFormation's template validation refuses it) has
+  // nothing to put either.
+  if (typeof block !== 'object' || Array.isArray(block)) return true;
+  return !(block as Record<string, unknown>)['ComputeLimits'];
 }
 
-/** The refusal sentence for {@link unbuildablePolicyKeys}' result (fixed text: no template value). */
-export function unbuildablePolicyText(keys: readonly string[]): string {
-  return UNBUILDABLE_POLICY_BLOCKS.filter(({ key }) => keys.includes(key))
-    .map(
-      ({ key, member, cfn }) =>
-        `${key} declares no ${member}, so there is no policy to put; CloudFormation fails this update too: ${cfn}. Declare ${member}, or remove the whole ${key} to remove the policy.`
-    )
-    .join(' ');
+/**
+ * A present policy block that is not an object: `toManagedScalingPolicy` /
+ * `toAutoTerminationPolicy` would drop it from `RunJobFlow` silently, while
+ * CloudFormation's template validation refuses it (go-to-k/cdkd#7946).
+ */
+export function nonObjectPolicyBlock(properties: Record<string, unknown>): string | undefined {
+  return ['ManagedScalingPolicy', 'AutoTerminationPolicy'].find((key) => {
+    const block = properties[key];
+    return block != null && (typeof block !== 'object' || Array.isArray(block));
+  });
 }
 
 export function toManagedScalingPolicy(
@@ -502,9 +500,9 @@ export function toManagedScalingPolicy(
   // there is nothing to PutManagedScalingPolicy. On create the cluster starts
   // with no policy, as under CloudFormation (go-to-k/cdkd#7946: a
   // `{ScalingStrategy: DEFAULT}` block created a cluster with none). `update()`
-  // refuses such a block first ({@link unbuildablePolicyKeys}), so
-  // its `undefined` -> RemoveManagedScalingPolicy route serves only a REMOVED
-  // block.
+  // refuses such a block on a deploy ({@link managedScalingPolicyUnbuildable}), so its
+  // `undefined` -> RemoveManagedScalingPolicy route serves a REMOVED block, a
+  // rollback replay and `drift --revert` (where the block means no policy).
   if (!limits) return undefined;
   return {
     ComputeLimits: {
@@ -529,6 +527,7 @@ export function toAutoTerminationPolicy(
 ): AutoTerminationPolicy | undefined {
   if (!config) return undefined;
   // No IdleTimeout: the cluster starts with no policy, as under CloudFormation
-  // (go-to-k/cdkd#7946); `update()` refuses such a block first.
+  // (go-to-k/cdkd#7946, measured); an update routes to the Remove (the #7683
+  // DECISION row, see managedScalingPolicyUnbuildable).
   return { IdleTimeout: toNumber(config['IdleTimeout']) };
 }
