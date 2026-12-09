@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-08",
+  "generatedAt": "2026-12-09",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -502,6 +502,7 @@
     "AWS::DRS::ReplicationConfigurationTemplate": ["Arn"],
     "AWS::DRS::SourceNetwork": ["Arn"],
     "AWS::DSQL::Cluster": ["Identifier"],
+    "AWS::DSQL::Stream": ["Arn"],
     "AWS::DataBrew::Dataset": ["Name"],
     "AWS::DataBrew::Job": ["Name"],
     "AWS::DataBrew::Project": ["Name"],
