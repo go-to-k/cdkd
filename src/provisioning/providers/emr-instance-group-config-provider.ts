@@ -17,10 +17,7 @@ import { deployReplaceCommand } from '../../utils/pasteable-command.js';
 import { describeAwsFailure, describeAwsStatusReason } from '../../utils/aws-failure-text.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
-import {
-  toSdkConfigurations,
-  toSdkInstanceGroupAutoScalingPolicy,
-} from '../emr-configuration.js';
+import { toSdkConfigurations, toSdkInstanceGroupAutoScalingPolicy } from '../emr-configuration.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
 import { createMaskedLogSinks, maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import {

@@ -112,9 +112,7 @@ export function toSdkInstanceTypeConfigs(value: unknown): InstanceTypeConfig[] |
  * or action (an unresolved intrinsic, a malformed template) passes through as
  * it is, so AWS surfaces its own validation error.
  */
-export function toSdkInstanceGroupAutoScalingPolicy(
-  value: unknown
-): AutoScalingPolicy | undefined {
+export function toSdkInstanceGroupAutoScalingPolicy(value: unknown): AutoScalingPolicy | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value) || !Array.isArray(value['Rules'])) return value as AutoScalingPolicy;
   return {
