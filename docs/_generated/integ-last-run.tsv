@@ -224,7 +224,7 @@ elasticache-replicationgroup-getatt	2026-12-03T13:10:28Z	PASS	626	verify.sh	rc o
 elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph clean; #7208 full sweep
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-03T15:38:23Z	PASS	2105	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-emr-instance-configs	2026-12-03T19:15:51Z	PASS	2001	verify.sh	#7538 batch 11: 2e EMR Cluster Instances removal refused pre-flight (us-west-2); RED probe at 2e message; destroy 0 errors, 0 orphans
+emr-instance-configs	2026-12-09T01:43:47Z	PASS	2110	verify.sh	rc ok, orph clean
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-02T02:44:27Z	PASS	101	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
