@@ -974,6 +974,10 @@
       "MatchValueString",
       "MatchValueStringList"
     ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint": [
+      "ManagedVpcResource",
+      "SelfManagedLatticeResource"
+    ],
     "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource": [
       "EndpointIpAddressType",
       "RoutingDomain",
@@ -988,6 +992,10 @@
     "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides": [
       "Domain",
       "PrivateEndpoint"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint": [
+      "ManagedVpcResource",
+      "SelfManagedLatticeResource"
     ],
     "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource": [
       "EndpointIpAddressType",

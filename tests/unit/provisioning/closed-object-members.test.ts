@@ -75,6 +75,34 @@ describe('extractClosedObjectMembers', () => {
     });
   });
 
+  it('nothing at or below a path a map arm can fill is checked', () => {
+    const schema = {
+      properties: {
+        Either: {
+          oneOf: [
+            closed({ X: closed({ Y: str }) }),
+            { type: 'object', additionalProperties: { type: 'object' } },
+          ],
+        },
+        Kept: closed({ Z: str }),
+        // S3 `TargetObjectKeyFormat`: a typed object whose members come only
+        // from closed arms is checked against their union, and below.
+        ArmsOnly: {
+          type: 'object',
+          oneOf: [
+            { additionalProperties: false, properties: { Simple: { type: 'object' } } },
+            { additionalProperties: false, properties: { Part: closed({ Source: str }) } },
+          ],
+        },
+      },
+    };
+    expect(extractClosedObjectMembers(schema)).toEqual({
+      ArmsOnly: ['Part', 'Simple'],
+      'ArmsOnly.Part': ['Source'],
+      Kept: ['Z'],
+    });
+  });
+
   it('a recursive definition stops at its own ancestor, and depth is capped', () => {
     const schema = {
       definitions: { Node: closed({ Value: str, Child: { $ref: '#/definitions/Node' } }) },

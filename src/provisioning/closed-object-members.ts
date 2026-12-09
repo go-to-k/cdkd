@@ -23,7 +23,8 @@
  * - an object with no `properties` (free-form JSON, e.g. a policy document);
  * - a node whose `oneOf` / `anyOf` / `allOf` arms carry `properties` of their
  *   own that the node does not (an arm is only registered at the same path;
- *   an open arm opens the path, closed arms add their members).
+ *   an open arm opens the path, closed arms add their members);
+ * - anything at or below a path where a map or free-form object can sit.
  *
  * Paths are dotted and ARRAY-TRANSPARENT (`RecordSets.AliasTarget`, the
  * elements of `RecordSets` being the objects checked), like
@@ -37,6 +38,8 @@
 export const MAX_CLOSED_OBJECT_DEPTH = 12;
 
 type SchemaNode = Record<string, unknown>;
+
+const COMBINATORS = ['oneOf', 'anyOf', 'allOf'] as const;
 
 function isNode(value: unknown): value is SchemaNode {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,6 +55,8 @@ export function extractClosedObjectMembers(schema: unknown): Record<string, stri
   const definitions = isNode(schema['definitions']) ? schema['definitions'] : {};
   const closed = new Map<string, Set<string>>();
   const open = new Set<string>();
+  /** Paths where a map or free-form object can sit: nothing at or below is checked. */
+  const maps = new Set<string>();
 
   const walk = (node: unknown, path: string, depth: number, ancestors: ReadonlySet<string>) => {
     if (!isNode(node) || depth > MAX_CLOSED_OBJECT_DEPTH) return;
@@ -78,16 +83,25 @@ export function extractClosedObjectMembers(schema: unknown): Record<string, stri
       for (const [key, sub] of Object.entries(props)) {
         walk(sub, path === '' ? key : `${path}.${key}`, depth + 1, ancestors);
       }
-    } else if (types.includes('object') || pattern !== undefined || additional !== undefined) {
+    } else if (
+      pattern !== undefined ||
+      (additional !== undefined && additional !== false) ||
+      (types.includes('object') && !COMBINATORS.some((key) => Array.isArray(node[key])))
+    ) {
       // An object with no member list: free-form or a map. Its values are
-      // never walked: a map's keys are data.
+      // never walked: a map's keys are data. A struct another occurrence
+      // (a `oneOf` arm) puts here is not checked either, below it included:
+      // a value matching the map arm is valid whatever its keys. A typed
+      // object whose members come only from its combinator arms is no map:
+      // the arms decide.
       open.add(path);
+      maps.add(path);
     }
     if (isNode(node['items'])) walk(node['items'], path, depth, ancestors);
     if (Array.isArray(node['items'])) {
       for (const item of node['items']) walk(item, path, depth, ancestors);
     }
-    for (const key of ['oneOf', 'anyOf', 'allOf']) {
+    for (const key of COMBINATORS) {
       const arms = node[key];
       if (Array.isArray(arms)) for (const arm of arms) walk(arm, path, depth, ancestors);
     }
@@ -96,8 +110,9 @@ export function extractClosedObjectMembers(schema: unknown): Record<string, stri
   for (const [key, sub] of Object.entries(schema['properties'])) walk(sub, key, 1, new Set());
 
   const out: Record<string, string[]> = {};
+  const underMap = (path: string) => [...maps].some((m) => path === m || path.startsWith(`${m}.`));
   for (const path of [...closed.keys()].sort()) {
-    if (open.has(path)) continue;
+    if (open.has(path) || underMap(path)) continue;
     out[path] = [...closed.get(path)!].sort();
   }
   return out;

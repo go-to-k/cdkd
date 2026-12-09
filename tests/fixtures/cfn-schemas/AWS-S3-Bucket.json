@@ -2099,6 +2099,10 @@
       "LogFilePrefix",
       "TargetObjectKeyFormat"
     ],
+    "LoggingConfiguration.TargetObjectKeyFormat": [
+      "PartitionedPrefix",
+      "SimplePrefix"
+    ],
     "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix": [
       "PartitionDateSource"
     ],
