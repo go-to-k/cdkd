@@ -180,8 +180,11 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     );
   }
 
-  completeRequiredUpdateFields(config: Record<string, unknown>): void {
-    return completeRequiredUpdateFields.call(this, config);
+  completeRequiredUpdateFields(
+    config: Record<string, unknown>,
+    currentConfig?: Record<string, unknown>
+  ): void {
+    return completeRequiredUpdateFields.call(this, config, currentConfig);
   }
 
   convertToSdkFormat(config: Record<string, unknown>): Record<string, unknown> {
