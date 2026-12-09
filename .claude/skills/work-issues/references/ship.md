@@ -16,7 +16,7 @@ Ship from a SECOND sibling on the PR's branch while that tree holds a follow-up
 (`git -C <MAIN_CHECKOUT> worktree add <MAIN_CHECKOUT>/.claude/worktrees/<name> <branch>`),
 running BOTH the integ and the merge there. No fix brief goes to a lane whose
 tree runs an integ: queue it until `verify.sh rc=` prints (a lane's `verify.sh`
-edit voided its final run). A `src/**` fix
+edit voided its final run; "edit, but no build" held only by luck, #7683 batch 8). A `src/**` fix
 round DURING an integ edits a `--detach` sibling, never the integ's tree, not
 even commit-without-push (the marker hashes that tree's delta, not the sha its
 `dist/` ran, #6475), pushes
