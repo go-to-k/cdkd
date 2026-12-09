@@ -193,6 +193,15 @@ export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
  *   `RecordSets[].GeoLocation.<bogus>`): the CREATE failed with `Encountered
  *   unsupported property <key>` before the hosted zone was looked up.
  *
+ * Bounds: for the 91 early-validation types only the FIRST closed object was
+ * measured, and the gate extends that per-type verdict to every nested path
+ * of the type (inferred: early validation checks against the registry schema
+ * as a whole). Only ECR Repository and ECS Cluster were measured on every
+ * path. `AWS::Route53::RecordSet` and `AWS::ApiGatewayV2::Stage`, whose top
+ * level CloudFormation validates off the registry schema
+ * ({@link CFN_ACCEPTED_UNDECLARED}), have one nested path measured each; their
+ * other paths are listed for measurement in #7949, with the unmeasured types.
+ *
  * Measured NOT enforced, so never checked: `AWS::Logs::LogGroup` (`Tags[0]`)
  * and `AWS::EC2::SecurityGroup` (`SecurityGroupIngress[0]`) reached
  * CREATE_COMPLETE, an event naming the extraneous key, as their top-level keys
