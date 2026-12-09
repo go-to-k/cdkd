@@ -239,7 +239,7 @@ fi
 tenant_shape() {
   aws cloudfront get-distribution-config --id "${TENANT_ID}" --region "${REGION}" \
     --query 'DistributionConfig' --output json \
-    | jq -c '{c: .Comment, m: .ConnectionMode, s: .TenantConfig.ParameterDefinitions[0].Definition.StringSchema}'
+    | jq -cS '{c: .Comment, m: .ConnectionMode, s: .TenantConfig.ParameterDefinitions[0].Definition.StringSchema}'
 }
 TENANT_GOT=$(tenant_shape)
 TENANT_WANT='{"c":"cdkd #7911 tenant-only","m":"tenant-only","s":{"Comment":"cdkd #7911","DefaultValue":"d1","Required":false}}'

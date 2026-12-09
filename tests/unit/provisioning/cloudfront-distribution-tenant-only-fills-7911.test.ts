@@ -267,6 +267,37 @@ function memberPaths(value: unknown): Set<string> {
   return paths;
 }
 
+/**
+ * Member names the CFn-to-SDK conversion writes for a member the template
+ * DECLARES (a rename, or the `{ Quantity, Items }` wrapper): a converted path
+ * ending in one of these, or in a name the raw template spells, is the
+ * template's. Any other member the conversion adds is a fill, and must be one
+ * the live read carries.
+ */
+const CONVERSION_NAMES = new Set([
+  'Quantity',
+  'Items',
+  'CustomHeaders',
+  'OriginSslProtocols',
+  'IsIPV6Enabled',
+  'ACMCertificateArn',
+  'SSLSupportMethod',
+  'IAMCertificateId',
+]);
+
+function keyNames(value: unknown, names = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) value.forEach((v) => keyNames(v, names));
+  else if (value !== null && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      names.add(key);
+      keyNames(child, names);
+    }
+  }
+  return names;
+}
+
+const leaf = (path: string): string => path.slice(path.lastIndexOf('.') + 1).replace(/\[\]$/, '');
+
 const named = (paths: Set<string>, name: string): string[] =>
   [...paths].filter((p) => p === name || p.endsWith(`.${name}`));
 
@@ -309,10 +340,11 @@ describe('a tenant-only distribution update sends only members the live read or 
 
   it.each(CASES)('$name', async ({ next, prev }) => {
     const sent = memberPaths(await request(LIVE, next, prev));
-    const allowed = new Set([
-      ...memberPaths(LIVE),
-      ...memberPaths(provider.convertToSdkFormat(next)),
-    ]);
+    const declaredNames = keyNames(next);
+    const declared = [...memberPaths(provider.convertToSdkFormat(next))].filter(
+      (p) => declaredNames.has(leaf(p)) || CONVERSION_NAMES.has(leaf(p))
+    );
+    const allowed = new Set([...memberPaths(LIVE), ...declared]);
     expect([...sent].filter((p) => !allowed.has(p))).toEqual([]);
     for (const name of REFUSED) expect(named(sent, name)).toEqual([]);
   });

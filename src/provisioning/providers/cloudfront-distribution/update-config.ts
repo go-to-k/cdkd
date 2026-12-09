@@ -116,7 +116,9 @@ export function mergeUpdateConfig(
  * member ({@link mayFill}); what the template declares is always sent.
  *
  * A standard distribution's read returns every member, and the fills stay as
- * they are there.
+ * they are there. This decides by member, not by value: whether a multi-tenant
+ * distribution accepts a carried member's CloudFormation default (e.g. the
+ * `ViewerCertificate` reset's `MinimumProtocolVersion: TLSv1`) is not measured.
  */
 interface LiveShape {
   /** Top-level `DistributionConfig` members. */
