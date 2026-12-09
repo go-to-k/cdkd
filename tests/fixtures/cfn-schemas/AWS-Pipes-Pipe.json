@@ -1004,6 +1004,52 @@
       "MeasureValueType"
     ]
   },
+  "requiredAlternatives": {
+    "SourceParameters.ActiveMQBrokerParameters.Credentials": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "BasicAuth"
+        ]
+      ]
+    },
+    "SourceParameters.ManagedStreamingKafkaParameters.Credentials": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "ClientCertificateTlsAuth"
+        ],
+        [
+          "SaslScram512Auth"
+        ]
+      ]
+    },
+    "SourceParameters.RabbitMQBrokerParameters.Credentials": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "BasicAuth"
+        ]
+      ]
+    },
+    "SourceParameters.SelfManagedKafkaParameters.Credentials": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "BasicAuth"
+        ],
+        [
+          "ClientCertificateTlsAuth"
+        ],
+        [
+          "SaslScram256Auth"
+        ],
+        [
+          "SaslScram512Auth"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "EnrichmentParameters": "object",
     "EnrichmentParameters.HttpParameters": "object",

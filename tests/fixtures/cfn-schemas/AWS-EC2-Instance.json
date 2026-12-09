@@ -606,6 +606,21 @@
       "VolumeId"
     ]
   },
+  "requiredAlternatives": {
+    "LaunchTemplate": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "LaunchTemplateId",
+          "Version"
+        ],
+        [
+          "LaunchTemplateName",
+          "Version"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "BlockDeviceMappings": "array",
     "BlockDeviceMappings[]": "object",

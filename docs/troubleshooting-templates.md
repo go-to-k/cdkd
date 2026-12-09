@@ -15,6 +15,7 @@ On this page:
 - [An unsupported resource type](#an-unsupported-resource-type)
 - ["The following resources declare mutually exclusive properties"](#the-following-resources-declare-mutually-exclusive-properties)
 - ["The following resources declare a nested property block without a member it requires"](#the-following-resources-declare-a-nested-property-block-without-a-member-it-requires)
+- ["The following resources declare a property block that matches none, or more than one, of its alternatives"](#the-following-resources-declare-a-property-block-that-matches-none-or-more-than-one-of-its-alternatives)
 - ["Properties validation failed": a list where an object is expected, or the reverse](#properties-validation-failed-a-list-where-an-object-is-expected-or-the-reverse)
 - ["Properties validation failed": a scalar of the wrong type](#properties-validation-failed-a-scalar-of-the-wrong-type)
 - ["The following custom resources pass a secure dynamic reference"](#the-following-custom-resources-pass-a-secure-dynamic-reference)
@@ -158,6 +159,36 @@ refuses the same template, so no `--allow-*` flag overrides the refusal.
   is not refused.
 - The check covers the resource types CloudFormation enforces these lists on.
 - Array elements are named by index (`Policies[1]`).
+
+## "The following resources declare a property block that matches none, or more than one, of its alternatives"
+
+```
+The following resources declare a property block that matches none, or more than one, of its alternatives:
+  - Group (AWS::AutoScaling::AutoScalingGroup): LaunchTemplate declares none of the alternatives; declare one of: LaunchTemplateId / LaunchTemplateName
+```
+
+Some blocks take one of several alternatives, such as a launch template by
+id or by name. The block in the message declares none of them, or declares
+more than one where AWS accepts only one. CloudFormation refuses the same
+template, so no `--allow-*` flag overrides the refusal. cdkd runs the check on
+every deploy before any AWS call.
+
+Declare exactly one alternative:
+
+```typescript
+new autoscaling.CfnAutoScalingGroup(this, 'Group', {
+  // ...
+  launchTemplate: {
+    launchTemplateId: launchTemplate.ref,
+    version: launchTemplate.attrLatestVersionNumber,
+  },
+});
+```
+
+An alternative behind an unresolved intrinsic (`Fn::If`, `Ref`) counts as
+possibly declared, so the check does not refuse it. If it resolves to
+`AWS::NoValue` and leaves an Auto Scaling group's `LaunchTemplate` with no id
+or name, the provider refuses the update before changing anything.
 
 ## "Properties validation failed": a list where an object is expected, or the reverse
 

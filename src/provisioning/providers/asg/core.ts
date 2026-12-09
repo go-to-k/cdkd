@@ -134,10 +134,46 @@ export function wrapUpdateError(
 
 // ─── Helpers ──────────────────────────────────────────────────────
 
+/**
+ * Why a DECLARED `LaunchTemplate` cannot be sent, or `undefined` when it can
+ * (or is absent). go-to-k/cdkd#7942: {@link buildLaunchTemplate} has nothing
+ * to send for a block with neither `LaunchTemplateId` nor
+ * `LaunchTemplateName`, and the create / update used to omit the whole key
+ * and report success, while CloudFormation fails the update with "Exactly one
+ * of LaunchTemplateId and LaunchTemplateName must be specified" (real A/B,
+ * #7683 batch 9). The callers refuse BEFORE any AWS write; only a state
+ * replay downgrades to a warning and omits the block, since the user cannot
+ * edit a recorded value through the template.
+ *
+ * The deploy pre-flight (`required-alternatives.ts`) refuses the same template
+ * shape earlier; this guard covers what reaches the provider anyway, e.g. an
+ * `Fn::If` that resolved the id to `AWS::NoValue`.
+ */
+export function launchTemplateRefusal(properties: Record<string, unknown>): string | undefined {
+  const lt = properties['LaunchTemplate'];
+  if (lt === undefined || lt === null) return undefined;
+  if (typeof lt !== 'object' || Array.isArray(lt)) {
+    return 'LaunchTemplate is not an object';
+  }
+  const spec = lt as Record<string, unknown>;
+  if (spec['LaunchTemplateId'] == null && spec['LaunchTemplateName'] == null) {
+    return (
+      'LaunchTemplate declares neither LaunchTemplateId nor LaunchTemplateName; ' +
+      'CloudFormation refuses it too ("Exactly one of LaunchTemplateId and ' +
+      'LaunchTemplateName must be specified")'
+    );
+  }
+  return undefined;
+}
+
 export function buildLaunchTemplate(
   this: ASGProvider,
   properties: Record<string, unknown>
 ): LaunchTemplateSpecification | undefined {
+  // Only an UNUSABLE block reaches the `undefined` return below, and only on
+  // a state replay: every other caller refuses it first
+  // ({@link launchTemplateRefusal}).
+  if (launchTemplateRefusal(properties) !== undefined) return undefined;
   const lt = properties['LaunchTemplate'] as
     | { LaunchTemplateId?: string; LaunchTemplateName?: string; Version?: string | number }
     | undefined;

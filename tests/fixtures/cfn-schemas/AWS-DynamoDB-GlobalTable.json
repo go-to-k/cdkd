@@ -702,6 +702,41 @@
       "TargetValue"
     ]
   },
+  "requiredAlternatives": {
+    "GlobalSecondaryIndexes.WarmThroughput": {
+      "kind": "anyOf",
+      "arms": [
+        [
+          "ReadUnitsPerSecond"
+        ],
+        [
+          "WriteUnitsPerSecond"
+        ]
+      ]
+    },
+    "Replicas.ReplicaStreamSpecification": {
+      "kind": "anyOf",
+      "arms": [
+        [
+          "ResourcePolicy"
+        ],
+        [
+          "Tags"
+        ]
+      ]
+    },
+    "WarmThroughput": {
+      "kind": "anyOf",
+      "arms": [
+        [
+          "ReadUnitsPerSecond"
+        ],
+        [
+          "WriteUnitsPerSecond"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AttributeDefinitions": "array",
     "AttributeDefinitions[]": "object",

@@ -340,6 +340,19 @@
       "Value"
     ]
   },
+  "requiredAlternatives": {
+    "DefaultActions.AuthenticateOidcConfig": {
+      "kind": "anyOf",
+      "arms": [
+        [
+          "ClientSecret"
+        ],
+        [
+          "UseExistingClientSecret"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AlpnPolicy": "array",
     "Certificates": "array",

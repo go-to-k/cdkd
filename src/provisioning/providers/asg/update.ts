@@ -24,6 +24,7 @@ import { zoneMembers } from './shared.js';
 import { ignoresUnmodifiedGroupSize } from './update-policy.js';
 import { runInstanceRefresh, runningRefreshOf, selectInstanceRefresh } from './instance-refresh.js';
 import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
+import { launchTemplateRefusal } from './core.js';
 
 /**
  * The `context` parameter is read for ONE thing today: `maskSecrets` (issue
@@ -142,6 +143,27 @@ export async function update(
       'AutoScalingGroupName is immutable on AWS — UpdateAutoScalingGroup does not accept a new name; the name is fixed at creation. ' +
         remedy
     );
+  }
+  // go-to-k/cdkd#7942: a declared LaunchTemplate with nothing to send used to
+  // be omitted from the request while the update reported success. Refused
+  // before any write; a state replay (whose record the user cannot edit)
+  // warns and keeps the live launch template, the pre-fix outcome, now said.
+  const launchTemplateProblem = launchTemplateRefusal(properties);
+  if (launchTemplateProblem !== undefined) {
+    const text = `${launchTemplateProblem} on AutoScalingGroup ${logicalId}`;
+    if (context?.replayingState !== true) {
+      throw markRefusedBeforeApplying(
+        markNonRetryable(
+          new ProvisioningError(
+            `Failed to update AutoScalingGroup ${logicalId}: ${text}. Nothing was changed.`,
+            resourceType,
+            logicalId,
+            physicalId
+          )
+        )
+      );
+    }
+    this.logger.warn(`${text}; the replay sends no LaunchTemplate and the live one stays.`);
   }
   // go-to-k/cdkd#6437: the instance refresh `AutoScalingRollingUpdate` /
   // `AutoScalingInstanceRefresh` asks for (only under `--update-policy`, or a
