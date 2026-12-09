@@ -55,7 +55,8 @@ async function describe(
       new DescribeNetworkInterfacesCommand({ Filters: filters, NextToken: nextToken })
     );
     out.push(...(resp.NetworkInterfaces ?? []));
-    nextToken = resp.NextToken;
+    // A repeated token would loop forever.
+    nextToken = resp.NextToken === nextToken ? undefined : resp.NextToken;
   } while (nextToken);
   return out;
 }
@@ -82,28 +83,31 @@ export async function cleanupLambdaEnisInScope(
 ): Promise<void> {
   const where = { Name: scope.name, Values: [scope.id] };
   const found = new Map<string, string>();
-  try {
-    for (const ni of await describe(ec2, [
-      where,
-      { Name: 'description', Values: [LAMBDA_VPC_ENI_DESCRIPTION_GLOB] },
-    ])) {
-      if (ni.NetworkInterfaceId) found.set(ni.NetworkInterfaceId, ni.Status ?? 'unknown');
+  // Each listing on its own: a throttled one must not cost the other's deletes.
+  const list = async (
+    filters: Array<{ Name: string; Values: string[] }>,
+    keep: (ni: NetworkInterface) => boolean
+  ): Promise<void> => {
+    try {
+      for (const ni of await describe(ec2, [where, ...filters])) {
+        if (ni.NetworkInterfaceId && keep(ni)) {
+          found.set(ni.NetworkInterfaceId, ni.Status ?? 'unknown');
+        }
+      }
+    } catch (err) {
+      logger.debug(
+        safeMsg`${label}: DescribeNetworkInterfaces failed for ${scope.id}: ${describeAwsFailure(err).detail}`
+      );
     }
-    for (const ni of await describe(ec2, [
-      where,
+  };
+  await list([{ Name: 'description', Values: [LAMBDA_VPC_ENI_DESCRIPTION_GLOB] }], () => true);
+  await list(
+    [
       { Name: 'status', Values: ['available'] },
       { Name: 'requester-id', Values: ['*:eni-provisioning-session'] },
-    ])) {
-      if (ni.NetworkInterfaceId && isStrandedLambdaProvisionedEni(ni)) {
-        found.set(ni.NetworkInterfaceId, ni.Status ?? 'unknown');
-      }
-    }
-  } catch (err) {
-    logger.debug(
-      safeMsg`${label}: DescribeNetworkInterfaces failed for ${scope.id}: ${describeAwsFailure(err).detail}`
-    );
-    return;
-  }
+    ],
+    isStrandedLambdaProvisionedEni
+  );
   await Promise.all(
     [...found].map(async ([id, status]) => {
       try {

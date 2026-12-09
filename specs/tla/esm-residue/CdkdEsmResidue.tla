@@ -37,6 +37,10 @@
               by Lambda's provisioning session, lambda-eni-cleanup.ts:38),
               then sleep and retry, SgBudget attempts (security-group.ts:451,
               10 on main; 6 here covers 2 * Bound ticks of AWS windows).
+              Assumed: that budget (~225 s of sleeps on main) outlasts the MSK
+              late release (~210 s measured), a thin margin; an in-stack MSK
+              cluster's group is deleted only after the cluster, minutes
+              later, so it is not reached in practice.
               The subnet's delete runs the same cleanup
               (subnet-attributes.ts cleanupSubnetLambdaEnis); one group
               stands for both.

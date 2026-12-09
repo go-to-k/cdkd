@@ -198,4 +198,24 @@ describe('Lambda ENI cleanup on a security group / subnet delete (#7934)', () =>
       if (!ni.expectDeleted) expect(attempted.has(ni.NetworkInterfaceId), ni.why).toBe(false);
     }
   });
+
+  it('a throttled listing does not cost the other listing its deletes', async () => {
+    wire(() => live.has(POPULATION[0]!.NetworkInterfaceId!));
+    const base = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation((cmd: unknown) => {
+      if (
+        cmd instanceof DescribeNetworkInterfacesCommand &&
+        (cmd.input.Filters ?? []).some((f) => f.Name === 'description')
+      ) {
+        return Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'RequestLimitExceeded' }));
+      }
+      return base(cmd);
+    });
+    const done = new EC2Provider().delete('X', SG, 'AWS::EC2::SecurityGroup', undefined, {
+      expectedRegion: 'us-east-1',
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(done).resolves.toBeUndefined();
+    expect(deleted).toContain(POPULATION[0]!.NetworkInterfaceId);
+  });
 });

@@ -141,14 +141,18 @@ echo "==> Pre-run cleanup"; cleanup
 # returns explicitly.
 deploy_and_wait_for_eni() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || return 1
-  SG="$(stack_sg)"
-  case "${SG}" in
-    sg-?*) ;;
-    *) echo "FAIL: the stack's security group was not found (read '${SG}')" >&2; exit 1 ;;
-  esac
   UUID="$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'EventSourceMappings[0].UUID' --output text)" || return 1
   [ -n "${UUID}" ] && [ "${UUID}" != "None" ] || { echo "FAIL: no event source mapping on ${FN}" >&2; exit 1; }
+  # The group THIS deploy's mapping names (a stale same-description group from
+  # an earlier failed run cannot be picked).
+  SG="$(aws lambda get-event-source-mapping --uuid "${UUID}" --region "${REGION}" \
+    --query "SourceAccessConfigurations[?Type=='VPC_SECURITY_GROUP'].URI | [0]" --output text)" || return 1
+  SG="${SG#security_group:}"
+  case "${SG}" in
+    sg-?*) ;;
+    *) echo "FAIL: the mapping names no security group (read '${SG}')" >&2; exit 1 ;;
+  esac
   ENI=""
   for _ in $(seq 1 36); do
     ENI="$(mapping_enis "${SG}" | awk 'NR==1{print $1}')"

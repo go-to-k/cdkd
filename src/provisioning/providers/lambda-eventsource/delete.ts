@@ -37,6 +37,17 @@ export const IN_USE_POLL_INTERVAL_MS = 3_000;
 export const DELETE_GONE_POLL_INTERVAL_MS = 3_000;
 export const DELETE_GONE_MAX_WAIT_MS = 15 * 60_000;
 
+/**
+ * The gone wait's cap: {@link DELETE_GONE_MAX_WAIT_MS}, and under an explicit
+ * `--resource-timeout` what is left of its half after the settle wait spent
+ * `spentMs` of it, so the two waits together never outlast the deadline.
+ */
+export function goneWaitBudgetMs(resourceType: string, spentMs: number): number {
+  const userTimeoutMs = resolvedResourceTimeoutMs(resourceType);
+  if (userTimeoutMs === undefined) return DELETE_GONE_MAX_WAIT_MS;
+  return Math.max(0, Math.min(DELETE_GONE_MAX_WAIT_MS, userTimeoutMs / 2 - spentMs));
+}
+
 /** What the warning says an early stop leaves behind. */
 export const DELETE_GONE_CONSEQUENCE =
   'Lambda finishes the delete on its side. Until it does, a mapping in a VPC keeps its network ' +
@@ -169,6 +180,7 @@ export async function deleteImpl(
       throw error;
     }
 
+    const startedAt = Date.now();
     await deleteWhenSettled.call(this, logicalId, physicalId, resourceType);
     // go-to-k/cdkd#7934: the delete returns with the mapping `Deleting`, as
     // CloudFormation's handler does not: it reports the delete complete only
@@ -189,7 +201,9 @@ export async function deleteImpl(
       // AWS's read-failure text can quote the function's name.
       logger: this.operationSinks(context?.maskSecrets, properties ?? {}),
       pollIntervalMs: DELETE_GONE_POLL_INTERVAL_MS,
-      maxWaitMs: DELETE_GONE_MAX_WAIT_MS,
+      // One half of an explicit --resource-timeout for both waits: the settle
+      // wait above may already have spent part of it.
+      maxWaitMs: goneWaitBudgetMs(resourceType, Date.now() - startedAt),
     });
     this.logger.debug(`Successfully deleted event source mapping ${logicalId}`);
   } catch (error) {

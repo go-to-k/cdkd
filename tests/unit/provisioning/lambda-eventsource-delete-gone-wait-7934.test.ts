@@ -37,8 +37,13 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { LambdaEventSourceMappingProvider } from '../../../src/provisioning/providers/lambda-eventsource-provider.js';
 import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
+import {
   DELETE_GONE_MAX_WAIT_MS,
   DELETE_GONE_POLL_INTERVAL_MS,
+  goneWaitBudgetMs,
 } from '../../../src/provisioning/providers/lambda-eventsource/delete.js';
 import {
   classifyEventSourceFromProperties,
@@ -177,5 +182,17 @@ describe('LambdaEventSourceMappingProvider.delete waits until the mapping is gon
       provider.delete('Esm', UUID, TYPE, CASES[0]!.properties, { expectedRegion: 'us-east-1' })
     ).resolves.toBeUndefined();
     expect(sentOf(GetEventSourceMappingCommand)).toBe(2);
+  });
+
+  it('shares one half of an explicit --resource-timeout between the settle and gone waits', () => {
+    setResolvedResourceTimeouts({ globalMs: 60_000 });
+    try {
+      expect(goneWaitBudgetMs(TYPE, 0)).toBe(30_000);
+      expect(goneWaitBudgetMs(TYPE, 25_000)).toBe(5_000);
+      expect(goneWaitBudgetMs(TYPE, 40_000)).toBe(0);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
+    expect(goneWaitBudgetMs(TYPE, 25_000)).toBe(DELETE_GONE_MAX_WAIT_MS);
   });
 });
