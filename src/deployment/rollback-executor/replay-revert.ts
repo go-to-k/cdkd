@@ -747,7 +747,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       logger,
       isInterrupted,
       secrets,
-      mask
+      mask,
+      ctx.logOnlyNeedlesFor?.(op.logicalId)
     )
   );
   // go-to-k/cdkd#4434: the record now takes the attributes `update()` returned,

@@ -58,6 +58,7 @@ import { RESOURCE_NOT_FOUND } from '../../../../src/types/resource.js';
 import { createdBeforeFailure } from '../../../../src/provisioning/auxiliary-failure.js';
 import { isInterruptedWaitError } from '../../../../src/provisioning/interrupt-watch.js';
 import { isMarkedNotGone } from '../../../../src/provisioning/not-gone.js';
+import { settleUnsettledPrevious } from '../../../../src/deployment/unsettled-convergence.js';
 
 const TYPE = 'AWS::Connect::Instance';
 const ID = '11111111-2222-3333-4444-555555555555';
@@ -516,11 +517,89 @@ describe('ConnectInstanceProvider', () => {
       expect(sentOf(TagResourceCommand)[0]?.input).toEqual({ resourceArn: ARN, tags: { a: '2' } });
     });
 
-    it('leaves a removed attribute at its live value, with a warning', async () => {
+    // go-to-k/cdkd#7901: CloudFormation writes `false` for a member removed while the block stays.
+    const removable = Object.keys(CONNECT_INSTANCE_ATTRIBUTE_TYPES).filter(
+      (key) => key !== 'InboundCalls' && key !== 'OutboundCalls'
+    );
+    it.each(removable.flatMap((key) => [true, false].map((was) => [key, was] as const)))(
+      'resets a removed %s (was %s) to false',
+      async (key, was) => {
+        mockSend.mockResolvedValue({});
+        await provider.update(
+          'Inst',
+          ARN,
+          TYPE,
+          baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } }),
+          baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, [key]: was } })
+        );
+        expect(sentOf(UpdateInstanceAttributeCommand).map((c) => c.input)).toEqual([
+          { InstanceId: ID, AttributeType: CONNECT_INSTANCE_ATTRIBUTE_TYPES[key], Value: 'false' },
+        ]);
+      }
+    );
+
+    it('resets every removed member at once, beside a changed one', async () => {
       mockSend.mockResolvedValue({});
-      await provider.update('Inst', ARN, TYPE, baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } }), baseProps());
-      expect(sentOf(UpdateInstanceAttributeCommand)).toHaveLength(0);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ContactflowLogs'));
+      await provider.update(
+        'Inst',
+        ARN,
+        TYPE,
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } }),
+        baseProps({ Attributes: Object.fromEntries(Object.keys(CONNECT_INSTANCE_ATTRIBUTE_TYPES).map((k) => [k, true])) })
+      );
+      const sent = sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`);
+      expect(sent.sort()).toEqual(removable.map((k) => `${CONNECT_INSTANCE_ATTRIBUTE_TYPES[k]}=false`).sort());
+    });
+
+    // A rollback revert runs the diff backward: the "removed" member is one the FAILED deploy added.
+    describe('a member the failed deploy added, on a rollback revert', () => {
+      const restored = baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } });
+      const failed = baseProps({
+        Attributes: { InboundCalls: true, OutboundCalls: false, ContactLens: true, ContactflowLogs: false },
+      });
+      it.each([
+        ['the pre-deploy reading differs: put it back', { ContactLens: false, ContactflowLogs: true }, ['CONTACT_LENS=false', 'CONTACTFLOW_LOGS=true']],
+        ['the pre-deploy reading equals the failed value: send nothing', { ContactLens: true, ContactflowLogs: false }, []],
+        ['one member read, the other not', { ContactLens: false }, ['CONTACT_LENS=false']],
+      ])('%s', async (_label, observed, sent) => {
+        mockSend.mockResolvedValue({});
+        await provider.update('Inst', ARN, TYPE, restored, failed, {
+          replayingState: true,
+          restoredObservedProperties: { Attributes: { InboundCalls: true, OutboundCalls: false, ...observed } },
+        });
+        expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual(sent);
+      });
+
+      it.each([
+        ['no snapshot', undefined],
+        ['no Attributes in the snapshot', {}],
+        ['a redacted Attributes', { Attributes: '***' }],
+        ['non-boolean members', { Attributes: { ContactLens: '***', ContactflowLogs: 'true' } }],
+      ])('sends nothing and warns with %s', async (_label, snapshot) => {
+        mockSend.mockResolvedValue({});
+        await provider.update('Inst', ARN, TYPE, restored, failed, {
+          replayingState: true,
+          restoredObservedProperties: snapshot as Record<string, unknown> | undefined,
+        });
+        expect(sentOf(UpdateInstanceAttributeCommand)).toHaveLength(0);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('ContactLens, ContactflowLogs'));
+      });
+    });
+
+    it('resets no member a drift --revert baseline lacks, writing only the drifted one', async () => {
+      mockSend.mockResolvedValue({});
+      // The baseline never read ContactLens; AWS reports it on now. ContactflowLogs drifted to false.
+      await provider.update(
+        'Inst',
+        ARN,
+        TYPE,
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true } }),
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: false, ContactLens: true } }),
+        { desiredFromAwsReadback: true }
+      );
+      expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual([
+        'CONTACTFLOW_LOGS=true',
+      ]);
     });
 
     it('sends nothing when nothing changed', async () => {
@@ -547,6 +626,96 @@ describe('ConnectInstanceProvider', () => {
       expect(sentOf(TagResourceCommand)[0]?.input).toEqual({ resourceArn: ARN, tags: { a: '1' } });
       expect(markUnsettled).toHaveBeenCalledWith('Attributes');
       expect(markUnsettled).toHaveBeenCalledWith('Tags');
+    });
+
+    // The engine's convergence (#5380) makes the live read the previous side of an unsettled key.
+    describe('an unsettled Attributes retry, through the engine convergence', () => {
+      const allOn = Object.values(CONNECT_INSTANCE_ATTRIBUTE_TYPES).map((t) => ({ AttributeType: t, Value: 'true' }));
+      const desired = baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } });
+      async function retry(recorded: Record<string, unknown>, attempted?: string[]): Promise<string[]> {
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DescribeInstanceCommand) return Promise.resolve({ Instance: { Arn: ARN } });
+          if (cmd instanceof ListInstanceAttributesCommand) return Promise.resolve({ Attributes: allOn });
+          return Promise.resolve({});
+        });
+        const unsettledItems = attempted && new Map([['Attributes', new Set(attempted)]]);
+        const previous = await settleUnsettledPrevious({
+          provider,
+          physicalId: ARN,
+          logicalId: 'Inst',
+          resourceType: TYPE,
+          recordedProperties: recorded,
+          names: new Set(['Attributes']),
+          previous: recorded,
+          desired,
+          ...(unsettledItems && { attemptedItems: unsettledItems }),
+        });
+        mockSend.mockClear();
+        await provider.update('Inst', ARN, TYPE, desired, previous, {
+          unsettledProperties: new Set(['Attributes']),
+          ...(unsettledItems && { unsettledItems }),
+        });
+        return sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`);
+      }
+
+      it('resets no member that neither bag declares and no attempt wrote, though AWS reports all on', async () => {
+        expect(await retry(baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } }))).toEqual([
+          'INBOUND_CALLS=true',
+          'OUTBOUND_CALLS=true',
+        ]);
+      });
+
+      it('resets a member the record declared and the template dropped', async () => {
+        expect(await retry(baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true, ContactLens: true } }))).toEqual([
+          'INBOUND_CALLS=true',
+          'OUTBOUND_CALLS=true',
+          'CONTACT_LENS=false',
+        ]);
+      });
+
+      it('resets a member only the failed attempt wrote, as a removal of what it declared', async () => {
+        expect(await retry(baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } }), ['ContactflowLogs'])).toEqual([
+          'INBOUND_CALLS=true',
+          'OUTBOUND_CALLS=true',
+          'CONTACTFLOW_LOGS=false',
+        ]);
+      });
+
+      it('reads every live member for a name set without Attributes', async () => {
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DescribeInstanceCommand) return Promise.resolve({ Instance: { Arn: ARN } });
+          if (cmd instanceof ListInstanceAttributesCommand) return Promise.resolve({ Attributes: allOn });
+          return Promise.resolve({});
+        });
+        const live = await provider.readUnsettled(ARN, 'Inst', TYPE, new Set(['Tags']), baseProps(), desired);
+        expect(Object.keys((live as Record<string, Record<string, unknown>>)['Attributes']!)).toHaveLength(14);
+      });
+
+      it('throws, never omits Attributes, when the live read fails', async () => {
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DescribeInstanceCommand) return Promise.resolve({ Instance: { Arn: ARN } });
+          return Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
+        });
+        await expect(provider.readUnsettled(ARN, 'Inst', TYPE, new Set(['Attributes']), baseProps(), desired)).rejects.toThrow(
+          'denied'
+        );
+      });
+
+      it('records each resolved write with markAttempted, and not a failed one', async () => {
+        mockSend.mockResolvedValueOnce({}).mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
+        const markAttempted = vi.fn();
+        await expect(
+          provider.update(
+            'Inst',
+            ARN,
+            TYPE,
+            baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true, ContactLens: true } }),
+            baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } }),
+            { markAttempted }
+          )
+        ).rejects.toThrow();
+        expect(markAttempted.mock.calls).toEqual([['Attributes', ['ContactflowLogs']]]);
+      });
     });
 
     it('marks Attributes unsettled before an attribute write', async () => {
@@ -582,9 +751,10 @@ describe('ConnectInstanceProvider', () => {
         ARN,
         TYPE,
         baseProps({ Attributes: { InboundCalls: 'maybe', OutboundCalls: true, ContactflowLogs: true } }),
-        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true } }),
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true, ContactLens: true } }),
         ctx
       );
+      // Read only in part: ContactLens, absent here, is not reset either.
       expect(sentOf(UpdateInstanceAttributeCommand).map((c) => c.input)).toEqual([
         { InstanceId: ID, AttributeType: 'OUTBOUND_CALLS', Value: 'true' },
       ]);

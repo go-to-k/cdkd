@@ -7335,6 +7335,7 @@
         "replacement-fanout",
         "replacement-immutable-name",
         "scheduled-task",
+        "schema-scalar-coerce",
         "ssm-secure-dynamic-ref"
       ],
       "signals": {
@@ -7392,6 +7393,10 @@
         ],
         "scheduled-task": [
           "l2"
+        ],
+        "schema-scalar-coerce": [
+          "l1",
+          "literal"
         ],
         "ssm-secure-dynamic-ref": [
           "l1"
@@ -10177,6 +10182,7 @@
         "rollback-same-id-recreate",
         "route53",
         "scheduled-task",
+        "schema-scalar-coerce",
         "sdk-to-cc-autoroute",
         "secret-derived-immutable-names",
         "stepfunctions-logging",
@@ -10351,6 +10357,9 @@
           "l2"
         ],
         "scheduled-task": [
+          "l2"
+        ],
+        "schema-scalar-coerce": [
           "l2"
         ],
         "sdk-to-cc-autoroute": [
@@ -11929,6 +11938,7 @@
         "s3-subconfig-removal",
         "schedule-group-rename-rollback",
         "scheduler-custom-group",
+        "schema-scalar-coerce",
         "schema-v11-to-v12-migration",
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
@@ -12354,6 +12364,10 @@
         ],
         "scheduler-custom-group": [
           "l2"
+        ],
+        "schema-scalar-coerce": [
+          "l1",
+          "literal"
         ],
         "schema-v11-to-v12-migration": [
           "l1"

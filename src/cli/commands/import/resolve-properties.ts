@@ -34,6 +34,7 @@ import {
 import { positionImportedNoEcho } from './noecho-position.js';
 import type { NoEchoImportInput } from './noecho-position.js';
 import { ObservedBaselineRefusals } from './types.js';
+import { convertScalars, numberParameterText } from '../../../deployment/scalar-coerce.js';
 
 /**
  * The same template with its `Parameters` section narrowed to the entries that
@@ -473,10 +474,25 @@ export async function resolveImportedProperties(
     const unresolvedProperties = resource.properties ?? {};
     let threw = false;
     try {
-      const resolved = (await resolver.resolve(unresolvedProperties, {
+      // go-to-k/cdkd#7896: recorded in the schema's scalar types, as a deploy
+      // records them and AWS reports them, so `cdkd drift` compares like with
+      // like. A key a secret served stays as resolved (the redaction below
+      // finds it by its text); an unconvertible value stays as written.
+      const resolvedAsWritten = (await resolver.resolve(unresolvedProperties, {
         ...baseContext,
         recordedSecretValues,
       })) as Record<string, unknown>;
+      const resolved = (
+        await convertScalars(resource.resourceType, resolvedAsWritten, {
+          secretCorpora: [recordedSecretValues],
+          // Import binds no supplied parameter: each `Number` one is its Default.
+          numberParameters: {
+            template: unresolvedProperties,
+            text: numberParameterText(template, undefined),
+            conditions,
+          },
+        })
+      ).properties;
       // CLAIMED same-generation (issue #2745): a 1-3 character secret embedded
       // in a leaf sits below the value scan's needle floor, and the span arms
       // write it as its token only on a bag whose provenance is proven. This

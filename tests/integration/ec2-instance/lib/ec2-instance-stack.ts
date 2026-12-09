@@ -320,6 +320,12 @@ export class Ec2InstanceStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    // go-to-k/cdkd#7905 (verify.sh Phases 1g1-1g3): `false` turns /dev/sdf's
+    // DeleteOnTermination off in place; `remove` then drops the member (Ebs
+    // kept) and adds a marker tag. CloudFormation fails that update and keeps
+    // `false`; cdkd used to send `true`. Unset declares `true` again, so the
+    // destroy deletes the volume.
+    const dot7905 = process.env.CDKD_TEST_DOT_7905;
     const publicInstance = new ec2.CfnInstance(this, 'PublicInstance', {
       imageId: ami,
       instanceType: 't3.nano',
@@ -341,7 +347,10 @@ export class Ec2InstanceStack extends cdk.Stack {
       hibernationOptions: { configured: true },
       // Issue #5630: both block-device volumes must carry this tag.
       propagateTagsToVolumeOnCreation: true,
-      tags: [{ key: 'Cdkd5630Propagate', value: 'volume-tag' }],
+      tags: [
+        { key: 'Cdkd5630Propagate', value: 'volume-tag' },
+        ...(dot7905 === 'remove' ? [{ key: 'Cdkd7905Refused', value: 'must-not-land' }] : []),
+      ],
       blockDeviceMappings: [
         {
           deviceName: '/dev/xvda',
@@ -355,7 +364,7 @@ export class Ec2InstanceStack extends cdk.Stack {
             volumeType: 'gp3',
             volumeSize: 8,
             iops: 3500,
-            deleteOnTermination: true,
+            ...(dot7905 === 'remove' ? {} : { deleteOnTermination: dot7905 !== 'false' }),
           },
         },
       ],

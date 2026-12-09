@@ -1,4 +1,5 @@
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
+import { coerceResolvedProperties } from './coerce-resolved.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import {
   currentNameGeneration,
@@ -155,10 +156,15 @@ export async function provisionCreate(
   );
   if (noEchoOverrides !== undefined) context.noEchoAttributeOverrides = noEchoOverrides;
   printNestedStackReadsOnly(context, resourceType, secretNameBagFor(engine.secretsRun, logicalId));
-  const resolvedProps = (await engine.resolver.resolve(desiredProps, context)) as Record<
-    string,
-    unknown
-  >;
+  // go-to-k/cdkd#7896: in the schema's scalar types, as CloudFormation sends them.
+  const resolvedProps = await coerceResolvedProperties(
+    engine,
+    logicalId,
+    resourceType,
+    (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>,
+    context.recordedSecretValues,
+    { template, desiredProps }
+  );
   // go-to-k/cdkd#3869: the name this deploy resolved, registered before the
   // provider creates (and prints) it; there is no physical id yet.
   noteSecretNamedRecord(engine.secretsRun, logicalId, { resourceType, properties: resolvedProps });

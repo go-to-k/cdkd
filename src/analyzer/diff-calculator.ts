@@ -1,4 +1,5 @@
 import type { CloudFormationTemplate, TemplateResource } from '../types/resource.js';
+import type { DiffScalarConversion } from '../deployment/scalar-coerce.js';
 import type {
   StackState,
   ChangeType,
@@ -102,7 +103,8 @@ export class DiffCalculator {
     readProvenance?: ReadProvenanceSources,
     forcedNestedChildRuns?: ReadonlySet<string>,
     updatePolicy?: boolean,
-    prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>
+    prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>,
+    scalarConversion?: DiffScalarConversion
   ): Promise<Map<string, ResourceChange>> {
     return calculateDiff.call(
       this,
@@ -120,7 +122,8 @@ export class DiffCalculator {
       readProvenance,
       forcedNestedChildRuns,
       updatePolicy,
-      prefixRenames
+      prefixRenames,
+      scalarConversion
     );
   }
 

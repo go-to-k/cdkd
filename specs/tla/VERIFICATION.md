@@ -233,7 +233,7 @@ To add a model (the journal is the worked example):
 | src area | Verification files |
 |---|---|
 | `src/deployment/deploy-engine/execute*`, `deploy-flow*`, `src/state/**` (journal, ledger, record) | `journal-crash-consistency-pbt`, `journal-mbt`, `journal-trace`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
-| `src/deployment/dag-executor.ts`, `src/deployment/deploy-engine/create.ts` and `execute/provision-node.ts` (`dag-mbt`'s S10w replays the post-create window, create.ts:448, :458) | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
+| `src/deployment/dag-executor.ts`, `src/deployment/deploy-engine/create.ts` and `execute/provision-node.ts` (`dag-mbt`'s S10w replays the post-create window, create.ts:454, :464) | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
 | `src/deployment/rollback-executor/**`, `src/cli/commands/rollback/**` | `deploy-traits-pbt`, `traits-mbt`, `segments-mbt`, `rollback-replay-order-pbt`, `journal-mbt` |
 | `src/state/lock-manager*` | `lock-trace` (then `run.sh trace`) |
 | a provider's create / delete retry or refusal | `deploy-traits-pbt`, `traits-mbt` |

@@ -15,10 +15,6 @@ import { ConnectInstanceProvider } from '../../../src/provisioning/providers/con
  * `DescribeInstance` answers ACTIVE, so the create's waits read once.
  */
 
-// Not a gap: a removed Attributes member keeps its live value (warned), since
-// the type documents no value to reset it to.
-const ATTRIBUTE_KEPT_ON_REMOVAL =
-  'a removed Attributes member keeps its live value; the type documents no default to reset it to';
 const ATTRIBUTES_REQUIRED: Throw = {
   why: 'Attributes is required by the schema',
   says: /Attributes of Connect instance L is required/,
@@ -78,22 +74,7 @@ export const CASES_CONNECT: TypeCase[] = [
           },
           Tags: [{ Key: 'k', Value: 'v' }],
         },
-        expectedSilent: Object.fromEntries(
-          [
-            'AutoMuteAgentOnHold',
-            'AutoResolveBestVoices',
-            'ContactLens',
-            'ContactflowLogs',
-            'EarlyMedia',
-            'EnhancedChatMonitoring',
-            'EnhancedContactMonitoring',
-            'HighVolumeOutBound',
-            'MessageStreaming',
-            'MultiPartyChatConference',
-            'MultiPartyConference',
-            'UseCustomTTSVoices',
-          ].map((key) => [`update-remove:Attributes.${key}`, ATTRIBUTE_KEPT_ON_REMOVAL])
-        ),
+        // A removed optional Attributes member is reset to false (#7901), so no removal is silent.
         expectedRemovalThrows: {
           'create:IdentityManagementType': TYPE_REQUIRED,
           ...Object.fromEntries(
