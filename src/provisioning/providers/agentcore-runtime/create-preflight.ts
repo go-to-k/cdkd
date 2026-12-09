@@ -3,6 +3,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import type { AgentCoreRuntimeProvider } from '../agentcore-runtime-provider.js';
 import { desiredRuntimeTags } from './shared.js';
+import { refuseEmptyRuntimeStructs } from './empty-structs.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -15,7 +16,7 @@ export function createPreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  _context?: CreateContext
+  context?: CreateContext
 ): { agentRuntimeName: string; roleArn: string; desiredTags: CfnTagEntry[] } {
   const agentRuntimeName = properties['AgentRuntimeName'] as string;
   if (!agentRuntimeName) {
@@ -33,5 +34,15 @@ export function createPreflight(
 
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = desiredRuntimeTags(properties['Tags'], resourceType, logicalId);
+  // go-to-k/cdkd#7921: an empty struct CloudFormation refuses. A state
+  // replay warns and sends what the record was deployed with.
+  refuseEmptyRuntimeStructs(
+    properties,
+    resourceType,
+    logicalId,
+    undefined,
+    context?.replayingState === true ? 'replay' : 'template',
+    (message) => this.logger.warn(message)
+  );
   return { agentRuntimeName, roleArn, desiredTags };
 }

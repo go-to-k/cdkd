@@ -38,6 +38,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { pascalToCamelCaseKeys, camelToPascalCaseKeys } from './agentcore-case-convert.js';
+import { refuseEmptyRuntimeStructs, runtimeBagSource } from './agentcore-runtime/empty-structs.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -568,6 +569,15 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
 
     // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     desiredRuntimeTags(properties['Tags'], resourceType, logicalId, physicalId);
+    // go-to-k/cdkd#7921: an empty struct CloudFormation refuses, before any call.
+    refuseEmptyRuntimeStructs(
+      properties,
+      resourceType,
+      logicalId,
+      physicalId,
+      runtimeBagSource(context),
+      (m) => this.logger.warn(m)
+    );
     const mask = maskerOrIdentity(context?.maskSecrets);
 
     try {
