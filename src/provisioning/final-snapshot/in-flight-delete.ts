@@ -1,4 +1,5 @@
 import { CdkdError } from '../../utils/error-handler.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import {
   PRE_DELETE_SNAPSHOT_POLL_INTERVAL_MS,
   PRE_DELETE_SNAPSHOT_TIMEOUT_MS,
@@ -83,9 +84,10 @@ function lower(value: string | undefined): string | undefined {
  *
  * - `ownId` in one of `ownStatuses` (default `creating` / `available`);
  * - a generated name ({@link generatedFinalSnapshotName}) in one of
- *   `generatedStatuses` (default `creating`), and, when `createdAtOrAfter` is
- *   given, started at or after it (a snapshot whose start AWS does not report
- *   is then no proof).
+ *   `generatedStatuses` (default `creating`); a finished one, when
+ *   `createdAtOrAfter` is given, only when started at or after it (one whose
+ *   start AWS does not report is then no proof). An in-progress one needs no
+ *   bound: it cannot span two generations of the resource.
  *
  * Status compares case-insensitively (Redshift Serverless answers upper case).
  */
@@ -116,7 +118,7 @@ export async function findCdkdFinalSnapshot(opts: {
     }
     if (generated === undefined || !generated.test(snapshot.id)) return false;
     if (!generatedStatuses.includes(status)) return false;
-    if (bound === undefined) return true;
+    if (bound === undefined || status === 'creating') return true;
     return (
       snapshot.createdAt !== undefined &&
       !Number.isNaN(bound) &&
@@ -323,8 +325,8 @@ export async function joinInFlightPreDeleteDelete(opts: {
   });
   if (snapshotId === undefined) return undefined;
   opts.logger.info(
-    `${opts.logicalId} (${opts.sourceId}) is already being deleted after cdkd's final snapshot ` +
-      `${snapshotId}; waiting for that delete — DeletionPolicy: Snapshot`
+    safeMsg`${opts.logicalId} (${opts.sourceId}) is already being deleted after cdkd's final snapshot ` +
+      safeMsg`${snapshotId}; waiting for that delete — DeletionPolicy: Snapshot`
   );
   const deadline = Date.now() + PRE_DELETE_SNAPSHOT_TIMEOUT_MS;
   for (;;) {
@@ -341,7 +343,7 @@ export async function joinInFlightPreDeleteDelete(opts: {
       now = await opts.readState();
     } catch (error) {
       opts.logger.debug(
-        `Could not read ${opts.sourceId} while waiting for its delete: ${errMsg(error)}`
+        safeMsg`Could not read ${opts.sourceId} while waiting for its delete: ${errMsg(error)}`
       );
       now = { status: 'unknown', createdAt: undefined };
     }

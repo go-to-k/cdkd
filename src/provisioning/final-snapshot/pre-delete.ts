@@ -433,6 +433,7 @@ export async function createReplicationGroupFinalSnapshot(
   // Resolve the snapshot SOURCE first: the reuse probe has to look where the
   // snapshot would actually be created.
   let snapshotSource: { ReplicationGroupId: string } | { CacheClusterId: string };
+  let deletingAtDescribe = false;
   try {
     const described = await client.send(
       new DescribeReplicationGroupsCommand({ ReplicationGroupId: replicationGroupId })
@@ -444,7 +445,11 @@ export async function createReplicationGroupFinalSnapshot(
       );
       return null;
     }
-    if (group.ClusterEnabled === true) {
+    if (group.Status === 'deleting') {
+      // Its members may already be gone; the in-flight join below decides.
+      deletingAtDescribe = true;
+      snapshotSource = { ReplicationGroupId: replicationGroupId };
+    } else if (group.ClusterEnabled === true) {
       snapshotSource = { ReplicationGroupId: replicationGroupId };
     } else {
       const primary = group.NodeGroups?.flatMap((n) => n.NodeGroupMembers ?? []).find(
@@ -472,6 +477,63 @@ export async function createReplicationGroupFinalSnapshot(
     throw finalSnapshotFailure(
       `${head}: ${failureSentence(logger, head, describeError)} The replication group was NOT deleted.`,
       describeError
+    );
+  }
+
+  // go-to-k/cdkd#7933: a delete of the group already under way.
+  const joinRg = () =>
+    joinInFlightPreDeleteDelete({
+      sourceId: replicationGroupId,
+      resourceType: 'AWS::ElastiCache::ReplicationGroup',
+      logicalId,
+      noun: 'replication group',
+      deletingStatuses: ['deleting'],
+      readState: async () => {
+        try {
+          const described = await client.send(
+            new DescribeReplicationGroupsCommand({ ReplicationGroupId: replicationGroupId })
+          );
+          const group = described.ReplicationGroups?.[0];
+          return group === undefined
+            ? undefined
+            : { status: group.Status, createdAt: group.ReplicationGroupCreateTime };
+        } catch (readError) {
+          if (errorNameOrMessageIncludes(readError, 'ReplicationGroupNotFoundFault')) {
+            return undefined;
+          }
+          throw readError;
+        }
+      },
+      listSnapshots: async (marker) => {
+        const page = await client.send(
+          // Unfiltered: a group's own final-snapshot delete listed nothing
+          // under the group while it ran (measured, #7933), and its member
+          // was not measured; the generated name is the provenance.
+          new DescribeElastiCacheSnapshotsCommand({
+            ...(marker !== undefined && { Marker: marker }),
+          })
+        );
+        return {
+          snapshots: (page.Snapshots ?? []).map((snap) => ({
+            id: snap.SnapshotName,
+            status: snap.SnapshotStatus,
+            createdAt: snap.NodeSnapshots?.[0]?.SnapshotCreateTime,
+          })),
+          marker: page.Marker,
+        };
+      },
+      logger,
+      stop: options.stop,
+    });
+  if (deletingAtDescribe) {
+    // No snapshot call: a group already `deleting` cannot be snapshotted.
+    const joined = options.refuseUnsnapshottableState === true ? undefined : await joinRg();
+    if (joined !== undefined) return joined;
+    throw new CdkdError(
+      `Replication group ${replicationGroupId} (${logicalId}) is already being deleted, and not ` +
+        `after a final snapshot cdkd took of it, so DeletionPolicy: Snapshot cannot be honored. ` +
+        `The replication group was NOT deleted by cdkd and its record is kept; check what started that delete.`,
+      'FINAL_SNAPSHOT_FAILED'
     );
   }
 
@@ -537,48 +599,7 @@ export async function createReplicationGroupFinalSnapshot(
         (errorNameOrMessageIncludes(createError, 'InvalidReplicationGroupStateFault') ||
           errorNameOrMessageIncludes(createError, 'InvalidCacheClusterStateFault'))
       ) {
-        const source = snapshotSource;
-        const joined = await joinInFlightPreDeleteDelete({
-          sourceId: replicationGroupId,
-          resourceType: 'AWS::ElastiCache::ReplicationGroup',
-          logicalId,
-          noun: 'replication group',
-          deletingStatuses: ['deleting'],
-          readState: async () => {
-            try {
-              const described = await client.send(
-                new DescribeReplicationGroupsCommand({ ReplicationGroupId: replicationGroupId })
-              );
-              const group = described.ReplicationGroups?.[0];
-              return group === undefined
-                ? undefined
-                : { status: group.Status, createdAt: group.ReplicationGroupCreateTime };
-            } catch (readError) {
-              if (errorNameOrMessageIncludes(readError, 'ReplicationGroupNotFoundFault')) {
-                return undefined;
-              }
-              throw readError;
-            }
-          },
-          listSnapshots: async (marker) => {
-            const page = await client.send(
-              new DescribeElastiCacheSnapshotsCommand({
-                ...source,
-                ...(marker !== undefined && { Marker: marker }),
-              })
-            );
-            return {
-              snapshots: (page.Snapshots ?? []).map((snap) => ({
-                id: snap.SnapshotName,
-                status: snap.SnapshotStatus,
-                createdAt: snap.NodeSnapshots?.[0]?.SnapshotCreateTime,
-              })),
-              marker: page.Marker,
-            };
-          },
-          logger,
-          stop: options.stop,
-        });
+        const joined = await joinRg();
         if (joined !== undefined) return joined;
       }
       const head = `Failed to create the final snapshot for ${logicalId} (${replicationGroupId}) required by DeletionPolicy: Snapshot`;

@@ -1,4 +1,5 @@
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import type { DirectDeleteLogger } from '../write-only-delete-parameters.js';
 import {
   joinsInFlightDelete,
@@ -99,7 +100,9 @@ export async function deleteThenWaitGone(opts: {
     ) {
       throw error;
     }
-    opts.logger.debug(`${opts.what} is already deleting with its final snapshot; waiting for it`);
+    opts.logger.debug(
+      safeMsg`${opts.what} is already deleting with its final snapshot; waiting for it`
+    );
   }
   await waitForGoneAfterDelete({
     what: opts.what,

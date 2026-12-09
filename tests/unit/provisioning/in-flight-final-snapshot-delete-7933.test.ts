@@ -548,11 +548,18 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     status: string;
     snapshots: Snap[] | Error;
     createdAt?: Date | undefined;
+    /** The reuse probe's listing fails (it is best-effort), the join's does not. */
+    probeFails?: boolean;
   }): { clients: PreDeleteSnapshotClients; creates: () => number } {
     let creates = 0;
+    let probeFails = opts.probeFails === true;
     // Reads before the wait: Redshift's join read; the group's source pick and join read.
     let reads = d.type === 'AWS::Redshift::Cluster' ? 1 : 2;
     const list = (): Snap[] => {
+      if (probeFails) {
+        probeFails = false;
+        throw awsError('ThrottlingException', 'Rate exceeded');
+      }
       if (opts.snapshots instanceof Error) throw opts.snapshots;
       return opts.snapshots;
     };
@@ -634,7 +641,21 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
       snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
     });
     await expect(run(world.clients)).resolves.toBe(EARLIER);
-    expect(world.creates()).toBe(1);
+    // A group already reading `deleting` at its first describe is sent no
+    // snapshot call; a Redshift cluster is read only after the refusal.
+    expect(world.creates()).toBe(d.type === 'AWS::Redshift::Cluster' ? 1 : 0);
+  });
+
+  it('joins a delete taking an earlier run\'s cdkd snapshot still in progress, no start time reported', async () => {
+    const world = clients({
+      status: 'deleting',
+      createdAt: undefined,
+      snapshots: [{ id: EARLIER, status: 'creating' }],
+      // A readable reuse probe resumes it instead (the pre-#7933 path); a
+      // group already `deleting` skips that probe.
+      probeFails: d.type === 'AWS::Redshift::Cluster',
+    });
+    await expect(run(world.clients)).resolves.toBe(EARLIER);
   });
 
   it.each([

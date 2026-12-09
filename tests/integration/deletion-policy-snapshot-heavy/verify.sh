@@ -216,12 +216,33 @@ fi
 printf 'redshift\t%s\nredis\t%s\n' "${CLUSTER_ID}" "${GROUP_ID}" > "${IDS_FILE}"
 echo "    Cluster=${CLUSTER_ID} ReplicationGroup=${GROUP_ID}"
 
+# --- Phase 1b: a delete already under way (go-to-k/cdkd#7933) ---------------
+# An earlier destroy whose wait ran out leaves the group `deleting`, taking
+# cdkd's final snapshot. Stand that in with the group's delete sent out of
+# band under a cdkd-generated name (`final-snapshot/shared.ts`: the sanitized
+# id cut to 28 characters, `-final-`, a UTC timestamp). Destroy must wait for
+# it and keep that snapshot; before #7933 the refused pre-delete snapshot
+# failed the destroy (a cluster-mode-disabled group answers with the member's
+# InvalidCacheClusterState, which it did not read).
+INFLIGHT_SNAP=$(GROUP_ID="${GROUP_ID}" node -e '
+  let b = process.env.GROUP_ID.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
+  if (!/^[a-z]/.test(b)) b = "r" + b;
+  b = b.slice(0, 50 - 22).replace(/-+$/, "");
+  const ts = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-").toLowerCase();
+  process.stdout.write(b + "-final-" + ts);')
+echo "==> Phase 1b: delete ${GROUP_ID} out of band with final snapshot ${INFLIGHT_SNAP}"
+aws elasticache delete-replication-group --replication-group-id "${GROUP_ID}" \
+  --final-snapshot-identifier "${INFLIGHT_SNAP}" --region "${REGION}" >/dev/null
+
 # --- Phase 2: destroy (pre-delete snapshot machinery, #1353) ----------------
 echo "==> Phase 2: cdkd destroy (pre-delete final snapshots for both types)"
-node "${LOCAL_DIST}" destroy "${STACK}" \
+if ! node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force
+  --force; then
+  echo "FAIL: destroy did not wait for the replication group delete already under way with cdkd's final snapshot (go-to-k/cdkd#7933)" >&2
+  exit 1
+fi
 
 assert_gone "Redshift cluster still exists after destroy" \
   aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"
@@ -250,6 +271,10 @@ SNAP_REDIS_STATE=$(aws elasticache describe-snapshots --snapshot-name "${SNAP_RE
   --region "${REGION}" --query 'Snapshots[0].SnapshotStatus' --output text)
 if [ "${SNAP_REDIS_STATE}" != "available" ]; then
   echo "FAIL: Redis final snapshot ${SNAP_REDIS_ID} not available (status=${SNAP_REDIS_STATE})" >&2
+  exit 1
+fi
+if [ "${SNAP_REDIS_ID}" != "${INFLIGHT_SNAP}" ]; then
+  echo "FAIL: replication group final snapshot is ${SNAP_REDIS_ID}, not the in-flight delete's ${INFLIGHT_SNAP} (go-to-k/cdkd#7933)" >&2
   exit 1
 fi
 echo "    ElastiCache path OK: ${SNAP_REDIS_ID} available for ${GROUP_ID}"
