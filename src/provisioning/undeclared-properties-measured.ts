@@ -194,10 +194,11 @@ export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
  *   unsupported property <key>` before the hosted zone was looked up.
  *
  * - 21 types whose undeclared TOP-level key passed change-set validation
- *   (us-east-1, 2026-12-10, issue #7949): an EXECUTED CREATE (`--on-failure
- *   DELETE`) of an otherwise valid template whose references do not exist, so
- *   nothing could be created, failed on the bogus member alone, at every path
- *   tried (one to three per type, nested ones included):
+ *   (us-east-1, 2026-12-10, issue #7949): a CREATE (`--on-failure DELETE`)
+ *   of an otherwise valid template whose references do not exist, so nothing
+ *   could be created, failed on the bogus member alone, at change-set early
+ *   validation or at execution, at every path tried (1-4 per type, nested
+ *   ones included):
  *   - handler `Model validation failed (#: extraneous key [<key>] ...)`: ECS
  *     Service + TaskDefinition, Lambda EventSourceMapping, StepFunctions
  *     StateMachine, KinesisFirehose DeliveryStream, KMS Key, EFS FileSystem +
@@ -210,9 +211,15 @@ export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
  *     AnomalyDetector, CloudFormation Stack.
  *
  * Bounds: for the 91 early-validation types only the FIRST closed object was
- * measured, and the gate extends that per-type verdict to every nested path
- * of the type (inferred: each refusal above validates against the registry
- * schema as a whole). Every closed path was measured on ECR Repository, ECS
+ * measured, and for the #7949 types 1-4 paths each; the gate extends that
+ * per-type verdict to every nested path of the type. That is inferred: it
+ * holds for checks run against the registry schema as a whole (early
+ * validation, handler model validation), and is weakest for the
+ * `Encountered unsupported` / `Unexpected value(s)` group, whose check
+ * CloudFormation runs itself (FSx: 2 of 19 paths, AnomalyDetector: 2 of 11).
+ * A hit is refused only once the live `DescribeType` schema confirms it, so a
+ * wrong inference refuses only a member such a check accepts although the
+ * registry schema lacks it. Every closed path was measured on ECR Repository, ECS
  * Cluster, `AWS::Route53::RecordSet` (`AliasTarget`, `AZAffinity`,
  * `CidrRoutingConfig`, `GeoLocation`: early validation, #7949) and
  * `AWS::ApiGatewayV2::Stage` (`AccessLogSettings`, `DefaultRouteSettings`:
