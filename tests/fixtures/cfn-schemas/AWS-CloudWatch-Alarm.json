@@ -275,6 +275,19 @@
       "Value"
     ]
   },
+  "requiredAlternatives": {
+    "EvaluationWindow": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "SlidingWindow"
+        ],
+        [
+          "WallClockWindow"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "ActionConfiguration": "object",
     "ActionConfiguration.AlarmTagsPropagation": "object",

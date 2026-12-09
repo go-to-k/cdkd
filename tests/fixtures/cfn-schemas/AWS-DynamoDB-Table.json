@@ -575,6 +575,30 @@
       "AttributeName"
     ]
   },
+  "requiredAlternatives": {
+    "GlobalSecondaryIndexes.WarmThroughput": {
+      "kind": "anyOf",
+      "arms": [
+        [
+          "ReadUnitsPerSecond"
+        ],
+        [
+          "WriteUnitsPerSecond"
+        ]
+      ]
+    },
+    "WarmThroughput": {
+      "kind": "anyOf",
+      "arms": [
+        [
+          "ReadUnitsPerSecond"
+        ],
+        [
+          "WriteUnitsPerSecond"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AttributeDefinitions": "array",
     "AttributeDefinitions[]": "object",

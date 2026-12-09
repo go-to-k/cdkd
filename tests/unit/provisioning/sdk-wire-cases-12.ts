@@ -2340,7 +2340,29 @@ function asgSilent(bag: Bag): Record<string, string> {
       for (const p of paths(value)) out[`update-remove:${[key, ...p].join('.')}`] = ASG_NESTED[key]!;
     }
   }
+  // go-to-k/cdkd#7942: removing the launch template's ONLY id or name is
+  // refused (asgLaunchTemplateThrows), no longer a silent re-send.
+  delete out['update-remove:LaunchTemplate.LaunchTemplateId'];
+  delete out['update-remove:LaunchTemplate.LaunchTemplateName'];
   return out;
+}
+
+/**
+ * go-to-k/cdkd#7942: a LaunchTemplate left with neither id nor name has nothing
+ * to send, so it is refused before any call in every direction (a state replay
+ * warns instead; launchTemplateRefusal in asg/core.ts). CloudFormation refuses
+ * it too ("Exactly one of LaunchTemplateId and LaunchTemplateName").
+ */
+function asgLaunchTemplateThrows(member: 'LaunchTemplateId' | 'LaunchTemplateName'): Record<string, Throw> {
+  return Object.fromEntries(
+    ASG_DIRECTIONS.map((d) => [
+      `${d}:LaunchTemplate.${member}`,
+      ASG_REQUIRED(
+        'a LaunchTemplate with neither LaunchTemplateId nor LaunchTemplateName is refused before any call (launchTemplateRefusal in asg/core.ts, #7942); CloudFormation refuses it too',
+        /declares neither LaunchTemplateId nor LaunchTemplateName/
+      ),
+    ])
+  );
 }
 
 /** An entry list refused before any call when an entry lacks its identity member. */
@@ -2575,12 +2597,14 @@ const ASG_CASE: TypeCase = {
         ),
         ...asgEntryThrows('TrafficSources', 'Identifier', 2, /entries with an Identifier/),
         ...asgEntryThrows('NotificationConfigurations', 'TopicARN', 2, /entries with a TopicARN/),
+        ...asgLaunchTemplateThrows('LaunchTemplateId'),
       },
     },
     {
       name: 'launch template by name, availability zones, DefaultCooldown',
       bag: fresh(ASG_BY_NAME),
       expectedSilent: asgSilent(ASG_BY_NAME),
+      expectedRemovalThrows: asgLaunchTemplateThrows('LaunchTemplateName'),
     },
     {
       name: 'mixed instances policy',

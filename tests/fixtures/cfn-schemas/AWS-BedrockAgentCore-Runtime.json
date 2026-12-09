@@ -645,6 +645,41 @@
       "WorkloadIdentityArn"
     ]
   },
+  "requiredAlternatives": {
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "S3"
+        ],
+        [
+          "SecretsManager"
+        ]
+      ]
+    },
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "ManagedVpcResource"
+        ],
+        [
+          "SelfManagedLatticeResource"
+        ]
+      ]
+    },
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "ManagedVpcResource"
+        ],
+        [
+          "SelfManagedLatticeResource"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AgentRuntimeArtifact": "object",
     "AgentRuntimeArtifact.CodeConfiguration": "object",

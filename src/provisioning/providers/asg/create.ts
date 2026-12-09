@@ -26,6 +26,8 @@ import {
   zoneMembers,
   holdsAllKnownMetrics,
 } from './shared.js';
+import { launchTemplateRefusal } from './core.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -37,7 +39,8 @@ export function createPreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  _context?: CreateContext
+  context?: CreateContext,
+  warn?: (message: string) => void
 ): { lists: ReturnType<typeof readLists> } {
   if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') {
     throw new ProvisioningError(
@@ -45,6 +48,20 @@ export function createPreflight(
       resourceType,
       logicalId
     );
+  }
+
+  // go-to-k/cdkd#7942: a declared block with nothing to send is refused, never
+  // dropped. A state replay cannot edit the record, so it warns and the
+  // create goes on without the block.
+  const launchTemplateProblem = launchTemplateRefusal(properties);
+  if (launchTemplateProblem !== undefined) {
+    const text = `${launchTemplateProblem} on AutoScalingGroup ${logicalId}`;
+    if (context?.replayingState !== true) {
+      throw markNonRetryable(
+        new ProvisioningError(`${text} — the group was not created`, resourceType, logicalId)
+      );
+    }
+    warn?.(safeMsg`${text}; the replayed create sends no LaunchTemplate.`);
   }
 
   // A malformed list would otherwise reach the SDK cast as `string[]`, whose
@@ -110,7 +127,9 @@ export async function create(
   const debug = (message: string): void => this.logger.debug(maskSecrets(message));
   debug(`Creating AutoScalingGroup ${logicalId}: ${maskSecrets(groupName)}`);
 
-  const { lists } = createPreflight(logicalId, resourceType, properties, context);
+  const { lists } = createPreflight(logicalId, resourceType, properties, context, (message) =>
+    this.logger.warn(message)
+  );
 
   // Set only when a failed create-time wiring could not be fully retired.
   let survivorNote: string | undefined;

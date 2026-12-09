@@ -76,6 +76,12 @@ deploy is cheap and the destroy is fast (no instance teardown wait).
    CloudFormation A/B: it sends `PlacementGroup: ""` and nothing for the
    policy), and has `AvailabilityZoneIds` live and recorded. The `Asg` record
    is `provisionedBy=sdk` after phases 1 and 3.
+   Issue #7942: two more deploys of this template with a `LaunchTemplate`
+   holding only `Version` (`CDKD_TEST_LT_SPEC=no-id`, refused by the deploy
+   pre-flight; `if-novalue`, the id behind an `Fn::If` to `AWS::NoValue`,
+   refused by the provider before any write). Each must exit non-zero with its
+   refusal, and the live and recorded launch template must not change
+   (pre-fix both exited 0 and dropped the block).
 4. Clean destroy (ASG gone, LaunchTemplate gone, placement group gone, state
    gone).
 

@@ -639,6 +639,57 @@ STATE_PLANTED=0
 
 rm -f "${STATE_ORIG}" "${STATE_LEGACY}" "${DRIFT_JSON}" "${DRIFT_ERR}"
 
+# --- Phase 3b: a LaunchTemplate with no id or name (issue #7942) ----------
+# Before the fix both deploys exited 0: the provider had nothing to build, so
+# it dropped LaunchTemplate from UpdateAutoScalingGroup and recorded the
+# unsent block in state. CloudFormation fails the same update ("Exactly one
+# of LaunchTemplateId and LaunchTemplateName must be specified").
+#   no-id      -> the deploy pre-flight refuses the template.
+#   if-novalue -> the id sits behind an Fn::If resolving to AWS::NoValue, which
+#                 pre-flight cannot see; the provider refuses before any write.
+asg_lt_id() {
+  aws autoscaling describe-auto-scaling-groups \
+    --auto-scaling-group-names "$1" --region "${REGION}" \
+    --query 'AutoScalingGroups[0].LaunchTemplate.LaunchTemplateId' --output text
+}
+recorded_lt_id() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -r '.resources.Asg.properties.LaunchTemplate.LaunchTemplateId // "ABSENT"'
+}
+LT_ID_BEFORE=$(asg_lt_id "${ASG_NAME}")
+LT_VERSION_BEFORE=$(asg_version "${ASG_NAME}")
+RECORDED_BEFORE=$(recorded_lt_id)
+if [ -z "${LT_ID_BEFORE}" ] || [ "${LT_ID_BEFORE}" = "None" ] || [ "${RECORDED_BEFORE}" != "${LT_ID_BEFORE}" ]; then
+  echo "FAIL: Phase 3b baseline: live LaunchTemplateId '${LT_ID_BEFORE}', recorded '${RECORDED_BEFORE}' — the arm would check nothing" >&2
+  exit 1
+fi
+for SPEC in no-id:"LaunchTemplate declares none of the alternatives" \
+            if-novalue:"LaunchTemplate declares neither LaunchTemplateId nor LaunchTemplateName"; do
+  MODE="${SPEC%%:*}"
+  NEEDLE="${SPEC#*:}"
+  echo "==> Phase 3b (${MODE}): deploy a LaunchTemplate with no id or name — must be refused (issue #7942)"
+  if LT_OUT=$(CDKD_TEST_REMOVAL=true CDKD_ASG_AZ_IDS="${ASG_AZ_IDS}" CDKD_TEST_LT_SPEC="${MODE}" \
+      node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1); then
+    echo "${LT_OUT}" >&2
+    echo "FAIL: Phase 3b (${MODE}): the deploy exited 0 for a LaunchTemplate CloudFormation refuses (issue #7942: the block was dropped)" >&2
+    exit 1
+  fi
+  if ! grep -qF "${NEEDLE}" <<<"${LT_OUT}"; then
+    echo "${LT_OUT}" >&2
+    echo "FAIL: Phase 3b (${MODE}): the deploy failed without the expected refusal '${NEEDLE}'" >&2
+    exit 1
+  fi
+  if [ "$(asg_lt_id "${ASG_NAME}")" != "${LT_ID_BEFORE}" ] || [ "$(asg_version "${ASG_NAME}")" != "${LT_VERSION_BEFORE}" ]; then
+    echo "FAIL: Phase 3b (${MODE}): the live launch template changed although the deploy was refused" >&2
+    exit 1
+  fi
+  if [ "$(recorded_lt_id)" != "${LT_ID_BEFORE}" ]; then
+    echo "FAIL: Phase 3b (${MODE}): state no longer records LaunchTemplateId ${LT_ID_BEFORE} (got '$(recorded_lt_id)') — an unsent block was recorded" >&2
+    exit 1
+  fi
+  echo "    OK: Phase 3b (${MODE}): refused ('${NEEDLE}'), live and recorded launch template unchanged"
+done
+
 # --- Phase 4: destroy -------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
