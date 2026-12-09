@@ -647,6 +647,18 @@ if [ "$(queue_esm_uuid)" != "${QUEUE_UUID_P1}" ] || [ "$(queue_esm_mode "${QUEUE
   exit 1
 fi
 echo "    OK: the ConsumptionMode removal deployed and the mapping kept Queue"
+# The kept Queue is absent from the record but present in the readback: no
+# phantom drift may follow (#7910).
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
+if [ "${DRIFT_RC}" = "1" ]; then
+  echo "FAIL: cdkd drift reported drift right after the kept ConsumptionMode removal (issue #7910)" >&2
+  exit 1
+elif [ "${DRIFT_RC}" != "0" ]; then
+  echo "FAIL: cdkd drift errored (exit ${DRIFT_RC}) — result undetermined" >&2
+  exit 1
+fi
+echo "    OK: no drift after the kept removal"
 
 # UpdateEventSourceMapping refuses a ConsumptionMode change (measured 2026-11-01),
 # and the schema does not mark it create-only, so no replacement happens either.
