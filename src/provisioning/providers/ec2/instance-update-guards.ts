@@ -7,7 +7,7 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { configBooleanRefusal, configStringRefusal } from '../../config-shape.js';
+import { coerceCfnBoolean, configBooleanRefusal, configStringRefusal } from '../../config-shape.js';
 import { refusedBeforeApplying } from './instance-support.js';
 
 /**
@@ -45,7 +45,9 @@ export function guardTerminationProtectionRemoval(
         properties['DisableApiTermination'] === undefined;
   if (!removed) return;
   if (context?.replayingState === true) {
-    if (this.coerceBool(previousProperties['DisableApiTermination']) === true) {
+    // `coerceCfnBoolean`: the record holds the raw template value, which
+    // CloudFormation also accepts as 'True' (go-to-k/cdkd#7946).
+    if (coerceCfnBoolean(previousProperties['DisableApiTermination']) === true) {
       this.logger.warn(
         safeMsg`${logicalId} (${resourceType}): the state being restored does not declare DisableApiTermination; the rollback leaves termination protection at its current AWS value. Set DisableApiTermination to false to turn termination protection off.`
       );

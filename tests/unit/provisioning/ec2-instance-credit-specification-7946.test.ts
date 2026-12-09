@@ -206,3 +206,23 @@ describe('EC2 Instance Monitoring / EnaSrdSpecification it cannot read (go-to-k/
   });
 });
 
+describe('EC2 Instance DisableApiTermination replay warning reads a CloudFormation boolean (go-to-k/cdkd#7946)', () => {
+  beforeEach(() => {
+    mockSend.mockReset();
+    warn.mockReset();
+    mockSend.mockResolvedValue({});
+  });
+
+  it.each(['true', 'True', true])('warns when the restored record drops a recorded %j', async (recorded) => {
+    await new EC2Provider().update(
+      'Web',
+      'i-1',
+      TYPE,
+      { ...BASE },
+      { ...BASE, DisableApiTermination: recorded },
+      { replayingState: true, removedProperties: new Set(['DisableApiTermination']) }
+    );
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('DisableApiTermination'))).toBe(true);
+  });
+});
+
