@@ -545,7 +545,8 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
-    log: MaskedLogSinks
+    log: MaskedLogSinks,
+    restoreFromAws = false
   ): Promise<ResourceUpdateResult> {
     return updateApi.call(
       this,
@@ -554,7 +555,8 @@ export class ApiGatewayV2Provider implements ResourceProvider {
       resourceType,
       properties,
       previousProperties,
-      log
+      log,
+      restoreFromAws
     );
   }
 

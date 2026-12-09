@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   BadRequestException,
+  DeleteCorsConfigurationCommand,
   UpdateApiCommand,
   UpdateAuthorizerCommand,
 } from '@aws-sdk/client-apigatewayv2';
@@ -77,15 +78,30 @@ interface Row {
   siblings: string[];
 }
 
-function population(provider: ApiGatewayV2Provider): Row[] {
-  const rows: Row[] = [];
+/** Every nested (depth >= 2) array path in the schema fixtures of the handled types. */
+function nestedArrayPaths(provider: ApiGatewayV2Provider): Array<{ type: string; path: string[] }> {
+  const out: Array<{ type: string; path: string[] }> = [];
   for (const type of provider.handledProperties.keys()) {
     const schema = JSON.parse(
       readFileSync(join(SCHEMA_DIR, `${type.replace(/::/g, '-')}.json`), 'utf8')
     ) as { propertyShapes?: Record<string, string> };
-    const lists = Object.entries(schema.propertyShapes ?? {})
-      .filter(([path, shape]) => shape === 'array' && path.split('.').length === 2)
-      .map(([path]) => path.split('.') as [string, string]);
+    for (const [path, shape] of Object.entries(schema.propertyShapes ?? {})) {
+      const segments = path.split('.');
+      if (shape === 'array' && segments.length >= 2) out.push({ type, path: segments });
+    }
+  }
+  return out;
+}
+
+function population(provider: ApiGatewayV2Provider): Row[] {
+  const rows: Row[] = [];
+  const byType = new Map<string, Array<[string, string]>>();
+  for (const { type, path } of nestedArrayPaths(provider)) {
+    // Deeper paths are not dropped here: the test below fails on any.
+    if (path.length !== 2) continue;
+    byType.set(type, [...(byType.get(type) ?? []), path as [string, string]]);
+  }
+  for (const [type, lists] of byType) {
     for (const [struct, member] of lists) {
       const siblings = lists.filter(([s]) => s === struct).map(([, m]) => m);
       rows.push({ type, struct, member, siblings });
@@ -109,6 +125,17 @@ describe('ApiGatewayV2 nested list member removal (#7900)', () => {
     mockSend.mockReset();
     mockSend.mockResolvedValue({});
     provider = new ApiGatewayV2Provider();
+  });
+
+  it('no nested list member sits deeper than a top-level struct', () => {
+    // `structWithDroppedListsCleared` clears members of a TOP-LEVEL struct
+    // only. A list one level deeper would need its own handling: fail on it
+    // rather than leave it out of the population below.
+    expect(
+      nestedArrayPaths(provider)
+        .filter((p) => p.path.length > 2)
+        .map((p) => `${p.type} ${p.path.join('.')}`)
+    ).toEqual([]);
   });
 
   it('the population is the five nested list members of Api and Authorizer', () => {
@@ -189,6 +216,39 @@ describe('ApiGatewayV2 nested list member removal (#7900)', () => {
     expect(sentInputs('AWS::ApiGatewayV2::Authorizer')[0]!['JwtConfiguration']).toEqual({
       Issuer: issuer,
       Audience: [],
+    });
+  });
+  describe('drift --revert to a read-back with no CORS (`CorsConfiguration: {}`)', () => {
+    const API = 'AWS::ApiGatewayV2::Api';
+    const live = {
+      ...SCAFFOLD[API],
+      CorsConfiguration: { AllowOrigins: ['*'], AllowHeaders: ['x-a'], MaxAge: 300 },
+    };
+    const readbackNoCors = { ...SCAFFOLD[API], CorsConfiguration: {} };
+
+    it('deletes the whole CORS configuration, so MaxAge does not survive', async () => {
+      await provider.update('L', API_ID, API, readbackNoCors, live, { desiredFromAwsReadback: true });
+      const deletes = mockSend.mock.calls
+        .map((c) => c[0] as unknown)
+        .filter((cmd) => cmd instanceof DeleteCorsConfigurationCommand);
+      expect(deletes).toHaveLength(1);
+      expect(sentInputs(API)).toEqual([]);
+    });
+
+    it('a TEMPLATE `{}` on a deploy clears only the lists (no DeleteCorsConfiguration)', async () => {
+      await provider.update('L', API_ID, API, readbackNoCors, live);
+      expect(
+        mockSend.mock.calls.some((c) => c[0] instanceof DeleteCorsConfigurationCommand)
+      ).toBe(false);
+      expect(sentInputs(API)[0]!['CorsConfiguration']).toEqual({
+        AllowOrigins: [],
+        AllowHeaders: [],
+      });
+    });
+
+    it('a revert whose live side has no CORS either sends nothing', async () => {
+      await provider.update('L', API_ID, API, readbackNoCors, readbackNoCors, { desiredFromAwsReadback: true });
+      expect(mockSend).not.toHaveBeenCalled();
     });
   });
 });

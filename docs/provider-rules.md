@@ -1854,7 +1854,7 @@ Checklist when writing or reviewing an `update()`:
   or Authorizer `JwtConfiguration`, a dropped LIST member is sent as `[]`
   (`UpdateApi` / `UpdateAuthorizer` keep an omitted member). CloudFormation
   clears these lists and keeps a dropped scalar (`MaxAge`, `AllowCredentials`),
-  and AWS refuses an empty JWT `Audience` for both (go-to-k/cdkd#7900).
+  and AWS refuses an empty JWT `Audience` for both (go-to-k/cdkd#7900). `cdkd drift --revert` to a read-back `CorsConfiguration: {}` (no CORS) deletes the whole block instead.
   Also real CloudFormation A/B, go-to-k/cdkd#5004: SQS `SqsManagedSseEnabled` /
   `DeduplicationScope` / `FifoThroughputLimit`, Secrets Manager `Description` /
   `KmsKeyId`, IAM Role `MaxSessionDuration` and Lambda Url `InvokeMode` are KEPT
