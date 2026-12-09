@@ -5,6 +5,8 @@ import {
   registerAllProviders,
 } from '../../../src/provisioning/register-providers.js';
 
+await loadProviderClasses();
+
 // go-to-k/cdkd#6694: the handle (which signs) and the wait condition (which
 // polls) must share ONE store, and that store must get the state bucket every
 // command configures through `setCustomResourceResponseBucket`. The provider

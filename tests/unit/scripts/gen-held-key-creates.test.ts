@@ -35,6 +35,8 @@ import {
   registerAllProviders,
 } from '../../../src/provisioning/register-providers.js';
 
+await loadProviderClasses();
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const disk: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
 
