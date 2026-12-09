@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
   NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS,
@@ -101,6 +101,12 @@ describe('isRetryableTransientError', () => {
       [
         'Firehose is unable to assume role arn:aws:iam::111:role/FirehoseDeliveryRole. Please check the role provided.',
         'Firehose IAM propagation',
+      ],
+      // Firehose's second wording (issue #7918); AWS's sentence is verbatim from
+      // the failed CreateDeliveryStream.
+      [
+        'InvalidArgumentException: The security token included in the request is invalid. Ensure that the provided IAM role associated with firehose is not deleted.',
+        'Firehose IAM propagation (security-token wording)',
       ],
       // IoT topic rule created through Cloud Control seconds after its action
       // role (issue #6559); AWS's sentence is verbatim from the failed deploy.
@@ -2919,5 +2925,32 @@ describe('Lambda update-in-progress ResourceConflictException (#6401)', () => {
       'Failed to update Lambda function Fn'
     );
     expect(calls).toBe(1);
+  });
+});
+
+describe('Firehose second IAM-propagation wording (#7918)', () => {
+  const full =
+    'The security token included in the request is invalid. Ensure that the provided IAM role associated with firehose is not deleted.';
+
+  it('classifies the full message as IAM propagation', () => {
+    expect(isIamPropagationError(full)).toBe(true);
+  });
+
+  it('does not classify the bare security-token message (a real credential problem) as propagation', () => {
+    const bare = 'The security token included in the request is invalid.';
+    expect(isIamPropagationError(bare)).toBe(false);
+    expect(isRetryableTransientError(new Error(bare), bare)).toBe(false);
+  });
+
+  it('keeps retrying four "unable to assume role" errors followed by this message', async () => {
+    const first =
+      'Firehose is unable to assume role arn:aws:iam::111122223333:role/R. Please check the role provided.';
+    const op = vi.fn();
+    for (let i = 0; i < 4; i++) op.mockRejectedValueOnce(new Error(first));
+    op.mockRejectedValueOnce(new Error(full)).mockResolvedValue('created');
+    await expect(withRetry(op, 'Stream', { sleep: () => Promise.resolve() })).resolves.toBe(
+      'created'
+    );
+    expect(op).toHaveBeenCalledTimes(6);
   });
 });
