@@ -941,11 +941,14 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
       await expect(run(world.clients)).resolves.toBe(EARLIER);
     });
 
-    it('in the measured shape, another group\'s node is no proof', async () => {
+    it.each([
+      ['another group', 'other-group-001'],
+      ['a group named after this one\'s node', `${ID}-001-001`],
+    ])('in the measured shape, a node of %s is no proof', async (_l, node) => {
       const world = clients({
         statuses: joinReads('deleting'),
         createdAt: CREATED,
-        measuredNode: 'other-group-001',
+        measuredNode: node,
         snapshots: [{ id: EARLIER, status: 'creating', createdAt: AFTER }],
       });
       await expect(run(world.clients)).rejects.toThrow(/NOT deleted/);
