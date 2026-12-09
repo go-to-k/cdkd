@@ -675,6 +675,16 @@ describe('ConnectInstanceProvider', () => {
         expect(Object.keys((live as Record<string, Record<string, unknown>>)['Attributes']!)).toHaveLength(14);
       });
 
+      it('throws, never omits Attributes, when the live read fails', async () => {
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DescribeInstanceCommand) return Promise.resolve({ Instance: { Arn: ARN } });
+          return Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
+        });
+        await expect(provider.readUnsettled(ARN, 'Inst', TYPE, new Set(['Attributes']), baseProps(), desired)).rejects.toThrow(
+          'denied'
+        );
+      });
+
       it('records each resolved write with markAttempted, and not a failed one', async () => {
         mockSend.mockResolvedValueOnce({}).mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
         const markAttempted = vi.fn();
