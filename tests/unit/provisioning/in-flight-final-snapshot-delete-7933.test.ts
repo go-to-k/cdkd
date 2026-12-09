@@ -672,6 +672,14 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     paged?: boolean;
     /** Once the source is gone, every listing page points at another. */
     endlessAfterGone?: boolean;
+    /**
+     * The shape measured on a throwaway group (#7933, `b8-rgjoin-*`): while
+     * the group's own final-snapshot delete runs, the snapshot is listed with
+     * no ReplicationGroupId under the node cluster `node`, its NodeSnapshots
+     * carry no SnapshotCreateTime until it is done, and the deleting group
+     * reports no MemberClusters or NodeGroups.
+     */
+    measuredNode?: string;
   }): { clients: PreDeleteSnapshotClients; creates: () => number } {
     let creates = 0;
     let probeFails = opts.probeFails === true;
@@ -736,12 +744,27 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
             return Promise.resolve({ Snapshots: [], Marker: 'p2' });
           }
           return Promise.resolve().then(() => ({
-            Snapshots: list().map((s) => ({
-              SnapshotName: s.id,
-              SnapshotStatus: s.status,
-              ReplicationGroupId: s.group ?? ID,
-              NodeSnapshots: [{ SnapshotCreateTime: s.createdAt }],
-            })),
+            Snapshots: list().map((s) =>
+              opts.measuredNode !== undefined
+                ? {
+                    SnapshotName: s.id,
+                    CacheClusterId: opts.measuredNode,
+                    SnapshotStatus: s.status,
+                    SnapshotSource: 'manual',
+                    NodeSnapshots: [
+                      {
+                        CacheNodeId: '0001',
+                        ...(s.status === 'available' && { SnapshotCreateTime: s.createdAt }),
+                      },
+                    ],
+                  }
+                : {
+                    SnapshotName: s.id,
+                    SnapshotStatus: s.status,
+                    ReplicationGroupId: s.group ?? ID,
+                    NodeSnapshots: [{ SnapshotCreateTime: s.createdAt }],
+                  }
+            ),
           }));
         }
         if (name === 'CreateSnapshotCommand') {
@@ -754,6 +777,18 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
           const status = nextStatus();
           if (status === undefined) {
             return Promise.reject(awsError('ReplicationGroupNotFoundFault', 'not found'));
+          }
+          if (opts.measuredNode !== undefined && status === 'deleting') {
+            return Promise.resolve({
+              ReplicationGroups: [
+                {
+                  ReplicationGroupId: ID,
+                  Status: status,
+                  ReplicationGroupCreateTime: opts.createdAt,
+                  NodeGroups: [],
+                },
+              ],
+            });
           }
           return Promise.resolve({
             ReplicationGroups: [
@@ -891,6 +926,29 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
         snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
       });
       await expect(run(world.clients)).resolves.toBe(EARLIER);
+    });
+
+    it.each([
+      ['in progress', 'creating'],
+      ['done', 'available'],
+    ])('joins its own final-snapshot delete in the measured shape, snapshot %s', async (_l, status) => {
+      const world = clients({
+        statuses: joinReads('deleting'),
+        createdAt: CREATED,
+        measuredNode: `${ID}-001`,
+        snapshots: [{ id: EARLIER, status, createdAt: AFTER }],
+      });
+      await expect(run(world.clients)).resolves.toBe(EARLIER);
+    });
+
+    it('in the measured shape, another group\'s node is no proof', async () => {
+      const world = clients({
+        statuses: joinReads('deleting'),
+        createdAt: CREATED,
+        measuredNode: 'other-group-001',
+        snapshots: [{ id: EARLIER, status: 'creating', createdAt: AFTER }],
+      });
+      await expect(run(world.clients)).rejects.toThrow(/NOT deleted/);
     });
 
     it('a sibling group sharing cdkd\'s cut name prefix is no proof', async () => {

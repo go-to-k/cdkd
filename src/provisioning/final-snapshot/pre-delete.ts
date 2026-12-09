@@ -32,6 +32,18 @@ import { generatedFinalSnapshotName, joinInFlightPreDeleteDelete } from './in-fl
 // ─── Pre-delete final snapshots for name-keyed snapshot APIs (#1353) ───────
 
 /**
+ * A replication group's node cache cluster id, `<group>-NNN`, as ElastiCache
+ * names the nodes of a cluster-mode-disabled group. Another group's node is
+ * `<other>-NNN`, and `<group>-NNN` names no node of a group called
+ * `<group>-NNN`, whose nodes are `<group>-NNN-NNN`.
+ */
+function isGroupNodeCluster(cacheClusterId: string, replicationGroupId: string): boolean {
+  const prefix = `${replicationGroupId.toLowerCase()}-`;
+  const id = cacheClusterId.toLowerCase();
+  return id.startsWith(prefix) && /^\d{3}$/.test(id.slice(prefix.length));
+}
+
+/**
  * The client set {@link createPreDeleteFinalSnapshot} draws from — satisfied
  * structurally by `AwsClients` (its `ec2` / `redshift` / `elastiCache`
  * getters), so call sites pass their region-scoped `AwsClients` instance and
@@ -524,9 +536,16 @@ export async function createReplicationGroupFinalSnapshot(
             createdAt: snap.NodeSnapshots?.[0]?.SnapshotCreateTime,
             // Unfiltered, and cdkd's name prefix cuts the group id, so a
             // sibling group's snapshot can share it: only one of THIS group.
+            // Measured (#7933): a cluster-mode-disabled group's own
+            // final-snapshot delete lists the snapshot with no
+            // ReplicationGroupId, under its node cluster `<group>-001`, while
+            // the deleting group reports no MemberClusters or NodeGroups.
             sourceOk:
               snap.ReplicationGroupId === replicationGroupId ||
-              (snap.CacheClusterId !== undefined && groupMembers.has(snap.CacheClusterId)),
+              (snap.CacheClusterId !== undefined &&
+                (groupMembers.has(snap.CacheClusterId) ||
+                  (snap.ReplicationGroupId === undefined &&
+                    isGroupNodeCluster(snap.CacheClusterId, replicationGroupId)))),
           })),
           marker: page.Marker,
         };
