@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#7946: the `AWS::Lambda::MicrovmImage` values the provider's
- * mappers cannot read. `mapLogging` / `mapCpuConfigurations` / `mapResources`
- * used to drop them, so the image was built without the declared block (or
+ * mappers cannot read. `mapLogging` / `mapHooks` / `mapCpuConfigurations` /
+ * `mapResources` used to drop them, so the image was built without the declared block (or
  * element) and the deploy reported success. CloudFormation refuses each one
  * at template validation (us-west-2, 2026-12-10: `Logging: 'x'` -> "expected
  * type: JSONObject, found: String"; `CpuConfigurations: ['ARM_64']` -> the
@@ -39,6 +39,13 @@ export function microvmImageShapeRefusal(properties: Record<string, unknown>): s
     const cloudWatch = logging['CloudWatch'];
     if (cloudWatch != null && !isPlainRecord(cloudWatch)) {
       return 'Logging.CloudWatch must be an object';
+    }
+  }
+  const hooks = properties['Hooks'];
+  if (hooks != null) {
+    if (!isPlainRecord(hooks)) return 'Hooks must be an object';
+    for (const key of ['MicrovmHooks', 'MicrovmImageHooks']) {
+      if (hooks[key] != null && !isPlainRecord(hooks[key])) return `Hooks.${key} must be an object`;
     }
   }
   const cpu = properties['CpuConfigurations'];

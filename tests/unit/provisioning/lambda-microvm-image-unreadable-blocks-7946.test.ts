@@ -60,6 +60,8 @@ const UNREADABLE: Array<[string, Record<string, unknown>]> = [
   ['Logging a string', { Logging: 'x' }],
   ['Logging a list', { Logging: [{ Disabled: true }] }],
   ['Logging.CloudWatch a string', { Logging: { CloudWatch: 'group' } }],
+  ['Hooks a string', { Hooks: 'on' }],
+  ['Hooks.MicrovmHooks a list', { Hooks: { MicrovmHooks: [] } }],
   ['CpuConfigurations not a list', { CpuConfigurations: 'ARM_64' }],
   ['CpuConfigurations element a string', { CpuConfigurations: ['ARM_64'] }],
   ['CpuConfigurations element without a string Architecture', { CpuConfigurations: [{ Architecture: 64 }] }],
@@ -74,6 +76,7 @@ const READABLE: Array<[string, Record<string, unknown>]> = [
   ['Logging {}', { Logging: {} }],
   ['Logging {Disabled: false}', { Logging: { Disabled: false } }],
   ['Logging CloudWatch', { Logging: { CloudWatch: { LogGroup: '/g' } } }],
+  ['Hooks {}', { Hooks: {} }],
   ['MinimumMemoryInMiB a numeric string', { Resources: [{ MinimumMemoryInMiB: '4096' }] }],
   ['the blocks absent', { Logging: undefined, CpuConfigurations: undefined, Resources: undefined }],
 ];
