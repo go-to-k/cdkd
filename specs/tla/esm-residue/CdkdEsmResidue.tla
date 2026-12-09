@@ -17,22 +17,47 @@
    A stranded interface refuses the security group's delete
    (DependencyViolation) for good.
 
+   go-to-k/cdkd#7936: in a group the stack does not own (an MSK cluster's)
+   nothing cleans it.  Fixed: the role's delete waits, before it strips the
+   role, until no interface Lambda's provisioning session made under the role
+   is left (RoleWaitsEni).
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/lambda-eventsource/delete.ts
+     src/provisioning/esm-role-interface-wait.ts
+     src/provisioning/providers/iam-role/delete.ts
+     src/analyzer/implicit-delete-deps.ts
      src/provisioning/providers/ec2/lambda-eni-cleanup.ts
      src/provisioning/providers/ec2/security-group.ts
 
    Code map:
-     DelEsm   delete.ts:184 DeleteEventSourceMapping, then (WaitGone)
-              delete.ts:196 waitForGoneAfterDelete until GetEventSourceMapping answers
+     DelEsm   delete.ts:206 noteMappingDeleteForRoles (registers the mapping
+              in its region, esm-role-interface-wait.ts:74), then
+              delete.ts:208 deleteWhenSettled (DeleteEventSourceMapping,
+              delete.ts:94), then (WaitGone)
+              delete.ts:220 waitForGoneAfterDelete until GetEventSourceMapping answers
               not-found.  Its cap (15 min) outlasts every measured window,
               so the cap (shared with the settle wait under an explicit
               --resource-timeout, goneWaitBudgetMs) is not modelled; past it
               the wait warns and returns
               (the WaitGone = FALSE behaviour).
      DelRole  the role (and the function) depend on nothing the mapping
-              needs once it returned: the DAG runs them right after it.  The
+              needs once it returned: the DAG runs them right after it.  A
+              role with no recorded edge to the mapping (an old copy a
+              replacement superseded) is still ordered after it by the type
+              pair in src/analyzer/implicit-delete-deps.ts:90 (Role after
+              EventSourceMapping), so DelRole follows DelEsm in every pass.  The
               security group too; the order between the two is either.
+              With RoleWaitsEni, iam-role/delete.ts:187 waitForRoleMappingEnis
+              (esm-role-interface-wait.ts:260) first lists, in every region a mapping
+              delete was recorded in, the interfaces whose
+              RequesterId is `<role id>:eni-provisioning-session` until none is
+              left, before the role is stripped (Lambda deletes them with the
+              role's policies).  Its cap (10 min, esm-role-interface-wait.ts:129;
+              half an explicit --resource-timeout if shorter) outlasts the measured MSK
+              release (~3.5 min), so it is not modelled, as WaitGone's is not;
+              past it the role's delete warns and goes on (RoleWaitsEni = FALSE
+              behaviour); a Ctrl-C throws, the role kept.
      DelSg    security-group.ts:494 on "dependent object",
               cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:82
               (CleanStranded: also an `available`, unattached interface made
@@ -54,7 +79,7 @@
    environment step; every AWS window is Bound ticks. *)
 EXTENDS Naturals
 
-CONSTANTS Bound, SgBudget, WaitGone, CleanStranded
+CONSTANTS Bound, SgBudget, WaitGone, CleanStranded, RoleWaitsEni
 
 VARIABLES esm, etm, role, eni, ltm, late, foreign, sg, order, pc, tries, result
 
@@ -104,6 +129,7 @@ RoleNext == order = "roleFirst" \/ sg # "live"
 
 DelRole ==
   /\ pc = "rest" /\ role = "live" /\ RoleNext
+  /\ (RoleWaitsEni => eni = "none")
   /\ role' = "none"
   /\ UNCHANGED <<esm, etm, eni, ltm, late, foreign, sg, order, pc, tries, result>>
 
@@ -157,13 +183,14 @@ TypeOK ==
 NoSgFailure == result # "fail"
 \* No interface Lambda can never remove (role gone, still there) is left in
 \* the stack's own security group, nor, for a mapping whose interface goes
-\* with it (~late), anywhere.  A late interface in a FOREIGN group with the
-\* role gone is the documented residue (config E-late-foreign).
+\* with it (~late), anywhere.  #7934's fixes alone: a late interface in a
+\* FOREIGN group could still outlive the role (E-late-foreign-prefix).
 NoStrandedEni ==
   (pc = "done" /\ (~foreign \/ ~late) /\ ltm = 0 /\ esm = "none")
     => ~(eni = "available" /\ role = "none")
-\* The same with no exception: violated by the late, foreign case even with
-\* both fixes (assumption config E-late-foreign, BUG_CONFIGS).
+\* The same with no exception (go-to-k/cdkd#7936): holds once the role's
+\* delete waits for the interfaces (E); violated without that wait, even with
+\* #7934's two fixes (E-late-foreign-prefix, BUG_CONFIGS).
 NoStrandedEniAnywhere ==
   (pc = "done" /\ ltm = 0 /\ esm = "none") => ~(eni = "available" /\ role = "none")
 =============================================================================

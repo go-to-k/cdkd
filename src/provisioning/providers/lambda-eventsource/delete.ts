@@ -2,6 +2,7 @@ import {
   DeleteEventSourceMappingCommand,
   GetEventSourceMappingCommand,
   ResourceNotFoundException,
+  type GetEventSourceMappingCommandOutput,
 } from '@aws-sdk/client-lambda';
 import type { LambdaEventSourceMappingProvider } from '../lambda-eventsource-provider.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -10,6 +11,8 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { KIND_HAS_VPC_INTERFACES, noteMappingDelete } from '../../esm-role-interface-wait.js';
+import { classifyEventSource } from './shared.js';
 
 /**
  * States a mapping passes through on its own; Lambda refuses a delete with
@@ -148,6 +151,23 @@ async function readMappingStateForDelete(
 }
 
 /**
+ * go-to-k/cdkd#7936: tell the role deletes that follow that a mapping able to
+ * have VPC interfaces is being deleted in this region, so each role is
+ * deleted only once Lambda has removed the interfaces made under it
+ * (`esm-role-interface-wait.ts`). No API call: an SQS / Kinesis / DynamoDB
+ * mapping registers nothing, and a run without such a mapping costs a role's
+ * delete nothing.
+ */
+async function noteMappingDeleteForRoles(
+  this: LambdaEventSourceMappingProvider,
+  logicalId: string,
+  mapping: GetEventSourceMappingCommandOutput
+): Promise<void> {
+  if (!KIND_HAS_VPC_INTERFACES[classifyEventSource(mapping)]) return;
+  noteMappingDelete(await this.lambdaClient.config.region(), logicalId);
+}
+
+/**
  * Delete a Lambda Event Source Mapping
  */
 export async function deleteImpl(
@@ -162,8 +182,11 @@ export async function deleteImpl(
 
   try {
     // Check if mapping still exists
+    let mapping: GetEventSourceMappingCommandOutput;
     try {
-      await this.lambdaClient.send(new GetEventSourceMappingCommand({ UUID: physicalId }));
+      mapping = await this.lambdaClient.send(
+        new GetEventSourceMappingCommand({ UUID: physicalId })
+      );
     } catch (error) {
       if (error instanceof ResourceNotFoundException) {
         const clientRegion = await this.lambdaClient.config.region();
@@ -180,6 +203,7 @@ export async function deleteImpl(
       throw error;
     }
 
+    await noteMappingDeleteForRoles.call(this, logicalId, mapping);
     const startedAt = Date.now();
     await deleteWhenSettled.call(this, logicalId, physicalId, resourceType);
     // go-to-k/cdkd#7934: the delete returns with the mapping `Deleting`, as

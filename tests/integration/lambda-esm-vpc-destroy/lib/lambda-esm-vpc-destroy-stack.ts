@@ -20,6 +20,12 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
  * interface within about a minute whether or not a broker answers, and the
  * mapping is enabled so that it does. No Kafka cluster, no NAT gateway.
  *
+ * go-to-k/cdkd#7936: with context `foreignNet=<subnet id>,<security group
+ * id>` (created by verify.sh OUTSIDE the stack, in a VPC of its own) the
+ * mapping is placed there instead, as an MSK mapping sits in its cluster's
+ * group: nothing of the stack's cleans that group, so the role's delete must
+ * wait until Lambda removed the interface.
+ *
  * covers: AWS::Lambda::EventSourceMapping
  * covers: AWS::Lambda::Function
  * covers: AWS::IAM::Role
@@ -83,16 +89,26 @@ export class LambdaEsmVpcDestroyStack extends cdk.Stack {
       role,
     });
 
+    const foreignNet = this.node.tryGetContext('foreignNet') as string | undefined;
+    const [foreignSubnet, foreignSg] = foreignNet ? foreignNet.split(',') : [];
     const esm = new lambda.CfnEventSourceMapping(this, 'Esm', {
       functionName: fn.functionName,
       topics: ['cdkd-7934'],
       startingPosition: 'LATEST',
       batchSize: 10,
-      selfManagedEventSource: { endpoints: { kafkaBootstrapServers: ['10.79.0.10:9092'] } },
-      sourceAccessConfigurations: [
-        ...vpc.isolatedSubnets.map((s) => ({ type: 'VPC_SUBNET', uri: `subnet:${s.subnetId}` })),
-        { type: 'VPC_SECURITY_GROUP', uri: `security_group:${sg.securityGroupId}` },
-      ],
+      selfManagedEventSource: {
+        endpoints: { kafkaBootstrapServers: [foreignNet ? '10.80.0.10:9092' : '10.79.0.10:9092'] },
+      },
+      sourceAccessConfigurations:
+        foreignSubnet && foreignSg
+          ? [
+              { type: 'VPC_SUBNET', uri: `subnet:${foreignSubnet}` },
+              { type: 'VPC_SECURITY_GROUP', uri: `security_group:${foreignSg}` },
+            ]
+          : [
+              ...vpc.isolatedSubnets.map((s) => ({ type: 'VPC_SUBNET', uri: `subnet:${s.subnetId}` })),
+              { type: 'VPC_SECURITY_GROUP', uri: `security_group:${sg.securityGroupId}` },
+            ],
     });
     // The mapping's interfaces are created under the role's managed policy.
     esm.node.addDependency(role);

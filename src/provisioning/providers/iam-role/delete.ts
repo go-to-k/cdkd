@@ -28,6 +28,8 @@ import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
 import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-holders.js';
+import { hasPendingMappings, waitForRoleMappingEnis } from '../../esm-role-interface-wait.js';
+import { isInterruptedWaitError } from '../../interrupt-watch.js';
 
 /**
  * Delete an IAM role
@@ -174,6 +176,22 @@ export async function deleteImpl(
       ownProfiles = listed.entries.filter(isOwn).map((entry) => entry.name);
     }
 
+    // go-to-k/cdkd#7936: an event source mapping this run deleted leaves Lambda removing its VPC interfaces, which it does only
+    // while the role they were made under exists, and with that role's
+    // policies (its ec2:DeleteNetworkInterface): wait for those under THIS
+    // role BEFORE anything is stripped. In a run that deleted no such mapping
+    // this makes no call.
+    if (stepZeroRoleId !== undefined && hasPendingMappings()) {
+      // Every region a mapping delete was recorded in, each with its own EC2
+      // client: the role is global, its mappings need not be in this region.
+      await waitForRoleMappingEnis({
+        roleId: stepZeroRoleId,
+        logicalId,
+        resourceType,
+        logger: log,
+      });
+    }
+
     // Step 1: Detach all managed policies
     await this.detachAllManagedPolicies(physicalId, log, progress);
 
@@ -250,6 +268,8 @@ export async function deleteImpl(
 
     log.debug(`Successfully deleted IAM role ${logicalId}`);
   } catch (error) {
+    // Ctrl-C during the #7936 wait: an interruption, the role left as it was.
+    if (isInterruptedWaitError(error)) throw error;
     // The identity refusals: already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     // The instance-profile refusal: worded, masked and marked above.
