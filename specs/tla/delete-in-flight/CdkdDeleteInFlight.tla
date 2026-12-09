@@ -21,11 +21,17 @@
                snapshot-then-delete of `createPreDeleteFinalSnapshot`, whose
                snapshot call is what AWS refuses
      Decide    `joinsInFlightDelete` (atomic): this delete's own snapshot
-               `creating` / `available`, or a cdkd-generated one `creating`;
+               `creating` / `available`, or a cdkd-generated one `creating`,
+               or `available` when its recorded source creation time is the
+               live resource's (same generation; "earlier" here);
                `joinInFlightPreDeleteDelete` (predelete): the source reads
                `deleting` and a cdkd-generated snapshot of this generation is
                `creating` / `available` (own and earlier are both generated
-               names there).  A foreign or no-snapshot delete fails.
+               names there; a finished one within 3 h, of this group only).
+               A foreign or no-snapshot delete fails.  Once gone, the
+               pre-delete join also waits for the snapshot to read
+               `available` (`confirmSnapshotAvailable`): snapshots never fail
+               in this model, so that wait always ends.
      Wait      the site's gone-wait; WaitFails is a throttled poll or a wait
                that ran out, which the destroy loop or a re-run retries whole
 
@@ -34,8 +40,9 @@
        final id as "snapshot already exists", also once the resource is gone);
      the resource is gone only after the snapshot its delete takes is done;
      snapshot ids: "own" (this attempt's identifier), "earlier" (a cdkd
-       generated one of an earlier run of THIS resource), "foreign" (anyone
-       else's, or an earlier generation's under the same name).
+       generated one of an earlier run of THIS generation of the resource),
+       "foreign" (anyone else's, a sibling's sharing cdkd's cut name prefix,
+       or an earlier generation's under the same name).
    Not modelled: AWS accepting a second delete WITH the snapshot dropped
    (Aurora / Neptune / DocDB do, measured): cdkd never sends one. *)
 EXTENDS Naturals
@@ -71,7 +78,7 @@ Generated(i) == i \in {"own", "earlier"}
 
 Join ==
   IF Kind = "atomic"
-    THEN snap["own"] \in {"creating", "available"} \/ snap["earlier"] = "creating"
+    THEN snap["own"] \in {"creating", "available"} \/ snap["earlier"] \in {"creating", "available"}
     ELSE /\ res = "deleting"
          /\ \E i \in Ids : Generated(i) /\ snap[i] \in {"creating", "available"}
 
