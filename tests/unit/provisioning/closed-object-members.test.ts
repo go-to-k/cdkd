@@ -106,9 +106,16 @@ describe('extractClosedObjectMembers', () => {
   it('a definition two sibling paths share is listed at both', () => {
     const schema = {
       definitions: { T: closed({ M: str }) },
-      properties: { A: { $ref: '#/definitions/T' }, B: { $ref: '#/definitions/T' } },
+      // Below one parent, so both siblings share one walk's ancestry.
+      properties: {
+        Outer: closed({ A: { $ref: '#/definitions/T' }, B: { $ref: '#/definitions/T' } }),
+      },
     };
-    expect(extractClosedObjectMembers(schema)).toEqual({ A: ['M'], B: ['M'] });
+    expect(extractClosedObjectMembers(schema)).toEqual({
+      Outer: ['A', 'B'],
+      'Outer.A': ['M'],
+      'Outer.B': ['M'],
+    });
   });
 
   it('an unfollowed reference or a key-free arm opens the path and everything below', () => {
@@ -143,6 +150,12 @@ describe('extractClosedObjectMembers', () => {
       },
     };
     expect(extractClosedObjectMembers(schema)).toEqual({ Tuple: ['First'] });
+    // The same type list reached through a reference, beside a closed arm.
+    const viaRef = {
+      definitions: { D: { type: ['object', 'string'] } },
+      properties: { P: { anyOf: [{ $ref: '#/definitions/D' }, closed({ A: str })] } },
+    };
+    expect(extractClosedObjectMembers(viaRef)).toEqual({});
   });
 
   it('a recursive definition stops at its own ancestor, and depth is capped', () => {
