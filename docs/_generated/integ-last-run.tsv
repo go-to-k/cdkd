@@ -632,3 +632,5 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-09T04:00:00Z	PASS	969	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 wide-web-functions	2026-12-09T04:00:00Z	PASS	280	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
+cc-final-snapshot-handlers	2026-12-09T10:27:30Z	PASS	1394	verify.sh	rc ok, orph clean; regression on PR #7937 b88d93d69 (us-east-1); SnapCache arm still takes exactly one cdkd-ccfs-snapcache-final-* snapshot
+deletion-policy-snapshot-heavy	2026-12-09T11:20:00Z	PASS	782	verify.sh	rc ok, orph clean; PR #7937 at 29eaefc48 (us-east-1); earlier FAIL at b88d93d69 = RG join shape; probe with pre-delete.ts reverted to origin/main FAILs at Phase 2 (#7933 message)
