@@ -6,8 +6,6 @@ import {
   AuthorizeSecurityGroupEgressCommand,
   RevokeSecurityGroupEgressCommand,
   DescribeSecurityGroupsCommand,
-  DescribeNetworkInterfacesCommand,
-  DeleteNetworkInterfaceCommand,
 } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -42,6 +40,7 @@ import { refuseRevertRevokingSiblingRules, sgRuleDiffKey } from './sg-revert-gua
 import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
+import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 
 // ─── AWS::EC2::SecurityGroup ──────────────────────────────────────
 
@@ -517,56 +516,18 @@ export async function deleteSecurityGroup(
 }
 
 /**
- * Best-effort: list Lambda-managed ENIs that reference the given security
- * group and try to delete each one. Mirror of cleanupSubnetLambdaEnis but
- * filtered by `group-id`.
+ * Best-effort: delete the Lambda ENIs that reference the given security
+ * group (`cleanupLambdaEnisInScope`: a function's interfaces by description,
+ * and an event source mapping's that Lambda left behind, go-to-k/cdkd#7934).
  */
 export async function cleanupSecurityGroupLambdaEnis(
   this: EC2Provider,
   groupId: string
 ): Promise<void> {
-  let enis: { id: string; status: string }[];
-  try {
-    const resp = await this.ec2Client.send(
-      new DescribeNetworkInterfacesCommand({
-        Filters: [
-          { Name: 'group-id', Values: [groupId] },
-          // See cleanupSubnetLambdaEnis: requester-id does not contain
-          // "awslambda" — filter on description instead.
-          { Name: 'description', Values: ['AWS Lambda VPC ENI-*'] },
-        ],
-      })
-    );
-    enis = (resp.NetworkInterfaces ?? [])
-      .filter((ni) => ni.NetworkInterfaceId)
-      .map((ni) => ({ id: ni.NetworkInterfaceId!, status: ni.Status ?? 'unknown' }));
-  } catch (err) {
-    this.logger.debug(
-      `cleanupSecurityGroupLambdaEnis: DescribeNetworkInterfaces failed for ${groupId}: ${
-        describeAwsFailure(err).detail
-      }`
-    );
-    return;
-  }
-  if (enis.length === 0) return;
-  await Promise.all(
-    enis.map(async (eni) => {
-      try {
-        await this.ec2Client.send(
-          new DeleteNetworkInterfaceCommand({ NetworkInterfaceId: eni.id })
-        );
-        this.logger.debug(
-          `cleanupSecurityGroupLambdaEnis: deleted Lambda ENI ${eni.id} for SG ${groupId}`
-        );
-      } catch (err) {
-        this.logger.debug(
-          `cleanupSecurityGroupLambdaEnis: ENI ${eni.id} (status=${eni.status}) not yet deletable: ${
-            describeAwsFailure(err).detail
-          }`
-        );
-      }
-    })
-  );
+  await cleanupLambdaEnisInScope(this.ec2Client, this.logger, 'cleanupSecurityGroupLambdaEnis', {
+    name: 'group-id',
+    id: groupId,
+  });
 }
 
 /**
