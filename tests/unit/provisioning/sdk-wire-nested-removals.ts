@@ -95,7 +95,8 @@ export function unrecordedNestedRemovalMessage(
     "what the API does with the request cdkd sends, then add `'<Parent.Path>': '#<issue>'` under " +
     'the type (go-to-k/cdkd#7683). The one exception is REQUIRED_MEMBERS_ONLY, and only where ' +
     'sdk-wire-nested-removals-required-only.test.ts derives it (every member schema-required AND ' +
-    'the type in CFN_ENFORCED_TYPES): a schema-required member alone is still measured.'
+    'the struct\'s path enforced, CFN_ENFORCED_TYPES / CFN_ENFORCED_PATHS): a schema-required member ' +
+      'alone is still measured.'
   );
 }
 

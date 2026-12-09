@@ -46,9 +46,9 @@ import { NESTED_REQUIRED } from './nested-required.generated.js';
  * - 65 types by early validation of a CREATE change set (nothing provisioned):
  *   `PROPERTY_VALIDATION` / "Required property [X] not found". Pipes Pipe was
  *   added by issue [#7908](https://github.com/go-to-k/cdkd/issues/7908): its
- *   23 paths took 18 CREATE change sets, and every one named every missing
- *   member, and UPDATE change sets dropping one member of a struct were refused
- *   the same way.
+ *   23 paths took 18 CREATE change sets, each refused at early validation
+ *   naming the missing members (recorded in the issue). UPDATE change sets
+ *   dropping one member of a struct were refused too (#7683 batch 8).
  * - 1 type refused at execution of a CREATE and of an UPDATE, before any API
  *   call, `Model validation failed`, naming both members (KMS Key: its one
  *   path, `Tags`; #7908).

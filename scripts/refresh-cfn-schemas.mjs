@@ -653,8 +653,9 @@ export function extractDefinitionRequired(schemaJson) {
  *
  * The capture says what the SCHEMA requires, not what CloudFormation enforces:
  * some types' `required` lists are not checked by CloudFormation at all
- * (measured, see `CFN_ENFORCED_TYPES` in `src/provisioning/nested-required.ts`),
- * and the runtime refuses only for types measured to enforce them.
+ * (measured, see `CFN_ENFORCED_TYPES` / `CFN_ENFORCED_PATHS` in
+ * `src/provisioning/nested-required.ts`), and the runtime refuses only for the
+ * types and paths measured to enforce them.
  *
  * @param {string} schemaJson
  * @returns {Record<string, string[]>}
