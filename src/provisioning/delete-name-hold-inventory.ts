@@ -107,6 +107,13 @@ const CLOUD_MAP = held(
 
 export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   // --- held: delete() waits until gone ---
+  'AWS::Lambda::EventSourceMapping': held(
+    'measured, us-east-1 (#7424): after DeleteEventSourceMapping returned (state Deleting), the same function and SQS queue were refused ResourceConflictException "already exists" for 7 s and 10 s; the delete waits until GetEventSourceMapping answers not-found, as CloudFormation does, since a mapping in a VPC keeps its network interfaces until then (#7934)',
+    `${P}lambda-eventsource/delete.ts`,
+    'waitForGoneAfterDelete',
+    `${T}lambda-eventsource-delete-gone-wait-7934.test.ts`,
+    '$label: resolves only once GetEventSourceMapping answers not-found'
+  ),
   'AWS::ECS::Service': held(
     `${API}AmazonECS/latest/APIReference/API_DeleteService.html (the service is DRAINING, then INACTIVE; a same-name create while DRAINING is refused)`,
     `${P}ecs/service-delete.ts`,
@@ -647,10 +654,6 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::SecretsManager::Secret': covered(
     "the ordinary-create retry on 'scheduled for deletion' (the generic table in src/deployment/retryable-errors/patterns.ts). Name is the only create-only property, so no update replaces it under the same name; the delete-then-re-create paths (--recreate-via-cc-api / --recreate-via-sdk-provider, the --replace delete-first fallback) leave that text out of their retry on purpose (the exclusions in the same file), yet both recreate flags on a named secret, deleted then re-created under the same name, succeeded (--recreate-via-cc-api 18.6 s, --recreate-via-sdk-provider 12.4 s, us-east-1, measured for #7424: the provider's create runs past the window); --replace is not reachable, as no in-place update of a secret is refused",
     'measured, us-east-1 (#7424): after DeleteSecret with ForceDeleteWithoutRecovery, a same-name CreateSecret was refused "already scheduled for deletion" for about 1-3 s, until DescribeSecret read not-found'
-  ),
-  'AWS::Lambda::EventSourceMapping': covered(
-    'a same-pair replacement is create-first and refused as NAMED_REPLACEMENT_COLLISION on a plain deploy (src/deployment/deploy-engine/update-replace/create-first.ts), as CloudFormation replaces create-first; under --replace the delete-then-create retries the "already exists" text through isRecreateRetryableError for 8 attempts (src/deployment/deploy-engine/replacement/delete-first.ts), longer than the window; an ordinary create after a rollback deleted the mapping follows the re-create of the grant to the mapping (CDK makes a mapping depend on the DefaultPolicy of its role, which the same rollback deletes), whose IAM propagation wait puts it past the window: a deploy that added an SQS mapping and failed, rolled back, then deployed again at once, re-created it with no refusal (measured, us-east-1, #7424)',
-    'measured, us-east-1 (#7424): after DeleteEventSourceMapping returned (state Deleting), the same function and SQS queue were refused ResourceConflictException "already exists" for 7 s and 10 s'
   ),
 };
 

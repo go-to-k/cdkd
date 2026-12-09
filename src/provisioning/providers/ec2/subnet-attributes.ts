@@ -7,8 +7,6 @@ import {
   DescribeNetworkAclsCommand,
   DescribeSubnetsCommand,
   ModifySubnetAttributeCommand,
-  DescribeNetworkInterfacesCommand,
-  DeleteNetworkInterfaceCommand,
   type HostnameType,
 } from '@aws-sdk/client-ec2';
 import {
@@ -34,6 +32,7 @@ import {
   subnetPrivateDnsMemberValue,
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 
 export async function updateSubnetIpv6CidrBlock(
   this: EC2Provider,
@@ -431,52 +430,15 @@ export async function deleteSubnet(
  * fails with "has dependencies" — the Lambda provider's own ENI cleanup
  * may have run out of budget before AWS finished detaching, so a second
  * attempt from the subnet side typically succeeds a few seconds later
- * once the ENIs flip from `in-use` to `available`.
+ * once the ENIs flip from `in-use` to `available`. An event source
+ * mapping's interface Lambda left behind is selected too
+ * (`cleanupLambdaEnisInScope`, go-to-k/cdkd#7934).
  */
 export async function cleanupSubnetLambdaEnis(this: EC2Provider, subnetId: string): Promise<void> {
-  let enis: { id: string; status: string }[];
-  try {
-    const resp = await this.ec2Client.send(
-      new DescribeNetworkInterfacesCommand({
-        Filters: [
-          { Name: 'subnet-id', Values: [subnetId] },
-          // `description` filter is the only reliable way to find Lambda
-          // hyperplane ENIs — `requester-id` does not actually contain the
-          // string "awslambda" (it is an AROA principal id).
-          { Name: 'description', Values: ['AWS Lambda VPC ENI-*'] },
-        ],
-      })
-    );
-    enis = (resp.NetworkInterfaces ?? [])
-      .filter((ni) => ni.NetworkInterfaceId)
-      .map((ni) => ({ id: ni.NetworkInterfaceId!, status: ni.Status ?? 'unknown' }));
-  } catch (err) {
-    this.logger.debug(
-      `cleanupSubnetLambdaEnis: DescribeNetworkInterfaces failed for ${subnetId}: ${
-        describeAwsFailure(err).detail
-      }`
-    );
-    return;
-  }
-  if (enis.length === 0) return;
-  await Promise.all(
-    enis.map(async (eni) => {
-      try {
-        await this.ec2Client.send(
-          new DeleteNetworkInterfaceCommand({ NetworkInterfaceId: eni.id })
-        );
-        this.logger.debug(
-          `cleanupSubnetLambdaEnis: deleted Lambda ENI ${eni.id} in subnet ${subnetId}`
-        );
-      } catch (err) {
-        this.logger.debug(
-          `cleanupSubnetLambdaEnis: ENI ${eni.id} (status=${eni.status}) not yet deletable: ${
-            describeAwsFailure(err).detail
-          }`
-        );
-      }
-    })
-  );
+  await cleanupLambdaEnisInScope(this.ec2Client, this.logger, 'cleanupSubnetLambdaEnis', {
+    name: 'subnet-id',
+    id: subnetId,
+  });
 }
 
 /** The `AWS::EC2::Subnet` return values {@link getSubnetAttribute} reads from `DescribeSubnets`. */

@@ -86,6 +86,10 @@ describe('LambdaEventSourceMappingProvider.delete — a mapping still settling',
     let gets = 0;
     mockSend.mockImplementation((cmd: unknown) => {
       if (cmd instanceof GetEventSourceMappingCommand) {
+        // Once the delete is accepted, the gone-wait (#7934) reads not-found.
+        if (deletes === 2) {
+          return Promise.reject(new ResourceNotFoundException({ message: 'gone', $metadata: {} }));
+        }
         const state = states[gets] ?? 'Enabled';
         gets++;
         return Promise.resolve({ UUID, State: state });
@@ -102,7 +106,8 @@ describe('LambdaEventSourceMappingProvider.delete — a mapping still settling',
     await expect(done).resolves.toBeUndefined();
 
     expect(sentOf(DeleteEventSourceMappingCommand)).toBe(2);
-    expect(sentOf(GetEventSourceMappingCommand)).toBe(4);
+    // ...plus the gone-wait's not-found read (#7934)
+    expect(sentOf(GetEventSourceMappingCommand)).toBe(5);
   });
 
   it('rethrows at once when the refused mapping is not settling', async () => {
