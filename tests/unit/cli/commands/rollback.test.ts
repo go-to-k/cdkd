@@ -56,10 +56,16 @@ vi.mock('../../../../src/provisioning/final-snapshot.js', async (importOriginal)
   return {
     ...actual,
     createPreDeleteFinalSnapshot: vi.fn(async () => 'snap-unit'),
-    // go-to-k/cdkd#6047: the live read-replica read, stubbed so no case
-    // reaches a real RDS client (it answers "not a replica": refuse as before).
-    ccRoutedInstanceTakesNoSnapshot: vi.fn(async () => false),
   };
+});
+// go-to-k/cdkd#6047: the live read-replica read, stubbed so no case reaches a
+// real RDS client (it answers a standalone instance).
+vi.mock('../../../../src/provisioning/providers/rds/read-replica.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../../src/provisioning/providers/rds/read-replica.js')
+    >();
+  return { ...actual, describeDBInstanceInRegion: vi.fn(async () => ({})) };
 });
 
 const nestedCtx = vi.hoisted(() => ({ last: undefined as Record<string, unknown> | undefined }));
@@ -1624,7 +1630,8 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
   function installSnapshotPlan(
     resourceType: string,
     provisionedBy: 'sdk' | 'cc-api',
-    kind: 'completed' | 'failed'
+    kind: 'completed' | 'failed',
+    opProperties: Record<string, unknown> = {}
   ): FakeBackend {
     const op = {
       logicalId: 'D',
@@ -1634,7 +1641,8 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
       // The JOURNAL deliberately disagrees with the record below, so a label
       // reading the journaled route instead of the effective one is visible.
       provisionedBy: 'sdk',
-      ...(kind === 'failed' && { attemptedProperties: {} }),
+      ...(kind === 'completed' && { properties: opProperties }),
+      ...(kind === 'failed' && { attemptedProperties: opProperties }),
     };
     return installSetup({
       listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
@@ -1679,11 +1687,12 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
   async function planLines(
     resourceType: string,
     provisionedBy: 'sdk' | 'cc-api',
-    kind: 'completed' | 'failed'
+    kind: 'completed' | 'failed',
+    opProperties: Record<string, unknown> = {}
   ): Promise<string[]> {
     const { getLogger } = await import('../../../../src/utils/logger.js');
     const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;
-    installSnapshotPlan(resourceType, provisionedBy, kind);
+    installSnapshotPlan(resourceType, provisionedBy, kind, opProperties);
     await rollbackCommand('S', {
       ...baseOpts,
       ...(kind === 'failed' && { revertFailed: true }),
@@ -1691,15 +1700,29 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
     return info.mock.calls.map((c) => String(c[0]));
   }
 
-  it('completed CREATE, cc-api-routed atomic type: the plan says it will REFUSE', async () => {
-    const lines = await planLines('AWS::RDS::DBInstance', 'cc-api', 'completed');
+  it.each(['completed', 'failed'] as const)(
+    'go-to-k/cdkd#7906: %s CREATE, a cc-api Neptune cluster in a global cluster: the plan reads the op bag and says it will REFUSE',
+    async (kind) => {
+      const refused = await planLines('AWS::Neptune::DBCluster', 'cc-api', kind, {
+        GlobalClusterIdentifier: 'g1',
+      });
+      expect(refused.some((l) => /will REFUSE it/.test(l))).toBe(true);
+      vi.clearAllMocks();
+      const handed = await planLines('AWS::Neptune::DBCluster', 'cc-api', kind, {});
+      expect(handed.some((l) => /final snapshot, then delete/.test(l))).toBe(true);
+    }
+  );
+
+  it('completed CREATE, cc-api-routed atomic type with no SDK hand-off: the plan says it will REFUSE', async () => {
+    const lines = await planLines('AWS::DocDB::DBCluster', 'cc-api', 'completed');
     expect(lines.some((l) => /will REFUSE it/.test(l))).toBe(true);
     expect(lines.some((l) => /final snapshot, then delete/.test(l))).toBe(false);
-    // go-to-k/cdkd#6047: the replay reads the instance live and deletes a
-    // replica or cluster member without a snapshot, so the label names it.
-    expect(
-      lines.some((l) => /REFUSE it unless AWS reports a read replica or cluster member/.test(l))
-    ).toBe(true);
+  });
+
+  it('go-to-k/cdkd#7906: completed CREATE, cc-api-routed RDS instance: the plan promises the snapshot', async () => {
+    const lines = await planLines('AWS::RDS::DBInstance', 'cc-api', 'completed');
+    expect(lines.some((l) => /final snapshot, then delete/.test(l))).toBe(true);
+    expect(lines.some((l) => /will REFUSE it/.test(l))).toBe(false);
   });
 
   it('completed CREATE, a type cdkd cannot snapshot at all: the plan says it will REFUSE', async () => {
@@ -1728,7 +1751,7 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
   });
 
   it('failed CREATE (--revert-failed) carries the same verdict', async () => {
-    const refused = await planLines('AWS::RDS::DBInstance', 'cc-api', 'failed');
+    const refused = await planLines('AWS::DocDB::DBCluster', 'cc-api', 'failed');
     expect(refused.some((l) => /FAILED create, DeletionPolicy Snapshot .*will REFUSE it/.test(l))).toBe(
       true
     );
@@ -1785,7 +1808,8 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
    */
   function installTwoSegmentPlan(
     kind: 'completed' | 'failed',
-    resourceType = 'AWS::RDS::DBInstance'
+    resourceType = 'AWS::DocDB::DBCluster',
+    opProperties: Record<string, unknown> = {}
   ): FakeBackend {
     const op = {
       logicalId: 'D',
@@ -1793,7 +1817,8 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
       resourceType,
       physicalId: 'phys-D',
       provisionedBy: 'sdk',
-      ...(kind === 'failed' && { attemptedProperties: {} }),
+      ...(kind === 'completed' && { properties: opProperties }),
+      ...(kind === 'failed' && { attemptedProperties: opProperties }),
     };
     const segment = (reason: string) => ({
       timestamp: 1,
@@ -1838,11 +1863,12 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
   async function planLinesFor(
     kind: 'completed' | 'failed',
     opts: Record<string, unknown> = {},
-    resourceType = 'AWS::RDS::DBInstance'
+    resourceType = 'AWS::DocDB::DBCluster',
+    opProperties: Record<string, unknown> = {}
   ): Promise<string[]> {
     const { getLogger } = await import('../../../../src/utils/logger.js');
     const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;
-    installTwoSegmentPlan(kind, resourceType);
+    installTwoSegmentPlan(kind, resourceType, opProperties);
     await rollbackCommand('S', {
       ...baseOpts,
       ...(kind === 'failed' && { revertFailed: true }),
@@ -1850,6 +1876,27 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
     }).catch(() => undefined); // the refusal exits 2; the preview is the subject
     return info.mock.calls.map((c) => String(c[0]));
   }
+
+  describe.each([
+    ['AWS::Neptune::DBCluster', { GlobalClusterIdentifier: 'g1' }],
+    ['AWS::RDS::DBCluster', { GlobalClusterIdentifier: { Ref: 'G' } }],
+  ])('go-to-k/cdkd#7906: a cc-api %s its op bag keeps on Cloud Control', (type, bag) => {
+    it('completed CREATE: the preview keeps its record (refused), and unwinds it with no membership', async () => {
+      const kept = await planLinesFor('completed', {}, type, bag);
+      expect(kept.some((l) => /already reverted/.test(l))).toBe(false);
+      vi.clearAllMocks();
+      const handed = await planLinesFor('completed', {}, type, {});
+      expect(handed.some((l) => /already reverted/.test(l))).toBe(true);
+    });
+
+    it('failed CREATE (--revert-failed): the preview keeps its record too', async () => {
+      const kept = await planLinesFor('failed', {}, type, bag);
+      expect(kept.some((l) => /left nothing to revert/.test(l))).toBe(false);
+      vi.clearAllMocks();
+      const handed = await planLinesFor('failed', {}, type, {});
+      expect(handed.some((l) => /left nothing to revert/.test(l))).toBe(true);
+    });
+  });
 
   it('a refused completed-CREATE keeps its record, so the older segment is not mislabelled', async () => {
     const lines = await planLinesFor('completed');

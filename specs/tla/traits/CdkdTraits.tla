@@ -44,10 +44,10 @@
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-single.ts:259); each delete retried by
-              deleteWithRollbackRetry (replay-orphan-delete.ts:366,
+              deleteWithRollbackRetry (replay-orphan-delete.ts:367,
               replay-retry.ts:470, budget replay-retry.ts:430)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
-     destroy  delete F, C, P (delete-resource.ts:390 maxAttempts 3); a failed
+     destroy  delete F, C, P (delete-resource.ts:384 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the
@@ -288,7 +288,7 @@ Apply(o) ==
                    /\ tm' = [tm EXCEPT ![r] = IF async THEN Bound ELSE 0]
               ELSE UNCHANGED <<aws, tm>>
          /\ pc' = pc
-         \* rollback / destroy drop the record (replay-orphan-delete.ts:387);
+         \* rollback / destroy drop the record (replay-orphan-delete.ts:388);
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
          \* (replay-reverse-replacement/recreate.ts:150).

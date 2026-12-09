@@ -45,10 +45,15 @@ vi.mock('../../../src/provisioning/final-snapshot.js', async () => {
   return {
     ...actual,
     createPreDeleteFinalSnapshot: mockCreatePreDeleteFinalSnapshot,
-    // go-to-k/cdkd#6047: the live read-replica read, stubbed so no case
-    // reaches a real RDS client (it answers "not a replica": refuse as before).
-    ccRoutedInstanceTakesNoSnapshot: vi.fn(async () => false),
   };
+});
+// go-to-k/cdkd#6047: the live read-replica read, stubbed so no case reaches a
+// real RDS client (it answers a standalone instance).
+vi.mock('../../../src/provisioning/providers/rds/read-replica.js', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../../src/provisioning/providers/rds/read-replica.js')
+  >('../../../src/provisioning/providers/rds/read-replica.js');
+  return { ...actual, describeDBInstanceInRegion: vi.fn(async () => ({})) };
 });
 
 const mockEc2Client = { send: vi.fn() };
@@ -317,9 +322,17 @@ describe('DeployEngine DELETE branch — DeletionPolicy: Snapshot (#1352)', () =
     expect(deleteContextArg()['finalSnapshotIdentifier']).toBeUndefined();
   });
 
-  it('cc-api-routed atomic type: refuses BEFORE any delete (Cloud Control cannot snapshot)', async () => {
+  it('go-to-k/cdkd#7906: cc-api-routed RDS instance: the identifier reaches the Cloud Control provider', async () => {
+    await invokeDelete(makeEngine(), 'AWS::RDS::DBInstance', {
+      deletionPolicy: 'Snapshot',
+      provisionedBy: 'cc-api',
+    });
+    expect(deleteContextArg()['finalSnapshotIdentifier']).toMatch(/^phys-target-final-/);
+  });
+
+  it('cc-api-routed atomic type with no SDK hand-off (DocDB): refuses BEFORE any delete', async () => {
     await expect(
-      invokeDelete(makeEngine(), 'AWS::RDS::DBInstance', {
+      invokeDelete(makeEngine(), 'AWS::DocDB::DBCluster', {
         deletionPolicy: 'Snapshot',
         provisionedBy: 'cc-api',
       })
@@ -387,17 +400,10 @@ describe('DeployEngine DELETE branch — DeletionPolicy: Snapshot (#1352)', () =
     expect(deleteContextArg()['finalSnapshotIdentifier']).toBeUndefined();
   });
 
-  it('issue #4030: no policy on a cc-api-routed DBCluster is refused before any delete', async () => {
-    await expect(
-      invokeDelete(makeEngine(), 'AWS::RDS::DBCluster', { provisionedBy: 'cc-api' })
-    ).rejects.toMatchObject({
-      code: 'PROVISIONING_ERROR',
-      cause: expect.objectContaining({
-        code: 'FINAL_SNAPSHOT_UNSUPPORTED',
-        message: expect.stringContaining('cc-api'),
-      }),
-    });
-    expect(deleteProvider.delete as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+  it('issue #4030 / go-to-k/cdkd#7906: no policy on a cc-api-routed DBCluster takes the final snapshot', async () => {
+    await invokeDelete(makeEngine(), 'AWS::RDS::DBCluster', { provisionedBy: 'cc-api' });
+    expect(deleteContextArg()['finalSnapshotIdentifier']).toMatch(/^phys-target-final-/);
+    expect(deleteContextArg()['deletionPolicy']).toBe('Snapshot');
   });
 
   it('issue #4029: --skip-final-snapshot reaches the provider as skipFinalSnapshot', async () => {
@@ -438,7 +444,8 @@ describe('UpdateReplacePolicy: Snapshot on the create-first cleanup delete (#135
   async function invokeReplacement(
     resourceType: string,
     updateReplacePolicy: string | undefined,
-    engineOptions: Record<string, unknown> = {}
+    engineOptions: Record<string, unknown> = {},
+    recordExtra: Record<string, unknown> = {}
   ): Promise<void> {
     const engine = makeEngine(engineOptions);
     (deleteProvider.create as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -462,6 +469,7 @@ describe('UpdateReplacePolicy: Snapshot on the create-first cleanup delete (#135
         properties: { Immutable: 'a' },
         attributes: {},
         dependencies: [],
+        ...recordExtra,
       },
     };
     const template = {
@@ -482,6 +490,20 @@ describe('UpdateReplacePolicy: Snapshot on the create-first cleanup delete (#135
       template
     );
   }
+
+  it('go-to-k/cdkd#7906: a cc-api RDS instance replaced under Snapshot hands the identifier to the cleanup delete', async () => {
+    await invokeReplacement(
+      'AWS::RDS::DBInstance',
+      'Snapshot',
+      { forceStatefulRecreation: true },
+      { provisionedBy: 'cc-api' }
+    );
+    // The delete's provider is the Cloud Control one for a cc-api record; its
+    // hand-off to RDSProvider is pinned in cc-routed-final-snapshot-7906.test.ts.
+    expect(deleteContextArg()['finalSnapshotIdentifier']).toMatch(
+      /^phys-target-final-\d{8}-\d{6}$/
+    );
+  });
 
   it('threads a generated identifier into the cleanup delete', async () => {
     await invokeReplacement('AWS::RDS::DBInstance', 'Snapshot', {

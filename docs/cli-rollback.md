@@ -234,10 +234,11 @@ path that deletes one.
 
 - **A resource cdkd cannot snapshot.** The plan labels it
   `cdkd cannot snapshot this resource; the rollback will REFUSE it`. The
-  rollback then fails that one operation and keeps the journal. For an RDS
-  instance managed through Cloud Control, the label adds `unless AWS reports
-  a read replica or cluster member`: the rollback asks AWS, and deletes either
-  without a snapshot, as CloudFormation does. See
+  rollback then fails that one operation and keeps the journal. An RDS
+  cluster or instance, or a Neptune cluster, managed through Cloud Control is
+  not refused: the rollback deletes it through RDS or Neptune with the
+  snapshot, and an RDS read replica or cluster member without one, as
+  CloudFormation does. See
   [When cdkd refuses to delete](cli-destroy-guards.md#when-cdkd-refuses-to-delete).
 
 ## The same stack name under another state prefix

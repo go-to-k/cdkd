@@ -235,18 +235,21 @@ export async function previewNestedChildRevert(
  * it (issue #1368)? The preview must not unwind a record for an op that
  * never runs — the same question `snapshotNote` answers for the label,
  * asked with the same predicate and the same route, so the label and the
- * previewed state cannot disagree. One exception it cannot avoid: a Cloud
- * Control-routed `AWS::RDS::DBInstance` is previewed as refused (the record
- * kept), while the replay reads the instance and deletes a live read replica
- * or cluster member without a snapshot (go-to-k/cdkd#6047); the label names
- * both outcomes.
+ * previewed state cannot disagree. A Cloud Control-routed RDS or Neptune type
+ * is not refused: its SDK provider takes the snapshot (go-to-k/cdkd#7906).
  */
 export function planItemWillBeRefused(
   resourceType: string,
   effectiveProvisionedBy: 'sdk' | 'cc-api' | undefined,
-  skipFinalSnapshot: boolean
+  skipFinalSnapshot: boolean,
+  properties?: Record<string, unknown>
 ): boolean {
-  return plannedFinalSnapshotRefused(resourceType, effectiveProvisionedBy, skipFinalSnapshot);
+  return plannedFinalSnapshotRefused(
+    resourceType,
+    effectiveProvisionedBy,
+    skipFinalSnapshot,
+    properties
+  );
 }
 
 /**
@@ -269,7 +272,12 @@ export function applyPlanToPreview(
         // and its route is stamped from it — drop it and that item silently
         // falls back to the journaled route, the #1366 defect one layer up.
         if (
-          planItemWillBeRefused(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot)
+          planItemWillBeRefused(
+            op.resourceType,
+            item.effectiveProvisionedBy,
+            skipFinalSnapshot,
+            op.properties
+          )
         ) {
           break;
         }
@@ -314,7 +322,12 @@ export function applyFailedPlanToPreview(
       case 'delete-failed-create-with-final-snapshot':
         // Same refusal carve-out as the completed-op path (issue #1368).
         if (
-          planItemWillBeRefused(op.resourceType, item.effectiveProvisionedBy, skipFinalSnapshot)
+          planItemWillBeRefused(
+            op.resourceType,
+            item.effectiveProvisionedBy,
+            skipFinalSnapshot,
+            op.attemptedProperties
+          )
         ) {
           break;
         }

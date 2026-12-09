@@ -9,8 +9,7 @@ import {
   PRE_DELETE_SNAPSHOT_TYPES,
   type PreDeleteSnapshotOptions,
   buildFinalSnapshotIdentifier,
-  ccRoutedInstanceTakesNoSnapshot,
-  ccRoutedFinalSnapshotError,
+  ccRoutedFinalSnapshotIdentifier,
   createPreDeleteFinalSnapshot,
   replacementDeletePolicy,
   unsupportedFinalSnapshotError,
@@ -51,11 +50,11 @@ export function replacementDeleteContext(
  *   - not `Snapshot` (or `--skip-final-snapshot`) → no-op.
  *   - atomic type, SDK-routed → returns the generated identifier for the
  *     provider's atomic final-snapshot delete parameter.
- *   - atomic type, cc-api-routed → refuses (Cloud Control has no
- *     final-snapshot parameter; `CloudControlProvider.delete` also
- *     fail-closes on the context field as defense-in-depth), unless it is
- *     a live RDS read replica or cluster member: undefined, a plain delete
- *     (go-to-k/cdkd#6047).
+ *   - atomic type, cc-api-routed → an RDS cluster or instance or a Neptune
+ *     cluster returns the identifier, which `CloudControlProvider.delete`
+ *     hands to the SDK provider (go-to-k/cdkd#7906); a live RDS read replica
+ *     or cluster member returns undefined, a plain delete
+ *     (go-to-k/cdkd#6047); any other type refuses.
  *   - `PRE_DELETE_SNAPSHOT_TYPES` (EC2 Volume / Redshift Cluster /
  *     ElastiCache ReplicationGroup) → creates the snapshot and waits for
  *     it here, then returns undefined (the subsequent delete is plain). A
@@ -71,7 +70,11 @@ export async function prepareFinalSnapshotForDelete(
   deps: ReplacementDeps,
   logicalId: string,
   resourceType: string,
-  currentResource: { physicalId: string; provisionedBy?: 'sdk' | 'cc-api' | undefined },
+  currentResource: {
+    physicalId: string;
+    provisionedBy?: 'sdk' | 'cc-api' | undefined;
+    properties?: Record<string, unknown> | undefined;
+  },
   policy: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined,
   mask?: (text: string) => string
 ): Promise<string | undefined> {
@@ -81,18 +84,21 @@ export async function prepareFinalSnapshotForDelete(
     return buildFinalSnapshotIdentifier(currentResource.physicalId, resourceType);
   }
   if (ATOMIC_FINAL_SNAPSHOT_TYPES.has(resourceType)) {
-    // go-to-k/cdkd#6047: a live RDS read replica or cluster member is
-    // deleted without one, as CloudFormation does.
-    const takesNoSnapshot = await ccRoutedInstanceTakesNoSnapshot({
+    // go-to-k/cdkd#7906: handed to the SDK provider with the identifier, or
+    // refused; a live RDS read replica or cluster member is deleted without
+    // one, as CloudFormation does (go-to-k/cdkd#6047).
+    return ccRoutedFinalSnapshotIdentifier({
       resourceType,
       logicalId,
       physicalId: currentResource.physicalId,
       region: deps.stackRegion,
       logger: deps.logger,
+      skipFlagHint: '--skip-final-snapshot',
       ...(mask !== undefined && { mask }),
+      // A cluster kept on Cloud Control by its global-cluster membership is
+      // refused here, before a create-first replacement creates the new copy.
+      properties: currentResource.properties,
     });
-    if (takesNoSnapshot) return undefined;
-    throw ccRoutedFinalSnapshotError(logicalId, resourceType, '--skip-final-snapshot');
   }
   if (PRE_DELETE_SNAPSHOT_TYPES.has(resourceType)) {
     // go-to-k/cdkd#6473: an EBS snapshot completed before this delete began
@@ -124,7 +130,11 @@ export async function prepareCreateFirstFinalSnapshot(
   deps: ReplacementDeps,
   logicalId: string,
   resourceType: string,
-  currentResource: { physicalId: string; provisionedBy?: 'sdk' | 'cc-api' | undefined },
+  currentResource: {
+    physicalId: string;
+    provisionedBy?: 'sdk' | 'cc-api' | undefined;
+    properties?: Record<string, unknown> | undefined;
+  },
   policy: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined,
   mask?: (text: string) => string
 ): Promise<string | undefined> {

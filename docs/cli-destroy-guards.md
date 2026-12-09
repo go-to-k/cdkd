@@ -257,10 +257,9 @@ CloudFormation's default:
 
 So an L1 `CfnDBCluster` or a standalone `CfnDBInstance` with no
 `DeletionPolicy` gets a final snapshot on destroy. It gets one too when a
-deploy removes it and when a rollback undoes its creation. If cdkd manages it
-through Cloud Control, the delete is refused as for an explicit `Snapshot`,
-unless AWS reports a read replica. Pass `--skip-final-snapshot` to delete without a
-snapshot.
+deploy removes it and when a rollback undoes its creation, also when cdkd
+manages it through Cloud Control: that delete goes through RDS with the
+snapshot. Pass `--skip-final-snapshot` to delete without a snapshot.
 
 `UpdateReplacePolicy` defaults to `Delete` for every type, so the delete of a
 replaced resource takes no snapshot by default.
@@ -289,10 +288,11 @@ The rollback row covers the automatic rollback, `cdkd rollback` and
 replacement's create made the new copy and then failed, the rollback deletes
 that copy under its `DeletionPolicy`.
 
-A type cdkd cannot snapshot, or a resource it manages through Cloud Control,
-fails at every one of these deletes. CloudFormation fails the update in the
-same cases. An RDS read replica or cluster member is the exception: it is
-deleted without a snapshot at each of them.
+A type cdkd cannot snapshot fails at every one of these deletes, and so does a
+DocumentDB cluster or ElastiCache cache cluster it manages through Cloud
+Control. An RDS cluster or instance, or a Neptune cluster, it manages through
+Cloud Control is deleted through RDS or Neptune with the snapshot. An RDS read
+replica or cluster member is deleted without a snapshot at each of them.
 
 ### Re-running after a failed destroy
 

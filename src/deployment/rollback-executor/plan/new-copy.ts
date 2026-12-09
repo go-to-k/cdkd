@@ -64,7 +64,12 @@ export function plannedNewCopy(
   const refused = (p: FailedOpPlanItem | undefined): boolean =>
     p !== undefined &&
     p.action === 'delete-failed-create-with-final-snapshot' &&
-    plannedFinalSnapshotRefused(p.op.resourceType, p.effectiveProvisionedBy, skipFinalSnapshot);
+    plannedFinalSnapshotRefused(
+      p.op.resourceType,
+      p.effectiveProvisionedBy,
+      skipFinalSnapshot,
+      p.op.attemptedProperties
+    );
   const ops = plan.map((p) => p.op);
   return newCopyVerdict(
     item.op,

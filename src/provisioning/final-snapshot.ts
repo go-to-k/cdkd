@@ -1,6 +1,8 @@
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { CdkdError } from '../utils/error-handler.js';
+import { safeMsg } from '../utils/display-safe.js';
 import { logicalIdShown, resourceTypeShown } from './composite-id.js';
+import { buildFinalSnapshotIdentifier } from './final-snapshot/shared.js';
 
 // The bodies live in the `final-snapshot/` sibling directory (go-to-k/cdkd#5835);
 // this entry re-exports every symbol it exported before, so importers are unchanged.
@@ -76,6 +78,47 @@ export const PRE_DELETE_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * go-to-k/cdkd#7906: the atomic types whose Cloud Control-routed delete under a
+ * `Snapshot` policy is handed to their SDK provider with the final-snapshot
+ * identifier, as `CloudControlProvider.delete` already hands them under a
+ * `Delete` policy (#3993, #4029). The keys of `SDK_DELETE_FAMILIES`
+ * (`cloud-control/delete-guards.ts`), pinned equal by
+ * `cc-routed-final-snapshot-7906.test.ts`; kept here so this module loads no
+ * Cloud Control code. `AWS::DocDB::DBCluster` and
+ * `AWS::ElastiCache::CacheCluster` are not among them, so a Cloud
+ * Control-routed one under `Snapshot` is still refused.
+ */
+export const CC_ROUTED_SDK_SNAPSHOT_TYPES: ReadonlySet<string> = new Set([
+  'AWS::RDS::DBCluster',
+  'AWS::RDS::DBInstance',
+  'AWS::Neptune::DBCluster',
+]);
+
+/**
+ * Whether `CloudControlProvider.delete` can hand this record to its SDK
+ * provider (issues #3993, #4029, go-to-k/cdkd#7906), for a
+ * {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} type: an RDS instance always; a
+ * cluster unless its record names a global cluster cdkd cannot detach it
+ * from. An RDS cluster's `GlobalClusterIdentifier` must be a string
+ * (`RDSProvider` detaches it by that name); a Neptune cluster may record none
+ * (`NeptuneProvider` has no detach). `false` for any other type. Pure, so the
+ * plan preview, the call sites and `deletesThroughSdkProvider` read one rule.
+ */
+export function ccSdkHandOffAccepts(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): boolean {
+  if (!CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType)) return false;
+  if (resourceType === 'AWS::RDS::DBInstance') return true;
+  const globalCluster = properties?.['GlobalClusterIdentifier'];
+  if (globalCluster === undefined || globalCluster === null) return true;
+  if (resourceType === 'AWS::Neptune::DBCluster') {
+    return typeof globalCluster === 'string' && globalCluster.trim() === '';
+  }
+  return typeof globalCluster === 'string';
+}
+
+/**
  * The `DeletionPolicy` a delete must honor: the recorded one, or, when none
  * is recorded, CloudFormation's DEFAULT (issue #4030). That default is
  * `Delete` for every type except `AWS::RDS::DBCluster` and an
@@ -121,18 +164,24 @@ export function replacementDeletePolicy(updateReplacePolicy: string | undefined)
  *     identifier ({@link ATOMIC_FINAL_SNAPSHOT_TYPES} on the SDK route).
  *   - `pre-delete-snapshot`: cdkd snapshots explicitly first via
  *     `createPreDeleteFinalSnapshot`, then deletes plainly.
- *   - `refuse-cc-routed`: an atomic type routed through Cloud Control, whose
- *     `DeleteResource` has no final-snapshot parameter
- *     ({@link ccRoutedFinalSnapshotError}), unless the executing site finds a
- *     live RDS read replica or cluster member
- *     ({@link ccRoutedInstanceTakesNoSnapshot}), which a pure (type, route)
- *     matrix cannot see.
+ *   - `cc-sdk-provider`: a {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} type routed
+ *     through Cloud Control whose record {@link ccSdkHandOffAccepts}. The executing site builds the identifier
+ *     ({@link ccRoutedFinalSnapshotIdentifier}) and `CloudControlProvider.delete`
+ *     hands the delete to the type's SDK provider, which takes the snapshot
+ *     (go-to-k/cdkd#7906). A live RDS read replica or cluster member, which a
+ *     pure (type, route) matrix cannot see, is deleted without one
+ *     (go-to-k/cdkd#6047).
+ *   - `refuse-cc-routed`: any other atomic type routed through Cloud Control,
+ *     or a cluster its record keeps there (a global-cluster membership),
+ *     whose `DeleteResource` has no final-snapshot parameter
+ *     ({@link ccRoutedFinalSnapshotError}).
  *   - `refuse-unsupported-type`: no mechanism at all
  *     ({@link unsupportedFinalSnapshotError}).
  */
 export type FinalSnapshotMechanism =
   | 'atomic-delete-parameter'
   | 'pre-delete-snapshot'
+  | 'cc-sdk-provider'
   | 'refuse-cc-routed'
   | 'refuse-unsupported-type';
 
@@ -153,10 +202,13 @@ export type FinalSnapshotMechanism =
  */
 export function finalSnapshotMechanism(
   resourceType: string,
-  provisionedBy: 'sdk' | 'cc-api' | undefined
+  provisionedBy: 'sdk' | 'cc-api' | undefined,
+  /** The properties the delete sends, where the caller holds them. */
+  properties?: Record<string, unknown>
 ): FinalSnapshotMechanism {
   if (ATOMIC_FINAL_SNAPSHOT_TYPES.has(resourceType)) {
-    return provisionedBy === 'cc-api' ? 'refuse-cc-routed' : 'atomic-delete-parameter';
+    if (provisionedBy !== 'cc-api') return 'atomic-delete-parameter';
+    return ccSdkHandOffAccepts(resourceType, properties) ? 'cc-sdk-provider' : 'refuse-cc-routed';
   }
   if (PRE_DELETE_SNAPSHOT_TYPES.has(resourceType)) return 'pre-delete-snapshot';
   return 'refuse-unsupported-type';
@@ -168,9 +220,10 @@ export function finalSnapshotMechanism(
  */
 export function refusesFinalSnapshot(
   resourceType: string,
-  provisionedBy: 'sdk' | 'cc-api' | undefined
+  provisionedBy: 'sdk' | 'cc-api' | undefined,
+  properties?: Record<string, unknown>
 ): boolean {
-  const mechanism = finalSnapshotMechanism(resourceType, provisionedBy);
+  const mechanism = finalSnapshotMechanism(resourceType, provisionedBy, properties);
   return mechanism === 'refuse-cc-routed' || mechanism === 'refuse-unsupported-type';
 }
 
@@ -183,9 +236,10 @@ export function refusesFinalSnapshot(
 export function plannedFinalSnapshotRefused(
   resourceType: string,
   provisionedBy: 'sdk' | 'cc-api' | undefined,
-  skipFinalSnapshot: boolean
+  skipFinalSnapshot: boolean,
+  properties?: Record<string, unknown>
 ): boolean {
-  return !skipFinalSnapshot && refusesFinalSnapshot(resourceType, provisionedBy);
+  return !skipFinalSnapshot && refusesFinalSnapshot(resourceType, provisionedBy, properties);
 }
 
 /**
@@ -205,11 +259,13 @@ export function isFinalSnapshotError(error: unknown): boolean {
 }
 
 /**
- * Refusal for an atomic-final-snapshot type whose state records
+ * Refusal for an atomic-final-snapshot type outside
+ * {@link CC_ROUTED_SDK_SNAPSHOT_TYPES} whose state records
  * `provisionedBy: 'cc-api'` (#614 SDK-unwired routing / `--recreate-via-cc-api`).
  * Cloud Control `DeleteResource` has no final-snapshot parameter and
- * `CloudControlProvider` cannot honor `finalSnapshotIdentifier`, so deleting
- * via that route would silently drop the promised snapshot — refuse instead.
+ * `CloudControlProvider` cannot honor `finalSnapshotIdentifier` for it, so
+ * deleting via that route would silently drop the promised snapshot — refuse
+ * instead.
  */
 export function ccRoutedFinalSnapshotError(
   logicalId: string,
@@ -233,6 +289,49 @@ export function ccRoutedFinalSnapshotError(
 }
 
 /**
+ * The final-snapshot identifier a Cloud Control-routed atomic type's delete
+ * under a `Snapshot` policy carries (go-to-k/cdkd#7906), for every delete path
+ * (destroy, a deploy's removal and replacement deletes, rollback):
+ *
+ *   - outside {@link CC_ROUTED_SDK_SNAPSHOT_TYPES}, or a cluster whose
+ *     `properties` (the bag the delete sends) keep it on Cloud Control
+ *     ({@link ccSdkHandOffAccepts}: a global-cluster membership cdkd cannot
+ *     detach): refused ({@link ccRoutedFinalSnapshotError}) before any
+ *     delete;
+ *   - a live RDS read replica or cluster member
+ *     ({@link ccRoutedInstanceTakesNoSnapshot}): `undefined`, a plain Cloud
+ *     Control delete, whose handler takes no snapshot of either
+ *     (go-to-k/cdkd#6047);
+ *   - otherwise the identifier, which `CloudControlProvider.delete` hands with
+ *     the delete to the type's SDK provider: that provider sends it as the
+ *     atomic final-snapshot parameter, with the record's
+ *     `DeleteAutomatedBackups`. Never `DeleteResource`, whose handler would
+ *     take an untagged snapshot of its own (#3993).
+ */
+export async function ccRoutedFinalSnapshotIdentifier(input: {
+  resourceType: string;
+  logicalId: string;
+  physicalId: string;
+  region: string | undefined;
+  logger: {
+    info(message: string): void;
+    warn(message: string): void;
+    debug?(message: string): void;
+  };
+  skipFlagHint: string;
+  mask?: (text: string) => string;
+  /** The properties the delete sends: `CloudControlProvider.delete` judges the hand-off on them. */
+  properties?: Record<string, unknown> | undefined;
+}): Promise<string | undefined> {
+  const { resourceType, logicalId, physicalId, skipFlagHint } = input;
+  if (!ccSdkHandOffAccepts(resourceType, input.properties)) {
+    throw ccRoutedFinalSnapshotError(logicalId, resourceType, skipFlagHint);
+  }
+  if (await ccRoutedInstanceTakesNoSnapshot(input)) return undefined;
+  return buildFinalSnapshotIdentifier(physicalId, resourceType);
+}
+
+/**
  * go-to-k/cdkd#6047: is this Cloud Control-routed delete under a `Snapshot`
  * policy an `AWS::RDS::DBInstance` that cannot take a final snapshot: a LIVE
  * read replica (of an instance or of a cluster) or a live cluster member?
@@ -240,25 +339,32 @@ export function ccRoutedFinalSnapshotError(
  * `DeletionPolicy` (`DeleteHandler.decideSnapshotIdentifier`:
  * `isSnapshotPossible = !isReadReplica && dbClusterIdentifier empty`, read
  * off the live instance; RDS refuses `FinalDBSnapshotIdentifier` on both), so
- * the {@link ccRoutedFinalSnapshotError} sites ask this first, and on `true`
- * let the delete go to Cloud Control's `DeleteResource`. Its handler re-reads
+ * {@link ccRoutedFinalSnapshotIdentifier} asks this first, and on `true`
+ * lets the delete go to Cloud Control's `DeleteResource`. Its handler re-reads
  * the instance and decides again: one promoted in between gets the handler's
  * own snapshot, never none.
  *
  * Read live in `region` (the stack's, where the delete goes), never from the
- * record: a replica promoted outside cdkd holds its own data now and keeps
- * the refusal, and a replica whose record lacks the source (a `cdkd import`)
+ * record: a replica promoted outside cdkd holds its own data now and takes
+ * the snapshot, and a replica whose record lacks the source (a `cdkd import`)
  * is still a replica. `false` for any other type, an unresolved region, a
- * read that fails (warned, with AWS's reason) or lists nothing, so the
- * caller refuses as before. One `DescribeDBInstances`, on a delete that would
- * otherwise be refused.
+ * read that fails or lists nothing: the delete then goes to the SDK provider
+ * with the final snapshot, which RDS refuses on a replica, so nothing is
+ * deleted without one (go-to-k/cdkd#7906). A failed read is warned with AWS's
+ * reason; an instance AWS reports gone is left to the SDK provider's
+ * already-deleted arm, which checks the region (debug only). One
+ * `DescribeDBInstances` per such delete.
  */
 export async function ccRoutedInstanceTakesNoSnapshot(input: {
   resourceType: string;
   logicalId: string;
   physicalId: string;
   region: string | undefined;
-  logger: { info(message: string): void; warn(message: string): void };
+  logger: {
+    info(message: string): void;
+    warn(message: string): void;
+    debug?(message: string): void;
+  };
   /** The delete's masker: the physical id, and AWS's text quoting it, may be secret-derived. */
   mask?: (text: string) => string;
 }): Promise<boolean> {
@@ -276,16 +382,22 @@ export async function ccRoutedInstanceTakesNoSnapshot(input: {
     if (isLiveReadReplica(live)) reason = 'it is a read replica';
     else if ((live?.DBClusterIdentifier ?? '') !== '') reason = 'it is a DB cluster member';
   } catch (error) {
-    // A warning, not debug: the refusal that follows names only
-    // `--skip-final-snapshot`, which would also drop every other final
-    // snapshot of the run, while the fix may be the read itself (a throttle,
-    // a missing rds:DescribeDBInstances grant).
+    // go-to-k/cdkd#7906: an instance already gone has nothing to snapshot; the
+    // SDK provider's delete settles it (region-checked), so no warning.
+    if ((error as { name?: unknown } | null)?.name === 'DBInstanceNotFoundFault') {
+      logger.debug?.(
+        safeMsg`${logicalId}: DescribeDBInstances reports no such instance; its delete settles it`
+      );
+      return false;
+    }
+    // A warning: a read replica among such reads is then refused by RDS, and
+    // the fix may be the read itself (a throttle, a missing
+    // rds:DescribeDBInstances grant).
     logger.warn(
       mask(
         `Could not read whether ${logicalIdShown(logicalId)} is a read replica or cluster member, ` +
-          `which CloudFormation deletes without a final snapshot, so its delete is refused: ` +
-          `${describeAwsFailure(error).detail}. Fix the read and re-run before reaching for ` +
-          `--skip-final-snapshot.`
+          `which CloudFormation deletes without a final snapshot, so it is deleted with one ` +
+          `(RDS refuses that on a read replica): ${describeAwsFailure(error).detail}.`
       )
     );
     return false;

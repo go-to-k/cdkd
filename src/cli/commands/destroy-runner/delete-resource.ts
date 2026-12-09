@@ -19,8 +19,7 @@ import {
   ATOMIC_FINAL_SNAPSHOT_TYPES,
   PRE_DELETE_SNAPSHOT_TYPES,
   buildFinalSnapshotIdentifier,
-  ccRoutedInstanceTakesNoSnapshot,
-  ccRoutedFinalSnapshotError,
+  ccRoutedFinalSnapshotIdentifier,
   createPreDeleteFinalSnapshot,
   effectiveDeletionPolicy,
   isFinalSnapshotError,
@@ -275,26 +274,21 @@ export async function deleteStackResource(
           resource.resourceType
         );
       } else if (ATOMIC_FINAL_SNAPSHOT_TYPES.has(resource.resourceType)) {
-        // cc-api-routed atomic type: Cloud Control DeleteResource has
-        // no final-snapshot parameter — refuse instead of silently
-        // dropping the promised snapshot. A live RDS read replica or
-        // cluster member is deleted without one, as CloudFormation does
-        // (go-to-k/cdkd#6047).
-        const takesNoSnapshot = await ccRoutedInstanceTakesNoSnapshot({
+        // cc-api-routed atomic type: Cloud Control DeleteResource has no
+        // final-snapshot parameter, so an RDS / Neptune one goes to its SDK
+        // provider with the identifier (go-to-k/cdkd#7906), any other is
+        // refused, and a live RDS read replica or cluster member is deleted
+        // without one, as CloudFormation does (go-to-k/cdkd#6047).
+        finalSnapshotIdentifier = await ccRoutedFinalSnapshotIdentifier({
           resourceType: resource.resourceType,
           logicalId,
           physicalId: resource.physicalId,
           region: stackRegion,
           logger,
+          skipFlagHint: '--skip-final-snapshot',
           mask: createUnionSecretMasker([printingBagOf(logicalId)]),
+          properties: resource.properties,
         });
-        if (!takesNoSnapshot) {
-          throw ccRoutedFinalSnapshotError(
-            logicalId,
-            resource.resourceType,
-            '--skip-final-snapshot'
-          );
-        }
       } else if (PRE_DELETE_SNAPSHOT_TYPES.has(resource.resourceType)) {
         // destroyAwsClients is the region-scoped set when the stack
         // lives in a different region than the caller's base clients.

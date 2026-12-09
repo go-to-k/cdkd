@@ -40,15 +40,12 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
 });
 
-vi.mock('../../../src/provisioning/final-snapshot.js', async (importOriginal) => {
+// go-to-k/cdkd#6047: the live read-replica read, stubbed so no case reaches a
+// real RDS client (it answers a standalone instance).
+vi.mock('../../../src/provisioning/providers/rds/read-replica.js', async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import('../../../src/provisioning/final-snapshot.js')>();
-  return {
-    ...actual,
-    // go-to-k/cdkd#6047: the live read-replica read, stubbed so no case
-    // reaches a real RDS client (it answers "not a replica": refuse as before).
-    ccRoutedInstanceTakesNoSnapshot: vi.fn(async () => false),
-  };
+    await importOriginal<typeof import('../../../src/provisioning/providers/rds/read-replica.js')>();
+  return { ...actual, describeDBInstanceInRegion: vi.fn(async () => ({})) };
 });
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -671,7 +668,8 @@ describe('sibling messages in the rollback executor keep untrusted values off a 
   });
 
   it('the cc-routed final-snapshot refusal describes a payload logical id', async () => {
-    const type = 'AWS::RDS::DBInstance';
+    // A type with no SDK hand-off (go-to-k/cdkd#7906 sends RDS to its provider).
+    const type = 'AWS::DocDB::DBCluster';
     for (const payload of PAYLOADS) {
       const del = vi.fn();
       const { ctx, lines } = makeCtx({ delete: del });
@@ -684,7 +682,7 @@ describe('sibling messages in the rollback executor keep untrusted values off a 
       expect(del).not.toHaveBeenCalled();
       const line = lines.find((l) => l.includes('managed via the Cloud Control API route'));
       expect(line).toContain(
-        'a logical id that is not a plain identifier (AWS::RDS::DBInstance) has DeletionPolicy: Snapshot'
+        'a logical id that is not a plain identifier (AWS::DocDB::DBCluster) has DeletionPolicy: Snapshot'
       );
       expect(line).toContain('--skip-final-snapshot');
       withPasteDir((dir) => expectDescribedAndInert([line!], payload, dir));

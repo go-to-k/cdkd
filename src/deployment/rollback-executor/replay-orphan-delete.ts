@@ -294,7 +294,8 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       op,
       deleteProvisionedBy,
       ctx,
-      mask
+      mask,
+      op.properties
     );
   }
   logger.info(
