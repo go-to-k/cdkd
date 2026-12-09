@@ -2074,7 +2074,9 @@ Checklist when writing or reviewing an `update()`:
   reads the fixtures' per-PATH `nestedRequired` section (inline nested objects
   included) and refuses only for its measured `CFN_ENFORCED_TYPES`, or the
   single measured paths of `CFN_ENFORCED_PATHS` where CloudFormation enforces
-  some paths of a type and not others (issue #7908). A
+  some paths of a type and not others (issue #7908). Measured paths the
+  capture cannot see (a struct declared only inside a `oneOf` arm) are listed
+  by hand in its `UNCAPTURED_NESTED_REQUIRED` (issue #7950). A
   MISSING top-level required property is refused the same way by
   `src/provisioning/top-level-required.ts` (issue #7571), from each fixture's
   `definitionRequired['#top']` list, for its own measured

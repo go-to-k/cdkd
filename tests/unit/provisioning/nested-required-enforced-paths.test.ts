@@ -10,11 +10,16 @@
  * - Whether the block's path is on an enforced type, a listed path of a
  *   partly enforced type, or neither.
  * - The phase is not an input: the same template gives the same verdict.
+ * - Whether the path is one the schema capture cannot see
+ *   (`UNCAPTURED_NESTED_REQUIRED`, issue #7950): a struct declared inside a
+ *   `oneOf` arm, or under a top-level property the registry schema lacks.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   CFN_ENFORCED_PATHS,
   CFN_ENFORCED_TYPES,
+  UNCAPTURED_NESTED_REQUIRED,
   enforcedNestedRequired,
   findNestedRequiredViolations,
 } from '../../../src/provisioning/nested-required.js';
@@ -92,6 +97,211 @@ describe('the measured #7908 cases', () => {
   });
 });
 
+describe('the measured #7950 cases', () => {
+  it('refuses EMR InstanceGroupConfig structs missing one member (early validation named each)', () => {
+    expect(CFN_ENFORCED_TYPES.has('AWS::EMR::InstanceGroupConfig')).toBe(false);
+    expect(
+      violations('AWS::EMR::InstanceGroupConfig', {
+        AutoScalingPolicy: {
+          Constraints: { MinCapacity: 1 },
+          Rules: [
+            {
+              Name: 'r',
+              Action: { SimpleScalingPolicyConfiguration: { ScalingAdjustment: 1 } },
+              Trigger: {
+                CloudWatchAlarmDefinition: {
+                  ComparisonOperator: 'GREATER_THAN',
+                  MetricName: 'm',
+                  Period: 300,
+                  Threshold: 1,
+                  Dimensions: [{ Value: 'j-1' }],
+                },
+              },
+            },
+          ],
+        },
+      })
+    ).toEqual([
+      ['AutoScalingPolicy.Constraints', ['MaxCapacity']],
+      ['AutoScalingPolicy.Rules[0].Trigger.CloudWatchAlarmDefinition.Dimensions[0]', ['Key']],
+    ]);
+  });
+
+  it('refuses a GameLift TargetTrackingConfiguration without TargetValue, and passes its unmeasured paths', () => {
+    expect(
+      violations('AWS::GameLift::GameServerGroup', {
+        AutoScalingPolicy: { TargetTrackingConfiguration: {} },
+        InstanceDefinitions: [{}],
+      })
+    ).toEqual([['AutoScalingPolicy.TargetTrackingConfiguration', ['TargetValue']]]);
+    expect(violations('AWS::GameLift::GameServerGroup', { AutoScalingPolicy: {} })).toEqual([]);
+  });
+
+  it('refuses a measured Firehose processor parameter and passes the unmeasured HttpEndpoint copy', () => {
+    const processors = { Processors: [{ Type: 'Lambda', Parameters: [{ ParameterName: 'LambdaArn' }] }] };
+    expect(
+      violations('AWS::KinesisFirehose::DeliveryStream', {
+        IcebergDestinationConfiguration: {
+          ProcessingConfiguration: processors,
+          S3Configuration: { EncryptionConfiguration: { KMSEncryptionConfig: {} } },
+        },
+        HttpEndpointDestinationConfiguration: {
+          ProcessingConfiguration: processors,
+          S3Configuration: { EncryptionConfiguration: { KMSEncryptionConfig: {} } },
+        },
+      })
+    ).toEqual([
+      [
+        'IcebergDestinationConfiguration.ProcessingConfiguration.Processors[0].Parameters[0]',
+        ['ParameterValue'],
+      ],
+      [
+        'IcebergDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig',
+        ['AWSKMSKeyARN'],
+      ],
+    ]);
+  });
+
+  it('refuses an AgentCore private endpoint struct the schema declares only inside a oneOf arm', () => {
+    const jwt = (extra: Record<string, unknown>) => ({
+      AuthorizerConfiguration: { CustomJWTAuthorizer: { DiscoveryUrl: 'https://x', ...extra } },
+    });
+    expect(
+      violations(
+        'AWS::BedrockAgentCore::Runtime',
+        jwt({
+          PrivateEndpoint: { ManagedVpcResource: { VpcIdentifier: 'vpc-1', SubnetIds: ['s'] } },
+          PrivateEndpointOverrides: [
+            { Domain: 'a', PrivateEndpoint: { SelfManagedLatticeResource: {} } },
+          ],
+        })
+      )
+    ).toEqual([
+      [
+        'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource',
+        ['EndpointIpAddressType'],
+      ],
+      [
+        'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[0].PrivateEndpoint.SelfManagedLatticeResource',
+        ['ResourceConfigurationIdentifier'],
+      ],
+    ]);
+    // A PrivateEndpoint with neither arm is the member-alternatives rule's
+    // case (#7948), not a nested `required` list: nothing here.
+    expect(violations('AWS::BedrockAgentCore::Runtime', jwt({ PrivateEndpoint: {} }))).toEqual([]);
+    // An intrinsic member counts as present.
+    expect(
+      violations(
+        'AWS::BedrockAgentCore::Runtime',
+        jwt({
+          PrivateEndpoint: {
+            SelfManagedLatticeResource: { ResourceConfigurationIdentifier: { Ref: 'Rc' } },
+          },
+        })
+      )
+    ).toEqual([]);
+  });
+
+  it('refuses Route53 GeoProximityLocation coordinates missing Longitude', () => {
+    expect(
+      violations('AWS::Route53::RecordSet', {
+        GeoProximityLocation: { Coordinates: { Latitude: '35.6' } },
+      })
+    ).toEqual([['GeoProximityLocation.Coordinates', ['Longitude']]]);
+  });
+});
+
+interface SchemaFixture {
+  definitionRequired?: Record<string, string[]>;
+  /** Definition name -> member -> JSON kind. */
+  definitionShapes?: Record<string, Record<string, string>>;
+  /** Top level -> every dotted member path beneath it, list indices dropped. */
+  nestedPropertyPaths?: Record<string, string[]>;
+}
+
+function fixtureOf(resourceType: string): SchemaFixture {
+  const file = new URL(
+    `../../fixtures/cfn-schemas/${resourceType.replaceAll('::', '-')}.json`,
+    import.meta.url
+  );
+  return JSON.parse(readFileSync(file, 'utf8')) as SchemaFixture;
+}
+
+describe('UNCAPTURED_NESTED_REQUIRED: paths the schema capture cannot see', () => {
+  it("matches each definition's required list in the schema fixture", () => {
+    const wrong: string[] = [];
+    for (const [type, entries] of UNCAPTURED_NESTED_REQUIRED) {
+      const definitionRequired = fixtureOf(type).definitionRequired ?? {};
+      for (const [path, { definition, required }] of entries) {
+        const schema = definitionRequired[definition];
+        if (schema === undefined) wrong.push(`${type} ${path}: no definition ${definition}`);
+        else if ([...schema].sort().join() !== required.join()) {
+          wrong.push(`${type} ${path}: schema requires ${[...schema].sort().join()}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('spells each path as the schema fixture declares it', () => {
+    // A misspelt path would refuse nothing, and a template spelt the same way
+    // would not notice. The path must be a declared nested path, or (a top
+    // level the registry schema omits) its last two segments must be a
+    // definition holding the struct as an object member.
+    const wrong: string[] = [];
+    for (const [type, entries] of UNCAPTURED_NESTED_REQUIRED) {
+      const fixture = fixtureOf(type);
+      for (const path of entries.keys()) {
+        const [top, ...rest] = path.split('.');
+        const declared = fixture.nestedPropertyPaths?.[top!] ?? [];
+        const sub = rest.join('.');
+        const inPaths = declared.some((p) => p.replaceAll('.*', '') === sub || p === sub);
+        const [parent, leaf] = path.split('.').slice(-2);
+        const inShapes = fixture.definitionShapes?.[parent!]?.[leaf!] === 'object';
+        if (!inPaths && !inShapes) wrong.push(`${type} ${path}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('lists only paths the generated table lacks, so an entry leaves once the capture reaches it', () => {
+    const captured: string[] = [];
+    for (const [type, entries] of UNCAPTURED_NESTED_REQUIRED) {
+      for (const path of entries.keys()) {
+        if (NESTED_REQUIRED.get(type)?.has(path)) captured.push(`${type} ${path}`);
+      }
+    }
+    expect(captured).toEqual([]);
+  });
+
+  it('refuses each entry when its block is present and empty', () => {
+    const wrong: string[] = [];
+    let count = 0;
+    for (const [type, entries] of UNCAPTURED_NESTED_REQUIRED) {
+      for (const [path, { required }] of entries) {
+        count++;
+        const hit = findNestedRequiredViolations(type, emptyBlockAt(path)).find(
+          (v) => v.path === path
+        );
+        if (hit?.missing.join() !== required.join()) wrong.push(`${type} ${path}`);
+        if (enforcedNestedRequired(type)?.get(path) !== required) {
+          wrong.push(`${type} ${path}: enforcedNestedRequired disagrees`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(count).toBe(5);
+  });
+
+  it('keeps the whole generated table of an enforced type beside its uncaptured paths', () => {
+    const table = enforcedNestedRequired('AWS::Route53::RecordSet');
+    for (const [path, required] of NESTED_REQUIRED.get('AWS::Route53::RecordSet') ?? []) {
+      expect(table?.get(path)).toEqual(required);
+    }
+    expect(table?.get('GeoProximityLocation.Coordinates')).toEqual(['Latitude', 'Longitude']);
+  });
+});
+
 /** A template holding the path's block present and empty, its ancestors as plain objects. */
 function emptyBlockAt(path: string): Record<string, unknown> {
   return path
@@ -135,7 +345,7 @@ describe('population: every path of every table type', () => {
     }
     expect(wrong).toEqual([]);
     // Literal floors, not read from the sets: an emptied set fails here.
-    expect(counts.listedPath).toBe(43);
+    expect(counts.listedPath).toBe(67);
     expect(counts.wholeType).toBeGreaterThanOrEqual(400);
     expect(counts.unchecked).toBeGreaterThan(0);
   });
@@ -157,5 +367,30 @@ describe('ProviderRegistry wiring', () => {
     expect(() =>
       registry.validateResourceProperties([{ ...fs, properties: { BackupPolicy: {} } }])
     ).toThrow('Fs (AWS::EFS::FileSystem): BackupPolicy is missing required member Status');
+  });
+
+  it('validateResourceProperties refuses an uncaptured path (#7950)', () => {
+    const registry = new ProviderRegistry();
+    (registry as unknown as { logger: Record<string, unknown> }).logger = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      debug: vi.fn(),
+      error: vi.fn(),
+    };
+    expect(() =>
+      registry.validateResourceProperties([
+        {
+          logicalId: 'Rec',
+          resourceType: 'AWS::Route53::RecordSet',
+          properties: {
+            Name: 'a.example.com',
+            Type: 'A',
+            GeoProximityLocation: { Coordinates: { Longitude: '139.7' } },
+          },
+        },
+      ])
+    ).toThrow(
+      'Rec (AWS::Route53::RecordSet): GeoProximityLocation.Coordinates is missing required member Latitude'
+    );
   });
 });
