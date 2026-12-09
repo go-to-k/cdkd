@@ -48,10 +48,17 @@
 #      UpdateEventSourceMapping cannot carry and CloudFormation refuses. Assert
 #      the deploy FAILS naming Topics, and AWS keeps the mapping and its topic
 #      (issue #5356: cdkd reported success and dropped the change).
+#   2e0. CDKD_TEST_ESM_MODE=removed: the second mapping's ConsumptionMode leaves
+#      its block (a ConsumerGroupId stays). Assert the deploy succeeds, names
+#      the kept Queue, and AWS keeps the mapping in Queue, as CloudFormation
+#      does (go-to-k/cdkd#7910: cdkd refused it as a change).
 #   2e. Re-deploy with CDKD_TEST_ESM_MODE=true instead: the second mapping's
 #      ConsumptionMode changes, which UpdateEventSourceMapping refuses. Assert
 #      the deploy FAILS naming the member and AWS keeps the mapping and its Queue
-#      mode (issue #3850).
+#      mode (issue #3850). The record names no mode after 2e0, so this refusal
+#      reads the live Queue (#7910).
+#   2e1. CDKD_TEST_ESM_MODE=queue: the kept Queue declared again. Assert it
+#      deploys in place with no refusal (#7910).
 #   2f. Queue -> Stream adding a StartingPosition: a create-first replacement on
 #      the same function, topic and brokers. Assert it collides and deletes nothing.
 #   2g. The mode change alone with --replace, the refusal's advice. Assert a new
@@ -607,8 +614,44 @@ if [ "${TOPICS_P5}" != "cdkd-integ-topic" ]; then
 fi
 echo "    OK: the Topics change was refused and the mapping kept its topic"
 
+deploy_mode() { # usage: deploy_mode <CDKD_TEST_ESM_MODE> [deploy flags...]
+  local mode="$1"; shift
+  env -u CDKD_TEST_ESM_TOPIC CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true \
+    CDKD_TEST_ESM_MODE="${mode}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+}
+
+# go-to-k/cdkd#7910 (CloudFormation A/B): removing ConsumptionMode from a block
+# the template still declares is no change. CloudFormation completes the update
+# and the mapping keeps Queue under the same UUID; cdkd refused it as a change.
+echo "==> Phase 2e0: re-deploy with CDKD_TEST_ESM_MODE=removed (the mode leaves the block; kept, as CloudFormation keeps it)"
+KEEP_LOG="$(mktemp)"
+KEEP_RC=0
+deploy_mode removed >"${KEEP_LOG}" 2>&1 || KEEP_RC=$?
+if [ "${KEEP_RC}" != "0" ]; then
+  echo "FAIL: removing ConsumptionMode failed (exit ${KEEP_RC}); CloudFormation keeps the mode and succeeds (issue #7910)" >&2
+  tail -n 40 "${KEEP_LOG}" >&2
+  rm -f "${KEEP_LOG}"
+  exit 1
+fi
+if ! grep -qF 'SelfManagedKafkaEventSourceConfig.ConsumptionMode was removed from the template; the mapping keeps Queue, as CloudFormation keeps it' "${KEEP_LOG}"; then
+  echo "FAIL: the deploy did not name the kept ConsumptionMode (issue #7910)" >&2
+  tail -n 40 "${KEEP_LOG}" >&2
+  rm -f "${KEEP_LOG}"
+  exit 1
+fi
+rm -f "${KEEP_LOG}"
+wait_settled "${QUEUE_UUID_P1}" || { echo "FAIL: waiting for ESM ${QUEUE_UUID_P1} to settle failed" >&2; exit 1; }
+if [ "$(queue_esm_uuid)" != "${QUEUE_UUID_P1}" ] || [ "$(queue_esm_mode "${QUEUE_UUID_P1}")" != "Queue" ]; then
+  echo "FAIL: after the ConsumptionMode removal the mapping is '$(queue_esm_uuid)' in mode '$(queue_esm_mode "${QUEUE_UUID_P1}")', expected ${QUEUE_UUID_P1} in Queue (issue #7910)" >&2
+  exit 1
+fi
+echo "    OK: the ConsumptionMode removal deployed and the mapping kept Queue"
+
 # UpdateEventSourceMapping refuses a ConsumptionMode change (measured 2026-11-01),
 # and the schema does not mark it create-only, so no replacement happens either.
+# After Phase 2e0 the state record names no mode, so the refusal reads the live
+# Queue (go-to-k/cdkd#7910) instead of assuming the default Stream.
 echo "==> Phase 2e: re-deploy with CDKD_TEST_ESM_MODE=true (the mode changes; the deploy must be refused)"
 MODE_LOG="$(mktemp)"
 MODE_RC=0
@@ -639,12 +682,24 @@ if [ "${MODE_P5}" != "Queue" ]; then
 fi
 echo "    OK: the ConsumptionMode change was refused and the mapping kept its mode"
 
-deploy_mode() { # usage: deploy_mode <CDKD_TEST_ESM_MODE> [deploy flags...]
-  local mode="$1"; shift
-  env -u CDKD_TEST_ESM_TOPIC CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true \
-    CDKD_TEST_ESM_MODE="${mode}" node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
-}
+# go-to-k/cdkd#7910: declaring the kept Queue again is no change, though the
+# record (from Phase 2e0) names no mode.
+echo "==> Phase 2e1: re-deploy with CDKD_TEST_ESM_MODE=queue (the kept mode declared again; no change)"
+REDECLARE_LOG="$(mktemp)"
+REDECLARE_RC=0
+deploy_mode queue >"${REDECLARE_LOG}" 2>&1 || REDECLARE_RC=$?
+if [ "${REDECLARE_RC}" != "0" ] || grep -qF 'ConsumptionMode cannot be changed' "${REDECLARE_LOG}"; then
+  echo "FAIL: declaring the live Queue again failed or was refused (exit ${REDECLARE_RC}, issue #7910)" >&2
+  tail -n 40 "${REDECLARE_LOG}" >&2
+  rm -f "${REDECLARE_LOG}"
+  exit 1
+fi
+rm -f "${REDECLARE_LOG}"
+if [ "$(queue_esm_uuid)" != "${QUEUE_UUID_P1}" ] || [ "$(queue_esm_mode "${QUEUE_UUID_P1}")" != "Queue" ]; then
+  echo "FAIL: declaring Queue again changed the mapping (issue #7910)" >&2
+  exit 1
+fi
+echo "    OK: the kept Queue declared again deployed in place"
 
 # A real move off Queue adds a StartingPosition, which is create-only, so cdkd
 # replaces create-first. Lambda keys a mapping on function, topic and brokers, so

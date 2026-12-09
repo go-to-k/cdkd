@@ -265,6 +265,13 @@ Lambda fixes a self-managed Kafka mapping's `ConsumptionMode` at creation, and a
 omitted value means `Stream`. A change of the mode alone is refused before any
 AWS call. `cdkd deploy --replace` deletes the mapping and creates it again.
 
+Removing `ConsumptionMode` from a `SelfManagedKafkaEventSourceConfig` block that
+stays in the template is not a change: the mapping keeps its current mode, as
+CloudFormation keeps it, and cdkd prints a warning naming the kept mode. When
+the state record names no mode, a declared one is compared with the mode the
+live mapping reads back, so declaring the kept mode again deploys and declaring
+the other one is refused.
+
 A real move between the modes also changes `StartingPosition`, because `Queue`
 does not take one. That makes the deploy replace the mapping, creating the new
 one first, and Lambda refuses a second mapping for the same function, topic and
