@@ -695,6 +695,9 @@ export function extractCombinatorNestedRequired(schemaJson) {
  * `<Definition>.<path>` (its own list at `<Definition>`). That spelling is a
  * template path only when the template property shares the definition's name,
  * which a measured entry in `src/provisioning/nested-required.ts` asserts.
+ * Orphans referencing only each other get a root too, and a key
+ * {@link extractNestedRequired} already holds (a dead definition named like a
+ * declared property) is left out.
  *
  * @param {string} schemaJson
  * @returns {Record<string, string[]>}
@@ -726,6 +729,9 @@ function walkNestedRequired(schemaJson) {
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
   const properties =
     schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+  /** An OWN definition only: `__proto__` / `constructor` never reach Object.prototype. */
+  const defOf = (/** @type {string} */ name) =>
+    Object.hasOwn(definitions, name) ? definitions[name] : undefined;
 
   /** @typedef {Map<string, Set<string>>} Lists */
   /**
@@ -776,7 +782,7 @@ function walkNestedRequired(schemaJson) {
     if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
       const defName = ref.slice('#/definitions/'.length);
       if (!ancestorRefs.has(defName)) {
-        walk(out, definitions[defName], prefix, new Set([...ancestorRefs, defName]), inCombinator, isArm);
+        walk(out, defOf(defName), prefix, new Set([...ancestorRefs, defName]), inCombinator, isArm);
       }
     }
     if (!isArm) record(inCombinator ? out.combinator : out.direct, prefix, obj['required']);
@@ -841,7 +847,7 @@ function walkNestedRequired(schemaJson) {
     grew = false;
     for (const name of [...reached]) {
       const inner = new Set();
-      refsIn(definitions[name], inner);
+      refsIn(defOf(name), inner);
       for (const r of inner) if (!reached.has(r)) (reached.add(r), (grew = true));
     }
   }
@@ -849,14 +855,31 @@ function walkNestedRequired(schemaJson) {
   const fromOrphans = new Set();
   for (const name of orphans) {
     const inner = new Set();
-    refsIn(definitions[name], inner);
+    refsIn(defOf(name), inner);
     for (const r of inner) if (r !== name) fromOrphans.add(r);
   }
+  // Orphans referencing only each other (A <-> B) have no root: each not
+  // reached from a root walked so far becomes one, in name order.
+  const roots = orphans.filter((n) => !fromOrphans.has(n)).sort();
+  const covered = new Set(roots);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const name of [...covered]) {
+      const inner = new Set();
+      refsIn(defOf(name), inner);
+      for (const r of inner) if (!covered.has(r)) (covered.add(r), (grew = true));
+    }
+    const left = orphans.filter((n) => !covered.has(n)).sort();
+    if (left.length > 0) (roots.push(left[0]), covered.add(left[0]), (grew = true));
+  }
   const orphanOut = { direct: new Map(), combinator: new Map() };
-  for (const name of orphans.filter((n) => !fromOrphans.has(n)).sort()) {
-    walk(orphanOut, definitions[name], [name], new Set([name]), false, false);
+  for (const name of roots) {
+    walk(orphanOut, defOf(name), [name], new Set([name]), false, false);
   }
   const orphan = finish(new Map([...orphanOut.combinator, ...orphanOut.direct]));
+  // A root sharing a declared property's name (WAFv2's dead `Rules`) repeats
+  // that property's rows: keep only what the direct table lacks.
+  for (const key of Object.keys(orphan)) if (Object.hasOwn(direct, key)) delete orphan[key];
   return { direct, combinator, orphan };
 }
 

@@ -195,6 +195,32 @@ describe('extractCombinatorNestedRequired (#7953)', () => {
     });
     expect(extractNestedRequired(memberDep)).toEqual({ P: ['C'] });
   });
+  it.each([
+    ['a single arm', { oneOf: [{ required: ['Blob'], properties: { Blob: {} } }] }],
+    [
+      'two arms sharing a member',
+      {
+        anyOf: [
+          { required: ['A', 'B'], properties: { A: {}, B: {} } },
+          { required: ['A', 'C'], properties: { A: {}, C: {} } },
+        ],
+      },
+    ],
+    ['a single $ref arm', { oneOf: [{ $ref: '#/definitions/Only' }] }],
+    [
+      "an arm's items",
+      { oneOf: [{ type: 'array', items: { required: ['I'], properties: { I: {} } } }] },
+    ],
+    ['an allOf inside an arm', { oneOf: [{ allOf: [{ required: ['Q'], properties: { Q: {} } }] }] }],
+  ])("never records an arm's own list at the shared path (%s)", (_label, node) => {
+    const schema = JSON.stringify({
+      properties: { P: { type: 'object', ...node } },
+      definitions: { Only: { type: 'object', required: ['O'], properties: { O: {} } } },
+    });
+    expect(extractCombinatorNestedRequired(schema)).toEqual({});
+    expect(extractNestedRequired(schema)).toEqual({});
+  });
+
   it('keeps a member named like an Object.prototype key as an ordinary path', () => {
     const struct = { type: 'object', required: ['K'], properties: { K: {} } };
     const schema = JSON.stringify({
@@ -246,6 +272,25 @@ describe('extractOrphanNestedRequired (#7953)', () => {
       'Geo.Coordinates': ['Lat', 'Long'],
       Deprecated: ['Key'],
       'Deprecated.Key': ['Name'],
+    });
+  });
+
+  it('roots orphans that reference only each other, and drops rows the direct table holds', () => {
+    const schema = JSON.stringify({
+      properties: { Rules: { type: 'array', items: { $ref: '#/definitions/Rule' } } },
+      definitions: {
+        Rule: { type: 'object', required: ['Name'], properties: { Name: {} } },
+        // A dead definition named like the property: its rows repeat Rules'.
+        Rules: { type: 'object', required: ['Name'], properties: { Name: {}, X: { $ref: '#/definitions/X' } } },
+        X: { type: 'object', required: ['Id'], properties: { Id: {} } },
+        A: { type: 'object', required: ['a'], properties: { a: {}, B: { $ref: '#/definitions/B' } } },
+        B: { type: 'object', required: ['b'], properties: { b: {}, A: { $ref: '#/definitions/A' } } },
+      },
+    });
+    expect(extractOrphanNestedRequired(schema)).toEqual({
+      A: ['a'],
+      'A.B': ['b'],
+      'Rules.X': ['Id'],
     });
   });
 

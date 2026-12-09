@@ -236,23 +236,14 @@ function fixtureOf(resourceType: string): SchemaFixture {
  * `NESTED_REQUIRED_IN_ORPHANS` key) that is NOT a template property, so none of
  * its paths is measurable: a schema refresh adding a root fails the coverage
  * test below until it is measured (`CFN_ENFORCED_ORPHAN_PATHS`) or listed here.
- * `shadowed` roots share a declared property's name, which reaches a different
- * definition: the property's own lists are in `NESTED_REQUIRED`.
+ * (WAFv2's dead `Rules` definition, named like the declared property, repeats
+ * that property's rows; the capture drops them.)
  */
-const ORPHAN_ROOTS_NOT_TEMPLATE_PATHS: ReadonlyMap<
-  string,
-  ReadonlyMap<string, 'undeclared' | 'shadowed'>
-> = new Map([
-  ['AWS::ApiGatewayV2::Integration', new Map([['Tag', 'undeclared']])],
-  ['AWS::DynamoDB::Table', new Map([['DeprecatedKeySchema', 'undeclared']])],
-  ['AWS::GameLift::GameServerGroup', new Map([['GameServerGroup', 'undeclared']])],
-  [
-    'AWS::WAFv2::WebACL',
-    new Map<string, 'undeclared' | 'shadowed'>([
-      ['ExcludedRules', 'undeclared'],
-      ['Rules', 'shadowed'],
-    ]),
-  ],
+const ORPHAN_ROOTS_NOT_TEMPLATE_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['AWS::ApiGatewayV2::Integration', new Set(['Tag'])],
+  ['AWS::DynamoDB::Table', new Set(['DeprecatedKeySchema'])],
+  ['AWS::GameLift::GameServerGroup', new Set(['GameServerGroup'])],
+  ['AWS::WAFv2::WebACL', new Set(['ExcludedRules'])],
 ]);
 
 /**
@@ -360,20 +351,18 @@ describe('combinator and orphan paths: refused only where measured (#7953)', () 
       const listed = ORPHAN_ROOTS_NOT_TEMPLATE_PATHS.get(type);
       const properties = fixtureOf(type).properties ?? [];
       for (const root of new Set([...rows.keys()].map((p) => p.split('.')[0]!))) {
-        const kind = listed?.get(root);
+        const isListed = listed?.has(root) ?? false;
         if (measuredRoots.has(root)) {
-          if (kind) unclassified.push(`${type} ${root}: measured and listed`);
-        } else if (kind === undefined) {
+          if (isListed) unclassified.push(`${type} ${root}: measured and listed`);
+        } else if (!isListed) {
           unclassified.push(`${type} ${root}: measure it or list it`);
-        } else if ((kind === 'shadowed') !== properties.includes(root)) {
-          unclassified.push(`${type} ${root}: not ${kind}`);
-        } else if (kind === 'shadowed' && !NESTED_REQUIRED.get(type)?.has(root)) {
-          unclassified.push(`${type} ${root}: the property's own list is not captured`);
+        } else if (properties.includes(root)) {
+          unclassified.push(`${type} ${root}: a declared property, not undeclared`);
         }
       }
     }
     for (const [type, roots] of ORPHAN_ROOTS_NOT_TEMPLATE_PATHS) {
-      for (const root of roots.keys()) {
+      for (const root of roots) {
         if (![...(NESTED_REQUIRED_IN_ORPHANS.get(type)?.keys() ?? [])].some((p) => p.split('.')[0] === root)) {
           unclassified.push(`${type} ${root}: stale`);
         }
