@@ -78,7 +78,9 @@ function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
     .filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('.'))
     .map((p) => p.slice(prefix.length));
   if (members.length === 0) return false;
-  const required = new Set(schema.nestedRequired?.[segs.join('.')] ?? []);
+  // The list the gate checks: the fixture's `nestedRequired`, plus the
+  // measured paths its capture cannot see (UNCAPTURED_NESTED_REQUIRED).
+  const required = new Set(enforcedNestedRequired(resourceType)?.get(segs.join('.')) ?? []);
   return members.every((m) => required.has(m));
 }
 
