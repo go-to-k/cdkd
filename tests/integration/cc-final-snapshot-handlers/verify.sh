@@ -135,17 +135,17 @@ cache_snapshots_named() { # usage: <name prefix>
 }
 
 # Delete ElastiCache snapshot $1 once it is available (no waiter: poll up to
-# 15 minutes).
-delete_cache_snapshot() { # usage: <snapshot name>
-  local status
+# 15 minutes). Best effort: callers that need it gone poll the listing after.
+delete_cache_snapshot() { ( # usage: <snapshot name>
+  set +eu
   for _ in $(seq 1 90); do
-    status=$(aws elasticache describe-snapshots --snapshot-name "$1" --region "${REGION}" --query 'Snapshots[0].SnapshotStatus' --output text 2>/dev/null || true)
+    status=$(aws elasticache describe-snapshots --snapshot-name "$1" --region "${REGION}" --query 'Snapshots[0].SnapshotStatus' --output text 2>/dev/null)
     [ "${status}" = "available" ] && break
     sleep 10
   done
   aws elasticache delete-snapshot --snapshot-name "$1" --region "${REGION}" >/dev/null \
     && echo "    cleanup: deleted snapshot $1"
-}
+) }
 
 record() { # usage: record <logical id> <jq field>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -r --arg id "$1" ".resources[\$id]$2 // \"absent\""
