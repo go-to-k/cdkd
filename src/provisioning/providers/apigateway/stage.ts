@@ -23,6 +23,7 @@ import {
   STAGE_REFERENTS,
   keptReferentDetachOps,
   warnKeptMethodSettingFields,
+  withKeptAccessLogMembers,
   withKeptOverrides,
   withKeptRemovals,
   type KeepMode,
@@ -476,8 +477,9 @@ export async function updateStage(
   // the template keeps access logging on, as CloudFormation does
   // (go-to-k/cdkd#7538, `desired` above); `remove /accessLogSettings` runs
   // only on a rollback revert to a stage that logged nothing. A sub-field
-  // dropped while the block remains is cleared with an empty-string replace
-  // (the scalar-clear pattern above).
+  // dropped while the block remains is kept too, as CloudFormation keeps it
+  // (go-to-k/cdkd#7943, `withKeptAccessLogMembers`): API Gateway refuses an
+  // empty one ("Access Log value must not be empty"), so no arm sends `''`.
   // #1471/#1493 class guard (DESIRED side only — the previous side comes
   // from cdkd state): a present-but-malformed block would index every
   // sub-field to undefined and emit CLEAR patches, silently disabling a
@@ -492,12 +494,19 @@ export async function updateStage(
       `AWS::ApiGateway::Stage AccessLogSetting for ${logicalId} is not an object block (got ${Array.isArray(rawAccessLog) ? 'an array' : typeof rawAccessLog}); leaving the live access-log config untouched.`
     );
   }
-  const accessLog = accessLogMalformed
-    ? undefined
-    : (rawAccessLog as CfnStageAccessLogSetting | undefined);
   const prevAccessLog = previousProperties['AccessLogSetting'] as
     | CfnStageAccessLogSetting
     | undefined;
+  const accessLog =
+    accessLogMalformed || rawAccessLog == null
+      ? undefined
+      : (withKeptAccessLogMembers(
+          rawAccessLog as Record<string, unknown>,
+          prevAccessLog,
+          keep,
+          logicalId,
+          (message) => log.warn(message)
+        ) as CfnStageAccessLogSetting);
   if (accessLogMalformed) {
     // Skip both the patch and the removal arm for this property.
   } else if (accessLog == null) {
@@ -505,21 +514,21 @@ export async function updateStage(
       patchOperations.push({ op: 'remove', path: '/accessLogSettings' });
     }
   } else {
-    if (accessLog.DestinationArn !== prevAccessLog?.DestinationArn) {
+    if (
+      accessLog.DestinationArn !== undefined &&
+      accessLog.DestinationArn !== prevAccessLog?.DestinationArn
+    ) {
       patchOperations.push({
         op: 'replace',
         path: '/accessLogSettings/destinationArn',
-        value:
-          accessLog.DestinationArn !== undefined
-            ? normalizeAccessLogDestinationArn(String(accessLog.DestinationArn))
-            : '',
+        value: normalizeAccessLogDestinationArn(String(accessLog.DestinationArn)),
       });
     }
-    if (accessLog.Format !== prevAccessLog?.Format) {
+    if (accessLog.Format !== undefined && accessLog.Format !== prevAccessLog?.Format) {
       patchOperations.push({
         op: 'replace',
         path: '/accessLogSettings/format',
-        value: accessLog.Format !== undefined ? String(accessLog.Format) : '',
+        value: String(accessLog.Format),
       });
     }
   }

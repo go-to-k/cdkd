@@ -1613,8 +1613,9 @@ describe('ApiGatewayProvider', () => {
         expect(updateStageCalls()).toHaveLength(2);
       });
 
-      it('clears a sub-field dropped while the AccessLogSetting block remains with an empty-string replace (not the string "undefined")', async () => {
-        mockSend.mockResolvedValueOnce({});
+      it('keeps a sub-field dropped while the AccessLogSetting block remains, as CloudFormation does (#7943): no UpdateStage', async () => {
+        // API Gateway refuses the empty-string replace ("Access Log value
+        // must not be empty"); CloudFormation completes and keeps it.
         await provider.update('MyStage', 'prod', resourceType, {
           ...base,
           AccessLogSetting: { DestinationArn: 'arn:log' },
@@ -1622,9 +1623,7 @@ describe('ApiGatewayProvider', () => {
           ...base,
           AccessLogSetting: { DestinationArn: 'arn:log', Format: '$context.requestId' },
         });
-        expect(mockSend.mock.calls[0][0].input.patchOperations).toEqual([
-          { op: 'replace', path: '/accessLogSettings/format', value: '' },
-        ]);
+        expect(updateStageCalls()).toHaveLength(0);
       });
 
       it('patches /cacheClusterSize when ADDED on update (no previous size)', async () => {
