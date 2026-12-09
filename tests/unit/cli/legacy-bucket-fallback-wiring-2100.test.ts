@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+
+await loadProviderClasses();
 
 /**
  * go-to-k/cdkd#2100 (orchestrator review G1): every command that resolves the

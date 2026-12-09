@@ -13,6 +13,7 @@ import {
 } from './constructable-implementation.js';
 import { installEventLoopWatchdog } from './event-loop-watchdog.js';
 import { installStreamFence } from './stream-fence.js';
+import { providerClassesRequested } from '../src/provisioning/register-providers.js';
 import { resetInjectedAwsRegionForTests } from '../src/utils/injected-aws-region.js';
 
 /**
@@ -857,6 +858,28 @@ const runAwsFenceAudit = (): void => {
 };
 
 afterEach(runAwsFenceAudit);
+
+// The first `loadProviderClasses()` in a file imports every SDK provider and
+// its `@aws-sdk/client-*` package: ~1.7 s on a Mac, past the 5 s test timeout
+// on a host running 15 workers (`vitest doctor` on a remote VM, 2026-12-09).
+// A test that pays it can time out on a busy host, so the load belongs at
+// module scope (`await loadProviderClasses();`), where no test timeout applies.
+// A test that declares a longer timeout of its own is exempt: it measured the
+// load (`lazy-provider-classes.test.ts` checks what the load evaluates).
+const DEFAULT_TEST_TIMEOUT_MS = 5_000;
+let providerClassesLoadedBeforeTest = false;
+beforeEach(() => {
+  providerClassesLoadedBeforeTest = providerClassesRequested();
+});
+afterEach(({ task }) => {
+  if (providerClassesLoadedBeforeTest || !providerClassesRequested()) return;
+  if ((task.timeout ?? DEFAULT_TEST_TIMEOUT_MS) > DEFAULT_TEST_TIMEOUT_MS) return;
+  throw new Error(
+    'This test made the first loadProviderClasses() call in its file, which imports every ' +
+      'SDK provider (~1.7 s, past the 5 s test timeout on a busy host). Add ' +
+      '`await loadProviderClasses();` at module scope (src/provisioning/register-providers.js).'
+  );
+});
 
 // A violation planted AFTER the last `afterEach` — from a file-level
 // `afterAll`, or from a teardown a test scheduled and did not await — used to
