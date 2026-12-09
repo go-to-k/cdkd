@@ -68,7 +68,17 @@ describe('extractRequiredAlternatives', () => {
         },
       },
     });
-    expect(() => extractRequiredAlternatives(schema)).toThrow(/'Block' carries both/);
+    expect(() => extractRequiredAlternatives(schema)).toThrow(/'Block' carries two different/);
+  });
+
+  it("refuses loudly a node's own oneOf beside a different one on its $ref target", () => {
+    const schema = JSON.stringify({
+      properties: {
+        Block: { $ref: '#/definitions/B', oneOf: [{ required: ['C'] }, { required: ['D'] }] },
+      },
+      definitions: { B: { type: 'object', oneOf: [{ required: ['A'] }, { required: ['B'] }] } },
+    });
+    expect(() => extractRequiredAlternatives(schema)).toThrow(/'Block' carries two different/);
   });
 
   it('survives a recursive definition', () => {

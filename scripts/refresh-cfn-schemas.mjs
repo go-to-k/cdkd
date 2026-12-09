@@ -774,15 +774,19 @@ export function extractRequiredAlternatives(schemaJson) {
         );
       }
       const key = prefix.length === 0 ? '#top' : prefix.join('.');
-      if (out.has(key) && out.get(key)?.kind !== kind) {
-        throw new Error(
-          `extractRequiredAlternatives: '${key}' carries both oneOf and anyOf member alternatives; classify it by hand`
-        );
-      }
       const sorted = required
         .map((members) => [...members].sort())
         .sort((a, b) => a.join('+').localeCompare(b.join('+')));
-      out.set(key, { kind, arms: sorted });
+      const entry = { kind, arms: sorted };
+      // Two combinators at one path (oneOf beside anyOf, or a node's own
+      // beside its `$ref` target's) would otherwise overwrite each other.
+      const seen = out.get(key);
+      if (seen && JSON.stringify(seen) !== JSON.stringify(entry)) {
+        throw new Error(
+          `extractRequiredAlternatives: '${key}' carries two different member-alternative combinators; classify it by hand`
+        );
+      }
+      out.set(key, entry);
     }
     const props = obj['properties'];
     if (props && typeof props === 'object' && !Array.isArray(props)) {
