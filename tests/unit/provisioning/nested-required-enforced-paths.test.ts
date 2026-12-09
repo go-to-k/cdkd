@@ -59,13 +59,16 @@ describe('the measured #7908 cases', () => {
     ]);
   });
 
-  it('refuses a KMS key tag missing both members (the whole type is enforced)', () => {
-    expect(CFN_ENFORCED_TYPES.has('AWS::KMS::Key')).toBe(true);
+  it('refuses a KMS key tag missing both members (its one path is listed)', () => {
+    expect(CFN_ENFORCED_TYPES.has('AWS::KMS::Key')).toBe(false);
+    expect(CFN_ENFORCED_PATHS.get('AWS::KMS::Key')).toEqual(new Set(['Tags']));
     expect(violations('AWS::KMS::Key', { Tags: [{}] })).toEqual([['Tags[0]', ['Key', 'Value']]]);
   });
 
-  it('refuses a Pipes source struct missing its members (the whole type is enforced)', () => {
-    expect(CFN_ENFORCED_TYPES.has('AWS::Pipes::Pipe')).toBe(true);
+  it('refuses a Pipes source struct missing its members (every measured path is listed)', () => {
+    expect(CFN_ENFORCED_TYPES.has('AWS::Pipes::Pipe')).toBe(false);
+    // All 23 paths were measured; a path a later schema refresh adds is not listed.
+    expect(CFN_ENFORCED_PATHS.get('AWS::Pipes::Pipe')?.size).toBe(23);
     expect(
       violations('AWS::Pipes::Pipe', { SourceParameters: { ActiveMQBrokerParameters: {} } })
     ).toEqual([['SourceParameters.ActiveMQBrokerParameters', ['Credentials', 'QueueName']]]);
@@ -132,7 +135,7 @@ describe('population: every path of every table type', () => {
     }
     expect(wrong).toEqual([]);
     // Literal floors, not read from the sets: an emptied set fails here.
-    expect(counts.listedPath).toBe(19);
+    expect(counts.listedPath).toBe(43);
     expect(counts.wholeType).toBeGreaterThanOrEqual(400);
     expect(counts.unchecked).toBeGreaterThan(0);
   });

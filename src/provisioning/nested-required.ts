@@ -43,15 +43,8 @@ import { NESTED_REQUIRED } from './nested-required.generated.js';
  * every nested block of `NESTED_REQUIRED` empty; a type is listed only when
  * CloudFormation refused EVERY missing member the table predicts:
  *
- * - 65 types by early validation of a CREATE change set (nothing provisioned):
- *   `PROPERTY_VALIDATION` / "Required property [X] not found". Pipes Pipe was
- *   added by issue [#7908](https://github.com/go-to-k/cdkd/issues/7908): its
- *   23 paths took 18 CREATE change sets, each refused at early validation
- *   naming the missing members (recorded in the issue). UPDATE change sets
- *   dropping one member of a struct were refused too (#7683 batch 8).
- * - 1 type refused at execution of a CREATE and of an UPDATE, before any API
- *   call, `Model validation failed`, naming both members (KMS Key: its one
- *   path, `Tags`; #7908).
+ * - 64 types by early validation of a CREATE change set (nothing provisioned):
+ *   `PROPERTY_VALIDATION` / "Required property [X] not found".
  * - 7 types early validation passed, refused at execution before any API call:
  *   `Model validation failed` / `Properties validation failed` /
  *   `Property validation failure` (ECS Service + TaskDefinition, EFS
@@ -68,7 +61,9 @@ import { NESTED_REQUIRED } from './nested-required.generated.js';
  * accepted on the other, so the check needs no phase. Where only SOME paths of
  * a type are refused by a schema check, those paths are in
  * {@link CFN_ENFORCED_PATHS} (ECR Repository, EFS FileSystem, KinesisFirehose
- * DeliveryStream). Measured NOT enforced by a schema check on any path (a
+ * DeliveryStream; KMS Key and Pipes Pipe too, every path of theirs measured
+ * but listed by path so a path a schema refresh adds is not refused
+ * unmeasured). Measured NOT enforced by a schema check on any path (a
  * handler or service error, an accepted template, or a non-blocking
  * `Properties validation failed` event before the handler still ran):
  * ApiGatewayV2 Route, CloudFormation Stack, EC2 SecurityGroup (its `Tags`
@@ -130,7 +125,6 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
   'AWS::IAM::Group',
   'AWS::IAM::Role',
   'AWS::IAM::User',
-  'AWS::KMS::Key',
   'AWS::Kinesis::Stream',
   'AWS::Kinesis::StreamConsumer',
   'AWS::Lambda::EventInvokeConfig',
@@ -141,7 +135,6 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
   'AWS::Neptune::DBCluster',
   'AWS::Neptune::DBInstance',
   'AWS::Neptune::DBSubnetGroup',
-  'AWS::Pipes::Pipe',
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
   'AWS::RDS::DBSubnetGroup',
@@ -165,10 +158,18 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
 /**
  * Paths of types NOT in {@link CFN_ENFORCED_TYPES} whose nested `required`
  * members CloudFormation was MEASURED to enforce, path by path (issue
- * [#7908](https://github.com/go-to-k/cdkd/issues/7908)). A path is listed only
- * when an empty block there was refused before any API call
- * (`Model validation failed`) on a CREATE AND on an UPDATE, and both refusals
- * named every required member of that path. The type's other paths were
+ * [#7908](https://github.com/go-to-k/cdkd/issues/7908)). A path a later schema
+ * refresh adds is not listed, so it passes until measured.
+ *
+ * - KMS Key `Tags` and the ECR / EFS / Firehose paths: an empty block was
+ *   refused before any API call (`Model validation failed`) on a CREATE AND on
+ *   an UPDATE, and both refusals named every required member of the path.
+ * - Pipes Pipe, every one of its 23 paths: 18 CREATE change sets refused at
+ *   early validation (`PROPERTY_VALIDATION`), naming the missing members
+ *   (recorded in the issue). UPDATEs dropping one member of a struct were
+ *   refused too, stage not recorded (#7683 batch 8).
+ *
+ * On ECR, EFS and Firehose the type's other paths were
  * refused by the service or handler instead (`Tags: [{}]` gives
  * `InternalFailure` "null" on all three types), or the refusal did not name
  * them. Firehose names only some violations per stream ("N schema violations
@@ -184,6 +185,7 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
     new Set(['EncryptionConfiguration', 'ImageTagMutabilityExclusionFilters']),
   ],
   ['AWS::EFS::FileSystem', new Set(['BackupPolicy'])],
+  ['AWS::KMS::Key', new Set(['Tags'])],
   [
     'AWS::KinesisFirehose::DeliveryStream',
     new Set([
@@ -203,6 +205,34 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
       'SnowflakeDestinationConfiguration.SecretsManagerConfiguration',
       'SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
       'SplunkDestinationConfiguration.SecretsManagerConfiguration',
+    ]),
+  ],
+  [
+    'AWS::Pipes::Pipe',
+    new Set([
+      'SourceParameters.ActiveMQBrokerParameters',
+      'SourceParameters.DynamoDBStreamParameters',
+      'SourceParameters.KinesisStreamParameters',
+      'SourceParameters.ManagedStreamingKafkaParameters',
+      'SourceParameters.RabbitMQBrokerParameters',
+      'SourceParameters.SelfManagedKafkaParameters',
+      'TargetParameters.BatchJobParameters',
+      'TargetParameters.BatchJobParameters.ContainerOverrides.ResourceRequirements',
+      'TargetParameters.EcsTaskParameters',
+      'TargetParameters.EcsTaskParameters.CapacityProviderStrategy',
+      'TargetParameters.EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration',
+      'TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.EnvironmentFiles',
+      'TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.ResourceRequirements',
+      'TargetParameters.EcsTaskParameters.Overrides.EphemeralStorage',
+      'TargetParameters.EcsTaskParameters.Tags',
+      'TargetParameters.KinesisStreamParameters',
+      'TargetParameters.RedshiftDataParameters',
+      'TargetParameters.SageMakerPipelineParameters.PipelineParameterList',
+      'TargetParameters.TimestreamParameters',
+      'TargetParameters.TimestreamParameters.DimensionMappings',
+      'TargetParameters.TimestreamParameters.MultiMeasureMappings',
+      'TargetParameters.TimestreamParameters.MultiMeasureMappings.MultiMeasureAttributeMappings',
+      'TargetParameters.TimestreamParameters.SingleMeasureMappings',
     ]),
   ],
 ]);
