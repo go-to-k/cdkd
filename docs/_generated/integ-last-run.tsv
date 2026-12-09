@@ -10,7 +10,7 @@ acm-certificate	2026-12-08T13:12:46Z	PASS	115	verify.sh	PR #7866 sha feb6cc6c0 (
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-08T13:54:16Z	PASS	661	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-east-2
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
-alb-listener-rule-update	2026-11-29T10:09:39Z	PASS	421	verify.sh	rc ok, orph clean, reorder premise via state reversal (#7271)
+alb-listener-rule-update	2026-12-09T20:42:38Z	PASS	362	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 apigateway	2026-12-06T04:32:03Z	PASS	135	verify.sh	PR #7792 sha 9c2447a97 regression net for the #7784 delete-order edge (us-west-2); rc=0, orph clean
 apigatewayv2-update-removal	2026-12-09T00:12:28Z	PASS	235	verify.sh	rc ok, orph clean
@@ -78,7 +78,7 @@ cc-to-sdk-reroute-common-types-6	2026-11-29T10:41:35Z	PASS	570	verify.sh	rc ok, 
 cc-to-sdk-reroute-common-types-7	2026-11-29T14:49:12Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-8	2026-11-29T11:41:31Z	PASS	143	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-ecs-service	2026-11-29T11:05:40Z	PASS	244	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-to-sdk-reroute-hosted-zone	2026-11-29T11:36:00Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-to-sdk-reroute-hosted-zone	2026-12-09T20:42:38Z	PASS	188	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 cc-to-sdk-reroute-mount-target	2026-11-29T10:58:36Z	PASS	303	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -276,7 +276,7 @@ glue-update-hardening	2026-12-08T14:51:05Z	PASS	326	verify.sh	#7871 assertion 18
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-11-29T14:45:11Z	FAIL	14	verify.sh	env: sts get-federation-token needs IAM-user credentials
 held-key-rename	2026-11-30T15:36:39Z	PASS	130	verify.sh	us-east-1; #7395 PR #7417
-iam-access-key	2026-12-09T00:34:27Z	PASS	371	verify.sh	rc ok, orph clean
+iam-access-key	2026-12-09T20:42:38Z	PASS	367	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 iam-managed-policy	2026-11-29T10:59:28Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-managed-policy-outside-principal	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 iam-oidc-provider	2026-11-28T20:12:42Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -321,7 +321,7 @@ iot-topic-rule-role	2026-11-29T09:58:34Z	PASS	704	verify.sh	rc ok, orph clean; #
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph clean (#7634)
 kinesisvideo-empty-tags-update	2026-12-07T00:24:49Z	PASS	206	verify.sh	rc ok, orph clean, #7799 empty-key retry
-kms-encryption	2026-12-09T19:44:25Z	PASS	145	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
+kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-09T00:57:14Z	PASS	120	verify.sh	rc ok, orph clean; #7896 broad regression
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -617,7 +617,7 @@ template-rules	2026-11-30T17:51:19Z	PASS	85	verify.sh	#7438 6d8a2dff3 rc ok, orp
 termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
-unrecognized-key-autoroute	2026-12-02T11:38:49Z	PASS	200	verify.sh	rc ok, destroy 0 errors, orph clean; at fa7c4fba5 (#7600)
+unrecognized-key-autoroute	2026-12-09T20:42:38Z	PASS	203	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 update-deleted-outside	2026-11-29T12:30:15Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 update-replace	2026-11-29T12:56:11Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -632,8 +632,3 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-09T04:00:00Z	PASS	969	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 wide-web-functions	2026-12-09T04:00:00Z	PASS	280	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
-alb-listener-rule-update 362	2026-12-09T20:42:38Z	PASS		verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-unrecognized-key-autoroute 203	2026-12-09T20:42:38Z	PASS		verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-cc-to-sdk-reroute-hosted-zone 188	2026-12-09T20:42:38Z	PASS		verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-iam-access-key 367	2026-12-09T20:42:38Z	PASS		verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-kms-encryption 138	2026-12-09T20:42:38Z	PASS		verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
