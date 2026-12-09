@@ -38,7 +38,6 @@ import {
 import {
   createCacheCluster,
   deleteCacheCluster,
-  inFlightDeleteTakesFinalSnapshot,
   describeCacheCluster,
   waitForClusterAvailable,
   waitForClusterDeleted,
@@ -350,19 +349,6 @@ export class ElastiCacheProvider implements ResourceProvider {
       previousProperties,
       mask,
       context
-    );
-  }
-
-  inFlightDeleteTakesFinalSnapshot(
-    cacheClusterId: string,
-    resourceType: string,
-    finalSnapshotId: string
-  ): Promise<boolean> {
-    return inFlightDeleteTakesFinalSnapshot.call(
-      this,
-      cacheClusterId,
-      resourceType,
-      finalSnapshotId
     );
   }
 

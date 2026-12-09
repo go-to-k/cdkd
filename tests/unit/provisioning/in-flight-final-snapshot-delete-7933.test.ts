@@ -1,0 +1,675 @@
+/**
+ * go-to-k/cdkd#7933: every final-snapshot delete site, driven through its own
+ * entry point, against a delete of the same resource already under way (an
+ * earlier attempt whose wait failed, or a re-run after it ran out).
+ *
+ * Each site joins the delete in flight (no second delete, no snapshot
+ * dropped) only when it is taking cdkd's snapshot, and fails otherwise:
+ * {no snapshot, this run's, an earlier run's in progress, a foreign one, an
+ * unreadable listing} per type. The population check fails when a new
+ * final-snapshot delete type or call site appears without the shared helper
+ * (`src/provisioning/final-snapshot/in-flight-delete.ts`).
+ */
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+const handlers = vi.hoisted(() => ({ current: undefined as undefined | ((service: string, name: string, input: Record<string, unknown>) => unknown) }));
+
+function fakeSend(service: string) {
+  return (cmd: { constructor: { name: string }; input: Record<string, unknown> }) =>
+    Promise.resolve().then(() => handlers.current?.(service, cmd.constructor.name, cmd.input));
+}
+
+vi.mock('@aws-sdk/client-rds', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@aws-sdk/client-rds');
+  return {
+    ...actual,
+    RDSClient: vi.fn(() => ({
+      send: fakeSend('rds'),
+      config: { region: () => Promise.resolve('us-east-1') },
+      destroy: vi.fn(),
+    })),
+  };
+});
+vi.mock('@aws-sdk/client-neptune', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@aws-sdk/client-neptune');
+  return {
+    ...actual,
+    NeptuneClient: vi.fn(() => ({
+      send: fakeSend('neptune'),
+      config: { region: () => Promise.resolve('us-east-1') },
+      destroy: vi.fn(),
+    })),
+  };
+});
+vi.mock('@aws-sdk/client-docdb', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@aws-sdk/client-docdb');
+  return {
+    ...actual,
+    DocDBClient: vi.fn(() => ({
+      send: fakeSend('docdb'),
+      config: { region: () => Promise.resolve('us-east-1') },
+      destroy: vi.fn(),
+    })),
+  };
+});
+vi.mock('@aws-sdk/client-elasticache', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@aws-sdk/client-elasticache');
+  return {
+    ...actual,
+    ElastiCacheClient: vi.fn(() => ({
+      send: fakeSend('elasticache'),
+      config: { region: () => Promise.resolve('us-east-1') },
+      destroy: vi.fn(),
+    })),
+  };
+});
+vi.mock('@aws-sdk/client-memorydb', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@aws-sdk/client-memorydb');
+  return {
+    ...actual,
+    MemoryDBClient: vi.fn(() => ({ send: fakeSend('memorydb'), destroy: vi.fn() })),
+  };
+});
+vi.mock('@aws-sdk/client-redshift-serverless', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>(
+    '@aws-sdk/client-redshift-serverless'
+  );
+  return {
+    ...actual,
+    RedshiftServerlessClient: vi.fn(() => ({
+      send: fakeSend('redshift-serverless'),
+      destroy: vi.fn(),
+    })),
+  };
+});
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const child = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: vi.fn(function (this: unknown) {
+      return this;
+    }),
+  };
+  return { getLogger: () => ({ ...child, child: () => child }) };
+});
+
+import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
+import { NeptuneProvider } from '../../../src/provisioning/providers/neptune-provider.js';
+import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
+import { ElastiCacheProvider } from '../../../src/provisioning/providers/elasticache-provider.js';
+import {
+  elastiCacheServerlessCacheFinalSnapshot,
+  memoryDbClusterFinalSnapshot,
+  redshiftServerlessNamespaceFinalSnapshot,
+} from '../../../src/provisioning/cloud-control/write-only-delete-parameters/final-snapshot-deletes.js';
+import { WRITE_ONLY_DELETE_PARAMETERS } from '../../../src/provisioning/cloud-control/write-only-delete-parameters.js';
+import {
+  ATOMIC_FINAL_SNAPSHOT_TYPES,
+  PRE_DELETE_SNAPSHOT_TYPES,
+  createPreDeleteFinalSnapshot,
+  finalSnapshotDelays,
+  type PreDeleteSnapshotClients,
+} from '../../../src/provisioning/final-snapshot.js';
+
+const ID = 'db-1';
+const OWN = 'db-1-final-20261209-000000';
+const EARLIER = 'db-1-final-20261208-230000';
+const FOREIGN = 'db-1-final-backup';
+const TEMPLATE_NAME = 'my-final';
+
+function awsError(name: string, message = name): Error {
+  return Object.assign(new Error(message), { name });
+}
+
+interface Snap {
+  id: string;
+  status: string;
+  createdAt?: Date;
+}
+
+/** What AWS answers for one scenario. */
+interface World {
+  /** The first delete's refusal (later deletes are refused the same way). */
+  refusal: Error;
+  /** The resource's status reads in order; once exhausted it is gone. */
+  statuses: string[];
+  /** The source's snapshot listing, or a read failure. */
+  snapshots: Snap[] | Error;
+  createdAt?: Date;
+}
+
+/** One final-snapshot site: how AWS spells its calls, and its entry point. */
+interface Site {
+  service: string;
+  deleteCommand: string;
+  describeCommand: string;
+  notFound: string;
+  describe: (status: string, createdAt: Date | undefined) => unknown;
+  listCommand: string;
+  list: (snaps: Snap[]) => unknown;
+  stateFault: string;
+}
+
+const RDS_INSTANCE: Site = {
+  service: 'rds',
+  deleteCommand: 'DeleteDBInstanceCommand',
+  describeCommand: 'DescribeDBInstancesCommand',
+  notFound: 'DBInstanceNotFoundFault',
+  describe: (s) => ({ DBInstances: [{ DBInstanceIdentifier: ID, DBInstanceStatus: s }] }),
+  listCommand: 'DescribeDBSnapshotsCommand',
+  list: (snaps) => ({
+    DBSnapshots: snaps.map((s) => ({ DBSnapshotIdentifier: s.id, Status: s.status })),
+  }),
+  stateFault: 'InvalidDBInstanceStateFault',
+};
+const rdsFamilyCluster = (service: string): Site => ({
+  service,
+  deleteCommand: 'DeleteDBClusterCommand',
+  describeCommand: 'DescribeDBClustersCommand',
+  notFound: 'DBClusterNotFoundFault',
+  describe: (s) => ({ DBClusters: [{ DBClusterIdentifier: ID, Status: s }] }),
+  listCommand: 'DescribeDBClusterSnapshotsCommand',
+  list: (snaps) => ({
+    DBClusterSnapshots: snaps.map((s) => ({ DBClusterSnapshotIdentifier: s.id, Status: s.status })),
+  }),
+  stateFault: 'InvalidDBClusterStateFault',
+});
+const CACHE_CLUSTER: Site = {
+  service: 'elasticache',
+  deleteCommand: 'DeleteCacheClusterCommand',
+  describeCommand: 'DescribeCacheClustersCommand',
+  notFound: 'CacheClusterNotFoundFault',
+  describe: (s) => ({ CacheClusters: [{ CacheClusterId: ID, CacheClusterStatus: s }] }),
+  listCommand: 'DescribeSnapshotsCommand',
+  list: (snaps) => ({
+    Snapshots: snaps.map((s) => ({ SnapshotName: s.id, SnapshotStatus: s.status })),
+  }),
+  stateFault: 'InvalidCacheClusterStateFault',
+};
+const MEMORYDB: Site = {
+  service: 'memorydb',
+  deleteCommand: 'DeleteClusterCommand',
+  describeCommand: 'DescribeClustersCommand',
+  notFound: 'ClusterNotFoundFault',
+  describe: (s) => ({ Clusters: [{ Name: ID, Status: s }] }),
+  listCommand: 'DescribeSnapshotsCommand',
+  list: (snaps) => ({ Snapshots: snaps.map((s) => ({ Name: s.id, Status: s.status })) }),
+  stateFault: 'InvalidClusterStateFault',
+};
+const SERVERLESS_CACHE: Site = {
+  service: 'elasticache',
+  deleteCommand: 'DeleteServerlessCacheCommand',
+  describeCommand: 'DescribeServerlessCachesCommand',
+  notFound: 'ServerlessCacheNotFoundFault',
+  describe: (s) => ({ ServerlessCaches: [{ ServerlessCacheName: ID, Status: s }] }),
+  listCommand: 'DescribeServerlessCacheSnapshotsCommand',
+  list: (snaps) => ({
+    ServerlessCacheSnapshots: snaps.map((s) => ({
+      ServerlessCacheSnapshotName: s.id,
+      Status: s.status,
+    })),
+  }),
+  stateFault: 'InvalidServerlessCacheStateFault',
+};
+const SERVERLESS_NAMESPACE: Site = {
+  service: 'redshift-serverless',
+  deleteCommand: 'DeleteNamespaceCommand',
+  describeCommand: 'GetNamespaceCommand',
+  notFound: 'ResourceNotFoundException',
+  describe: (s) => ({ namespace: { namespaceName: ID, status: s.toUpperCase() } }),
+  listCommand: 'ListSnapshotsCommand',
+  list: (snaps) => ({
+    snapshots: snaps.map((s) => ({ snapshotName: s.id, status: s.status.toUpperCase() })),
+  }),
+  stateFault: 'ConflictException',
+};
+
+let deletes: Array<{ service: string; name: string; input: Record<string, unknown> }> = [];
+
+/** Install `world` for `site`; every other call answers `{}`. */
+function install(site: Site, world: World): void {
+  const statuses = [...world.statuses];
+  handlers.current = (service, name, input) => {
+    if (service !== site.service) return {};
+    if (name === site.deleteCommand) {
+      deletes.push({ service, name, input });
+      throw world.refusal;
+    }
+    if (name === site.describeCommand) {
+      const status = statuses.shift();
+      if (status === undefined) throw awsError(site.notFound, 'not found');
+      return site.describe(status, world.createdAt);
+    }
+    if (name === site.listCommand) {
+      if (world.snapshots instanceof Error) throw world.snapshots;
+      return site.list(world.snapshots);
+    }
+    return {};
+  };
+}
+
+const sleepless = <T extends object>(provider: T): T => {
+  vi.spyOn(provider as unknown as { sleep: (ms: number) => Promise<void> }, 'sleep').mockResolvedValue(
+    undefined
+  );
+  return provider;
+};
+
+/** The atomic types: cdkd names the snapshot, the delete takes it. */
+interface AtomicDriver {
+  kind: 'atomic';
+  site: Site;
+  snapshotExistsFault?: string;
+  run: (finalSnapshotId: string | undefined) => Promise<unknown>;
+}
+/** The Cloud Control direct deletes: the template names the snapshot. */
+interface DirectDriver {
+  kind: 'direct';
+  site: Site;
+  run: () => Promise<unknown>;
+}
+/** The pre-delete types: cdkd snapshots, then deletes. */
+interface PreDeleteDriver {
+  kind: 'pre-delete';
+  type: string;
+}
+type Driver = AtomicDriver | DirectDriver | PreDeleteDriver;
+
+const directRun = (forward: typeof memoryDbClusterFinalSnapshot) => () =>
+  forward.run({
+    region: 'us-east-1',
+    physicalId: ID,
+    properties: { FinalSnapshotName: TEMPLATE_NAME },
+    logger: { debug: vi.fn(), warn: vi.fn() },
+  });
+
+const atomicRun =
+  (make: () => { delete: (...args: never[]) => Promise<unknown> }, type: string) =>
+  (finalSnapshotId: string | undefined) =>
+    (sleepless(make()) as unknown as {
+      delete: (
+        l: string,
+        p: string,
+        t: string,
+        props?: Record<string, unknown>,
+        ctx?: Record<string, unknown>
+      ) => Promise<unknown>;
+    }).delete(
+      'Res',
+      ID,
+      type,
+      undefined,
+      finalSnapshotId === undefined ? undefined : { finalSnapshotIdentifier: finalSnapshotId }
+    );
+
+const DRIVERS: Record<string, Driver> = {
+  'AWS::RDS::DBInstance': {
+    kind: 'atomic',
+    site: RDS_INSTANCE,
+    snapshotExistsFault: 'DBSnapshotAlreadyExistsFault',
+    run: atomicRun(() => new RDSProvider(), 'AWS::RDS::DBInstance'),
+  },
+  'AWS::RDS::DBCluster': {
+    kind: 'atomic',
+    site: rdsFamilyCluster('rds'),
+    snapshotExistsFault: 'DBClusterSnapshotAlreadyExistsFault',
+    run: atomicRun(() => new RDSProvider(), 'AWS::RDS::DBCluster'),
+  },
+  'AWS::Neptune::DBCluster': {
+    kind: 'atomic',
+    site: rdsFamilyCluster('neptune'),
+    snapshotExistsFault: 'DBClusterSnapshotAlreadyExistsFault',
+    run: atomicRun(() => new NeptuneProvider(), 'AWS::Neptune::DBCluster'),
+  },
+  'AWS::DocDB::DBCluster': {
+    kind: 'atomic',
+    site: rdsFamilyCluster('docdb'),
+    snapshotExistsFault: 'DBClusterSnapshotAlreadyExistsFault',
+    run: atomicRun(() => new DocDBProvider(), 'AWS::DocDB::DBCluster'),
+  },
+  'AWS::ElastiCache::CacheCluster': {
+    kind: 'atomic',
+    site: CACHE_CLUSTER,
+    run: atomicRun(() => new ElastiCacheProvider(), 'AWS::ElastiCache::CacheCluster'),
+  },
+  'AWS::MemoryDB::Cluster': {
+    kind: 'direct',
+    site: MEMORYDB,
+    run: directRun(memoryDbClusterFinalSnapshot),
+  },
+  'AWS::ElastiCache::ServerlessCache': {
+    kind: 'direct',
+    site: SERVERLESS_CACHE,
+    run: directRun(elastiCacheServerlessCacheFinalSnapshot),
+  },
+  'AWS::RedshiftServerless::Namespace': {
+    kind: 'direct',
+    site: SERVERLESS_NAMESPACE,
+    run: directRun(redshiftServerlessNamespaceFinalSnapshot),
+  },
+  'AWS::Redshift::Cluster': { kind: 'pre-delete', type: 'AWS::Redshift::Cluster' },
+  'AWS::ElastiCache::ReplicationGroup': {
+    kind: 'pre-delete',
+    type: 'AWS::ElastiCache::ReplicationGroup',
+  },
+};
+
+beforeEach(() => {
+  deletes = [];
+  handlers.current = undefined;
+  vi.spyOn(finalSnapshotDelays, 'sleep').mockResolvedValue(undefined);
+});
+
+const atomic = Object.entries(DRIVERS).filter(
+  (e): e is [string, AtomicDriver] => e[1].kind === 'atomic'
+);
+const direct = Object.entries(DRIVERS).filter(
+  (e): e is [string, DirectDriver] => e[1].kind === 'direct'
+);
+const preDelete = Object.entries(DRIVERS).filter(
+  (e): e is [string, PreDeleteDriver] => e[1].kind === 'pre-delete'
+);
+
+/** Every delete this run sent asked for the snapshot it was given. */
+function expectNoSnapshotDropped(finalSnapshotId: string | undefined): void {
+  for (const sent of deletes) {
+    expect(sent.input['SkipFinalSnapshot']).not.toBe(true);
+    const named =
+      sent.input['FinalDBSnapshotIdentifier'] ??
+      sent.input['FinalSnapshotIdentifier'] ??
+      sent.input['FinalSnapshotName'] ??
+      sent.input['finalSnapshotName'];
+    expect(named).toBe(finalSnapshotId);
+  }
+}
+
+describe('population (go-to-k/cdkd#7933)', () => {
+  it('every final-snapshot delete type has a driver here', () => {
+    const directTypes = WRITE_ONLY_DELETE_PARAMETERS.filter(
+      (row) => row.path === 'FinalSnapshotName' && row.verdict.kind === 'forwarded'
+    ).map((row) => row.type);
+    // EBS is left out: its snapshot is created before DeleteVolume, and a
+    // volume that cannot be snapshotted is refused (`ebs.ts`), never skipped.
+    const expected = new Set([
+      ...ATOMIC_FINAL_SNAPSHOT_TYPES,
+      ...[...PRE_DELETE_SNAPSHOT_TYPES].filter((t) => t !== 'AWS::EC2::Volume'),
+      ...directTypes,
+    ]);
+    expect(expected.size).toBeGreaterThanOrEqual(10);
+    expect(Object.keys(DRIVERS).sort()).toEqual([...expected].sort());
+  });
+
+  it('every src file sending a final-snapshot delete parameter decides through the shared helper', () => {
+    const root = join(__dirname, '../../../src');
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir)) {
+        const path = join(dir, entry);
+        if (statSync(path).isDirectory()) walk(path);
+        else if (path.endsWith('.ts') && !path.endsWith('.generated.ts')) files.push(path);
+      }
+    };
+    walk(root);
+    const sender =
+      /\b(FinalDBSnapshotIdentifier|FinalSnapshotIdentifier|FinalSnapshotName|finalSnapshotName|FinalClusterSnapshotIdentifier)\s*:/;
+    const senders = files.filter((f) => sender.test(readFileSync(f, 'utf8')));
+    expect(senders.length).toBeGreaterThanOrEqual(6);
+    const missing = senders.filter((f) => {
+      const text = readFileSync(f, 'utf8');
+      return !text.includes('joinsInFlightDelete') && !text.includes('inFlight:');
+    });
+    expect(missing).toEqual([]);
+  });
+});
+
+describe.each(atomic)('%s: a final-snapshot delete meets one already under way', (_type, d) => {
+  const refusal = () => awsError(d.site.stateFault, 'not valid for deletion');
+
+  it.each([
+    ['this run\'s snapshot, in progress', [{ id: OWN, status: 'creating' }]],
+    ['this run\'s snapshot, done', [{ id: OWN, status: 'available' }]],
+    ['an earlier run\'s cdkd snapshot, in progress', [{ id: EARLIER, status: 'creating' }]],
+  ] as const)('joins it when it takes %s, without a second delete', async (_l, snaps) => {
+    install(d.site, { refusal: refusal(), statuses: ['deleting'], snapshots: [...snaps] });
+    await expect(d.run(OWN)).resolves.toBeUndefined();
+    expect(deletes).toHaveLength(1);
+    expectNoSnapshotDropped(OWN);
+  });
+
+  it.each([
+    ['no snapshot', []],
+    ['a foreign snapshot in progress', [{ id: FOREIGN, status: 'creating' }]],
+    ['only an earlier run\'s finished snapshot', [{ id: EARLIER, status: 'available' }]],
+    ['this run\'s snapshot, failed', [{ id: OWN, status: 'failed' }]],
+    ['an unreadable listing', awsError('ThrottlingException', 'Rate exceeded')],
+  ] as const)('fails when the delete in flight takes %s', async (_l, snaps) => {
+    install(d.site, {
+      refusal: refusal(),
+      statuses: ['deleting'],
+      snapshots: snaps instanceof Error ? snaps : [...snaps],
+    });
+    await expect(d.run(OWN)).rejects.toThrow();
+    expect(deletes).toHaveLength(1);
+    expectNoSnapshotDropped(OWN);
+  });
+
+  if (d.snapshotExistsFault !== undefined) {
+    it('the same final id refused as existing (also once gone) joins on the snapshot', async () => {
+      install(d.site, {
+        refusal: awsError(d.snapshotExistsFault!, 'already exists'),
+        statuses: [],
+        snapshots: [{ id: OWN, status: 'available' }],
+      });
+      await expect(d.run(OWN)).resolves.toBeUndefined();
+      expect(deletes).toHaveLength(1);
+    });
+
+    it('the same final id refused as existing with no such snapshot of this source fails', async () => {
+      install(d.site, {
+        refusal: awsError(d.snapshotExistsFault!, 'already exists'),
+        statuses: ['available'],
+        snapshots: [],
+      });
+      await expect(d.run(OWN)).rejects.toThrow();
+    });
+  }
+
+  it('a plain delete joins one already deleting, re-reading a status that lags', async () => {
+    const lagging = d.site === CACHE_CLUSTER ? [] : ['available'];
+    install(d.site, { refusal: refusal(), statuses: [...lagging, 'deleting'], snapshots: [] });
+    await expect(d.run(undefined)).resolves.toBeUndefined();
+    expect(deletes).toHaveLength(1);
+  });
+
+  it('a plain delete refused in another state fails', async () => {
+    install(d.site, {
+      refusal: refusal(),
+      statuses: ['modifying', 'modifying'],
+      snapshots: [{ id: OWN, status: 'creating' }],
+    });
+    await expect(d.run(undefined)).rejects.toThrow();
+  });
+
+  it('a different refusal is not read as a delete in flight', async () => {
+    install(d.site, {
+      refusal: awsError('InvalidParameterValue', 'bad'),
+      statuses: ['deleting'],
+      snapshots: [{ id: OWN, status: 'creating' }],
+    });
+    await expect(d.run(OWN)).rejects.toThrow();
+  });
+});
+
+describe.each(direct)('%s: a FinalSnapshotName delete meets one already under way', (_type, d) => {
+  const refusal = () => awsError(d.site.stateFault, 'not valid for deletion');
+
+  it('joins it when it takes the template\'s snapshot, in progress', async () => {
+    install(d.site, {
+      refusal: refusal(),
+      // The refusal's own read, then the gone-wait finds it gone.
+      statuses: ['deleting'],
+      snapshots: [{ id: TEMPLATE_NAME, status: 'creating' }],
+    });
+    await expect(d.run()).resolves.toBeUndefined();
+    expect(deletes).toHaveLength(1);
+    expectNoSnapshotDropped(TEMPLATE_NAME);
+  });
+
+  it.each([
+    ['no snapshot', []],
+    ['a foreign snapshot in progress', [{ id: 'other', status: 'creating' }]],
+    // The template's name outlives an earlier generation's delete.
+    ['only a finished snapshot of the name', [{ id: TEMPLATE_NAME, status: 'available' }]],
+    ['a cdkd-named snapshot in progress', [{ id: EARLIER, status: 'creating' }]],
+    ['an unreadable listing', awsError('ThrottlingException', 'Rate exceeded')],
+  ] as const)('fails when the delete in flight takes %s', async (_l, snaps) => {
+    install(d.site, {
+      refusal: refusal(),
+      statuses: ['deleting', 'deleting'],
+      snapshots: snaps instanceof Error ? snaps : [...snaps],
+    });
+    await expect(d.run()).rejects.toThrow();
+    expect(deletes).toHaveLength(1);
+  });
+});
+
+describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already deleting', (_type, d) => {
+  const CREATED = new Date('2026-12-01T00:00:00Z');
+  const AFTER = new Date('2026-12-09T00:00:00Z');
+  const BEFORE = new Date('2026-11-01T00:00:00Z');
+
+  /** Answers for a cluster / group reading `status`, then gone after `reads`. */
+  function clients(opts: {
+    status: string;
+    snapshots: Snap[] | Error;
+    createdAt?: Date | undefined;
+  }): { clients: PreDeleteSnapshotClients; creates: () => number } {
+    let creates = 0;
+    // Reads before the wait: Redshift's join read; the group's source pick and join read.
+    let reads = d.type === 'AWS::Redshift::Cluster' ? 1 : 2;
+    const list = (): Snap[] => {
+      if (opts.snapshots instanceof Error) throw opts.snapshots;
+      return opts.snapshots;
+    };
+    const redshift = {
+      send: vi.fn((cmd: { constructor: { name: string } }) => {
+        const name = cmd.constructor.name;
+        if (name === 'DescribeClusterSnapshotsCommand') {
+          return Promise.resolve().then(() => ({
+            Snapshots: list().map((s) => ({
+              SnapshotIdentifier: s.id,
+              Status: s.status,
+              SnapshotCreateTime: s.createdAt,
+            })),
+          }));
+        }
+        if (name === 'CreateClusterSnapshotCommand') {
+          creates++;
+          return Promise.reject(awsError('InvalidClusterStateFault', 'operation running'));
+        }
+        if (name === 'DescribeClustersCommand') {
+          if (reads-- <= 0) return Promise.reject(awsError('ClusterNotFoundFault', 'not found'));
+          return Promise.resolve({
+            Clusters: [{ ClusterStatus: opts.status, ClusterCreateTime: opts.createdAt }],
+          });
+        }
+        return Promise.resolve({});
+      }),
+    };
+    const elastiCache = {
+      send: vi.fn((cmd: { constructor: { name: string } }) => {
+        const name = cmd.constructor.name;
+        if (name === 'DescribeSnapshotsCommand') {
+          return Promise.resolve().then(() => ({
+            Snapshots: list().map((s) => ({
+              SnapshotName: s.id,
+              SnapshotStatus: s.status,
+              NodeSnapshots: [{ SnapshotCreateTime: s.createdAt }],
+            })),
+          }));
+        }
+        if (name === 'CreateSnapshotCommand') {
+          creates++;
+          return Promise.reject(awsError('InvalidCacheClusterStateFault', 'must be available'));
+        }
+        if (name === 'DescribeReplicationGroupsCommand') {
+          if (reads-- <= 0) {
+            return Promise.reject(awsError('ReplicationGroupNotFoundFault', 'not found'));
+          }
+          return Promise.resolve({
+            ReplicationGroups: [
+              {
+                ReplicationGroupId: ID,
+                Status: opts.status,
+                ClusterEnabled: false,
+                ReplicationGroupCreateTime: opts.createdAt,
+                NodeGroups: [
+                  { NodeGroupMembers: [{ CacheClusterId: `${ID}-001`, CurrentRole: 'primary' }] },
+                ],
+              },
+            ],
+          });
+        }
+        return Promise.resolve({});
+      }),
+    };
+    return {
+      clients: { ec2: { send: vi.fn() }, redshift, elastiCache } as unknown as PreDeleteSnapshotClients,
+      creates: () => creates,
+    };
+  }
+  const logger = { info: vi.fn(), debug: vi.fn() };
+  const run = (c: PreDeleteSnapshotClients, options?: { refuseUnsnapshottableState?: boolean }) =>
+    createPreDeleteFinalSnapshot(d.type, ID, 'Res', c, logger, options);
+
+  it('joins a delete that follows cdkd\'s finished snapshot of this generation, and waits it out', async () => {
+    const world = clients({
+      status: 'deleting',
+      createdAt: CREATED,
+      snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
+    });
+    await expect(run(world.clients)).resolves.toBe(EARLIER);
+    expect(world.creates()).toBe(1);
+  });
+
+  it.each([
+    ['no snapshot', { snapshots: [] }],
+    ['a foreign snapshot in progress', { snapshots: [{ id: FOREIGN, status: 'creating', createdAt: AFTER }] }],
+    [
+      'only an earlier generation\'s cdkd snapshot',
+      { snapshots: [{ id: EARLIER, status: 'available', createdAt: BEFORE }] },
+    ],
+    [
+      'a finished cdkd snapshot, the source\'s creation unknown',
+      { snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }], createdAt: undefined },
+    ],
+    ['an unreadable listing', { snapshots: awsError('ThrottlingException', 'Rate exceeded') }],
+    [
+      'another operation running (not a delete)',
+      { snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }], status: 'modifying' },
+    ],
+  ] as const)('refuses when the source shows %s', async (_l, over) => {
+    const world = clients({
+      status: 'deleting',
+      createdAt: CREATED,
+      ...(over as Partial<{ snapshots: Snap[] | Error; status: string; createdAt: Date | undefined }>),
+    } as never);
+    await expect(run(world.clients)).rejects.toThrow(/NOT deleted/);
+  });
+
+  it('a caller deleting a live old copy refuses even a joinable delete (go-to-k/cdkd#6463)', async () => {
+    const world = clients({
+      status: 'deleting',
+      createdAt: CREATED,
+      snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
+    });
+    await expect(run(world.clients, { refuseUnsnapshottableState: true })).rejects.toThrow(
+      /NOT deleted/
+    );
+  });
+});

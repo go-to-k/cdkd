@@ -53,16 +53,19 @@ vi.mock('@aws-sdk/client-elasticache', () => ({
   ElastiCacheClient: fakeClient('elasticache'),
   DeleteServerlessCacheCommand: fakeCommand('DeleteServerlessCacheCommand'),
   DescribeServerlessCachesCommand: fakeCommand('DescribeServerlessCachesCommand'),
+  DescribeServerlessCacheSnapshotsCommand: fakeCommand('DescribeServerlessCacheSnapshotsCommand'),
 }));
 vi.mock('@aws-sdk/client-memorydb', () => ({
   MemoryDBClient: fakeClient('memorydb'),
   DeleteClusterCommand: fakeCommand('DeleteClusterCommand'),
   DescribeClustersCommand: fakeCommand('DescribeClustersCommand'),
+  DescribeSnapshotsCommand: fakeCommand('DescribeSnapshotsCommand'),
 }));
 vi.mock('@aws-sdk/client-redshift-serverless', () => ({
   RedshiftServerlessClient: fakeClient('redshift-serverless'),
   DeleteNamespaceCommand: fakeCommand('DeleteNamespaceCommand'),
   GetNamespaceCommand: fakeCommand('GetNamespaceCommand'),
+  ListSnapshotsCommand: fakeCommand('ListSnapshotsCommand'),
 }));
 vi.mock('@aws-sdk/client-rds', () => ({
   RDSClient: fakeClient('rds'),

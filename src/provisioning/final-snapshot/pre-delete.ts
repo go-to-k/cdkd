@@ -22,12 +22,12 @@ import {
   failureSentence,
   finalSnapshotDelays,
   finalSnapshotFailure,
-  finalSnapshotNamePrefix,
   finalSnapshotWaitStopped,
   startedAtOrAfter,
   type InfoLogger,
   type PreDeleteSnapshotOptions,
 } from './shared.js';
+import { generatedFinalSnapshotName, joinInFlightPreDeleteDelete } from './in-flight-delete.js';
 
 // ─── Pre-delete final snapshots for name-keyed snapshot APIs (#1353) ───────
 
@@ -173,18 +173,6 @@ function errorNameOrMessageIncludes(error: unknown, token: string): boolean {
 const REUSE_PROBE_MAX_PAGES = 10;
 
 /**
- * Matcher for a snapshot cdkd itself generated for `physicalId`: the exact
- * `<sanitized-id>-final-<yyyymmdd>-<hhmmss>` shape, NOT a bare prefix. A bare
- * prefix would also match a USER's snapshot named e.g. `mydb-final-backup`
- * and silently adopt it as "the" final snapshot.
- */
-function generatedSnapshotNameMatcher(physicalId: string, resourceType: string): RegExp {
-  const prefix = finalSnapshotNamePrefix(physicalId, resourceType);
-  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escaped}\\d{8}-\\d{6}$`);
-}
-
-/**
  * Is this snapshot resumable from an interrupted delete attempt?
  *
  * ONLY an in-flight (`creating`) snapshot qualifies. This is load-bearing,
@@ -216,7 +204,7 @@ export async function createRedshiftFinalSnapshot(
   logger: InfoLogger,
   options: PreDeleteSnapshotOptions = {}
 ): Promise<string | null> {
-  const matches = generatedSnapshotNameMatcher(clusterId, 'AWS::Redshift::Cluster');
+  const matches = generatedFinalSnapshotName(clusterId, 'AWS::Redshift::Cluster');
   let snapshotId: string | undefined;
   try {
     let marker: string | undefined;
@@ -266,21 +254,58 @@ export async function createRedshiftFinalSnapshot(
         );
         return null;
       }
-      // A cluster already `deleting` (an interrupted destroy being re-run)
-      // cannot be snapshotted and is on its way out anyway — treat it as
-      // gone rather than stranding the resource behind a permanent failure
-      // (memory rule: FAILED_STATES must tolerate a stale read on recovery).
-      // A caller deleting a live old copy later (go-to-k/cdkd#6463) refuses
-      // instead: a paused or resizing cluster would be deleted unsnapshotted.
+      // go-to-k/cdkd#7933: a cluster already being deleted (an interrupted
+      // destroy being re-run) cannot be snapshotted. Its delete is waited on
+      // only when it follows a final snapshot cdkd took of this cluster; any
+      // other unsnapshottable state is refused, never deleted without one
+      // (Redshift answers the same refusal for any running operation). A
+      // caller deleting a live old copy later (go-to-k/cdkd#6463) refuses
+      // outright.
       if (
         options.refuseUnsnapshottableState !== true &&
         errorNameOrMessageIncludes(createError, 'InvalidClusterStateFault')
       ) {
-        logger.info(
-          `Redshift cluster ${clusterId} is not in a snapshottable state (likely already ` +
-            `deleting) — skipping the final snapshot for ${logicalId}: ${errMsg(createError)}`
-        );
-        return null;
+        const joined = await joinInFlightPreDeleteDelete({
+          sourceId: clusterId,
+          resourceType: 'AWS::Redshift::Cluster',
+          logicalId,
+          noun: 'cluster',
+          deletingStatuses: ['deleting', 'final-snapshot'],
+          readState: async () => {
+            try {
+              const described = await client.send(
+                new DescribeClustersCommand({ ClusterIdentifier: clusterId })
+              );
+              const cluster = described.Clusters?.[0];
+              return cluster === undefined
+                ? undefined
+                : { status: cluster.ClusterStatus, createdAt: cluster.ClusterCreateTime };
+            } catch (readError) {
+              if (errorNameOrMessageIncludes(readError, 'ClusterNotFoundFault')) return undefined;
+              throw readError;
+            }
+          },
+          listSnapshots: async (marker) => {
+            const page = await client.send(
+              new DescribeClusterSnapshotsCommand({
+                ClusterIdentifier: clusterId,
+                SnapshotType: 'manual',
+                ...(marker !== undefined && { Marker: marker }),
+              })
+            );
+            return {
+              snapshots: (page.Snapshots ?? []).map((snap) => ({
+                id: snap.SnapshotIdentifier,
+                status: snap.Status,
+                createdAt: snap.SnapshotCreateTime,
+              })),
+              marker: page.Marker,
+            };
+          },
+          logger,
+          stop: options.stop,
+        });
+        if (joined !== undefined) return joined;
       }
       const head = `Failed to create the final snapshot for ${logicalId} (${clusterId}) required by DeletionPolicy: Snapshot`;
       throw finalSnapshotFailure(
@@ -450,7 +475,7 @@ export async function createReplicationGroupFinalSnapshot(
     );
   }
 
-  const matches = generatedSnapshotNameMatcher(
+  const matches = generatedFinalSnapshotName(
     replicationGroupId,
     'AWS::ElastiCache::ReplicationGroup'
   );
@@ -504,20 +529,57 @@ export async function createReplicationGroupFinalSnapshot(
         );
         return null;
       }
-      // Already `deleting` (an interrupted destroy being re-run): the group
-      // cannot be snapshotted and is on its way out — treat it as gone
-      // instead of stranding the resource behind a permanent failure. A
-      // caller deleting a live old copy later (go-to-k/cdkd#6463) refuses
-      // instead: a group that is only modifying would be deleted unsnapshotted.
+      // go-to-k/cdkd#7933: as for a Redshift cluster. A cluster-mode-disabled
+      // group is snapshotted through its member, refused with the cache
+      // cluster's state fault (measured).
       if (
         options.refuseUnsnapshottableState !== true &&
-        errorNameOrMessageIncludes(createError, 'InvalidReplicationGroupStateFault')
+        (errorNameOrMessageIncludes(createError, 'InvalidReplicationGroupStateFault') ||
+          errorNameOrMessageIncludes(createError, 'InvalidCacheClusterStateFault'))
       ) {
-        logger.info(
-          `Replication group ${replicationGroupId} is not in a snapshottable state (likely ` +
-            `already deleting) — skipping the final snapshot for ${logicalId}: ${errMsg(createError)}`
-        );
-        return null;
+        const source = snapshotSource;
+        const joined = await joinInFlightPreDeleteDelete({
+          sourceId: replicationGroupId,
+          resourceType: 'AWS::ElastiCache::ReplicationGroup',
+          logicalId,
+          noun: 'replication group',
+          deletingStatuses: ['deleting'],
+          readState: async () => {
+            try {
+              const described = await client.send(
+                new DescribeReplicationGroupsCommand({ ReplicationGroupId: replicationGroupId })
+              );
+              const group = described.ReplicationGroups?.[0];
+              return group === undefined
+                ? undefined
+                : { status: group.Status, createdAt: group.ReplicationGroupCreateTime };
+            } catch (readError) {
+              if (errorNameOrMessageIncludes(readError, 'ReplicationGroupNotFoundFault')) {
+                return undefined;
+              }
+              throw readError;
+            }
+          },
+          listSnapshots: async (marker) => {
+            const page = await client.send(
+              new DescribeElastiCacheSnapshotsCommand({
+                ...source,
+                ...(marker !== undefined && { Marker: marker }),
+              })
+            );
+            return {
+              snapshots: (page.Snapshots ?? []).map((snap) => ({
+                id: snap.SnapshotName,
+                status: snap.SnapshotStatus,
+                createdAt: snap.NodeSnapshots?.[0]?.SnapshotCreateTime,
+              })),
+              marker: page.Marker,
+            };
+          },
+          logger,
+          stop: options.stop,
+        });
+        if (joined !== undefined) return joined;
       }
       const head = `Failed to create the final snapshot for ${logicalId} (${replicationGroupId}) required by DeletionPolicy: Snapshot`;
       throw finalSnapshotFailure(

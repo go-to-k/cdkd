@@ -67,7 +67,6 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['createCacheCluster', cacheCluster, 'createCacheCluster', 4],
   ['deleteCacheCluster', cacheCluster, 'deleteCacheCluster', 4],
   ['describeCacheCluster', cacheCluster, 'describeCacheCluster', 1],
-  ['inFlightDeleteTakesFinalSnapshot', cacheCluster, 'inFlightDeleteTakesFinalSnapshot', 3],
   ['waitForClusterAvailable', cacheCluster, 'waitForClusterAvailable', 5],
   ['waitForClusterDeleted', cacheCluster, 'waitForClusterDeleted', 3],
   ['updateCacheCluster', cacheClusterUpdate, 'updateCacheCluster', 7],

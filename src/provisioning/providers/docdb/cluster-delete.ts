@@ -2,6 +2,7 @@ import type { DocDBProvider } from '../docdb-provider.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import {
   DeleteDBClusterCommand,
+  DescribeDBClusterSnapshotsCommand,
   ModifyDBClusterCommand,
   DescribeGlobalClustersCommand,
   RemoveFromGlobalClusterCommand,
@@ -29,6 +30,10 @@ import {
   type ProtectionFlipRecord,
   PROTECTION_FLIP_RETRY_WAIT_MS,
 } from '../deletion-protection-compensation.js';
+import {
+  joinsInFlightDelete,
+  rdsFamilyClusterInFlightSite,
+} from '../../final-snapshot/in-flight-delete.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import {
   docdbGlobalClusterId,
@@ -208,11 +213,41 @@ export async function deleteDBClusterOnce(
             : { SkipFinalSnapshot: true }),
         })
       );
-    if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
-      // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
-      await this.deleteAfterProtectionFlip(logicalId, physicalId, sendDelete);
-    } else {
-      await sendDelete();
+    try {
+      if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
+        // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
+        await this.deleteAfterProtectionFlip(logicalId, physicalId, sendDelete);
+      } else {
+        await sendDelete();
+      }
+    } catch (deleteError) {
+      // go-to-k/cdkd#7933: a delete already under way (an earlier attempt
+      // whose wait failed) is waited on, not failed; under a final snapshot
+      // only when it is taking cdkd's snapshot of this cluster. Never resent
+      // without the snapshot: AWS accepts that while one runs.
+      if (
+        !(await joinsInFlightDelete(
+          deleteError,
+          finalSnapshotId,
+          rdsFamilyClusterInFlightSite({
+            physicalId,
+            resourceType,
+            describe: () => this.describeDBCluster(physicalId),
+            isNotFound: (error) => isDocDBNotFoundError(error, 'DBClusterNotFoundFault'),
+            describeSnapshots: (marker) =>
+              this.getClient().send(
+                new DescribeDBClusterSnapshotsCommand({
+                  DBClusterIdentifier: physicalId,
+                  ...(marker !== undefined ? { Marker: marker } : {}),
+                })
+              ),
+            sleep: (ms) => this.sleep(ms),
+          })
+        ))
+      ) {
+        throw deleteError;
+      }
+      this.logger.debug(safeMsg`DocDB DBCluster ${logicalId} is already deleting; waiting for it`);
     }
     // AWS took the delete: a later throw is the WAIT failing, and the guard
     // must not be put back on a cluster that is being deleted.

@@ -1,5 +1,6 @@
 import {
   DeleteDBInstanceCommand,
+  DescribeDBSnapshotsCommand,
   ModifyDBInstanceCommand,
   type DBInstance,
 } from '@aws-sdk/client-rds';
@@ -28,6 +29,10 @@ import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { declaredReplicaSource, isLiveReadReplica } from './read-replica.js';
 import { RDS_DELETE_WAIT_MS, deleteAutomatedBackupsInput } from './shared.js';
+import {
+  joinsInFlightDelete,
+  type InFlightDeleteSite,
+} from '../../final-snapshot/in-flight-delete.js';
 
 /** The compensation boundary for a DBInstance; see {@link deleteDBCluster}. */
 export async function deleteDBInstance(
@@ -207,11 +212,27 @@ export async function deleteDBInstanceOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
-    if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
-      // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
-      await this.deleteInstanceAfterProtectionFlip(logicalId, physicalId, sendDelete);
-    } else {
-      await sendDelete();
+    try {
+      if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
+        // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
+        await this.deleteInstanceAfterProtectionFlip(logicalId, physicalId, sendDelete);
+      } else {
+        await sendDelete();
+      }
+    } catch (deleteError) {
+      // go-to-k/cdkd#7933: a delete already under way (an earlier attempt
+      // whose wait failed) is waited on, not failed; under a final snapshot
+      // only when it is taking cdkd's snapshot of this instance.
+      if (
+        !(await joinsInFlightDelete(
+          deleteError,
+          finalSnapshotId,
+          dbInstanceInFlightSite.call(this, physicalId, resourceType)
+        ))
+      ) {
+        throw deleteError;
+      }
+      this.logger.debug(safeMsg`DBInstance ${logicalId} is already deleting; waiting for it`);
     }
     // AWS took the delete: see `deleteDBClusterOnce`.
     flip.deleteAccepted = true;
@@ -274,6 +295,52 @@ export async function deleteDBInstanceOnce(
         )
     );
   }
+}
+
+/**
+ * go-to-k/cdkd#7933: the DB instance's reads for `joinsInFlightDelete`.
+ * Measured on #7933: a second delete is refused with `InvalidDBInstanceState`,
+ * or with `DBSnapshotAlreadyExists` when it names the same final snapshot
+ * (also after the instance is gone); the describe can read `available` or
+ * `backing-up` for 10-20 s after AWS took the first delete.
+ */
+export function dbInstanceInFlightSite(
+  this: RDSProvider,
+  physicalId: string,
+  resourceType: string
+): InFlightDeleteSite {
+  return {
+    sourceId: physicalId,
+    resourceType,
+    faults: ['InvalidDBInstanceStateFault', 'DBSnapshotAlreadyExistsFault'],
+    deletingStatuses: ['deleting'],
+    laggingStatuses: ['available', 'backing-up'],
+    sleep: (ms) => this.sleep(ms),
+    readStatus: async () => {
+      try {
+        const instance = await this.describeDBInstance(physicalId);
+        return instance === undefined ? 'unknown' : (instance.DBInstanceStatus ?? 'unknown');
+      } catch (error) {
+        if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return undefined;
+        throw error;
+      }
+    },
+    listSnapshots: async (marker) => {
+      const response = await this.getClient().send(
+        new DescribeDBSnapshotsCommand({
+          DBInstanceIdentifier: physicalId,
+          ...(marker !== undefined ? { Marker: marker } : {}),
+        })
+      );
+      return {
+        snapshots: (response.DBSnapshots ?? []).map((s) => ({
+          id: s.DBSnapshotIdentifier,
+          status: s.Status,
+        })),
+        marker: response.Marker,
+      };
+    },
+  };
 }
 
 /**
