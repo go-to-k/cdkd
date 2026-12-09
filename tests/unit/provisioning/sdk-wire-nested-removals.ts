@@ -27,14 +27,17 @@
  * - `REQUIRED_MEMBERS_ONLY` marks a row only when BOTH hold: the schema
  *   fixture (`tests/fixtures/cfn-schemas/`, `nestedPropertyPaths` +
  *   `nestedRequired`) declares EVERY member of the struct required, and
- *   CloudFormation was MEASURED to enforce the type's nested `required` lists
- *   (`CFN_ENFORCED_TYPES` in src/provisioning/nested-required.ts). Then the
+ *   CloudFormation was MEASURED to enforce the nested `required` list at
+ *   that struct's path (`CFN_ENFORCED_TYPES` for a whole type,
+ *   `CFN_ENFORCED_PATHS` for one path, in src/provisioning/nested-required.ts).
+ *   Then the
  *   A/B above, which removes one optional member while the struct stays, has
  *   no template CloudFormation accepts. The schema declaration alone is not
  *   enough: CloudFormation ignores it on many types, and there the removal is
- *   measurable. `CFN_ENFORCED_TYPES` was measured on a CREATE with a nested
- *   block emptied; this marker assumes the same schema check refuses an
- *   UPDATE dropping one member. A row where it does not: measure it and move
+ *   measurable. Both sets were measured with a nested block emptied, and
+ *   #7908 re-measured CREATE against UPDATE: no path differed. This marker
+ *   assumes the same schema check refuses an UPDATE dropping one member. A
+ *   row where it does not: measure it and move
  *   it to `'#<issue>'`. `sdk-wire-nested-removals-required-only.test.ts` derives the
  *   rule in both directions (every such row passes it, no `UNMEASURED_NESTED`
  *   row does), so the marker is never a judgement call; a map of structs, or
@@ -53,10 +56,10 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 80;
+export const MAX_NESTED_UNMEASURED = 76;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 146;
+export const MAX_NESTED_REQUIRED_ONLY = 150;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -92,7 +95,8 @@ export function unrecordedNestedRemovalMessage(
     "what the API does with the request cdkd sends, then add `'<Parent.Path>': '#<issue>'` under " +
     'the type (go-to-k/cdkd#7683). The one exception is REQUIRED_MEMBERS_ONLY, and only where ' +
     'sdk-wire-nested-removals-required-only.test.ts derives it (every member schema-required AND ' +
-    'the type in CFN_ENFORCED_TYPES): a schema-required member alone is still measured.'
+    'the struct\'s path enforced, CFN_ENFORCED_TYPES / CFN_ENFORCED_PATHS): a schema-required member ' +
+      'alone is still measured.'
   );
 }
 
@@ -909,7 +913,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AmazonopensearchserviceDestinationConfiguration': '#7683',
     'AmazonopensearchserviceDestinationConfiguration.BufferingHints': '#7683',
     'AmazonopensearchserviceDestinationConfiguration.CloudWatchLoggingOptions': '#7683',
-    'AmazonopensearchserviceDestinationConfiguration.DocumentIdOptions': UNMEASURED_NESTED,
+    'AmazonopensearchserviceDestinationConfiguration.DocumentIdOptions': REQUIRED_MEMBERS_ONLY,
     'AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration': '#7683',
     'AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors.*': '#7683',
     'AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors.*.Parameters.*': UNMEASURED_NESTED,
@@ -923,7 +927,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'ElasticsearchDestinationConfiguration': '#7683',
     'ElasticsearchDestinationConfiguration.BufferingHints': '#7683',
     'ElasticsearchDestinationConfiguration.CloudWatchLoggingOptions': '#7683',
-    'ElasticsearchDestinationConfiguration.DocumentIdOptions': UNMEASURED_NESTED,
+    'ElasticsearchDestinationConfiguration.DocumentIdOptions': REQUIRED_MEMBERS_ONLY,
     'ElasticsearchDestinationConfiguration.ProcessingConfiguration': '#7683',
     'ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors.*': '#7683',
     'ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors.*.Parameters.*': UNMEASURED_NESTED,
@@ -950,7 +954,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration': '#7683',
     'ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration.RetryOptions': '#7683',
     'ExtendedS3DestinationConfiguration.EncryptionConfiguration': '#7683',
-    'ExtendedS3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig': UNMEASURED_NESTED,
+    'ExtendedS3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig': REQUIRED_MEMBERS_ONLY,
     'ExtendedS3DestinationConfiguration.ProcessingConfiguration': '#7683',
     'ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors.*': '#7683',
     'ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors.*.Parameters.*': UNMEASURED_NESTED,
@@ -1014,7 +1018,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'S3DestinationConfiguration.BufferingHints': '#7683',
     'S3DestinationConfiguration.CloudWatchLoggingOptions': '#7683',
     'S3DestinationConfiguration.EncryptionConfiguration': '#7683',
-    'S3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig': UNMEASURED_NESTED,
+    'S3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig': REQUIRED_MEMBERS_ONLY,
     'SplunkDestinationConfiguration': '#7683',
     'SplunkDestinationConfiguration.BufferingHints': '#7683',
     'SplunkDestinationConfiguration.CloudWatchLoggingOptions': '#7683',

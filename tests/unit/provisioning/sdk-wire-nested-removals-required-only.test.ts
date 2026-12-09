@@ -5,7 +5,8 @@
  * - the committed schema fixture declares members under the struct
  *   (`nestedPropertyPaths`) and lists every one of them in `nestedRequired`;
  * - CloudFormation was MEASURED to enforce the type's nested `required`
- *   lists (`CFN_ENFORCED_TYPES`, src/provisioning/nested-required.ts). A
+ *   list at that struct's path (`CFN_ENFORCED_TYPES` / `CFN_ENFORCED_PATHS`,
+ *   src/provisioning/nested-required.ts). A
  *   schema's `required` alone is a declaration CloudFormation often ignores.
  *
  * Then no member removal leaves a template CloudFormation accepts, so the
@@ -22,7 +23,7 @@ import {
   REQUIRED_MEMBERS_ONLY,
   UNMEASURED_NESTED,
 } from './sdk-wire-nested-removals.js';
-import { CFN_ENFORCED_TYPES } from '../../../src/provisioning/nested-required.js';
+import { enforcedNestedRequired } from '../../../src/provisioning/nested-required.js';
 
 interface NestedSchema {
   properties?: string[];
@@ -61,12 +62,13 @@ function schemaOf(resourceType: string): NestedSchema | undefined {
  */
 function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
   const schema = schemaOf(resourceType);
-  if (!schema || !CFN_ENFORCED_TYPES.has(resourceType)) return false;
+  if (!schema) return false;
   // No typed paths (a legacy fixture): a map cannot be told from a struct, so fail closed.
   if (Object.keys(schema.propertyTypes ?? {}).length === 0) return false;
   const typed = key.replaceAll('.*', '[]');
   if (!key.endsWith('*') && schema.propertyTypes?.[`${typed}[]`] !== undefined) return false;
   const segs = key.split('.').filter((s) => s !== '*');
+  if (enforcedNestedRequired(resourceType)?.has(segs.join('.')) !== true) return false;
   const [top, ...rest] = segs;
   if (!top || !(schema.properties ?? []).includes(top)) return false;
   const all = schema.nestedPropertyPaths?.[top] ?? [];
@@ -102,7 +104,7 @@ describe('nested-removal ledger: REQUIRED_MEMBERS_ONLY is derived from the schem
     expect(
       wrong,
       'these structs have an optional member (or no declared members, or are a map) in their ' +
-        'schema fixture, or CloudFormation is not measured to enforce their type (CFN_ENFORCED_TYPES): ' +
+        'schema fixture, or CloudFormation is not measured to enforce their path (CFN_ENFORCED_TYPES / CFN_ENFORCED_PATHS): ' +
         "measure a member's removal and cite `'#<issue>'` (the ledger header's A/B), never " +
         REQUIRED_MEMBERS_ONLY
     ).toEqual([]);

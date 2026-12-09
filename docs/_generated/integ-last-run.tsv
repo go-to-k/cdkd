@@ -206,7 +206,7 @@ ec2-vpc	2026-12-03T20:39:39Z	PASS	196	verify.sh	rc ok, orph clean; #7656 NACL cr
 ec2-vpc-endpoint	2026-12-08T13:12:46Z	PASS	486	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
 ec2-vpc-ipam	2026-11-29T07:19:10Z	PASS	2874	verify.sh	rc ok, orph clean; #7208 full sweep
 ecr	2026-12-03T10:42:06Z	PASS	80	standard	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
-ecr-scanning	2026-12-01T19:04:47Z	PASS	165	verify.sh	rc ok, Phase 2k/2r KeepRepo keep + rollback restore (#7538), destroy 0 errors, orph clean
+ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-08T18:05:51Z	PASS	491	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; rebased sha
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
 ecs-fargate	2026-12-03T10:42:06Z	PASS	471	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
@@ -219,7 +219,7 @@ ecs-service-update-props	2026-12-08T19:18:04Z	PASS	1278	verify.sh	rc ok, orph cl
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-05T01:35:45Z	PASS	70	verify.sh	rc ok, orph clean (#7710 destroy ledger)
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
-efs-standalone	2026-12-05T01:35:45Z	PASS	807	verify.sh	rc ok, orph clean (#7710 destroy ledger)
+efs-standalone	2026-12-09T03:23:13Z	PASS	837	verify.sh	rc ok, orph clean
 elasticache-replicationgroup-getatt	2026-12-03T13:10:28Z	PASS	626	verify.sh	rc ok, orph clean (#7640 b3)
 elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph clean; #7208 full sweep
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
@@ -232,7 +232,7 @@ eventbridge	2026-12-06T02:49:37Z	PASS	190	verify.sh	rc ok, orph clean; #7788 fin
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-archive	2026-12-03T15:38:23Z	PASS	205	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbridge-pipes	2026-12-03T17:37:33Z	PASS	346	verify.sh	rc ok, orph clean; #7652 edge+late-grant arms; RED probes both at assertion
+eventbridge-pipes	2026-12-09T03:23:13Z	PASS	321	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbus-policy	2026-11-30T18:47:33Z	PASS	281	verify.sh	rc ok, orph clean
 eventsourcemapping-race	2026-11-29T12:38:54Z	PASS	90	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -243,7 +243,7 @@ export-nested-stack	2026-12-01T08:39:58Z	PASS	235	verify.sh	rc ok, orph clean
 fallback-recreate-children	2026-11-29T18:11:30Z	PASS	166	verify.sh	PR7319 d87980269 us-east-1 rc 0, destroy 0 errors, orph clean
 fifo-sqs-event-source	2026-11-29T11:27:47Z	PASS	163	verify.sh	rc ok, orph clean; #7208 full sweep
 final-snapshot-delete-parameters	2026-12-01T19:00:38Z	PASS	3443	verify.sh	rc ok, orph clean; snapshots + retained replica backups asserted, us-east-1
-firehose-iceberg-destination	2026-12-09T01:53:10Z	PASS	191	verify.sh	rc ok, orph clean
+firehose-iceberg-destination	2026-12-09T03:23:13Z	PASS	191	verify.sh	rc ok, orph clean
 firehose-msk-source	2026-11-28T22:30:29Z	PASS	511	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 force-delete-options	2026-12-01T20:25:40Z	PASS	201	verify.sh	rc ok, orph clean; keys pending deletion (terminal), us-east-1 + us-west-2 primary
 foreign-holder-creates	2026-12-03T20:39:39Z	PASS	306	verify.sh	rc ok, orph clean; Phase 4b refusals OK; RED probe fails at old-listener-gone
