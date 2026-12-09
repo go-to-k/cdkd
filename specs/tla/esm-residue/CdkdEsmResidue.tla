@@ -33,7 +33,8 @@
    Code map:
      DelEsm   delete.ts:206 noteMappingDeleteForRoles (registers the mapping
               in its region, esm-role-interface-wait.ts:74), then
-              delete.ts:208 DeleteEventSourceMapping, then (WaitGone)
+              delete.ts:208 deleteWhenSettled (DeleteEventSourceMapping,
+              delete.ts:94), then (WaitGone)
               delete.ts:220 waitForGoneAfterDelete until GetEventSourceMapping answers
               not-found.  Its cap (15 min) outlasts every measured window,
               so the cap (shared with the settle wait under an explicit
@@ -44,7 +45,7 @@
               needs once it returned: the DAG runs them right after it.  A
               role with no recorded edge to the mapping (an old copy a
               replacement superseded) is still ordered after it by the type
-              pair in src/analyzer/implicit-delete-deps.ts (Role after
+              pair in src/analyzer/implicit-delete-deps.ts:90 (Role after
               EventSourceMapping), so DelRole follows DelEsm in every pass.  The
               security group too; the order between the two is either.
               With RoleWaitsEni, iam-role/delete.ts:187 waitForRoleMappingEnis
@@ -52,7 +53,8 @@
               delete was recorded in, the interfaces whose
               RequesterId is `<role id>:eni-provisioning-session` until none is
               left, before the role is stripped (Lambda deletes them with the
-              role's policies).  Its cap (10 min) outlasts the measured MSK
+              role's policies).  Its cap (10 min, esm-role-interface-wait.ts:129;
+              half an explicit --resource-timeout if shorter) outlasts the measured MSK
               release (~3.5 min), so it is not modelled, as WaitGone's is not;
               past it the role's delete warns and goes on (RoleWaitsEni = FALSE
               behaviour); a Ctrl-C throws, the role kept.
