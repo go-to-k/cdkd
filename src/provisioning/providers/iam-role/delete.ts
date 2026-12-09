@@ -28,12 +28,7 @@ import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
 import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-holders.js';
-import { getAwsClients } from '../../../utils/aws-clients.js';
-import {
-  hasPendingMappings,
-  pendingMappingsInRegion,
-  waitForRoleMappingEnis,
-} from '../../esm-role-interface-wait.js';
+import { hasPendingMappings, waitForRoleMappingEnis } from '../../esm-role-interface-wait.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
 
 /**
@@ -181,33 +176,20 @@ export async function deleteImpl(
       ownProfiles = listed.entries.filter(isOwn).map((entry) => entry.name);
     }
 
-    // go-to-k/cdkd#7936: an event source mapping this run deleted in the
-    // region leaves Lambda removing its VPC interfaces, which it does only
+    // go-to-k/cdkd#7936: an event source mapping this run deleted leaves Lambda removing its VPC interfaces, which it does only
     // while the role they were made under exists, and with that role's
     // policies (its ec2:DeleteNetworkInterface): wait for those under THIS
     // role BEFORE anything is stripped. In a run that deleted no such mapping
     // this makes no call.
     if (stepZeroRoleId !== undefined && hasPendingMappings()) {
-      // The EC2 client's region, built as the mapping's Lambda client is
-      // (the IAM client's falls back to us-east-1). A client that cannot say
-      // its region skips the wait rather than failing the role's delete.
-      const ec2 = getAwsClients().ec2;
-      const region = await ec2.config.region().catch((regionError: unknown) => {
-        log.debug(
-          `Not waiting for event source mapping interfaces: no EC2 region (${regionError instanceof Error ? regionError.name : typeof regionError})`
-        );
-        return undefined;
+      // Every region a mapping delete was recorded in, each with its own EC2
+      // client: the role is global, its mappings need not be in this region.
+      await waitForRoleMappingEnis({
+        roleId: stepZeroRoleId,
+        logicalId,
+        resourceType,
+        logger: log,
       });
-      if (region !== undefined && pendingMappingsInRegion(region).length > 0) {
-        await waitForRoleMappingEnis({
-          ec2,
-          roleId: stepZeroRoleId,
-          region,
-          logicalId,
-          resourceType,
-          logger: log,
-        });
-      }
     }
 
     // Step 1: Detach all managed policies

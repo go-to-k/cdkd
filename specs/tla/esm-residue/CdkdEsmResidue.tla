@@ -32,7 +32,7 @@
 
    Code map:
      DelEsm   delete.ts:206 noteMappingDeleteForRoles (registers the mapping
-              in its region, esm-role-interface-wait.ts:71), then
+              in its region, esm-role-interface-wait.ts:74), then
               delete.ts:208 DeleteEventSourceMapping, then (WaitGone)
               delete.ts:220 waitForGoneAfterDelete until GetEventSourceMapping answers
               not-found.  Its cap (15 min) outlasts every measured window,
@@ -47,8 +47,9 @@
               pair in src/analyzer/implicit-delete-deps.ts (Role after
               EventSourceMapping), so DelRole follows DelEsm in every pass.  The
               security group too; the order between the two is either.
-              With RoleWaitsEni, iam-role/delete.ts:202 waitForRoleMappingEnis
-              (esm-role-interface-wait.ts:179) first lists the interfaces whose
+              With RoleWaitsEni, iam-role/delete.ts:187 waitForRoleMappingEnis
+              (esm-role-interface-wait.ts:260) first lists, in every region a mapping
+              delete was recorded in, the interfaces whose
               RequesterId is `<role id>:eni-provisioning-session` until none is
               left, before the role is stripped (Lambda deletes them with the
               role's policies).  Its cap (10 min) outlasts the measured MSK

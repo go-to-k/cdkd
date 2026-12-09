@@ -84,6 +84,9 @@ export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
   // (`esm-role-interface-wait.ts`). A destroy already orders mapping ->
   // function -> role; this covers the pairs with no recorded edge: an old
   // role a replacement superseded beside a mapping the template removed.
+  // A type pair cannot see the mapping's source kind, so it also orders a
+  // role after an SQS / Kinesis / DynamoDB mapping (behind #7934's gone wait,
+  // seconds); accepted over a per-resource edge for this rare pairing.
   'AWS::IAM::Role': ['AWS::Lambda::EventSourceMapping'],
 };
 

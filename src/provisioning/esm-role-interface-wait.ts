@@ -1,6 +1,6 @@
 import {
   DescribeNetworkInterfacesCommand,
-  type EC2Client,
+  EC2Client,
   type NetworkInterface,
 } from '@aws-sdk/client-ec2';
 import type { EventSourceKind } from './providers/lambda-eventsource/shared.js';
@@ -8,6 +8,9 @@ import { waitForGoneAfterDelete } from './delete-gone-wait.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { getAwsClients } from '../utils/aws-clients.js';
+import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
+import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
 
 /**
  * go-to-k/cdkd#7936: an IAM role's delete waits until Lambda has removed the
@@ -87,6 +90,32 @@ export function pendingMappingsInRegion(region: string): string[] {
 /** Tests only. */
 export function resetPendingMappings(): void {
   pending.clear();
+  regionalClients.clear();
+}
+
+/** The regions a mapping delete was recorded in. */
+export function pendingMappingRegions(): string[] {
+  return [...pending.keys()];
+}
+
+/** EC2 clients for regions other than the run's own, one per region. */
+const regionalClients = new Map<string, EC2Client>();
+
+/**
+ * An EC2 client for `region`: the run's own client when it is in that
+ * region, else one built for it (an IAM role is global; a mapping using it
+ * can sit in any region).
+ */
+async function ec2ClientFor(region: string): Promise<EC2Client> {
+  const own = getAwsClients().ec2;
+  const ownRegion = await own.config.region().catch(() => undefined);
+  if (ownRegion === region) return own;
+  let client = regionalClients.get(region);
+  if (!client) {
+    client = new EC2Client({ ...ambientClientDefaults(), region });
+    regionalClients.set(region, client);
+  }
+  return client;
 }
 
 /** How often, and how long, the role's delete waits for the interfaces. */
@@ -176,7 +205,7 @@ async function describeRoleMappingEnis(
  * a re-run deletes it; going on would strand them right after the user
  * stopped the run.
  */
-export async function waitForRoleMappingEnis(opts: {
+async function waitInRegion(opts: {
   ec2: EC2Client;
   roleId: string;
   region: string;
@@ -203,10 +232,12 @@ export async function waitForRoleMappingEnis(opts: {
         `IAM role ${opts.logicalId}: cdkd stopped waiting for Lambda to remove the network ` +
         `interfaces of event source mapping(s) ${mappings.join(', ')} before deleting the role`,
       consequence:
-        'Lambda removes such an interface only while the role exists: one left when the role is ' +
-        'deleted stays `available` and blocks the delete of its security group and subnets ' +
-        '(aws ec2 delete-network-interface removes it). An interface still `in-use` can belong ' +
-        'to another event source mapping that uses this role.',
+        'Lambda removes such an interface only while the role exists. Past the cap or an ' +
+        'unreadable listing cdkd deletes the role, and an interface left then stays `available` ' +
+        'and blocks the delete of its security group and subnets (aws ec2 ' +
+        'delete-network-interface removes it); on Ctrl-C the role is kept, so Lambda can still ' +
+        'remove them. An interface still `in-use` can belong to another event source mapping ' +
+        'that uses this role.',
       logger: opts.logger,
       pollIntervalMs: opts.pollIntervalMs ?? ROLE_ENI_POLL_INTERVAL_MS,
       maxWaitMs: opts.maxWaitMs ?? ROLE_ENI_MAX_WAIT_MS,
@@ -216,5 +247,57 @@ export async function waitForRoleMappingEnis(opts: {
     if (watch.isInterrupted()) throw watch.onInterrupted();
   } finally {
     watch.dispose();
+  }
+}
+
+/**
+ * {@link waitInRegion} for every region a mapping delete was recorded in,
+ * each with that region's EC2 client: an IAM role is global, so a role this
+ * stack deletes can be the execution role of a mapping another region's
+ * stack deleted in the same run. The regions share one budget (the cap, or
+ * half of an explicit `--resource-timeout`). Nothing recorded: no call.
+ */
+export async function waitForRoleMappingEnis(opts: {
+  roleId: string;
+  logicalId: string;
+  resourceType: string;
+  logger: { debug(message: string): void; warn(message: string): void };
+  clientFor?: (region: string) => Promise<EC2Client>;
+  pollIntervalMs?: number;
+  maxWaitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}): Promise<void> {
+  const regions = pendingMappingRegions();
+  if (regions.length === 0) return;
+  const now = opts.now ?? Date.now;
+  const userTimeoutMs = resolvedResourceTimeoutMs(opts.resourceType);
+  const capMs = Math.min(
+    opts.maxWaitMs ?? ROLE_ENI_MAX_WAIT_MS,
+    userTimeoutMs === undefined ? Number.POSITIVE_INFINITY : userTimeoutMs / 2
+  );
+  const startedAt = now();
+  for (const region of regions) {
+    let ec2: EC2Client;
+    try {
+      ec2 = await (opts.clientFor ?? ec2ClientFor)(region);
+    } catch (error) {
+      opts.logger.debug(
+        safeMsg`Not waiting for event source mapping interfaces in ${region}: no EC2 client (${describeAwsFailure(error).summary})`
+      );
+      continue;
+    }
+    await waitInRegion({
+      ec2,
+      roleId: opts.roleId,
+      region,
+      logicalId: opts.logicalId,
+      resourceType: opts.resourceType,
+      logger: opts.logger,
+      maxWaitMs: Math.max(0, capMs - (now() - startedAt)),
+      ...(opts.pollIntervalMs !== undefined ? { pollIntervalMs: opts.pollIntervalMs } : {}),
+      ...(opts.sleep ? { sleep: opts.sleep } : {}),
+      ...(opts.now ? { now: opts.now } : {}),
+    });
   }
 }

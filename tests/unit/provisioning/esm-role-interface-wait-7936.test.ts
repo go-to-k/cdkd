@@ -45,6 +45,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { LambdaEventSourceMappingProvider } from '../../../src/provisioning/providers/lambda-eventsource-provider.js';
 import { IAMRoleProvider } from '../../../src/provisioning/providers/iam-role-provider.js';
 import {
+  noteMappingDelete,
   KIND_HAS_VPC_INTERFACES,
   ROLE_ENI_MAX_WAIT_MS,
   ROLE_ENI_POLL_INTERVAL_MS,
@@ -62,6 +63,24 @@ const ROLE = 'b8-eni5-role';
 const ROLE_ID = 'AROAEXAMPLEROLEID1234';
 const FN_ARN = 'arn:aws:lambda:us-west-2:123456789012:function:fn';
 const interrupt = vi.hoisted(() => ({ on: false }));
+// EC2 clients built for another region: each listing recorded with its region.
+const regional = vi.hoisted(() => ({ calls: [] as Array<{ region: string; requester: unknown }> }));
+vi.mock('@aws-sdk/client-ec2', async (orig) => {
+  const real = await orig<typeof import('@aws-sdk/client-ec2')>();
+  class EC2Client {
+    readonly region: string;
+    readonly config: { region: () => Promise<string> };
+    constructor(o: { region: string }) {
+      this.region = o.region;
+      this.config = { region: () => Promise.resolve(o.region) };
+    }
+    send(cmd: { input?: { Filters?: Array<{ Values?: unknown[] }> } }): Promise<unknown> {
+      regional.calls.push({ region: this.region, requester: cmd.input?.Filters?.[0]?.Values?.[0] });
+      return Promise.resolve({ NetworkInterfaces: [] });
+    }
+  }
+  return { ...real, EC2Client };
+});
 vi.mock('../../../src/provisioning/interrupt-watch.js', async (orig) => {
   const real = await orig<typeof import('../../../src/provisioning/interrupt-watch.js')>();
   return {
@@ -166,6 +185,7 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
     vi.useFakeTimers();
     resetPendingMappings();
     interrupt.on = false;
+    regional.calls = [];
     iamSent = [];
     esm = new LambdaEventSourceMappingProvider();
     role = new IAMRoleProvider();
@@ -227,10 +247,25 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('a mapping deleted in another region does not make this region\'s roles list', async () => {
+  it('a mapping deleted in another region is listed there, with that region\'s client (IAM is global)', async () => {
+    noteMappingDelete('eu-west-1', 'EsmEu');
+    enis(0);
+    await role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
+    // Not through the run's own (us-west-2) client.
+    expect(ec2Send).not.toHaveBeenCalled();
+    expect(regional.calls).toEqual([{ region: 'eu-west-1', requester: REQUESTER }]);
+    expect(pendingMappingsInRegion('us-west-2')).toEqual([]);
+    expect(iamSent).toContain('DeleteRoleCommand');
+  });
+
+  it('mappings in two regions: each is listed once, the own region through the run\'s client', async () => {
     lambdaWith(READS.kafka);
+    enis(0);
     await esm.delete('Esm', UUID, 'AWS::Lambda::EventSourceMapping', {}, { expectedRegion: 'us-west-2' });
-    expect(pendingMappingsInRegion('eu-west-1')).toEqual([]);
+    noteMappingDelete('eu-west-1', 'EsmEu');
+    await role.delete('FnRole', ROLE, 'AWS::IAM::Role', {}, { expectedRegion: 'us-east-1' });
+    expect(ec2Send).toHaveBeenCalledTimes(1);
+    expect(regional.calls.map((c) => c.region)).toEqual(['eu-west-1']);
   });
 
   it('Ctrl-C during the wait throws an interruption and leaves the role unstripped', async () => {
@@ -251,6 +286,8 @@ describe('event source mapping interfaces outlive the mapping: the role waits (#
     expect(String((error as Error).message)).not.toMatch(/^Failed to delete IAM role/);
     expect(iamSent).not.toContain('ListAttachedRolePoliciesCommand');
     expect(iamSent).not.toContain('DeleteRoleCommand');
+    // The warning says the role is kept, not that deleting it strands them.
+    expect(String(warn.mock.calls.at(-1)?.[0])).toMatch(/on Ctrl-C the role is kept/);
   });
 
   it('a caller without ec2:DescribeNetworkInterfaces is not warned, and the role is deleted', async () => {
