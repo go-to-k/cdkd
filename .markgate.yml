@@ -296,6 +296,7 @@ gates:
       - "src/deployment/rollback-executor/replay-revert.ts"
       - "src/deployment/rollback-executor/revision-readers.ts"
       - "src/deployment/unsettled-convergence.ts"
+      - "src/analyzer/implicit-delete-deps.ts"
       - "src/provisioning/created-resource-sink.ts"
       - "src/provisioning/esm-role-interface-wait.ts"
       - "src/provisioning/providers/agentcore-evaluator-provider.ts"
