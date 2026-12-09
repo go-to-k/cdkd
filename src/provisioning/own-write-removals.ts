@@ -26,6 +26,10 @@
  * could meet each other's note. That fails safe: a foreign note only makes a
  * capture wait for, or leave out, an entry this write did not remove, which
  * can only make drift report more, never hide a grant.
+ * The IAM user reset-flag note is the exception (its value, not an identity,
+ * is recorded): a foreign one could set a capture's flag, so the capture
+ * honours it only for a record that declares no flag (go-to-k/cdkd#7898),
+ * where the template manages nothing and drift skips the path.
  *
  * Lifecycle:
  *  - recorded by the removal call that succeeded, after any skip that keeps

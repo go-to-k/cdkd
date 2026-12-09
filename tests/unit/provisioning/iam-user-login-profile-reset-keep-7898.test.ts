@@ -349,6 +349,14 @@ describe('readback and drift for a record without the flag', () => {
     expect(result['LoginProfile']).toEqual({ PasswordResetRequired: true });
   });
 
+  it('a note never rewrites a record that declares the flag', async () => {
+    recordOwnWriteRemoval(TYPE, 'alice', 'LoginProfile.PasswordResetRequired', 'true');
+    const result = await read(false, {
+      LoginProfile: { Password: PW, PasswordResetRequired: false },
+    });
+    expect(result['LoginProfile']).toEqual({ PasswordResetRequired: false });
+  });
+
   it('a template update notes nothing, so the capture keeps the live flag', async () => {
     await update({ Password: 'pw-2' }, { Password: PW, PasswordResetRequired: true });
     const result = await read(true, { LoginProfile: { Password: PW } });

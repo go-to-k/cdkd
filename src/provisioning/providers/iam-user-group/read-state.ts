@@ -460,6 +460,10 @@ async function readLoginProfile(
   sentUndeclared?: boolean
 ): Promise<Record<string, unknown> | undefined> {
   const declared = properties['LoginProfile'] as Record<string, unknown>;
+  // A sent-flag note counts only for a record that declares no flag: a
+  // declared one is the baseline, whatever a (possibly foreign) note says.
+  const flagDeclared = declared['PasswordResetRequired'] != null;
+  if (flagDeclared) sentUndeclared = undefined;
   const declaredShape = {
     PasswordResetRequired:
       sentUndeclared ?? coerceCfnBoolean(declared['PasswordResetRequired']) === true,
