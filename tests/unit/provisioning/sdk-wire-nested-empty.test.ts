@@ -3,11 +3,35 @@
  * (`sdk-wire-nested-empty.ts`), which every wire case runs through the harness.
  */
 import { describe, it, expect } from 'vite-plus/test';
-import { emptySends, emptySendsOfRemoval } from './sdk-wire-nested-empty.js';
+import { emptySends, emptySendsOfRemoval, NESTED_EMPTY_SENDS } from './sdk-wire-nested-empty.js';
+import {
+  NESTED_REMOVALS,
+  UNMEASURED_NESTED,
+  nestedRemovalStruct,
+} from './sdk-wire-nested-removals.js';
 
 const line = (command: string, input: unknown): string => JSON.stringify([command, input]);
 
 describe('sdk-wire nested-empty check (go-to-k/cdkd#7943)', () => {
+  // A row's evidence is DERIVED: its struct's nested-removal row, which must be
+  // a measurement. An unmeasured struct (AccessLogSetting before #7943) can
+  // never excuse an empty send.
+  const rows = Object.entries(NESTED_EMPTY_SENDS).flatMap(([type, sends]) =>
+    Object.entries(sends).map(([send, evidence]) => ({ type, send, evidence }))
+  );
+  it('has rows', () => {
+    expect(rows.length).toBeGreaterThan(0);
+  });
+  it.each(rows)('$type $send cites its struct’s measured nested-removal row', (row) => {
+    const label = row.send.split(' ')[0]!;
+    const path = label.split('.').map((seg) => (/^\d+$/.test(seg) ? Number(seg) : seg));
+    const struct = nestedRemovalStruct(path);
+    expect(struct, label).toBeDefined();
+    const measured = NESTED_REMOVALS[row.type]?.[struct!];
+    expect(measured, `${row.type} ${struct}`).not.toBe(UNMEASURED_NESTED);
+    expect(row.evidence).toBe(measured);
+  });
+
   it('reads a patch op as its op and path, any other empty leaf as its member path', () => {
     expect(
       emptySends([

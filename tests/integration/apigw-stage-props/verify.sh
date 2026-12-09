@@ -16,10 +16,14 @@
 #      (#7538), so assert each is still live. Companion change: CanarySetting
 #      kept with PercentTraffic 10 -> 25 and the StageVariableOverrides key
 #      dropped (kept live, #7869, as are two dropped MethodSettings members); its DeploymentId and UseStageCache are
-#      dropped too and stay live (#7776). Drift is clean over the kept values.
+#      dropped too and stay live (#7776). The member stage's AccessLogSetting
+#      drops Format while the block stays, kept live (#7943). Drift is clean
+#      over the kept values.
 #   2c. REMOVAL (CDKD_TEST_REMOVAL=true too): CanarySetting removed as a
 #      whole, kept live as CloudFormation keeps it (#7538); the companion
-#      change moves the `flag` stage variable. Drift is clean.
+#      change moves the `flag` stage variable. The member stage's
+#      AccessLogSetting drops DestinationArn too (`{}`), kept live (#7943).
+#      Drift is clean.
 #   2d. REFERENT REMOVAL (CDKD_TEST_REFERENT_REMOVAL=true too): the unnamed
 #      stage drops ClientCertificateId with its certificate resource and
 #      CanarySetting with the canary's Deployment, in one deploy. cdkd detaches
@@ -346,6 +350,18 @@ if [ -z "${UNNAMED_CERT}" ] || [ -z "${UNNAMED_CANARY_DEP}" ]; then
 fi
 echo "    unnamed stage holds its certificate ${UNNAMED_CERT} and canary deployment ${UNNAMED_CANARY_DEP}"
 
+# go-to-k/cdkd#7943 baseline: the member stage's access log, both members set.
+member_access_log() { # usage: member_access_log -> the member stage's accessLogSettings, compact JSON
+  aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" --stage-name member \
+    | jq -c '.accessLogSettings // empty'
+}
+MEMBER_LOG_P1="$(member_access_log)"
+case "${MEMBER_LOG_P1}" in
+  *'"destinationArn":'*'"format":'*|*'"format":'*'"destinationArn":'*)
+    echo "    member stage access log delivered (issue #7943 baseline)" ;;
+  *) echo "FAIL: issue #7943 baseline — the member stage's accessLogSettings is '${MEMBER_LOG_P1}', expected destinationArn and format" >&2; exit 1 ;;
+esac
+
 echo "==> Phase 1: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after deploy"
@@ -356,7 +372,17 @@ echo "==> Phase 2: re-deploy removing AccessLogSetting + ClientCertificateId + T
 # dropped canary DeploymentId as an empty id API Gateway refuses.
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
-  || { echo "FAIL: issue #7776 — the phase-2 deploy dropping the kept canary's DeploymentId and UseStageCache failed (CloudFormation keeps both and succeeds)" >&2; exit 1; }
+  || { echo "FAIL: issue #7776 / #7943 — the phase-2 deploy dropping the kept canary's DeploymentId and UseStageCache, and the member stage's access-log Format, failed (CloudFormation keeps all three and succeeds)" >&2; exit 1; }
+
+# go-to-k/cdkd#7943: the member stage dropped Format while its AccessLogSetting
+# block stays. Before the fix cdkd sent `replace /accessLogSettings/format ''`,
+# which API Gateway refuses (the deploy above failed); CloudFormation keeps it.
+MEMBER_LOG_P2="$(member_access_log)"
+if [ "${MEMBER_LOG_P2}" != "${MEMBER_LOG_P1}" ]; then
+  echo "FAIL: issue #7943 — the member stage's accessLogSettings after Format was dropped is '${MEMBER_LOG_P2}', expected '${MEMBER_LOG_P1}' kept (CloudFormation keeps it)" >&2
+  exit 1
+fi
+echo "    member stage access-log Format kept after its removal (issue #7943)"
 
 STAGE_JSON_P2="$(aws apigateway get-stage --region "${REGION}" \
   --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
@@ -447,7 +473,16 @@ echo "    drift clean after update"
 # --- Phase 2c: the whole CanarySetting removed (#7538) -------------------------
 echo "==> Phase 2c: re-deploy removing CanarySetting, flag variable main -> removal"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL: issue #7943 — the phase-2c deploy emptying the member stage's AccessLogSetting block failed (CloudFormation keeps both members and succeeds)" >&2; exit 1; }
+# go-to-k/cdkd#7943: the member stage's block is now `{}`. Before the fix cdkd
+# sent `replace /accessLogSettings/destinationArn ''`; CloudFormation keeps it.
+MEMBER_LOG_P2C="$(member_access_log)"
+if [ "${MEMBER_LOG_P2C}" != "${MEMBER_LOG_P1}" ]; then
+  echo "FAIL: issue #7943 — the member stage's accessLogSettings after its block was emptied is '${MEMBER_LOG_P2C}', expected '${MEMBER_LOG_P1}' kept (CloudFormation keeps both members)" >&2
+  exit 1
+fi
+echo "    member stage access log kept with its block emptied (issue #7943)"
 STAGE_JSON_P2C="$(aws apigateway get-stage --region "${REGION}" \
   --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
 FLAG_P2C="$(stage_field "${STAGE_JSON_P2C}" variables)"

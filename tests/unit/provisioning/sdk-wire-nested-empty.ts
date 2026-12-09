@@ -10,22 +10,76 @@
  * The harness's `update-remove` probe of every nested path (`probe`, in
  * `sdk-wire-harness.ts`) passes both sides' command inputs here; every
  * provider the wire cases cover is in scope, not only patch-op builders.
- * `NESTED_EMPTY_SENDS` lists a send measured to be right, with the issue
- * holding the measurement; only a measured row joins it.
+ * `NESTED_EMPTY_SENDS` lists each empty send that IS the reset: the value the
+ * API documents for "none" (CloudFront's `DefaultRootObject` / `WebACLId`,
+ * Lambda's `KMSKeyArn`, EventBridge's DLQ `Arn`), measured where the struct's
+ * row in `sdk-wire-nested-removals.ts` cites the CloudFormation A/B and the
+ * raw API's answer to the request cdkd sends. A row's evidence is that row's
+ * (derived in `sdk-wire-nested-empty.test.ts`), so an `UNMEASURED_NESTED`
+ * struct, the shape #7943's `AccessLogSetting` had, can never list one.
+ * `REQUIRED_MEMBERS_ONLY` rows: CloudFormation refuses the template that drops
+ * the member, so no valid template reaches the send.
  */
+import { REQUIRED_MEMBERS_ONLY } from './sdk-wire-nested-removals.js';
 
-/** Resource type -> `<probe label> <empty send>` -> the issue measuring it. */
-export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string, `#${number}`>>>> =
-  {
-    'AWS::S3::Bucket': {
-      // Not a placeholder: `Filter: {Prefix: ''}` is S3's every-key scope, the
-      // V2 form of a rule with no scope; S3 holds it and reads it back
-      // (#1755), and the rule's member removal is #7683's
-      // `LifecycleConfiguration.Rules.*` CloudFormation A/B.
-      'LifecycleConfiguration.Rules.0.Prefix PutBucketLifecycleConfigurationCommand LifecycleConfiguration.Rules.*.Filter.Prefix':
-        '#7683',
-    },
-  };
+/** A row's evidence: its struct's measured nested-removal row. */
+type Evidence = `#${number}` | typeof REQUIRED_MEMBERS_ONLY;
+
+/** Resource type -> `<probe label> <command> <where>` -> its struct's measurement. */
+export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string, Evidence>>>> = {
+  'AWS::CloudFront::Distribution': {
+    // UpdateDistribution takes the whole config; '' is the documented "none".
+    'DistributionConfig.DefaultRootObject UpdateDistributionCommand DistributionConfig.DefaultRootObject':
+      '#7683',
+    'DistributionConfig.WebACLId UpdateDistributionCommand DistributionConfig.WebACLId': '#7683',
+  },
+  'AWS::DynamoDB::Table': {
+    'StreamSpecification.Tags.0.Value TagResourceCommand Tags.*.Value': REQUIRED_MEMBERS_ONLY,
+    'StreamSpecification.Tags.1.Value TagResourceCommand Tags.*.Value': REQUIRED_MEMBERS_ONLY,
+  },
+  'AWS::ElasticLoadBalancingV2::Listener': {
+    'ListenerAttributes.0.Value ModifyListenerAttributesCommand Attributes.*.Value': '#7683',
+    'ListenerAttributes.1.Value ModifyListenerAttributesCommand Attributes.*.Value': '#7683',
+  },
+  'AWS::ElasticLoadBalancingV2::LoadBalancer': {
+    'LoadBalancerAttributes.0.Value ModifyLoadBalancerAttributesCommand Attributes.*.Value': '#7683',
+    'LoadBalancerAttributes.1.Value ModifyLoadBalancerAttributesCommand Attributes.*.Value': '#7683',
+  },
+  'AWS::ElasticLoadBalancingV2::TargetGroup': {
+    'TargetGroupAttributes.0.Value ModifyTargetGroupAttributesCommand Attributes.*.Value': '#7683',
+    'TargetGroupAttributes.1.Value ModifyTargetGroupAttributesCommand Attributes.*.Value': '#7683',
+  },
+  'AWS::Events::EventBus': {
+    // #7773: `{ Arn: '' }` clears the DLQ, as CloudFormation does.
+    'DeadLetterConfig.Arn UpdateEventBusCommand DeadLetterConfig.Arn': '#7773',
+  },
+  'AWS::Lambda::EventInvokeConfig': {
+    'DestinationConfig.OnFailure.Destination UpdateFunctionEventInvokeConfigCommand DestinationConfig.OnFailure.Destination':
+      REQUIRED_MEMBERS_ONLY,
+    'DestinationConfig.OnSuccess.Destination UpdateFunctionEventInvokeConfigCommand DestinationConfig.OnSuccess.Destination':
+      REQUIRED_MEMBERS_ONLY,
+  },
+  'AWS::Lambda::EventSourceMapping': {
+    'DestinationConfig.OnFailure.Destination UpdateEventSourceMappingCommand DestinationConfig.OnFailure.Destination':
+      '#7683',
+  },
+  'AWS::Lambda::Function': {
+    // #7881 (PR #7886): a raw probe showed `KMSKeyArn: ''` clears the key, as
+    // CloudFormation does.
+    'DurableConfig.KMSKeyArn UpdateFunctionConfigurationCommand DurableConfig.KMSKeyArn': '#7881',
+  },
+  'AWS::Pipes::Pipe': {
+    'EnrichmentParameters.InputTemplate UpdatePipeCommand EnrichmentParameters.InputTemplate':
+      '#7683',
+    'TargetParameters.InputTemplate UpdatePipeCommand TargetParameters.InputTemplate': '#7683',
+  },
+  'AWS::S3::Bucket': {
+    // `Filter: {Prefix: ''}` is S3's every-key scope, the V2 form of a rule
+    // with no scope; S3 holds it and reads it back (#1755).
+    'LifecycleConfiguration.Rules.0.Prefix PutBucketLifecycleConfigurationCommand LifecycleConfiguration.Rules.*.Filter.Prefix':
+      '#7683',
+  },
+};
 
 /** This file, as a failure message names it. */
 export const NESTED_EMPTY_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-empty.ts';

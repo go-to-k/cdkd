@@ -63,6 +63,9 @@ import type { Construct } from 'constructs';
  *   and `MemberCanaryDeployment` leaves the stack. CloudFormation reports the
  *   delete done and leaves the deployment serving the canary; cdkd refuses
  *   it with a working remedy (go-to-k/cdkd#7784).
+ *   The same stage's AccessLogSetting drops Format in phase 2, then
+ *   DestinationArn in phase 2c (`{}`): CloudFormation keeps both live, where
+ *   cdkd sent an empty value API Gateway refuses (go-to-k/cdkd#7943).
  * - Phase 2g (CDKD_TEST_MEMBER_CANARY_BLOCK_REMOVAL=true, with 2f): the remedy,
  *   `MemberCanaryStage`'s CanarySetting block removed; cdkd detaches the canary
  *   (read live: the record names no deployment) and deletes the deployment.
@@ -254,7 +257,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
       });
       memberCanaryDeployment.addDependency(method);
     }
-    new apigateway.CfnStage(this, 'MemberCanaryStage', {
+    const memberStage = new apigateway.CfnStage(this, 'MemberCanaryStage', {
       restApiId: api.ref,
       stageName: 'member',
       deploymentId: deployment.ref,
@@ -264,7 +267,18 @@ export class ApigwStagePropsStack extends cdk.Stack {
           ...(memberCanaryDeployment && { deploymentId: memberCanaryDeployment.ref }),
         },
       }),
+      // go-to-k/cdkd#7943: phase 2 drops Format while the block stays, phase
+      // 2c DestinationArn too (an empty block, below). CloudFormation keeps
+      // both live; cdkd sent an empty value API Gateway refuses.
+      accessLogSetting: {
+        ...(!isRemoval && { destinationArn: accessLogArn }),
+        ...(!isUpdate && { format: '{"requestId":"$context.requestId"}' }),
+      },
     });
+    // An L1 may drop an empty nested block from the template: spell `{}` out.
+    if (isRemoval) memberStage.addPropertyOverride('AccessLogSetting', {});
+    memberStage.addDependency(logGroup);
+    memberStage.addDependency(account);
 
     new cdk.CfnOutput(this, 'RestApiId', { value: api.ref });
     new cdk.CfnOutput(this, 'StageName', { value: stage.ref });
