@@ -55,7 +55,7 @@ cc-api-fallback	2026-12-07T00:24:49Z	PASS	221	verify.sh	rc ok, orph clean, #7799
 cc-api-fallback-transitions	2026-12-07T00:24:49Z	PASS	105	verify.sh	rc ok, orph clean, #7799 empty-key retry
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-final-snapshot-handlers	2026-12-09T05:52:32Z	PASS	993	verify.sh	rc ok, orph clean; no CC final snapshots on PR #7916
+cc-final-snapshot-handlers	2026-12-09T09:16:37Z	PASS	1268	verify.sh	rc ok, orph clean; SnapCache arm (node Redis, DeletionPolicy Snapshot, CC route) took exactly one cdkd-ccfs-snapcache-final-* snapshot on PR #7932 (us-east-1); probe without hand-off FAILs at #7915
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-nested-create-only-update	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7799 empty-key retry

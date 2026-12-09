@@ -20,6 +20,11 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  *     `--recreate-via-cc-api` phase).
  *   - A Redis `AWS::ElastiCache::CacheCluster` (moved onto Cloud Control by
  *     verify.sh's `--recreate-via-cc-api` phase).
+ *   - go-to-k/cdkd#7915: `SnapCache`, a second Redis cache cluster moved onto
+ *     Cloud Control the same way, declaring `DeletionPolicy: Snapshot` (its
+ *     `UpdateReplacePolicy` stays `Delete`, so the move takes no snapshot).
+ *     Destroy refused it until cdkd handed it to ElastiCache, which takes
+ *     cdkd's final snapshot.
  *
  * No DB instances: a cluster needs none to exist, delete or be snapshotted,
  * and each would add ten minutes to every run.
@@ -128,5 +133,21 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
         : {}),
     });
     cache.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    // go-to-k/cdkd#7915: DeletionPolicy Snapshot ONLY. `applyRemovalPolicy`
+    // would set UpdateReplacePolicy Snapshot too, and the move onto Cloud
+    // Control (a replacement) would then take a snapshot of its own.
+    const snapCache = new elasticache.CfnCacheCluster(this, 'SnapCache', {
+      clusterName: 'cdkd-ccfs-snapcache',
+      engine: 'redis',
+      cacheNodeType: 'cache.t3.micro',
+      numCacheNodes: 1,
+      cacheSubnetGroupName: cacheSubnets.ref,
+      vpcSecurityGroupIds: [securityGroup.securityGroupId],
+      ...(process.env.CDKD_TEST_UPDATE === 'true'
+        ? { tags: [{ key: 'cdkd-phase', value: 'cloud-control' }] }
+        : {}),
+    });
+    snapCache.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.SNAPSHOT;
   }
 }

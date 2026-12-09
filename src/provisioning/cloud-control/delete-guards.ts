@@ -205,9 +205,36 @@ export const SDK_DELETE_FAMILIES: ReadonlyMap<string, 'rds' | 'neptune'> = new M
 ]);
 
 /**
- * Whether `CloudControlProvider.delete` hands this resource to its SDK
- * provider instead of issuing `DeleteResource` (issues #3993, #4029), once the
- * delete's governing policy is `Delete` or `--skip-final-snapshot` opted out.
+ * go-to-k/cdkd#7915: the snapshot-capable types handed to their SDK provider
+ * ONLY when the delete carries a `finalSnapshotIdentifier`. Their Cloud
+ * Control handler takes no snapshot of its own (`AWS::ElastiCache::CacheCluster`,
+ * measured by `cc-final-snapshot-handlers`), so a `Delete`-policy delete stays
+ * on `DeleteResource`; but `DeleteResource` has no final-snapshot parameter,
+ * so a `Snapshot`-policy delete goes to the SDK provider, which sends one.
+ * Disjoint from {@link SDK_DELETE_FAMILIES}; together they are
+ * `CC_ROUTED_SDK_SNAPSHOT_TYPES` (`final-snapshot.ts`), pinned by
+ * `cc-routed-final-snapshot-7906.test.ts`.
+ */
+export const SNAPSHOT_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'elasticache'> = new Map([
+  ['AWS::ElastiCache::CacheCluster', 'elasticache'],
+]);
+
+/** The SDK provider family a Cloud Control-routed delete is handed to. */
+export type SdkDeleteFamily = 'rds' | 'neptune' | 'elasticache';
+
+/** {@link SDK_DELETE_FAMILIES} then {@link SNAPSHOT_SDK_DELETE_FAMILIES}. */
+export function sdkDeleteFamilyOf(resourceType: string): SdkDeleteFamily | undefined {
+  return SDK_DELETE_FAMILIES.get(resourceType) ?? SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType);
+}
+
+/**
+ * Whether `CloudControlProvider.delete` hands this RDS / Neptune resource to
+ * its SDK provider instead of issuing `DeleteResource` (issues #3993, #4029,
+ * #7906), under a `Delete` policy, `--skip-final-snapshot` or a final-snapshot
+ * identifier. Only the {@link SDK_DELETE_FAMILIES} types: a cache cluster's
+ * hand-off (final snapshot only, go-to-k/cdkd#7915) is the
+ * {@link SNAPSHOT_SDK_DELETE_FAMILIES} branch of `deleteInIdLogScope`; every
+ * family's delegate is {@link sdkDeleteFamilyOf}'s.
  *
  * The RDS registry handlers take a final snapshot whenever the handler
  * request's `snapshotRequested` is null (`BooleanUtils.isNotFalse`), and
@@ -228,7 +255,8 @@ export function deletesThroughSdkProvider(
   properties: Record<string, unknown> | undefined
 ): boolean {
   // One rule with the final-snapshot call sites and the rollback preview
-  // (go-to-k/cdkd#7906); the families are the same set, pinned by a test.
+  // (go-to-k/cdkd#7906, `ccSdkHandOffAccepts`), restricted to the families
+  // handed off under every policy.
   return SDK_DELETE_FAMILIES.has(resourceType) && ccSdkHandOffAccepts(resourceType, properties);
 }
 

@@ -619,9 +619,10 @@ function isRestorableBag(bag: unknown): bag is Record<string, unknown> {
  *
  *   - atomic type, SDK-routed → returns the generated identifier for the
  *     provider's atomic final-snapshot delete parameter.
- *   - atomic type, cc-api-routed → an RDS cluster or instance or a Neptune
- *     cluster returns the identifier, which `CloudControlProvider.delete`
- *     hands to the SDK provider (go-to-k/cdkd#7906); a live RDS read replica
+ *   - atomic type, cc-api-routed → an RDS cluster or instance, a Neptune
+ *     cluster or a cache cluster returns the identifier, which
+ *     `CloudControlProvider.delete` hands to the SDK provider
+ *     (go-to-k/cdkd#7906, go-to-k/cdkd#7915); a live RDS read replica
  *     or cluster member returns undefined, a plain delete
  *     (go-to-k/cdkd#6047); any other type refuses.
  *   - `PRE_DELETE_SNAPSHOT_TYPES` → creates the snapshot and waits for it

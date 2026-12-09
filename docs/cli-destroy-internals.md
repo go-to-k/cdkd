@@ -59,7 +59,11 @@ same delete carries cdkd's final-snapshot identifier
 (`FinalDBSnapshotIdentifier`) instead. A `DeleteAutomatedBackups` in the
 template is sent with the delete. An RDS cluster in a global cluster is first
 detached from it, as CloudFormation does. The `AWS::ElastiCache::CacheCluster`
-handler takes no such snapshot and stays on Cloud Control.
+handler takes no such snapshot, so under `Delete` that cluster stays on Cloud
+Control; under `Snapshot` it is deleted with ElastiCache `DeleteCacheCluster`
+and cdkd's `FinalSnapshotIdentifier`, since `DeleteResource` cannot ask for
+one. Cloud Control cannot manage an `AWS::DocDB::DBCluster`, so cdkd never
+routes one there.
 
 | Delete | Governing policy |
 | --- | --- |

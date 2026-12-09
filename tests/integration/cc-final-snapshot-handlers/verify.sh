@@ -22,6 +22,13 @@
 # The run fails if any of the three has a manual snapshot created after the run
 # began, and cleanup deletes any such snapshot.
 #
+# go-to-k/cdkd#7915: SnapCache, a fourth resource, is a Redis cache cluster
+# moved onto Cloud Control the same way but declaring DeletionPolicy: Snapshot.
+# Destroy refused it (Cloud Control's DeleteResource has no final-snapshot
+# parameter) until cdkd handed it to ElastiCache's DeleteCacheCluster with its
+# FinalSnapshotIdentifier: the run asserts exactly one snapshot of it, cdkd's
+# `cdkd-ccfs-snapcache-final-<UTC timestamp>`, and cleanup deletes it.
+#
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
 #   AWS_REGION   — defaults to us-east-1
@@ -80,6 +87,9 @@ GLOBAL_ID="cdkd-ccfs-global"
 AURORA_ID="cdkd-ccfs-aurora"
 NEPTUNE_ID="cdkd-ccfs-neptune"
 CACHE_ID="cdkd-ccfs-cache"
+SNAPCACHE_ID="cdkd-ccfs-snapcache"
+# cdkd's final-snapshot name for SnapCache: <cluster id>-final-<UTC timestamp>.
+SNAPCACHE_SNAP_PREFIX="${SNAPCACHE_ID}-final-"
 # When this run began (UTC, second precision). Empty until then, so the
 # pre-run cleanup deletes no snapshot.
 RUN_START=""
@@ -114,6 +124,29 @@ this_run_cache_snapshots() { # usage: <cache cluster id>
     | .SnapshotName'
 }
 
+# Every user snapshot whose name starts with $1, one name per line; rc != 0
+# when the listing fails. By NAME, not by source cluster, so the snapshot of a
+# deleted cluster is listed too; the prefix is this fixture's own.
+cache_snapshots_named() { # usage: <name prefix>
+  local out
+  out=$(aws elasticache describe-snapshots --snapshot-source user \
+    --region "${REGION}" --output json) || return 1
+  echo "${out}" | jq -r --arg p "$1" '.Snapshots[] | select(.SnapshotName | startswith($p)) | .SnapshotName'
+}
+
+# Delete ElastiCache snapshot $1 once it is available (no waiter: poll up to
+# 15 minutes). Best effort: callers that need it gone poll the listing after.
+delete_cache_snapshot() { ( # usage: <snapshot name>
+  set +eu
+  for _ in $(seq 1 90); do
+    status=$(aws elasticache describe-snapshots --snapshot-name "$1" --region "${REGION}" --query 'Snapshots[0].SnapshotStatus' --output text 2>/dev/null)
+    [ "${status}" = "available" ] && break
+    sleep 10
+  done
+  aws elasticache delete-snapshot --snapshot-name "$1" --region "${REGION}" >/dev/null \
+    && echo "    cleanup: deleted snapshot $1"
+) }
+
 record() { # usage: record <logical id> <jq field>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -r --arg id "$1" ".resources[\$id]$2 // \"absent\""
 }
@@ -145,6 +178,7 @@ cleanup() {
   fi
   # Best effort by fixed name, for a run that lost its state.
   aws elasticache delete-cache-cluster --cache-cluster-id "${CACHE_ID}" --region "${REGION}" >/dev/null 2>&1
+  aws elasticache delete-cache-cluster --cache-cluster-id "${SNAPCACHE_ID}" --region "${REGION}" >/dev/null 2>&1
   aws neptune delete-db-cluster --db-cluster-identifier "${NEPTUNE_ID}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
   AURORA_ARN=$(aws rds describe-db-clusters --db-cluster-identifier "${AURORA_ID}" --region "${REGION}" --query 'DBClusters[0].DBClusterArn' --output text 2>/dev/null)
   case "${AURORA_ARN}" in
@@ -176,16 +210,18 @@ cleanup() {
       SNAPS=""
     fi
     for snap in ${SNAPS}; do
-      # No ElastiCache snapshot waiter: poll up to 15 minutes for `available`.
-      for _ in $(seq 1 90); do
-        STATUS=$(aws elasticache describe-snapshots --snapshot-name "${snap}" --region "${REGION}" --query 'Snapshots[0].SnapshotStatus' --output text 2>/dev/null)
-        [ "${STATUS}" = "available" ] && break
-        sleep 10
-      done
-      aws elasticache delete-snapshot --snapshot-name "${snap}" --region "${REGION}" >/dev/null \
-        && echo "    cleanup: deleted this run's snapshot ${snap}"
+      delete_cache_snapshot "${snap}"
     done
   fi
+  # SnapCache's final snapshot (go-to-k/cdkd#7915), by its fixture-owned name,
+  # whatever run took it.
+  if ! SNAPS=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}"); then
+    echo "    WARN: cleanup could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}*; check for a leftover by hand" >&2
+    SNAPS=""
+  fi
+  for snap in ${SNAPS}; do
+    delete_cache_snapshot "${snap}"
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -244,7 +280,11 @@ case " ${MEMBERS} " in
   *" ${AURORA_ARN} "*) ;;
   *) echo "FAIL: premise: ${AURORA_ID} is not a member of ${GLOBAL_ID} (members: ${MEMBERS})" >&2; exit 1 ;;
 esac
-echo "    OK: AuroraMember is provisionedBy=cc-api; ${AURORA_ID} is a member of ${GLOBAL_ID}; all three record DeletionPolicy: Delete"
+POLICY=$(record SnapCache '.deletionPolicy')
+[ "${POLICY}" = "Snapshot" ] || { echo "FAIL: premise: SnapCache records DeletionPolicy '${POLICY}', expected Snapshot" >&2; exit 1; }
+RPOLICY=$(record SnapCache '.updateReplacePolicy')
+[ "${RPOLICY}" = "absent" ] || [ "${RPOLICY}" = "Delete" ] || { echo "FAIL: premise: SnapCache records UpdateReplacePolicy '${RPOLICY}'; the move onto Cloud Control would snapshot it" >&2; exit 1; }
+echo "    OK: AuroraMember is provisionedBy=cc-api; ${AURORA_ID} is a member of ${GLOBAL_ID}; all three record DeletionPolicy: Delete; SnapCache records Snapshot"
 
 # --- Phase 2: move the cache and the Neptune cluster onto Cloud Control -
 echo "==> Phase 2: recreate the cache and the Neptune cluster via Cloud Control (--recreate-via-cc-api)"
@@ -252,28 +292,61 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --recreate-via-cc-api Cache \
+  --recreate-via-cc-api SnapCache \
   --recreate-via-cc-api NeptuneCluster \
   --force-stateful-recreation \
   --yes
-for id in Cache NeptuneCluster; do
+for id in Cache SnapCache NeptuneCluster; do
   BY=$(record "${id}" '.provisionedBy')
   [ "${BY}" = "cc-api" ] || { echo "FAIL: premise: after --recreate-via-cc-api ${id} is routed via '${BY}', expected cc-api" >&2; exit 1; }
 done
-echo "    OK: Cache and NeptuneCluster are provisionedBy=cc-api"
+# go-to-k/cdkd#7915: the hand-off deletes by the Cloud Control identifier
+# (the schema's primaryIdentifier, ClusterName), which must BE the cache
+# cluster id ElastiCache deletes by.
+SNAP_PID=$(record SnapCache '.physicalId')
+[ "${SNAP_PID}" = "${SNAPCACHE_ID}" ] || { echo "FAIL: #7915 premise: SnapCache's Cloud Control identifier is '${SNAP_PID}', not the cache cluster id ${SNAPCACHE_ID}" >&2; exit 1; }
+SNAPS=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}*" >&2; exit 1; }
+[ -z "${SNAPS}" ] || { echo "FAIL: premise: a snapshot of SnapCache exists before the destroy: ${SNAPS}" >&2; exit 1; }
+echo "    OK: Cache, SnapCache and NeptuneCluster are provisionedBy=cc-api; SnapCache's identifier is ${SNAPCACHE_ID}"
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
+DESTROY_LOG=$(mktemp)
+if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force
+  --force 2>&1 | tee "${DESTROY_LOG}"; then
+  if grep -q 'managed via the Cloud Control API route' "${DESTROY_LOG}"; then
+    echo "FAIL: #7915: destroy refused the Cloud Control-routed SnapCache (DeletionPolicy: Snapshot) instead of taking its final snapshot through ElastiCache" >&2
+  else
+    echo "FAIL: destroy failed" >&2
+  fi
+  rm -f "${DESTROY_LOG}"
+  exit 1
+fi
+rm -f "${DESTROY_LOG}"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "Aurora cluster ${AURORA_ID} still exists after destroy" aws rds describe-db-clusters --db-cluster-identifier "${AURORA_ID}" --region "${REGION}"
 assert_gone "global cluster ${GLOBAL_ID} still exists after destroy" aws rds describe-global-clusters --global-cluster-identifier "${GLOBAL_ID}" --region "${REGION}"
 assert_gone "Neptune cluster ${NEPTUNE_ID} still exists after destroy" aws neptune describe-db-clusters --db-cluster-identifier "${NEPTUNE_ID}" --region "${REGION}"
 assert_gone "cache cluster ${CACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE_ID}" --region "${REGION}"
-echo "    OK: state, the Aurora member, the global cluster, the Neptune cluster and the cache are gone"
+assert_gone "cache cluster ${SNAPCACHE_ID} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${SNAPCACHE_ID}" --region "${REGION}"
+echo "    OK: state, the Aurora member, the global cluster, the Neptune cluster and both caches are gone"
+
+# go-to-k/cdkd#7915: EXACTLY one snapshot of SnapCache, and it is cdkd's.
+SNAPS=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}*" >&2; exit 1; }
+[ "$(grep -c . <<<"${SNAPS}")" = "1" ] || {
+  echo "FAIL: #7915: expected exactly one final snapshot of ${SNAPCACHE_ID} (${SNAPCACHE_SNAP_PREFIX}*); found: '${SNAPS}'" >&2
+  exit 1
+}
+if ! OTHER=$(this_run_cache_snapshots "${SNAPCACHE_ID}"); then
+  echo "FAIL: could not list the snapshots of ${SNAPCACHE_ID}" >&2
+  exit 1
+fi
+EXTRA=$(grep -v "^${SNAPCACHE_SNAP_PREFIX}" <<<"${OTHER}" || true)
+[ -z "${EXTRA}" ] || { echo "FAIL: #7915: a snapshot of ${SNAPCACHE_ID} other than cdkd's was taken: ${EXTRA}" >&2; exit 1; }
+echo "    OK: final snapshot ${SNAPS} of ${SNAPCACHE_ID} exists"
 
 # Issue #4029: no final snapshot of any of the three. Every leak is reported
 # before failing, so one run measures all three handlers.
@@ -297,6 +370,21 @@ if [ -n "${LEAKS}" ]; then
 fi
 echo "    OK: no snapshot of ${AURORA_ID}, ${NEPTUNE_ID} or ${CACHE_ID} since ${RUN_START}Z (issue #4029)"
 
+# SnapCache's final snapshot, deleted while the trap is still armed, so a
+# failure here still reaches cleanup. DeleteSnapshot is asynchronous: poll
+# (up to 10 minutes) until the listing no longer shows it.
+SNAPS=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}* for cleanup" >&2; exit 1; }
+for snap in ${SNAPS}; do
+  delete_cache_snapshot "${snap}"
+done
+for _ in $(seq 1 60); do
+  LEFT=$(cache_snapshots_named "${SNAPCACHE_SNAP_PREFIX}") || { echo "FAIL: could not list the snapshots named ${SNAPCACHE_SNAP_PREFIX}* after cleanup" >&2; exit 1; }
+  [ -z "${LEFT}" ] && break
+  sleep 10
+done
+[ -z "${LEFT}" ] || { echo "FAIL: cleanup left snapshot(s) of ${SNAPCACHE_ID}: ${LEFT}" >&2; exit 1; }
+echo "    OK: cleanup deleted ${SNAPCACHE_ID}'s final snapshot"
+
 # --- State-version sweep, on the success path ------------------------------
 # The bucket is VERSIONED: `aws s3 rm` and destroy leave every prior state
 # version readable. Disarm the trap first; nothing is left for cleanup to do.
@@ -305,4 +393,4 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-final-snapshot-handlers state teardown"
 
 echo ""
-echo "[verify] PASS — Cloud Control-routed Aurora global member, Neptune cluster and Redis cache cluster deleted without a final snapshot"
+echo "[verify] PASS — Cloud Control-routed Aurora global member, Neptune cluster and Redis cache cluster deleted without a final snapshot; the Snapshot-policy Redis cache cluster deleted with cdkd's"

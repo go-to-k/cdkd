@@ -41,6 +41,10 @@ function fakeClientModule(path: string, clientName: string) {
 }
 vi.mock('@aws-sdk/client-rds', fakeClientModule('@aws-sdk/client-rds', 'RDSClient'));
 vi.mock('@aws-sdk/client-neptune', fakeClientModule('@aws-sdk/client-neptune', 'NeptuneClient'));
+vi.mock(
+  '@aws-sdk/client-elasticache',
+  fakeClientModule('@aws-sdk/client-elasticache', 'ElastiCacheClient')
+);
 
 vi.mock('../../../src/provisioning/providers/rds/read-replica.js', async (importOriginal) => {
   const actual =
@@ -79,7 +83,10 @@ import {
   ccRoutedFinalSnapshotIdentifier,
   finalSnapshotMechanism,
 } from '../../../src/provisioning/final-snapshot.js';
-import { SDK_DELETE_FAMILIES } from '../../../src/provisioning/cloud-control/delete-guards.js';
+import {
+  SDK_DELETE_FAMILIES,
+  SNAPSHOT_SDK_DELETE_FAMILIES,
+} from '../../../src/provisioning/cloud-control/delete-guards.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { prepareCreateFirstFinalSnapshot } from '../../../src/deployment/deploy-engine/replacement/delete-context.js';
 import type { ReplacementDeps } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
@@ -90,22 +97,39 @@ import { planItemWillBeRefused } from '../../../src/cli/commands/rollback/previe
 
 const REGION = 'eu-west-1';
 
-/** The SDK delete command and its post-delete wait's not-found answer, per type. */
-const SDK_DELETE: Record<string, { del: string; describe: string; fault: string }> = {
+/**
+ * The SDK delete command, the final-snapshot members it must carry, and its
+ * post-delete wait's not-found answer, per type.
+ */
+const RDS_SNAPSHOT = (id: string) => ({ SkipFinalSnapshot: false, FinalDBSnapshotIdentifier: id });
+const SDK_DELETE: Record<
+  string,
+  { del: string; describe: string; fault: string; snapshot: (id: string) => Record<string, unknown> }
+> = {
   'AWS::RDS::DBInstance': {
     del: 'DeleteDBInstanceCommand',
     describe: 'DescribeDBInstancesCommand',
     fault: 'DBInstanceNotFoundFault',
+    snapshot: RDS_SNAPSHOT,
   },
   'AWS::RDS::DBCluster': {
     del: 'DeleteDBClusterCommand',
     describe: 'DescribeDBClustersCommand',
     fault: 'DBClusterNotFoundFault',
+    snapshot: RDS_SNAPSHOT,
   },
   'AWS::Neptune::DBCluster': {
     del: 'DeleteDBClusterCommand',
     describe: 'DescribeDBClustersCommand',
     fault: 'DBClusterNotFoundFault',
+    snapshot: RDS_SNAPSHOT,
+  },
+  // go-to-k/cdkd#7915: ElastiCache's DeleteCacheCluster names it FinalSnapshotIdentifier.
+  'AWS::ElastiCache::CacheCluster': {
+    del: 'DeleteCacheClusterCommand',
+    describe: 'DescribeCacheClustersCommand',
+    fault: 'CacheClusterNotFoundFault',
+    snapshot: (id) => ({ CacheClusterId: 'db-1', FinalSnapshotIdentifier: id }),
   },
 };
 
@@ -137,7 +161,13 @@ beforeEach(() => {
 
 describe('the hand-off set', () => {
   it('is exactly the Cloud Control delete hand-off families, all atomic types', () => {
-    expect([...CC_ROUTED_SDK_SNAPSHOT_TYPES].sort()).toEqual([...SDK_DELETE_FAMILIES.keys()].sort());
+    expect([...CC_ROUTED_SDK_SNAPSHOT_TYPES].sort()).toEqual(
+      [...SDK_DELETE_FAMILIES.keys(), ...SNAPSHOT_SDK_DELETE_FAMILIES.keys()].sort()
+    );
+    // Disjoint: a type in both would take the Delete-policy hand-off too.
+    for (const type of SNAPSHOT_SDK_DELETE_FAMILIES.keys()) {
+      expect(SDK_DELETE_FAMILIES.has(type), type).toBe(false);
+    }
     for (const type of CC_ROUTED_SDK_SNAPSHOT_TYPES) {
       expect(ATOMIC_FINAL_SNAPSHOT_TYPES.has(type)).toBe(true);
       expect(SDK_DELETE[type], type).toBeDefined();
@@ -148,7 +178,7 @@ describe('the hand-off set', () => {
 describe('CloudControlProvider.delete with a finalSnapshotIdentifier', () => {
   it.each(Object.entries(SDK_DELETE))(
     '%s: ONE SDK delete with the final snapshot and the recorded DeleteAutomatedBackups, no Cloud Control call',
-    async (type, { del }) => {
+    async (type, { del, snapshot }) => {
       const result = await new CloudControlProvider().delete(
         'Db',
         'db-1',
@@ -163,10 +193,7 @@ describe('CloudControlProvider.delete with a finalSnapshotIdentifier', () => {
       expect(result).toBeUndefined();
       const inputs = sent(del);
       expect(inputs).toHaveLength(1);
-      expect(inputs[0]).toMatchObject({
-        SkipFinalSnapshot: false,
-        FinalDBSnapshotIdentifier: 'db-1-final-20261209-000000',
-      });
+      expect(inputs[0]).toMatchObject(snapshot('db-1-final-20261209-000000'));
       // RDS forwards the record's DeleteAutomatedBackups (#3993, #7515);
       // Neptune's DeleteDBCluster has no such member.
       if (type.startsWith('AWS::RDS::')) {
@@ -192,6 +219,29 @@ describe('CloudControlProvider.delete with a finalSnapshotIdentifier', () => {
     ).rejects.toThrow(/requires a final snapshot/);
     expect(awsSend).not.toHaveBeenCalled();
     expect(cloudControlSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('go-to-k/cdkd#7915: a Cloud Control-routed cache cluster leaves Cloud Control ONLY for the snapshot', () => {
+  it.each([
+    ['DeletionPolicy: Delete', { deletionPolicy: 'Delete' as const }],
+    ['--skip-final-snapshot', { deletionPolicy: 'Snapshot' as const, skipFinalSnapshot: true }],
+  ])('%s: DeleteResource, no ElastiCache call (its handler takes no snapshot)', async (_l, ctx) => {
+    cloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DeleteResourceCommand'
+        ? Promise.resolve({ ProgressEvent: { RequestToken: 't', OperationStatus: 'SUCCESS' } })
+        : Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS' } })
+    );
+    await new CloudControlProvider().delete('Cache', 'db-1', 'AWS::ElastiCache::CacheCluster', {}, {
+      expectedRegion: REGION,
+      ...ctx,
+    });
+    expect(
+      cloudControlSend.mock.calls.some(
+        (c) => (c[0] as { constructor: { name: string } }).constructor.name === 'DeleteResourceCommand'
+      )
+    ).toBe(true);
+    expect(sent('DeleteCacheClusterCommand')).toHaveLength(0);
   });
 });
 
@@ -349,7 +399,7 @@ describe('population: no Cloud Control-routed Snapshot delete drops the snapshot
     });
     const deletes = sent(SDK_DELETE[type]!.del);
     expect(deletes).toHaveLength(1);
-    expect(deletes[0]).toMatchObject({ SkipFinalSnapshot: false, FinalDBSnapshotIdentifier: identifier });
+    expect(deletes[0]).toMatchObject(SDK_DELETE[type]!.snapshot(identifier));
     expect(cloudControlSend).not.toHaveBeenCalled();
   });
 });
