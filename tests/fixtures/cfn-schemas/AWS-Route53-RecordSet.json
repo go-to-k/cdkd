@@ -194,6 +194,22 @@
       ]
     }
   },
+  "orphanRequiredAlternatives": {
+    "GeoProximityLocation": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "AWSRegion"
+        ],
+        [
+          "Coordinates"
+        ],
+        [
+          "LocalZoneGroup"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AZAffinity": "object",
     "AliasTarget": "object",

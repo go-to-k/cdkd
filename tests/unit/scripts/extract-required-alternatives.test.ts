@@ -4,7 +4,10 @@
  * each require members, at its path, and nothing that is a value-type union.
  */
 import { describe, it, expect } from 'vite-plus/test';
-import { extractRequiredAlternatives } from '../../../scripts/refresh-cfn-schemas.mjs';
+import {
+  extractOrphanRequiredAlternatives,
+  extractRequiredAlternatives,
+} from '../../../scripts/refresh-cfn-schemas.mjs';
 
 describe('extractRequiredAlternatives', () => {
   it('captures nested, array-borne, top-level and multi-member alternatives, sorted', () => {
@@ -111,6 +114,66 @@ describe('extractRequiredAlternatives', () => {
     });
     expect(extractRequiredAlternatives(schema)).toEqual({
       Node: { kind: 'oneOf', arms: [['A'], ['B']] },
+    });
+  });
+});
+
+describe('arms and orphans (#7953)', () => {
+  it("captures a combinator under a struct declared only inside an arm, at that struct's path", () => {
+    const schema = JSON.stringify({
+      properties: { Endpoint: { $ref: '#/definitions/Endpoint' } },
+      definitions: {
+        Endpoint: {
+          type: 'object',
+          oneOf: [
+            { properties: { Vpc: { $ref: '#/definitions/Vpc' } }, required: ['Vpc'] },
+            { properties: { Lattice: { type: 'object' } }, required: ['Lattice'] },
+          ],
+        },
+        Vpc: {
+          type: 'object',
+          properties: { Id: {}, Name: {} },
+          oneOf: [{ required: ['Id'] }, { required: ['Name'] }],
+        },
+      },
+    });
+    expect(extractRequiredAlternatives(schema)).toEqual({
+      Endpoint: { kind: 'oneOf', arms: [['Lattice'], ['Vpc']] },
+      'Endpoint.Vpc': { kind: 'oneOf', arms: [['Id'], ['Name']] },
+    });
+  });
+
+  it('throws on member alternatives directly inside another combinator arm', () => {
+    const schema = JSON.stringify({
+      properties: {
+        P: { oneOf: [{ oneOf: [{ required: ['A'] }, { required: ['B'] }] }, { required: ['C'] }] },
+      },
+    });
+    expect(() => extractRequiredAlternatives(schema)).toThrow("inside another combinator's arm");
+  });
+
+  it('captures an orphan definition as a property named after it, apart from the direct table', () => {
+    // The Route53 GeoProximityLocation shape: a definition no property reaches.
+    const schema = JSON.stringify({
+      properties: { GeoLocation: { $ref: '#/definitions/GeoLocation' } },
+      definitions: {
+        GeoLocation: {
+          type: 'object',
+          properties: { A: {}, B: {} },
+          oneOf: [{ required: ['A'] }, { required: ['B'] }],
+        },
+        Geo: {
+          type: 'object',
+          properties: { Region: {}, Coordinates: {} },
+          oneOf: [{ required: ['Region'] }, { required: ['Coordinates'] }],
+        },
+      },
+    });
+    expect(extractRequiredAlternatives(schema)).toEqual({
+      GeoLocation: { kind: 'oneOf', arms: [['A'], ['B']] },
+    });
+    expect(extractOrphanRequiredAlternatives(schema)).toEqual({
+      Geo: { kind: 'oneOf', arms: [['Coordinates'], ['Region']] },
     });
   });
 });

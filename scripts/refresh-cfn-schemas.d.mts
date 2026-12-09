@@ -28,6 +28,9 @@ export declare function extractOrphanNestedRequired(schemaJson: string): Record<
 export declare function extractRequiredAlternatives(
   schemaJson: string
 ): Record<string, { kind: 'oneOf' | 'anyOf'; arms: string[][] }>;
+export declare function extractOrphanRequiredAlternatives(
+  schemaJson: string
+): Record<string, { kind: 'oneOf' | 'anyOf'; arms: string[][] }>;
 export declare function extractPropertyShapes(schemaJson: string): Record<string, string>;
 export declare function extractPropertyTypes(schemaJson: string): {
   propertyTypes: Record<string, string>;
