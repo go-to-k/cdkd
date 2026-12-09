@@ -141,33 +141,28 @@ export function removedAttributeResets(
 }
 
 /**
- * On an update retrying `Attributes` an earlier failed update left unsettled
- * (go-to-k/cdkd#5380): the members that failed attempt WROTE
- * (`UpdateContext.unsettledItems`, recorded by `markAttempted` after each
- * resolved write, #5498) and that neither the record nor the template
- * declares, put back to the record's pre-deploy reading
- * (`UpdateContext.currentRecordObservedProperties`). Neither bag remembers
- * such a write (a member the failed template added, dropped again by this
- * one). A member the attempt never wrote is left alone, whatever the
- * snapshot says: it may have changed out of band since, and CloudFormation
- * never writes a member no template declares. One with no usable reading
- * sends nothing.
+ * The live `Attributes` block narrowed for the engine's unsettled convergence
+ * (`readUnsettled`, go-to-k/cdkd#5380/#5487): only the members the record or
+ * the template declares, plus those an earlier failed attempt WROTE
+ * (`attempted`, recorded by `markAttempted` after each resolved write, #5498).
+ * The convergence makes this the update's previous side, so a member on it
+ * that the template omits is reset like any removal: a member NO bag declares
+ * and no attempt wrote must stay off it, or the update would turn off a
+ * feature (enabled by default or out of band) nobody declared.
  */
-export function unsettledUndeclaredRestores(
-  previous: ReadonlyMap<string, boolean>,
-  desired: ReadonlyMap<string, boolean>,
-  attempted: ReadonlySet<string> | undefined,
-  currentRecordObserved: Readonly<Record<string, unknown>> | undefined
-): Array<[string, boolean]> {
-  const snapshot = currentRecordObserved?.['Attributes'];
-  if (attempted === undefined) return [];
-  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return [];
-  const writes: Array<[string, boolean]> = [];
-  for (const key of Object.keys(CONNECT_INSTANCE_ATTRIBUTE_TYPES)) {
-    if (!attempted.has(key) || previous.has(key) || desired.has(key)) continue;
-    if (!Object.hasOwn(snapshot, key)) continue;
-    const value = (snapshot as Record<string, unknown>)[key];
-    if (typeof value === 'boolean') writes.push([key, value]);
-  }
-  return writes;
+export function projectUnsettledAttributes(
+  live: unknown,
+  recorded: unknown,
+  desired: unknown,
+  attempted: ReadonlySet<string> | undefined
+): Record<string, unknown> {
+  if (live === null || typeof live !== 'object' || Array.isArray(live)) return {};
+  const declared = (block: unknown): Set<string> =>
+    block !== null && typeof block === 'object' && !Array.isArray(block)
+      ? new Set(Object.keys(block))
+      : new Set();
+  const keep = new Set([...declared(recorded), ...declared(desired), ...(attempted ?? [])]);
+  return Object.fromEntries(
+    Object.entries(live as Record<string, unknown>).filter(([key]) => keep.has(key))
+  );
 }

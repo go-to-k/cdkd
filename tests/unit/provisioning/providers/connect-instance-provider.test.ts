@@ -58,6 +58,7 @@ import { RESOURCE_NOT_FOUND } from '../../../../src/types/resource.js';
 import { createdBeforeFailure } from '../../../../src/provisioning/auxiliary-failure.js';
 import { isInterruptedWaitError } from '../../../../src/provisioning/interrupt-watch.js';
 import { isMarkedNotGone } from '../../../../src/provisioning/not-gone.js';
+import { settleUnsettledPrevious } from '../../../../src/deployment/unsettled-convergence.js';
 
 const TYPE = 'AWS::Connect::Instance';
 const ID = '11111111-2222-3333-4444-555555555555';
@@ -611,28 +612,67 @@ describe('ConnectInstanceProvider', () => {
       expect(markUnsettled).toHaveBeenCalledWith('Tags');
     });
 
-    describe('an unsettled Attributes retry', () => {
-      const both = baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } });
-      const snapshot = {
-        Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: false, ContactLens: false, EarlyMedia: '***' },
-      };
-      it.each([
-        ['puts back an undeclared member the failed attempt wrote', ['ContactflowLogs'], ['CONTACTFLOW_LOGS=false']],
-        ['leaves alone an undeclared member the attempt never wrote', undefined, []],
-        ['leaves alone one the attempt wrote with no usable reading', ['EarlyMedia'], []],
-        ['restores only the written one of two snapshot members', ['ContactLens'], ['CONTACT_LENS=false']],
-      ])('%s', async (_label, attempted, restored) => {
-        mockSend.mockResolvedValue({});
-        await provider.update('Inst', ARN, TYPE, both, both, {
-          unsettledProperties: new Set(['Attributes']),
-          ...(attempted && { unsettledItems: new Map([['Attributes', new Set(attempted)]]) }),
-          currentRecordObservedProperties: snapshot,
+    // The engine's convergence (#5380) makes the live read the previous side of an unsettled key.
+    describe('an unsettled Attributes retry, through the engine convergence', () => {
+      const allOn = Object.values(CONNECT_INSTANCE_ATTRIBUTE_TYPES).map((t) => ({ AttributeType: t, Value: 'true' }));
+      const desired = baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } });
+      async function retry(recorded: Record<string, unknown>, attempted?: string[]): Promise<string[]> {
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DescribeInstanceCommand) return Promise.resolve({ Instance: { Arn: ARN } });
+          if (cmd instanceof ListInstanceAttributesCommand) return Promise.resolve({ Attributes: allOn });
+          return Promise.resolve({});
         });
-        expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual([
+        const unsettledItems = attempted && new Map([['Attributes', new Set(attempted)]]);
+        const previous = await settleUnsettledPrevious({
+          provider,
+          physicalId: ARN,
+          logicalId: 'Inst',
+          resourceType: TYPE,
+          recordedProperties: recorded,
+          names: new Set(['Attributes']),
+          previous: recorded,
+          desired,
+          ...(unsettledItems && { attemptedItems: unsettledItems }),
+        });
+        mockSend.mockClear();
+        await provider.update('Inst', ARN, TYPE, desired, previous, {
+          unsettledProperties: new Set(['Attributes']),
+          ...(unsettledItems && { unsettledItems }),
+        });
+        return sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`);
+      }
+
+      it('resets no member that neither bag declares and no attempt wrote, though AWS reports all on', async () => {
+        expect(await retry(baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } }))).toEqual([
           'INBOUND_CALLS=true',
-          'OUTBOUND_CALLS=false',
-          ...restored,
+          'OUTBOUND_CALLS=true',
         ]);
+      });
+
+      it('resets a member the record declared and the template dropped', async () => {
+        expect(await retry(baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true, ContactLens: true } }))).toEqual([
+          'INBOUND_CALLS=true',
+          'OUTBOUND_CALLS=true',
+          'CONTACT_LENS=false',
+        ]);
+      });
+
+      it('resets a member only the failed attempt wrote, as a removal of what it declared', async () => {
+        expect(await retry(baseProps({ Attributes: { InboundCalls: true, OutboundCalls: true } }), ['ContactflowLogs'])).toEqual([
+          'INBOUND_CALLS=true',
+          'OUTBOUND_CALLS=true',
+          'CONTACTFLOW_LOGS=false',
+        ]);
+      });
+
+      it('reads every live member for a name set without Attributes', async () => {
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DescribeInstanceCommand) return Promise.resolve({ Instance: { Arn: ARN } });
+          if (cmd instanceof ListInstanceAttributesCommand) return Promise.resolve({ Attributes: allOn });
+          return Promise.resolve({});
+        });
+        const live = await provider.readUnsettled(ARN, 'Inst', TYPE, new Set(['Tags']), baseProps(), desired);
+        expect(Object.keys((live as Record<string, Record<string, unknown>>)['Attributes']!)).toHaveLength(14);
       });
 
       it('records each resolved write with markAttempted, and not a failed one', async () => {
@@ -644,7 +684,7 @@ describe('ConnectInstanceProvider', () => {
             ARN,
             TYPE,
             baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true, ContactLens: true } }),
-            both,
+            baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } }),
             { markAttempted }
           )
         ).rejects.toThrow();

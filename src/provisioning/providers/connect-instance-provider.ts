@@ -47,7 +47,7 @@ import {
   attributesFromList,
   readAttributes,
   removedAttributeResets,
-  unsettledUndeclaredRestores,
+  projectUnsettledAttributes,
 } from './connect-instance-attributes.js';
 import type {
   CreateContext,
@@ -702,18 +702,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
               safeMsg`${logicalId} (${resourceType}): the restored Attributes does not declare ${keys.join(', ')} and cdkd recorded no usable pre-deploy reading of it, so the value the failed deploy set stays. Declare it to set it.`
             )
         );
-    const toWrite = [
-      ...(unsettled ? desired : changed),
-      ...resets,
-      ...(unsettled && !partial
-        ? unsettledUndeclaredRestores(
-            previous,
-            desired,
-            context?.unsettledItems?.get('Attributes'),
-            context?.currentRecordObservedProperties
-          )
-        : []),
-    ];
+    const toWrite = [...(unsettled ? desired : changed), ...resets];
 
     const desiredTags = refuseMalformedDesiredTags(
       properties['Tags'],
@@ -896,6 +885,35 @@ export class ConnectInstanceProvider implements ResourceProvider {
       if (err instanceof ResourceNotFoundException) return RESOURCE_NOT_FOUND;
       throw err;
     }
+  }
+
+  /**
+   * go-to-k/cdkd#7901: the live values of unsettled `names`, with `Attributes`
+   * narrowed to the members the record, the template or a failed attempt
+   * names (`projectUnsettledAttributes`): the full readback would put every
+   * live member on the previous side, and each one the template omits would
+   * be reset to `false`.
+   */
+  async readUnsettled(
+    physicalId: string,
+    logicalId: string,
+    resourceType: string,
+    names: ReadonlySet<string>,
+    recordedProperties?: Record<string, unknown>,
+    desiredProperties?: Record<string, unknown>,
+    attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>
+  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
+    const live = await this.readCurrentState(physicalId, logicalId, resourceType);
+    if (live === RESOURCE_NOT_FOUND || live === undefined || !names.has('Attributes')) return live;
+    return {
+      ...live,
+      Attributes: projectUnsettledAttributes(
+        live['Attributes'],
+        recordedProperties?.['Attributes'],
+        desiredProperties?.['Attributes'],
+        attemptedItems?.get('Attributes')
+      ),
+    };
   }
 
   /**
