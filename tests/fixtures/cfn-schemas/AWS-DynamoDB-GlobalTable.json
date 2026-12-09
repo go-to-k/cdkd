@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::DynamoDB::GlobalTable",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "AttributeDefinitions",
@@ -1007,6 +1007,234 @@
     "VectorIndexes[].SearchSchema[].SearchSchemaElementType": [
       "HASH",
       "INLINE_FILTER"
+    ]
+  },
+  "closedObjectMembers": {
+    "AttributeDefinitions": [
+      "AttributeName",
+      "AttributeType"
+    ],
+    "GlobalSecondaryIndexes": [
+      "IndexName",
+      "KeySchema",
+      "Projection",
+      "ReadOnDemandThroughputSettings",
+      "ReadProvisionedThroughputSettings",
+      "WarmThroughput",
+      "WriteOnDemandThroughputSettings",
+      "WriteProvisionedThroughputSettings"
+    ],
+    "GlobalSecondaryIndexes.KeySchema": [
+      "AttributeName",
+      "KeyType"
+    ],
+    "GlobalSecondaryIndexes.Projection": [
+      "NonKeyAttributes",
+      "ProjectionType"
+    ],
+    "GlobalSecondaryIndexes.ReadOnDemandThroughputSettings": [
+      "MaxReadRequestUnits"
+    ],
+    "GlobalSecondaryIndexes.ReadProvisionedThroughputSettings": [
+      "ReadCapacityUnits"
+    ],
+    "GlobalSecondaryIndexes.WarmThroughput": [
+      "ReadUnitsPerSecond",
+      "WriteUnitsPerSecond"
+    ],
+    "GlobalSecondaryIndexes.WriteOnDemandThroughputSettings": [
+      "MaxWriteRequestUnits"
+    ],
+    "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings": [
+      "WriteCapacityAutoScalingSettings"
+    ],
+    "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings": [
+      "MaxCapacity",
+      "MinCapacity",
+      "SeedCapacity",
+      "TargetTrackingScalingPolicyConfiguration"
+    ],
+    "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration": [
+      "DisableScaleIn",
+      "ScaleInCooldown",
+      "ScaleOutCooldown",
+      "TargetValue"
+    ],
+    "GlobalTableWitnesses": [
+      "Region"
+    ],
+    "KeySchema": [
+      "AttributeName",
+      "KeyType"
+    ],
+    "LocalSecondaryIndexes": [
+      "IndexName",
+      "KeySchema",
+      "Projection"
+    ],
+    "LocalSecondaryIndexes.KeySchema": [
+      "AttributeName",
+      "KeyType"
+    ],
+    "LocalSecondaryIndexes.Projection": [
+      "NonKeyAttributes",
+      "ProjectionType"
+    ],
+    "ReadOnDemandThroughputSettings": [
+      "MaxReadRequestUnits"
+    ],
+    "ReadProvisionedThroughputSettings": [
+      "ReadCapacityUnits"
+    ],
+    "Replicas": [
+      "ContributorInsightsSpecification",
+      "DeletionProtectionEnabled",
+      "DisassociationProtectionEnabled",
+      "GlobalSecondaryIndexes",
+      "GlobalTableSettingsReplicationMode",
+      "KinesisStreamSpecification",
+      "PointInTimeRecoverySpecification",
+      "ReadOnDemandThroughputSettings",
+      "ReadProvisionedThroughputSettings",
+      "Region",
+      "ReplicaStreamSpecification",
+      "ResourcePolicy",
+      "SSESpecification",
+      "TableClass",
+      "Tags"
+    ],
+    "Replicas.ContributorInsightsSpecification": [
+      "Enabled",
+      "Mode"
+    ],
+    "Replicas.GlobalSecondaryIndexes": [
+      "ContributorInsightsSpecification",
+      "IndexName",
+      "ReadOnDemandThroughputSettings",
+      "ReadProvisionedThroughputSettings"
+    ],
+    "Replicas.GlobalSecondaryIndexes.ContributorInsightsSpecification": [
+      "Enabled",
+      "Mode"
+    ],
+    "Replicas.GlobalSecondaryIndexes.ReadOnDemandThroughputSettings": [
+      "MaxReadRequestUnits"
+    ],
+    "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings": [
+      "ReadCapacityAutoScalingSettings",
+      "ReadCapacityUnits"
+    ],
+    "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings": [
+      "MaxCapacity",
+      "MinCapacity",
+      "SeedCapacity",
+      "TargetTrackingScalingPolicyConfiguration"
+    ],
+    "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration": [
+      "DisableScaleIn",
+      "ScaleInCooldown",
+      "ScaleOutCooldown",
+      "TargetValue"
+    ],
+    "Replicas.KinesisStreamSpecification": [
+      "ApproximateCreationDateTimePrecision",
+      "StreamArn"
+    ],
+    "Replicas.PointInTimeRecoverySpecification": [
+      "PointInTimeRecoveryEnabled",
+      "RecoveryPeriodInDays"
+    ],
+    "Replicas.ReadOnDemandThroughputSettings": [
+      "MaxReadRequestUnits"
+    ],
+    "Replicas.ReadProvisionedThroughputSettings": [
+      "ReadCapacityAutoScalingSettings",
+      "ReadCapacityUnits"
+    ],
+    "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings": [
+      "MaxCapacity",
+      "MinCapacity",
+      "SeedCapacity",
+      "TargetTrackingScalingPolicyConfiguration"
+    ],
+    "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration": [
+      "DisableScaleIn",
+      "ScaleInCooldown",
+      "ScaleOutCooldown",
+      "TargetValue"
+    ],
+    "Replicas.ReplicaStreamSpecification": [
+      "ResourcePolicy",
+      "Tags"
+    ],
+    "Replicas.ReplicaStreamSpecification.ResourcePolicy": [
+      "PolicyDocument"
+    ],
+    "Replicas.ReplicaStreamSpecification.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Replicas.ResourcePolicy": [
+      "PolicyDocument"
+    ],
+    "Replicas.SSESpecification": [
+      "KMSMasterKeyId"
+    ],
+    "Replicas.Tags": [
+      "Key",
+      "Value"
+    ],
+    "SSESpecification": [
+      "SSEEnabled",
+      "SSEType"
+    ],
+    "StreamSpecification": [
+      "StreamViewType"
+    ],
+    "TimeToLiveSpecification": [
+      "AttributeName",
+      "Enabled"
+    ],
+    "VectorIndexes": [
+      "Dimensions",
+      "DistanceFunction",
+      "IndexName",
+      "Projection",
+      "SearchSchema",
+      "VectorAttribute"
+    ],
+    "VectorIndexes.Projection": [
+      "NonKeyAttributes",
+      "ProjectionType"
+    ],
+    "VectorIndexes.SearchSchema": [
+      "AttributeName",
+      "SearchSchemaElementType"
+    ],
+    "VectorIndexes.VectorAttribute": [
+      "AttributeName"
+    ],
+    "WarmThroughput": [
+      "ReadUnitsPerSecond",
+      "WriteUnitsPerSecond"
+    ],
+    "WriteOnDemandThroughputSettings": [
+      "MaxWriteRequestUnits"
+    ],
+    "WriteProvisionedThroughputSettings": [
+      "WriteCapacityAutoScalingSettings"
+    ],
+    "WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings": [
+      "MaxCapacity",
+      "MinCapacity",
+      "SeedCapacity",
+      "TargetTrackingScalingPolicyConfiguration"
+    ],
+    "WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration": [
+      "DisableScaleIn",
+      "ScaleInCooldown",
+      "ScaleOutCooldown",
+      "TargetValue"
     ]
   }
 }

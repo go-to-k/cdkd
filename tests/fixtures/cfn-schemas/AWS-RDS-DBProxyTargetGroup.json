@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::RDS::DBProxyTargetGroup",
-  "generatedAt": "2026-09-29",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ConnectionPoolConfigurationInfo",
     "DBClusterIdentifiers",
@@ -121,6 +121,19 @@
   "propertyEnums": {
     "TargetGroupName": [
       "default"
+    ]
+  },
+  "closedObjectMembers": {
+    "ConnectionPoolConfigurationInfo": [
+      "ConnectionBorrowTimeout",
+      "InitQuery",
+      "MaxConnectionsPercent",
+      "MaxIdleConnectionsPercent",
+      "SessionPinningFilters"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

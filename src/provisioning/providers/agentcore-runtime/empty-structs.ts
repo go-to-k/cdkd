@@ -14,8 +14,10 @@
  * The population is every object struct of the type's schema with no
  * `required` member; a struct with one is refused before any call by
  * `nested-required.ts` (`AWS::BedrockAgentCore::Runtime` is in
- * `CFN_ENFORCED_TYPES`). `agentcore-runtime-empty-struct-verdicts-7921.test.ts`
- * derives that population from the schema fixture, requires one row here for
+ * `CFN_ENFORCED_TYPES`; the `PrivateEndpoint` arm structs are listed in its
+ * `UNCAPTURED_NESTED_REQUIRED`, #7950).
+ * `agentcore-runtime-empty-struct-verdicts-7921.test.ts` derives that
+ * population from `enforcedNestedRequired()`, requires one row here for
  * each struct, and drives `{}` through `create()` and `update()` for every
  * row, so a struct the schema adds later, or a builder that starts dropping
  * one, fails it.
@@ -84,15 +86,7 @@ const VERDICT_ROWS = [
     { kind: 'forward', evidence: UNMEASURED },
   ],
   [
-    'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource',
-    { kind: 'forward', evidence: UNMEASURED },
-  ],
-  [
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource.Tags',
-    { kind: 'forward', evidence: UNMEASURED },
-  ],
-  [
-    'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.SelfManagedLatticeResource',
     { kind: 'forward', evidence: UNMEASURED },
   ],
   [
@@ -100,15 +94,7 @@ const VERDICT_ROWS = [
     { kind: 'forward', evidence: UNMEASURED },
   ],
   [
-    'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[].PrivateEndpoint.ManagedVpcResource',
-    { kind: 'forward', evidence: UNMEASURED },
-  ],
-  [
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[].PrivateEndpoint.ManagedVpcResource.Tags',
-    { kind: 'forward', evidence: UNMEASURED },
-  ],
-  [
-    'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides[].PrivateEndpoint.SelfManagedLatticeResource',
     { kind: 'forward', evidence: UNMEASURED },
   ],
   [

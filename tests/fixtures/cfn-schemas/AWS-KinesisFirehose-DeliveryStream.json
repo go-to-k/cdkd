@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::KinesisFirehose::DeliveryStream",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AmazonOpenSearchServerlessDestinationConfiguration",
     "AmazonopensearchserviceDestinationConfiguration",
@@ -2962,6 +2962,861 @@
     ],
     "SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig": [
       "NoEncryption"
+    ]
+  },
+  "closedObjectMembers": {
+    "AmazonOpenSearchServerlessDestinationConfiguration": [
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CollectionEndpoint",
+      "IndexName",
+      "ProcessingConfiguration",
+      "RetryOptions",
+      "RoleARN",
+      "S3BackupMode",
+      "S3Configuration",
+      "VpcConfiguration"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration": [
+      "RoleARN",
+      "SecurityGroupIds",
+      "SubnetIds"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration": [
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "ClusterEndpoint",
+      "DocumentIdOptions",
+      "DomainARN",
+      "IndexName",
+      "IndexRotationPeriod",
+      "ProcessingConfiguration",
+      "RetryOptions",
+      "RoleARN",
+      "S3BackupMode",
+      "S3Configuration",
+      "TypeName",
+      "VpcConfiguration"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.DocumentIdOptions": [
+      "DefaultDocumentIdFormat"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "AmazonopensearchserviceDestinationConfiguration.VpcConfiguration": [
+      "RoleARN",
+      "SecurityGroupIds",
+      "SubnetIds"
+    ],
+    "DatabaseSourceConfiguration": [
+      "Columns",
+      "DatabaseSourceAuthenticationConfiguration",
+      "DatabaseSourceVPCConfiguration",
+      "Databases",
+      "Digest",
+      "Endpoint",
+      "Port",
+      "PublicCertificate",
+      "SSLMode",
+      "SnapshotWatermarkTable",
+      "SurrogateKeys",
+      "Tables",
+      "Type"
+    ],
+    "DatabaseSourceConfiguration.Columns": [
+      "Exclude",
+      "Include"
+    ],
+    "DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration": [
+      "SecretsManagerConfiguration"
+    ],
+    "DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration.SecretsManagerConfiguration": [
+      "Enabled",
+      "RoleARN",
+      "SecretARN"
+    ],
+    "DatabaseSourceConfiguration.DatabaseSourceVPCConfiguration": [
+      "VpcEndpointServiceName"
+    ],
+    "DatabaseSourceConfiguration.Databases": [
+      "Exclude",
+      "Include"
+    ],
+    "DatabaseSourceConfiguration.Tables": [
+      "Exclude",
+      "Include"
+    ],
+    "DeliveryStreamEncryptionConfigurationInput": [
+      "KeyARN",
+      "KeyType"
+    ],
+    "DirectPutSourceConfiguration": [
+      "ThroughputHintInMBs"
+    ],
+    "ElasticsearchDestinationConfiguration": [
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "ClusterEndpoint",
+      "DocumentIdOptions",
+      "DomainARN",
+      "IndexName",
+      "IndexRotationPeriod",
+      "ProcessingConfiguration",
+      "RetryOptions",
+      "RoleARN",
+      "S3BackupMode",
+      "S3Configuration",
+      "TypeName",
+      "VpcConfiguration"
+    ],
+    "ElasticsearchDestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "ElasticsearchDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "ElasticsearchDestinationConfiguration.DocumentIdOptions": [
+      "DefaultDocumentIdFormat"
+    ],
+    "ElasticsearchDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "ElasticsearchDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "ElasticsearchDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "ElasticsearchDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "ElasticsearchDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "ElasticsearchDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "ElasticsearchDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "ElasticsearchDestinationConfiguration.VpcConfiguration": [
+      "RoleARN",
+      "SecurityGroupIds",
+      "SubnetIds"
+    ],
+    "ExtendedS3DestinationConfiguration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "CustomTimeZone",
+      "DataFormatConversionConfiguration",
+      "DynamicPartitioningConfiguration",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "FileExtension",
+      "Prefix",
+      "ProcessingConfiguration",
+      "RoleARN",
+      "S3BackupConfiguration",
+      "S3BackupMode"
+    ],
+    "ExtendedS3DestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "ExtendedS3DestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration": [
+      "Enabled",
+      "InputFormatConfiguration",
+      "OutputFormatConfiguration",
+      "SchemaConfiguration"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration": [
+      "Deserializer"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer": [
+      "HiveJsonSerDe",
+      "OpenXJsonSerDe"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer.HiveJsonSerDe": [
+      "TimestampFormats"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer.OpenXJsonSerDe": [
+      "CaseInsensitive",
+      "ColumnToJsonKeyMappings",
+      "ConvertDotsInJsonKeysToUnderscores"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration": [
+      "Serializer"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer": [
+      "OrcSerDe",
+      "ParquetSerDe"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe": [
+      "BlockSizeBytes",
+      "BloomFilterColumns",
+      "BloomFilterFalsePositiveProbability",
+      "Compression",
+      "DictionaryKeyThreshold",
+      "EnablePadding",
+      "FormatVersion",
+      "PaddingTolerance",
+      "RowIndexStride",
+      "StripeSizeBytes"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.ParquetSerDe": [
+      "BlockSizeBytes",
+      "Compression",
+      "EnableDictionaryCompression",
+      "MaxPaddingBytes",
+      "PageSizeBytes",
+      "WriterVersion"
+    ],
+    "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration": [
+      "CatalogId",
+      "DatabaseName",
+      "Region",
+      "RoleARN",
+      "TableName",
+      "VersionId"
+    ],
+    "ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration": [
+      "Enabled",
+      "RetryOptions"
+    ],
+    "ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "ExtendedS3DestinationConfiguration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "ExtendedS3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "ExtendedS3DestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "ExtendedS3DestinationConfiguration.S3BackupConfiguration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "ExtendedS3DestinationConfiguration.S3BackupConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "ExtendedS3DestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "ExtendedS3DestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "ExtendedS3DestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "HttpEndpointDestinationConfiguration": [
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "EndpointConfiguration",
+      "ProcessingConfiguration",
+      "RequestConfiguration",
+      "RetryOptions",
+      "RoleARN",
+      "S3BackupMode",
+      "S3Configuration",
+      "SecretsManagerConfiguration"
+    ],
+    "HttpEndpointDestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "HttpEndpointDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "HttpEndpointDestinationConfiguration.EndpointConfiguration": [
+      "AccessKey",
+      "Name",
+      "Url"
+    ],
+    "HttpEndpointDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "HttpEndpointDestinationConfiguration.RequestConfiguration": [
+      "CommonAttributes",
+      "ContentEncoding"
+    ],
+    "HttpEndpointDestinationConfiguration.RequestConfiguration.CommonAttributes": [
+      "AttributeName",
+      "AttributeValue"
+    ],
+    "HttpEndpointDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "HttpEndpointDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "HttpEndpointDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "HttpEndpointDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "HttpEndpointDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "HttpEndpointDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "HttpEndpointDestinationConfiguration.SecretsManagerConfiguration": [
+      "Enabled",
+      "RoleARN",
+      "SecretARN"
+    ],
+    "IcebergDestinationConfiguration": [
+      "AppendOnly",
+      "BufferingHints",
+      "CatalogConfiguration",
+      "CloudWatchLoggingOptions",
+      "DestinationTableConfigurationList",
+      "ProcessingConfiguration",
+      "RetryOptions",
+      "RoleARN",
+      "S3Configuration",
+      "SchemaEvolutionConfiguration",
+      "TableCreationConfiguration",
+      "s3BackupMode"
+    ],
+    "IcebergDestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "IcebergDestinationConfiguration.CatalogConfiguration": [
+      "CatalogArn",
+      "WarehouseLocation"
+    ],
+    "IcebergDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "IcebergDestinationConfiguration.DestinationTableConfigurationList": [
+      "DestinationDatabaseName",
+      "DestinationTableName",
+      "PartitionSpec",
+      "S3ErrorOutputPrefix",
+      "UniqueKeys"
+    ],
+    "IcebergDestinationConfiguration.DestinationTableConfigurationList.PartitionSpec": [
+      "Identity"
+    ],
+    "IcebergDestinationConfiguration.DestinationTableConfigurationList.PartitionSpec.Identity": [
+      "SourceName"
+    ],
+    "IcebergDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "IcebergDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "IcebergDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "IcebergDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "IcebergDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "IcebergDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "IcebergDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "IcebergDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "IcebergDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "IcebergDestinationConfiguration.SchemaEvolutionConfiguration": [
+      "Enabled"
+    ],
+    "IcebergDestinationConfiguration.TableCreationConfiguration": [
+      "Enabled"
+    ],
+    "KinesisStreamSourceConfiguration": [
+      "KinesisStreamARN",
+      "RoleARN"
+    ],
+    "MSKSourceConfiguration": [
+      "AuthenticationConfiguration",
+      "MSKClusterARN",
+      "ReadFromTimestamp",
+      "TopicName"
+    ],
+    "MSKSourceConfiguration.AuthenticationConfiguration": [
+      "Connectivity",
+      "RoleARN"
+    ],
+    "RedshiftDestinationConfiguration": [
+      "CloudWatchLoggingOptions",
+      "ClusterJDBCURL",
+      "CopyCommand",
+      "Password",
+      "ProcessingConfiguration",
+      "RetryOptions",
+      "RoleARN",
+      "S3BackupConfiguration",
+      "S3BackupMode",
+      "S3Configuration",
+      "SecretsManagerConfiguration",
+      "Username"
+    ],
+    "RedshiftDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "RedshiftDestinationConfiguration.CopyCommand": [
+      "CopyOptions",
+      "DataTableColumns",
+      "DataTableName"
+    ],
+    "RedshiftDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "RedshiftDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "RedshiftDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "RedshiftDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "RedshiftDestinationConfiguration.S3BackupConfiguration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "RedshiftDestinationConfiguration.S3BackupConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "RedshiftDestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "RedshiftDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "RedshiftDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "RedshiftDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "RedshiftDestinationConfiguration.SecretsManagerConfiguration": [
+      "Enabled",
+      "RoleARN",
+      "SecretARN"
+    ],
+    "S3DestinationConfiguration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "S3DestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "S3DestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "S3DestinationConfiguration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "S3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "SnowflakeDestinationConfiguration": [
+      "AccountUrl",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "ContentColumnName",
+      "DataLoadingOption",
+      "Database",
+      "KeyPassphrase",
+      "MetaDataColumnName",
+      "PrivateKey",
+      "ProcessingConfiguration",
+      "RetryOptions",
+      "RoleARN",
+      "S3BackupMode",
+      "S3Configuration",
+      "Schema",
+      "SecretsManagerConfiguration",
+      "SnowflakeRoleConfiguration",
+      "SnowflakeVpcConfiguration",
+      "Table",
+      "User"
+    ],
+    "SnowflakeDestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "SnowflakeDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "SnowflakeDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "SnowflakeDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "SnowflakeDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "SnowflakeDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "SnowflakeDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "SnowflakeDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "SnowflakeDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "SnowflakeDestinationConfiguration.SecretsManagerConfiguration": [
+      "Enabled",
+      "RoleARN",
+      "SecretARN"
+    ],
+    "SnowflakeDestinationConfiguration.SnowflakeRoleConfiguration": [
+      "Enabled",
+      "SnowflakeRole"
+    ],
+    "SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration": [
+      "PrivateLinkVpceId"
+    ],
+    "SplunkDestinationConfiguration": [
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "HECAcknowledgmentTimeoutInSeconds",
+      "HECEndpoint",
+      "HECEndpointType",
+      "HECToken",
+      "ProcessingConfiguration",
+      "RetryOptions",
+      "S3BackupMode",
+      "S3Configuration",
+      "SecretsManagerConfiguration"
+    ],
+    "SplunkDestinationConfiguration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "SplunkDestinationConfiguration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "SplunkDestinationConfiguration.ProcessingConfiguration": [
+      "Enabled",
+      "Processors"
+    ],
+    "SplunkDestinationConfiguration.ProcessingConfiguration.Processors": [
+      "Parameters",
+      "Type"
+    ],
+    "SplunkDestinationConfiguration.ProcessingConfiguration.Processors.Parameters": [
+      "ParameterName",
+      "ParameterValue"
+    ],
+    "SplunkDestinationConfiguration.RetryOptions": [
+      "DurationInSeconds"
+    ],
+    "SplunkDestinationConfiguration.S3Configuration": [
+      "BucketARN",
+      "BufferingHints",
+      "CloudWatchLoggingOptions",
+      "CompressionFormat",
+      "EncryptionConfiguration",
+      "ErrorOutputPrefix",
+      "Prefix",
+      "RoleARN"
+    ],
+    "SplunkDestinationConfiguration.S3Configuration.BufferingHints": [
+      "IntervalInSeconds",
+      "SizeInMBs"
+    ],
+    "SplunkDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions": [
+      "Enabled",
+      "LogGroupName",
+      "LogStreamName"
+    ],
+    "SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration": [
+      "KMSEncryptionConfig",
+      "NoEncryptionConfig"
+    ],
+    "SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig": [
+      "AWSKMSKeyARN"
+    ],
+    "SplunkDestinationConfiguration.SecretsManagerConfiguration": [
+      "Enabled",
+      "RoleARN",
+      "SecretARN"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

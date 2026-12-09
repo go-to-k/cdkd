@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Pipes::Pipe",
-  "generatedAt": "2026-10-02",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "CreationTime",
@@ -1536,6 +1536,336 @@
     "TargetParameters.TimestreamParameters.TimeFieldType": [
       "EPOCH",
       "TIMESTAMP_FORMAT"
+    ]
+  },
+  "closedObjectMembers": {
+    "EnrichmentParameters": [
+      "HttpParameters",
+      "InputTemplate"
+    ],
+    "EnrichmentParameters.HttpParameters": [
+      "HeaderParameters",
+      "PathParameterValues",
+      "QueryStringParameters"
+    ],
+    "LogConfiguration": [
+      "CloudwatchLogsLogDestination",
+      "FirehoseLogDestination",
+      "IncludeExecutionData",
+      "Level",
+      "S3LogDestination"
+    ],
+    "LogConfiguration.CloudwatchLogsLogDestination": [
+      "LogGroupArn"
+    ],
+    "LogConfiguration.FirehoseLogDestination": [
+      "DeliveryStreamArn"
+    ],
+    "LogConfiguration.S3LogDestination": [
+      "BucketName",
+      "BucketOwner",
+      "OutputFormat",
+      "Prefix"
+    ],
+    "SourceParameters": [
+      "ActiveMQBrokerParameters",
+      "DynamoDBStreamParameters",
+      "FilterCriteria",
+      "KinesisStreamParameters",
+      "ManagedStreamingKafkaParameters",
+      "RabbitMQBrokerParameters",
+      "SelfManagedKafkaParameters",
+      "SqsQueueParameters"
+    ],
+    "SourceParameters.ActiveMQBrokerParameters": [
+      "BatchSize",
+      "Credentials",
+      "MaximumBatchingWindowInSeconds",
+      "QueueName"
+    ],
+    "SourceParameters.ActiveMQBrokerParameters.Credentials": [
+      "BasicAuth"
+    ],
+    "SourceParameters.DynamoDBStreamParameters": [
+      "BatchSize",
+      "DeadLetterConfig",
+      "MaximumBatchingWindowInSeconds",
+      "MaximumRecordAgeInSeconds",
+      "MaximumRetryAttempts",
+      "OnPartialBatchItemFailure",
+      "ParallelizationFactor",
+      "StartingPosition"
+    ],
+    "SourceParameters.DynamoDBStreamParameters.DeadLetterConfig": [
+      "Arn"
+    ],
+    "SourceParameters.FilterCriteria": [
+      "Filters"
+    ],
+    "SourceParameters.FilterCriteria.Filters": [
+      "Pattern"
+    ],
+    "SourceParameters.KinesisStreamParameters": [
+      "BatchSize",
+      "DeadLetterConfig",
+      "MaximumBatchingWindowInSeconds",
+      "MaximumRecordAgeInSeconds",
+      "MaximumRetryAttempts",
+      "OnPartialBatchItemFailure",
+      "ParallelizationFactor",
+      "StartingPosition",
+      "StartingPositionTimestamp"
+    ],
+    "SourceParameters.KinesisStreamParameters.DeadLetterConfig": [
+      "Arn"
+    ],
+    "SourceParameters.ManagedStreamingKafkaParameters": [
+      "BatchSize",
+      "ConsumerGroupID",
+      "Credentials",
+      "MaximumBatchingWindowInSeconds",
+      "StartingPosition",
+      "TopicName"
+    ],
+    "SourceParameters.ManagedStreamingKafkaParameters.Credentials": [
+      "ClientCertificateTlsAuth",
+      "SaslScram512Auth"
+    ],
+    "SourceParameters.RabbitMQBrokerParameters": [
+      "BatchSize",
+      "Credentials",
+      "MaximumBatchingWindowInSeconds",
+      "QueueName",
+      "VirtualHost"
+    ],
+    "SourceParameters.RabbitMQBrokerParameters.Credentials": [
+      "BasicAuth"
+    ],
+    "SourceParameters.SelfManagedKafkaParameters": [
+      "AdditionalBootstrapServers",
+      "BatchSize",
+      "ConsumerGroupID",
+      "Credentials",
+      "MaximumBatchingWindowInSeconds",
+      "ServerRootCaCertificate",
+      "StartingPosition",
+      "TopicName",
+      "Vpc"
+    ],
+    "SourceParameters.SelfManagedKafkaParameters.Credentials": [
+      "BasicAuth",
+      "ClientCertificateTlsAuth",
+      "SaslScram256Auth",
+      "SaslScram512Auth"
+    ],
+    "SourceParameters.SelfManagedKafkaParameters.Vpc": [
+      "SecurityGroup",
+      "Subnets"
+    ],
+    "SourceParameters.SqsQueueParameters": [
+      "BatchSize",
+      "MaximumBatchingWindowInSeconds"
+    ],
+    "TargetParameters": [
+      "BatchJobParameters",
+      "CloudWatchLogsParameters",
+      "EcsTaskParameters",
+      "EventBridgeEventBusParameters",
+      "HttpParameters",
+      "InputTemplate",
+      "KinesisStreamParameters",
+      "LambdaFunctionParameters",
+      "RedshiftDataParameters",
+      "SageMakerPipelineParameters",
+      "SqsQueueParameters",
+      "StepFunctionStateMachineParameters",
+      "TimestreamParameters"
+    ],
+    "TargetParameters.BatchJobParameters": [
+      "ArrayProperties",
+      "ContainerOverrides",
+      "DependsOn",
+      "JobDefinition",
+      "JobName",
+      "Parameters",
+      "RetryStrategy"
+    ],
+    "TargetParameters.BatchJobParameters.ArrayProperties": [
+      "Size"
+    ],
+    "TargetParameters.BatchJobParameters.ContainerOverrides": [
+      "Command",
+      "Environment",
+      "InstanceType",
+      "ResourceRequirements"
+    ],
+    "TargetParameters.BatchJobParameters.ContainerOverrides.Environment": [
+      "Name",
+      "Value"
+    ],
+    "TargetParameters.BatchJobParameters.ContainerOverrides.ResourceRequirements": [
+      "Type",
+      "Value"
+    ],
+    "TargetParameters.BatchJobParameters.DependsOn": [
+      "JobId",
+      "Type"
+    ],
+    "TargetParameters.BatchJobParameters.RetryStrategy": [
+      "Attempts"
+    ],
+    "TargetParameters.CloudWatchLogsParameters": [
+      "LogStreamName",
+      "Timestamp"
+    ],
+    "TargetParameters.EcsTaskParameters": [
+      "CapacityProviderStrategy",
+      "EnableECSManagedTags",
+      "EnableExecuteCommand",
+      "Group",
+      "LaunchType",
+      "NetworkConfiguration",
+      "Overrides",
+      "PlacementConstraints",
+      "PlacementStrategy",
+      "PlatformVersion",
+      "PropagateTags",
+      "ReferenceId",
+      "Tags",
+      "TaskCount",
+      "TaskDefinitionArn"
+    ],
+    "TargetParameters.EcsTaskParameters.CapacityProviderStrategy": [
+      "Base",
+      "CapacityProvider",
+      "Weight"
+    ],
+    "TargetParameters.EcsTaskParameters.NetworkConfiguration": [
+      "AwsvpcConfiguration"
+    ],
+    "TargetParameters.EcsTaskParameters.NetworkConfiguration.AwsvpcConfiguration": [
+      "AssignPublicIp",
+      "SecurityGroups",
+      "Subnets"
+    ],
+    "TargetParameters.EcsTaskParameters.Overrides": [
+      "ContainerOverrides",
+      "Cpu",
+      "EphemeralStorage",
+      "ExecutionRoleArn",
+      "InferenceAcceleratorOverrides",
+      "Memory",
+      "TaskRoleArn"
+    ],
+    "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides": [
+      "Command",
+      "Cpu",
+      "Environment",
+      "EnvironmentFiles",
+      "Memory",
+      "MemoryReservation",
+      "Name",
+      "ResourceRequirements"
+    ],
+    "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Environment": [
+      "Name",
+      "Value"
+    ],
+    "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.EnvironmentFiles": [
+      "Type",
+      "Value"
+    ],
+    "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.ResourceRequirements": [
+      "Type",
+      "Value"
+    ],
+    "TargetParameters.EcsTaskParameters.Overrides.EphemeralStorage": [
+      "SizeInGiB"
+    ],
+    "TargetParameters.EcsTaskParameters.Overrides.InferenceAcceleratorOverrides": [
+      "DeviceName",
+      "DeviceType"
+    ],
+    "TargetParameters.EcsTaskParameters.PlacementConstraints": [
+      "Expression",
+      "Type"
+    ],
+    "TargetParameters.EcsTaskParameters.PlacementStrategy": [
+      "Field",
+      "Type"
+    ],
+    "TargetParameters.EcsTaskParameters.Tags": [
+      "Key",
+      "Value"
+    ],
+    "TargetParameters.EventBridgeEventBusParameters": [
+      "DetailType",
+      "EndpointId",
+      "Resources",
+      "Source",
+      "Time"
+    ],
+    "TargetParameters.HttpParameters": [
+      "HeaderParameters",
+      "PathParameterValues",
+      "QueryStringParameters"
+    ],
+    "TargetParameters.KinesisStreamParameters": [
+      "PartitionKey"
+    ],
+    "TargetParameters.LambdaFunctionParameters": [
+      "InvocationType"
+    ],
+    "TargetParameters.RedshiftDataParameters": [
+      "Database",
+      "DbUser",
+      "SecretManagerArn",
+      "Sqls",
+      "StatementName",
+      "WithEvent"
+    ],
+    "TargetParameters.SageMakerPipelineParameters": [
+      "PipelineParameterList"
+    ],
+    "TargetParameters.SageMakerPipelineParameters.PipelineParameterList": [
+      "Name",
+      "Value"
+    ],
+    "TargetParameters.SqsQueueParameters": [
+      "MessageDeduplicationId",
+      "MessageGroupId"
+    ],
+    "TargetParameters.StepFunctionStateMachineParameters": [
+      "InvocationType"
+    ],
+    "TargetParameters.TimestreamParameters": [
+      "DimensionMappings",
+      "EpochTimeUnit",
+      "MultiMeasureMappings",
+      "SingleMeasureMappings",
+      "TimeFieldType",
+      "TimeValue",
+      "TimestampFormat",
+      "VersionValue"
+    ],
+    "TargetParameters.TimestreamParameters.DimensionMappings": [
+      "DimensionName",
+      "DimensionValue",
+      "DimensionValueType"
+    ],
+    "TargetParameters.TimestreamParameters.MultiMeasureMappings": [
+      "MultiMeasureAttributeMappings",
+      "MultiMeasureName"
+    ],
+    "TargetParameters.TimestreamParameters.MultiMeasureMappings.MultiMeasureAttributeMappings": [
+      "MeasureValue",
+      "MeasureValueType",
+      "MultiMeasureAttributeName"
+    ],
+    "TargetParameters.TimestreamParameters.SingleMeasureMappings": [
+      "MeasureName",
+      "MeasureValue",
+      "MeasureValueType"
     ]
   }
 }

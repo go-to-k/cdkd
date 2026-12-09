@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EC2::VPC",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CidrBlock",
     "CidrBlockAssociations",
@@ -300,6 +300,70 @@
     "VpcEncryptionControl.VpcPeeringExclusion": [
       "disable",
       "enable"
+    ]
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "VpcEncryptionControl": [
+      "EgressOnlyInternetGatewayExclusion",
+      "ElasticFileSystemExclusion",
+      "InternetGatewayExclusion",
+      "LambdaExclusion",
+      "Mode",
+      "NatGatewayExclusion",
+      "ResourceExclusions",
+      "State",
+      "StateMessage",
+      "VirtualPrivateGatewayExclusion",
+      "VpcEncryptionControlId",
+      "VpcId",
+      "VpcLatticeExclusion",
+      "VpcPeeringExclusion"
+    ],
+    "VpcEncryptionControl.ResourceExclusions": [
+      "EgressOnlyInternetGateway",
+      "ElasticFileSystem",
+      "InternetGateway",
+      "Lambda",
+      "NatGateway",
+      "VirtualPrivateGateway",
+      "VpcLattice",
+      "VpcPeering"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.EgressOnlyInternetGateway": [
+      "State",
+      "StateMessage"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.ElasticFileSystem": [
+      "State",
+      "StateMessage"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.InternetGateway": [
+      "State",
+      "StateMessage"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.Lambda": [
+      "State",
+      "StateMessage"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.NatGateway": [
+      "State",
+      "StateMessage"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.VirtualPrivateGateway": [
+      "State",
+      "StateMessage"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.VpcLattice": [
+      "State",
+      "StateMessage"
+    ],
+    "VpcEncryptionControl.ResourceExclusions.VpcPeering": [
+      "State",
+      "StateMessage"
     ]
   }
 }

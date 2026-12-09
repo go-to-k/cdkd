@@ -57,7 +57,10 @@ import {
   type EmptyStruct,
   S3_EMPTY_STRUCT_VERDICTS,
 } from '../../../src/provisioning/providers/s3-bucket/empty-structs.js';
-import { CFN_ENFORCED_TYPES } from '../../../src/provisioning/nested-required.js';
+import {
+  CFN_ENFORCED_TYPES,
+  enforcedNestedRequired,
+} from '../../../src/provisioning/nested-required.js';
 
 const RESOURCE_TYPE = 'AWS::S3::Bucket';
 const BUCKET = 'bucket-7868';
@@ -331,7 +334,7 @@ describe('the population is every required-free object struct of the schema', ()
     // nested-required.ts's, which runs only for CFN_ENFORCED_TYPES.
     expect(CFN_ENFORCED_TYPES.has(RESOURCE_TYPE)).toBe(true);
     const derived = Object.entries(schema.propertyShapes)
-      .filter(([path, shape]) => shape === 'object' && !schema.nestedRequired[path.replaceAll('[]', '')])
+      .filter(([path, shape]) => shape === 'object' && !enforcedNestedRequired(RESOURCE_TYPE)?.has(path.replaceAll('[]', '')))
       .map(([path]) => path)
       .sort();
     // A literal floor, so an emptied fixture cannot pass with no rows.

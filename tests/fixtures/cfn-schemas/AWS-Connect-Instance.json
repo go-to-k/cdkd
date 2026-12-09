@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Connect::Instance",
-  "generatedAt": "2026-11-24",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "Attributes",
@@ -185,6 +185,28 @@
       "ACTIVE",
       "CREATION_FAILED",
       "CREATION_IN_PROGRESS"
+    ]
+  },
+  "closedObjectMembers": {
+    "Attributes": [
+      "AutoMuteAgentOnHold",
+      "AutoResolveBestVoices",
+      "ContactLens",
+      "ContactflowLogs",
+      "EarlyMedia",
+      "EnhancedChatMonitoring",
+      "EnhancedContactMonitoring",
+      "HighVolumeOutBound",
+      "InboundCalls",
+      "MessageStreaming",
+      "MultiPartyChatConference",
+      "MultiPartyConference",
+      "OutboundCalls",
+      "UseCustomTTSVoices"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

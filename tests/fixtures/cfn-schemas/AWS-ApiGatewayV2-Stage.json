@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGatewayV2::Stage",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AccessLogSettings",
     "ApiId",
@@ -115,5 +115,18 @@
     "StageName": "string",
     "StageVariables": "object",
     "Tags": "object"
+  },
+  "closedObjectMembers": {
+    "AccessLogSettings": [
+      "DestinationArn",
+      "Format"
+    ],
+    "DefaultRouteSettings": [
+      "DataTraceEnabled",
+      "DetailedMetricsEnabled",
+      "LoggingLevel",
+      "ThrottlingBurstLimit",
+      "ThrottlingRateLimit"
+    ]
   }
 }

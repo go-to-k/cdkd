@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Lambda::Url",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AuthType",
     "Cors",
@@ -117,6 +117,16 @@
     "InvokeMode": [
       "BUFFERED",
       "RESPONSE_STREAM"
+    ]
+  },
+  "closedObjectMembers": {
+    "Cors": [
+      "AllowCredentials",
+      "AllowHeaders",
+      "AllowMethods",
+      "AllowOrigins",
+      "ExposeHeaders",
+      "MaxAge"
     ]
   }
 }

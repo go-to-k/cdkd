@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Lambda::MicrovmImage",
-  "generatedAt": "2026-11-05",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AdditionalOsCapabilities",
     "BaseImageArn",
@@ -364,6 +364,54 @@
       "UPDATED",
       "UPDATE_FAILED",
       "UPDATING"
+    ]
+  },
+  "closedObjectMembers": {
+    "CodeArtifact": [
+      "Uri"
+    ],
+    "CpuConfigurations": [
+      "Architecture"
+    ],
+    "EnvironmentVariables": [
+      "Key",
+      "Value"
+    ],
+    "Hooks": [
+      "MicrovmHooks",
+      "MicrovmImageHooks",
+      "Port"
+    ],
+    "Hooks.MicrovmHooks": [
+      "Resume",
+      "ResumeTimeoutInSeconds",
+      "Run",
+      "RunTimeoutInSeconds",
+      "Suspend",
+      "SuspendTimeoutInSeconds",
+      "Terminate",
+      "TerminateTimeoutInSeconds"
+    ],
+    "Hooks.MicrovmImageHooks": [
+      "Ready",
+      "ReadyTimeoutInSeconds",
+      "Validate",
+      "ValidateTimeoutInSeconds"
+    ],
+    "Logging": [
+      "CloudWatch",
+      "Disabled"
+    ],
+    "Logging.CloudWatch": [
+      "LogGroup",
+      "LogStream"
+    ],
+    "Resources": [
+      "MinimumMemoryInMiB"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

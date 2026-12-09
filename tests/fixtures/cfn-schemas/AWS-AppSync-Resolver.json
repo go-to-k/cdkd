@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::AppSync::Resolver",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ApiId",
     "CachingConfig",
@@ -195,6 +195,27 @@
     "MetricsConfig": [
       "DISABLED",
       "ENABLED"
+    ]
+  },
+  "closedObjectMembers": {
+    "CachingConfig": [
+      "CachingKeys",
+      "Ttl"
+    ],
+    "PipelineConfig": [
+      "Functions"
+    ],
+    "Runtime": [
+      "Name",
+      "RuntimeVersion"
+    ],
+    "SyncConfig": [
+      "ConflictDetection",
+      "ConflictHandler",
+      "LambdaConflictHandlerConfig"
+    ],
+    "SyncConfig.LambdaConflictHandlerConfig": [
+      "LambdaConflictHandlerArn"
     ]
   }
 }

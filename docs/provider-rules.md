@@ -2074,13 +2074,19 @@ Checklist when writing or reviewing an `update()`:
   reads the fixtures' per-PATH `nestedRequired` section (inline nested objects
   included) and refuses only for its measured `CFN_ENFORCED_TYPES`, or the
   single measured paths of `CFN_ENFORCED_PATHS` where CloudFormation enforces
-  some paths of a type and not others (issue #7908). A
+  some paths of a type and not others (issue #7908). Measured paths the
+  capture cannot see (a struct declared only inside a `oneOf` arm) are listed
+  by hand in its `UNCAPTURED_NESTED_REQUIRED` (issue #7950). A
   MISSING top-level required property is refused the same way by
   `src/provisioning/top-level-required.ts` (issue #7571), from each fixture's
   `definitionRequired['#top']` list, for its own measured
   `CFN_ENFORCED_TOP_LEVEL_TYPES`; a top-level key the type does NOT have, by
   `src/provisioning/undeclared-properties.ts` (issue #7573), which confirms
-  each hit against the live `DescribeType` schema before refusing. A provider
+  each hit against the live `DescribeType` schema before refusing; a NESTED
+  member a closed schema object (fixed member list, never a map or free-form
+  object) does not have, by `src/provisioning/nested-undeclared-properties.ts`
+  (issue #7944), from each fixture's `closedObjectMembers` section, for its
+  measured `CFN_ENFORCED_NESTED_UNDECLARED_TYPES`, confirmed the same way. A provider
   writing a property the schema lacks fails `undeclared-properties.test.ts`
   until CloudFormation's verdict on it is measured.
   Answering the second question no longer needs a live `describe-type`: since

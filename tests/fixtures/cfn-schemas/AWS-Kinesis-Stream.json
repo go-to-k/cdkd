@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Kinesis::Stream",
-  "generatedAt": "2026-10-01",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "DesiredShardLevelMetrics",
@@ -173,6 +173,23 @@
     "StreamModeDetails.StreamMode": [
       "ON_DEMAND",
       "PROVISIONED"
+    ]
+  },
+  "closedObjectMembers": {
+    "StreamEncryption": [
+      "EncryptionType",
+      "KeyId"
+    ],
+    "StreamModeDetails": [
+      "StreamMode"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "WarmThroughputObject": [
+      "CurrentMiBps",
+      "TargetMiBps"
     ]
   }
 }

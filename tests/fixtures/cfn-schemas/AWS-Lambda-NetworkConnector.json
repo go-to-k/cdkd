@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Lambda::NetworkConnector",
-  "generatedAt": "2026-11-18",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "Configuration",
@@ -177,6 +177,25 @@
       "FAILED",
       "INACTIVE",
       "PENDING"
+    ]
+  },
+  "closedObjectMembers": {
+    "Configuration": [
+      "VpcEgressConfiguration"
+    ],
+    "Configuration.VpcEgressConfiguration": [
+      "AssociatedComputeResourceTypes",
+      "ElasticIpConfiguration",
+      "NetworkProtocol",
+      "SecurityGroupIds",
+      "SubnetIds"
+    ],
+    "Configuration.VpcEgressConfiguration.ElasticIpConfiguration": [
+      "Type"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

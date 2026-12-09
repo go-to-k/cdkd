@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ECS::Cluster",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "CapacityProviders",
@@ -183,5 +183,43 @@
     "Tags[]": "object",
     "Tags[].Key": "string",
     "Tags[].Value": "string"
+  },
+  "closedObjectMembers": {
+    "ClusterSettings": [
+      "Name",
+      "Value"
+    ],
+    "Configuration": [
+      "ExecuteCommandConfiguration",
+      "ManagedStorageConfiguration"
+    ],
+    "Configuration.ExecuteCommandConfiguration": [
+      "KmsKeyId",
+      "LogConfiguration",
+      "Logging"
+    ],
+    "Configuration.ExecuteCommandConfiguration.LogConfiguration": [
+      "CloudWatchEncryptionEnabled",
+      "CloudWatchLogGroupName",
+      "S3BucketName",
+      "S3EncryptionEnabled",
+      "S3KeyPrefix"
+    ],
+    "Configuration.ManagedStorageConfiguration": [
+      "FargateEphemeralStorageKmsKeyId",
+      "KmsKeyId"
+    ],
+    "DefaultCapacityProviderStrategy": [
+      "Base",
+      "CapacityProvider",
+      "Weight"
+    ],
+    "ServiceConnectDefaults": [
+      "Namespace"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

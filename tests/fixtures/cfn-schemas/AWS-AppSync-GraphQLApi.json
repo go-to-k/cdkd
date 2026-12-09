@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::AppSync::GraphQLApi",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AdditionalAuthenticationProviders",
     "ApiId",
@@ -373,5 +373,60 @@
     "UserPoolConfig.UserPoolId": "string",
     "Visibility": "string",
     "XrayEnabled": "boolean"
+  },
+  "closedObjectMembers": {
+    "AdditionalAuthenticationProviders": [
+      "AuthenticationType",
+      "LambdaAuthorizerConfig",
+      "OpenIDConnectConfig",
+      "UserPoolConfig"
+    ],
+    "AdditionalAuthenticationProviders.LambdaAuthorizerConfig": [
+      "AuthorizerResultTtlInSeconds",
+      "AuthorizerUri",
+      "IdentityValidationExpression"
+    ],
+    "AdditionalAuthenticationProviders.OpenIDConnectConfig": [
+      "AuthTTL",
+      "ClientId",
+      "IatTTL",
+      "Issuer"
+    ],
+    "AdditionalAuthenticationProviders.UserPoolConfig": [
+      "AppIdClientRegex",
+      "AwsRegion",
+      "UserPoolId"
+    ],
+    "EnhancedMetricsConfig": [
+      "DataSourceLevelMetricsBehavior",
+      "OperationLevelMetricsConfig",
+      "ResolverLevelMetricsBehavior"
+    ],
+    "LambdaAuthorizerConfig": [
+      "AuthorizerResultTtlInSeconds",
+      "AuthorizerUri",
+      "IdentityValidationExpression"
+    ],
+    "LogConfig": [
+      "CloudWatchLogsRoleArn",
+      "ExcludeVerboseContent",
+      "FieldLogLevel"
+    ],
+    "OpenIDConnectConfig": [
+      "AuthTTL",
+      "ClientId",
+      "IatTTL",
+      "Issuer"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "UserPoolConfig": [
+      "AppIdClientRegex",
+      "AwsRegion",
+      "DefaultAction",
+      "UserPoolId"
+    ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Scheduler::Schedule",
-  "generatedAt": "2026-11-18",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "Description",
@@ -444,6 +444,94 @@
     ],
     "Target.EcsParameters.PropagateTags": [
       "TASK_DEFINITION"
+    ]
+  },
+  "closedObjectMembers": {
+    "FlexibleTimeWindow": [
+      "MaximumWindowInMinutes",
+      "Mode"
+    ],
+    "Target": [
+      "Arn",
+      "DeadLetterConfig",
+      "EcsParameters",
+      "EventBridgeParameters",
+      "EventBridgePutEventsV2Parameters",
+      "EventBridgePutRawEventsParameters",
+      "Input",
+      "KinesisParameters",
+      "RetryPolicy",
+      "RoleArn",
+      "SageMakerPipelineParameters",
+      "SqsParameters"
+    ],
+    "Target.DeadLetterConfig": [
+      "Arn"
+    ],
+    "Target.EcsParameters": [
+      "CapacityProviderStrategy",
+      "EnableECSManagedTags",
+      "EnableExecuteCommand",
+      "Group",
+      "LaunchType",
+      "NetworkConfiguration",
+      "PlacementConstraints",
+      "PlacementStrategy",
+      "PlatformVersion",
+      "PropagateTags",
+      "ReferenceId",
+      "Tags",
+      "TaskCount",
+      "TaskDefinitionArn"
+    ],
+    "Target.EcsParameters.CapacityProviderStrategy": [
+      "Base",
+      "CapacityProvider",
+      "Weight"
+    ],
+    "Target.EcsParameters.NetworkConfiguration": [
+      "AwsvpcConfiguration"
+    ],
+    "Target.EcsParameters.NetworkConfiguration.AwsvpcConfiguration": [
+      "AssignPublicIp",
+      "SecurityGroups",
+      "Subnets"
+    ],
+    "Target.EcsParameters.PlacementConstraints": [
+      "Expression",
+      "Type"
+    ],
+    "Target.EcsParameters.PlacementStrategy": [
+      "Field",
+      "Type"
+    ],
+    "Target.EventBridgeParameters": [
+      "DetailType",
+      "Source"
+    ],
+    "Target.EventBridgePutEventsV2Parameters": [
+      "DetailType",
+      "Source"
+    ],
+    "Target.EventBridgePutRawEventsParameters": [
+      "Metadata"
+    ],
+    "Target.KinesisParameters": [
+      "PartitionKey"
+    ],
+    "Target.RetryPolicy": [
+      "MaximumEventAgeInSeconds",
+      "MaximumRetryAttempts"
+    ],
+    "Target.SageMakerPipelineParameters": [
+      "PipelineParameterList"
+    ],
+    "Target.SageMakerPipelineParameters.PipelineParameterList": [
+      "Name",
+      "Value"
+    ],
+    "Target.SqsParameters": [
+      "MessageGroupId"
     ]
   }
 }

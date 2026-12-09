@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::CloudWatch::Alarm",
-  "generatedAt": "2026-10-16",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ActionConfiguration",
     "ActionsEnabled",
@@ -384,5 +384,66 @@
     "WarmUpConfiguration": "object",
     "WarmUpConfiguration.OnlyStartEvaluatingAfterWarmUpPeriodEnds": "boolean",
     "WarmUpConfiguration.WarmUpPeriodDurationInMinutes": "integer"
+  },
+  "closedObjectMembers": {
+    "ActionConfiguration": [
+      "AlarmTagsPropagation"
+    ],
+    "ActionConfiguration.AlarmTagsPropagation": [
+      "Enabled",
+      "ExcludedTagKeys",
+      "IncludedTagKeys"
+    ],
+    "Dimensions": [
+      "Name",
+      "Value"
+    ],
+    "EvaluationCriteria": [
+      "PromQLCriteria"
+    ],
+    "EvaluationCriteria.PromQLCriteria": [
+      "PendingPeriod",
+      "Query",
+      "RecoveryPeriod"
+    ],
+    "EvaluationWindow": [
+      "SlidingWindow",
+      "WallClockWindow"
+    ],
+    "EvaluationWindow.WallClockWindow": [
+      "Timezone"
+    ],
+    "Metrics": [
+      "AccountId",
+      "Expression",
+      "Id",
+      "Label",
+      "MetricStat",
+      "Period",
+      "ReturnData"
+    ],
+    "Metrics.MetricStat": [
+      "Metric",
+      "Period",
+      "Stat",
+      "Unit"
+    ],
+    "Metrics.MetricStat.Metric": [
+      "Dimensions",
+      "MetricName",
+      "Namespace"
+    ],
+    "Metrics.MetricStat.Metric.Dimensions": [
+      "Name",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "WarmUpConfiguration": [
+      "OnlyStartEvaluatingAfterWarmUpPeriodEnds",
+      "WarmUpPeriodDurationInMinutes"
+    ]
   }
 }

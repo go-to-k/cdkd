@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ApiGateway::RestApi",
-  "generatedAt": "2026-11-12",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ApiKeySourceType",
     "BinaryMediaTypes",
@@ -160,5 +160,22 @@
     "Tags[].Key": "string",
     "Tags[].Value": "string",
     "Version": "string"
+  },
+  "closedObjectMembers": {
+    "BodyS3Location": [
+      "Bucket",
+      "ETag",
+      "Key",
+      "Version"
+    ],
+    "EndpointConfiguration": [
+      "IpAddressType",
+      "Types",
+      "VpcEndpointIds"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

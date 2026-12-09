@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ECS::TaskDefinition",
-  "generatedAt": "2026-11-14",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ContainerDefinitions",
     "Cpu",
@@ -1084,6 +1084,238 @@
     "Volumes[].EFSVolumeConfiguration.TransitEncryption": [
       "DISABLED",
       "ENABLED"
+    ]
+  },
+  "closedObjectMembers": {
+    "ContainerDefinitions": [
+      "Command",
+      "Cpu",
+      "CredentialSpecs",
+      "DependsOn",
+      "DisableNetworking",
+      "DnsSearchDomains",
+      "DnsServers",
+      "DockerLabels",
+      "DockerSecurityOptions",
+      "EntryPoint",
+      "Environment",
+      "EnvironmentFiles",
+      "Essential",
+      "ExtraHosts",
+      "FirelensConfiguration",
+      "HealthCheck",
+      "Hostname",
+      "Image",
+      "Interactive",
+      "Links",
+      "LinuxParameters",
+      "LogConfiguration",
+      "Memory",
+      "MemoryReservation",
+      "MountPoints",
+      "Name",
+      "PortMappings",
+      "Privileged",
+      "PseudoTerminal",
+      "ReadonlyRootFilesystem",
+      "RepositoryCredentials",
+      "ResourceRequirements",
+      "RestartPolicy",
+      "Secrets",
+      "StartTimeout",
+      "StopTimeout",
+      "SystemControls",
+      "Ulimits",
+      "User",
+      "VersionConsistency",
+      "VolumesFrom",
+      "WorkingDirectory"
+    ],
+    "ContainerDefinitions.DependsOn": [
+      "Condition",
+      "ContainerName"
+    ],
+    "ContainerDefinitions.Environment": [
+      "Name",
+      "Value"
+    ],
+    "ContainerDefinitions.EnvironmentFiles": [
+      "Type",
+      "Value"
+    ],
+    "ContainerDefinitions.ExtraHosts": [
+      "Hostname",
+      "IpAddress"
+    ],
+    "ContainerDefinitions.FirelensConfiguration": [
+      "Options",
+      "Type"
+    ],
+    "ContainerDefinitions.HealthCheck": [
+      "Command",
+      "Interval",
+      "Retries",
+      "StartPeriod",
+      "Timeout"
+    ],
+    "ContainerDefinitions.LinuxParameters": [
+      "Capabilities",
+      "Devices",
+      "InitProcessEnabled",
+      "MaxSwap",
+      "SharedMemorySize",
+      "Swappiness",
+      "Tmpfs"
+    ],
+    "ContainerDefinitions.LinuxParameters.Capabilities": [
+      "Add",
+      "Drop"
+    ],
+    "ContainerDefinitions.LinuxParameters.Devices": [
+      "ContainerPath",
+      "HostPath",
+      "Permissions"
+    ],
+    "ContainerDefinitions.LinuxParameters.Tmpfs": [
+      "ContainerPath",
+      "MountOptions",
+      "Size"
+    ],
+    "ContainerDefinitions.LogConfiguration": [
+      "LogDriver",
+      "Options",
+      "SecretOptions"
+    ],
+    "ContainerDefinitions.LogConfiguration.SecretOptions": [
+      "Name",
+      "ValueFrom"
+    ],
+    "ContainerDefinitions.MountPoints": [
+      "ContainerPath",
+      "ReadOnly",
+      "SourceVolume"
+    ],
+    "ContainerDefinitions.PortMappings": [
+      "AppProtocol",
+      "ContainerPort",
+      "ContainerPortRange",
+      "HostPort",
+      "Name",
+      "Protocol"
+    ],
+    "ContainerDefinitions.RepositoryCredentials": [
+      "CredentialsParameter"
+    ],
+    "ContainerDefinitions.ResourceRequirements": [
+      "SharingStrategy",
+      "Type",
+      "Value"
+    ],
+    "ContainerDefinitions.ResourceRequirements.SharingStrategy": [
+      "NvidiaMps"
+    ],
+    "ContainerDefinitions.ResourceRequirements.SharingStrategy.NvidiaMps": [
+      "MaxComputePercent",
+      "Memory"
+    ],
+    "ContainerDefinitions.RestartPolicy": [
+      "Enabled",
+      "IgnoredExitCodes",
+      "RestartAttemptPeriod"
+    ],
+    "ContainerDefinitions.Secrets": [
+      "Name",
+      "ValueFrom"
+    ],
+    "ContainerDefinitions.SystemControls": [
+      "Namespace",
+      "Value"
+    ],
+    "ContainerDefinitions.Ulimits": [
+      "HardLimit",
+      "Name",
+      "SoftLimit"
+    ],
+    "ContainerDefinitions.VolumesFrom": [
+      "ReadOnly",
+      "SourceContainer"
+    ],
+    "EphemeralStorage": [
+      "SizeInGiB"
+    ],
+    "InferenceAccelerators": [
+      "DeviceName",
+      "DeviceType"
+    ],
+    "PlacementConstraints": [
+      "Expression",
+      "Type"
+    ],
+    "ProxyConfiguration": [
+      "ContainerName",
+      "ProxyConfigurationProperties",
+      "Type"
+    ],
+    "ProxyConfiguration.ProxyConfigurationProperties": [
+      "Name",
+      "Value"
+    ],
+    "RuntimePlatform": [
+      "CpuArchitecture",
+      "OperatingSystemFamily"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "TrustedExecutionConfiguration": [
+      "AttestationPolicy",
+      "IsolationMode"
+    ],
+    "Volumes": [
+      "ConfiguredAtLaunch",
+      "DockerVolumeConfiguration",
+      "EFSVolumeConfiguration",
+      "FSxWindowsFileServerVolumeConfiguration",
+      "Host",
+      "Name",
+      "S3FilesVolumeConfiguration"
+    ],
+    "Volumes.DockerVolumeConfiguration": [
+      "Autoprovision",
+      "Driver",
+      "DriverOpts",
+      "Labels",
+      "Scope"
+    ],
+    "Volumes.EFSVolumeConfiguration": [
+      "AuthorizationConfig",
+      "FilesystemId",
+      "RootDirectory",
+      "TransitEncryption",
+      "TransitEncryptionPort"
+    ],
+    "Volumes.EFSVolumeConfiguration.AuthorizationConfig": [
+      "AccessPointId",
+      "IAM"
+    ],
+    "Volumes.FSxWindowsFileServerVolumeConfiguration": [
+      "AuthorizationConfig",
+      "FileSystemId",
+      "RootDirectory"
+    ],
+    "Volumes.FSxWindowsFileServerVolumeConfiguration.AuthorizationConfig": [
+      "CredentialsParameter",
+      "Domain"
+    ],
+    "Volumes.Host": [
+      "SourcePath"
+    ],
+    "Volumes.S3FilesVolumeConfiguration": [
+      "AccessPointArn",
+      "FileSystemArn",
+      "RootDirectory",
+      "TransitEncryptionPort"
     ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Glue::Job",
-  "generatedAt": "2026-11-11",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AllocatedCapacity",
     "Command",
@@ -196,6 +196,23 @@
       "R.8X.GRAVITON",
       "Standard",
       "Z.2X"
+    ]
+  },
+  "closedObjectMembers": {
+    "Command": [
+      "Name",
+      "PythonVersion",
+      "Runtime",
+      "ScriptLocation"
+    ],
+    "Connections": [
+      "Connections"
+    ],
+    "ExecutionProperty": [
+      "MaxConcurrentRuns"
+    ],
+    "NotificationProperty": [
+      "NotifyDelayAfter"
     ]
   }
 }
