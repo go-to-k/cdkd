@@ -131,20 +131,20 @@ delete_retained_backups() { (
   done
 ) }
 
-# The source's cdkd final snapshots (go-to-k/cdkd#7906), one id per line;
-# rc != 0 when the listing fails. The instance may be gone: RDS still lists
-# its manual snapshots by the instance identifier.
-source_final_snapshots() {
+# EVERY manual snapshot of the source (go-to-k/cdkd#7906), one id per line:
+# cdkd's final snapshot, and any other (a Cloud Control handler's own would
+# be one). rc != 0 when the listing fails. The instance may be gone: RDS
+# still lists its manual snapshots by the instance identifier.
+source_manual_snapshots() {
   aws rds describe-db-snapshots --db-instance-identifier "${SOURCE_DB}" --snapshot-type manual \
-    --region "${REGION}" --output json |
-    jq -r --arg p "${SOURCE_SNAP_PREFIX}" '.DBSnapshots[] | select(.DBSnapshotIdentifier | startswith($p)) | .DBSnapshotIdentifier'
+    --region "${REGION}" --output json | jq -r '.DBSnapshots[].DBSnapshotIdentifier'
 }
-delete_source_final_snapshots() { (
+delete_source_manual_snapshots() { (
   set +eu
-  for snap in $(source_final_snapshots 2>/dev/null); do
+  for snap in $(source_manual_snapshots 2>/dev/null); do
     aws rds wait db-snapshot-available --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
     aws rds delete-db-snapshot --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1 \
-      && echo "    cleanup: deleted the source's final snapshot ${snap}"
+      && echo "    cleanup: deleted the source's manual snapshot ${snap}"
     # RDS lists a snapshot still `deleting`: the stale / cleanup checks below
     # must not see it.
     aws rds wait db-snapshot-deleted --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
@@ -185,7 +185,7 @@ cleanup() {
   delete_cache_snapshot "${CACHE_SNAP}"
   delete_cluster_snapshot "${CLUSTER_SNAP}"
   delete_namespace_snapshot "${NAMESPACE_SNAP}"
-  delete_source_final_snapshots
+  delete_source_manual_snapshots
   delete_retained_backups "${REPLICA_DB}"
   delete_retained_backups "${SOURCE_DB}"
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -211,8 +211,8 @@ assert_gone "stale snapshot ${REMOVED_SNAP}" aws elasticache describe-serverless
 assert_gone "stale snapshot ${CACHE_SNAP}" aws elasticache describe-serverless-cache-snapshots --serverless-cache-snapshot-name "${CACHE_SNAP}" --region "${REGION}"
 assert_gone "stale snapshot ${CLUSTER_SNAP}" aws memorydb describe-snapshots --snapshot-name "${CLUSTER_SNAP}" --region "${REGION}"
 assert_gone "stale snapshot ${NAMESPACE_SNAP}" aws redshift-serverless get-snapshot --snapshot-name "${NAMESPACE_SNAP}" --region "${REGION}"
-STALE=$(source_final_snapshots) || { echo "FAIL: could not list the manual snapshots of ${SOURCE_DB}" >&2; exit 1; }
-[ -z "${STALE}" ] || { echo "FAIL: stale final snapshot(s) of ${SOURCE_DB}: ${STALE}" >&2; exit 1; }
+STALE=$(source_manual_snapshots) || { echo "FAIL: could not list the manual snapshots of ${SOURCE_DB}" >&2; exit 1; }
+[ -z "${STALE}" ] || { echo "FAIL: stale manual snapshot(s) of ${SOURCE_DB}: ${STALE}" >&2; exit 1; }
 
 record_field() { # usage: record_field <logicalId> <jq path under the record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "$1" ".resources[\$id]$2 // \"<absent>\""
@@ -320,9 +320,11 @@ echo "    OK: the replica's automated backups are retained"
 # go-to-k/cdkd#7906: the source took cdkd's final snapshot through RDS (not
 # the Cloud Control handler's own `rds-snapshot-*` / `*-snapshot-*` one), and
 # its declared DeleteAutomatedBackups false reached that delete.
-SNAPS=$(source_final_snapshots) || { echo "FAIL: could not list the manual snapshots of ${SOURCE_DB}" >&2; exit 1; }
-[ "$(grep -c . <<<"${SNAPS}")" = "1" ] || {
-  echo "FAIL: #7906: expected exactly one final snapshot ${SOURCE_SNAP_PREFIX}* of ${SOURCE_DB}, found: '${SNAPS}'" >&2
+# EXACTLY one manual snapshot, and it is cdkd's: a second (the handler's
+# untagged one, #3993) would otherwise go unseen.
+SNAPS=$(source_manual_snapshots) || { echo "FAIL: could not list the manual snapshots of ${SOURCE_DB}" >&2; exit 1; }
+[ "$(grep -c . <<<"${SNAPS}")" = "1" ] && [[ "${SNAPS}" == "${SOURCE_SNAP_PREFIX}"* ]] || {
+  echo "FAIL: #7906: expected exactly one manual snapshot of ${SOURCE_DB}, cdkd's ${SOURCE_SNAP_PREFIX}*; found: '${SNAPS}'" >&2
   exit 1
 }
 echo "    OK: final snapshot ${SNAPS} of ${SOURCE_DB} exists"
@@ -340,9 +342,9 @@ echo "    OK: state gone"
 
 trap - EXIT INT TERM
 cleanup
-LEFT=$(source_final_snapshots) || { echo "FAIL: could not list the manual snapshots of ${SOURCE_DB} after cleanup" >&2; exit 1; }
-[ -z "${LEFT}" ] || { echo "FAIL: cleanup left the source's final snapshot(s): ${LEFT}" >&2; exit 1; }
-echo "    OK: cleanup deleted the source's final snapshot"
+LEFT=$(source_manual_snapshots) || { echo "FAIL: could not list the manual snapshots of ${SOURCE_DB} after cleanup" >&2; exit 1; }
+[ -z "${LEFT}" ] || { echo "FAIL: cleanup left manual snapshot(s) of the source: ${LEFT}" >&2; exit 1; }
+echo "    OK: cleanup deleted the source's manual snapshots"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "final-snapshot-delete-parameters state teardown"
 

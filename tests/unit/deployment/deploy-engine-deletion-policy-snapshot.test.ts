@@ -444,7 +444,8 @@ describe('UpdateReplacePolicy: Snapshot on the create-first cleanup delete (#135
   async function invokeReplacement(
     resourceType: string,
     updateReplacePolicy: string | undefined,
-    engineOptions: Record<string, unknown> = {}
+    engineOptions: Record<string, unknown> = {},
+    recordExtra: Record<string, unknown> = {}
   ): Promise<void> {
     const engine = makeEngine(engineOptions);
     (deleteProvider.create as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -468,6 +469,7 @@ describe('UpdateReplacePolicy: Snapshot on the create-first cleanup delete (#135
         properties: { Immutable: 'a' },
         attributes: {},
         dependencies: [],
+        ...recordExtra,
       },
     };
     const template = {
@@ -488,6 +490,20 @@ describe('UpdateReplacePolicy: Snapshot on the create-first cleanup delete (#135
       template
     );
   }
+
+  it('go-to-k/cdkd#7906: a cc-api RDS instance replaced under Snapshot hands the identifier to the cleanup delete', async () => {
+    await invokeReplacement(
+      'AWS::RDS::DBInstance',
+      'Snapshot',
+      { forceStatefulRecreation: true },
+      { provisionedBy: 'cc-api' }
+    );
+    // The delete's provider is the Cloud Control one for a cc-api record; its
+    // hand-off to RDSProvider is pinned in cc-routed-final-snapshot-7906.test.ts.
+    expect(deleteContextArg()['finalSnapshotIdentifier']).toMatch(
+      /^phys-target-final-\d{8}-\d{6}$/
+    );
+  });
 
   it('threads a generated identifier into the cleanup delete', async () => {
     await invokeReplacement('AWS::RDS::DBInstance', 'Snapshot', {

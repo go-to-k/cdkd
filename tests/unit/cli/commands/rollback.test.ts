@@ -1808,7 +1808,8 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
    */
   function installTwoSegmentPlan(
     kind: 'completed' | 'failed',
-    resourceType = 'AWS::DocDB::DBCluster'
+    resourceType = 'AWS::DocDB::DBCluster',
+    opProperties: Record<string, unknown> = {}
   ): FakeBackend {
     const op = {
       logicalId: 'D',
@@ -1816,7 +1817,8 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
       resourceType,
       physicalId: 'phys-D',
       provisionedBy: 'sdk',
-      ...(kind === 'failed' && { attemptedProperties: {} }),
+      ...(kind === 'completed' && { properties: opProperties }),
+      ...(kind === 'failed' && { attemptedProperties: opProperties }),
     };
     const segment = (reason: string) => ({
       timestamp: 1,
@@ -1861,11 +1863,12 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
   async function planLinesFor(
     kind: 'completed' | 'failed',
     opts: Record<string, unknown> = {},
-    resourceType = 'AWS::DocDB::DBCluster'
+    resourceType = 'AWS::DocDB::DBCluster',
+    opProperties: Record<string, unknown> = {}
   ): Promise<string[]> {
     const { getLogger } = await import('../../../../src/utils/logger.js');
     const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;
-    installTwoSegmentPlan(kind, resourceType);
+    installTwoSegmentPlan(kind, resourceType, opProperties);
     await rollbackCommand('S', {
       ...baseOpts,
       ...(kind === 'failed' && { revertFailed: true }),
@@ -1873,6 +1876,27 @@ describe('rollbackCommand — plan preview vs a refused Snapshot delete (#1368)'
     }).catch(() => undefined); // the refusal exits 2; the preview is the subject
     return info.mock.calls.map((c) => String(c[0]));
   }
+
+  describe.each([
+    ['AWS::Neptune::DBCluster', { GlobalClusterIdentifier: 'g1' }],
+    ['AWS::RDS::DBCluster', { GlobalClusterIdentifier: { Ref: 'G' } }],
+  ])('go-to-k/cdkd#7906: a cc-api %s its op bag keeps on Cloud Control', (type, bag) => {
+    it('completed CREATE: the preview keeps its record (refused), and unwinds it with no membership', async () => {
+      const kept = await planLinesFor('completed', {}, type, bag);
+      expect(kept.some((l) => /already reverted/.test(l))).toBe(false);
+      vi.clearAllMocks();
+      const handed = await planLinesFor('completed', {}, type, {});
+      expect(handed.some((l) => /already reverted/.test(l))).toBe(true);
+    });
+
+    it('failed CREATE (--revert-failed): the preview keeps its record too', async () => {
+      const kept = await planLinesFor('failed', {}, type, bag);
+      expect(kept.some((l) => /left nothing to revert/.test(l))).toBe(false);
+      vi.clearAllMocks();
+      const handed = await planLinesFor('failed', {}, type, {});
+      expect(handed.some((l) => /left nothing to revert/.test(l))).toBe(true);
+    });
+  });
 
   it('a refused completed-CREATE keeps its record, so the older segment is not mislabelled', async () => {
     const lines = await planLinesFor('completed');

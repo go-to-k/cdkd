@@ -255,14 +255,19 @@ describe('a cluster its record keeps on Cloud Control is refused BEFORE any dele
     }
   );
 
-  it('the same cluster with no global membership gets the identifier', async () => {
+  it.each([
+    ['an RDS cluster in a global cluster it can detach (a plain name)', 'AWS::RDS::DBCluster', { GlobalClusterIdentifier: 'g1' }],
+    ['an RDS cluster with no global membership', 'AWS::RDS::DBCluster', {}],
+    ['a Neptune cluster with no global membership', 'AWS::Neptune::DBCluster', {}],
+    ['a Neptune cluster recording an empty GlobalClusterIdentifier', 'AWS::Neptune::DBCluster', { GlobalClusterIdentifier: '' }],
+  ])('%s gets the identifier', async (_l, type, properties) => {
     const deps = { options: {}, stackRegion: REGION, logger: logger() } as unknown as ReplacementDeps;
     await expect(
       prepareCreateFirstFinalSnapshot(
         deps,
         'Cl',
-        'AWS::RDS::DBCluster',
-        { physicalId: 'db-1', provisionedBy: 'cc-api', properties: { GlobalClusterIdentifier: 'g1' } },
+        type,
+        { physicalId: 'db-1', provisionedBy: 'cc-api', properties },
         'Snapshot'
       )
     ).resolves.toMatch(/^db-1-final-/);

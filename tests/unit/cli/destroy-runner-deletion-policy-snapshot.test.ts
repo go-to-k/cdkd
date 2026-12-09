@@ -690,6 +690,28 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     expect(mockDeleteState).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['an RDS cluster recording an unresolved GlobalClusterIdentifier', 'AWS::RDS::DBCluster', { GlobalClusterIdentifier: { Ref: 'G' } }],
+    ['a Neptune cluster in a global cluster', 'AWS::Neptune::DBCluster', { GlobalClusterIdentifier: 'g1' }],
+  ])(
+    'go-to-k/cdkd#7906: cc-api-routed %s: refused from the record before any delete',
+    async (_label, resourceType, properties) => {
+      const state = makeState({
+        Cl: res({ resourceType, properties, deletionPolicy: 'Snapshot', provisionedBy: 'cc-api' }),
+      });
+      const record = vi.fn();
+      const result = await runDestroyForStack('TestStack', state, makeCtx({ eventRecorder: { record } }));
+      expect(result.errorCount).toBe(1);
+      expect(mockProviderDelete).not.toHaveBeenCalled();
+      expect(mockDeleteState).not.toHaveBeenCalled();
+      const failed = record.mock.calls
+        .map((c) => c[0] as { eventType: string; error?: { message?: string; code?: string } })
+        .filter((e) => e.eventType === 'RESOURCE_FAILED');
+      expect(failed).toHaveLength(1);
+      expect(failed[0].error?.message).toContain('which has no final-snapshot delete parameter');
+    }
+  );
+
   it('cc-api-routed atomic type with no SDK hand-off (DocDB): per-resource refusal, no delete, state preserved', async () => {
     const state = makeState({
       Db: res({
