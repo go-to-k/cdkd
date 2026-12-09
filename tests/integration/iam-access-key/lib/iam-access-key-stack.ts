@@ -33,6 +33,9 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  *
  * The user also has a console login profile (go-to-k/cdkd#6755): verify.sh
  * flips its PasswordResetRequired out of band and expects drift.
+ * go-to-k/cdkd#7898: the update sets PasswordResetRequired to true, and
+ * CDKD_TEST_REMOVAL drops the member while keeping the profile; IAM must still
+ * read true (CloudFormation keeps it; pre-fix cdkd sent false).
  *
  * go-to-k/cdkd#7388 (diff only, never deployed): CDKD_TEST_ROTATE=true bumps
  * the key's Serial (a rotation, the old secret on the diff's old side), and
@@ -117,9 +120,17 @@ export class IamAccessKeyStack extends cdk.Stack {
       userName: 'cdkd-iam-access-key-user',
       path,
       password: cdk.SecretValue.secretsManager('cdkd-iam-access-key-login-password'),
-      passwordResetRequired: false,
+      // go-to-k/cdkd#7898: the update requires a reset, and the removal drops
+      // the member below (the profile kept): CloudFormation keeps `true`.
+      passwordResetRequired: isUpdate,
     });
     user.node.addDependency(loginPassword);
+    if (isRemoval) {
+      // The L2 renders an omitted flag as `false`; delete it from the template.
+      (user.node.defaultChild as iam.CfnUser).addPropertyDeletionOverride(
+        'LoginProfile.PasswordResetRequired'
+      );
+    }
 
     const group = new iam.Group(this, 'CiGroup', {
       groupName: 'cdkd-iam-access-key-group',

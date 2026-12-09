@@ -28,11 +28,14 @@ provider's `update()` must omit attributes so the cached value survives.
    Manager value and the state-cached `SecretAccessKey` are unchanged. The
    same update moves the user and a group from `/` to `/cdkd-moved/` (#3723:
    `Path` is mutable in place, and cdkd used to drop it); assert IAM holds the
-   new path and state records the moved principals' ARNs.
+   new path and state records the moved principals' ARNs. It also sets the
+   login profile's `PasswordResetRequired` to `true`.
    **2c** (`CDKD_TEST_REMOVAL=true`, go-to-k/cdkd#7538) — `Path` removed from
    both (absent in the synthesized template), beside a companion tag / inline
    policy; both stay at `/cdkd-moved/` in place, as CloudFormation keeps them,
-   and drift reports neither. **2d** (`CDKD_TEST_PATH_ROLLBACK=true`) —
+   and drift reports neither. The same phase drops the login profile's
+   `PasswordResetRequired` (absent in the template, profile kept); IAM still
+   reads `true`, as CloudFormation keeps it (go-to-k/cdkd#7898). **2d** (`CDKD_TEST_PATH_ROLLBACK=true`) —
    `/cdkd-rollback/` declared beside a queue SQS refuses; the rollback puts
    both back at `/cdkd-moved/` from the restored record's observed snapshot.
 3. **destroy** — assert the user (with its key), the group, the secret, and
