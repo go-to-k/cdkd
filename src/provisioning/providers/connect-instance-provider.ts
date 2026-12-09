@@ -706,7 +706,12 @@ export class ConnectInstanceProvider implements ResourceProvider {
       ...(unsettled ? desired : changed),
       ...resets,
       ...(unsettled && !partial
-        ? unsettledUndeclaredRestores(previous, desired, context?.currentRecordObservedProperties)
+        ? unsettledUndeclaredRestores(
+            previous,
+            desired,
+            context?.unsettledItems?.get('Attributes'),
+            context?.currentRecordObservedProperties
+          )
         : []),
     ];
 
@@ -734,6 +739,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
         // fails at once (the deadline is now), it means the instance is gone.
         for (const [key, flag] of toWrite) {
           await this.updateAttribute(instanceId, key, flag, Date.now(), logicalId, mask);
+          // #5498: a retry after a later failure restores only members written here.
+          context?.markAttempted?.('Attributes', [key]);
         }
       }
       if (plan.remove.length > 0 || plan.set.size > 0) {

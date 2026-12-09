@@ -611,21 +611,45 @@ describe('ConnectInstanceProvider', () => {
       expect(markUnsettled).toHaveBeenCalledWith('Tags');
     });
 
-    it('puts back a member neither bag declares from the pre-deploy reading, when Attributes is unsettled', async () => {
-      // A failed update added ContactflowLogs and wrote it; this template drops it again.
-      mockSend.mockResolvedValue({});
+    describe('an unsettled Attributes retry', () => {
       const both = baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false } });
-      await provider.update('Inst', ARN, TYPE, both, both, {
-        unsettledProperties: new Set(['Attributes']),
-        currentRecordObservedProperties: {
-          Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: false, ContactLens: '***' },
-        },
+      const snapshot = {
+        Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: false, ContactLens: false, EarlyMedia: '***' },
+      };
+      it.each([
+        ['puts back an undeclared member the failed attempt wrote', ['ContactflowLogs'], ['CONTACTFLOW_LOGS=false']],
+        ['leaves alone an undeclared member the attempt never wrote', undefined, []],
+        ['leaves alone one the attempt wrote with no usable reading', ['EarlyMedia'], []],
+        ['restores only the written one of two snapshot members', ['ContactLens'], ['CONTACT_LENS=false']],
+      ])('%s', async (_label, attempted, restored) => {
+        mockSend.mockResolvedValue({});
+        await provider.update('Inst', ARN, TYPE, both, both, {
+          unsettledProperties: new Set(['Attributes']),
+          ...(attempted && { unsettledItems: new Map([['Attributes', new Set(attempted)]]) }),
+          currentRecordObservedProperties: snapshot,
+        });
+        expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual([
+          'INBOUND_CALLS=true',
+          'OUTBOUND_CALLS=false',
+          ...restored,
+        ]);
       });
-      expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual([
-        'INBOUND_CALLS=true',
-        'OUTBOUND_CALLS=false',
-        'CONTACTFLOW_LOGS=false',
-      ]);
+
+      it('records each resolved write with markAttempted, and not a failed one', async () => {
+        mockSend.mockResolvedValueOnce({}).mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
+        const markAttempted = vi.fn();
+        await expect(
+          provider.update(
+            'Inst',
+            ARN,
+            TYPE,
+            baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true, ContactLens: true } }),
+            both,
+            { markAttempted }
+          )
+        ).rejects.toThrow();
+        expect(markAttempted.mock.calls).toEqual([['Attributes', ['ContactflowLogs']]]);
+      });
     });
 
     it('marks Attributes unsettled before an attribute write', async () => {

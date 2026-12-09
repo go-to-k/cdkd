@@ -142,23 +142,30 @@ export function removedAttributeResets(
 
 /**
  * On an update retrying `Attributes` an earlier failed update left unsettled
- * (go-to-k/cdkd#5380): the members neither the record nor the template
+ * (go-to-k/cdkd#5380): the members that failed attempt WROTE
+ * (`UpdateContext.unsettledItems`, recorded by `markAttempted` after each
+ * resolved write, #5498) and that neither the record nor the template
  * declares, put back to the record's pre-deploy reading
- * (`UpdateContext.currentRecordObservedProperties`). The failed attempt may
- * have written one (a member its template added, then dropped again by
- * this template), and neither bag remembers it. A member with no usable
- * reading sends nothing.
+ * (`UpdateContext.currentRecordObservedProperties`). Neither bag remembers
+ * such a write (a member the failed template added, dropped again by this
+ * one). A member the attempt never wrote is left alone, whatever the
+ * snapshot says: it may have changed out of band since, and CloudFormation
+ * never writes a member no template declares. One with no usable reading
+ * sends nothing.
  */
 export function unsettledUndeclaredRestores(
   previous: ReadonlyMap<string, boolean>,
   desired: ReadonlyMap<string, boolean>,
+  attempted: ReadonlySet<string> | undefined,
   currentRecordObserved: Readonly<Record<string, unknown>> | undefined
 ): Array<[string, boolean]> {
   const snapshot = currentRecordObserved?.['Attributes'];
+  if (attempted === undefined) return [];
   if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return [];
   const writes: Array<[string, boolean]> = [];
   for (const key of Object.keys(CONNECT_INSTANCE_ATTRIBUTE_TYPES)) {
-    if (previous.has(key) || desired.has(key) || !Object.hasOwn(snapshot, key)) continue;
+    if (!attempted.has(key) || previous.has(key) || desired.has(key)) continue;
+    if (!Object.hasOwn(snapshot, key)) continue;
     const value = (snapshot as Record<string, unknown>)[key];
     if (typeof value === 'boolean') writes.push([key, value]);
   }
