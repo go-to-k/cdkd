@@ -23,7 +23,8 @@
  *   (`false`, `0`, `null`, or an intrinsic that may resolve to
  *   `AWS::NoValue`). Every doubt passes through: a false refusal blocks a valid
  *   deploy with no escape hatch, a missed one reaches AWS as it did before.
- * - {@link CFN_ENFORCED_TYPES} gates the whole check. A schema's `required`
+ * - {@link CFN_ENFORCED_TYPES} (whole types) and {@link CFN_ENFORCED_PATHS}
+ *   (single paths) gate the check. A schema's `required`
  *   list is NOT evidence that CloudFormation enforces it: measured, CFn accepted
  *   an `AWS::Logs::LogGroup` tag with neither `Key` nor `Value`, and sent an
  *   `AWS::EC2::SecurityGroup` ingress rule without `IpProtocol` to the EC2 API.
@@ -42,8 +43,15 @@ import { NESTED_REQUIRED } from './nested-required.generated.js';
  * every nested block of `NESTED_REQUIRED` empty; a type is listed only when
  * CloudFormation refused EVERY missing member the table predicts:
  *
- * - 64 types by early validation of a CREATE change set (nothing provisioned):
- *   `PROPERTY_VALIDATION` / "Required property [X] not found".
+ * - 65 types by early validation of a CREATE change set (nothing provisioned):
+ *   `PROPERTY_VALIDATION` / "Required property [X] not found". Pipes Pipe was
+ *   added by issue [#7908](https://github.com/go-to-k/cdkd/issues/7908): its
+ *   23 paths took 18 CREATE change sets, and every one named every missing
+ *   member, and UPDATE change sets dropping one member of a struct were refused
+ *   the same way.
+ * - 1 type refused at execution of a CREATE and of an UPDATE, before any API
+ *   call, `Model validation failed`, naming both members (KMS Key: its one
+ *   path, `Tags`; #7908).
  * - 7 types early validation passed, refused at execution before any API call:
  *   `Model validation failed` / `Properties validation failed` /
  *   `Property validation failure` (ECS Service + TaskDefinition, EFS
@@ -54,11 +62,19 @@ import { NESTED_REQUIRED } from './nested-required.generated.js';
  *   AnomalyDetector, CodeBuild Project, DocDB DBCluster + DBInstance, FSx
  *   FileSystem, Glue Table).
  *
- * Measured NOT enforced by a schema check (a handler or service error instead,
- * or an accepted create): ApiGatewayV2 Route, CloudFormation Stack, EC2
- * SecurityGroup, ECR Repository, EFS FileSystem, ELBv2 Listener, KMS Key,
- * KinesisFirehose DeliveryStream, Logs LogGroup, Route53 HostedZone, WAFv2
- * WebACL. Left out because CloudFormation reports only the FIRST missing member
+ * Re-measured on CREATE and UPDATE by #7908, one resource per top-level path:
+ * the first measurement put every path on one resource, and a failing
+ * resource reports only its first error. Nothing was refused on one phase and
+ * accepted on the other, so the check needs no phase. Where only SOME paths of
+ * a type are refused by a schema check, those paths are in
+ * {@link CFN_ENFORCED_PATHS} (ECR Repository, EFS FileSystem, KinesisFirehose
+ * DeliveryStream). Measured NOT enforced by a schema check on any path (a
+ * handler or service error, an accepted template, or a non-blocking
+ * `Properties validation failed` event before the handler still ran):
+ * ApiGatewayV2 Route, CloudFormation Stack, EC2 SecurityGroup (its `Tags`
+ * refusal "Tag key names must be specified." names no member), ELBv2 Listener,
+ * Logs LogGroup, Route53 HostedZone, WAFv2 WebACL. Left out because
+ * CloudFormation reports only the FIRST missing member
  * (`Property X cannot be empty.`), so the rest of the table was not confirmed:
  * EMR Cluster, InstanceFleetConfig, InstanceGroupConfig. A type in none of
  * these lists (added later) is not checked until it is measured.
@@ -114,6 +130,7 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
   'AWS::IAM::Group',
   'AWS::IAM::Role',
   'AWS::IAM::User',
+  'AWS::KMS::Key',
   'AWS::Kinesis::Stream',
   'AWS::Kinesis::StreamConsumer',
   'AWS::Lambda::EventInvokeConfig',
@@ -124,6 +141,7 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
   'AWS::Neptune::DBCluster',
   'AWS::Neptune::DBInstance',
   'AWS::Neptune::DBSubnetGroup',
+  'AWS::Pipes::Pipe',
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
   'AWS::RDS::DBSubnetGroup',
@@ -143,6 +161,67 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ServiceDiscovery::Service',
   'AWS::StepFunctions::StateMachine',
 ]);
+
+/**
+ * Paths of types NOT in {@link CFN_ENFORCED_TYPES} whose nested `required`
+ * members CloudFormation was MEASURED to enforce, path by path (issue
+ * [#7908](https://github.com/go-to-k/cdkd/issues/7908)). A path is listed only
+ * when an empty block there was refused before any API call
+ * (`Model validation failed`) on a CREATE AND on an UPDATE, and both refusals
+ * named every required member of that path. The type's other paths were
+ * refused by the service or handler instead (`Tags: [{}]` gives
+ * `InternalFailure` "null" on all three types), or the refusal did not name
+ * them. Firehose names only some violations per stream ("N schema violations
+ * found"), so a deeper struct of a listed destination stays unchecked. Its
+ * same-destination UPDATE was measured for the S3, ExtendedS3, HTTP and
+ * Kinesis-source structs. For the others the update changed a valid S3
+ * stream's destination, because the destination itself needs paid or external
+ * infrastructure.
+ */
+export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [
+    'AWS::ECR::Repository',
+    new Set(['EncryptionConfiguration', 'ImageTagMutabilityExclusionFilters']),
+  ],
+  ['AWS::EFS::FileSystem', new Set(['BackupPolicy'])],
+  [
+    'AWS::KinesisFirehose::DeliveryStream',
+    new Set([
+      'AmazonopensearchserviceDestinationConfiguration.DocumentIdOptions',
+      'DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration.SecretsManagerConfiguration',
+      'DatabaseSourceConfiguration.DatabaseSourceVPCConfiguration',
+      'ElasticsearchDestinationConfiguration.DocumentIdOptions',
+      'ExtendedS3DestinationConfiguration',
+      'ExtendedS3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig',
+      'HttpEndpointDestinationConfiguration.EndpointConfiguration',
+      'HttpEndpointDestinationConfiguration.SecretsManagerConfiguration',
+      'KinesisStreamSourceConfiguration',
+      'RedshiftDestinationConfiguration.CopyCommand',
+      'RedshiftDestinationConfiguration.SecretsManagerConfiguration',
+      'S3DestinationConfiguration',
+      'S3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig',
+      'SnowflakeDestinationConfiguration.SecretsManagerConfiguration',
+      'SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
+      'SplunkDestinationConfiguration.SecretsManagerConfiguration',
+    ]),
+  ],
+]);
+
+/**
+ * The slice of `NESTED_REQUIRED` the pre-flight checks for a type: the whole
+ * table for a {@link CFN_ENFORCED_TYPES} type, its measured paths for a
+ * {@link CFN_ENFORCED_PATHS} type, nothing otherwise.
+ */
+export function enforcedNestedRequired(
+  resourceType: string
+): ReadonlyMap<string, readonly string[]> | undefined {
+  const table = NESTED_REQUIRED.get(resourceType);
+  if (!table) return undefined;
+  if (CFN_ENFORCED_TYPES.has(resourceType)) return table;
+  const paths = CFN_ENFORCED_PATHS.get(resourceType);
+  if (!paths) return undefined;
+  return new Map([...table].filter(([path]) => paths.has(path)));
+}
 
 /** One present nested block missing one or more required members. */
 export interface NestedRequiredViolation {
@@ -176,15 +255,13 @@ function isConcreteObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * Find every present nested block of this resource that lacks a required
- * member. `table` defaults to the generated one gated by
- * {@link CFN_ENFORCED_TYPES}; tests pass their own to reach every shape.
+ * member. `table` defaults to {@link enforcedNestedRequired}; tests pass
+ * their own to reach every shape.
  */
 export function findNestedRequiredViolations(
   resourceType: string,
   templateProperties: Record<string, unknown> | undefined,
-  table: ReadonlyMap<string, readonly string[]> | undefined = CFN_ENFORCED_TYPES.has(resourceType)
-    ? NESTED_REQUIRED.get(resourceType)
-    : undefined
+  table: ReadonlyMap<string, readonly string[]> | undefined = enforcedNestedRequired(resourceType)
 ): NestedRequiredViolation[] {
   if (!table || !isConcreteObject(templateProperties)) return [];
   const violations: NestedRequiredViolation[] = [];

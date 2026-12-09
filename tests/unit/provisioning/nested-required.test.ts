@@ -150,7 +150,7 @@ describe('findNestedRequiredViolations against the shipped table', () => {
   it('has a table entry for every enforced type (a rename or removal would silently disable it)', () => {
     const missing = [...CFN_ENFORCED_TYPES].filter((t) => !NESTED_REQUIRED.has(t));
     expect(missing).toEqual([]);
-    expect(CFN_ENFORCED_TYPES.size).toBeGreaterThanOrEqual(78);
+    expect(CFN_ENFORCED_TYPES.size).toBeGreaterThanOrEqual(80);
   });
 });
 
