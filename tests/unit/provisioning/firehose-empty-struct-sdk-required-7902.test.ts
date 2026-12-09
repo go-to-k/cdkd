@@ -297,7 +297,6 @@ const POPULATION = Object.entries(schema.propertyTypes)
   .filter((path) => !CLOUD_CONTROL_ROOTS.has(path.split('.')[0]!));
 // No list-element struct joins it: each has a required member in the fixture.
 
-
 describe('Firehose empty structs never reach the API without a required member (#7902)', () => {
   it('derives the population from the schema fixture', () => {
     // A floor, so a fixture or filter change cannot empty the population.

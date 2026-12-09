@@ -256,9 +256,9 @@ assert_phase_members() { # usage: assert_phase_members <desc json> <mode> <inter
     "$(jq -r '.DestinationTableConfigurationList | map(.DestinationTableName) | join(",")' <<<"${desc}")" "$5"
   # #7902: phase 1 declares both { Enabled: false }, phase 2 both {}.
   assert_eq "SchemaEvolutionConfiguration.Enabled" \
-    "$(jq -r '.SchemaEvolutionConfiguration.Enabled // "<absent>"' <<<"${desc}")" "false"
+    "$(jq -r '.SchemaEvolutionConfiguration | if type == "object" and has("Enabled") then .Enabled | tostring else "<absent>" end' <<<"${desc}")" "false"
   assert_eq "TableCreationConfiguration.Enabled" \
-    "$(jq -r '.TableCreationConfiguration.Enabled // "<absent>"' <<<"${desc}")" "false"
+    "$(jq -r '.TableCreationConfiguration | if type == "object" and has("Enabled") then .Enabled | tostring else "<absent>" end' <<<"${desc}")" "false"
 }
 
 # --- Phase 1: deploy ---------------------------------------------------------
