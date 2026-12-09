@@ -23,7 +23,14 @@ import {
  *
  * A removed or malformed BLOCK keeps the comparison it always had (the mode it
  * implies is `Stream`): what CloudFormation does there is not measured, and a
- * block naming a ConsumerGroupId is refused for its own reason (#7538).
+ * block naming a ConsumerGroupId is refused for its own reason (#7538). The one
+ * exception is a removed block whose record names no mode, the record a kept
+ * removal leaves: that compares `Stream` with the live mode (`read-live`), so a
+ * mapping still in Queue is refused as before rather than passed silently.
+ *
+ * A restore (`restoring`: a rollback replay or `drift --revert`) never reads:
+ * there a difference only warns, so it keeps the comparison it always had, with
+ * a record naming no mode read as `Stream`, and a failed read cannot fail it.
  */
 export type ConsumptionModeCheck =
   | { kind: 'unchanged' }
@@ -40,25 +47,31 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 
 export function consumptionModeCheck(
   properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>
+  previousProperties: Record<string, unknown>,
+  options: { restoring: boolean }
 ): ConsumptionModeCheck {
-  const block = asObject(properties['SelfManagedKafkaEventSourceConfig']);
+  const compare = (want: unknown, had: unknown): ConsumptionModeCheck =>
+    same(want, had) ? { kind: 'unchanged' } : { kind: 'refuse' };
+  // A record naming no mode: the live mode on the template path, `Stream` on a restore.
+  const againstUnrecorded = (want: unknown): ConsumptionModeCheck =>
+    options.restoring ? compare(want, KAFKA_DEFAULT_CONSUMPTION_MODE) : { kind: 'read-live', want };
+  const desiredBlock = properties['SelfManagedKafkaEventSourceConfig'];
+  const block = asObject(desiredBlock);
+  const recordedBlock = asObject(previousProperties['SelfManagedKafkaEventSourceConfig']);
+  const recorded = recordedBlock?.[KAFKA_CONSUMPTION_MODE_KEY];
   if (block === undefined) {
-    return same(consumptionModeOf(properties), consumptionModeOf(previousProperties))
-      ? { kind: 'unchanged' }
-      : { kind: 'refuse' };
+    if (desiredBlock === undefined && recordedBlock !== undefined && recorded === undefined)
+      return againstUnrecorded(KAFKA_DEFAULT_CONSUMPTION_MODE);
+    return compare(consumptionModeOf(properties), consumptionModeOf(previousProperties));
   }
-  const recorded = asObject(previousProperties['SelfManagedKafkaEventSourceConfig'])?.[
-    KAFKA_CONSUMPTION_MODE_KEY
-  ];
   const want = block[KAFKA_CONSUMPTION_MODE_KEY];
   if (want === undefined) {
     return recorded === undefined || same(recorded, KAFKA_DEFAULT_CONSUMPTION_MODE)
       ? { kind: 'unchanged' }
       : { kind: 'kept', mode: recorded };
   }
-  if (recorded === undefined) return { kind: 'read-live', want };
-  return same(want, recorded) ? { kind: 'unchanged' } : { kind: 'refuse' };
+  if (recorded === undefined) return againstUnrecorded(want);
+  return compare(want, recorded);
 }
 
 /** Whether a declared mode differs from the mode a live mapping reads back. */

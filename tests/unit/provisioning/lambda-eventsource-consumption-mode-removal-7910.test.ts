@@ -95,8 +95,18 @@ for (const desiredShape of ['absent', 'bare', 'group'] as const)
 /** The rule, stated without the implementation. */
 function oracle(c: Case): { change: boolean; readsLive: boolean; kept: boolean } {
   const effective = (m: Mode): string => m ?? 'Stream';
+  const restoring = c.path !== 'template';
+  // A record naming no mode cannot tell what the mapping runs: the template path
+  // reads the live mode, a restore (which only warns) assumes the default.
+  const againstUnrecorded = (want: string) =>
+    restoring
+      ? { change: want !== 'Stream', readsLive: false, kept: false }
+      : { change: want !== effective(c.liveMode), readsLive: true, kept: false };
   if (c.desiredShape === 'absent') {
-    // A removed block: unmeasured in CloudFormation, so the comparison it always had.
+    // A removed block: unmeasured in CloudFormation, so the comparison it always
+    // had, except that a recorded block naming no mode (what a kept removal
+    // leaves) is compared with the live mode.
+    if (c.previousShape === 'bare' && c.previousMode === undefined) return againstUnrecorded('Stream');
     return { change: effective(c.previousMode) !== 'Stream', readsLive: false, kept: false };
   }
   if (c.desiredMode === undefined) {
@@ -106,7 +116,7 @@ function oracle(c: Case): { change: boolean; readsLive: boolean; kept: boolean }
   if (c.previousMode !== undefined) {
     return { change: c.desiredMode !== c.previousMode, readsLive: false, kept: false };
   }
-  return { change: c.desiredMode !== effective(c.liveMode), readsLive: true, kept: false };
+  return againstUnrecorded(c.desiredMode);
 }
 
 const label = (c: Case): string =>
@@ -124,8 +134,8 @@ describe('ESM ConsumptionMode: only a declared mode is a change (go-to-k/cdkd#79
     const outcomes = cases.map(oracle);
     expect(cases.length).toBe(252);
     expect(outcomes.filter((o) => o.kept).length).toBeGreaterThanOrEqual(18);
-    expect(outcomes.filter((o) => o.readsLive && o.change).length).toBeGreaterThanOrEqual(18);
-    expect(outcomes.filter((o) => o.readsLive && !o.change).length).toBeGreaterThanOrEqual(18);
+    expect(outcomes.filter((o) => o.readsLive && o.change).length).toBeGreaterThanOrEqual(12);
+    expect(outcomes.filter((o) => o.readsLive && !o.change).length).toBeGreaterThanOrEqual(12);
     expect(outcomes.filter((o) => !o.readsLive && o.change).length).toBeGreaterThanOrEqual(18);
   });
 

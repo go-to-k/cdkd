@@ -52,7 +52,7 @@
 #      its block (a ConsumerGroupId stays). Assert the deploy succeeds, names
 #      the kept Queue, and AWS keeps the mapping in Queue, as CloudFormation
 #      does (go-to-k/cdkd#7910: cdkd refused it as a change).
-#   2e. Re-deploy with CDKD_TEST_ESM_MODE=true instead: the second mapping's
+#   2e. Re-deploy with CDKD_TEST_ESM_MODE=stream instead: the second mapping's
 #      ConsumptionMode changes, which UpdateEventSourceMapping refuses. Assert
 #      the deploy FAILS naming the member and AWS keeps the mapping and its Queue
 #      mode (issue #3850). The record names no mode after 2e0, so this refusal
@@ -652,7 +652,7 @@ echo "    OK: the ConsumptionMode removal deployed and the mapping kept Queue"
 # and the schema does not mark it create-only, so no replacement happens either.
 # After Phase 2e0 the state record names no mode, so the refusal reads the live
 # Queue (go-to-k/cdkd#7910) instead of assuming the default Stream.
-echo "==> Phase 2e: re-deploy with CDKD_TEST_ESM_MODE=true (the mode changes; the deploy must be refused)"
+echo "==> Phase 2e: re-deploy with CDKD_TEST_ESM_MODE=stream (the mode changes; the deploy must be refused)"
 MODE_LOG="$(mktemp)"
 MODE_RC=0
 env -u CDKD_TEST_ESM_TOPIC CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true CDKD_TEST_ESM_MODE=stream \

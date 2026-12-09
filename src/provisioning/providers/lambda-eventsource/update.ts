@@ -108,7 +108,7 @@ export async function update(
   const consumptionModeRefusal =
     `SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} cannot be changed on an ` +
     `existing event source mapping (UpdateEventSourceMapping refuses it)`;
-  const modeCheck = consumptionModeCheck(properties, previousProperties);
+  const modeCheck = consumptionModeCheck(properties, previousProperties, { restoring });
   if (modeCheck.kind === 'refuse') refuseChange(consumptionModeRefusal);
   if (modeCheck.kind === 'kept')
     log.warn(
