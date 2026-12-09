@@ -55,7 +55,7 @@ cc-api-fallback	2026-12-07T00:24:49Z	PASS	221	verify.sh	rc ok, orph clean, #7799
 cc-api-fallback-transitions	2026-12-07T00:24:49Z	PASS	105	verify.sh	rc ok, orph clean, #7799 empty-key retry
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-final-snapshot-handlers	2026-12-09T09:16:37Z	PASS	1268	verify.sh	rc ok, orph clean; SnapCache arm (node Redis, DeletionPolicy Snapshot, CC route) took exactly one cdkd-ccfs-snapcache-final-* snapshot on PR #7932 (us-east-1); probe without hand-off FAILs at #7915
+cc-final-snapshot-handlers	2026-12-09T10:27:30Z	PASS	1394	verify.sh	rc ok, orph clean; regression on PR #7937 b88d93d69 (us-east-1); SnapCache arm still takes exactly one cdkd-ccfs-snapcache-final-* snapshot
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-nested-create-only-update	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7799 empty-key retry
@@ -136,7 +136,7 @@ deep-getatt-chains	2026-11-29T01:27:38Z	PASS	61	verify.sh	rc ok, orph clean; at 
 deletion-ordering-complex	2026-11-29T11:18:33Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 deletion-policy-retain	2026-11-29T13:02:16Z	PASS	32	verify.sh	rc ok, orph clean; #7208 full sweep
 deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
-deletion-policy-snapshot-heavy	2026-11-28T19:04:50Z	PASS	816	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+deletion-policy-snapshot-heavy	2026-12-09T11:20:00Z	PASS	782	verify.sh	rc ok, orph clean; PR #7937 at 29eaefc48 (us-east-1); earlier FAIL at b88d93d69 = RG join shape; probe with pre-delete.ts reverted to origin/main FAILs at Phase 2 (#7933 message)
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 deploy-first-force-quit	2026-12-05T01:35:45Z	PASS	161	verify.sh	rc ok, orph clean (#7710 destroy ledger)
 deploy-force-quit-rollback	2026-12-05T09:41:38Z	PASS	220	verify.sh	rc ok, orph clean
@@ -632,5 +632,3 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-09T04:00:00Z	PASS	969	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 wide-web-functions	2026-12-09T04:00:00Z	PASS	280	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
-cc-final-snapshot-handlers	2026-12-09T10:27:30Z	PASS	1394	verify.sh	rc ok, orph clean; regression on PR #7937 b88d93d69 (us-east-1); SnapCache arm still takes exactly one cdkd-ccfs-snapcache-final-* snapshot
-deletion-policy-snapshot-heavy	2026-12-09T11:20:00Z	PASS	782	verify.sh	rc ok, orph clean; PR #7937 at 29eaefc48 (us-east-1); earlier FAIL at b88d93d69 = RG join shape; probe with pre-delete.ts reverted to origin/main FAILs at Phase 2 (#7933 message)
