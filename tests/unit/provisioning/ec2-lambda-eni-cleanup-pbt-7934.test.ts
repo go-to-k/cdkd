@@ -71,7 +71,9 @@ const eniArb = fc.record({
   inSubnet: fc.boolean(),
 });
 
-function build(specs: ReadonlyArray<fc.RecordValue<typeof eniArb>>): NetworkInterface[] {
+type EniSpec = typeof eniArb extends fc.Arbitrary<infer T> ? T : never;
+
+function build(specs: ReadonlyArray<EniSpec>): NetworkInterface[] {
   return specs.map((s, i) => ({
     NetworkInterfaceId: `eni-${String(i).padStart(17, '0')}`,
     Status: s.status,

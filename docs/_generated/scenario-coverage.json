@@ -2206,6 +2206,11 @@
       "scenarios": []
     },
     {
+      "name": "lambda-esm-vpc-destroy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "lambda-event-invoke-config-update",
       "annotated": false,
       "scenarios": []
@@ -4890,6 +4895,7 @@
     "lambda-env-removal",
     "lambda-esm-documentdb",
     "lambda-esm-self-managed-kafka",
+    "lambda-esm-vpc-destroy",
     "lambda-event-invoke-config-update",
     "lambda-fix-forward-orphan",
     "lambda-layer-version-update",
