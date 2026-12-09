@@ -5,6 +5,10 @@ import {
 } from '../mutually-exclusive-properties.js';
 import { buildNestedRequiredMessage, findNestedRequiredViolations } from '../nested-required.js';
 import {
+  buildRequiredAlternativesMessage,
+  findRequiredAlternativesViolations,
+} from '../required-alternatives.js';
+import {
   buildTopLevelRequiredMessage,
   findTopLevelRequiredViolation,
 } from '../top-level-required.js';
@@ -111,6 +115,7 @@ export function validateResourceProperties(
   this.validateMutuallyExclusiveProperties(materialized);
   validateTopLevelRequiredProperties(materialized, conditions);
   this.validateNestedRequiredProperties(materialized);
+  validateRequiredAlternatives(materialized);
   this.validateCustomResourceSecureReferences(materialized);
   this.reportSdkUnwiredDecisions(materialized);
 }
@@ -223,6 +228,40 @@ export function validateNestedRequiredProperties(
       lines.join('\n') +
       `\n\nCloudFormation rejects these blocks too. ` +
       `Declare the missing members; leaving a whole block out is not a violation.`
+  );
+}
+
+/**
+ * Reject a template block that declares none of its measured ALTERNATIVES
+ * ("exactly one of" / "at least one of", at any depth), or several where two
+ * were measured refused (issue [#7942](https://github.com/go-to-k/cdkd/issues/7942);
+ * the rule and its measurement live in `required-alternatives.ts`).
+ *
+ * Aggregated into ONE error with no `--allow-*` escape hatch, like
+ * {@link validateNestedRequiredProperties}: CloudFormation rejects the
+ * template too, and declaring one alternative is always possible.
+ */
+export function validateRequiredAlternatives(
+  resources: Iterable<{
+    logicalId: string;
+    resourceType: string;
+    properties: Record<string, unknown> | undefined;
+  }>
+): void {
+  const lines: string[] = [];
+  for (const { logicalId, resourceType, properties } of resources) {
+    for (const violation of findRequiredAlternativesViolations(resourceType, properties)) {
+      lines.push(buildRequiredAlternativesMessage(logicalId, violation));
+    }
+  }
+  if (lines.length === 0) return;
+
+  throw new Error(
+    `The following resources declare a property block that matches none, or more than one, ` +
+      `of its alternatives:\n` +
+      lines.join('\n') +
+      `\n\nCloudFormation rejects these blocks too. ` +
+      `Declare exactly the alternative you mean.`
   );
 }
 

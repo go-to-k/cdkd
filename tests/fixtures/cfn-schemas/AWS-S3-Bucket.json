@@ -1316,6 +1316,19 @@
       "RedirectRule"
     ]
   },
+  "requiredAlternatives": {
+    "LoggingConfiguration.TargetObjectKeyFormat": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "PartitionedPrefix"
+        ],
+        [
+          "SimplePrefix"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AccelerateConfiguration": "object",
     "AnalyticsConfigurations": "array",

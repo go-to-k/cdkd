@@ -19,7 +19,7 @@ apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean;
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
 apigw-restapi-spec	2026-12-08T15:38:25Z	PASS	451	verify.sh	final sha 4e5c447e8, rc ok, orph clean
 apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-apigw-stage-props	2026-12-08T15:38:25Z	PASS	493	verify.sh	final sha 4e5c447e8, rc ok, orph clean
+apigw-stage-props	2026-12-09T18:01:46Z	PASS	506	verify.sh	sha f71e5817d, rc ok, orph clean
 apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -349,7 +349,7 @@ lambda-versioning	2026-11-29T12:54:06Z	PASS	57	standard	rc ok, orph clean; #7208
 lambda-vpc-pending-consumers	2026-11-30T11:57:59Z	PASS	341	verify.sh	rc ok, orph clean
 lambda-vpc-update-while-pending	2026-12-08T15:52:50Z	PASS	332	verify.sh	rc ok, orph clean; #7888 non-VPC HookFn destroy ok, probe w/ old pairs fails Circular
 lambda-web-function-revision-replace	2026-11-29T10:28:40Z	PASS	428	verify.sh	rc ok, orph clean; #7208 full sweep
-launchtemplate-asg-inplace	2026-12-03T10:42:06Z	PASS	245	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
+launchtemplate-asg-inplace	2026-12-09T18:07:36Z	PASS	245	verify.sh	rc ok, orph clean, 4866a354 (#7948)
 legacy-bucket-name-fallback	2026-11-29T13:02:39Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-synthesizer-assets	2026-11-29T13:39:48Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep

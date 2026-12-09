@@ -164,6 +164,30 @@
       "LocationName"
     ]
   },
+  "requiredAlternatives": {
+    "#top": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "HostedZoneId"
+        ],
+        [
+          "HostedZoneName"
+        ]
+      ]
+    },
+    "GeoLocation": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "ContinentCode"
+        ],
+        [
+          "CountryCode"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AZAffinity": "object",
     "AliasTarget": "object",

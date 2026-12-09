@@ -144,6 +144,28 @@ export class LaunchTemplateAsgInplaceStack extends cdk.Stack {
       cfnAsg.addPropertyOverride('AvailabilityZoneIds', zoneIds);
     }
 
+    // Issue #7942 leg (CDKD_TEST_LT_SPEC, on top of the removal template): a
+    // LaunchTemplate with only `Version` used to be dropped from the update
+    // while the deploy exited 0. `no-id` declares it outright (the deploy
+    // pre-flight refuses it); `if-novalue` hides the id behind an `Fn::If`
+    // that resolves to `AWS::NoValue`, which only the provider can see.
+    const ltSpec = process.env.CDKD_TEST_LT_SPEC;
+    if (ltSpec === 'no-id') {
+      cfnAsg.addDeletionOverride('Properties.LaunchTemplate.LaunchTemplateId');
+      cfnAsg.addDeletionOverride('Properties.LaunchTemplate.LaunchTemplateName');
+    } else if (ltSpec === 'if-novalue') {
+      const never = new cdk.CfnCondition(this, 'Never7942', {
+        expression: cdk.Fn.conditionEquals('a', 'b'),
+      });
+      cfnAsg.addDeletionOverride('Properties.LaunchTemplate.LaunchTemplateName');
+      cfnAsg.addPropertyOverride(
+        'LaunchTemplate.LaunchTemplateId',
+        cdk.Fn.conditionIf(never.logicalId, launchTemplate.launchTemplateId, cdk.Aws.NO_VALUE)
+      );
+    } else if (ltSpec !== undefined) {
+      throw new Error(`CDKD_TEST_LT_SPEC must be no-id or if-novalue, got '${ltSpec}'`);
+    }
+
     if (!isRemoval) {
       cfnAsg.healthCheckGracePeriod = 90; // CFn default: 0
       cfnAsg.maxInstanceLifetime = 604800; // 7 days; CFn default: none (API min is 86400)

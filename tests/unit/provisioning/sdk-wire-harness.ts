@@ -30,6 +30,11 @@ import {
   unpinnedCombinedRemovals,
   unrecordedCombinedRemovalMessage,
 } from './sdk-wire-combined-removals.js';
+import {
+  NESTED_EMPTY_SENDS,
+  emptySendsOfRemoval,
+  unrecordedNestedEmptyMessage,
+} from './sdk-wire-nested-empty.js';
 
 /**
  * The differential wire harness behind `sdk-wire-coverage.test.ts` (#3723).
@@ -923,6 +928,12 @@ export interface ProbeResult {
    */
   nestedRemovals: string[];
   /**
+   * `<probe label> <empty send>` for each empty string a NESTED member's
+   * removal makes update() send beyond the unremoved run (#7943,
+   * `sdk-wire-nested-empty.ts`).
+   */
+  nestedEmptySends: string[];
+  /**
    * `<A>+<B>` -> the request members B's solo removal targets that removing
    * A and B together lacks: the population `sdk-wire-combined-removals.ts`
    * must cite (#7683).
@@ -1206,6 +1217,7 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   const repeated = new Set<string>();
   const removalResets: string[] = [];
   const nestedRemovals: string[] = [];
+  const nestedEmptySends: string[] = [];
   // Through `traceLanding`, the seam sdk-wire-tracer.test.ts pins.
   const trace = (label: string, path: Path, alt: Bag, from: Outcome, to: Outcome): void => {
     const { wrong, used } = traceLanding(
@@ -1272,7 +1284,16 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
       // API that keeps an omitted member and one that resets it look alike on
       // the wire, so every such struct must cite its measurement.
       const struct = nestedRemovalStruct(path);
-      if (!removed.threw && !kept.threw && struct !== undefined) nestedRemovals.push(struct);
+      if (!removed.threw && !kept.threw && struct !== undefined) {
+        nestedRemovals.push(struct);
+        // ...and never answers it with an empty placeholder (#7943).
+        const sends = emptySendsOfRemoval(
+          String(path[path.length - 1]),
+          inputsOfOutcome(removed),
+          inputsOfOutcome(kept)
+        );
+        for (const send of sends) nestedEmptySends.push(`${label} ${send}`);
+      }
     }
     const isLeaf = paths(parentOf(c.bag, [...path, ''])).length === 0;
     const leaf = parentOf(c.bag, path)[path[path.length - 1]!];
@@ -1326,6 +1347,7 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
     repeated,
     removalResets,
     nestedRemovals,
+    nestedEmptySends,
     combinedRemovals: await combinedRemovalsOf(c, removalResets, update),
     refuseCreateMismatches,
   };
@@ -1606,6 +1628,7 @@ export function describeWireCases(cases: TypeCase[]): void {
     const repeatedSeen = new Set<string>();
     const resetsSeen = new Set<string>();
     const nestedSeen = new Set<string>();
+    const emptySeen = new Set<string>();
     const combinedSeen = new Map<string, Map<string, number>>();
     const unwiredSeen = new Set<string>();
     let bagsProbed = 0;
@@ -1768,6 +1791,13 @@ export function describeWireCases(cases: TypeCase[]): void {
         unrecordedNested,
         unrecordedNestedRemovalMessage(t.resourceType, unrecordedNested)
       ).toEqual([]);
+      // ...and must not send an empty placeholder for it (#7943).
+      const emptyLedger = NESTED_EMPTY_SENDS[t.resourceType] ?? {};
+      for (const s of rest.nestedEmptySends) emptySeen.add(s);
+      const unrecordedEmpty = rest.nestedEmptySends.filter((s) => !Object.hasOwn(emptyLedger, s));
+      expect(unrecordedEmpty, unrecordedNestedEmptyMessage(t.resourceType, unrecordedEmpty)).toEqual(
+        []
+      );
       // A combined removal must not skip a reset the solo removal targets,
       // beyond the members its row pins (#7683, the shape of #7677).
       noteCombinedRemovals(combinedSeen, rest.combinedRemovals);
@@ -1871,6 +1901,16 @@ export function describeWireCases(cases: TypeCase[]): void {
         `${t.resourceType}: no bag removes a member of these any more; delete their rows from ` +
           `${NESTED_REMOVAL_LEDGER_FILE} and lower MAX_NESTED_UNMEASURED / MAX_NESTED_REQUIRED_ONLY ` +
             'for each row carrying that marker'
+      ).toEqual([]);
+    });
+
+    // After the bag probes: an empty send no bag makes any more is stale.
+    it('lists in the nested-empty ledger only empty sends a nested removal still makes', (ctx) => {
+      if (bagsProbed < t.bags.length) ctx.skip();
+      const rows = Object.keys(NESTED_EMPTY_SENDS[t.resourceType] ?? {});
+      expect(
+        rows.filter((key) => !emptySeen.has(key)),
+        `${t.resourceType}: no bag makes these empty sends any more; delete their rows`
       ).toEqual([]);
     });
 
