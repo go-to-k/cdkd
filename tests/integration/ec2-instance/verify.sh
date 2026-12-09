@@ -1642,6 +1642,7 @@ removal_deploy() {
     --yes >"${log}" 2>&1
   rc=$?
   set -e
+  REMOVAL_RC="${rc}"
   printf -v "${var}" '%s' "$(cat "${log}")"
   rm -rf "${dir}"
   printf '%s\n' "${!var}"
@@ -1810,6 +1811,10 @@ echo "==> Phase 1g2: removing /dev/sdf DeleteOnTermination is refused (issue #79
 removal_deploy P1G2_OUTPUT any CDKD_TEST_REMOVAL=true CDKD_TEST_IP_READER=true CDKD_TEST_DOT_7905=remove
 if ! grep -qF "BlockDeviceMappings Ebs.DeleteOnTermination of /dev/sdf was removed from the template, and CloudFormation fails that update" <<<"${P1G2_OUTPUT}"; then
   echo "FAIL: issue #7905 -- the deploy removing /dev/sdf DeleteOnTermination was not refused (log above); CloudFormation fails that update" >&2
+  exit 1
+fi
+if [ "${REMOVAL_RC}" -eq 0 ]; then
+  echo "FAIL: issue #7905 -- the deploy removing /dev/sdf DeleteOnTermination printed the refusal but exited 0" >&2
   exit 1
 fi
 P1G2_TAG=$(aws ec2 describe-tags --region "${REGION}" \

@@ -127,8 +127,8 @@ const replay = (restored?: Record<string, unknown>): UpdateContext =>
 describe('a template that removes DeleteOnTermination (#7905)', () => {
   it.each([
     ['false (the measured case)', false],
-    ['true', true],
     ["the string 'false'", 'false'],
+    ['an unreadable value', 'yes'],
   ])('refuses the removal of %s before any mutating call, as CloudFormation fails it', async (_n, was) => {
     const err = await update(bag(OMIT), bag(was), FORWARD).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
@@ -144,12 +144,24 @@ describe('a template that removes DeleteOnTermination (#7905)', () => {
     expect(mutatingCalls()).toEqual([]);
   });
 
-  it('names every removed device, and applies the declared flip of none', async () => {
-    await expect(update(bag(OMIT, true, OMIT), bag(false, false, true), FORWARD)).rejects.toThrow(
+  it('names every refused device, and applies the declared flip of none', async () => {
+    await expect(update(bag(OMIT, true, OMIT, OMIT), bag(false, false, 'false', true), FORWARD)).rejects.toThrow(
       /of \/dev\/sdf, \/dev\/sdh was removed/
     );
     expect(mutatingCalls()).toEqual([]);
   });
+
+  it.each([
+    ['true', true],
+    ["the string 'TRUE'", 'TRUE'],
+  ])(
+    'a removed recorded %s sends nothing and is not refused: the volume keeps the launch default',
+    async (_n, was) => {
+      await update({ ...bag(OMIT), Tags: [{ Key: 'k', Value: 'v' }] }, bag(was), FORWARD);
+      expect(sentFlags()).toEqual([]);
+      expect(mutatingCalls().map((c) => c.name)).toEqual(['CreateTagsCommand']);
+    }
+  );
 
   it('a record that never declared it is no removal: nothing is sent', async () => {
     await update({ ...bag(OMIT), Tags: [{ Key: 'k', Value: 'v' }] }, bag(OMIT), FORWARD);
@@ -269,7 +281,9 @@ describe('generated: an omitted DeleteOnTermination is never sent as a default',
         (e: unknown) => e
       );
       const declaredBefore = c.rec !== OMIT;
-      const forwardRemoval = declaredBefore && (c.cn === 'forward' || c.cn === 'direct');
+      const recordedTrue = String(c.rec).toLowerCase() === 'true';
+      const forwardRemoval =
+        declaredBefore && !recordedTrue && (c.cn === 'forward' || c.cn === 'direct');
       if (forwardRemoval) {
         expect(isRefusedBeforeApplying(result, 'Inst')).toBe(true);
         expect(mutatingCalls()).toEqual([]);

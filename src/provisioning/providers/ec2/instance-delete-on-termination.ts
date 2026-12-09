@@ -46,14 +46,16 @@ const declares = (ebs: Bag | undefined): boolean =>
  *   different one. A record without the member says nothing certain about the
  *   live flag (a rollback below may have kept or restored a value), so an
  *   explicit `true` against none is sent rather than assumed.
- * - A TEMPLATE that removes the member, its `Ebs` kept, is refused before any
- *   call: CloudFormation FAILS that update (real A/B, us-east-1, #7683 batch
+ * - A TEMPLATE that removes a recorded `false` (or unreadable) member, its
+ *   `Ebs` kept, is refused before any call: CloudFormation FAILS that update (real A/B, us-east-1, #7683 batch
  *   8: `Ebs: { VolumeSize, VolumeType, DeleteOnTermination: false }` -> the
  *   member removed is `UpdateFailed` with a handler `InternalFailure`, rolled
  *   back, the volume still `false`; reproduced twice), as it fails the
  *   removal of `DisableApiTermination`, `InstanceInitiatedShutdownBehavior`,
  *   `EbsOptimized` and a `PrivateDnsNameOptions` member, which this provider
- *   refuses the same way.
+ *   refuses the same way. A removed recorded `true` sends nothing: the
+ *   volume keeps the launch default, so no flag changes (that removal is
+ *   unmeasured on CloudFormation).
  * - A rollback revert (`replayingState`) to a record without the member,
  *   where the failed deploy declared it, cannot be refused (the user cannot
  *   edit a state record): it sends what EC2 reported after the RESTORED
@@ -97,7 +99,13 @@ export function planDeleteOnTerminationFlips(
     // The desired side omits the member: never send a default for it.
     if (!declares(recordedEbs) || context?.desiredFromAwsReadback === true) return;
     if (context?.replayingState !== true) {
-      removed.push(deviceName);
+      // Only the removal of a recorded `false` (or an unreadable value) is
+      // refused: that is the measured CloudFormation failure, and sending
+      // nothing would leave a record that no longer says the volume is kept.
+      // A recorded `true` removal sends nothing: the volume keeps `true`, the
+      // launch default, so nothing about it changes (unmeasured on
+      // CloudFormation; no data-safety effect either way).
+      if (coerceCfnBoolean(recordedEbs!['DeleteOnTermination']) !== true) removed.push(deviceName);
       return;
     }
     const observed = observedDeleteOnTermination(context.restoredObservedProperties, deviceName);
