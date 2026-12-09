@@ -382,6 +382,12 @@ const APIGW_STAGE_CASE: TypeCase = {
           ])
         ),
         ...Object.fromEntries(
+          ['DestinationArn', 'Format'].map((member) => [
+            `update-remove:AccessLogSetting.${member}`,
+            `kept on removal while the AccessLogSetting block stays: CloudFormation keeps the live member, down to an empty block, and API Gateway refuses the empty replace (real CloudFormation A/B, go-to-k/cdkd#7943), so a removal-only update() sends nothing; only a rollback revert puts back the observed value (${APIGW_SRC}/removal-restore.ts withKeptAccessLogMembers)`,
+          ])
+        ),
+        ...Object.fromEntries(
           ['', '.O1', '.O2'].map((suffix) => [
             `update-remove:CanarySetting.StageVariableOverrides${suffix}`,
             `kept on removal while the canary stays: CloudFormation keeps a dropped override key, or the whole dropped map (real CloudFormation A/B, go-to-k/cdkd#7869), so a removal-only update() sends nothing; only a rollback revert puts back the observed value (${APIGW_SRC}/removal-restore.ts withKeptOverrides)`,
