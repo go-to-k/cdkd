@@ -357,14 +357,14 @@ AWS tick, and a pre-flight that passes.
     refusal.
   - The sample is drawn from `dag/S10` (`Window = FALSE`) and `dag/S10w`
     (`Window = TRUE`). In S10w, every create's post-create window is the
-    harness's held `establishNoEchoEchoFidelity` (create.ts:448). A step that
+    harness's held `establishNoEchoEchoFidelity` (create.ts:454). A step that
     completes the create releases that window, and a failure after its record
     rejects it.
   - Filters:
     - `same-turn` (code order): a dispatch or save start the code makes in the
       turn that enabled it.
     - `record-at-once` (code order, S10w): a returned create is recorded in
-      the same turn (create.ts:348-444).
+      the same turn (create.ts:354-450).
     - `call-completes-at-once` (MODEL CONFIG, S10 only): completing in the
       call's turn is S10's `Window = FALSE`. The code's awaits there are
       S10w's.

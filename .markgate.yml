@@ -308,6 +308,7 @@ gates:
       - "src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts"
       - "src/provisioning/providers/ecs/cluster-rollback-restore.ts"
       - "src/provisioning/providers/ecs/service-removal-keep.ts"
+      - "src/provisioning/providers/iam-user-group/login-profile-restore.ts"
       - "src/provisioning/providers/iam-user-group/path-restore.ts"
       - "src/provisioning/providers/kinesis/retention-restore.ts"
       - "src/provisioning/providers/kinesis/update.ts"

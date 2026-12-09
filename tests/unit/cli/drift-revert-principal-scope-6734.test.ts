@@ -10,7 +10,8 @@
  * The view holds the principal records ALONE, so the security group and S3
  * bucket policy readers of the scope keep their unbound behavior on a revert.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vite-plus/test';
+import { scalarTypeTreeFor } from '../../../src/provisioning/schema-scalar-coerce.js';
 
 const mockSend = vi.fn();
 
@@ -171,6 +172,13 @@ function stack(): Record<string, ResourceState> {
     PolicyB: record('AWS::IAM::Policy', 'policy-b', {}, { Roles: ['my-role'] }),
   };
 }
+
+// go-to-k/cdkd#7896: the revert converts its bag through the scalar table,
+// imported on first use. Loaded here, under real timers: a module import
+// behind the faked `setTimeout` below would never settle.
+beforeAll(async () => {
+  await scalarTypeTreeFor('AWS::IAM::Policy');
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

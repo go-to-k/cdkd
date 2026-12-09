@@ -19,13 +19,16 @@ import type { Construct } from 'constructs';
  * The instance alias is part of a global URL (`<alias>.my.connect.aws`), so it
  * carries the account id to stay unique. CDKD_TEST_UPDATE=true turns on
  * contact-flow logs and early media and moves the transcript prefix, all
- * in-place updates.
+ * in-place updates. CDKD_TEST_ATTRS_REMOVED=true (with CDKD_TEST_UPDATE) then
+ * drops those two `Attributes` members while the block stays: CloudFormation
+ * turns a removed member off (go-to-k/cdkd#7901).
  */
 export class ConnectInstanceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
+    const attrsRemoved = process.env.CDKD_TEST_ATTRS_REMOVED === 'true';
 
     // No autoDeleteObjects: nothing writes transcripts during the run, and the
     // custom resource it adds would blur the Connect timings this fixture reports.
@@ -40,10 +43,9 @@ export class ConnectInstanceStack extends cdk.Stack {
       attributes: {
         inboundCalls: true,
         outboundCalls: true,
-        contactflowLogs: isUpdate,
-        // Not a CreateInstance member: applied by UpdateInstanceAttribute
+        // Not CreateInstance members: applied by UpdateInstanceAttribute
         // before the instance is ACTIVE.
-        earlyMedia: isUpdate,
+        ...(attrsRemoved ? {} : { contactflowLogs: isUpdate, earlyMedia: isUpdate }),
       },
       tags: [{ key: 'cdkd-integ', value: isUpdate ? 'updated' : 'base' }],
     });

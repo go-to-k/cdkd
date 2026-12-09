@@ -541,6 +541,12 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-property-shape.ts',
         cache: false,
       },
+      // go-to-k/cdkd#7896: every registry type's single-scalar property paths,
+      // the table `schema-scalar-coerce.ts` converts template scalars by.
+      'gen:property-scalar-types': {
+        command: 'node --experimental-strip-types scripts/gen-property-scalar-types.ts',
+        cache: false,
+      },
       // go-to-k/cdkd#7271: every registry type's `insertionOrder: false` array
       // paths, the Cloud Control provider's unordered drift answer.
       'gen:unordered-paths': {
@@ -677,6 +683,13 @@ export default defineConfig({
       // beside the create-only snapshot.
       'gen:cfn-registry-unordered-paths': {
         command: 'node --experimental-strip-types scripts/refresh-registry-unordered-paths.ts',
+        cache: false,
+      },
+      // go-to-k/cdkd#7896: every type's single-scalar property paths, rendered
+      // by `gen:property-scalar-types`. Network-only, refreshed weekly beside
+      // the create-only snapshot.
+      'gen:cfn-registry-scalar-types': {
+        command: 'node --experimental-strip-types scripts/refresh-registry-scalar-types.ts',
         cache: false,
       },
       // Issue #6676: the measured table of Cloud Control update paths; every type
@@ -883,6 +896,7 @@ export default defineConfig({
           'vp run gen:nested-required',
           'vp run gen:top-level-required',
           'vp run gen:property-shape',
+          'vp run gen:property-scalar-types',
           'vp run gen:unordered-paths',
           // The property-coverage codegen writes a raw multi-line shape while
           // the committed module is Prettier-formatted, so CI's guard runs

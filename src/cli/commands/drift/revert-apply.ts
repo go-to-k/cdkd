@@ -2,6 +2,7 @@
  * `cdkd drift`: `--revert`: one resource's `provider.update` and the state record it leaves.
  * Split out of `../drift.ts`, which re-exports the public names.
  */
+import { convertReplayedScalars } from '../../../deployment/scalar-coerce.js';
 import { differingIdentityWarning } from '../../../provisioning/recorded-identity.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js';
@@ -121,13 +122,20 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         revertPrevious['GroupName'] ?? stateResource.properties?.['GroupName']
       );
     }
+    // go-to-k/cdkd#7896: sent in the schema's scalar types, as a deploy sends a
+    // bag: a baseline an older cdkd (or `cdkd import`) recorded as the template
+    // spelled it is otherwise refused by Cloud Control and the JSON-protocol
+    // SDKs. Never refused here; a key a secret served is sent as resolved.
+    const sentProperties = await convertReplayedScalars(outcome.resourceType, newProperties, [
+      secrets,
+    ]);
     const updateResult = await withRetry(
       () =>
         provider.update(
           outcome.logicalId,
           stateResource.physicalId,
           outcome.resourceType,
-          newProperties,
+          sentProperties,
           revertPrevious,
           // The desired bag here is `observedProperties ?? properties`
           // overlaid onto the AWS-current snapshot — an AWS READBACK, not

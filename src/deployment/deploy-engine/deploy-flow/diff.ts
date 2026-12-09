@@ -1,4 +1,6 @@
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
+import { numberParameterText } from '../../scalar-coerce.js';
+import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
 import { readDbInstanceAvailabilityZone } from '../../../provisioning/providers/rds/live-zone.js';
@@ -260,7 +262,15 @@ export async function calculateDeployDiff(
     // go-to-k/cdkd#7316 / #7324: what the run's stack-name prefix naming
     // renames, which the engine replaces create-first, so the plan and
     // `--require-approval destructive` show the replacement `cdkd diff` does.
-    prefixRenameIdsForPlan(stackName, currentState)
+    prefixRenameIdsForPlan(stackName, currentState),
+    // go-to-k/cdkd#7896: both sides converted as the deploy converts its bag.
+    {
+      secretCorpora: deploySecretCorpora(engine, diffResolverContext.recordedSecretValues),
+      parameterText: numberParameterText(effectiveTemplate, engine.options.parameters),
+      ...(engine.noEchoRun.noEchoConditions !== undefined && {
+        conditions: engine.noEchoRun.noEchoConditions,
+      }),
+    }
   );
   // go-to-k/cdkd#6871: a row whose child's stack tags changed updates so the
   // child's engine runs (`cdkd diff` marks the same rows).

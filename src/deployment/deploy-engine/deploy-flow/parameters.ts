@@ -1,4 +1,5 @@
 import { freshNoEchoParameters } from '../masking.js';
+import { noEchoValueAndSplitPieceBag } from '../masking.js';
 import { poisonRenderedSpellingsCollidingIn } from '../../intrinsic-resolver/parameter-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { parameterInputsFor } from '../../masked-property-fingerprints.js';
@@ -71,6 +72,7 @@ export async function resolveDeployParameters(
   );
   // The save reads the same corpus for a record it stamps or carries.
   engine.secretsRun.fingerprintNoEchoValues = backfillNoEchoValues;
+  engine.secretsRun.noEchoSplitPieces = noEchoValueAndSplitPieceBag(template, parameterValues);
   // go-to-k/cdkd#4543: how each parameter enters a masked property's INPUT
   // fingerprint, decided once from the REAL values so the diff pass (which
   // binds a nested child's redacted bag) and the provisioning arms agree.

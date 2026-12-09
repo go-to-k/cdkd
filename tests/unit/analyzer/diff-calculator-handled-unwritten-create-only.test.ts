@@ -109,13 +109,16 @@ describe('DiffCalculator — an unwritten create-only key the provider now write
   });
 
   it('never reports a replacement the refusal does not cover: a canonicalizer-only difference stays NO_CHANGE', async () => {
-    // The record holds 5, the template "5"; the provider's canonicalizer makes
-    // them equal, so the diff calls it NO_CHANGE. The refusal's own test is
-    // raw, so it would NOT refuse this key: had the record side dropped it, the
-    // unchanged template would read as an added create-only key and the
-    // deploy would replace the table with no opt-in.
-    const recorded = { ...WRITTEN, [KEY]: { StorageClass: 5 } };
-    const declared = { ...WRITTEN, [KEY]: { StorageClass: '5' } };
+    // The record holds one spelling, the template another; the provider's
+    // canonicalizer makes them equal, so the diff calls it NO_CHANGE. The
+    // refusal's own test is raw, so it would NOT refuse this key: had the record
+    // side dropped it, the unchanged template would read as an added
+    // create-only key and the deploy would replace the table with no opt-in.
+    // (Not `5` against `"5"`: the schema says string, and since
+    // go-to-k/cdkd#7896 both sides are converted to it before any comparison,
+    // so that pair is the SAME value and the unchanged-template case above.)
+    const recorded = { ...WRITTEN, [KEY]: { StorageClass: 'intelligent_tiering' } };
+    const declared = { ...WRITTEN, [KEY]: { StorageClass: 'INTELLIGENT_TIERING' } };
     const state = stateWith([KEY]);
     state.resources['IcebergTable']!.properties = recorded;
     const template: CloudFormationTemplate = {
@@ -125,7 +128,7 @@ describe('DiffCalculator — an unwritten create-only key the provider now write
       const sc = props[KEY] as { StorageClass?: unknown } | undefined;
       return sc === undefined
         ? props
-        : { ...props, [KEY]: { ...sc, StorageClass: String(sc.StorageClass) } };
+        : { ...props, [KEY]: { ...sc, StorageClass: String(sc.StorageClass).toUpperCase() } };
     };
     const changes = await new DiffCalculator().calculateDiff(
       state,

@@ -11,6 +11,7 @@
  *   the subnet its route table back, and a custom-named resource `--replace`
  *   deleted first returns under its name.
  */
+import { convertReplayedScalars } from '../scalar-coerce.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { applyDefaultNameForFallback } from '../../provisioning/resource-name.js';
 import { acceptedCreateOnlyDropsEvidence } from '../../provisioning/property-coverage.js';
@@ -234,10 +235,15 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
   // go-to-k/cdkd#3199, as the reverse replacement's re-create: a Cloud
   // Control create gets the name the engine's create sites fill, derived in
   // that scope. A copy, so the recorded bag below never holds it.
+  // go-to-k/cdkd#7896: sent in the schema's scalar types; the record keeps its own.
+  const sentPrevProps = await convertReplayedScalars(oldType, resolvedPrevProps, [
+    secrets,
+    ctx.logOnlyNeedlesFor?.(op.logicalId),
+  ]);
   const createProps = (): Record<string, unknown> => ({
     ...(provisionedBy === 'cc-api'
-      ? applyDefaultNameForFallback(op.logicalId, oldType, resolvedPrevProps)
-      : resolvedPrevProps),
+      ? applyDefaultNameForFallback(op.logicalId, oldType, sentPrevProps)
+      : sentPrevProps),
   });
   // go-to-k/cdkd#7376: a Lambda function this process left Pending.
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());

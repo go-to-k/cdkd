@@ -4,6 +4,7 @@ import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
 import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
+import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.js';
 
 /**
  * Steps 3 to 4 of a deploy: type and property validation, then the dependency
@@ -89,6 +90,11 @@ export async function validateAndBuildGraph(
     resourcesForPropertyCheck,
     engine.noEchoRun.noEchoConditions
   );
+  // go-to-k/cdkd#7896: a template literal CloudFormation would not convert to
+  // its schema's scalar type is refused here, all in one error, before any
+  // resource is provisioned; a resolved value is converted or refused per
+  // resource (`coerce-resolved.ts`).
+  await validateScalarTypes(resourcesForPropertyCheck);
   engine.logger.debug(`All resource properties validated`);
 
   // 4. Build dependency graph

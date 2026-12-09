@@ -31,7 +31,10 @@
 #     first) beside a companion change on each; assert the companions landed,
 #     both stay at `/cdkd-moved/` with the same UserId / GroupId (as
 #     CloudFormation keeps them), and drift reports neither. Pre-fix cdkd
-#     moved both back to `/`.
+#     moved both back to `/`. The same phase drops the user's
+#     LoginProfile.PasswordResetRequired (Phase 2 set it true; asserted absent
+#     in the synth): IAM must still read true (go-to-k/cdkd#7898; pre-fix cdkd
+#     sent false).
 #   Phase 2d (CDKD_TEST_PATH_ROLLBACK=true): both declared at `/cdkd-rollback/`
 #     beside a queue SQS refuses, so the deploy rolls back; assert both are
 #     back at `/cdkd-moved/`, put back from the restored record's observed
@@ -557,6 +560,12 @@ for want in "user${MOVED_PATH}${USER_NAME}" "group${MOVED_PATH}${GROUP_NAME}"; d
 done
 echo "    OK: user and group moved to ${MOVED_PATH} in place, and state records their new ARNs"
 
+# go-to-k/cdkd#7898 premise: the update turned the forced reset on.
+RESET_2=$(aws iam get-login-profile --user-name "${USER_NAME}" --query 'LoginProfile.PasswordResetRequired' --output text)
+[ "$(tr '[:upper:]' '[:lower:]' <<<"${RESET_2}")" = "true" ] ||
+  { echo "FAIL: Phase 2 premise: PasswordResetRequired is '${RESET_2}' after the update declared true (go-to-k/cdkd#7898)" >&2; exit 1; }
+echo "    OK: the update set PasswordResetRequired to true"
+
 # --- Phase 2c: Path removed, both stay (go-to-k/cdkd#7538) -----------------
 # CloudFormation updates a user / group whose template drops Path in place and
 # keeps the live path (real CloudFormation A/B). Pre-fix cdkd sent NewPath "/".
@@ -580,6 +589,11 @@ HAS_PATH=$(jq -c '[.Resources[] | select(.Type == "AWS::IAM::User" or .Type == "
   | .Properties | has("Path")]' "${WORK_7538}/synth/${STACK}.template.json")
 [ "${HAS_PATH}" = "[false,false]" ] ||
   { echo "FAIL: Phase 2c premise: the removal template still declares Path (user, group: ${HAS_PATH})" >&2; exit 1; }
+# go-to-k/cdkd#7898: the profile stays, its PasswordResetRequired is gone.
+HAS_RESET=$(jq -c '[.Resources[] | select(.Type == "AWS::IAM::User") | .Properties.LoginProfile
+  | [has("Password"), has("PasswordResetRequired")]] | first' "${WORK_7538}/synth/${STACK}.template.json")
+[ "${HAS_RESET}" = "[true,false]" ] ||
+  { echo "FAIL: Phase 2c premise: the removal template's LoginProfile is not {Password} alone ([Password, PasswordResetRequired]: ${HAS_RESET})" >&2; exit 1; }
 
 echo "==> Phase 2c: re-deploy with Path removed from the user and the group"
 run_guarded "Phase 2c deploy" env -u CDKD_TEST_PATH_ROLLBACK CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true \
@@ -598,6 +612,12 @@ if [ "${PATHS_2C}" != "${MOVED_PATH} ${MOVED_PATH}" ]; then
 fi
 [ "$(principal_ids)" = "${IDS_2}" ] ||
   { echo "FAIL: Phase 2c: the user or group was replaced (ids ${IDS_2} -> $(principal_ids)), expected an in-place update" >&2; exit 1; }
+# go-to-k/cdkd#7898: CloudFormation keeps the forced reset when the member is
+# removed; pre-fix cdkd sent PasswordResetRequired=false and lifted it.
+RESET_2C=$(aws iam get-login-profile --user-name "${USER_NAME}" --query 'LoginProfile.PasswordResetRequired' --output text)
+[ "$(tr '[:upper:]' '[:lower:]' <<<"${RESET_2C}")" = "true" ] ||
+  { echo "FAIL: Phase 2c: removing PasswordResetRequired lifted the forced reset (got '${RESET_2C}'); CloudFormation keeps true (go-to-k/cdkd#7898)" >&2; exit 1; }
+echo "    OK: PasswordResetRequired removed from the template, the forced reset stays"
 # No phantom drift: the record names no Path, and its snapshot holds the live one.
 DRIFT_7538="${WORK_7538}/drift.json"
 DRIFT_RC=0

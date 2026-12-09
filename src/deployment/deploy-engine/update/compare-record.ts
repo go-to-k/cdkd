@@ -1,4 +1,6 @@
 import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { convertScalars } from '../../scalar-coerce.js';
+import { deploySecretCorpora } from '../coerce-resolved.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import { resolveDynamicReferences } from '../../intrinsic-resolver/dynamic-refs.js';
 import type { ProvisionCounts } from '../../deploy-engine.js';
@@ -337,12 +339,22 @@ export async function compareWithRecord(
   // The create-only drops this record PROVES were never sent (#2790); the
   // diff reads the same field, so both decide on the same evidence.
   const createOnlyEvidence = acceptedCreateOnlyDropsOf(currentResource);
-  const recordedAsWritten =
+  // go-to-k/cdkd#7896: the record in the schema's scalar types, as the diff
+  // compared it and as `desiredForSkipCheck` (from the converted resolved bag)
+  // is. A record an older cdkd wrote as the template spelled it (`"3306"` from
+  // an `Endpoint.Port` read) otherwise reads as moved here, and the no-change
+  // skip calls the provider over a value that never changed.
+  const currentPropsConverted = (
+    await convertScalars(resourceType, currentProps, {
+      secretCorpora: deploySecretCorpora(engine, updateSecrets),
+    })
+  ).properties;
+  const recordedConverted =
     currentResource.provisionedBy === 'cc-api'
-      ? currentProps
+      ? currentPropsConverted
       : withoutUnwrittenSdkUnwiredProperties(
           resourceType,
-          currentProps,
+          currentPropsConverted,
           desiredForSkipCheck,
           allowedForRecord,
           createOnlyEvidence
@@ -364,7 +376,7 @@ export async function compareWithRecord(
   // (every such leaf reads as differing), by the witness's own shape rules.
   const witnessCanSpeak =
     unmarkedRecord ||
-    witnessNormalize(recordedAsWritten, undefined, desiredForSkipCheckAsWritten).differing.length >
+    witnessNormalize(recordedConverted, undefined, desiredForSkipCheckAsWritten).differing.length >
       0;
   const todayAsWritten = witnessCanSpeak
     ? redactForState(resolvedProps, {
@@ -377,9 +389,9 @@ export async function compareWithRecord(
   const witness =
     todayAsWritten === undefined
       ? undefined
-      : witnessNormalize(recordedAsWritten, todayAsWritten, desiredForSkipCheckAsWritten);
+      : witnessNormalize(recordedConverted, todayAsWritten, desiredForSkipCheckAsWritten);
   const currentPropsAsWritten =
-    witness === undefined ? recordedAsWritten : (witness.current as Record<string, unknown>);
+    witness === undefined ? recordedConverted : (witness.current as Record<string, unknown>);
   // A deploy that MIGRATES a leaf to the mask on the witness's word: a
   // pre-v11 record, or a marked one whose plaintext the witness confirmed
   // (go-to-k/cdkd#4831). Its readback is handed the mask at every parameter
@@ -414,13 +426,23 @@ export async function compareWithRecord(
   // characters.
   for (const coordinate of witness?.differing ?? []) {
     const desiredAt = valueAtCoordinate(desiredForSkipCheckAsWritten, coordinate);
-    recordPreviousNoEchoLeaves(
-      secretNameBagFor(engine.secretsRun, logicalId),
-      valueAtCoordinate(recordedAsWritten, coordinate),
-      scalarLeavesOf(desiredAt),
-      updateSecrets,
-      !isMaskLeaf(desiredAt)
-    );
+    // go-to-k/cdkd#7896: BOTH spellings of the previous value. The witness
+    // compares the record converted to its schema's scalar types, but the
+    // provider is handed the record as stored, so it can print `"0042"` where
+    // the converted needle is `42` (or a `"True"` the conversion made a
+    // boolean, which no leaf walk keeps).
+    for (const previous of new Set([
+      valueAtCoordinate(recordedConverted, coordinate),
+      valueAtCoordinate(currentProps, coordinate),
+    ])) {
+      recordPreviousNoEchoLeaves(
+        secretNameBagFor(engine.secretsRun, logicalId),
+        previous,
+        scalarLeavesOf(desiredAt),
+        updateSecrets,
+        !isMaskLeaf(desiredAt)
+      );
+    }
   }
   // The fresh `NoEcho` leaves, by class. The custom-resource class (a
   // handler's `Data`, a recovered output) keeps the go-to-k/cdkd#3729 table;
@@ -447,7 +469,7 @@ export async function compareWithRecord(
   const witnessConfirms = (key: string, leaf: FreshNoEchoLeaf): boolean => {
     if (todayAsWritten === undefined) return false;
     const full = [key, ...leaf.path];
-    const stored = valueAtCoordinate(recordedAsWritten, full);
+    const stored = valueAtCoordinate(recordedConverted, full);
     return (
       stored !== undefined &&
       !holdsMaskLeaf(stored) &&

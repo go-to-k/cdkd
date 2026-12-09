@@ -1,4 +1,5 @@
 import type { ResourceState } from '../../types/state.js';
+import { convertReplayedScalars } from '../scalar-coerce.js';
 import type {
   ResourceCreateResult,
   ResourceProvider,
@@ -57,12 +58,27 @@ export async function updateWithRollbackRetry(
   isInterrupted: (() => boolean) | undefined,
   secrets: RecordedSecretValues,
   /** The op's masker (`createOpMasker`) for the retry lines. */
-  mask: MaskerFn
+  mask: MaskerFn,
+  /**
+   * The failed deploy's log-only needles (`ctx.logOnlyNeedlesFor`), which the
+   * op's masker reads beside `secrets`: a key either served is sent unconverted,
+   * so no value takes a spelling the masker does not know (go-to-k/cdkd#7896).
+   */
+  logOnlyNeedles?: RecordedSecretValues
 ): Promise<ResourceUpdateResult | undefined> {
   // Issue #1160, for BOTH revert arms: each hands over two state records, so
   // the removal is template-vs-template on either. Once per op, outside the
   // retry loop, exactly as the deploy's in-place update does it.
-  const [, , resourceType, desired, recordedPrevious, context] = args;
+  const [, , resourceType, recordedDesired, recordedPrevious, context] = args;
+  // go-to-k/cdkd#7896: the replayed record in its schema's scalar types, as the
+  // deploy sends a bag. A record an older cdkd (or `cdkd import`) wrote as the
+  // template spelled it (`"5"` on an integer member) is otherwise refused by
+  // Cloud Control and the JSON-protocol SDKs. Never refused here: the replay
+  // re-applies what AWS held.
+  const desired = await convertReplayedScalars(resourceType, recordedDesired, [
+    secrets,
+    logOnlyNeedles,
+  ]);
   // go-to-k/cdkd#5487: the deploy's convergence step, before the removal step:
   // an unsettled name's previous value becomes what AWS holds (a moving one
   // refuses this revert, so the record keeps the name).
