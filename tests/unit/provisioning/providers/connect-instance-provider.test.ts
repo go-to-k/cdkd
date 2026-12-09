@@ -586,6 +586,22 @@ describe('ConnectInstanceProvider', () => {
       });
     });
 
+    it('resets no member a drift --revert baseline lacks, writing only the drifted one', async () => {
+      mockSend.mockResolvedValue({});
+      // The baseline never read ContactLens; AWS reports it on now. ContactflowLogs drifted to false.
+      await provider.update(
+        'Inst',
+        ARN,
+        TYPE,
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: true } }),
+        baseProps({ Attributes: { InboundCalls: true, OutboundCalls: false, ContactflowLogs: false, ContactLens: true } }),
+        { desiredFromAwsReadback: true }
+      );
+      expect(sentOf(UpdateInstanceAttributeCommand).map((c) => `${c.input.AttributeType}=${c.input.Value}`)).toEqual([
+        'CONTACTFLOW_LOGS=true',
+      ]);
+    });
+
     it('sends nothing when nothing changed', async () => {
       await provider.update('Inst', ARN, TYPE, baseProps(), baseProps());
       expect(mockSend).not.toHaveBeenCalled();

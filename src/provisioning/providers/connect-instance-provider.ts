@@ -688,20 +688,24 @@ export class ConnectInstanceProvider implements ResourceProvider {
     // A removed member resets to `false`, as CloudFormation does (#7901); a
     // rollback revert puts back the pre-deploy reading instead. A state-borne
     // block read only in part resets nothing: its unusable members keep their
-    // live values.
-    const resets = partial
-      ? []
-      : removedAttributeResets(
-          previous,
-          desired,
-          context?.replayingState === true
-            ? { restoredObservedProperties: context.restoredObservedProperties }
-            : undefined,
-          (keys) =>
-            this.logger.warn(
-              safeMsg`${logicalId} (${resourceType}): the restored Attributes does not declare ${keys.join(', ')} and cdkd recorded no usable pre-deploy reading of it, so the value the failed deploy set stays. Declare it to set it.`
-            )
-        );
+    // live values. A `drift --revert` (desired = the observed baseline over
+    // the live read) resets nothing: every member the baseline read is on the
+    // desired side, so a "removed" one is only a member AWS reports now and
+    // the baseline lacks, which no template declared to turn off.
+    const resets =
+      partial || context?.desiredFromAwsReadback === true
+        ? []
+        : removedAttributeResets(
+            previous,
+            desired,
+            context?.replayingState === true
+              ? { restoredObservedProperties: context.restoredObservedProperties }
+              : undefined,
+            (keys) =>
+              this.logger.warn(
+                safeMsg`${logicalId} (${resourceType}): the restored Attributes does not declare ${keys.join(', ')} and cdkd recorded no usable pre-deploy reading of it, so the value the failed deploy set stays. Declare it to set it.`
+              )
+          );
     const toWrite = [...(unsettled ? desired : changed), ...resets];
 
     const desiredTags = refuseMalformedDesiredTags(
