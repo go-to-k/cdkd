@@ -20,6 +20,7 @@ import {
 } from '../../../deployment/custom-resource-service-token.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
+import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
 
 /**
  * The reason a repaired `properties` map puts on the node's `blocking`
@@ -320,8 +321,10 @@ export function previewTypeAndServiceTokenRefusals(
  * The deploy refusals `cdkd diff` reports as WARNINGS: the #2790 row
  * ({@link findUnwrittenCreateOnlyRefusals}) and, with a route predicate, the
  * pre-flight refusal of a route-driving key on a type with no Cloud Control
- * route (issue #5600). Warnings, not blocking reasons: the deploy refuses the
- * second only without `--prefer-sdk-route`, so a stack always deployed WITH
+ * route (issue #5600), and the plan-time refusal of a stateful replacement the
+ * template makes (go-to-k/cdkd#7963). Warnings, not blocking reasons: the
+ * deploy refuses the second only without `--prefer-sdk-route` and the third
+ * only without `--force-stateful-recreation`, so a stack always deployed WITH
  * the flag would otherwise exit 3 on every `cdkd diff`.
  */
 export async function deployRefusalWarnings(
@@ -332,6 +335,10 @@ export async function deployRefusalWarnings(
     ccRouteUnavailableReason: CcRouteUnavailableReason | undefined;
     conditionSettled: (name: string) => boolean;
     scalarConversion?: DiffScalarConversion;
+    /** The stack's region, which the stateful refusal's protection note names. */
+    stackRegion: string;
+    /** The `--replace-resource` targets, whose stateful refusal is previewed with their plan. */
+    replaceResources?: ReadonlySet<string>;
   }
 ): Promise<string[]> {
   const reasons = await findUnwrittenCreateOnlyRefusals(
@@ -340,6 +347,20 @@ export async function deployRefusalWarnings(
     options.ccRouteUnavailableReason,
     options.scalarConversion
   );
+  // go-to-k/cdkd#7963: the deploy's plan-time stateful refusal. A warning, as
+  // for a `--replace-resource` target: `cdkd diff` takes no
+  // `--force-stateful-recreation`, which lifts it.
+  for (const refusal of findStatefulTemplateReplacementRefusals({
+    changes,
+    state: { resources: stateResources },
+    template: options.template,
+    stackRegion: options.stackRegion,
+    ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
+  })) {
+    reasons.push(
+      `cdkd deploy refuses this plan unless --force-stateful-recreation is passed:\n${refusal}`
+    );
+  }
   if (options.ccRouteUnavailableReason !== undefined) {
     reasons.push(
       ...findUnroutableDropRefusals(

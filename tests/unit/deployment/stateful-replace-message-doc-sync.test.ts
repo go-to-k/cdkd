@@ -378,6 +378,6 @@ describe('the stateful-replace refusal and its documented example stay in sync',
     const table = afterMarker.slice(0, afterMarker.indexOf('\n#'));
     const rows = table.split('\n').filter((line) => line.startsWith('| ') && line.includes(' | '));
     // Header row + separator row + one row per documented path.
-    expect(rows).toHaveLength(2 + 7);
+    expect(rows).toHaveLength(2 + 8);
   });
 });

@@ -271,7 +271,7 @@ describe('a record a pre-#7037 cdkd wrote, holding the username reference at Eng
     };
     const run = await deploy(record, t);
     expect(run.calls).toEqual([]);
-    expect(String((run.thrown as { cause?: unknown } | undefined)?.cause)).toContain(
+    expect(chainText(run.thrown)).toContain(
       'requires replacement (immutable property changed: DBName)'
     );
   });
@@ -284,6 +284,17 @@ describe('a record a pre-#7037 cdkd wrote, holding the username reference at Eng
     );
   });
 });
+
+/**
+ * The thrown error's messages down its cause chain: a stateful refusal is made
+ * at the plan (go-to-k/cdkd#7963), thrown directly, or at the resource, as a
+ * failure's cause.
+ */
+function chainText(thrown: unknown): string {
+  const out: string[] = [];
+  for (let e = thrown; e instanceof Error; e = e.cause) out.push(e.message);
+  return out.join('\n');
+}
 
 describe('the plan-time hint for a legacy spelling (#7037)', () => {
   const row = (oldValue: unknown, newValue: unknown) => ({

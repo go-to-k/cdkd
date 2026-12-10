@@ -1,4 +1,9 @@
-import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  mentionsDynamicReference,
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
+import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import { diffLogMasker } from '../masking.js';
 import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
 import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -17,6 +22,8 @@ import {
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
+import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import {
   findNestedStackTypeChanges,
   renderNestedStackTypeChangeRefusal,
@@ -251,7 +258,106 @@ export async function refuseUnsafePlan(
       forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
     });
   }
+  // go-to-k/cdkd#7963: a stateful resource the TEMPLATE replaces, refused here
+  // rather than when the DAG reaches it, after every other row has run and
+  // must be rolled back. The `--replace-resource` targets were checked above
+  // and the `--recreate-via-*` targets have their own probe. Last, so a
+  // more specific plan refusal of the same row speaks first.
+  if (engine.options.forceStatefulRecreation !== true) {
+    const refusals = findStatefulTemplateReplacementRefusals({
+      changes,
+      state: currentState,
+      template: effectiveTemplate,
+      stackRegion: engine.stackRegion,
+      exempt: new Set([
+        ...(replaceResourceIds ?? []),
+        ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
+      ]),
+    });
+    if (refusals.length > 0) {
+      throw markNonRetryable(new CdkdError(refusals.join('\n'), 'STATEFUL_REPLACE_BLOCKED'));
+    }
+  }
   return { deferredExports };
+}
+
+/**
+ * go-to-k/cdkd#7963: the stateful guard (`refuseStatefulPropertyReplacement`)
+ * over every replacement the plan already knows is certain: a `Type` change, a
+ * replacing property change that is no ceiling (`isCertainReplacement`), or a
+ * prefix rename, as `provision-update.ts` decides `propertyDrivenReplacement`.
+ * Exempt as at the resource: `UpdateReplacePolicy: Retain`, and the `exempt`
+ * ids (flag targets checked elsewhere). A record with accepted create-only
+ * drops is left to the resource, where #2790 refuses it first. A replacement that reads a stored
+ * secret reference against a plain template value is left to the resource,
+ * where the deploy repairs it without sending (go-to-k/cdkd#7037). A ceiling
+ * settled at run time still meets the guard there. Reads state only; returns
+ * the refusal messages, so `cdkd diff` can print them as warnings.
+ */
+export function findStatefulTemplateReplacementRefusals(input: {
+  changes: ReadonlyMap<string, ResourceChange>;
+  state: Pick<StackState, 'resources'>;
+  template: CloudFormationTemplate;
+  stackRegion: string;
+  exempt?: ReadonlySet<string>;
+}): string[] {
+  const refusals: string[] = [];
+  for (const [logicalId, change] of input.changes) {
+    if (change.changeType !== 'UPDATE' || input.exempt?.has(logicalId) === true) continue;
+    const record = Object.hasOwn(input.state.resources, logicalId)
+      ? input.state.resources[logicalId]
+      : undefined;
+    if (record === undefined) continue;
+    if (input.template.Resources?.[logicalId]?.UpdateReplacePolicy === 'Retain') continue;
+    // A record carrying create-only drops an earlier deploy accepted meets
+    // #2790's own refusal at the resource (`CREATE_ONLY_DROP_NEEDS_REPLACEMENT`),
+    // which `--force-stateful-recreation` does not lift: refusing here would
+    // name a flag that only moves the deploy on to that refusal.
+    if (acceptedCreateOnlyDropsOf(record).size > 0) continue;
+    const typeChanged = record.resourceType !== change.resourceType;
+    const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+    const certain =
+      typeChanged || change.prefixRename !== undefined || replacing.some(isCertainReplacement);
+    if (!certain) continue;
+    // A replacing value the plan cannot read is settled at the resource:
+    // a masked or `NoEcho` value by a readback or its fingerprints and MACs
+    // (go-to-k/cdkd#7050), a stored reference by the legacy-spelling repair
+    // (go-to-k/cdkd#7037), an intrinsic once it resolves. The guard there
+    // still refuses whatever stays a replacement.
+    if (!typeChanged && replacing.some(planCannotSettle)) continue;
+    try {
+      refuseStatefulPropertyReplacement(
+        { forceStatefulRecreation: false, stackRegion: input.stackRegion },
+        {
+          change,
+          currentProps: change.currentProperties ?? {},
+          currentResource: record,
+          logicalId,
+          oldResourceType: record.resourceType,
+          resourceType: change.resourceType,
+          typeChanged,
+        }
+      );
+    } catch (error) {
+      if (!(error instanceof CdkdError && error.code === 'STATEFUL_REPLACE_BLOCKED')) throw error;
+      refusals.push(error.message);
+    }
+  }
+  return refusals;
+}
+
+/**
+ * A replacing property change whose old or new value the plan cannot compare
+ * as AWS will: a mask (`***`, a masked id segment), a dynamic reference, or an
+ * intrinsic still unresolved (go-to-k/cdkd#7963).
+ */
+function planCannotSettle(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
+  return [pc.oldValue, pc.newValue].some(
+    (value) =>
+      mentionsMask(value) ||
+      valueMentionsDynamicReference(value) ||
+      /"(?:Ref|Fn::[A-Za-z0-9]+)":/.test(JSON.stringify(value) ?? '')
+  );
 }
 
 /**

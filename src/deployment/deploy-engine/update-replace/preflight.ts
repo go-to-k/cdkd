@@ -129,104 +129,21 @@ export function refuseUnsafeReplacement(
   // surviving resource — the live resource is still destroyed and
   // recreated, so the consent flag is still the right gate.
   if (propertyDrivenReplacement && !recreateFlagged && updateReplacePolicy !== 'Retain') {
-    // Three arguments, not two (issue [#2521]): the guard's log-group arm
-    // reads a positive `RetentionInDays` out of EITHER recorded bag, so
-    // the observed one -- where an out-of-band `put-retention-policy`, or
-    // an import whose template never declared the property, puts it -- has
-    // to travel with the recorded one. `currentProps` stays the recorded
-    // bag exactly as before; `currentResource` is this UPDATE branch's
-    // state record, the only place the observed bag exists.
-    // The OLD type (issue #2668): the guard asks what the resource being
-    // destroyed HOLDS, and that resource is the state record's. Keyed
-    // on the template's type, a stateful-to-non-stateful Type change
-    // escaped the guard entirely, and the reverse refused a deploy that
-    // destroys nothing stateful.
-    const statefulReason = isStatefulRecreateTargetForReplace(
-      oldResourceType,
-      currentProps,
-      currentResource.observedProperties
-    );
-    if (statefulReason && engine.options.forceStatefulRecreation !== true) {
-      const immutableProps =
-        change.propertyChanges
-          ?.filter((pc) => pc.requiresReplacement)
-          .map((pc) => pc.path)
-          .join(', ') || 'Type';
-      // go-to-k/cdkd#7100: a property the registry schema calls mutable that a
-      // CloudFormation execution was measured replacing on. Say so, since the
-      // user may expect the in-place update the schema suggests; only a
-      // measured row may claim it.
-      // A nested measured row (go-to-k/cdkd#7083, an FSx file system's
-      // `LustreConfiguration.ImportPath`) names the member that changed: its
-      // property change is keyed by the top-level property.
-      const measuredReplaced = (change.propertyChanges ?? [])
-        .filter((pc) => pc.requiresReplacement)
-        .flatMap((pc) => measuredPathsChanged(oldResourceType, pc));
-      // go-to-k/cdkd#7126: measured replacing, but CloudFormation's
-      // replacement then fails on the name it keeps, so no data is lost there.
-      const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
-      // Not when the same deploy changes that name: CloudFormation's
-      // replacement then succeeds, and loses the data like any other.
-      const keptNames = replacing.flatMap((pc) => {
-        const name = SPEC_REPLACEMENT_CFN_KEEPS_NAME.get([oldResourceType, pc.path].join('#'));
-        return name === undefined || replacing.some((other) => other.path === name)
-          ? []
-          : [{ path: pc.path, name }];
-      });
-      const keptNameList = [...new Set(keptNames.map((k) => k.name))].join(' / ');
-      const leftovers = STATEFUL_REPLACE_LEFTOVERS.get(oldResourceType);
-      // `markNonRetryable`: the verdict is computed from a CLI flag and
-      // a state-recorded property bag, neither of which a retry can
-      // change — and the message interpolates a template-controlled
-      // logical id into text the SUBSTRING-matching retry classifiers
-      // read. The twin marker sits on the update-failure fallback's
-      // guard below; both are declarations, not fixes for an observed
-      // retry (the throws are outside `withRetry` today, but a nested
-      // stack's child engine re-throws into the parent's).
-      // `markRefusedBeforeApplying` (#6118): this runs before any delete or
-      // create, so the journal keeps no failed-op bag and no `--revert-failed`
-      // remedy is printed. The `RECREATE_TARGETS_INVALID` throws below match.
-      // Issue #2610 site 9: the advised flag cannot remove a resource AWS
-      // protects, since the replacement's delete never carries
-      // `removeProtection`. Read off the OLD resource's record, like the guard.
-      const protection = recordedProtectionEvidence(
-        oldResourceType,
+    refuseStatefulPropertyReplacement(
+      {
+        forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
+        stackRegion: engine.stackRegion,
+      },
+      {
+        change,
         currentProps,
-        currentResource.observedProperties,
-        engine.stackRegion
-      );
-      throw markRefusedBeforeApplying(
-        markNonRetryable(
-          new CdkdError(
-            safeMsg`${logicalId} (${oldResourceType}) requires replacement (immutable property changed: ${immutableProps}${typeChanged ? `, to ${resourceType}` : ''}) but it is a stateful resource — ` +
-              safeMsg`${renderStatefulReason(statefulReason)}. ` +
-              (measuredReplaced.length > 0
-                ? safeMsg`CloudFormation was measured replacing it on a ${measuredReplaced.join(' / ')} change, so the data is lost there as well. `
-                : '') +
-              (keptNames.length > 0
-                ? safeMsg`CloudFormation was measured replacing it on a ${keptNames.map((k) => k.path).join(' / ')} change, and failing that replacement on the ${keptNameList} it keeps (AlreadyExists): it replaces only when the name changes too. `
-                : '') +
-              // go-to-k/cdkd#7126: what the replacement's delete leaves behind.
-              (leftovers !== undefined ? safeMsg`On a replacement, ${leftovers}. ` : '') +
-              (protection
-                ? safeMsg`${recordedProtectionNote(protection, '--force-stateful-recreation')} Or change ` +
-                  `the resource's definition to avoid the immutable-property change.`
-                : keptNames.length > 0
-                  ? // The flag alone cannot replace it: the create-first
-                    // replacement collides on the kept name, as CloudFormation's does.
-                    safeMsg`--force-stateful-recreation alone cannot replace it: the new resource ` +
-                    safeMsg`would keep the same ${keptNameList} and ` +
-                    `collide with the old one (AlreadyExists). Change ` +
-                    safeMsg`${keptNameList} as well and re-run ` +
-                    `with --force-stateful-recreation to confirm the data loss, or change the ` +
-                    `resource definition to avoid the immutable-property change.`
-                  : `Re-run with --force-stateful-recreation to confirm the data loss, or change the ` +
-                    `resource definition to avoid the immutable-property change.`),
-            'STATEFUL_REPLACE_BLOCKED'
-          )
-        )
-      );
-    }
+        currentResource,
+        logicalId,
+        oldResourceType,
+        resourceType,
+        typeChanged,
+      }
+    );
   }
 
   // Issue #3899: `--recreate-via-cc-api` deletes the old resource FIRST
@@ -265,5 +182,134 @@ export function refuseUnsafeReplacement(
         )
       );
     }
+  }
+}
+
+/**
+ * The stateful guard of a property-driven replacement (an immutable property
+ * or the `Type` changed in the template): refuses to DELETE + CREATE a
+ * resource holding data unless `--force-stateful-recreation` confirms the loss.
+ * `refuseUnsafeReplacement` runs it at the resource; `refuseUnsafePlan` runs it
+ * over every certain replacement of the plan before any provider call, and
+ * `cdkd diff` previews it as a warning (go-to-k/cdkd#7963), so all three
+ * read one verdict and one message. Reads only the state record: no AWS call.
+ */
+export function refuseStatefulPropertyReplacement(
+  deps: { forceStatefulRecreation: boolean; stackRegion: string },
+  {
+    change,
+    currentProps,
+    currentResource,
+    logicalId,
+    oldResourceType,
+    resourceType,
+    typeChanged,
+  }: {
+    change: ResourceChange;
+    currentProps: Record<string, unknown>;
+    currentResource: ResourceState;
+    logicalId: string;
+    oldResourceType: string;
+    resourceType: string;
+    typeChanged: boolean;
+  }
+): void {
+  // Three arguments, not two (issue [#2521]): the guard's log-group arm
+  // reads a positive `RetentionInDays` out of EITHER recorded bag, so
+  // the observed one -- where an out-of-band `put-retention-policy`, or
+  // an import whose template never declared the property, puts it -- has
+  // to travel with the recorded one. `currentProps` stays the recorded
+  // bag exactly as before; `currentResource` is this UPDATE branch's
+  // state record, the only place the observed bag exists.
+  // The OLD type (issue #2668): the guard asks what the resource being
+  // destroyed HOLDS, and that resource is the state record's. Keyed
+  // on the template's type, a stateful-to-non-stateful Type change
+  // escaped the guard entirely, and the reverse refused a deploy that
+  // destroys nothing stateful.
+  const statefulReason = isStatefulRecreateTargetForReplace(
+    oldResourceType,
+    currentProps,
+    currentResource.observedProperties
+  );
+  if (statefulReason && !deps.forceStatefulRecreation) {
+    const immutableProps =
+      change.propertyChanges
+        ?.filter((pc) => pc.requiresReplacement)
+        .map((pc) => pc.path)
+        .join(', ') || 'Type';
+    // go-to-k/cdkd#7100: a property the registry schema calls mutable that a
+    // CloudFormation execution was measured replacing on. Say so, since the
+    // user may expect the in-place update the schema suggests; only a
+    // measured row may claim it.
+    // A nested measured row (go-to-k/cdkd#7083, an FSx file system's
+    // `LustreConfiguration.ImportPath`) names the member that changed: its
+    // property change is keyed by the top-level property.
+    const measuredReplaced = (change.propertyChanges ?? [])
+      .filter((pc) => pc.requiresReplacement)
+      .flatMap((pc) => measuredPathsChanged(oldResourceType, pc));
+    // go-to-k/cdkd#7126: measured replacing, but CloudFormation's
+    // replacement then fails on the name it keeps, so no data is lost there.
+    const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+    // Not when the same deploy changes that name: CloudFormation's
+    // replacement then succeeds, and loses the data like any other.
+    const keptNames = replacing.flatMap((pc) => {
+      const name = SPEC_REPLACEMENT_CFN_KEEPS_NAME.get([oldResourceType, pc.path].join('#'));
+      return name === undefined || replacing.some((other) => other.path === name)
+        ? []
+        : [{ path: pc.path, name }];
+    });
+    const keptNameList = [...new Set(keptNames.map((k) => k.name))].join(' / ');
+    const leftovers = STATEFUL_REPLACE_LEFTOVERS.get(oldResourceType);
+    // `markNonRetryable`: the verdict is computed from a CLI flag and
+    // a state-recorded property bag, neither of which a retry can
+    // change — and the message interpolates a template-controlled
+    // logical id into text the SUBSTRING-matching retry classifiers
+    // read. The twin marker sits on the update-failure fallback's
+    // guard below; both are declarations, not fixes for an observed
+    // retry (the throws are outside `withRetry` today, but a nested
+    // stack's child engine re-throws into the parent's).
+    // `markRefusedBeforeApplying` (#6118): this runs before any delete or
+    // create, so the journal keeps no failed-op bag and no `--revert-failed`
+    // remedy is printed. The `RECREATE_TARGETS_INVALID` throws below match.
+    // Issue #2610 site 9: the advised flag cannot remove a resource AWS
+    // protects, since the replacement's delete never carries
+    // `removeProtection`. Read off the OLD resource's record, like the guard.
+    const protection = recordedProtectionEvidence(
+      oldResourceType,
+      currentProps,
+      currentResource.observedProperties,
+      deps.stackRegion
+    );
+    throw markRefusedBeforeApplying(
+      markNonRetryable(
+        new CdkdError(
+          safeMsg`${logicalId} (${oldResourceType}) requires replacement (immutable property changed: ${immutableProps}${typeChanged ? `, to ${resourceType}` : ''}) but it is a stateful resource — ` +
+            safeMsg`${renderStatefulReason(statefulReason)}. ` +
+            (measuredReplaced.length > 0
+              ? safeMsg`CloudFormation was measured replacing it on a ${measuredReplaced.join(' / ')} change, so the data is lost there as well. `
+              : '') +
+            (keptNames.length > 0
+              ? safeMsg`CloudFormation was measured replacing it on a ${keptNames.map((k) => k.path).join(' / ')} change, and failing that replacement on the ${keptNameList} it keeps (AlreadyExists): it replaces only when the name changes too. `
+              : '') +
+            // go-to-k/cdkd#7126: what the replacement's delete leaves behind.
+            (leftovers !== undefined ? safeMsg`On a replacement, ${leftovers}. ` : '') +
+            (protection
+              ? safeMsg`${recordedProtectionNote(protection, '--force-stateful-recreation')} Or change ` +
+                `the resource's definition to avoid the immutable-property change.`
+              : keptNames.length > 0
+                ? // The flag alone cannot replace it: the create-first
+                  // replacement collides on the kept name, as CloudFormation's does.
+                  safeMsg`--force-stateful-recreation alone cannot replace it: the new resource ` +
+                  safeMsg`would keep the same ${keptNameList} and ` +
+                  `collide with the old one (AlreadyExists). Change ` +
+                  safeMsg`${keptNameList} as well and re-run ` +
+                  `with --force-stateful-recreation to confirm the data loss, or change the ` +
+                  `resource definition to avoid the immutable-property change.`
+                : `Re-run with --force-stateful-recreation to confirm the data loss, or change the ` +
+                  `resource definition to avoid the immutable-property change.`),
+          'STATEFUL_REPLACE_BLOCKED'
+        )
+      )
+    );
   }
 }

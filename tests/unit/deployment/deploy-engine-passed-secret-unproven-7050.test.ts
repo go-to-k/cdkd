@@ -237,10 +237,14 @@ async function deploy(
   };
 }
 
-/** The stateful preflight's refusal of a replacement over `key`: nothing sent. */
+/** The stateful guard's refusal of a replacement over `key`: nothing sent. */
 function expectRefusedOver(run: { calls: string[]; thrown: unknown }, key: string): void {
   expect(run.calls).toEqual([]);
-  const cause = (run.thrown as { cause?: Error } | undefined)?.cause?.message ?? '';
+  // At the plan (go-to-k/cdkd#7963, thrown directly) or at the resource (a
+  // failure's cause): the whole chain.
+  const chain: string[] = [];
+  for (let e = run.thrown; e instanceof Error; e = e.cause) chain.push(e.message);
+  const cause = chain.join('\n');
   expect(cause).toContain(`requires replacement (immutable property changed: ${key}) but it is a stateful resource`);
 }
 
@@ -343,7 +347,8 @@ describe(`a masked key beside an unproven input, X passed as ${passed} (#7050 re
     expectRefusedOver(renamed, 'MasterUsername');
     for (const run of [moved, renamed]) {
       expect(JSON.stringify(run.diff?.get('Db'))).not.toContain(value);
-      expect(JSON.stringify(run.persisted)).not.toContain(value);
+      // `renamed` is refused at the plan (go-to-k/cdkd#7963) and saves nothing.
+      expect(JSON.stringify(run.persisted) ?? '').not.toContain(value);
     }
     expect(logged()).not.toContain(value);
   });

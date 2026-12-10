@@ -181,17 +181,19 @@ them. Every path that consults this guard:
 | `--recreate-via-sdk-provider` | Before anything is touched |
 | A resource that reads a recreated resource through create-only properties | Before anything is touched |
 | [`--replace-resource`](#replace-resource-deploy), and a resource that reads its target through create-only properties | Before anything is touched |
+| A create-only property or the `Type` changed in the template | Before anything is touched |
+| A create-only property whose value is known only during the deploy (a moved reference, a secret or `NoEcho` value) | Mid-deploy, once the value is known |
 | `--replace`, after an update AWS has no call for | Mid-deploy |
 | The Cloud Control fallback, after an update it cannot perform | Mid-deploy |
-| A create-only property changed in the template | Mid-deploy |
 
-The last two rows need no other flag, so a plain `cdkd deploy` can ask you for
-`--force-stateful-recreation`.
+The template change and the Cloud Control fallback need no other flag, so a
+plain `cdkd deploy` can ask you for `--force-stateful-recreation`. `cdkd diff`
+warns about a template change the deploy would refuse.
 
 The timing matters in two ways. A refusal mid-deploy can come after other
-resources have already changed. And mid-deploy, cdkd cannot check whether a
-bucket or a log group is empty, so it treats every one of them as stateful.
-See
+resources have already changed. And neither before the deploy nor mid-deploy
+does cdkd check whether a bucket or a log group is empty on these paths, so it
+treats every one of them as stateful. See
 [How the conditional types are judged, per path](#how-the-conditional-types-are-judged-per-path).
 
 The third row covers a direct chain of create-only references. A resource
@@ -547,12 +549,13 @@ depends on when the guard runs
 
 | The guard runs | Paths | A bucket or log group is stateful |
 | --- | --- | --- |
-| Before anything is touched | `--recreate-via-cc-api`, `--recreate-via-sdk-provider` | When a live check finds data |
-| Mid-deploy | `--replace`, property-driven replacement, the Cloud Control fallback | Always |
+| Before anything is touched, after a live check | `--recreate-via-cc-api`, `--recreate-via-sdk-provider` | When a live check finds data |
+| Before anything is touched, from state alone | A template change, `--replace-resource` | Always |
+| Mid-deploy | `--replace`, the Cloud Control fallback, a create-only reference that moved | Always |
 
-Mid-deploy no check can run, so every bucket and every log group needs the
-flag. The one exemption there is `UpdateReplacePolicy: Retain`. The old
-resource stays, so there is no data loss to confirm.
+Without a live check, every bucket and every log group needs the flag. The one
+exemption there is `UpdateReplacePolicy: Retain`. The old resource stays, so
+there is no data loss to confirm.
 
 Before a named recreate, cdkd asks AWS once for each target.
 

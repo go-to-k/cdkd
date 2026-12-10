@@ -23,6 +23,10 @@ This fixture proves cdkd now **replaces** (DELETE old + CREATE new) on a rename.
 ## Phases
 
 1. **Deploy** v1 — assert all six `-v1` resources exist.
+   Then (issue #7963) `cdkd diff` of v2 must warn that the deploy refuses the
+   three stateful renames, and a deploy of v2 WITHOUT
+   `--force-stateful-recreation` must refuse before anything is created: no
+   `Creating new` line, no rollback, no `-v2` resource, every `-v1` intact.
 2. **Re-deploy** with `CDKD_TEST_UPDATE=true` renaming all to `-v2` — assert the
    `-v2` resources exist AND the `-v1` resources are **gone** (replacement, not an
    in-place no-op / orphan). A pre-fix run leaves `-v1` alive (and `-v2` absent,

@@ -680,6 +680,8 @@ export async function computeStackDiff(
     conditionSettled: (name) =>
       conditions !== undefined && Object.hasOwn(conditions, name) && !stillUnknown.includes(name),
     scalarConversion,
+    stackRegion: region,
+    ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
   })) {
     logger.warn(printing.mask(reason));
   }

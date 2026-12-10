@@ -532,8 +532,8 @@ reasons, for the categories where the data is not obvious:
 **Retention is not an emptiness signal.** An unset or zero `RetentionInDays`
 is CloudWatch Logs' **never expire** setting — the most data-bearing
 configuration the type has, and the one cdkd records as `0`. An unset retention
-therefore defers: at pre-flight the emptiness probe below decides, and
-mid-deploy, where no probe can run, the log group counts as stateful.
+therefore defers: before a named recreate the emptiness probe below decides,
+and on every other path, where no probe runs, the log group counts as stateful.
 
 **Which retention cdkd reads.** A state record carries two property bags —
 `properties`, what the last deploy applied, and `observedProperties`, what it

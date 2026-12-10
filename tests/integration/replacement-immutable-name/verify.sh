@@ -13,6 +13,9 @@
 #
 # Phases:
 #   1. Deploy v1; assert every -v1 resource exists.
+#   1b. (issue #7963) `cdkd diff` of v2 warns that the deploy refuses the
+#      stateful renames, and a deploy without --force-stateful-recreation
+#      refuses before creating anything (no "Creating new", no rollback).
 #   2. Re-deploy with CDKD_TEST_UPDATE=true (names -> -v2). Assert every -v2
 #      resource exists AND every -v1 resource is GONE (replacement, not in-place
 #      no-op / orphan). A pre-fix run leaves -v1 alive (and v2 absent, or v2 an
@@ -184,6 +187,46 @@ param_exists "/${STACK}/param-v1" || { echo "FAIL: param-v1 missing after Phase 
 alarm_exists "${STACK}-alarm-v1"  || { echo "FAIL: alarm-v1 missing after Phase 1" >&2; exit 1; }
 echo "    all 6 v1 resources present"
 
+# --- Phase 1b: the same rename WITHOUT the flag (issue #7963) ----------
+# Three of the renames replace stateful resources, so the deploy must refuse
+# without --force-stateful-recreation, and refuse at the PLAN: before #7963 the
+# three ephemeral renames ran first ("Creating new ...") and were rolled back.
+# `cdkd diff` must warn about the same refusal.
+echo "==> Phase 1b: cdkd diff warns, and the flagless deploy refuses before any create"
+DIFF_LOG="$(mktemp)"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 \
+  || { echo "FAIL: cdkd diff exited non-zero in Phase 1b" >&2; cat "${DIFF_LOG}" >&2; exit 1; }
+# Sentinel: the diff printed its rows (a replacement row for the stream).
+grep -q 'requires replacement' "${DIFF_LOG}" \
+  || { echo "FAIL: Phase 1b diff printed no replacement row (output drifted?)" >&2; cat "${DIFF_LOG}" >&2; exit 1; }
+grep -q 'cdkd deploy refuses this plan unless --force-stateful-recreation is passed' "${DIFF_LOG}" \
+  || { echo "FAIL: Phase 1b diff did not warn about the stateful refusal" >&2; cat "${DIFF_LOG}" >&2; exit 1; }
+rm -f "${DIFF_LOG}"
+
+REFUSE_LOG="$(mktemp)"
+if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${REFUSE_LOG}" 2>&1; then
+  echo "FAIL: Phase 1b deploy without --force-stateful-recreation succeeded" >&2; cat "${REFUSE_LOG}" >&2; exit 1
+fi
+# The refusal itself, and its sentinel on the same line.
+grep -q 'but it is a stateful resource' "${REFUSE_LOG}" \
+  || { echo "FAIL: Phase 1b deploy failed for another reason" >&2; cat "${REFUSE_LOG}" >&2; exit 1; }
+grep -q 'requires replacement (immutable property changed' "${REFUSE_LOG}" \
+  || { echo "FAIL: Phase 1b refusal wording drifted" >&2; cat "${REFUSE_LOG}" >&2; exit 1; }
+# Nothing was created or rolled back: the refusal came at the plan.
+if grep -qE 'Creating new|Rolling back' "${REFUSE_LOG}"; then
+  echo "FAIL: Phase 1b deploy touched resources before refusing (refusal was not at the plan)" >&2
+  cat "${REFUSE_LOG}" >&2; exit 1
+fi
+rm -f "${REFUSE_LOG}"
+sm_live      "${STACK}-sm-v2"    && { echo "FAIL: sm-v2 exists after the refused Phase 1b" >&2; exit 1; }
+rule_exists  "${STACK}-rule-v2"  && { echo "FAIL: rule-v2 exists after the refused Phase 1b" >&2; exit 1; }
+alarm_exists "${STACK}-alarm-v2" && { echo "FAIL: alarm-v2 exists after the refused Phase 1b" >&2; exit 1; }
+stream_live  "${STACK}-stream-v1" || { echo "FAIL: stream-v1 gone after the refused Phase 1b" >&2; exit 1; }
+sm_live      "${STACK}-sm-v1"     || { echo "FAIL: sm-v1 gone after the refused Phase 1b" >&2; exit 1; }
+echo "    refused at the plan: no create, no rollback, v1 intact"
+
 # --- Phase 2: rename -> v2 (must REPLACE) -----------------------------
 # stream (Kinesis), secret (SecretsManager) and param (SSM) are stateful types,
 # so a property-driven replacement (the immutable Name change) requires
@@ -226,4 +269,4 @@ echo "    all 6 v2 resources deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — immutable-Name replacement across 6 types, all 3 phases passed"
+echo "[verify] PASS — immutable-Name replacement across 6 types, all phases passed (incl. the #7963 plan-time refusal)"
