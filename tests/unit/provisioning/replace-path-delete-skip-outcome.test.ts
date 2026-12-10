@@ -296,7 +296,13 @@ describe('SNS subscription delete-then-create REPLACE aborts on a skipped delete
       PROPS
     );
 
-    expect(result).toEqual({ physicalId: NEW_ARN, wasReplaced: true, attributes: {} });
+    expect(result).toEqual({
+      physicalId: NEW_ARN,
+      wasReplaced: true,
+      // go-to-k/cdkd#8001: unsubscribed first.
+      oldDeletedBeforeCreate: true,
+      attributes: {},
+    });
     expect(createSpy).toHaveBeenCalledTimes(1);
     // No Unsubscribe was issued — the arm returns before the AWS call...
     expect(send).not.toHaveBeenCalled();
@@ -319,7 +325,13 @@ describe('SNS subscription delete-then-create REPLACE aborts on a skipped delete
       PROPS
     );
 
-    expect(result).toEqual({ physicalId: NEW_ARN, wasReplaced: true, attributes: {} });
+    expect(result).toEqual({
+      physicalId: NEW_ARN,
+      wasReplaced: true,
+      // go-to-k/cdkd#8001: unsubscribed first.
+      oldDeletedBeforeCreate: true,
+      attributes: {},
+    });
     expect(createSpy).toHaveBeenCalledTimes(1);
   });
 
