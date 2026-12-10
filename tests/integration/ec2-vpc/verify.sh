@@ -270,6 +270,46 @@ for pair in "NonCanonicalRouteV4|10.99.0.5/24|10.99.0.0/24|DestinationCidrBlock"
 done
 rm -f "${DRIFT_JSON}"
 
+# go-to-k/cdkd#7985: four Cloud-Control-routed records whose template CIDR is
+# non-canonical. Premise: each is on Cloud Control and its observed baseline
+# holds the canonical value Cloud Control read back. Then the observed
+# baselines are dropped (a record with no capture compares against the
+# template's spelling) and `cdkd drift` must still read each CLEAN.
+CC_CIDRS="NonCanonicalVpcCidr|CidrBlock|10.97.0.5/16|10.97.0.0/16
+NonCanonicalReservation|Cidr|10.0.0.133/26|10.0.0.128/26
+NonCanonicalEgressV4|CidrIp|10.96.0.5/16|10.96.0.0/16
+NonCanonicalEgressV6|CidrIpv6|2001:DB8:0:0::5/64|2001:db8::/64"
+CC_STATE="$(mktemp -t cdkd-ec2-vpc-state.XXXXXX)"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${CC_STATE}" >/dev/null
+while IFS='|' read -r CC_LID CC_KEY CC_SPELLED CC_HELD; do
+  CC_SEEN=$(jq -r --arg l "${CC_LID}" --arg k "${CC_KEY}" \
+    '.resources[$l] | "\(.provisionedBy // "sdk")|\(.properties[$k] // "")|\(.observedProperties[$k] // "")"' "${CC_STATE}")
+  if [ "${CC_SEEN}" != "cc-api|${CC_SPELLED}|${CC_HELD}" ]; then
+    echo "FAIL: ${CC_LID} records '${CC_SEEN}', expected 'cc-api|${CC_SPELLED}|${CC_HELD}' (issue #7985 premise)" >&2
+    exit 1
+  fi
+done <<<"${CC_CIDRS}"
+CC_LIDS=$(printf '%s\n' "${CC_CIDRS}" | cut -d'|' -f1 | jq -R . | jq -s .)
+jq --argjson ids "${CC_LIDS}" 'reduce $ids[] as $l (.; del(.resources[$l].observedProperties))' \
+  "${CC_STATE}" >"${CC_STATE}.new"
+aws s3 cp "${CC_STATE}.new" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+rm -f "${CC_STATE}" "${CC_STATE}.new"
+DRIFT_JSON="$(mktemp -t cdkd-ec2-vpc-drift.XXXXXX)"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}"
+DRIFT_RC=$?
+set -e
+while IFS='|' read -r CC_LID CC_KEY CC_SPELLED CC_HELD; do
+  CC_CLEAN=$(jq --arg id "${CC_LID}" '[.[].clean[] | select(.logicalId == $id)] | length' "${DRIFT_JSON}") || CC_CLEAN="?"
+  if [ "${CC_CLEAN}" != "1" ]; then
+    echo "FAIL: ${CC_LID} (${CC_KEY} ${CC_SPELLED}, held as ${CC_HELD}) is not drift-clean with no observed baseline (clean=${CC_CLEAN} rc=${DRIFT_RC}) (issue #7985):" >&2
+    cat "${DRIFT_JSON}" >&2
+    exit 1
+  fi
+  echo "    OK: ${CC_LID} ${CC_KEY} spelled ${CC_SPELLED}, held as ${CC_HELD}, drift-clean on Cloud Control (issue #7985)"
+done <<<"${CC_CIDRS}"
+rm -f "${DRIFT_JSON}"
+
 # Issue #1160 baseline: the private zone is associated with the main VPC
 # only, so an association still there after the removal is the keep.
 zone_vpcs() { # usage: zone_vpcs <zone-id> -> sorted VPC ids, space-separated
