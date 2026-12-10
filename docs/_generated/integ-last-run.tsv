@@ -50,7 +50,7 @@ bucket-deployment	2026-11-28T19:08:05Z	PASS	112	verify.sh	lane B #7208 destroy-d
 budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
-cc-abandoned-create-resume	2026-11-29T12:36:16Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
 cc-api-fallback	2026-12-07T00:24:49Z	PASS	221	verify.sh	rc ok, orph clean, #7799 empty-key retry
 cc-api-fallback-transitions	2026-12-07T00:24:49Z	PASS	105	verify.sh	rc ok, orph clean, #7799 empty-key retry
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
