@@ -196,6 +196,67 @@ describe('failed-CREATE remnant cleanup removes what the service created for it 
     }
   });
 
+  it('sweeps after the "already gone" arm too (the remnant vanished before its delete landed)', async () => {
+    failedCreate(CANARY, { Name: REMNANT, Id: CANARY_ID });
+    vi.spyOn(provider, 'delete').mockRejectedValue(new Error('No canary found for name: my-canary'));
+
+    expect(await runCreate()).toBeInstanceOf(Error);
+
+    expect(lambdaCalls().map((c) => c.name)).toEqual([
+      'DeleteFunctionCommand',
+      'ListLayerVersionsCommand',
+      'DeleteLayerVersionCommand',
+      'DeleteLayerVersionCommand',
+    ]);
+  });
+
+  it('collects every layer page before deleting any version', async () => {
+    failedCreate(CANARY, { Name: REMNANT, Id: CANARY_ID });
+    vi.spyOn(provider, 'delete').mockResolvedValue(undefined);
+    mockLambdaSend.mockImplementation((cmd: { constructor: { name: string }; input: { Marker?: string } }) => {
+      if (cmd.constructor.name === 'ListLayerVersionsCommand') {
+        return Promise.resolve(
+          cmd.input.Marker === undefined
+            ? { LayerVersions: [{ Version: 3 }], NextMarker: 'm1' }
+            : { LayerVersions: [{ Version: 1 }] }
+        );
+      }
+      return Promise.resolve({});
+    });
+
+    await runCreate();
+
+    expect(lambdaCalls().map((c) => `${c.name}:${String(c.input.VersionNumber ?? c.input.Marker ?? '')}`)).toEqual([
+      'DeleteFunctionCommand:',
+      'ListLayerVersionsCommand:',
+      'ListLayerVersionsCommand:m1',
+      'DeleteLayerVersionCommand:3',
+      'DeleteLayerVersionCommand:1',
+    ]);
+  });
+
+  it('never guesses a name past the 64-character function limit, and names the Id to look for', async () => {
+    const longName = 'a-canary-name-of-22chr';
+    mockCloudControlSend.mockReset();
+    failedCreate(CANARY, { Name: longName, Id: CANARY_ID });
+    vi.spyOn(provider, 'delete').mockResolvedValue(undefined);
+    mockCloudControlSend.mockImplementation(((orig) => (cmd: { constructor: { name: string } }) => {
+      const r = orig(cmd);
+      if (cmd.constructor.name === 'GetResourceRequestStatusCommand') {
+        return r.then((v: { ProgressEvent: Record<string, unknown> }) => ({
+          ProgressEvent: { ...v.ProgressEvent, Identifier: longName },
+        }));
+      }
+      return r;
+    })(mockCloudControlSend.getMockImplementation()!));
+
+    await provider.create('MyCanary', CANARY, { Name: longName }).catch(() => undefined);
+
+    expect(`cwsyn-${longName}-${CANARY_ID}`.length).toBe(65);
+    expect(mockLambdaSend).not.toHaveBeenCalled();
+    expect(warnings().some((w) => w.includes('may be left behind') && w.includes(CANARY_ID))).toBe(true);
+  });
+
   it('reads nothing for a type with no companion row', async () => {
     const other = 'AWS::CodeDeploy::DeploymentGroup';
     expect(REMNANT_COMPANION_READERS[other]).toBeUndefined();

@@ -69,6 +69,15 @@ async function canaryCompanions(
     return undefined;
   }
   const name = `cwsyn-${physicalId}-${id}`;
+  // A Lambda function name holds 64 characters, so a longer canary name gets
+  // a spelling cdkd has not measured; a guessed name would answer not-found
+  // and read as removed.
+  if (name.length > LAMBDA_FUNCTION_NAME_MAX) {
+    throw new Error(
+      `the canary name is too long for cdkd to derive what Synthetics named for it; ` +
+        `look for a Lambda function and layer whose names start with cwsyn- and end with ${id}`
+    );
+  }
   return {
     names: [`Lambda function ${name}`, `Lambda layer ${name}`],
     sweep: async () => {
@@ -77,6 +86,8 @@ async function canaryCompanions(
       } catch (error) {
         if (!isLambdaNotFound(error)) throw error;
       }
+      // Every page first: deleting while paging could shift the marker.
+      const versions: number[] = [];
       let marker: string | undefined;
       do {
         let page;
@@ -89,22 +100,24 @@ async function canaryCompanions(
           throw error;
         }
         for (const version of page.LayerVersions ?? []) {
-          if (version.Version === undefined) continue;
-          try {
-            await deps
-              .lambda()
-              .send(
-                new DeleteLayerVersionCommand({ LayerName: name, VersionNumber: version.Version })
-              );
-          } catch (error) {
-            if (!isLambdaNotFound(error)) throw error;
-          }
+          if (version.Version !== undefined) versions.push(version.Version);
         }
         marker = page.NextMarker;
       } while (marker);
+      for (const version of versions) {
+        try {
+          await deps
+            .lambda()
+            .send(new DeleteLayerVersionCommand({ LayerName: name, VersionNumber: version }));
+        } catch (error) {
+          if (!isLambdaNotFound(error)) throw error;
+        }
+      }
     },
   };
 }
+
+const LAMBDA_FUNCTION_NAME_MAX = 64;
 
 function isLambdaNotFound(error: unknown): boolean {
   return (error as { name?: unknown } | null | undefined)?.name === 'ResourceNotFoundException';
