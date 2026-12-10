@@ -190,6 +190,7 @@ export async function refuseUnsafePlan(
     diffResolverContext,
   });
 
+  // cfn-verdict: custom-resource-service-token-change (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#4749: a custom resource's changed ServiceToken, refused
   // as CloudFormation refuses it, before any provider call and before the
   // `--dry-run` return, for the same reasons as the refusal above. A token

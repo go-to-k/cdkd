@@ -49,6 +49,7 @@
  * ## No new override flag, by design
  *
  * The violation is in the TEMPLATE, CloudFormation rejects it too, and the
+ * cfn-verdict: undeclared-property-refusal (dated in scripts/cfn-verdicts.ts, #8006)
  * remedy (remove the key) is always available. `--prefer-sdk-route` is honored
  * only because it predates this check with the same meaning.
  */
@@ -308,6 +309,7 @@ export function buildUndeclaredPropertiesMessage(
       `  - ${v.logicalId} (${v.resourceType}): ${v.properties.length === 1 ? 'property' : 'properties'} ` +
       v.properties.join(', ')
   );
+  // cfn-verdict: undeclared-property-refusal (dated in scripts/cfn-verdicts.ts, #8006)
   return (
     `The following resources declare a property their type does not have:\n` +
     lines.join('\n') +

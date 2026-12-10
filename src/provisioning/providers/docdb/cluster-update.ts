@@ -519,6 +519,7 @@ export async function planGlobalClusterUpdate(
   if (readable && (await this.liveGlobalClusterMatches(physicalId, desiredId)) === true) {
     return { kind: 'none' };
   }
+  // cfn-verdict: docdb-global-cluster-identifier-change (dated in scripts/cfn-verdicts.ts, #8006)
   const text = readable
     ? 'Changing GlobalClusterIdentifier to a different global cluster is not supported unless the cluster is already part of the target global cluster (CloudFormation refuses it too). To join a different global cluster, replace the cluster, for example with a new DBClusterIdentifier'
     : 'GlobalClusterIdentifier is not a string';

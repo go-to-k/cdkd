@@ -116,6 +116,7 @@ export const toBoolean = (v: unknown): boolean | undefined => {
   return Boolean(v);
 };
 
+// cfn-verdict: emr-monitoring-unknown-key (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * CFn `MonitoringConfiguration` -> the SDK shape (go-to-k/cdkd#5824). The CFn
  * schema declares one member, `CloudWatchLogConfiguration`, whose five members

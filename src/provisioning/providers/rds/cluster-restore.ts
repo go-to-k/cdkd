@@ -76,6 +76,7 @@ export function restoreCallName(restore: ClusterRestore | undefined): string {
 // replacement's delete without loading this module.
 export { parseZonedTimestamp } from './zoned-timestamp.js';
 
+// cfn-verdict: rds-cluster-restore-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The restore a template declares, `undefined` for a plain create. Each
  * refusal is one CloudFormation fails the create with too (`RestoreToTime`

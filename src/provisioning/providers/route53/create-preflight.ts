@@ -190,6 +190,7 @@ export function listedRecords(properties: Record<string, unknown>): Record<strin
   return 'refusal' in parsed ? [] : parsed.records;
 }
 
+// cfn-verdict: route53-record-set-group-shapes (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The group shapes CloudFormation refuses (go-to-k/cdkd#6540, measured):
  * - a zone key on a `RecordSets` entry ("Encountered unsupported property

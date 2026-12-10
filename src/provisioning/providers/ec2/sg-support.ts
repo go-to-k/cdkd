@@ -23,6 +23,7 @@ const SG_INGRESS_IP_PROTOCOL_DEFAULT = '-1';
 /** The refusal path both the create guard and the canonicalizer report under. */
 const SG_INGRESS_IP_PROTOCOL_PATH = 'AWS::EC2::SecurityGroupIngress IpProtocol';
 
+// cfn-verdict: ec2-sg-ingress-ip-protocol (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * Refuse, before any call, an `AWS::EC2::SecurityGroupIngress` write whose
  * `IpProtocol` is ABSENT or not a protocol name or number (go-to-k/cdkd#7580).
@@ -86,6 +87,7 @@ function unusableIpProtocol(rule: Record<string, unknown>): boolean {
   );
 }
 
+// cfn-verdict: ec2-sg-inline-ip-protocol (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The inline-rule twin of {@link refuseIngressWithoutProtocol}
  * (go-to-k/cdkd#7580): an `AWS::EC2::SecurityGroup` `SecurityGroupIngress` /
@@ -124,6 +126,7 @@ export function refuseInlineRulesWithoutProtocol(
     const unchanged = new Set(rules(previousProperties, key).map(ruleIdentity));
     const sent = rules(properties, key).filter((r) => !unchanged.has(ruleIdentity(r)));
     if (!sent.some(unusableIpProtocol)) continue;
+    // cfn-verdict: ec2-sg-inline-ip-protocol (dated in scripts/cfn-verdicts.ts, #8006)
     throw markNonRetryable(
       markRefusedBeforeApplying(
         new ProvisioningError(

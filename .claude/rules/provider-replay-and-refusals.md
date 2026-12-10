@@ -12,9 +12,13 @@ Also: [provider-property-fidelity.md](provider-property-fidelity.md).
 
 `CreateContext.replayingState` = the properties came from a cdkd STATE record, not the template; set ONLY by the replay's reverse-replacement arm, and `UpdateContext.replayingState` by its two revert arms. `drift --revert` sets `desiredFromAwsReadback` instead. Absent / `false` = a template-path create.
 
-A pre-flight refusal ([docs/provider-rules.md](../../docs/provider-rules.md)) MUST downgrade to a warning when it is set: the user cannot edit a state record via the template. It licenses nothing else — not a dry-run signal, and no relaxing of data-safety guards or input validation. Two exceptions, stated AT the refusal: AWS rejects the combination 100% of the time (issue #1975), so the replay could not have succeeded; or every downgrade would report SUCCESS over an unreadable resource.
+A pre-flight refusal ([docs/provider-rules.md](../../docs/provider-rules.md)) MUST downgrade to a warning when it is set: the user cannot edit a state record via the template. It licenses nothing else: no dry-run, no relaxed data-safety guards or input validation. Two exceptions, stated at the refusal: AWS rejects the combination 100% of the time (issue #1975), so the replay could not succeed; or every downgrade would report SUCCESS over an unreadable resource.
 
-Prefer the shared `replayWarn(logger, context)` (`config-shape.ts`) over a hand-written refusal, and `configStringRefusal(...)` for a per-ITEM read, which SKIPs instead of defaulting onto a LIVE resource. A malformed OBJECT block reads as EMPTY, which is not always inert (S3 replication `Filter: {}` means "replicate EVERY object"). A provider declaring no `context` parameter silently ignores the argument: no type error, just a refusal still firing on a replay.
+Prefer `replayWarn(logger, context)` (`config-shape.ts`) over a hand-written refusal, and `configStringRefusal(...)` for a per-ITEM read, which SKIPs instead of defaulting onto a LIVE resource. A malformed OBJECT block reads as EMPTY, which is not always inert (S3 replication `Filter: {}` means "replicate EVERY object").
+
+## "CloudFormation fails too" is no reason to fail (#8006)
+
+A REMOVED property with a documented AWS default resets to it, even where CloudFormation fails the removal (#8000); a DECLARED value is never overridden. A refusal resting on a CloudFormation A/B gets a `scripts/cfn-verdicts.ts` row.
 
 ## Update-path downgrades
 
@@ -37,8 +41,6 @@ Fail OPEN on any unresolvable shape. The absent-field RESET derives from the PRE
 `attributes` REPLACES the record, so a partial map ERASES every key it omits: gate a HEAL of a cdkd-COMPUTED value on EVERY member being in hand. A member a live read-back reports UNASSIGNED is replaced on purpose.
 
 `effectiveProperties` (`ResourceCreateResult` / `ResourceUpdateResult`) records what the provider actually SENT, and only where the narrowing is DELIBERATE and already announced by a warn arm. AWS defaults and computed values belong in `observedProperties`; in `properties` they drift the DESIRED baseline and disable absent-field removal. It REPLACES the desired bag wholesale, so it must be COMPLETE — absent means "record the desired properties", `{}` is legitimate. Exception: `NestedStackProvider` adds the record-only `cdkd:PendingChildDeletes` while a child DELETE is skipped, so the next diff re-runs the child (#4453).
-
-Every `update()` caller honours it, as does the reverse-replacement `create()` (none returned keeps `previousState.properties`).
 
 ## `canonicalizeDesiredProperties`
 

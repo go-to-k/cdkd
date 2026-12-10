@@ -227,6 +227,7 @@ export async function updateService(
         ) ?? [])
       : undefined;
 
+  // cfn-verdict: ecs-deployment-circuit-breaker-required (dated in scripts/cfn-verdicts.ts, #8006)
   // Removal semantics (issue #5004). UpdateService treats an ABSENT input
   // field as "no change". CloudFormation KEEPS the live value of
   // CapacityProviderStrategy / PlacementConstraints / PlacementStrategies /
@@ -304,6 +305,7 @@ export async function updateService(
   //     worth stating precisely because the obvious reading gets it
   //     backwards. The nested struct is REPLACED rather than merged, and
   //     the SDK ACCEPTS the partial — a live `rollback` went true -> false.
+  //     cfn-verdict: ecs-deployment-circuit-breaker-required (dated in scripts/cfn-verdicts.ts, #8006)
   //     CloudFormation refuses the same template up front (`Model
   //     validation failed (#/DeploymentConfiguration/
   //     DeploymentCircuitBreaker: required key [Rollback] not found)`,

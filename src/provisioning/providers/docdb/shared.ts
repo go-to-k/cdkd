@@ -379,7 +379,7 @@ export function clusterAttributes(
     Arn: cluster?.DBClusterArn,
     ClusterResourceId: cluster?.DbClusterResourceId,
     // go-to-k/cdkd#6242: reported for a serverless v2 cluster only; absent
-    // otherwise, where CloudFormation refuses the attribute too.
+    // otherwise, where the attribute does not exist for CloudFormation either.
     ServerlessV2PlatformVersion: cluster?.ServerlessV2PlatformVersion,
   });
 }
@@ -431,6 +431,7 @@ export type DocDBClusterRestore =
 export const ZONED_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})$/i;
 
+// cfn-verdict: docdb-restore-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The restore a template declares, `undefined` for a plain create. Measured
  * against CloudFormation (go-to-k/cdkd#5628, us-east-1, engine 5.0.0, the

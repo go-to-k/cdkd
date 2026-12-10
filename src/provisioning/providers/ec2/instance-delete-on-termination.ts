@@ -30,6 +30,7 @@ const ebsOf = (mapping: unknown): Bag | undefined => {
 const declares = (ebs: Bag | undefined): boolean =>
   ebs !== undefined && ebs['DeleteOnTermination'] != null;
 
+// cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7905: the `ModifyInstanceAttribute` flips a
  * `BlockDeviceMappings[].Ebs.DeleteOnTermination`-only change of an

@@ -103,6 +103,7 @@ function tableReadRefusal(
     desired == null &&
     !listOf(properties['Replicas']).some((replica) => replica[READ] != null)
   ) {
+    // cfn-verdict: ddb-gt-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
     return (
       `${READ} cannot be removed from a PROVISIONED table with no replica ` +
       `declaring its own, as CloudFormation refuses it; keep it, declare it on the replica, or ` +
@@ -136,6 +137,7 @@ function indexWriteRefusal(
     )
     .map(([name]) => name);
   if (dropped.length === 0) return undefined;
+  // cfn-verdict: ddb-gt-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
   return (
     `GlobalSecondaryIndexes ${dropped.join(', ')}: ${WRITE} cannot be removed from an index of a ` +
     `table that stays PROVISIONED, as CloudFormation refuses it ("You must specify write ` +

@@ -100,6 +100,7 @@ export function createPreflight(
 
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // cfn-verdict: emr-policy-block-not-object-create (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#7946: so is a policy block that is not an object; a state
   // replay cannot edit its record, so it warns and launches without it.
   const nonObject = nonObjectPolicyBlock(properties);

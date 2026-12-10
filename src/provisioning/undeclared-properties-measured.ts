@@ -47,6 +47,8 @@
  *   the handler went on to the service call that failed on the missing
  *   reference, as without the key. With real references they deploy: see
  *   {@link CFN_IGNORED_UNDECLARED_TYPES}.
+ *
+ * cfn-verdict: undeclared-top-level-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Account',
@@ -286,6 +288,8 @@ export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
  * Measured NOT enforced ({@link CFN_IGNORED_NESTED_UNDECLARED_TYPES}), so
  * never checked. A type with no closed nested object, or not listed here, is
  * not checked until measured.
+ *
+ * cfn-verdict: undeclared-nested-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_NESTED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Authorizer',

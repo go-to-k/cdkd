@@ -265,6 +265,7 @@ export function warnUnusableProvisionedCapacity(
   raw: unknown,
   maskSecrets: SecretMasker
 ): void {
+  // cfn-verdict: ddb-table-throughput-non-integer (dated in scripts/cfn-verdicts.ts, #8006)
   // ONE masked sink (issue #1997) — BUILT, not an inline wrap, with the raw
   // declared member masked leaf by leaf first. See
   // `coerceWarmThroughputForSend` for why both layers are needed: the member

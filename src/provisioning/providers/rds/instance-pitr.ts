@@ -81,6 +81,7 @@ export function declaresPointInTimeRestore(
   return properties !== undefined && declaresInstancePointInTime(properties);
 }
 
+// cfn-verdict: rds-instance-pitr-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The point-in-time restore a template declares, `undefined` when it declares
  * none. Each refusal is one CloudFormation fails the create with too (a

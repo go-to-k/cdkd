@@ -161,6 +161,7 @@ export const POLICIES_SUB_KEY_ANNOUNCEMENT: Record<
  * only the later `SetUserPoolMfaConfig(ON)` failed). Such a template is left to
  * AWS, which answers it atomically.
  *
+ * cfn-verdict: cognito-mfa-configuration-combos (dated in scripts/cfn-verdicts.ts, #8006)
  * CLOUDFORMATION PARITY, settled by A/B rather than assumed -- both issues made
  * this an explicit precondition. CloudFormation hits the SAME rejections and
  * rolls the stack back:

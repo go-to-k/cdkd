@@ -70,6 +70,8 @@ export interface RequiredAlternativesRule {
  * and `AWSRegion` + `Coordinates` were each refused there too (naming the
  * remaining arm), while `AWSRegion` alone and `LocalZoneGroup` alone were
  * `CREATE_COMPLETE`.
+ *
+ * cfn-verdict: required-alternatives (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const REQUIRED_ALTERNATIVES: ReadonlyMap<string, readonly RequiredAlternativesRule[]> =
   new Map<string, readonly RequiredAlternativesRule[]>([

@@ -164,6 +164,7 @@ const VERDICT_ROWS = [
 /** A struct of {@link AGENTCORE_RUNTIME_EMPTY_STRUCT_VERDICTS}. */
 export type AgentCoreRuntimeEmptyStruct = (typeof VERDICT_ROWS)[number][0];
 
+// cfn-verdict: empty-struct-agentcore-runtime (dated in scripts/cfn-verdicts.ts, #8006)
 /** Each struct's verdict. */
 export const AGENTCORE_RUNTIME_EMPTY_STRUCT_VERDICTS: ReadonlyMap<
   AgentCoreRuntimeEmptyStruct,

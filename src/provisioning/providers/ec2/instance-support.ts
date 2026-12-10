@@ -355,6 +355,7 @@ export function instanceIdMemberRefusal(
   );
 }
 
+// cfn-verdict: ec2-instance-placement-az-and-id (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7768: RunInstances refuses `Placement.AvailabilityZone` beside
  * `Placement.AvailabilityZoneId` (`InvalidParameterCombination`, whatever the
@@ -629,6 +630,7 @@ export function staleSsmAssociationRemedy(
   return `List its associations with: ${list.render()} and delete a stale one with: ${del.render()}`;
 }
 
+// cfn-verdict: ec2-instance-ssm-associations (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#5630: an `SsmAssociations` EC2 and Systems Manager refuse
  * every time, so CloudFormation fails the create before RunInstances

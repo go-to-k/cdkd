@@ -41,6 +41,7 @@
  * ## No override flag, by design
  *
  * The violation is in the TEMPLATE, CloudFormation rejects it too, and the
+ * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  * remedy (declare the property) is always available.
  */
 import { hasOwnKey } from '../utils/own-keys.js';
@@ -93,6 +94,8 @@ import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
  * later is not checked until it is measured, and a schema refresh that
  * changes a measured type's list fails `top-level-required.test.ts`
  * (`MEASURED_REQUIRED`) until it is re-measured.
+ *
+ * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Authorizer',

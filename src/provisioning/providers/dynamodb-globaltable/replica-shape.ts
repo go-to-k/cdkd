@@ -377,6 +377,7 @@ export function readReplicationMode(properties: Record<string, unknown>): Replic
     };
   }
   if (replicas.length !== 1) {
+    // cfn-verdict: ddb-gt-replication-mode-replicas (dated in scripts/cfn-verdicts.ts, #8006)
     return {
       kind: 'unusable',
       reason:
@@ -462,6 +463,7 @@ function tableLevelSettingsRefusal(properties: Record<string, unknown>): string 
   for (const key of [TABLE_READ_ON_DEMAND_KEY, TABLE_READ_PROVISIONED_KEY]) {
     if (properties[key] === undefined || properties[key] === null) continue;
     if (mode.kind !== 'usable' || mode.mode !== 'ENABLED') {
+      // cfn-verdict: ddb-gt-table-level-read-needs-enabled (dated in scripts/cfn-verdicts.ts, #8006)
       return (
         `${key} at the table level needs Replicas[].${REPLICATION_MODE_KEY} ENABLED, as ` +
         `CloudFormation refuses it otherwise; enable it on the replica, or move the block to ` +
@@ -507,6 +509,7 @@ const TABLE_LEVEL_SETTING_INPUTS = [
   TABLE_READ_PROVISIONED_KEY,
 ] as const;
 
+// cfn-verdict: ddb-gt-replica-resource-policy (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The template-path refusal for the per-replica settings go-to-k/cdkd#5365
  * wires, or `undefined`. `previousProperties` is `undefined` on a create.
@@ -608,6 +611,7 @@ export function replicaPolicyOnCreateRefusal(
       replica?.['ResourcePolicy'] !== undefined &&
       replica['ResourcePolicy'] !== null
     ) {
+      // cfn-verdict: ddb-gt-replica-resource-policy (dated in scripts/cfn-verdicts.ts, #8006)
       return (
         `The ${region} replica: Replicas[].ResourcePolicy cannot be set in the deploy that ` +
         `creates the replica — CloudFormation refuses it ("A replica cannot be created in the ` +
@@ -831,6 +835,7 @@ export function extractLocalTableClass(
     : undefined;
 }
 
+// cfn-verdict: ddb-gt-sse-type-create (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The SDK `SSESpecification` an UPDATE sends, which is also what a change test
  * compares (go-to-k/cdkd#7744): an omitted `SSEType` beside an enabled key is

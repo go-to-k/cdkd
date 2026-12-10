@@ -415,6 +415,7 @@ export async function updateDBInstance(
       );
     }
 
+    // cfn-verdict: rds-instance-az-change (dated in scripts/cfn-verdicts.ts, #8006)
     // go-to-k/cdkd#5640: a zone ModifyDBInstance cannot apply is refused
     // before any change, as CloudFormation refuses the update. A rollback
     // replay hands over a STATE record the template cannot fix: it warns,

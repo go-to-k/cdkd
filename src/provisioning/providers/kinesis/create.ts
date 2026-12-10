@@ -155,6 +155,7 @@ export function createPreflight(
     properties['ShardCount'] == null &&
     context?.replayingState !== true
   ) {
+    // cfn-verdict: kinesis-provisioned-without-shardcount (dated in scripts/cfn-verdicts.ts, #8006)
     throw markNonRetryable(
       new ProvisioningError(
         `Kinesis stream ${logicalId}: the template declares a PROVISIONED stream without ` +

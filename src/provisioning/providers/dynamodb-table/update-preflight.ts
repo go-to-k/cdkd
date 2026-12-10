@@ -113,6 +113,7 @@ export function refuseUnsendableUpdate(
     }
   }
 
+  // cfn-verdict: ddb-table-pitr-recovery-period-spelling (dated in scripts/cfn-verdicts.ts, #8006)
   // A `PointInTimeRecoverySpecification.RecoveryPeriodInDays` spelling
   // CloudFormation rejects is REFUSED on the template path (issue #3255),
   // here — before any call — rather than dropped by
@@ -242,6 +243,7 @@ export function refuseUnsendableUpdate(
     );
   }
 
+  // cfn-verdict: ddb-table-ttl-attribute-rename (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#6560: the two refusals `update()` used to reach only AFTER
   // the tag, billing, SSE, stream and (pre-flip) GSI calls had gone out —
   // a TTL AttributeName rename between two enabled specs, and a GSI change
@@ -265,6 +267,7 @@ export function refuseUnsendableUpdate(
       properties['TimeToLiveSpecification'],
       previousProperties['TimeToLiveSpecification']
     );
+    // cfn-verdict: ddb-table-ttl-enable-without-name-update (dated in scripts/cfn-verdicts.ts, #8006)
     // go-to-k/cdkd#7743: an enable with no name sent nothing and recorded
     // success, where CloudFormation fails it. A state-borne bag cannot be
     // edited, and nothing is sendable for it: `applyTimeToLive` skips it.

@@ -130,6 +130,7 @@ export function assertUsableRetention(
     if (typeof raw === 'number' && !Number.isFinite(raw)) {
       return 'the template declares a non-finite number';
     }
+    // cfn-verdict: logs-retention-in-days-shape (dated in scripts/cfn-verdicts.ts, #8006)
     if (raw === null) {
       return (
         "the template declares null, which CloudFormation rejects ('null' values are not " +

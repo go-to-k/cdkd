@@ -38,6 +38,7 @@ export function readTtlSpec(spec: unknown): {
   return { enabled, attributeName };
 }
 
+// cfn-verdict: ddb-ttl-enable-without-name (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The refusal sentence for a `TimeToLiveSpecification` that enables TTL with
  * no `AttributeName`, or `undefined` (go-to-k/cdkd#7743). `UpdateTimeToLive`

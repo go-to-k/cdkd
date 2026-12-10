@@ -797,6 +797,8 @@ export function engineLifecycleSupportOf(bag: Record<string, unknown>): string |
  *   predates it, or a value set with the AWS CLI), as for a DB instance's
  *   `AvailabilityZone`; otherwise refused, as CloudFormation refuses it.
  * - `'refuse'`: a removal, which CloudFormation refuses too.
+ *
+ * cfn-verdict: rds-engine-lifecycle-support-change (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function engineLifecycleSupportAction(
   properties: Record<string, unknown>,
@@ -956,6 +958,7 @@ export function backupReplicationPlan(
       : backupRetentionPeriodOf(properties) === 0
         ? 'AutomaticBackupReplicationRegion cannot be specified when BackupRetentionPeriod is 0'
         : undefined;
+  // cfn-verdict: rds-instance-backup-replication-misuse (dated in scripts/cfn-verdicts.ts, #8006)
   if (misuse !== undefined) {
     const message = `${resourceType} ${logicalId}: ${misuse} (as CloudFormation refuses it)`;
     if (!stateBorne) {

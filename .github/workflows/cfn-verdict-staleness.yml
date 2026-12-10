@@ -1,0 +1,69 @@
+# Lists, in one issue, the CloudFormation verdicts in `scripts/cfn-verdicts.ts`
+# whose measurement is older than their limit (go-to-k/cdkd#8006).
+#
+# cdkd refuses or fails on each of those inputs because CloudFormation was
+# measured failing the same way, once. A verdict goes stale when
+# CloudFormation's handler changes (#8000), and nothing in a deploy can tell.
+# This is a scheduled job, not a unit test: measurement dates cluster per
+# campaign, so a test would turn every unrelated pull request red on the day
+# a campaign's rows expire.
+#
+# The issue is regenerated from `main` each run, created when rows are due and
+# closed when none are. Re-measuring is a session task; nothing here calls AWS.
+name: CloudFormation verdict staleness
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cfn-verdict-staleness
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
+        with:
+          node-version: "26"
+          cache: true
+          run-install: false
+
+      - name: Render the stale rows
+        run: |
+          set -euo pipefail
+          node scripts/cfn-verdict-staleness.ts > /tmp/body.md
+
+      - name: Create, update or close the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          LABEL: cfn-verdict-stale
+          TITLE: "chore: re-measure the CloudFormation verdicts whose measurement is stale"
+        run: |
+          set -euo pipefail
+          gh label create "${LABEL}" --force --color FBCA04 \
+            --description "Generated: CloudFormation verdicts due for re-measurement (scripts/cfn-verdicts.ts)"
+          open="$(gh issue list --label "${LABEL}" --state open --json number --jq '.[0].number // empty')"
+          if [ -s /tmp/body.md ]; then
+            if [ -n "${open}" ]; then
+              gh issue edit "${open}" --body-file /tmp/body.md
+            else
+              gh issue create --title "${TITLE}" --label "${LABEL}" --body-file /tmp/body.md
+            fi
+          elif [ -n "${open}" ]; then
+            gh issue close "${open}" --comment "No CloudFormation verdict is due for re-measurement any more."
+          fi

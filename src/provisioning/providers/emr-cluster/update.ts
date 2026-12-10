@@ -432,6 +432,7 @@ export async function update(
     instancesPlan = { ...instancesPlan, unhealthyNodeReplacement: false };
   }
 
+  // cfn-verdict: emr-managed-scaling-unbuildable (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#7946: a DECLARED ManagedScalingPolicy with nothing to put
   // (`managedScalingPolicyUnbuildable`) used to route to
   // RemoveManagedScalingPolicy, deleting the live policy while the deploy
@@ -444,6 +445,7 @@ export async function update(
   //  - a rollback replay: every path that recorded such a block left the
   //    cluster with no policy (the create above, or a pre-fix update's Remove);
   //  - `drift --revert`: `readCurrentState` spells no policy as `{}`.
+  // cfn-verdict: emr-policy-block-not-object-update (dated in scripts/cfn-verdicts.ts, #8006)
   if (!context?.replayingState && !context?.desiredFromAwsReadback) {
     const nonObject = nonObjectPolicyBlock(properties);
     if (nonObject !== undefined && changed(nonObject)) {
@@ -467,6 +469,7 @@ export async function update(
       previousPolicy != null &&
       !managedScalingPolicyUnbuildable(previousProperties)
     ) {
+      // cfn-verdict: emr-managed-scaling-no-compute-limits (dated in scripts/cfn-verdicts.ts, #8006)
       // A template error, not an immutable property: never the `--replace`
       // route (a new cluster would start with no policy at all).
       throw markRefusedBeforeApplying(

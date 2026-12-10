@@ -1,3 +1,4 @@
+// cfn-verdict: import-required-properties (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * `cdkd import`'s top-level `required` pre-flight (go-to-k/cdkd#7580), the
  * deploy pre-flight's rule (`top-level-required.ts`, #7571) applied to the

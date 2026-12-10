@@ -64,6 +64,7 @@ export function guardTerminationProtectionRemoval(
   );
 }
 
+// cfn-verdict: ec2-instance-update-shape-guards (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7946: a `CreditSpecification` that is not an object, or whose
  * `CPUCredits` is not a string, has no credit option `readCpuCredits` can

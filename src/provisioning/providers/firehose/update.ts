@@ -281,6 +281,7 @@ export async function applyUpdate(
     );
   }
 
+  // cfn-verdict: firehose-destination-type-switch (dated in scripts/cfn-verdicts.ts, #8006)
   // A destination-type switch is refused (CloudFormation refuses the ones it
   // was measured on: "Changing the destination type to or from HttpEndpoint
   // is not supported at this time"), except between the two S3 shapes

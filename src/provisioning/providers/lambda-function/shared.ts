@@ -431,6 +431,7 @@ export function refuseManagedInstancesPropertiesWithoutCapacityProvider(
   warn: (message: string) => void
 ): void {
   if (properties['CapacityProviderConfig'] !== undefined) return;
+  // cfn-verdict: lambda-function-capacity-provider-members (dated in scripts/cfn-verdicts.ts, #8006)
   // CloudFormation refuses both ("can't be specified unless creating a Lambda
   // Managed Instance function"), so a template gets the same refusal before any
   // call (go-to-k/cdkd#5637). A record is different: an import, or a binary

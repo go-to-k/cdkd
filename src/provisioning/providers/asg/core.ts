@@ -156,6 +156,7 @@ export function launchTemplateRefusal(properties: Record<string, unknown>): stri
     return 'LaunchTemplate is not an object';
   }
   const spec = lt as Record<string, unknown>;
+  // cfn-verdict: asg-launch-template-members (dated in scripts/cfn-verdicts.ts, #8006)
   if (spec['LaunchTemplateId'] == null && spec['LaunchTemplateName'] == null) {
     return (
       'LaunchTemplate declares neither LaunchTemplateId nor LaunchTemplateName; ' +

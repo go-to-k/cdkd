@@ -5,6 +5,7 @@ import type { UpdateContext } from '../../../types/resource.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { liveBackupReplicationRegions, type BackupReplicationPlan } from './instance-members.js';
 
+// cfn-verdict: rds-backup-replication-restart-no-kms (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7538: an update that stops an instance's automated backup
  * replication and starts it again without a KMS key, on a storage-encrypted
@@ -95,6 +96,7 @@ export async function guardKeylessReplicationRestart(
     );
     return { stop: false, start: undefined, kept: true };
   }
+  // cfn-verdict: rds-backup-replication-restart-no-kms (dated in scripts/cfn-verdicts.ts, #8006)
   throw markNonRetryable(
     new ProvisioningError(
       `${resourceType} ${logicalId}: this update restarts the automated backup replication to ${start.region} without an AutomaticBackupReplicationKmsKeyId, ` +

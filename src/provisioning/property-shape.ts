@@ -155,6 +155,8 @@ export function buildPropertyShapeMessage(
  * Refuse every resource holding a property of the wrong kind, in ONE error, as
  * `validateNestedRequiredProperties` does, and with no `--allow-*` escape
  * hatch for the same reason: CloudFormation rejects the template too.
+ *
+ * cfn-verdict: property-shape (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function validatePropertyShapes(
   resources: Iterable<{

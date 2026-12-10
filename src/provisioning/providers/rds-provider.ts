@@ -287,6 +287,7 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'DBParameterGroupName',
         // go-to-k/cdkd#5640: CreateDBInstance's list, ModifyDBInstance's delta (`logExportsDelta`).
         'EnableCloudwatchLogsExports',
+        // cfn-verdict: rds-instance-az-change-provider (dated in scripts/cfn-verdicts.ts, #8006)
         // go-to-k/cdkd#5640: CreateDBInstance only. `DBName` is create-only; a changed
         // zone is refused as CloudFormation refuses it (`instanceAvailabilityZoneKept`).
         'DBName',

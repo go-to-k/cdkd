@@ -28,6 +28,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// cfn-verdict: lambda-microvm-image-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * An integer, or a decimal integer string (a resolved `Ref` to a Number
  * parameter): `coerceCfnInteger`, so `'3.5'` / `'1e2'` / `' 32 '`, which
@@ -130,6 +131,7 @@ export function refuseUnreadableMicrovmImageShape(
     warn: (message: string) => void;
   }
 ): void {
+  // cfn-verdict: lambda-microvm-image-shape (dated in scripts/cfn-verdicts.ts, #8006)
   const problem = microvmImageShapeRefusal(properties);
   if (problem === undefined) return;
   const verb = site.physicalId === undefined ? 'create' : 'update';

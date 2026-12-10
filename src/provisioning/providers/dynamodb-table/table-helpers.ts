@@ -69,6 +69,7 @@ export function mapSSESpecification(
   return out;
 }
 
+// cfn-verdict: ddb-table-sse-specification-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The refusal sentence for an unusable CFn `SSESpecification` (go-to-k/cdkd#5412):
  * an `SSEEnabled` that is no boolean, a block that is no object, or a declared

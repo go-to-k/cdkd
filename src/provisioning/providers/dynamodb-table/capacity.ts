@@ -149,6 +149,7 @@ export function refusedOnDemandCeilingShape(value: unknown): string | undefined 
   return 'an object';
 }
 
+// cfn-verdict: ddb-table-ondemand-ceiling (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The template-path pre-flight refusal for an `OnDemandThroughput` ceiling
  * member CloudFormation rejects (issue
@@ -178,6 +179,7 @@ export function onDemandCeilingRefusal(
       if (!Object.hasOwn(block, member)) continue;
       const shape = refusedOnDemandCeilingShape(block[member]);
       if (shape === undefined) continue;
+      // cfn-verdict: ddb-table-ondemand-ceiling (dated in scripts/cfn-verdicts.ts, #8006)
       return (
         `AWS::DynamoDB::Table ${logicalId}: ${path}.${member} must be an Integer ` +
         `CloudFormation accepts — an optional sign and decimal digits, with no surrounding ` +
