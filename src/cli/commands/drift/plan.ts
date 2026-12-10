@@ -14,6 +14,7 @@ import { acceptRefusalReason } from './redaction.js';
 import { findRevertPreservedTagKeys, findRevertUnbaselinedAwsKeys } from './revert-merge.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { writeOnlyLookupFailedReason } from './revert-write-only.js';
+import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import {
   isUndeclaredGrantScalarKey,
@@ -361,7 +362,13 @@ export function printRevertPlan(
    * Drifted outcomes whose write-only lookup failed (go-to-k/cdkd#7240):
    * `runRevert` refuses them, so the plan announces no update for them.
    */
-  writeOnlyUnknown?: ReadonlySet<DriftedOutcome>
+  writeOnlyUnknown?: ReadonlySet<DriftedOutcome>,
+  /**
+   * Drifted outcomes whose revert would change a create-only property
+   * (go-to-k/cdkd#7989): `runRevert` refuses them, so the plan announces no
+   * update for them.
+   */
+  createOnlyDrift?: ReadonlyMap<DriftedOutcome, readonly string[]>
 ): void {
   for (const report of reports) {
     // Issue #2135: same exhaustive question `runRevert` asks, for the same
@@ -403,6 +410,12 @@ export function printRevertPlan(
       }
       if (writeOnlyUnknown?.has(o) === true) {
         out.write(`  ! ${reportResource(o)}: ${writeOnlyLookupFailedReason(o.resourceType)}\n`);
+        continue;
+      }
+      const createOnly = createOnlyDrift?.get(o) ?? [];
+      if (createOnly.length > 0) {
+        const refusal = createOnlyRevertRefusal(o.resourceType, o.logicalId, createOnly);
+        out.write(`  ⊘ ${reportResource(o)}: NOT reverted — ${refusal.message}\n`);
         continue;
       }
       const word = o.changes.length === 1 ? 'property path' : 'property paths';

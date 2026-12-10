@@ -1294,6 +1294,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-revert-create-only",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-events-connection-basic",
       "annotated": false,
       "scenarios": []
@@ -4790,6 +4795,7 @@
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cloudfront-dependents",
+    "drift-revert-create-only",
     "drift-revert-events-connection-basic",
     "drift-revert-firehose",
     "drift-revert-nested-write-only",

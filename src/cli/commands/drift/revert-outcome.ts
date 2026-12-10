@@ -32,6 +32,7 @@ import {
 } from './revert-live-values.js';
 import { buildRevertNewProperties, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
+import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
@@ -154,6 +155,19 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     tally.totalUnresolvable++;
     logger.warn(
       safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ${writeOnlyLookupFailedReason(outcome.resourceType)}`
+    );
+    return;
+  }
+  // go-to-k/cdkd#7989: the plan printed the same refusal. Nothing was sent.
+  if (args.createOnlyDrift.length > 0) {
+    tally.totalUnsupported++;
+    const refusal = createOnlyRevertRefusal(
+      outcome.resourceType,
+      outcome.logicalId,
+      args.createOnlyDrift
+    );
+    logger.warn(
+      safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${refusal.message}`
     );
     return;
   }
