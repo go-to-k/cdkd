@@ -632,3 +632,4 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-09T04:00:00Z	PASS	969	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 wide-web-functions	2026-12-09T04:00:00Z	PASS	280	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
+drift-revert-create-only	2026-12-10T09:55:00Z	PASS	90	verify.sh	rc ok, orph clean
