@@ -18,11 +18,13 @@ import * as sns from 'aws-cdk-lib/aws-sns';
  * - `SnsAnchor` (a log group with no retention: a CREATE that role completes)
  *   gives the stack a state record, so the failed deploy leaves one, as a
  *   user's stack would.
- * - `SnsOrphan` (after the anchor, by its dependency) declares a
+ * - `SnsOrphan` and `SnsOrphanLive` (after the anchor) each declare a
  *   `DataProtectionPolicy`, which `create` applies with a SetTopicAttributes
  *   after CreateTopic (src/provisioning/providers/sns-topic/create.ts). It
  *   fails there, the provider's own DeleteTopic cleanup is refused too, and
- *   the topic is journaled as made before the failure.
+ *   each topic is journaled as made before the failure. verify.sh deletes
+ *   only `SnsOrphan`'s by hand: the destroy settles it as gone and keeps
+ *   `SnsOrphanLive`'s (nothing proves it is the one created), the control.
  *
  * L1 resources with explicit names under the fixture's `cdkd-lgffo-` prefix,
  * using only properties the SDK providers handle (`provisionedBy: sdk`).
@@ -34,23 +36,28 @@ export class SnsOrphanStack extends cdk.Stack {
     const anchor = new logs.CfnLogGroup(this, 'SnsAnchor', {
       logGroupName: 'cdkd-lgffo-sns-anchor',
     });
-    const topic = new sns.CfnTopic(this, 'SnsOrphan', {
-      topicName: 'cdkd-lgffo-sns-orphan',
-      dataProtectionPolicy: {
-        Name: 'cdkd-lgffo-sns-orphan-dpp',
-        Description: 'go-to-k/cdkd#7977 integ: applied by SetTopicAttributes after CreateTopic',
-        Version: '2021-06-01',
-        Statement: [
-          {
-            Sid: 'audit',
-            DataDirection: 'Inbound',
-            Principal: ['*'],
-            DataIdentifier: ['arn:aws:dataprotection::aws:data-identifier/EmailAddress'],
-            Operation: { Audit: { SampleRate: '99', FindingsDestination: {} } },
-          },
-        ],
-      },
-    });
-    topic.addResourceDependency(anchor);
+    const dataProtectionPolicy = {
+      Name: 'cdkd-lgffo-sns-orphan-dpp',
+      Description: 'go-to-k/cdkd#7977 integ: applied by SetTopicAttributes after CreateTopic',
+      Version: '2021-06-01',
+      Statement: [
+        {
+          Sid: 'audit',
+          DataDirection: 'Inbound',
+          Principal: ['*'],
+          DataIdentifier: ['arn:aws:dataprotection::aws:data-identifier/EmailAddress'],
+          Operation: { Audit: { SampleRate: '99', FindingsDestination: {} } },
+        },
+      ],
+    };
+    // `SnsOrphan`'s topic is deleted by hand before the destroy (settled as
+    // gone); `SnsOrphanLive`'s stays (the control: kept, unproven).
+    for (const [id, topicName] of [
+      ['SnsOrphan', 'cdkd-lgffo-sns-orphan'],
+      ['SnsOrphanLive', 'cdkd-lgffo-sns-orphan-live'],
+    ] as const) {
+      const topic = new sns.CfnTopic(this, id, { topicName, dataProtectionPolicy });
+      topic.addResourceDependency(anchor);
+    }
   }
 }

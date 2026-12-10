@@ -62,7 +62,7 @@ export async function readAbsenceInRegion(
 
 /**
  * `probe`'s answer with no region guard, for a type whose namespace is not
- * regional (an IAM, Route 53, CloudFront or Budgets resource, an S3 bucket
+ * regional (a Route 53, CloudFront or Budgets resource, an S3 bucket
  * name). Each caller records at its site why the region does not matter.
  */
 export async function readGlobalAbsence(

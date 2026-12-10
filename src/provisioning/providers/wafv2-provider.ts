@@ -10,7 +10,7 @@ import type { MaskerFn } from '../masked-retry-logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
-import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 import type {
   ResourceProvider,
   ResourceCreateResult,
@@ -29,9 +29,9 @@ import { update, applyTagDiff } from './wafv2/update.js';
 import { deleteImpl } from './wafv2/delete.js';
 import { readCurrentState, importImpl } from './wafv2/read-state.js';
 
-/** The web ACL ARN `create()` records: region, scope, name, id (#7977). */
+/** The web ACL ARN `create()` records: scope, name, id (#7977). */
 const WEB_ACL_ARN =
-  /^arn:aws[a-z-]*:wafv2:([a-z0-9-]+):\d{12}:(regional|global)\/webacl\/([^/]+)\/([^/]+)$/;
+  /^arn:aws[a-z-]*:wafv2:[a-z0-9-]+:\d{12}:(regional|global)\/webacl\/([^/]+)\/([^/]+)$/;
 
 /**
  * AWS WAFv2 WebACL Provider
@@ -220,8 +220,11 @@ export class WAFv2WebACLProvider implements ResourceProvider {
   ): Promise<boolean | undefined> {
     if (resourceType !== 'AWS::WAFv2::WebACL') return undefined;
     const arn = WEB_ACL_ARN.exec(physicalId);
-    const [, region = '', scope, name, id] = arn ?? [];
-    if (!arn || canonicalizeRegion(region) !== canonicalizeRegion(context.expectedRegion.trim())) {
+    const [, scope, name, id] = arn ?? [];
+    if (
+      !arn ||
+      !arnInRegion(physicalId, 'wafv2', context.expectedRegion, /^(?:regional|global)\//)
+    ) {
       return undefined;
     }
     const client = this.getClient();

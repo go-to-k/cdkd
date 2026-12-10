@@ -9,8 +9,8 @@ import {
   DescribeTaskDefinitionCommand,
   type ECSClient,
 } from '@aws-sdk/client-ecs';
-import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
+import { arnInRegion } from '../orphan-absence-ids.js';
 import {
   clusterNameFromServiceArn,
   describeListedNothingGone,
@@ -53,7 +53,7 @@ export async function readEcsResourceAbsence(
       if (cluster === undefined || serviceNameFromServiceArn(physicalId) === undefined) {
         return undefined;
       }
-      if (!arnInRegion(physicalId, expectedRegion)) return undefined;
+      if (!arnInRegion(physicalId, 'ecs', expectedRegion, /^service\//)) return undefined;
       return readAbsenceInRegion(
         client,
         expectedRegion,
@@ -77,7 +77,9 @@ export async function readEcsResourceAbsence(
       if (!/^arn:[^:]+:ecs:[^:]+:\d+:task-definition\/[^/:]+:\d+$/.test(physicalId)) {
         return undefined;
       }
-      if (!arnInRegion(physicalId, expectedRegion)) return undefined;
+      if (!arnInRegion(physicalId, 'ecs', expectedRegion, /^task-definition\/[^/:]+:\d+$/)) {
+        return undefined;
+      }
       return readAbsenceInRegion(
         client,
         expectedRegion,
@@ -98,14 +100,4 @@ export async function readEcsResourceAbsence(
     default:
       return undefined;
   }
-}
-
-/** Whether the ARN's region segment is `expectedRegion` (the client sends there). */
-function arnInRegion(arn: string, expectedRegion: string): boolean {
-  const region = arn.split(':')[3];
-  return (
-    region !== undefined &&
-    region !== '' &&
-    canonicalizeRegion(region) === canonicalizeRegion(expectedRegion.trim())
-  );
 }

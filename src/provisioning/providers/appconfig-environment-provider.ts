@@ -460,15 +460,6 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     return ['DeletionProtectionCheck'];
   }
 
-  /**
-   * Adopt an existing environment. AppConfig names are not unique identifiers
-   * and `ApplicationId` is not recoverable from a name, so only an explicit
-   * `--resource <logicalId>=<ApplicationId>|<EnvironmentId>` is supported (a
-   * bare EnvironmentId, as CloudFormation reports it, is completed from the
-   * resolved `ApplicationId` property, and so is a bare id typed with
-   * `--resource`); the environment's existence is verified with
-   * `GetEnvironment`, so a mismatched pair is skipped as not found.
-   */
   /** go-to-k/cdkd#7977: whether AWS holds nothing under `<applicationId>|<environmentId>`. */
   async readResourceAbsence(
     physicalId: string,
@@ -497,6 +488,15 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     );
   }
 
+  /**
+   * Adopt an existing environment. AppConfig names are not unique identifiers
+   * and `ApplicationId` is not recoverable from a name, so only an explicit
+   * `--resource <logicalId>=<ApplicationId>|<EnvironmentId>` is supported (a
+   * bare EnvironmentId, as CloudFormation reports it, is completed from the
+   * resolved `ApplicationId` property, and so is a bare id typed with
+   * `--resource`); the environment's existence is verified with
+   * `GetEnvironment`, so a mismatched pair is skipped as not found.
+   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.resourceType !== TYPE || !input.knownPhysicalId) return null;
     // CloudFormation's PhysicalResourceId for this type is the bare

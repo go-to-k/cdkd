@@ -438,6 +438,13 @@ describe('a found item under another id is unknown', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('a bucket policy read that succeeds with no Policy string is unknown', async () => {
+    respond({});
+    await expect(
+      read(new S3BucketPolicyProvider(), 'my-bucket', 'AWS::S3::BucketPolicy')
+    ).resolves.toBeUndefined();
+  });
+
   it('a bucket in another region answers a redirect, never gone', async () => {
     respond(awsError('PermanentRedirect'));
     await expect(

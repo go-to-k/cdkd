@@ -14,6 +14,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
+  ORPHAN_ABSENCE_CONFIRM_MS,
   RESOURCE_IDENTITY_TIMEOUT_MS,
   createdResourceStillThere,
   readOrphanAbsence,
@@ -51,6 +52,7 @@ const queue = (over: Partial<FailedOperation> = {}): FailedOperation => ({
 
 let absence: ReturnType<typeof vi.fn>;
 let del: ReturnType<typeof vi.fn>;
+let sleeps: number[];
 
 function registry(
   provisionedBy: 'cc-api' | 'sdk' = 'sdk',
@@ -82,7 +84,8 @@ function ctxOf(over: { routed?: 'cc-api' | 'sdk'; region?: string; provider?: Re
 beforeEach(() => {
   absence = vi.fn();
   del = vi.fn().mockResolvedValue(undefined);
-  guardReadRetryDelays.sleep = async () => {};
+  sleeps = [];
+  guardReadRetryDelays.sleep = async (ms: number) => void sleeps.push(ms);
 });
 
 afterEach(() => {
@@ -94,9 +97,32 @@ describe('createdResourceStillThere reads an SDK orphan’s absence (go-to-k/cdk
     absence.mockResolvedValue(true);
     const h = ctxOf();
     expect(await createdResourceStillThere(queue(), h.ctx)).toBe('gone');
+    // Asked twice: the not-found is confirmed after ORPHAN_ABSENCE_CONFIRM_MS.
+    expect(absence.mock.calls).toEqual([
+      [QUEUE_URL, TYPE, { expectedRegion: REGION }],
+      [QUEUE_URL, TYPE, { expectedRegion: REGION }],
+    ]);
+    expect(sleeps).toEqual([ORPHAN_ABSENCE_CONFIRM_MS]);
+    // The absence read's own routing call (the identity read asks first).
+    expect(h.providerRegistry.getProviderFor.mock.calls.at(-1)).toEqual([
+      { resourceType: TYPE, provisionedBy: 'sdk' },
+    ]);
+  });
+
+  it('unproven when the confirming read finds it again (a describe lagging its create)', async () => {
+    absence.mockResolvedValueOnce(true).mockResolvedValue(false);
+    expect(await createdResourceStillThere(queue(), ctxOf().ctx)).toBe('unproven');
+    expect(absence).toHaveBeenCalledTimes(2);
+    absence.mockReset();
+    absence.mockResolvedValueOnce(true).mockRejectedValue(awsError('InternalFailure'));
+    expect(await createdResourceStillThere(queue(), ctxOf().ctx)).toBe('unproven');
+  });
+
+  it('asks no confirming read once the first one is not a not-found', async () => {
+    absence.mockResolvedValue(false);
+    expect(await createdResourceStillThere(queue(), ctxOf().ctx)).toBe('unproven');
     expect(absence).toHaveBeenCalledTimes(1);
-    expect(absence.mock.calls[0]).toEqual([QUEUE_URL, TYPE, { expectedRegion: REGION }]);
-    expect(h.providerRegistry.getProviderFor).toHaveBeenCalledWith({ resourceType: TYPE, provisionedBy: 'sdk' });
+    expect(sleeps).toEqual([]);
   });
 
   it('gone for a legacy record with no provisionedBy (an SDK record)', async () => {
@@ -107,7 +133,7 @@ describe('createdResourceStillThere reads an SDK orphan’s absence (go-to-k/cdk
   it('gone after a throttle: the read is asked again', async () => {
     absence.mockRejectedValueOnce(awsError('ThrottlingException')).mockResolvedValue(true);
     expect(await createdResourceStillThere(queue(), ctxOf().ctx)).toBe('gone');
-    expect(absence).toHaveBeenCalledTimes(2);
+    expect(absence).toHaveBeenCalledTimes(3);
   });
 
   it('unproven: found, no answer, or any other error', async () => {

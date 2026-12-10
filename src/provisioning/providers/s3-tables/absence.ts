@@ -4,12 +4,12 @@ import {
   GetTableCommand,
 } from '@aws-sdk/client-s3tables';
 import type { S3TablesProvider } from '../s3-tables-provider.js';
-import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
+import { arnInRegion } from '../orphan-absence-ids.js';
 
-/** A table bucket ARN `create()` records; its region is captured. */
+/** A table bucket ARN `create()` records. */
 const TABLE_BUCKET_ARN =
-  /^arn:aws[a-z-]*:s3tables:([a-z0-9-]+):\d{12}:bucket\/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+  /^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:\d{12}:bucket\/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 /** A namespace or table name. */
 const TABLE_ITEM_NAME = /^[a-z0-9_]{1,255}$/;
 
@@ -27,9 +27,8 @@ export async function readS3TablesAbsence(
   expectedRegion: string
 ): Promise<boolean | undefined> {
   const [bucketArn = '', namespace, name, ...rest] = physicalId.split('|');
-  const arnRegion = TABLE_BUCKET_ARN.exec(bucketArn)?.[1];
-  if (arnRegion === undefined || rest.length > 0) return undefined;
-  if (canonicalizeRegion(arnRegion) !== canonicalizeRegion(expectedRegion.trim())) return undefined;
+  if (!TABLE_BUCKET_ARN.test(bucketArn) || rest.length > 0) return undefined;
+  if (!arnInRegion(bucketArn, 's3tables', expectedRegion, /^bucket\//)) return undefined;
   const client = this.getClient();
   let probe: () => Promise<boolean | undefined>;
   if (resourceType === 'AWS::S3Tables::TableBucket' && namespace === undefined) {

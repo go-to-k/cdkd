@@ -1,7 +1,7 @@
 /**
- * go-to-k/cdkd#7977: id-form checks for the Lambda / EventBridge providers'
- * `readResourceAbsence`. A Lambda or EventBridge read addressed by an ARN of
- * another region can answer `ResourceNotFoundException` from the client's own
+ * go-to-k/cdkd#7977: id-form checks for the SDK providers' `readResourceAbsence`
+ * (an ARN's region, an SQS queue URL's host). A Lambda or EventBridge read
+ * addressed by an ARN of another region can answer `ResourceNotFoundException` from the client's own
  * region, so an ARN id is read only when it names `expectedRegion`. A LEAF but
  * for `canonicalizeRegion` and `errorNamed`.
  */
@@ -19,6 +19,21 @@ export function arnInRegion(
   if (!match || match[1] !== service || !rest.test(match[4]!)) return false;
   const expected = canonicalizeRegion(expectedRegion.trim());
   return expected !== '' && canonicalizeRegion(match[2]!) === expected;
+}
+
+/**
+ * Whether `url` is an SQS queue URL (`https://sqs.<region>.amazonaws.com[.cn]/<account>/<name>`
+ * or the legacy `https://<region>.queue.amazonaws.com[.cn]/...`) whose host names
+ * `expectedRegion`: the SDK sends a queue-URL call to that host.
+ */
+export function sqsQueueUrlInRegion(url: string, expectedRegion: string): boolean {
+  const match =
+    /^https:\/\/(?:sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?|([a-z0-9-]+)\.queue\.amazonaws\.com(?:\.cn)?)\/\d{12}\/[\w-]+(?:\.fifo)?$/.exec(
+      url
+    );
+  const urlRegion = match?.[1] ?? match?.[2];
+  const expected = canonicalizeRegion(expectedRegion.trim());
+  return !!urlRegion && expected !== '' && canonicalizeRegion(urlRegion) === expected;
 }
 
 /**

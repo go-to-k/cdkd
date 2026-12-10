@@ -103,6 +103,22 @@ const expectedCalls: Record<Mode, number> = {
   other: 1,
 };
 
+/**
+ * go-to-k/cdkd#7977: `readOrphanAbsence` confirms a not-found with a second
+ * read (`ORPHAN_ABSENCE_CONFIRM_MS`). The invariant counts the first ask's
+ * throttle retries only: once `read` answers `true`, the confirming read is
+ * answered here and not counted.
+ */
+function firstAskOnly(read: (...args: unknown[]) => Promise<unknown>) {
+  let answered = false;
+  return async (...args: unknown[]) => {
+    if (answered) return true;
+    const value = await read(...args);
+    if (value === true) answered = true;
+    return value;
+  };
+}
+
 // ---- the generated-name guard (#4705) --------------------------------------
 
 const QUEUE = 'AWS::SQS::Queue';
@@ -434,7 +450,10 @@ const ENTRY_POINTS: EntryPoint[] = [
     async (read) => {
       const answer = await readOrphanAbsence(
         {
-          getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'cc-api' }),
+          getProviderFor: () => ({
+            provider: { readResourceAbsence: firstAskOnly(read) },
+            provisionedBy: 'cc-api',
+          }),
         } as never,
         { resourceType: 'AWS::Scheduler::ScheduleGroup', physicalId: 'group', provisionedBy: 'cc-api' },
         'us-east-1'
@@ -451,7 +470,10 @@ const ENTRY_POINTS: EntryPoint[] = [
     async (read) => {
       const answer = await readOrphanAbsence(
         {
-          getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'sdk' }),
+          getProviderFor: () => ({
+            provider: { readResourceAbsence: firstAskOnly(read) },
+            provisionedBy: 'sdk',
+          }),
         } as never,
         { resourceType: 'AWS::SQS::Queue', physicalId: 'queue-url', provisionedBy: 'sdk' },
         'us-east-1'

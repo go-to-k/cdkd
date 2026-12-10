@@ -114,12 +114,24 @@ describe('createdResourceStillThere reads a Cloud Control orphan’s absence (go
   it('gone: GetResource answers ResourceNotFoundException in the stack’s region', async () => {
     send.mockRejectedValue(NOT_FOUND);
     expect(await createdResourceStillThere(warmPool(), ctxOf().ctx)).toBe('gone');
-    expect(getResourceCalls()).toEqual([{ TypeName: TYPE, Identifier: ASG_NAME }]);
+    // go-to-k/cdkd#7977: the not-found is confirmed by a second read.
+    expect(getResourceCalls()).toEqual([
+      { TypeName: TYPE, Identifier: ASG_NAME },
+      { TypeName: TYPE, Identifier: ASG_NAME },
+    ]);
   });
 
   it('gone after a throttle: the read is asked again', async () => {
     send.mockRejectedValueOnce(awsError('ThrottlingException')).mockRejectedValue(NOT_FOUND);
     expect(await createdResourceStillThere(warmPool(), ctxOf().ctx)).toBe('gone');
+    expect(getResourceCalls()).toHaveLength(3);
+  });
+
+  it('unproven when the confirming read finds the resource (go-to-k/cdkd#7977)', async () => {
+    send
+      .mockRejectedValueOnce(NOT_FOUND)
+      .mockResolvedValue({ ResourceDescription: { Identifier: ASG_NAME, Properties: '{}' } });
+    expect(await createdResourceStillThere(warmPool(), ctxOf().ctx)).toBe('unproven');
     expect(getResourceCalls()).toHaveLength(2);
   });
 

@@ -15,7 +15,8 @@ import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { stringifyValue } from '../../utils/stringify.js';
-import { canonicalizeRegion, derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { sqsQueueUrlInRegion } from './orphan-absence-ids.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { generatedNameFor } from '../resource-name.js';
@@ -895,13 +896,7 @@ export class SQSQueueProvider implements ResourceProvider {
     context: { expectedRegion: string }
   ): Promise<boolean | undefined> {
     if (resourceType !== 'AWS::SQS::Queue') return undefined;
-    const url =
-      /^https:\/\/(?:sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?|([a-z0-9-]+)\.queue\.amazonaws\.com(?:\.cn)?)\/\d{12}\/[\w-]+(?:\.fifo)?$/.exec(
-        physicalId
-      );
-    const urlRegion = url?.[1] ?? url?.[2];
-    const expected = canonicalizeRegion(context.expectedRegion.trim());
-    if (!urlRegion || !expected || canonicalizeRegion(urlRegion) !== expected) return undefined;
+    if (!sqsQueueUrlInRegion(physicalId, context.expectedRegion)) return undefined;
     return readAbsenceInRegion(
       this.sqsClient,
       context.expectedRegion,

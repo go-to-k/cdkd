@@ -61,7 +61,7 @@ export function rethrowIfThrottled(error: unknown): void {
 }
 
 /** An unref'd sleep ended early by `signal`: never holds the process open. */
-function backoffSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+export function backoffSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted === true) {
       resolve();

@@ -364,12 +364,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
   }
 
   /**
-   * Read the AWS-current DB subnet group in CFn-property shape: the keys
-   * `create()` accepts, plus `Tags` via a follow-up
-   * `ListTagsForResource(ResourceName=arn)`. Returns `RESOURCE_NOT_FOUND` when
-   * the group is gone (`DBSubnetGroupNotFoundFault` or an empty list).
-   */
-  /**
    * go-to-k/cdkd#7977: an exact-name `DescribeDBSubnetGroups` answering
    * `DBSubnetGroupNotFoundFault` or an empty list (names are stored lower-cased).
    */
@@ -398,6 +392,12 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     );
   }
 
+  /**
+   * Read the AWS-current DB subnet group in CFn-property shape: the keys
+   * `create()` accepts, plus `Tags` via a follow-up
+   * `ListTagsForResource(ResourceName=arn)`. Returns `RESOURCE_NOT_FOUND` when
+   * the group is gone (`DBSubnetGroupNotFoundFault` or an empty list).
+   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,

@@ -55,13 +55,18 @@ import {
   DescribeSecurityGroupsCommand,
   DescribeVpcEndpointsCommand,
   DescribeVpnGatewaysCommand,
+  AttachmentStatus,
+  RouteTableAssociationStateCode,
+  State as VpcEndpointState,
+  VpnState,
 } from '@aws-sdk/client-ec2';
 import { DescribeAutoScalingGroupsCommand } from '@aws-sdk/client-auto-scaling';
-import { DescribeAccessPointsCommand } from '@aws-sdk/client-efs';
+import { DescribeAccessPointsCommand, LifeCycleState } from '@aws-sdk/client-efs';
 import {
   DescribeClustersCommand,
   DescribeServicesCommand,
   DescribeTaskDefinitionCommand,
+  TaskDefinitionStatus,
 } from '@aws-sdk/client-ecs';
 import {
   DescribeCacheClustersCommand,
@@ -528,4 +533,197 @@ describe('composite and terminal-state arms', () => {
       .catch(() => 'threw');
     expect(answer).not.toBe(true);
   });
+});
+
+describe('Route: destinations compare canonical on both sides', () => {
+  const absent = (id: string, route: Record<string, string>) => {
+    mocks.send.mockResolvedValueOnce({
+      RouteTables: [{ RouteTableId: 'rtb-0abc', Routes: [{ ...route, Origin: 'CreateRoute' }] }],
+    });
+    return new EC2Provider().readResourceAbsence!(id, 'AWS::EC2::Route', REGION);
+  };
+
+  it('an IPv4 destination with host bits set is the network AWS reports: held', async () => {
+    await expect(
+      absent('rtb-0abc|10.0.0.5/24', { DestinationCidrBlock: '10.0.0.0/24' })
+    ).resolves.toBe(false);
+  });
+
+  it('an uncompressed upper-case IPv6 destination is the compressed one AWS reports: held', async () => {
+    await expect(
+      absent('rtb-0abc|2001:DB8:0:0::/56', { DestinationIpv6CidrBlock: '2001:db8::/56' })
+    ).resolves.toBe(false);
+  });
+
+  it('another network is gone', async () => {
+    await expect(
+      absent('rtb-0abc|10.0.1.0/24', { DestinationCidrBlock: '10.0.0.0/24' })
+    ).resolves.toBe(true);
+  });
+
+  it('a prefix list destination matches exactly: held', async () => {
+    await expect(
+      absent('rtb-0abc|pl-0123abcd', { DestinationPrefixListId: 'pl-0123abcd' })
+    ).resolves.toBe(false);
+  });
+});
+
+/**
+ * Every state value the SDK enum has (or, where the SDK types the field as a
+ * plain string, every value the API reference documents), with the verdict the
+ * provider code gives it: only the documented terminal states are gone, a
+ * `failed`-like state is unknown where the code says so, the rest are held.
+ */
+describe('terminal-state arms: every state value', () => {
+  const verdict = (terminal: readonly string[], unknown: readonly string[] = []) => (v: string) =>
+    terminal.includes(v) ? true : unknown.includes(v) ? undefined : false;
+  const rows = <T extends string>(values: readonly T[], judge: (v: string) => boolean | undefined) =>
+    values.map((value) => ({ value, expected: judge(value) }));
+
+  it.each(
+    rows(
+      Object.values(RouteTableAssociationStateCode),
+      verdict(['disassociated'], ['failed'])
+    )
+  )('SubnetRouteTableAssociation $value -> $expected', async ({ value, expected }) => {
+    mocks.send.mockResolvedValueOnce({
+      RouteTables: [
+        {
+          Associations: [
+            { RouteTableAssociationId: 'rtbassoc-0abc', AssociationState: { State: value } },
+          ],
+        },
+      ],
+    });
+    await expect(
+      new EC2Provider().readResourceAbsence!(
+        'rtbassoc-0abc',
+        'AWS::EC2::SubnetRouteTableAssociation',
+        REGION
+      )
+    ).resolves.toBe(expected);
+  });
+
+  it.each(rows(Object.values(AttachmentStatus), verdict(['detached'])))(
+    'VPCGatewayAttachment (internet gateway) attachment $value -> $expected',
+    async ({ value, expected }) => {
+      mocks.send.mockResolvedValueOnce({
+        InternetGateways: [
+          { InternetGatewayId: 'igw-0abc', Attachments: [{ VpcId: 'vpc-0def', State: value }] },
+        ],
+      });
+      await expect(
+        new EC2Provider().readResourceAbsence!(
+          'igw-0abc|vpc-0def',
+          'AWS::EC2::VPCGatewayAttachment',
+          REGION
+        )
+      ).resolves.toBe(expected);
+    }
+  );
+
+  it.each(rows(Object.values(AttachmentStatus), verdict(['detached'])))(
+    'VPCGatewayAttachment (VPN gateway) attachment $value -> $expected',
+    async ({ value, expected }) => {
+      mocks.send.mockResolvedValueOnce({
+        VpnGateways: [
+          {
+            VpnGatewayId: 'vgw-0abc',
+            State: 'available',
+            VpcAttachments: [{ VpcId: 'vpc-0def', State: value }],
+          },
+        ],
+      });
+      await expect(
+        new EC2Provider().readResourceAbsence!(
+          'vgw-0abc|vpc-0def',
+          'AWS::EC2::VPCGatewayAttachment',
+          REGION
+        )
+      ).resolves.toBe(expected);
+    }
+  );
+
+  it.each(rows(Object.values(VpnState), verdict(['deleted'])))(
+    'VPCGatewayAttachment (VPN gateway still attached) gateway $value -> $expected',
+    async ({ value, expected }) => {
+      mocks.send.mockResolvedValueOnce({
+        VpnGateways: [
+          {
+            VpnGatewayId: 'vgw-0abc',
+            State: value,
+            VpcAttachments: [{ VpcId: 'vpc-0def', State: 'attached' }],
+          },
+        ],
+      });
+      await expect(
+        new EC2Provider().readResourceAbsence!(
+          'vgw-0abc|vpc-0def',
+          'AWS::EC2::VPCGatewayAttachment',
+          REGION
+        )
+      ).resolves.toBe(expected);
+    }
+  );
+
+  it.each(rows(Object.values(VpcEndpointState), verdict(['Deleted'])))(
+    'VPCEndpoint $value -> $expected',
+    async ({ value, expected }) => {
+      mocks.send.mockResolvedValueOnce({
+        VpcEndpoints: [{ VpcEndpointId: 'vpce-0abc', State: value }],
+      });
+      await expect(
+        new EC2VPCEndpointProvider().readResourceAbsence!(
+          'vpce-0abc',
+          'AWS::EC2::VPCEndpoint',
+          REGION
+        )
+      ).resolves.toBe(expected);
+    }
+  );
+
+  it.each(rows(Object.values(LifeCycleState), verdict(['deleted'])))(
+    'EFS AccessPoint $value -> $expected',
+    async ({ value, expected }) => {
+      mocks.send.mockResolvedValueOnce({
+        AccessPoints: [{ AccessPointId: 'fsap-0abc', LifeCycleState: value }],
+      });
+      await expect(
+        new EFSProvider().readResourceAbsence!('fsap-0abc', 'AWS::EFS::AccessPoint', REGION)
+      ).resolves.toBe(expected);
+    }
+  );
+
+  // The SDK types `Cluster.status` / `Service.status` as `string`: these are the
+  // values the ECS API reference documents.
+  it.each(
+    rows(['ACTIVE', 'PROVISIONING', 'DEPROVISIONING', 'FAILED', 'INACTIVE'], verdict(['INACTIVE']))
+  )('ECS Cluster $value -> $expected', async ({ value, expected }) => {
+    mocks.send.mockResolvedValueOnce({ clusters: [{ clusterName: 'my-cluster', status: value }] });
+    await expect(
+      new ECSProvider().readResourceAbsence!('my-cluster', 'AWS::ECS::Cluster', REGION)
+    ).resolves.toBe(expected);
+  });
+
+  it.each(rows(['ACTIVE', 'DRAINING', 'INACTIVE'], verdict(['INACTIVE'])))(
+    'ECS Service $value -> $expected',
+    async ({ value, expected }) => {
+      mocks.send.mockResolvedValueOnce({ services: [{ serviceArn: SVC_ARN, status: value }] });
+      await expect(
+        new ECSProvider().readResourceAbsence!(SVC_ARN, 'AWS::ECS::Service', REGION)
+      ).resolves.toBe(expected);
+    }
+  );
+
+  it.each(rows(Object.values(TaskDefinitionStatus), verdict(['INACTIVE', 'DELETE_IN_PROGRESS'])))(
+    'ECS TaskDefinition $value -> $expected',
+    async ({ value, expected }) => {
+      mocks.send.mockResolvedValueOnce({
+        taskDefinition: { taskDefinitionArn: TD_ARN, status: value },
+      });
+      await expect(
+        new ECSProvider().readResourceAbsence!(TD_ARN, 'AWS::ECS::TaskDefinition', REGION)
+      ).resolves.toBe(expected);
+    }
+  );
 });

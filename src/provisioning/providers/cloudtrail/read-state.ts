@@ -21,7 +21,7 @@ import {
 } from '../../../types/resource.js';
 import { advancedSelectorsToCfn, trailAttributes } from './shared.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
-import { canonicalizeRegion } from '../../../utils/aws-partition.js';
+import { arnInRegion } from '../orphan-absence-ids.js';
 
 /**
  * Adopt an existing CloudTrail trail into cdkd state.
@@ -342,11 +342,9 @@ export function readResourceAbsence(
   resourceType: string,
   context: { expectedRegion: string }
 ): Promise<boolean | undefined> {
-  const arnRegion = /^arn:[^:]+:cloudtrail:([^:]+):\d{12}:trail\/[^/]+$/.exec(physicalId)?.[1];
   if (
     resourceType !== 'AWS::CloudTrail::Trail' ||
-    !arnRegion ||
-    canonicalizeRegion(arnRegion) !== canonicalizeRegion(context.expectedRegion.trim())
+    !arnInRegion(physicalId, 'cloudtrail', context.expectedRegion, /^trail\/[^/]+$/)
   ) {
     return Promise.resolve(undefined);
   }
