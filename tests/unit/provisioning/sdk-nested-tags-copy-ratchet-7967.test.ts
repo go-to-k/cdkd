@@ -53,6 +53,7 @@ const REVIEWED: Record<string, string> = {
   'AWS::Events::Rule Targets.EcsParameters.TagList': OTHER_RESOURCE,
   // Tags DLM puts on the snapshots it takes.
   'AWS::DLM::LifecyclePolicy PolicyDetails.Schedules.TagsToAdd': OTHER_RESOURCE,
+  'AWS::DLM::LifecyclePolicy PolicyDetails.Schedules.VariableTags': OTHER_RESOURCE,
   // A cost filter's `{Key, Values}` match, not tags to apply.
   'AWS::Budgets::Budget Budget.FilterExpression.Tags': 'a cost filter, not tags to apply',
 };
@@ -67,7 +68,7 @@ const NO_FIXTURE: readonly string[] = [];
  * for them. A filter (`TagFilters`, `ExcludeTags`) or a flag (`CopyTags`,
  * `PropagateTags`) is not one.
  */
-const TAG_MEMBER = /^(Tags|TagList|TagSpecifications|TagsToAdd|ResourceTags)$/;
+const TAG_MEMBER = /^(Tags|TagList|TagSpecifications|TagsToAdd|VariableTags|ResourceTags)$/;
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../../fixtures/cfn-schemas');
 
