@@ -9,6 +9,9 @@
 # The second canary runs syn-nodejs-puppeteer-10.0, whose code is a layer: its
 # script change is a whole-object op on Code, which must carry the live
 # read-only Code.SourceLocationArn or Cloud Control refuses it (#6553).
+# A raced first attempt has already had its code layer published, named
+# cwsyn-<name>-<that attempt's canary Id>; the remnant cleanup must delete it
+# (#7997). Any cwsyn-* layer whose Id is not a live canary's is that leak.
 
 set -euo pipefail
 
@@ -122,6 +125,26 @@ BASE_LAYER=$(aws synthetics get-canary --name "${LCANARY}" --region "${REGION}" 
 [ -n "${BASE_LAYER}" ] && [ "${BASE_LAYER}" != "None" ] \
   || { echo "FAIL: the puppeteer 10.0 canary has no Code.SourceLocationArn" >&2; exit 1; }
 
+# #7997: every cwsyn-* layer must belong to a live canary (its Id in the
+# name). A layer named after another Id is a failed attempt's, left behind.
+CANARY_ID=$(aws synthetics get-canary --name "${CANARY}" --region "${REGION}" --query 'Canary.Id' --output text)
+LCANARY_ID=$(aws synthetics get-canary --name "${LCANARY}" --region "${REGION}" --query 'Canary.Id' --output text)
+[ -n "${CANARY_ID}" ] && [ -n "${LCANARY_ID}" ] || { echo "FAIL: could not read the canary Ids" >&2; exit 1; }
+foreign_layers() {
+  local layers
+  layers=$(aws lambda list-layers --region "${REGION}" \
+    --query "Layers[?starts_with(LayerName,'cwsyn-${CANARY}')].LayerName" --output text) || return 1
+  for layer in ${layers}; do
+    case "${layer}" in
+      "cwsyn-${CANARY}-${CANARY_ID}" | "cwsyn-${LCANARY}-${LCANARY_ID}") ;;
+      *) echo "${layer}" ;;
+    esac
+  done
+}
+FOREIGN=$(foreign_layers) || { echo "FAIL: could not list the cwsyn-* layers" >&2; exit 1; }
+[ -z "${FOREIGN}" ] || { echo "FAIL: a failed attempt's code layer was left behind: ${FOREIGN}" >&2; exit 1; }
+echo "    OK: every cwsyn-* layer belongs to a live canary (${CANARY_ID}, ${LCANARY_ID})"
+
 echo "==> UPDATE (schedule -> rate(1 hour); the 10.0 canary's script -> 'ok-v2')"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -155,6 +178,9 @@ LEFT=$(aws lambda list-functions --region "${REGION}" \
   --query "Functions[?starts_with(FunctionName,'cwsyn-${CANARY}')].FunctionName" --output text)
 [ -n "${LEFT}" ] && { echo "FAIL: backing lambda remains: ${LEFT}" >&2; exit 1; }
 echo "    OK: no cwsyn-* backing lambda remains"
+FOREIGN=$(foreign_layers) || { echo "FAIL: could not list the cwsyn-* layers" >&2; exit 1; }
+[ -z "${FOREIGN}" ] || { echo "FAIL: a failed attempt's code layer was left behind: ${FOREIGN}" >&2; exit 1; }
+echo "    OK: no cwsyn-* layer of a failed attempt remains"
 assert_gone "artifacts bucket remains" aws s3api head-bucket --bucket "${BUCKET}"
 echo "    OK: artifacts bucket gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

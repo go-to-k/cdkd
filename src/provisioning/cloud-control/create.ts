@@ -22,6 +22,8 @@ import {
 } from './id-log.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
+import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
+import { getAwsClients } from '../../utils/aws-clients.js';
 
 /**
  * Create a resource using Cloud Control API.
@@ -204,7 +206,9 @@ export async function createInIdLogScope(
  *
  * Deleting the remnant here restores both behaviors: the next retry starts
  * with a free name (and succeeds once AWS stabilizes), and a final failure
- * leaves nothing behind.
+ * leaves nothing behind. What the SERVICE created for the remnant (a canary's
+ * code layer) survives that delete, so it is read first and removed after
+ * (`remnant-companions.ts`, #7997).
  *
  * Safety: never fires when the handler reported `ErrorCode: AlreadyExists`
  * — there the identifier names a resource that pre-dates this create (our
@@ -239,6 +243,19 @@ export async function cleanupFailedCreateRemnant(
   this.logger.info(
     `CREATE of ${logicalId} failed after materializing ${error.physicalId}; deleting the remnant so a retry can re-create it`
   );
+  // What the service created for the remnant is identified before the
+  // delete erases it, and removed only once the remnant is gone (#7997).
+  const companionDeps = {
+    cloudControl: this.cloudControlClient,
+    lambda: () => getAwsClients().lambda,
+  };
+  const companions = await captureRemnantCompanions(
+    resourceType,
+    error.physicalId,
+    logicalId,
+    companionDeps,
+    this.logger
+  );
   try {
     // Reuse the provider's own delete: it polls the async operation to
     // completion and already treats NotFound as idempotent success.
@@ -272,6 +289,9 @@ export async function cleanupFailedCreateRemnant(
       return;
     }
     this.logger.debug(`Removed failed-create remnant ${error.physicalId} for ${logicalId}`);
+    if (companions !== undefined) {
+      await sweepRemnantCompanions(companions, error.physicalId, companionDeps, this.logger);
+    }
   } catch (cleanupError) {
     // Deliberately the RAW message, and deliberately NOT the guarded
     // `describePollFailure(...).display` that `disableCcProtection`'s twin
@@ -345,6 +365,9 @@ export async function cleanupFailedCreateRemnant(
       this.logger.info(
         `The remnant ${error.physicalId} left by the failed CREATE of ${logicalId} was already gone (not found); nothing to clean up`
       );
+      if (companions !== undefined) {
+        await sweepRemnantCompanions(companions, error.physicalId, companionDeps, this.logger);
+      }
       return;
     }
     // `displaySafe` for the same reason its siblings in this function carry
