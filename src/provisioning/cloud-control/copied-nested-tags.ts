@@ -2,6 +2,7 @@ import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { BedrockAgentCoreControlClient } from '@aws-sdk/client-bedrock-agentcore-control';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../auxiliary-failure.js';
@@ -156,7 +157,7 @@ export async function failCopiedTagReconcile(
   } else {
     try {
       await this.delete(logicalId, physicalId, resourceType, undefined, { maskSecrets: mask });
-      this.logger.debug(`Deleted ${physicalId} left by the failed create of ${logicalId}`);
+      this.logger.debug(safeMsg`Deleted ${physicalId} left by the failed create of ${logicalId}`);
       survivor = '';
     } catch (cleanupError) {
       this.logger.debug(
