@@ -41,7 +41,7 @@ backup	2026-11-28T19:52:02Z	PASS	90	verify.sh	lane B #7208 destroy-dag sha 015a9
 basic	2026-12-09T18:16:31Z	PASS	110	standard	sha 0d37f8081, rc ok, orph clean
 batch	2026-11-28T19:04:50Z	PASS	211	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
-bedrock-agentcore	2026-12-10T03:11:24Z	PASS	1023	verify.sh	rc ok, orph clean, CopyTagsRuntime no copied user tag (#7967)
+bedrock-agentcore	2026-12-10T04:05:44Z	PASS	1108	verify.sh	rc ok, orph clean; #7969 gateway copied-tags arm ok (PR #7972)
 bench-ccapi	2026-11-29T12:53:47Z	PASS	87	standard	rc ok, orph clean; #7208 full sweep
 bench-cdk-sample	2026-12-03T10:18:48Z	PASS	486	standard	rc ok, orph clean, #7635 @0185fb7c8
 bench-sdk	2026-11-29T13:02:27Z	PASS	38	standard	rc ok, orph clean; #7208 full sweep
