@@ -118,6 +118,34 @@ describe('createdResourceStillThere reads an SDK orphan’s absence (go-to-k/cdk
     expect(await createdResourceStillThere(queue(), ctxOf().ctx)).toBe('unproven');
   });
 
+  it('a throttled confirming read is asked again', async () => {
+    absence
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(awsError('ThrottlingException'))
+      .mockResolvedValue(true);
+    expect(await createdResourceStillThere(queue(), ctxOf().ctx)).toBe('gone');
+    expect(absence).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks no confirming read once its bound ran out during the wait', async () => {
+    delete guardReadRetryDelays.sleep;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      absence.mockResolvedValue(true);
+      const pending = readOrphanAbsence(
+        ctxOf().ctx.providerRegistry,
+        { resourceType: TYPE, physicalId: QUEUE_URL, provisionedBy: 'sdk' },
+        REGION,
+        ORPHAN_ABSENCE_CONFIRM_MS / 2
+      );
+      await vi.advanceTimersByTimeAsync(ORPHAN_ABSENCE_CONFIRM_MS);
+      expect(await pending).toBeUndefined();
+      expect(absence).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks no confirming read once the first one is not a not-found', async () => {
     absence.mockResolvedValue(false);
     expect(await createdResourceStillThere(queue(), ctxOf().ctx)).toBe('unproven');
