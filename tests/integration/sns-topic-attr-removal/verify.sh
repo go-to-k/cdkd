@@ -71,6 +71,13 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors tolerated)"
+  # SNS refuses to delete a topic holding an archive policy ("Cannot delete a
+  # topic with an ArchivePolicy"; CloudFormation's delete fails the same way),
+  # and a run that fails before the removal phase leaves the FIFO topic with one.
+  if [[ -n "${FIFO_ARN:-}" ]]; then
+    aws sns set-topic-attributes --topic-arn "${FIFO_ARN}" --region "${AWS_REGION}" \
+      --attribute-name ArchivePolicy --attribute-value '{}' >/dev/null 2>&1 || true
+  fi
   ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   rm -rf "${REVERT_DIR:-}"
   exit ${rc}
