@@ -478,6 +478,12 @@ if [ "$(filter_policy_of "${SUB_ARN_2S}")" != '{"kind":["b"]}' ] \
   echo "FAIL: phase 2s: the rollback left policy '$(filter_policy_of "${SUB_ARN_2S}")' / scope '${SCOPE_2S}', expected phase 2's kind=b on the message attributes" >&2
   exit 1
 fi
+# Phase 2 declared no dead-letter queue and no delivery policy; the re-create
+# must not carry the failed deploy's view of either.
+if [ "$(redrive_target_of "${SUB_ARN_2S}")" != "None" ] || [ "$(delivery_retries_of "${SUB_ARN_2S}")" != "None" ]; then
+  echo "FAIL: phase 2s: the restored subscription carries a RedrivePolicy or DeliveryPolicy phase 2 never declared" >&2
+  exit 1
+fi
 if [ "$(state_sub_physical_id)" != "${SUB_ARN_2S}" ]; then
   echo "FAIL: phase 2s: state physicalId does not name the live ${SUB_ARN_2S}" >&2
   exit 1

@@ -44,8 +44,9 @@
        "pdf"      a replacement a PROVIDER runs delete-first inside its own
                   update() under a NEW physical id, whose old and new copies
                   share a uniqueness key (sns-subscription-provider.ts
-                  replace(): topic + protocol + endpoint; ec2/route.ts with
-                  the same destination).  With Fix8001 the provider reports
+                  replace(): topic + protocol + endpoint; a delete-first
+                  provider whose copies differ reports nothing and stays
+                  "cfGone").  With Fix8001 the provider reports
                   `oldDeletedBeforeCreate` (run-state.ts noteInPlaceUpdate,
                   called by update-in-place.ts) and the op is journaled and
                   reversed as "df" (replay-order.ts:137); without it, as

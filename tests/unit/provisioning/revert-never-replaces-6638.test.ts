@@ -399,8 +399,8 @@ describe('AWS::EC2::SecurityGroupIngress', () => {
     expect(sent(RevokeSecurityGroupIngressCommand)).toHaveLength(1);
     expect(sent(AuthorizeSecurityGroupIngressCommand)).toHaveLength(1);
     expect(result).toMatchObject({ wasReplaced: true, attributes: { Id: NEW_RULE_ID } });
-    // go-to-k/cdkd#8001: revoked before the new rule was authorized.
-    expect(result).toHaveProperty('oldDeletedBeforeCreate', true);
+    // go-to-k/cdkd#8001: the old and new rules differ, so a create-first reversal cannot collide.
+    expect(result).not.toHaveProperty('oldDeletedBeforeCreate');
   });
 });
 
@@ -501,8 +501,8 @@ describe('AWS::EC2::Route', () => {
     expect(sent(DeleteRouteCommand)).toHaveLength(1);
     expect(sent(CreateRouteCommand)).toHaveLength(1);
     expect(result).toMatchObject({ physicalId: 'rtb-1|10.2.0.0/16', wasReplaced: true });
-    // go-to-k/cdkd#8001: the recorded route was deleted before the create.
-    expect(result).toHaveProperty('oldDeletedBeforeCreate', true);
+    // go-to-k/cdkd#8001: another route than the recorded one, so a create-first reversal cannot collide.
+    expect(result).not.toHaveProperty('oldDeletedBeforeCreate');
   });
 });
 

@@ -176,8 +176,9 @@ export class ReplacementRunState {
   /**
    * Record what an in-place `update()` reported about replacing the resource:
    * `updateWasReplaced` (go-to-k/cdkd#4615), and `oldDeletedBeforeCreate` when
-   * the provider deleted the old resource before it created the new one
-   * (go-to-k/cdkd#8001), so a rollback reverses it delete-new-first.
+   * the provider deleted the old resource before it created a new one sharing
+   * its identity (go-to-k/cdkd#8001), so a rollback reverses it
+   * delete-new-first.
    */
   noteInPlaceUpdate(
     logicalId: string,
