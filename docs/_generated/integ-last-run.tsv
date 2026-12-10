@@ -587,7 +587,7 @@ sns-sqs-event	2026-11-29T10:34:40Z	PASS	370	verify.sh	rc ok, orph clean; #7208 f
 sns-sqs-policy-rename	2026-11-30T15:36:39Z	PASS	145	verify.sh	us-east-1; #7394 PR #7417
 sns-subscription-filter	2026-11-30T06:58:07Z	PASS	421	verify.sh	rc ok, orph clean (#7360 revert remedy wording)
 sns-subscription-replay-policy	2026-12-03T19:15:51Z	PASS	76	verify.sh	#7538 batch 11: ReplayPolicy removal cleared in place (same ARN); RED probe at phase 3 ARN assertion; destroy 0 errors, 0 orphans
-sns-subscription-update	2026-12-07T18:08:37Z	PASS	205	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
+sns-subscription-update	2026-12-10T15:15:50Z	PASS	231	verify.sh	rc ok, orph clean; #8001 phase 2s/2r delete-new-first rollback
 sns-topic-attr-removal	2026-12-10T15:00:49Z	PASS	121	verify.sh	rc ok, orph clean; #8000 SignatureVersion removal + rollback arms
 sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 sqs-esm-max-concurrency	2026-12-09T19:44:25Z	PASS	200	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
