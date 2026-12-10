@@ -162,6 +162,20 @@ describe('AgentCoreRuntimeProvider create removes tags AWS copied from nested Ma
     expect(sent(TagResourceCommand)).toEqual([]);
   });
 
+  it('never untags a reserved aws: key, even one a nested Tags names', async () => {
+    awsAnswering({ k: 'v', 'aws:x': 'y' });
+    const auth = {
+      AuthorizerConfiguration: {
+        CustomJWTAuthorizer: {
+          DiscoveryUrl: 'https://idp.example.com/.well-known/openid-configuration',
+          PrivateEndpoint: { ManagedVpcResource: { ...MVR, Tags: { k: 'v', 'aws:x': 'y' } } },
+        },
+      },
+    };
+    await provider().create('L', TYPE, { ...BASE, ...auth });
+    expect(sent(UntagResourceCommand)).toEqual([{ resourceArn: ARN, tagKeys: ['k'] }]);
+  });
+
   it('no top-level and no nested Tags: no tag call at all', async () => {
     awsAnswering({});
     await provider().create('L', TYPE, { ...BASE });
