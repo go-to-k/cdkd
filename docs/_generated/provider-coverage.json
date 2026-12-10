@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-08T15:57:09.114Z",
+  "generatedAt": "2026-12-09T18:17:28.101Z",
   "summary": {
     "tier1Count": 152,
-    "tier2Count": 1703,
+    "tier2Count": 1704,
     "tier3Count": 324,
-    "totalCount": 2179
+    "totalCount": 2180
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -625,6 +625,7 @@
     "AWS::DRS::ReplicationConfigurationTemplate",
     "AWS::DRS::SourceNetwork",
     "AWS::DSQL::Cluster",
+    "AWS::DSQL::Stream",
     "AWS::DataBrew::Dataset",
     "AWS::DataBrew::Job",
     "AWS::DataBrew::Project",
