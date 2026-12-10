@@ -7,7 +7,7 @@ import {
 } from '@aws-sdk/client-lambda';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { displaySafe } from '../../utils/display-safe.js';
+import { safeMsg } from '../../utils/display-safe.js';
 
 /**
  * Service-created companions of a failed-CREATE remnant (go-to-k/cdkd#7997).
@@ -143,10 +143,9 @@ export async function captureRemnantCompanions(
     return await reader(physicalId, deps);
   } catch (error) {
     logger.warn(
-      `Could not read the remnant ${physicalId} of the failed CREATE of ${logicalId} before ` +
-        `deleting it, so resources the service created for it (for ${resourceType}: its ` +
-        `backing Lambda function and layer) may be left behind: ` +
-        displaySafe(describeAwsFailure(error).detail)
+      safeMsg`Could not read the remnant ${physicalId} of the failed CREATE of ${logicalId} before ` +
+        safeMsg`deleting it, so resources the service created for it (for ${resourceType}: its ` +
+        safeMsg`backing Lambda function and layer) may be left behind: ${describeAwsFailure(error).detail}`
     );
     return undefined;
   }
@@ -177,19 +176,21 @@ export async function sweepRemnantCompanions(
   const lambdaRegion = await resolve(deps.lambda());
   if (ccRegion === undefined || ccRegion === '' || ccRegion !== lambdaRegion) {
     logger.warn(
-      `Did not delete what the service created for the remnant ${physicalId}: the Lambda client ` +
-        `targets region '${lambdaRegion ?? 'unknown'}' but the Cloud Control client targets ` +
-        `'${ccRegion ?? 'unknown'}'. Remove by hand: ${leftBehind}`
+      safeMsg`Did not delete what the service created for the remnant ${physicalId}: the Lambda client ` +
+        safeMsg`targets region '${lambdaRegion ?? 'unknown'}' but the Cloud Control client targets ` +
+        safeMsg`'${ccRegion ?? 'unknown'}'. Remove by hand: ${leftBehind}`
     );
     return;
   }
   try {
     await companions.sweep();
-    logger.debug(`Removed what the service created for the remnant ${physicalId}: ${leftBehind}`);
+    logger.debug(
+      safeMsg`Removed what the service created for the remnant ${physicalId}: ${leftBehind}`
+    );
   } catch (error) {
     logger.warn(
-      `Failed to delete what the service created for the remnant ${physicalId}; remove by hand ` +
-        `(${leftBehind}): ${displaySafe(describeAwsFailure(error).detail)}`
+      safeMsg`Failed to delete what the service created for the remnant ${physicalId}; remove by hand ` +
+        safeMsg`(${leftBehind}): ${describeAwsFailure(error).detail}`
     );
   }
 }
