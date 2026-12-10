@@ -14,7 +14,8 @@ import {
   type EC2Client,
 } from '@aws-sdk/client-ec2';
 import { errorNamed, readAbsenceInRegion, type AbsenceProbe } from '../../resource-absence.js';
-import { sgCidrKey, sgProtocolKey } from '../../sg-rule-identity.js';
+import { sgProtocolKey } from '../../sg-rule-identity.js';
+import { findResourceRoute } from './cidr-spelling.js';
 
 type Read = { probe: AbsenceProbe; notFound: string[] };
 
@@ -90,19 +91,8 @@ function ec2AbsenceRead(
           const table = single(r.RouteTables, (t) => t.RouteTableId === rtbId);
           if (table === null) return true;
           if (table === undefined) return undefined;
-          // As `readRouteCurrentState` (#6854): a propagated or `local` route is no Route resource's.
-          // The id spells the template's destination; AWS reports it canonical (host bits
-          // cleared, IPv6 compressed lower-case, #1771), so both sides compare canonical.
-          const wanted = sgCidrKey(destination);
-          const held = (table.Routes ?? []).some(
-            (x) =>
-              x.Origin !== 'EnableVgwRoutePropagation' &&
-              x.Origin !== 'CreateRouteTable' &&
-              [x.DestinationCidrBlock, x.DestinationIpv6CidrBlock, x.DestinationPrefixListId].some(
-                (d) => d !== undefined && sgCidrKey(d) === wanted
-              )
-          );
-          return !held;
+          // The match `readRouteCurrentState` makes (#6854, #7980).
+          return findResourceRoute(table.Routes, destination) === undefined;
         },
       };
     }

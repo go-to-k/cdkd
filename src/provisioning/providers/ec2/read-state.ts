@@ -19,6 +19,7 @@ import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { VPC_ENCRYPTION_CONTROL_EXCLUSIONS, isEc2NotFoundCode } from './common.js';
 import { readbackEc2Tags } from './read-network-state.js';
+import { findResourceRoute } from './cidr-spelling.js';
 import {
   type CfnSgRule,
   cfnIngressPortValue,
@@ -491,19 +492,9 @@ export async function readRouteCurrentState(
   );
   const rtb = resp.RouteTables?.[0];
   if (!rtb) return RESOURCE_NOT_FOUND;
-  // go-to-k/cdkd#6854: only a route CreateRoute made is this resource's. A
-  // route a virtual private gateway PROPAGATES (`EnableVgwRoutePropagation`)
-  // can share the destination, and the table's `local` route
-  // (`CreateRouteTable`) is no Route resource's: matched by destination
-  // alone, either one read as this route after it was deleted out of band.
-  const route = rtb.Routes?.find(
-    (r) =>
-      r.Origin !== 'EnableVgwRoutePropagation' &&
-      r.Origin !== 'CreateRouteTable' &&
-      (r.DestinationCidrBlock === destination ||
-        r.DestinationIpv6CidrBlock === destination ||
-        r.DestinationPrefixListId === destination)
-  );
+  // Only a route CreateRoute made (#6854), matched on the network, not the
+  // id's spelling of it (#7980).
+  const route = findResourceRoute(rtb.Routes, destination);
   if (!route) return RESOURCE_NOT_FOUND;
 
   const result: Record<string, unknown> = { RouteTableId: rtbId };

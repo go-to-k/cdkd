@@ -11,7 +11,7 @@ import {
   DescribeInstancesCommand,
   DescribeNetworkAclsCommand,
 } from '@aws-sdk/client-ec2';
-import { canonicalizeIpv4Cidr } from '../../../utils/ipv4-cidr.js';
+import { sameCidrSpelling } from './cidr-spelling.js';
 import { compositeIdSeparatorRefusal, packCompositeId } from '../../composite-id.js';
 import { definedAttributes } from '../../attribute-map.js';
 import type { ResourceImportResult } from '../../../types/resource.js';
@@ -210,17 +210,14 @@ export async function verifyExplicit(
         const resp = await this.ec2Client.send(
           new DescribeRouteTablesCommand({ RouteTableIds: [routeTableId] })
         );
-        // AWS stores an IPv4 destination host-bit-cleared, while an id can
-        // spell the template's non-canonical CIDR (issue #1771), so IPv4 is
-        // compared canonically; the id is recorded as it came in.
-        const wanted = canonicalizeIpv4Cidr(destination) ?? destination;
-        const found = resp.RouteTables?.[0]?.Routes?.some(
+        // AWS stores a destination canonical, while an id can spell the
+        // template's non-canonical CIDR (issues #1771, #7980), so both IPv4
+        // and IPv6 compare canonically; the id is recorded as it came in.
+        const found = (resp.RouteTables?.[0]?.Routes ?? []).some(
           (r) =>
-            (r.DestinationCidrBlock !== undefined &&
-              (canonicalizeIpv4Cidr(r.DestinationCidrBlock) ?? r.DestinationCidrBlock) ===
-                wanted) ||
-            r.DestinationIpv6CidrBlock === destination ||
-            r.DestinationPrefixListId === destination
+            [r.DestinationCidrBlock, r.DestinationIpv6CidrBlock, r.DestinationPrefixListId].some(
+              (d) => d !== undefined && sameCidrSpelling(d, destination)
+            )
         );
         return found ? { physicalId, attributes: {} } : null;
       }
