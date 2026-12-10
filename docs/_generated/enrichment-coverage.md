@@ -93,7 +93,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Logs::Delivery` | `Arn`, `DeliveryDestinationType` |
 | `AWS::Logs::DeliveryDestination` | `Arn` |
 | `AWS::Logs::DeliverySource` | `Arn`, `ResourceArns`, `Service`, `Status`, `StatusReason` |
-| `AWS::Logs::LogGroup` | `Arn` |
+| `AWS::Logs::LogGroup` | `Arn`, `LogGroupArn` |
 | `AWS::Neptune::DBCluster` | `ClusterResourceId`, `Endpoint`, `Port`, `ReadEndpoint` |
 | `AWS::Neptune::DBInstance` | `Endpoint`, `Port` |
 | `AWS::RDS::DBCluster` | `DBClusterArn` |
@@ -237,7 +237,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Logs::Delivery` | yes | sdk-fallback-gap | `Arn` (GAP), `DeliveryDestinationType` (GAP), `DeliveryId` (allow) |
 | `AWS::Logs::DeliveryDestination` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::Logs::DeliverySource` | yes | sdk-fallback-gap | `Arn` (GAP), `ResourceArns` (GAP), `Service` (GAP), `Status` (GAP), `StatusReason` (GAP) |
-| `AWS::Logs::LogGroup` | yes | sdk-fallback-gap | `Arn` (GAP) |
+| `AWS::Logs::LogGroup` | yes | sdk-fallback-gap | `Arn` (GAP), `LogGroupArn` (GAP) |
 | `AWS::Neptune::DBCluster` | yes | sdk-fallback-gap | `ClusterResourceId` (GAP), `Endpoint` (GAP), `Port` (GAP), `ReadEndpoint` (GAP) |
 | `AWS::Neptune::DBInstance` | yes | sdk-fallback-gap | `Endpoint` (GAP), `Port` (GAP) |
 | `AWS::Neptune::DBSubnetGroup` | yes | no-computed-attr | _(none)_ |

@@ -89,7 +89,7 @@ None. Every `Arn`/`ARN`/`Url`/`URL` read-only attribute on a cached SDK-backed t
 | `AWS::Logs::Delivery` | covered | `Arn` (cached) |
 | `AWS::Logs::DeliveryDestination` | covered | `Arn` (cached) |
 | `AWS::Logs::DeliverySource` | covered | `Arn` (cached) |
-| `AWS::Logs::LogGroup` | covered | `Arn` (cached) |
+| `AWS::Logs::LogGroup` | covered | `Arn` (cached), `LogGroupArn` (ctor) |
 | `AWS::Pipes::Pipe` | covered | `Arn` (cached) |
 | `AWS::RDS::DBCluster` | covered | `DBClusterArn` (ctor) |
 | `AWS::RDS::DBInstance` | covered | `DBInstanceArn` (ctor) |

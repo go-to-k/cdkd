@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Logs::LogGroup",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-10",
   "properties": [
     "Arn",
     "BearerTokenAuthenticationEnabled",
@@ -8,6 +8,7 @@
     "DeletionProtectionEnabled",
     "FieldIndexPolicies",
     "KmsKeyId",
+    "LogGroupArn",
     "LogGroupClass",
     "LogGroupName",
     "ResourcePolicyDocument",
@@ -15,7 +16,8 @@
     "Tags"
   ],
   "readOnlyProperties": [
-    "Arn"
+    "Arn",
+    "LogGroupArn"
   ],
   "createOnlyProperties": [
     "LogGroupName"
@@ -50,6 +52,7 @@
       "RetentionInDays": "scalar",
       "Tags": "array",
       "Arn": "scalar",
+      "LogGroupArn": "scalar",
       "ResourcePolicyDocument": "object",
       "DeletionProtectionEnabled": "scalar",
       "BearerTokenAuthenticationEnabled": "scalar"
@@ -87,6 +90,7 @@
     "FieldIndexPolicies": "array",
     "FieldIndexPolicies[]": "object",
     "KmsKeyId": "string",
+    "LogGroupArn": "string",
     "LogGroupClass": "string",
     "LogGroupName": "string",
     "ResourcePolicyDocument": "object",
@@ -99,6 +103,7 @@
   "propertyEnums": {
     "LogGroupClass": [
       "DELIVERY",
+      "ESSENTIALS",
       "INFREQUENT_ACCESS",
       "STANDARD"
     ],
