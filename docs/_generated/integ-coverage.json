@@ -5407,6 +5407,7 @@
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
+        "drift-revert-create-only",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -5616,6 +5617,9 @@
         ],
         "drift-revert-batch-fargate": [
           "l2"
+        ],
+        "drift-revert-create-only": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -13733,6 +13737,7 @@
     "AWS::DataSync::Task",
     "AWS::DocDB::DBClusterParameterGroup",
     "AWS::DocDB::GlobalCluster",
+    "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",
     "AWS::EC2::EgressOnlyInternetGateway",
     "AWS::EC2::IPAM",
@@ -13748,6 +13753,7 @@
     "AWS::EC2::TransitGateway",
     "AWS::EC2::TransitGatewayAttachment",
     "AWS::EC2::VPCCidrBlock",
+    "AWS::EC2::VPCDHCPOptionsAssociation",
     "AWS::EC2::VPCPeeringConnection",
     "AWS::EC2::VPNGateway",
     "AWS::EC2::Volume",

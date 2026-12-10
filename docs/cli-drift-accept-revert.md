@@ -222,6 +222,11 @@ stack, which deletes every resource in the stack along with its data.
 `cdkd deploy --replace` does not re-create it: the deploy leaves an unchanged
 resource alone. The refusals are:
 
+- Any type cdkd updates through Cloud Control: a drifted property the type's
+  schema marks create-only, such as the `DhcpOptionsId` of an
+  `AWS::EC2::VPCDHCPOptionsAssociation` that was re-associated by hand. The
+  plan marks the resource `⊘ ... NOT reverted` and names the property. Other
+  resources in the run are still reverted.
 - `AWS::SNS::Subscription`: `FilterPolicy` and `FilterPolicyScope` drifted
   together on a confirmed subscription, an attribute SNS cannot reset, a
   `TopicArn` / `Protocol` / `Endpoint` that differs from the live one, or a

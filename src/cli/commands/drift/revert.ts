@@ -43,6 +43,7 @@ import {
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { revertWriteOnlyResendNames } from './revert-write-only.js';
+import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
 import {
   type RevertRedetect,
   type RevertedResource,
@@ -200,7 +201,38 @@ export async function runRevert(
     )
   );
 
-  printRevertPlan(reports, out, lockRecovery, writeOnlyResend, writeOnlyUnknown);
+  // go-to-k/cdkd#7989: Cloud Control routed outcomes whose revert would
+  // change a create-only property. Cloud Control refuses any patch touching
+  // one, so the update could never succeed; refused in the plan and before
+  // any update. An SDK provider decides its own create-only paths (IAM keeps
+  // the recorded name and reverts the rest; others refuse with the re-create
+  // remedy), so it is left to them.
+  const createOnlyDrift = new Map<DriftedOutcome, readonly string[]>();
+  await Promise.all(
+    reports.flatMap((report) =>
+      report.outcomes.flatMap((o) => {
+        if (o.kind !== 'drifted' || writeOnlyUnknown.has(o)) return [];
+        const record = report.state.resources[o.logicalId];
+        // Refused before this arm in the plan and the run, so not looked up.
+        if (!record || record.observedBaselineRefused === true) return [];
+        const scope = regionScope(report.region);
+        const { provisionedBy } = scope.registry.getProviderFor({
+          resourceType: o.resourceType,
+          provisionedBy: record.provisionedBy,
+        });
+        if (provisionedBy !== 'cc-api') return [];
+        return [
+          runWithStackAwsClients(scope.clients, () =>
+            lookupDriftedCreateOnlyPaths(o.resourceType, o.changes)
+          ).then((paths) => {
+            if (paths.length > 0) createOnlyDrift.set(o, paths);
+          }),
+        ];
+      })
+    )
+  );
+
+  printRevertPlan(reports, out, lockRecovery, writeOnlyResend, writeOnlyUnknown, createOnlyDrift);
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -324,7 +356,9 @@ export async function runRevert(
             report,
             // A resource refused for its failed write-only lookup is sent
             // nothing, so its attestation stays (#7240).
-            driftedOutcomes.filter((o) => !writeOnlyUnknown.has(o)).map((o) => o.logicalId),
+            driftedOutcomes
+              .filter((o) => !writeOnlyUnknown.has(o) && !createOnlyDrift.has(o))
+              .map((o) => o.logicalId),
             stateBackend
           );
         } catch (err) {
@@ -363,6 +397,7 @@ export async function runRevert(
                   outcome,
                   writeOnlyResend: writeOnlyResend.get(outcome) ?? [],
                   writeOnlyLookupFailed: writeOnlyUnknown.has(outcome),
+                  createOnlyDrift: createOnlyDrift.get(outcome) ?? [],
                 });
               }
             )
@@ -770,4 +805,9 @@ export interface RevertDriftedOutcomeArgs {
    * resource is refused before `provider.update`, as the plan said.
    */
   writeOnlyLookupFailed: boolean;
+  /**
+   * The create-only paths this revert would change (go-to-k/cdkd#7989): the
+   * resource is refused before `provider.update`, as the plan said.
+   */
+  createOnlyDrift: readonly string[];
 }
