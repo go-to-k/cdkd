@@ -73,7 +73,9 @@ DB_PASSWORD=... cdkd local run-task MyStack/TaskDef --from-cfn-stack --env-vars 
 - A reference to a variable that is not set stops the command before any
   container starts. The error names the variable, never a value.
 - A filled value is passed to the container the way a secret is, off the
-  `docker run` command line.
+  `docker run` command line. The exception is a variable whose name the
+  container client reads itself, such as `HTTPS_PROXY`: it stays on the
+  command line, and cdkd warns. Give a secret another name.
 - `$${NAME}` passes the literal text `${NAME}`. Any other `$` is literal.
 
 Under `--aws-emulator`, the value `"real-aws"` on an

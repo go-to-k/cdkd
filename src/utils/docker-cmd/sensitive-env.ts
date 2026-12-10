@@ -65,6 +65,7 @@ export function partitionSensitiveEnv(
   const names = platform === 'win32' ? new Win32EnvNames(Object.keys(process.env)) : undefined;
   const ambiguous: string[] = [];
   const expandedKeys = envVarsExpandedKeys();
+  const filledOnArgv: string[] = [];
   for (const [k, v] of Object.entries(env)) {
     const filled =
       !sensitiveKeys.has(k) &&
@@ -74,6 +75,7 @@ export function partitionSensitiveEnv(
       !names?.lookup(k).ambiguous;
     if (!sensitiveKeys.has(k) && !filled) {
       flags.push('-e', `${k}=${v}`);
+      if (expandedKeys.has(k)) filledOnArgv.push(k);
       continue;
     }
     if (isMalformedEnvKey(k) || isDockerClientEnvKey(k)) {
@@ -105,6 +107,7 @@ export function partitionSensitiveEnv(
     );
   }
   if (names) warnCaseVariantSensitiveKeys(Object.keys(sensitiveEnv), options.subject);
+  warnFilledOnArgv(filledOnArgv);
   return { flags, sensitiveEnv, collisions };
 }
 
@@ -310,12 +313,37 @@ export function finchSecretArgvRefusal(
   );
 }
 
+/** `${NAME}`-filled keys already warned about by {@link warnFilledOnArgv} in this process. */
+const filledOnArgvWarned = new Set<string>();
+
+/**
+ * Warn, once per process per key, that an `--env-vars` value a `${NAME}`
+ * reference filled went onto the `docker run` command line after all: its
+ * name is one the container client reads (`HTTPS_PROXY`, `DOCKER_*`, ...) or
+ * cannot be a value-less flag, so it could not travel as a secret
+ * (go-to-k/cdkd#7993). A proxy URL with a password is the likely case. Names
+ * only, never a value.
+ */
+function warnFilledOnArgv(keys: readonly string[]): void {
+  const fresh = [...new Set(keys)].filter((k) => !filledOnArgvWarned.has(k));
+  if (fresh.length === 0) return;
+  for (const k of fresh) filledOnArgvWarned.add(k);
+  getLogger().warn(
+    safeMsg`--env-vars value(s) ${fresh.map((k) => displayIdent(k)).join(', ')} came from the ` +
+      `environment through \${NAME} but are passed on the docker run command line, where other ` +
+      `local processes can read them: the name is one the container client reads itself ` +
+      `(such as HTTPS_PROXY), or cannot travel without its value. If the value is a secret, give ` +
+      `the variable another name.`
+  );
+}
+
 /** Key sets already warned about by {@link warnFinchArgvExposure} in this process. */
 const finchArgvWarned = new Set<string>();
 
 /** Test-only: forget which key sets {@link warnFinchArgvExposure} warned about. */
 export function resetFinchArgvWarningsForTest(): void {
   finchArgvWarned.clear();
+  filledOnArgvWarned.clear();
 }
 
 /**

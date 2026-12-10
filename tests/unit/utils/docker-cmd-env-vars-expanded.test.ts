@@ -8,7 +8,11 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { readEnvVarsFileText } from 'cdk-local/internal';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { partitionSensitiveEnv } from '../../../src/utils/docker-cmd.js';
+import {
+  partitionSensitiveEnv,
+  resetFinchArgvWarningsForTest,
+} from '../../../src/utils/docker-cmd.js';
+import { getLogger } from '../../../src/utils/logger.js';
 
 function readEnvVars(body: unknown): unknown {
   const file = path.join(mkdtempSync(path.join(tmpdir(), 'cdkd-env-vars-')), 'env.json');
@@ -19,9 +23,12 @@ function readEnvVars(body: unknown): unknown {
 describe('partitionSensitiveEnv: --env-vars values filled by ${NAME}', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    resetFinchArgvWarningsForTest();
   });
 
   it('sends a filled value as a value-less -e KEY, never on the argv', () => {
+    const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
     vi.stubEnv('CDKD_TEST_7993_PW', 'filled-secret');
     expect(
       readEnvVars({ app: { FILLED_7993: '${CDKD_TEST_7993_PW}', LITERAL_7993: '$${X}' } })
@@ -36,9 +43,11 @@ describe('partitionSensitiveEnv: --env-vars values filled by ${NAME}', () => {
     expect(flags.join(' ')).not.toContain('filled-secret');
     expect(sensitiveEnv).toEqual({ FILLED_7993: 'filled-secret' });
     expect(collisions).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('keeps a filled value whose name the spawn env cannot carry on the argv instead of dropping it', () => {
+  it('keeps a filled value whose name the spawn env cannot carry on the argv instead of dropping it, and warns once', () => {
+    const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
     vi.stubEnv('CDKD_TEST_7993_HOST', 'tcp://example:2375');
     readEnvVars({ app: { DOCKER_HOST: '${CDKD_TEST_7993_HOST}' } });
 
@@ -50,6 +59,14 @@ describe('partitionSensitiveEnv: --env-vars values filled by ${NAME}', () => {
     expect(flags).toEqual(['-e', 'DOCKER_HOST=tcp://example:2375']);
     expect(sensitiveEnv).toEqual({});
     expect(collisions).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const text = String(warn.mock.calls[0]?.[0]);
+    expect(text).toContain('DOCKER_HOST');
+    expect(text).toContain('passed on the docker run command line');
+    expect(text).not.toContain('tcp://example:2375');
+
+    partitionSensitiveEnv({ DOCKER_HOST: 'tcp://example:2375' }, new Set(), { platform: 'linux' });
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a caller-marked secret on its own path (a docker-client name is still dropped)', () => {
