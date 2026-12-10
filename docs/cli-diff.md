@@ -343,7 +343,7 @@ In CDK, a new logical ID means a new construct ID or a call to
 `overrideLogicalId`. The second and third rows are described under
 [cdkd diff: incomplete or malformed state](cli-diff-state-records.md#when-the-state-record-is-malformed).
 
-Three cases are warnings and do not exit `3`:
+Four cases are warnings and do not exit `3`:
 
 - A `ServiceToken` that refers to a resource this deploy creates or replaces
   is not known until that resource exists. The diff warns, and the deploy
@@ -356,6 +356,10 @@ Three cases are warnings and do not exit `3`:
   cannot serve. A deploy refuses it unless
   [`--prefer-sdk-route`](cli-deploy-safety-routing.md#prefer-sdk-route-deploy)
   names it, and the diff does not take that flag.
+- A template change that replaces a
+  [stateful resource](cli-deploy-safety.md#stateful-resource-guard). The deploy
+  refuses it before anything is changed unless `--force-stateful-recreation`
+  is passed, and the diff does not take that flag.
 
 The full rules are in
 [cdkd diff internals](cli-diff-internals.md#exit-3-the-five-conditions-and-the-nodes-that-raise-them).
