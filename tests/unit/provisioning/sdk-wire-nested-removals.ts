@@ -59,7 +59,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 10;
+export const MAX_NESTED_UNMEASURED = 7;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 170;
@@ -429,9 +429,9 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Source.Auth': '#7683',
     'Source.BuildStatusConfig': '#7683',
     'Source.GitSubmodulesConfig': REQUIRED_MEMBERS_ONLY,
-    'Triggers': UNMEASURED_NESTED,
-    'Triggers.FilterGroups.*.*': UNMEASURED_NESTED,
-    'Triggers.PullRequestBuildPolicy': UNMEASURED_NESTED,
+    'Triggers': '#7683',
+    'Triggers.FilterGroups.*.*': '#7683',
+    'Triggers.PullRequestBuildPolicy': '#7683',
     'VpcConfig': '#7683',
   },
   'AWS::CodeCommit::Repository': {
