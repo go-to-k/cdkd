@@ -137,6 +137,7 @@ echo ""
 echo "==> Assert phase-1 baseline reached AWS"
 expect_attr "${STANDARD_ARN}" TracingConfig Active "baseline"
 expect_attr "${STANDARD_ARN}" DisplayName cdkd-6226-kept "baseline"
+expect_attr "${STANDARD_ARN}" SignatureVersion 2 "baseline"
 expect_attr "${FIFO_ARN}" ContentBasedDeduplication true "baseline"
 ARCHIVE_P1=$(topic_attr "${FIFO_ARN}" ArchivePolicy)
 if ! grep -q 'MessageRetentionPeriod' <<<"${ARCHIVE_P1}"; then
@@ -154,6 +155,7 @@ CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-
 echo ""
 echo "==> Assert each removed attribute was RESET the way CloudFormation resets it"
 expect_attr "${STANDARD_ARN}" TracingConfig PassThrough "after removal"
+expect_attr "${STANDARD_ARN}" SignatureVersion 1 "after removal (#8000)"
 expect_attr "${FIFO_ARN}" ContentBasedDeduplication false "after removal"
 expect_attr "${FIFO_ARN}" ArchivePolicy None "after removal"
 
@@ -241,6 +243,43 @@ fi
 echo "    drift exit 0 after the revert (✓)"
 
 echo ""
+echo "==> Phase 5 (#8000): add SignatureVersion=2 + an archive policy to the FIFO topic beside a failing queue"
+expect_attr "${FIFO_ARN}" ArchivePolicy None "before the failing deploy"
+PHASE5_RC=0
+PHASE5_LOG="$(mktemp -t sns-topic-attr-removal-phase5)"
+CDKD_TEST_REMOVAL=true CDKD_TEST_ROLLBACK=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" \
+  --state-bucket "${STATE_BUCKET}" >"${PHASE5_LOG}" 2>&1 || PHASE5_RC=$?
+cat "${PHASE5_LOG}"
+if [[ "${PHASE5_RC}" -eq 0 ]]; then
+  echo "FAIL: the deploy with the out-of-range queue exited 0, expected a failure"
+  rm -f "${PHASE5_LOG}"
+  exit 1
+fi
+# Sentinel: the topic update must have reached AWS before the queue failed, or
+# the rollback below has nothing to revert and the asserts pass vacuously.
+if ! sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE5_LOG}" | grep -qE 'Restoring FifoTopic[A-Za-z0-9]* \(AWS::SNS::Topic\)'; then
+  echo "FAIL: the rollback never restored the FIFO topic (no 'Restoring FifoTopic... (AWS::SNS::Topic)' line)"
+  rm -f "${PHASE5_LOG}"
+  exit 1
+fi
+if sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE5_LOG}" | grep -qE 'Rollback failed for FifoTopic'; then
+  echo "FAIL: the FIFO topic's rollback failed (#8000: SignatureVersion reset refused)"
+  rm -f "${PHASE5_LOG}"
+  exit 1
+fi
+rm -f "${PHASE5_LOG}"
+expect_attr "${FIFO_ARN}" SignatureVersion 1 "after the rollback (#8000)"
+expect_attr "${FIFO_ARN}" ArchivePolicy None "after the rollback (#8000: reverted after SignatureVersion)"
+DRIFT_RC=0
+${CDKD} drift ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" || DRIFT_RC=$?
+if [[ "${DRIFT_RC}" -ne 0 ]]; then
+  echo "FAIL: cdkd drift exited ${DRIFT_RC} after the rollback, expected 0"
+  echo "    (the reset SignatureVersion 1 must compare equal to the unset baseline)"
+  exit 1
+fi
+echo "    rollback reset SignatureVersion and the archive policy; drift exit 0 (✓)"
+
+echo ""
 echo "==> Destroy"
 ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 
@@ -258,4 +297,4 @@ echo "    all three topics gone, state removed (✓)"
 
 trap - EXIT INT TERM
 echo ""
-echo "PASS: sns-topic-attr-removal (#6226 removal resets: PassThrough / false / no archive policy; drift --revert)"
+echo "PASS: sns-topic-attr-removal (#6226 removal resets: PassThrough / false / no archive policy; #8000 SignatureVersion 1 on removal and rollback; drift --revert)"

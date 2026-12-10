@@ -12030,6 +12030,7 @@
         "sns-subscription-filter",
         "sns-subscription-replay-policy",
         "sns-subscription-update",
+        "sns-topic-attr-removal",
         "sqs-esm-max-concurrency",
         "sqs-fifo-unnamed",
         "ssm-secure-dynamic-ref",
@@ -12486,6 +12487,9 @@
         "sns-subscription-update": [
           "l2",
           "literal"
+        ],
+        "sns-topic-attr-removal": [
+          "l1"
         ],
         "sqs-esm-max-concurrency": [
           "l1",
