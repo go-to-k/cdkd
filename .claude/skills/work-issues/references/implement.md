@@ -145,8 +145,10 @@ found 28 cdkd never pre-flighted, batch 8 had left them UNMEASURED, #7950).
 Record a refusal only from a cdkd log with AWS's error (a dropped required
 member fails `CfnInclude`'s synth — deploy a pre-synthesized assembly via
 `--app <dir>`; the parent greps all lanes' logs for `CfnSynthesisError`, #7810). Pin a CURRENT
-`aws-cdk-lib`; assert synthesized Properties == input after EVERY synth: a stale
-L1 drops unknown nested members (4 false-DECISION lanes, #7883).
+`aws-cdk-lib`, and still QUOTE into each lane brief: grep the synthesized template
+for the v1/v2 shape before EVERY cdkd deploy, and on a mismatch use the swapped
+assembly. Any L1 drops a nested member it does not model, stale (4 false-DECISION
+lanes, #7883) or current (2.278 dropped Scheduler's `{}`: a false DIVERGE, batch 10).
 `MAX_NESTED_UNMEASURED` is an exact count every row change moves: merge the
 batch ledger PR FIRST; a fix lane records its own row after that merge and
 rebases to the actual count (batches 5, 7 and 8 each re-conflicted every open PR).
