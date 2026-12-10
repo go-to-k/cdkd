@@ -74,9 +74,9 @@ describe('AgentCoreRuntimeProvider delegators hand every argument to the moved b
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(AgentCoreRuntimeProvider.prototype).length).toBe(
       // constructor, waitDeps, settledStatus, sendCreateTagCall,
-      // wrapCaughtError, create, update, ensureCreateTags, syncTags, delete,
-      // buildAttributes, getAttribute
-      own.length + 12
+      // wrapCaughtError, create, update, syncTags, delete, buildAttributes,
+      // getAttribute
+      own.length + 11
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

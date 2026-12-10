@@ -21,7 +21,6 @@ import {
   UpdateAgentRuntimeCommand,
   DeleteAgentRuntimeCommand,
   GetAgentRuntimeCommand,
-  ListTagsForResourceCommand,
   TagResourceCommand,
   UntagResourceCommand,
   ResourceNotFoundException,
@@ -51,7 +50,7 @@ import {
 } from '../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import { isInterruptedWaitError } from '../interrupt-watch.js';
-import { planTagDiff, tagMapAsList, tagPlanWarning, type CfnTagEntry } from '../tag-list.js';
+import { planTagDiff, tagMapAsList, tagPlanWarning } from '../tag-list.js';
 import type {
   CreateContext,
   ResourceProvider,
@@ -69,6 +68,7 @@ import {
   isUserTagKey,
 } from './agentcore-runtime/shared.js';
 import { createPreflight } from './agentcore-runtime/create-preflight.js';
+import { reconcileCreateTags } from './agentcore-runtime/create-tags.js';
 import { readCurrentState, importImpl } from './agentcore-runtime/read-state.js';
 import {
   keptIdempotentRuntimeNote,
@@ -456,9 +456,18 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
         maskerOrIdentity(context?.maskSecrets)
       );
 
-      if (desiredTags.length > 0) {
-        await this.ensureCreateTags(agentRuntimeId, agentRuntimeArn, desiredTags);
-      }
+      // go-to-k/cdkd#2762 / #7967: exactly the template's top-level tags.
+      await reconcileCreateTags(
+        {
+          client: this.client,
+          send: (call) => this.sendCreateTagCall(call),
+          debug: (m) => this.logger.debug(m),
+        },
+        agentRuntimeId,
+        agentRuntimeArn,
+        desiredTags,
+        properties
+      );
 
       return {
         physicalId: agentRuntimeId,
@@ -709,52 +718,6 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
           )
       );
     }
-  }
-
-  /**
-   * Make sure a new runtime carries the tags `CreateAgentRuntime` was sent.
-   *
-   * Observed on real AWS (go-to-k/cdkd#2762 integ, us-east-1): a
-   * `CreateAgentRuntime` whose CloudTrail `requestParameters.tags` held the
-   * template's tags succeeded, after three `ValidationException` attempts, and
-   * `ListTagsForResource` answered `{}` both right after the create and once
-   * the runtime was READY; no `TagResource` / `UntagResource` /
-   * `UpdateAgentRuntime` ran in between. Why AWS dropped them is not known
-   * (a guess, unverified: the earlier failed attempts). So the tags are read
-   * back and any key missing or holding another value is set with
-   * `TagResource`, which is idempotent; a runtime that kept them gets no
-   * further call. A read that fails sets every desired tag instead.
-   */
-  private async ensureCreateTags(
-    agentRuntimeId: string,
-    resourceArn: string,
-    desired: CfnTagEntry[]
-  ): Promise<void> {
-    let live: Record<string, string> | undefined;
-    try {
-      live =
-        (
-          await this.sendCreateTagCall(() =>
-            this.client.send(new ListTagsForResourceCommand({ resourceArn }))
-          )
-        ).tags ?? {};
-    } catch (err) {
-      this.logger.debug(
-        safeMsg`Could not read the tags of new runtime ${agentRuntimeId} (${describeAwsFailure(err).detail}); setting every declared tag`
-      );
-    }
-    const missing = Object.fromEntries(
-      desired.filter((t) => live?.[t.Key] !== t.Value).map((t) => [t.Key, t.Value])
-    );
-    if (Object.keys(missing).length === 0) return;
-    if (live !== undefined) {
-      this.logger.debug(
-        safeMsg`New runtime ${agentRuntimeId} lacks ${Object.keys(missing).length} of the tag(s) CreateAgentRuntime was sent; setting them with TagResource`
-      );
-    }
-    await this.sendCreateTagCall(() =>
-      this.client.send(new TagResourceCommand({ resourceArn, tags: missing }))
-    );
   }
 
   /**
