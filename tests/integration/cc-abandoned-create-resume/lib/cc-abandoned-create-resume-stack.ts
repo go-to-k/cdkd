@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 
 /**
  * go-to-k/cdkd#3252: a Cloud Control CREATE whose status polling cdkd
@@ -8,7 +9,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
  * would send the same properties takes the resource over; a destroy records
  * it as a resource the failed deploy created.
  *
- * covers: AWS::EC2::PrefixList
+ * covers: AWS::EC2::PrefixList, AWS::Scheduler::ScheduleGroup
  *
  * `PrefixList` is on the Cloud Control route: no SDK provider is registered
  * for `AWS::EC2::PrefixList`, so it is created through `CreateResource` and
@@ -21,6 +22,13 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
  * `CCACR_SECOND=true` (verify.sh's step C) adds `PrefixList2` under its own
  * name, the second abandoned CREATE, which `cdkd destroy` settles. Once added
  * it stays in every later command of the run.
+ *
+ * `CCACR_SG=true` (verify.sh's step D, go-to-k/cdkd#7975) adds `ScheduleGroup`,
+ * a NAME-keyed Cloud Control type: no SDK provider is registered for
+ * `AWS::Scheduler::ScheduleGroup`, and its Cloud Control identifier is the
+ * `Name` the template sends (its primary identifier, not read-only), so the
+ * orphan its abandoned CREATE leaves is not `createdIdentifierUnique` and has
+ * no identity token. It is free and created in seconds.
  *
  * No entries and no tags: the role verify.sh runs the abandoned deploys as is
  * granted only what the handler's create and read need.
@@ -41,6 +49,10 @@ export class CcAbandonedCreateResumeStack extends cdk.Stack {
         addressFamily: 'IPv4',
         maxEntries: 1,
       });
+    }
+
+    if (process.env.CCACR_SG === 'true') {
+      new scheduler.CfnScheduleGroup(this, 'ScheduleGroup', { name: 'cdkd-ccacr-sg' });
     }
   }
 }

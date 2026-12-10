@@ -37,7 +37,10 @@ import {
 } from '../../../src/deployment/generated-name-guard.js';
 import { verifyRestoreSourceIdentity } from '../../../src/deployment/restore-source-identity.js';
 import { probeReplacedSurvivor } from '../../../src/deployment/rollback-executor/replaced-survivor.js';
-import { readResourceIdentity } from '../../../src/deployment/rollback-executor/orphan-identity.js';
+import {
+  readCloudControlAbsence,
+  readResourceIdentity,
+} from '../../../src/deployment/rollback-executor/orphan-identity.js';
 import { planOrphanAdoption } from '../../../src/deployment/orphan-adoption.js';
 import { listOwnedBucket, probeBucketRegion } from '../../../src/provisioning/providers/s3-bucket/adopt.js';
 import { explicitNamePropertyFor } from '../../../src/provisioning/resource-name.js';
@@ -424,6 +427,23 @@ const ENTRY_POINTS: EntryPoint[] = [
     () => 'token'
   ),
   entry(
+    // go-to-k/cdkd#7975: a Cloud Control orphan's absence read.
+    'rollback Cloud Control orphan absence (readResourceAbsence)',
+    'gone',
+    'unread',
+    async (read) => {
+      const answer = await readCloudControlAbsence(
+        {
+          getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'cc-api' }),
+        } as never,
+        { resourceType: 'AWS::Scheduler::ScheduleGroup', physicalId: 'group' },
+        'us-east-1'
+      );
+      return answer === undefined ? 'unread' : 'gone';
+    },
+    () => true
+  ),
+  entry(
     'orphan re-adoption existence (import)',
     'adopted',
     'not adopted',
@@ -633,7 +653,7 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
   });
 
   it('covers every entry point the class names', () => {
-    expect(ENTRY_POINTS).toHaveLength(22);
+    expect(ENTRY_POINTS).toHaveLength(23);
   });
 
   // The reads raced against a deadline stop retrying when it passes. Under
@@ -692,6 +712,21 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
           readResourceIdentity(
             { getProviderFor: () => ({ provider: { resourceIdentity: read } }) } as never,
             { resourceType: ROLE, physicalId: 'role' },
+            'us-east-1',
+            2_500
+          ),
+        0,
+        undefined,
+        2,
+      ],
+      [
+        'rollback Cloud Control orphan absence (readResourceAbsence)',
+        (read: ReturnType<typeof slowThrottle>) =>
+          readCloudControlAbsence(
+            {
+              getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'cc-api' }),
+            } as never,
+            { resourceType: 'AWS::Scheduler::ScheduleGroup', physicalId: 'group' },
             'us-east-1',
             2_500
           ),

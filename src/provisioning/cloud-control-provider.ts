@@ -83,6 +83,7 @@ import {
   handleError,
   sleep,
   readCurrentState,
+  readResourceAbsence,
   maskDeployedNonAttributeKeys,
 } from './cloud-control/read.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
@@ -730,6 +731,15 @@ export class CloudControlProvider implements ResourceProvider {
     _properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, _properties);
+  }
+
+  /** go-to-k/cdkd#7975: see `readResourceAbsence` in `cloud-control/read.ts`. */
+  readResourceAbsence(
+    identifier: string,
+    resourceType: string,
+    expectedRegion: string
+  ): Promise<boolean | undefined> {
+    return readResourceAbsence.call(this, identifier, resourceType, expectedRegion);
   }
 
   maskDeployedNonAttributeKeys(
