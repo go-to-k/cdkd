@@ -6,8 +6,10 @@
  * already reaches `revertReplacementRefusal`; one that does not (a Cloud
  * Control type with an update handler) sent the update, AWS refused it, and
  * the revert counted a retryable AWS failure whose "re-run --revert" remedy
- * could never succeed. This decides it for every type and route, before the
- * plan is printed and before any AWS call.
+ * could never succeed. Cloud Control refuses ANY patch touching a create-only
+ * path, so on that route this decides it for every type, before the plan is
+ * printed and before any AWS call. An SDK provider decides its own (`runRevert`
+ * asks only for Cloud Control routed outcomes).
  */
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import {

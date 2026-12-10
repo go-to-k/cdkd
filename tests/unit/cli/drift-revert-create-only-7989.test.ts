@@ -4,8 +4,9 @@
  * it back is a replacement, which a drift revert never runs (#6638), and Cloud
  * Control refuses the patch ("createOnlyProperties [/properties/DhcpOptionsId]
  * cannot be updated"), so the revert used to send it, count a retryable AWS
- * failure and tell the user to re-run --revert forever. It is refused in the
- * plan and before any update, with the re-create remedy.
+ * failure and tell the user to re-run --revert forever. On the Cloud Control
+ * route it is refused in the plan and before any update, with the re-create
+ * remedy; an SDK provider keeps deciding its own create-only paths.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
@@ -70,6 +71,7 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
   })),
 }));
 
+const route = vi.hoisted(() => ({ provisionedBy: 'cc-api' }));
 const provider = {
   readCurrentState: vi.fn(),
   update: vi.fn(),
@@ -77,7 +79,7 @@ const provider = {
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => ({
     getProvider: () => provider,
-    getProviderFor: () => ({ provider, provisionedBy: 'cc-api' }),
+    getProviderFor: () => ({ provider, provisionedBy: route.provisionedBy }),
     shouldSkipResource: () => false,
     setCustomResourceResponseBucket: vi.fn(),
   })),
@@ -178,6 +180,7 @@ const REASON = 'its create-only property DhcpOptionsId drifted';
 describe('cdkd drift --revert refuses a drifted create-only property (go-to-k/cdkd#7989)', () => {
   beforeEach(() => {
     logLines.length = 0;
+    route.provisionedBy = 'cc-api';
     mockGetState.mockReset();
     mockGetState.mockResolvedValue(stack());
     mockTryWriteOnly.mockResolvedValue(new Set());
@@ -225,6 +228,15 @@ describe('cdkd drift --revert refuses a drifted create-only property (go-to-k/cd
     await runDrift(['--revert', '--yes']);
     expect(provider.update).toHaveBeenCalledTimes(1);
     expect(stdout).toContain('→ provider.update on Assoc');
+    expect(stdout).not.toContain('NOT reverted');
+  });
+
+  it('leaves an SDK-routed resource to its provider (IAM keeps the name and reverts the rest)', async () => {
+    route.provisionedBy = 'sdk';
+    await runDrift(['--revert', '--yes']);
+    expect(mockCachedCreateOnly).not.toHaveBeenCalled();
+    expect(mockLiveCreateOnly).not.toHaveBeenCalled();
+    expect(provider.update).toHaveBeenCalledTimes(1);
     expect(stdout).not.toContain('NOT reverted');
   });
 

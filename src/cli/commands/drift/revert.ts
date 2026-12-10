@@ -201,16 +201,27 @@ export async function runRevert(
     )
   );
 
-  // go-to-k/cdkd#7989: drifted outcomes whose revert would change a
-  // create-only property, which only a replacement does. Refused in the plan
-  // and before any update, on every route.
+  // go-to-k/cdkd#7989: Cloud Control routed outcomes whose revert would
+  // change a create-only property. Cloud Control refuses any patch touching
+  // one, so the update could never succeed; refused in the plan and before
+  // any update. An SDK provider decides its own create-only paths (IAM keeps
+  // the recorded name and reverts the rest; others refuse with the re-create
+  // remedy), so it is left to them.
   const createOnlyDrift = new Map<DriftedOutcome, readonly string[]>();
   await Promise.all(
     reports.flatMap((report) =>
       report.outcomes.flatMap((o) => {
         if (o.kind !== 'drifted') return [];
+        const record = report.state.resources[o.logicalId];
+        if (!record) return [];
+        const scope = regionScope(report.region);
+        const { provisionedBy } = scope.registry.getProviderFor({
+          resourceType: o.resourceType,
+          provisionedBy: record.provisionedBy,
+        });
+        if (provisionedBy !== 'cc-api') return [];
         return [
-          runWithStackAwsClients(regionScope(report.region).clients, () =>
+          runWithStackAwsClients(scope.clients, () =>
             lookupDriftedCreateOnlyPaths(o.resourceType, o.changes)
           ).then((paths) => {
             if (paths.length > 0) createOnlyDrift.set(o, paths);
