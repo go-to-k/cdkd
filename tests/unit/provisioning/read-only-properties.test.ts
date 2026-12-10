@@ -412,11 +412,52 @@ describe('getReadOnlyPropertyPaths (go-to-k/cdkd#6485)', () => {
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(1);
   });
 
-  it('answers undefined when the schema cannot be read, and for a schema-less type without a call', async () => {
+  it('answers undefined when the schema cannot be read for a type the snapshot lacks, and for a schema-less type without a call', async () => {
     mockCloudFormationSend.mockRejectedValue(new Error('AccessDenied'));
-    expect(await getReadOnlyPropertyPaths('AWS::Location::Tracker')).toBeUndefined();
+    expect(await getReadOnlyPropertyPaths('AWS::NotInTheRegistry::Thing')).toBeUndefined();
     mockCloudFormationSend.mockReset();
     expect(await getReadOnlyPropertyPaths('Custom::Thing')).toBeUndefined();
     expect(mockCloudFormationSend).not.toHaveBeenCalled();
+  });
+
+  // go-to-k/cdkd#8009: a failed lookup was read as "no read-only path", so the
+  // Cloud Control update carry dropped a nested read-only member (#6553).
+  it.each([
+    [
+      'a missing grant',
+      () =>
+        Object.assign(new Error('AccessDenied'), {
+          name: 'AccessDeniedException',
+          $metadata: { httpStatusCode: 403 },
+        }),
+    ],
+    ['an exhausted throttle', () => throttlingError()],
+  ])(
+    'answers the bundled snapshot when the lookup fails with %s, nested members included',
+    async (_label, error) => {
+      mockCloudFormationSend.mockRejectedValue(error());
+
+      const paths = await getReadOnlyPropertyPaths('AWS::Synthetics::Canary');
+
+      expect(paths).toContain('Code.SourceLocationArn');
+      expect(paths).toContain('State');
+      // Array pointers stay out, as on the live parse.
+      expect(paths?.some((p) => p.startsWith('Replicas'))).toBe(false);
+      // The top-level certification is unchanged: still "cannot certify".
+      expect(await getTopLevelReadOnlyProperties('AWS::Synthetics::Canary')).toBeUndefined();
+    }
+  );
+
+  it('lets a later successful lookup win over the snapshot answer (the snapshot is never cached)', async () => {
+    mockCloudFormationSend.mockRejectedValue(throttlingError());
+    expect(await getReadOnlyPropertyPaths('AWS::Synthetics::Canary')).toContain(
+      'Code.SourceLocationArn'
+    );
+
+    mockCloudFormationSend.mockReset();
+    mockCloudFormationSend.mockResolvedValueOnce({
+      Schema: JSON.stringify({ readOnlyProperties: ['/properties/Live'] }),
+    });
+    expect(await getReadOnlyPropertyPaths('AWS::Synthetics::Canary')).toEqual(['Live']);
   });
 });

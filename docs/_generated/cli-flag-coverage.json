@@ -2923,6 +2923,7 @@
       "integs": [
         "agentcore-tools",
         "appsync-schema-update-drift",
+        "athena-workgroup-update",
         "budgets-action",
         "cache-streaming",
         "cc-api-fallback",

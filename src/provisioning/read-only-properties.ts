@@ -70,6 +70,10 @@
  * `readOnlyProperties` genuinely has no attributes, and answering `undefined`
  * there would make the caller emit a missing-permission warning for a healthy
  * type.
+ *
+ * A FAILED lookup of the exact paths ({@link getReadOnlyPropertyPaths}) answers
+ * from the committed every-type `read-only-snapshot.generated.ts`
+ * (go-to-k/cdkd#8009); the top-level certifications keep `undefined`.
  */
 
 import {
@@ -81,6 +85,7 @@ import {
   SHAPE_MISMATCHED_GETATT_ATTRIBUTES,
   WRITABLE_GETATT_ATTRIBUTES,
 } from './getatt-attributes.generated.js';
+import { parseReadOnlyPropertyPointers, readOnlyPathsFromSegments } from './read-only-paths.js';
 import { isThrottlingError } from '../deployment/retryable-errors.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../deployment/retryable-errors/marks.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
@@ -264,7 +269,46 @@ export function getReadOnlyPropertyPaths(
   if (hasNoRegistrySchema(resourceType)) {
     return Promise.resolve(undefined);
   }
-  return readOnlySchemaPaths(resourceType).then((schema) => schema?.paths);
+  // go-to-k/cdkd#8009: a FAILED lookup answers from the committed every-type
+  // snapshot, never "no read-only path". Read as none, the Cloud Control
+  // update carry dropped a nested read-only member (#6553) and AWS refused
+  // the update, and drift compared read-only positions. The snapshot answer
+  // is not cached, so a later live lookup still wins. Only this exact-paths
+  // reader takes it: the top-level certifications above feed redaction and
+  // uniqueness decisions whose `undefined` arm is their documented answer.
+  return readOnlySchemaPaths(resourceType).then(
+    (schema) => schema?.paths ?? getSnapshotReadOnlyPropertyPaths(resourceType)
+  );
+}
+
+/**
+ * The exact read-only drift paths cdkd's committed registry snapshot holds
+ * for `resourceType` (go-to-k/cdkd#8009), or `undefined` when it does not
+ * carry the type. The answer for a FAILED live lookup only. Read through the
+ * same {@link readOnlyPathsFromSegments} as the live schema, so the two
+ * cannot spell one schema differently.
+ *
+ * The snapshot module is loaded on first use, never at startup: only a
+ * failed lookup reads it, so an ordinary run never evaluates it. Never throws.
+ */
+async function getSnapshotReadOnlyPropertyPaths(
+  resourceType: string
+): Promise<readonly string[] | undefined> {
+  let snapshot: ReadonlyMap<string, ReadonlyArray<readonly string[]>>;
+  try {
+    snapshot = (await import('./read-only-snapshot.generated.js')).READ_ONLY_PATHS_SNAPSHOT;
+  } catch {
+    return undefined;
+  }
+  const segments = snapshot.get(resourceType);
+  if (segments === undefined) return undefined;
+  getLogger()
+    .child('ReadOnlyProperties')
+    .debug(
+      `Using cdkd's bundled read-only snapshot for ${displaySafe(resourceType, { asciiOnly: true })}: ` +
+        `the cloudformation:DescribeType lookup failed.`
+    );
+  return readOnlyPathsFromSegments(segments).paths;
 }
 
 function readOnlySchemaPaths(resourceType: string): Promise<ReadOnlySchemaPaths | undefined> {
@@ -307,51 +351,22 @@ async function fetchTopLevelReadOnlyProperties(resourceType: string): Promise<Re
   const logger = getLogger().child('ReadOnlyProperties');
   const response = await describeTypeWithThrottleRetry(resourceType);
 
-  const result = new Set<string>();
-  const paths: string[] = [];
   // A response carrying no Schema is a SUCCESSFUL lookup of "no attributes" —
-  // the same reading the write-only sibling applies to the same shape.
-  if (response.Schema) {
-    const parsed = JSON.parse(response.Schema) as { readOnlyProperties?: unknown };
-    const readOnly = parsed.readOnlyProperties;
-    if (Array.isArray(readOnly)) {
-      for (const path of readOnly) {
-        if (typeof path !== 'string') continue;
-        // Schema entries are JSON pointers like "/properties/Foo" or nested
-        // "/properties/Foo/Bar" — keep only the top-level containing property.
-        const match = /^\/properties\/([^/]+)/.exec(path);
-        if (match?.[1]) {
-          result.add(unescapeJsonPointerSegment(match[1]));
-          const segments = path
-            .slice('/properties/'.length)
-            .split('/')
-            .map(unescapeJsonPointerSegment);
-          // A `[]` suffix is the drift matcher's leaf-only marker, so a key
-          // spelled with one is left out too.
-          if (
-            segments.every(
-              (segment) =>
-                segment !== '' &&
-                segment !== '*' &&
-                !segment.includes('.') &&
-                !segment.endsWith('[]')
-            )
-          ) {
-            paths.push(segments.join('.'));
-          }
-        }
-      }
-    }
-  }
+  // the same reading the write-only sibling applies to the same shape. Schema
+  // entries are JSON pointers ("/properties/Foo", nested "/properties/Foo/Bar");
+  // the parse is the one the committed snapshot is captured with
+  // (go-to-k/cdkd#8009).
+  const parsed = readOnlyPathsFromSegments(
+    response.Schema
+      ? parseReadOnlyPropertyPointers(
+          (JSON.parse(response.Schema) as { readOnlyProperties?: unknown }).readOnlyProperties
+        )
+      : []
+  );
 
   logger.debug(
-    `Resolved ${result.size} top-level read-only properties for ${displaySafe(resourceType, { asciiOnly: true })}` +
-      (result.size > 0 ? `: ${[...result].join(', ')}` : '')
+    `Resolved ${parsed.topLevel.size} top-level read-only properties for ${displaySafe(resourceType, { asciiOnly: true })}` +
+      (parsed.topLevel.size > 0 ? `: ${[...parsed.topLevel].join(', ')}` : '')
   );
-  return { topLevel: result, paths };
-}
-
-/** Unescape an RFC 6901 JSON Pointer segment (`~1` -> `/`, `~0` -> `~`). */
-function unescapeJsonPointerSegment(segment: string): string {
-  return segment.replace(/~1/g, '/').replace(/~0/g, '~');
+  return parsed;
 }

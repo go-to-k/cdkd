@@ -6,7 +6,8 @@
 # and Cloud Control refused it for dropping the read-only
 # EngineVersion.EffectiveEngineVersion. Phases: deploy -> UPDATE (output
 # location, cutoff, enforcement, description, tags; EngineVersion must stay as
-# AWS holds it, the workgroup must not be replaced) -> declare EngineVersion
+# AWS holds it, the workgroup must not be replaced) -> the same with every
+# DescribeType failing (#8009: the read-only snapshot answers) -> declare EngineVersion
 # -> remove it again (SelectedEngineVersion back to AUTO, as CloudFormation
 # does, the read-only leaf kept) -> destroy.
 
@@ -153,6 +154,48 @@ AFTER_EFFECTIVE=$(wg_field 'Configuration.EngineVersion.EffectiveEngineVersion')
 }
 [ "$(wg_field 'CreationTime')" = "${CREATED}" ] || { echo "FAIL: the workgroup was replaced (CreationTime changed)" >&2; exit 1; }
 echo "    OK: EngineVersion intact, updated in place"
+
+# --- Phase 2b: the same carry while DescribeType fails (issue #8009) ---------
+# Before #8009 a failed read-only lookup read as "no read-only path", so this
+# whole-WorkGroupConfiguration op dropped EngineVersion.EffectiveEngineVersion
+# and Cloud Control refused it. Nothing listens at the override: every
+# DescribeType cdkd sends fails at once, and nothing else cdkd does goes
+# through that client.
+echo "==> Phase 2b: UPDATE (cutoff) with DescribeType failing -- the read-only snapshot answers (#8009)"
+UNREACHABLE_CFN="http://127.0.0.1:9"
+P2B_LOG="$(mktemp)"
+LOOKUP_8009="Failed to resolve read-only properties for AWS::Athena::WorkGroup via cloudformation:DescribeType"
+SNAPSHOT_8009="Using cdkd's bundled read-only snapshot for AWS::Athena::WorkGroup"
+expect_2b_log() { # usage: expect_2b_log <fixed string> <what>
+  grep -qF -- "$1" "${P2B_LOG}" || { cat "${P2B_LOG}" >&2; echo "FAIL: Phase 2b: $2 (missing: $1)" >&2; exit 1; }
+}
+# The premise: the lookup really fails, so the snapshot is what answers.
+if AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" aws cloudformation describe-type --type RESOURCE \
+    --type-name AWS::Athena::WorkGroup --region "${REGION}" --query TypeName --output text >/dev/null 2>&1; then
+  echo "FAIL: Phase 2b: DescribeType succeeded through ${UNREACHABLE_CFN} — the override is not honored" >&2
+  exit 1
+fi
+P2B_RC=0
+env -u CDKD_TEST_ENGINE CDKD_TEST_UPDATE=true CDKD_TEST_CUTOFF_BUMP=true \
+  AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose </dev/null >"${P2B_LOG}" 2>&1 || P2B_RC=$?
+[ "${P2B_RC}" -eq 0 ] || { cat "${P2B_LOG}" >&2; echo "FAIL: Phase 2b: the deploy exited ${P2B_RC}, want 0" >&2; exit 1; }
+expect_2b_log "${LOOKUP_8009}" "the read-only lookup did not fail"
+expect_2b_log "${SNAPSHOT_8009}" "the failed lookup did not answer from the read-only snapshot"
+if grep -qF "cannot be updated" "${P2B_LOG}"; then
+  cat "${P2B_LOG}" >&2; echo "FAIL: Phase 2b: Cloud Control refused a read-only property" >&2; exit 1
+fi
+CUTOFF=$(wg_field 'Configuration.BytesScannedCutoffPerQuery')
+[ "${CUTOFF}" = "30000000" ] || { echo "FAIL: Phase 2b: BytesScannedCutoffPerQuery is '${CUTOFF}'" >&2; exit 1; }
+AFTER_SELECTED=$(wg_field 'Configuration.EngineVersion.SelectedEngineVersion')
+AFTER_EFFECTIVE=$(wg_field 'Configuration.EngineVersion.EffectiveEngineVersion')
+[ "${AFTER_SELECTED}" = "${SELECTED}" ] && [ "${AFTER_EFFECTIVE}" = "${EFFECTIVE}" ] || {
+  echo "FAIL: Phase 2b: EngineVersion changed (${SELECTED} / ${EFFECTIVE} -> ${AFTER_SELECTED} / ${AFTER_EFFECTIVE})" >&2
+  exit 1
+}
+[ "$(wg_field 'CreationTime')" = "${CREATED}" ] || { echo "FAIL: Phase 2b: the workgroup was replaced (CreationTime changed)" >&2; exit 1; }
+rm -f "${P2B_LOG}"
+echo "    OK: updated in place from the snapshot, EngineVersion intact"
 
 echo "==> Phase 3: UPDATE (the template declares EngineVersion)"
 CDKD_TEST_UPDATE=true CDKD_TEST_ENGINE=declare \

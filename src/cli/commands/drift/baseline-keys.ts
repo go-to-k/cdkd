@@ -673,8 +673,9 @@ function staleTablePolicyBaseline(
  * a schema that marks a settable property read-only stays visible.
  *
  * Read-only and per resource, like the rules above: a baseline written before
- * this rule is compared around, not rewritten. `undefined` (the schema could
- * not be read) skips nothing, the comparison before the rule.
+ * this rule is compared around, not rewritten. A failed schema lookup answers
+ * from cdkd's bundled snapshot (go-to-k/cdkd#8009); `undefined` (a type
+ * neither knows) skips nothing, the comparison before the rule.
  */
 export function readOnlyUncomparedDriftPaths(
   readOnlyPaths: readonly string[] | undefined,

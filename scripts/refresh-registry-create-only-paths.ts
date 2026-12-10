@@ -14,6 +14,11 @@
  * redirect, size caps), and the path parse is the live resolver's own
  * (`extractCreateOnlyPropertyPaths`), so the snapshot cannot spell a path the
  * runtime would not.
+ *
+ * The same download also writes every type's `readOnlyProperties` paths to
+ * `tests/fixtures/cfn-registry-read-only-paths.json` (go-to-k/cdkd#8009),
+ * through the live read-only resolver's parse (`extractReadOnlyPropertyPaths`).
+ * One run writes both, so the two captures always hold the same type set.
  */
 
 import { renameSync, writeFileSync } from 'node:fs';
@@ -22,11 +27,16 @@ import { fileURLToPath } from 'node:url';
 import {
   downloadSchemaBundle,
   extractCreateOnlyPropertyPaths,
+  extractReadOnlyPropertyPaths,
   readSchemaBundle,
 } from './refresh-cfn-schemas.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-create-only-paths.json');
+export const READ_ONLY_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-read-only-paths.json'
+);
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
 const BUNDLE_URL = bundleUrl('us-east-1');
@@ -55,13 +65,46 @@ export function buildSnapshot(
   entries: ReadonlyMap<string, string>,
   fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
 ): RegistryCreateOnlySnapshot {
+  return buildCapture(entries, fallbacks, extractCreateOnlyPropertyPaths, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with its createOnlyProperties paths.`,
+    'Read OFFLINE by scripts/spec-replacement-candidates.ts (go-to-k/cdkd#7070), and as the',
+    'type list of scripts/gen-property-coverage.ts\'s write-only snapshot (go-to-k/cdkd#7253)',
+    'and the source of its create-only snapshot (go-to-k/cdkd#8007).',
+    'Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
+/**
+ * The read-only twin of {@link buildSnapshot} (go-to-k/cdkd#8009): the same
+ * bundles, read the same way, so its type set is the create-only capture's.
+ */
+export function buildReadOnlySnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCreateOnlySnapshot {
+  return buildCapture(entries, fallbacks, extractReadOnlyPropertyPaths, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with its readOnlyProperties paths.`,
+    'The source of scripts/gen-property-coverage.ts\'s read-only snapshot, the answer of a',
+    'failed DescribeType lookup in getReadOnlyPropertyPaths (go-to-k/cdkd#8009).',
+    'Refresh: `vp run gen:cfn-registry-create-only-paths` (network), which writes both captures.',
+  ]);
+}
+
+function buildCapture(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]>,
+  extract: (schemaJson: string) => string[][],
+  comment: readonly string[]
+): RegistryCreateOnlySnapshot {
   const types: Record<string, string[][]> = {};
   const homeRegions: Record<string, string> = {};
   const read = (bundle: ReadonlyMap<string, string>, region?: string): void => {
     for (const schemaJson of bundle.values()) {
       const typeName = (JSON.parse(schemaJson) as { typeName?: unknown }).typeName;
       if (typeof typeName !== 'string' || typeName in types) continue;
-      types[typeName] = extractCreateOnlyPropertyPaths(schemaJson);
+      types[typeName] = extract(schemaJson);
       if (region !== undefined) homeRegions[typeName] = region;
     }
   };
@@ -77,14 +120,7 @@ export function buildSnapshot(
   const sortedHome: Record<string, string> = {};
   for (const type of Object.keys(homeRegions).sort()) sortedHome[type] = homeRegions[type]!;
   return {
-    _comment: [
-      'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
-      `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with its createOnlyProperties paths.`,
-      'Read OFFLINE by scripts/spec-replacement-candidates.ts (go-to-k/cdkd#7070), and as the',
-      'type list of scripts/gen-property-coverage.ts\'s write-only snapshot (go-to-k/cdkd#7253)',
-      'and the source of its create-only snapshot (go-to-k/cdkd#8007).',
-      'Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
-    ],
+    _comment: comment,
     source: BUNDLE_URL,
     homeRegions: sortedHome,
     types: sorted,
@@ -114,12 +150,20 @@ async function main(): Promise<void> {
   for (const region of FALLBACK_REGIONS) {
     fallbacks.push([region, readSchemaBundle(await downloadSchemaBundle(bundleUrl(region)))]);
   }
+  // Both built before either is written, so a failure leaves neither updated.
   const snapshot = buildSnapshot(entries, fallbacks);
-  const tmp = `${SNAPSHOT_PATH}.tmp`;
-  writeFileSync(tmp, serializeSnapshot(snapshot));
-  renameSync(tmp, SNAPSHOT_PATH);
+  const readOnly = buildReadOnlySnapshot(entries, fallbacks);
+  for (const [path, capture] of [
+    [SNAPSHOT_PATH, snapshot],
+    [READ_ONLY_SNAPSHOT_PATH, readOnly],
+  ] as const) {
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, serializeSnapshot(capture));
+    renameSync(tmp, path);
+  }
   process.stderr.write(
-    `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types\n`
+    `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
+      `(create-only and read-only captures)\n`
   );
 }
 
