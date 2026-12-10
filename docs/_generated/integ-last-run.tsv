@@ -612,7 +612,7 @@ stream-delete-redeploy	2026-12-08T13:12:46Z	PASS	1520	verify.sh	PR #7866 sha feb
 subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 superseded-sg-destroy-order	2026-11-30T18:53:08Z	PASS	621	verify.sh	rc ok, orph clean (#7441)
 superseded-stage-equal-id	2026-11-29T11:17:15Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
-synthetics-canary	2026-11-29T11:39:05Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
+synthetics-canary	2026-12-10T13:20:14Z	PASS	166	verify.sh	rc ok, orph clean; #7997 remnant sweep ran on a raced 16.1 attempt
 tags-propagation	2026-11-29T15:55:43Z	PASS	353	verify.sh	rc ok, orph clean; #7208 full sweep
 template-rules	2026-11-30T17:51:19Z	PASS	85	verify.sh	#7438 6d8a2dff3 rc ok, orph clean
 termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
