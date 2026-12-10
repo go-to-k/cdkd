@@ -290,6 +290,28 @@ cdkd local invoke '<function>' --from-cfn-stack  # env vars <- the deployed reso
 
 With the environment source resolved, a local run is a hybrid: the handler executes on the developer's machine (edit and re-invoke — no deploy round-trip), while talking to the real deployed dev resources. That removes the usual local-testing overhead — no hand-maintained `.env` files mirroring resource names, because the code reads and writes the actual dev-environment tables, queues, and buckets.
 
+### Overriding values with `--env-vars`
+
+`--env-vars <file>` sets variables the deployed stack cannot supply — a local database host, a debug flag, a credential. The file uses the `sam local` shape: keys are a resource (logical ID or construct path), plus `Parameters` for every resource; it wins over `--from-state` / `--from-cfn-stack` and the template, and `null` removes a variable. A value can pull part or all of itself from cdkd's own environment with `${NAME}`, so the file can be committed while the secret stays in the shell, a CI secret, or a `.env` file the user loads:
+
+```json
+{
+  "app": {
+    "DB_HOST": "host.docker.internal",
+    "DB_PASSWORD": "${DB_PASSWORD}",
+    "DATABASE_URL": "postgres://app:${DB_PASSWORD}@host.docker.internal:5432/app"
+  }
+}
+```
+
+```bash
+DB_PASSWORD=... cdkd local run-task '<task>' --from-cfn-stack --env-vars env-vars.json
+```
+
+- Prefer `${NAME}` over writing a credential into the file. An unset `NAME` stops the command before any container starts; the error names the variable, never a value.
+- A filled value reaches the container off the `docker run` command line, like a secret. A variable the container client itself reads (e.g. `HTTPS_PROXY`) stays on the command line with a warning — give a secret another name.
+- `$${NAME}` passes the literal text `${NAME}`; any other `$` is literal.
+
 ### Against AWS Emulator instead of a real account
 
 When the developer runs [AWS Emulator](https://cdkd.dev/aws-emulator/) and wants nothing to reach a real account, add `--aws-emulator` to BOTH the deploy and the local run. cdkd wires the emulator's endpoint, keys, and certificate itself, and bootstraps the emulator on first use (no `cdkd bootstrap`):
