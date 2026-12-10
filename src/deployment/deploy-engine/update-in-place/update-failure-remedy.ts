@@ -169,7 +169,10 @@ export function notUpdatableRemedy(input: {
     safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}; CloudFormation replaces the resource for such a change.` +
     how +
     (lookupFailed
-      ? safeMsg`\ncdkd could not read the ${input.resourceType} schema (cloudformation:DescribeType failed; see the warning above), so it classified this change from its bundled schema snapshot, which can lag AWS. Re-run once DescribeType succeeds to preview the replacement.`
+      ? safeMsg`\ncdkd could not read the ${input.resourceType} schema earlier in this run (cloudformation:DescribeType failed; see the warning above), so it may have classified this change from its bundled schema snapshot, which can lag AWS. Re-run once DescribeType succeeds to preview the replacement.` +
+        (issueUrl === undefined
+          ? ''
+          : ` If that run still does not preview it, report it so a replacement rule is added: ${issueUrl}`)
       : issueUrl === undefined
         ? ''
         : `\ncdkd has no replacement rule for this property yet; report it so one is added: ${issueUrl}`)

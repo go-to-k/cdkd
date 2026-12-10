@@ -243,7 +243,7 @@ describe('getCreateOnlyPropertyPaths — committed-snapshot fallback on FAILURE 
     expect(createOnlyLookupFellBack('AWS::Events::EventBusPolicy')).toBe(true);
   });
 
-  it('records a fallen-back type only for an AWAITED failure, and a later success clears it', async () => {
+  it('records a fallen-back type only for an AWAITED failure, and a later success keeps it', async () => {
     mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
     prefetchCreateOnlyPropertyPaths(['AWS::SQS::Queue']);
     await vi.waitFor(() => expect(mockLoggerDebug).toHaveBeenCalled());
@@ -256,6 +256,10 @@ describe('getCreateOnlyPropertyPaths — committed-snapshot fallback on FAILURE 
 
     mockCloudFormationSend.mockResolvedValueOnce(schemaResponse(['/properties/QueueName']));
     await getCreateOnlyPropertyPaths('AWS::SQS::Queue');
+    // Kept: the diff that classified the change used the fallback even though
+    // a later (update-time) lookup of the type succeeded.
+    expect(createOnlyLookupFellBack('AWS::SQS::Queue')).toBe(true);
+    clearCreateOnlyPropertiesCache();
     expect(createOnlyLookupFellBack('AWS::SQS::Queue')).toBe(false);
   });
 

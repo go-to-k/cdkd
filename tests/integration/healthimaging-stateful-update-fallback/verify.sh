@@ -343,6 +343,12 @@ printf '%s\n' "${FORCE_PLAIN}"
 if [ "${FORCE_RC}" -ne 0 ]; then
   echo "FAIL: Phase 4 deploy failed (rc=${FORCE_RC})" >&2; exit 1
 fi
+# The run must have classified from the snapshot: the CLI probe above proves the
+# override for `aws`, and this proves it for cdkd's own client.
+if ! grep -qF "${LOOKUP_MARKER}" <<<"${FORCE_PLAIN}" || ! grep -qF "${SNAPSHOT_MARKER}" <<<"${FORCE_PLAIN}"; then
+  echo "FAIL: Phase 4 output lacks the failed lookup's snapshot fallback — the live lookup answered, so this phase proves nothing" >&2
+  exit 1
+fi
 # The replacement must be the property-driven one, decided before any update
 # was sent: only the update-failure fallback logs this line.
 if grep -qF "${REPLACING_MARKER}" <<<"${FORCE_PLAIN}"; then

@@ -68,14 +68,15 @@ const createOnlyPropertiesCache = new Map<string, Promise<ReadonlyArray<readonly
 const inFlightLookups = new Map<string, InFlightLookup>();
 
 /**
- * The types whose latest AWAITED lookup failed and fell back to the snapshot
- * (go-to-k/cdkd#8007), so a later Cloud Control `NotUpdatable` refusal names
- * the failed lookup as its cause rather than asking for a missing replacement
- * rule. A successful lookup removes the type.
+ * The types an AWAITED lookup failed for in this process (go-to-k/cdkd#8007),
+ * so a later Cloud Control `NotUpdatable` refusal names the failed lookup as a
+ * likely cause. Never cleared by a later success: the diff that classified the
+ * change may have used the fallback even when the update-time lookup of the
+ * same type then succeeded.
  */
 const fellBackTypes = new Set<string>();
 
-/** Did the latest awaited create-only lookup of `resourceType` fail (go-to-k/cdkd#8007)? */
+/** Did an awaited create-only lookup of `resourceType` fail in this process (go-to-k/cdkd#8007)? */
 export function createOnlyLookupFellBack(resourceType: string): boolean {
   return fellBackTypes.has(resourceType);
 }
@@ -251,10 +252,7 @@ function lookupCreateOnlyPropertyPaths(
   const lookup: InFlightLookup = { scheduled, awaited: !background };
   inFlightLookups.set(resourceType, lookup);
   const entry: Promise<ReadonlyArray<readonly string[]>> = scheduled.promise
-    .then((response) => {
-      fellBackTypes.delete(resourceType);
-      return parseCreateOnlyResponse(resourceType, response.Schema);
-    })
+    .then((response) => parseCreateOnlyResponse(resourceType, response.Schema))
     .catch((error: unknown) => {
       // A withdrawn prefetch is not a failure: its owner no longer needs the
       // answer, and `cancel()` already dropped it from the cache.

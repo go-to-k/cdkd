@@ -60,12 +60,28 @@ describe('NotUpdatable remedy after a failed create-only lookup (go-to-k/cdkd#80
 
     const text = remedy();
     expect(text).toContain(
-      `cdkd could not read the ${TYPE} schema (cloudformation:DescribeType failed`
+      `cdkd could not read the ${TYPE} schema earlier in this run (cloudformation:DescribeType failed`
     );
     expect(text).toContain('Re-run once DescribeType succeeds');
-    expect(text).not.toContain('no replacement rule');
-    expect(text).not.toContain('github.com');
+    expect(text).not.toContain('cdkd has no replacement rule for this property yet');
+    // The report link stays, behind the re-run: the rule may really be missing.
+    expect(text).toContain('If that run still does not preview it, report it');
+    expect(text).toContain('github.com/go-to-k/cdkd/issues/new');
     // The replacement command stays offered either way.
     expect(text).toContain('--replace-resource BusPolicy');
+  });
+
+  it('keeps naming the failed lookup after a later lookup of the type succeeds', async () => {
+    mockCloudFormationSend.mockRejectedValueOnce(new Error('Rate exceeded'));
+    await getCreateOnlyPropertyPaths(TYPE);
+    // The update-time lookup (cloud-control/update.ts) succeeds once the
+    // throttle clears (a failure is not cached, so this asks live); the diff
+    // had already classified from the fallback.
+    mockCloudFormationSend.mockResolvedValueOnce({
+      Schema: JSON.stringify({ createOnlyProperties: ['/properties/EventBusName'] }),
+    });
+    await getCreateOnlyPropertyPaths(TYPE);
+    expect(mockCloudFormationSend).toHaveBeenCalledTimes(2);
+    expect(remedy()).toContain('earlier in this run');
   });
 });
