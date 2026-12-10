@@ -704,6 +704,10 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
+      // go-to-k/cdkd#8001: unsubscribed above, before the subscribe, so a
+      // rollback reverses it delete-new-first: SNS refuses a second
+      // subscription of the same endpoint with different attributes.
+      oldDeletedBeforeCreate: true,
       attributes: createResult.attributes ?? {},
     };
   }

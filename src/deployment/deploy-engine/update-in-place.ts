@@ -700,7 +700,7 @@ export async function updateInPlace(
 
   // go-to-k/cdkd#4615: journaled on the completed op, so a rollback reverts an
   // in-place update in place even when it changed the physical id.
-  engine.replacementRun.updateWasReplaced.set(logicalId, result.wasReplaced === true);
+  engine.replacementRun.noteInPlaceUpdate(logicalId, result);
   // State schema v12 (go-to-k/cdkd#4847 / #4852): an in-place update of a
   // record holding a token keeps the create-only paths for the persist
   // writer's union rule. Read from the per-type cache (or the committed

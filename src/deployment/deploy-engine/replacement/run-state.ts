@@ -8,6 +8,7 @@ import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { StackState, SupersededResourceRecord } from '../../../types/state.js';
+import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
 
 /**
@@ -171,6 +172,23 @@ export class ReplacementRunState {
    * Cleared per `deploy()`.
    */
   attemptedNameGeneration = new Map<string, number>();
+
+  /**
+   * Record what an in-place `update()` reported about replacing the resource:
+   * `updateWasReplaced` (go-to-k/cdkd#4615), and `oldDeletedBeforeCreate` when
+   * the provider deleted the old resource before it created a new one sharing
+   * its identity (go-to-k/cdkd#8001), so a rollback reverses it
+   * delete-new-first.
+   */
+  noteInPlaceUpdate(
+    logicalId: string,
+    result: Pick<ResourceUpdateResult, 'wasReplaced' | 'oldDeletedBeforeCreate'>
+  ): void {
+    this.updateWasReplaced.set(logicalId, result.wasReplaced === true);
+    if (result.wasReplaced === true && result.oldDeletedBeforeCreate === true) {
+      this.oldDeletedBeforeCreate.add(logicalId);
+    }
+  }
 }
 
 /**

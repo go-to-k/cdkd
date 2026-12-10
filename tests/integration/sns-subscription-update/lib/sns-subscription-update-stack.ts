@@ -124,7 +124,7 @@ export class SnsSubscriptionUpdateStack extends cdk.Stack {
         : undefined,
     });
 
-    // `fail-after` (go-to-k/cdkd#6731): a parameter AWS refuses (its value
+    // `fail-after` (go-to-k/cdkd#6731, #8001): a parameter AWS refuses (its value
     // breaks its own AllowedPattern), created after the subscription, so the
     // deploy fails once the subscription's re-create ran. It never exists, so
     // no later step deletes it.

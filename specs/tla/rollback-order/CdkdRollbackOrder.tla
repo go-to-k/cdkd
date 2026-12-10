@@ -19,6 +19,7 @@
      src/deployment/deploy-engine/execute.ts
      src/deployment/deploy-engine/record-shape.ts
      src/deployment/deploy-engine/replacement/delete-replaced.ts
+     src/deployment/deploy-engine/update-in-place.ts
      src/analyzer/dag-builder.ts
 
    SCENARIO (chosen in Init, fixed for the run).  Resources 1..N; a resource
@@ -40,6 +41,16 @@
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
+       "pdf"      a replacement a PROVIDER runs delete-first inside its own
+                  update() under a NEW physical id, whose old and new copies
+                  share a uniqueness key (sns-subscription-provider.ts
+                  replace(): topic + protocol + endpoint; a delete-first
+                  provider whose copies differ reports nothing and stays
+                  "cfGone").  With Fix8001 the provider reports
+                  `oldDeletedBeforeCreate` (run-state.ts noteInPlaceUpdate,
+                  called by update-in-place.ts) and the op is journaled and
+                  reversed as "df" (replay-order.ts:137); without it, as
+                  "cfGone" (re-create the old copy, then delete the new one)
        "create"   CREATE; the rollback deletes it (plan.ts:222)
      edge[<<r, d>>] (d < r), the edge KINDS:
        "ref"     Ref / Fn::GetAtt in the old and the new template: recorded
@@ -96,12 +107,16 @@
        then executed with `recreateAhead` (removed by #7556; #5064)
      step 2  CREATE deletes, dependents first (plan.ts sortRollbackCreates)
    Each Fix* constant FALSE is main before that fix (the `-prefix` witness);
-   Fix6423 / Fix7377 / Fix7537 matter only with Fix7556 = FALSE.
+   Fix6423 / Fix7377 / Fix7537 matter only with Fix7556 = FALSE.  Fix8001
+   (#8001) chooses how a "pdf" op is journaled, under either plan.
 
    AWS (the refusal trait): a write of r's OLD configuration (an in-place
    revert, a re-create of the old copy) is refused unless every d its old
    configuration refers to exists (a replaced d: its OLD copy), and every d it
-   needs a grant from is at its OLD configuration.  With InUseRefusal, a
+   needs a grant from is at its OLD configuration.  A re-create of a "pdf"
+   resource's old copy is refused while its new copy is live: the two share a
+   uniqueness key (SNS: `Subscription already exists with different
+   attributes`).  With InUseRefusal, a
    delete of a copy some live object refers to is refused (a security group
    with ENIs); without it the delete goes through (a schedule group takes its
    schedules with it).
@@ -122,6 +137,12 @@
          delete-first op to its DIRECT old dependencies.
      F5  a create-first replacement whose old copy is gone was re-created at
          its slot with no dependencies-first rule.
+   FOUND, FIXED by #8001 (Fix8001; O3-8001.cfg lets "pdf" in, with a fix-off
+   copy O3-8001-prefix.cfg): a provider's in-place update() that replaced the
+   resource delete-first returned only `wasReplaced`, so the op was journaled
+   as a create-first replacement; the rollback re-created the old copy while
+   the new one held the shared key, and AWS refused it (recurrence of #4690,
+   which fixed this for the replacements the ENGINE runs delete-first).
    ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
    dag-builder's implicit edge orders (dag-builder.ts:263) is in no record,
    so the rollback never orders it.  CloudFormation has no such edge in
@@ -147,18 +168,22 @@
      A4  `revertReferences` is walked in ascending id order (the code walks
          the old record's dependency list order).
      A5  A delete-first reversal's delete of the new resource is never refused
-         in use: the forward deleted the old one under the same references.
+         in use: the forward deleted the old one under the same references
+         (for "pdf" too: its type let the forward delete the old copy while
+         the readers' old configurations still named it).
      A6  A completed op's record carries the NEW template's dependencies, any
          other record its old ones (create.ts:408; a failed deploy refreshes
          none, record-shape.ts:97). *)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS N, Kinds, EdgeKinds, Implicit, InUseRefusal, Fix6423, Fix7377, Fix7537, Fix7556, Skip
+CONSTANTS N, Kinds, EdgeKinds, Implicit, InUseRefusal, Fix6423, Fix7377, Fix7537, Fix7556, Fix8001, Skip
 
 Res == 1..N
 Pairs == {p \in Res \X Res : p[2] < p[1]}
 CF == {"cfKeep", "cfGone"}
-Writes == {"inplace", "cfGone", "df"}
+\* Replaced under a new physical id: a Ref to it changes value.
+NewId == CF \cup {"pdf"}
+Writes == {"inplace", "cfGone", "df", "pdf"}
 
 VARIABLES kind, edge, needs, phase, done, live, acts, pc, refused
 vars == <<kind, edge, needs, phase, done, live, acts, pc, refused>>
@@ -200,7 +225,7 @@ ValidEdges ==
     \* a Ref that changes is a property change; a Ref to a resource replaced
     \* under a new id changes value
     /\ kind[r] = "none" => e \notin {"refOld", "refNew"}
-    /\ (kind[r] = "none" /\ e = "ref") => kind[d] \notin CF
+    /\ (kind[r] = "none" /\ e = "ref") => kind[d] \notin NewId
 
 AllowedNeeds(k) ==
   IF kind[k] \notin Writes THEN {}
@@ -228,16 +253,18 @@ OpReach(S, r) ==
   Nearest(r, [x \in Res |-> IF x \in S THEN PrevDeps(x) \cup CurDeps(x) ELSE CurDeps(x)], S)
 \* The walls: through unchanged records since #7377, direct before it.
 WallReach(S, r) == IF Fix7377 THEN OpReach(S, r) ELSE RevRefs(r)
-\* renamedReverseReplacement (plan.ts:112): no oldDeletedBeforeCreate, no
+\* Journaled with `oldDeletedBeforeCreate` (a "pdf" op only with Fix8001).
+JournaledDF(r) == kind[r] = "df" \/ (kind[r] = "pdf" /\ Fix8001)
+\* renamedReverseReplacement (plan.ts:144): no oldDeletedBeforeCreate, no
 \* oldResourceMaySurvive, a different old id.
-Renamed == {r \in Res : kind[r] = "cfGone"}
+Renamed == {r \in Res : kind[r] = "cfGone" \/ (kind[r] = "pdf" /\ ~Fix8001)}
 
 \* ------------------------------------- orderDeleteFirstAfterDependencies
 \* plan.ts:188-236: latest-first, each delete-first reversal to just after its
 \* last old-record dependency (renamed ones excluded), unless an op between
 \* reaches it.  Returns <<out, moved>>.
 DFOne(out, op, S) ==
-  IF kind[op] # "df" THEN <<out, FALSE>>
+  IF ~JournaledDF(op) THEN <<out, FALSE>>
   ELSE
     LET deps == PrevDeps(op) \ ({op} \cup Renamed)
         F == Pos(out, op)
@@ -358,6 +385,8 @@ RunActs(r) ==
     [] kind[r] = "cfKeep"  -> <<Act("readopt", r)>>
     [] kind[r] = "cfGone"  -> <<Act("recreateOld", r), Act("delNew", r)>>
     [] kind[r] = "df"      -> <<Act("dfReverse", r)>>
+    [] kind[r] = "pdf"     -> IF Fix8001 THEN <<Act("dfReverse", r)>>
+                              ELSE <<Act("recreateOld", r), Act("delNew", r)>>
 
 \* recreateAhead (replay-completed.ts:674-698): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
@@ -408,6 +437,7 @@ UParts(r) ==
     [] kind[r] = "cfKeep"  -> <<"readopt">>
     [] kind[r] = "cfGone"  -> <<"recreateOld", "delNew">>
     [] kind[r] = "df"      -> <<"dfReverse">>
+    [] kind[r] = "pdf"     -> IF Fix8001 THEN <<"dfReverse">> ELSE <<"recreateOld", "delNew">>
     [] kind[r] = "create"  -> <<"delete">>
 RECURSIVE UNodesOf(_)
 UNodesOf(s) ==
@@ -466,8 +496,11 @@ Plan == IF Fix7556 THEN UnifiedPlan ELSE PlanBefore7556
 \* A Ref names d's physical id: a replaced d's OLD copy must be alive, any
 \* other d must exist.  A grant needs d at its OLD configuration.
 WriteOk(r, lv) ==
-  /\ \A d \in RefOld(r) : IF kind[d] \in CF THEN "old" \in lv[d] ELSE lv[d] # {}
+  /\ \A d \in RefOld(r) : IF kind[d] \in NewId THEN "old" \in lv[d] ELSE lv[d] # {}
   /\ \A d \in needs[r] : "old" \in lv[d]
+\* #8001: r's old and new copies share a uniqueness key, so AWS refuses a
+\* re-create of the old copy while the new one is live.
+KeyClash(r, lv) == kind[r] = "pdf" /\ "new" \in lv[r]
 InUse(r, lv) == InUseRefusal /\ \E x \in Res \ {r} : "new" \in lv[x] /\ r \in RefNew(x)
 Pre(r) == IF kind[r] = "create" THEN {} ELSE {"old"}
 
@@ -544,7 +577,7 @@ Step ==
              CASE a.a = "revert" ->
                     <<WriteOk(r, live), [live EXCEPT ![r] = {"old"}]>>
                [] a.a = "recreateOld" ->
-                    <<WriteOk(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
+                    <<WriteOk(r, live) /\ ~KeyClash(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
                [] a.a = "delNew" ->
                     <<~InUse(r, live), [live EXCEPT ![r] = @ \ {"new"}]>>
                [] a.a = "readopt" ->

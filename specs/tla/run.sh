@@ -23,7 +23,8 @@ journal/P2 journal/P2d journal/P4 journal/P24x journal/P5
 dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/S10w dag/D1 dag/D2 dag/L1 dag/L2
 traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747
 rollback-order/O3 rollback-order/O3n rollback-order/O4
-rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5"
+rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5
+rollback-order/O3-8001"
 
 # Configs that MUST report a violation of the NAMED invariant: a bug that is
 # open on main (issue number in README.md) or an assumption switched off on
@@ -36,6 +37,7 @@ dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:
 traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
+rollback-order/O3-8001-prefix:NoRefusal
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL"

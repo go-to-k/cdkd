@@ -153,6 +153,19 @@ interface ResourceUpdateResultBase extends EffectivePropertiesResult, NoEchoAttr
    * retires the old resource itself.
    */
   oldPhysicalIdLeftForCleanup?: true;
+  /**
+   * go-to-k/cdkd#8001: the provider replaced the resource inside `update()`
+   * (`wasReplaced`) by deleting the OLD one BEFORE it created the new one,
+   * and the two share an identity AWS enforces (an SNS subscription's topic +
+   * protocol + endpoint). The engine journals it as `oldDeletedBeforeCreate`,
+   * so a rollback reverses it delete-new-first (go-to-k/cdkd#4690):
+   * re-creating the old one first is refused while the new one exists. A
+   * delete-first replacement whose two copies are DIFFERENT resources (a
+   * route to another destination) leaves it unset: the create-first reversal
+   * cannot collide there, and it never leaves the old one gone.
+   * `provider-delete-first-replacement.test.ts` classifies every site.
+   */
+  oldDeletedBeforeCreate?: true;
 }
 
 /**
