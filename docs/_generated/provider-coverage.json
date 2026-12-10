@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-09T18:17:28.101Z",
+  "generatedAt": "2026-12-10T20:01:46.052Z",
   "summary": {
     "tier1Count": 152,
-    "tier2Count": 1704,
+    "tier2Count": 1711,
     "tier3Count": 324,
-    "totalCount": 2180
+    "totalCount": 2187
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -321,6 +321,10 @@
     "AWS::Backup::RestoreTestingPlan",
     "AWS::Backup::RestoreTestingSelection",
     "AWS::Backup::TieringConfiguration",
+    "AWS::BackupExternal::Appliance",
+    "AWS::BackupExternal::ApplianceNode",
+    "AWS::BackupExternal::ResourceProvider",
+    "AWS::BackupExternal::ResourceTarget",
     "AWS::BackupGateway::Hypervisor",
     "AWS::Batch::ComputeEnvironment",
     "AWS::Batch::ConsumableResource",
@@ -448,6 +452,7 @@
     "AWS::CloudFormation::ResourceVersion",
     "AWS::CloudFormation::StackSet",
     "AWS::CloudFormation::TypeActivation",
+    "AWS::CloudFormation::TypePolicy",
     "AWS::CloudFront::AnycastIpList",
     "AWS::CloudFront::CachePolicy",
     "AWS::CloudFront::ConnectionFunction",
@@ -1129,6 +1134,7 @@
     "AWS::Lambda::Alias",
     "AWS::Lambda::CapacityProvider",
     "AWS::Lambda::CodeSigningConfig",
+    "AWS::Lambda::Layer",
     "AWS::Lambda::LayerVersionPermission",
     "AWS::Lambda::ResourcePolicy",
     "AWS::Lambda::Runtime",
@@ -1335,6 +1341,7 @@
     "AWS::OSIS::PipelineEndpoint",
     "AWS::Oam::Link",
     "AWS::Oam::Sink",
+    "AWS::ObservabilityAdmin::Connector",
     "AWS::ObservabilityAdmin::DatasetIntegration",
     "AWS::ObservabilityAdmin::OrganizationCentralizationRule",
     "AWS::ObservabilityAdmin::OrganizationTelemetryRule",
