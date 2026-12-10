@@ -272,6 +272,10 @@ type Shape =
   | 'replacement-propagated'
   | 'noecho-promoted'
   | 'legacy-spelling'
+  | 'masked-old'
+  | 'masked-span-new'
+  | 'reference-new'
+  | 'intrinsic-new'
   | 'no-replacement';
 
 const SHAPES: readonly Shape[] = [
@@ -282,6 +286,10 @@ const SHAPES: readonly Shape[] = [
   'replacement-propagated',
   'noecho-promoted',
   'legacy-spelling',
+  'masked-old',
+  'masked-span-new',
+  'reference-new',
+  'intrinsic-new',
   'no-replacement',
 ];
 /** The shapes the plan knows replace for certain. */
@@ -324,6 +332,19 @@ function changeOf(shape: Shape, resourceType: string): ResourceChange {
         ...base,
         propertyChanges: [pc({ oldValue: '{{resolve:secretsmanager:s}}', newValue: 'plain' })],
       };
+    // Values the deploy settles at the resource (a readback, MACs, the
+    // resolver), never at the plan.
+    case 'masked-old':
+      return { ...base, propertyChanges: [pc({ oldValue: '***' })] };
+    case 'masked-span-new':
+      return { ...base, propertyChanges: [pc({ newValue: { Inner: ['x', 'pre***post'] } })] };
+    case 'reference-new':
+      return {
+        ...base,
+        propertyChanges: [pc({ newValue: 'db-{{resolve:secretsmanager:s:SecretString:u}}' })],
+      };
+    case 'intrinsic-new':
+      return { ...base, propertyChanges: [pc({ newValue: { 'Fn::GetAtt': ['Other', 'Arn'] } })] };
     case 'no-replacement':
       return { ...base, propertyChanges: [pc({ requiresReplacement: false })] };
   }

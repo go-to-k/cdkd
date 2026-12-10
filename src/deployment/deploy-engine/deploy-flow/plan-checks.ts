@@ -1,4 +1,5 @@
 import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
+import { SECRET_MASK } from '../../secret-redaction/pairs.js';
 import { diffLogMasker } from '../masking.js';
 import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
 import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -99,25 +100,6 @@ export async function refuseUnsafePlan(
       forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
       targetFlag: '--replace-resource',
     });
-  }
-  // go-to-k/cdkd#7963: a stateful resource the TEMPLATE replaces, refused here
-  // rather than when the DAG reaches it, after every other row has run and
-  // must be rolled back. The `--replace-resource` targets were checked above
-  // and the `--recreate-via-*` targets have their own probe.
-  if (engine.options.forceStatefulRecreation !== true) {
-    const refusals = findStatefulTemplateReplacementRefusals({
-      changes,
-      state: currentState,
-      template: effectiveTemplate,
-      stackRegion: engine.stackRegion,
-      exempt: new Set([
-        ...(replaceResourceIds ?? []),
-        ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
-      ]),
-    });
-    if (refusals.length > 0) {
-      throw markNonRetryable(new CdkdError(refusals.join('\n'), 'STATEFUL_REPLACE_BLOCKED'));
-    }
   }
   // Issue #2668: refuse a Type change into or out of
   // `AWS::CloudFormation::Stack` before anything is provisioned. Every
@@ -272,6 +254,26 @@ export async function refuseUnsafePlan(
       forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
     });
   }
+  // go-to-k/cdkd#7963: a stateful resource the TEMPLATE replaces, refused here
+  // rather than when the DAG reaches it, after every other row has run and
+  // must be rolled back. The `--replace-resource` targets were checked above
+  // and the `--recreate-via-*` targets have their own probe. Last, so a
+  // more specific plan refusal of the same row speaks first.
+  if (engine.options.forceStatefulRecreation !== true) {
+    const refusals = findStatefulTemplateReplacementRefusals({
+      changes,
+      state: currentState,
+      template: effectiveTemplate,
+      stackRegion: engine.stackRegion,
+      exempt: new Set([
+        ...(replaceResourceIds ?? []),
+        ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
+      ]),
+    });
+    if (refusals.length > 0) {
+      throw markNonRetryable(new CdkdError(refusals.join('\n'), 'STATEFUL_REPLACE_BLOCKED'));
+    }
+  }
   return { deferredExports };
 }
 
@@ -303,12 +305,16 @@ export function findStatefulTemplateReplacementRefusals(input: {
     if (record === undefined) continue;
     if (input.template.Resources?.[logicalId]?.UpdateReplacePolicy === 'Retain') continue;
     const typeChanged = record.resourceType !== change.resourceType;
+    const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
     const certain =
-      typeChanged ||
-      change.prefixRename !== undefined ||
-      (change.propertyChanges ?? []).some(isCertainReplacement);
+      typeChanged || change.prefixRename !== undefined || replacing.some(isCertainReplacement);
     if (!certain) continue;
-    if (!typeChanged && replacesOnlyOnLegacyReferenceSpelling(change)) continue;
+    // A replacing value the plan cannot read is settled at the resource:
+    // a masked or `NoEcho` value by a readback or its fingerprints and MACs
+    // (go-to-k/cdkd#7050), a stored reference by the legacy-spelling repair
+    // (go-to-k/cdkd#7037), an intrinsic once it resolves. The guard there
+    // still refuses whatever stays a replacement.
+    if (!typeChanged && replacing.some(planCannotSettle)) continue;
     try {
       refuseStatefulPropertyReplacement(
         { forceStatefulRecreation: false, stackRegion: input.stackRegion },
@@ -328,6 +334,22 @@ export function findStatefulTemplateReplacementRefusals(input: {
     }
   }
   return refusals;
+}
+
+/**
+ * A replacing property change whose old or new value the plan cannot compare
+ * as AWS will: a mask (`***`, a masked id segment), a dynamic reference, or an
+ * intrinsic still unresolved (go-to-k/cdkd#7963).
+ */
+function planCannotSettle(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
+  return [pc.oldValue, pc.newValue].some((value) => {
+    const text = JSON.stringify(value) ?? '';
+    return (
+      text.includes(SECRET_MASK) ||
+      mentionsDynamicReference(text) ||
+      /"(?:Ref|Fn::[A-Za-z0-9]+)":/.test(text)
+    );
+  });
 }
 
 /**
