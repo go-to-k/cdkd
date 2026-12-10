@@ -730,7 +730,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     FifoThroughputScope: '#7538',
     KmsMasterKeyId: '#7538',
     MaximumMessageSize: '#7538',
-    SignatureVersion: '#7538',
+    SignatureVersion: '#8000',
     Subscription: '#7538',
     Tags: '#7538',
     TracingConfig: '#7538',

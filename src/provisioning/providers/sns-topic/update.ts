@@ -16,6 +16,8 @@ import { refuseMalformedInlineSubscription } from './shared.js';
 import type { ResourceUpdateResult, UpdateContext, SecretMasker } from '../../../types/resource.js';
 import {
   SNS_MAXIMUM_MESSAGE_SIZE_DEFAULT,
+  SNS_SIGNATURE_VERSION_DEFAULT,
+  SNS_TRACING_CONFIG_DEFAULT,
   buildSubscriptionAttributes,
   buildDeliveryStatusAttributeMap,
   deliveryStatusRemovalResetValue,
@@ -107,9 +109,13 @@ export async function applyUpdate(
   // `ContentBasedDeduplication: Invalid value []` / `ArchivePolicy: JSON is
   // missing required fields`); CloudFormation resets them to `PassThrough` /
   // `false` / no archive policy, which SNS takes as `{}`.
-  // `SignatureVersion` and `FifoThroughputScope` refuse `''` as well, but
-  // CloudFormation's own removal fails the same way, so they keep the default
-  // arm.
+  // `SignatureVersion` refuses `''` too (`Invalid value '[null]'. Must be 1 or
+  // 2.`); CloudFormation resets a removed one to `1`, SNS's default, on a
+  // forward removal and on a rollback alike (go-to-k/cdkd#8000, measured
+  // us-east-1 2026-12-10). `FifoThroughputScope` refuses `''` as well, but
+  // CloudFormation's own removal still fails the same way (`Invalid
+  // FifoThroughputScope: null`, re-measured the same day), so it keeps the
+  // default arm.
   //
   // A DESIRED `''` takes the reset too: `drift --revert` replays a readback
   // baseline, and `readCurrentState` reports an unset `TracingConfig` as `''`.
@@ -126,8 +132,12 @@ export async function applyUpdate(
       prop: 'ContentBasedDeduplication',
       resetValue: 'false',
     },
-    { name: 'TracingConfig', prop: 'TracingConfig', resetValue: 'PassThrough' },
-    { name: 'SignatureVersion', prop: 'SignatureVersion' },
+    { name: 'TracingConfig', prop: 'TracingConfig', resetValue: SNS_TRACING_CONFIG_DEFAULT },
+    {
+      name: 'SignatureVersion',
+      prop: 'SignatureVersion',
+      resetValue: SNS_SIGNATURE_VERSION_DEFAULT,
+    },
     { name: 'FifoThroughputScope', prop: 'FifoThroughputScope' },
     { name: 'ArchivePolicy', prop: 'ArchivePolicy', serialize: true, resetValue: '{}' },
     { name: 'DataProtectionPolicy', prop: 'DataProtectionPolicy', serialize: true },

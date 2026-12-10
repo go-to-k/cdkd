@@ -15,6 +15,18 @@ import type { SecretMasker } from '../../../types/resource.js';
 export const SNS_MAXIMUM_MESSAGE_SIZE_DEFAULT = '262144';
 
 /**
+ * SNS's defaults for the string attributes a topic that never set them reads
+ * back as `''`: what a template REMOVAL resets them to (SNS refuses `''`), and
+ * what the drift fold maps back onto `''` (issue #6226, go-to-k/cdkd#8000).
+ */
+export const SNS_TRACING_CONFIG_DEFAULT = 'PassThrough';
+export const SNS_SIGNATURE_VERSION_DEFAULT = '1';
+export const SNS_TOPIC_DRIFT_DEFAULT_FOLDS: ReadonlyArray<readonly [string, string]> = [
+  ['TracingConfig', SNS_TRACING_CONFIG_DEFAULT],
+  ['SignatureVersion', SNS_SIGNATURE_VERSION_DEFAULT],
+];
+
+/**
  * The attribute map `create()` records, from the topic ARN (the physical id).
  * `import()` returns it too (issue #3627).
  */

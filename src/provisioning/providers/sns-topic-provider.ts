@@ -37,6 +37,7 @@ import { deleteImpl } from './sns-topic/delete.js';
 import { readCurrentState, importImpl } from './sns-topic/read-state.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { arnInRegion } from './orphan-absence-ids.js';
+import { SNS_TOPIC_DRIFT_DEFAULT_FOLDS } from './sns-topic/shared.js';
 
 export {
   SNS_MAXIMUM_MESSAGE_SIZE_DEFAULT,
@@ -295,18 +296,26 @@ export class SNSTopicProvider implements ResourceProvider {
   }
 
   /**
-   * Fold `TracingConfig: 'PassThrough'` onto `''` (issue #6226). A topic that
-   * never set the attribute reads back as `''`, while a removal or a
-   * `drift --revert` resets it to `PassThrough`, SNS's default — the same
-   * live fact. Without the fold an unset baseline drifts against the reset
-   * forever. Both sides fold, so a declared `PassThrough` compares equal too.
+   * Fold `TracingConfig: 'PassThrough'` (issue #6226) and `SignatureVersion:
+   * '1'` (go-to-k/cdkd#8000) onto `''`. A topic that never set the attribute
+   * reads back as `''`, while a removal or a `drift --revert` resets it to
+   * SNS's default — the same live fact. Without the fold an unset baseline
+   * drifts against the reset forever. Both sides fold, so a declared default
+   * compares equal too.
    */
   canonicalizeDriftProperties(
     _resourceType: string,
     properties: Record<string, unknown>
   ): Record<string, unknown> {
-    if (properties['TracingConfig'] !== 'PassThrough') return properties;
-    return { ...properties, TracingConfig: '' };
+    const out = { ...properties };
+    let folded = false;
+    for (const [key, unset] of SNS_TOPIC_DRIFT_DEFAULT_FOLDS) {
+      if (out[key] !== undefined && String(out[key]) === unset) {
+        out[key] = '';
+        folded = true;
+      }
+    }
+    return folded ? out : properties;
   }
 
   /** go-to-k/cdkd#4705: the name `create()` sends when the template names none. */
