@@ -22,6 +22,7 @@ SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
 NGINX_IMAGE="public.ecr.aws/nginx/nginx:alpine"
 
 SHIM_DIR=""
+FILL_DIR=""
 TASK_PID=""
 
 cleanup() {
@@ -32,6 +33,7 @@ cleanup() {
   docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker network ls --filter "name=cdkd-local-task-" --format '{{.ID}}' | xargs -r docker network rm >/dev/null 2>&1 || true
   [[ -n "${SHIM_DIR:-}" ]] && rm -rf "${SHIM_DIR}" || true
+  [[ -n "${FILL_DIR:-}" ]] && rm -rf "${FILL_DIR}" || true
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
@@ -52,10 +54,10 @@ fi
 echo "==> Synthesizing fixture CDK app"
 ${CDKD} synth >/dev/null
 
-echo "==> [1/4] Starting task via --detach"
+echo "==> [1/5] Starting task via --detach"
 ${CDKD} local run-task CdkdLocalRunTaskFixture/NginxTask --detach --no-pull --container-host 127.0.0.1
 
-echo "==> [2/4] Curling http://127.0.0.1:18080/"
+echo "==> [2/5] Curling http://127.0.0.1:18080/"
 # Give nginx ~5s to listen.
 sleep 5
 HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ || true)
@@ -91,7 +93,7 @@ echo "==> Teardown clean: 0 containers (incl. exited)"
 # releases it right after the ^C (capped at 60s), so the ^C lands inside it
 # deterministically; only cdkd's node process is signalled, so the shim's run
 # completes either way and the check reads what cdkd left.
-echo "==> [3/4] ^C during the task container's docker run leaves no container"
+echo "==> [3/5] ^C during the task container's docker run leaves no container"
 SHIM_DIR=$(mktemp -d -t cdkd-docker-shim-XXXX)
 TASK_LOG="${SHIM_DIR}/task.log"
 cat > "${SHIM_DIR}/docker-shim" <<'SHIM'
@@ -188,7 +190,7 @@ echo "    [^C during docker run] OK (container removed, exit 130)"
 # Node's default terminate skipped the teardown and left the task container, its
 # sidecar and the per-task network behind; the network's subnet then refused the
 # next run. Only cdkd's node process is signalled, by its exact PID.
-echo "==> [4/4] SIGTERM during a running task leaves no container or network"
+echo "==> [4/5] SIGTERM during a running task leaves no container or network"
 TERM_LOG="${SHIM_DIR}/term.log"
 ${CDKD} local run-task CdkdLocalRunTaskFixture/NginxTask --no-pull --container-host 127.0.0.1 \
   </dev/null >"${TERM_LOG}" 2>&1 &
@@ -244,5 +246,82 @@ grep -q 'Stopping task' "${TERM_LOG}" || {
   exit 1
 }
 echo "    [SIGTERM] OK (${BEFORE_CONTAINERS} container(s) and ${BEFORE_NETWORKS} network(s) removed, exit 143)"
+
+
+# Test 5 — go-to-k/cdkd#7993: an `--env-vars` value `${NAME}` fills from cdkd's
+# own environment reaches the container, and travels the way a secret does:
+# a value-less `-e KEY` on the `docker run` argv, the value in the spawn env. A
+# `CDK_DOCKER` shim records every argv; the assertion reads what was spawned.
+echo "==> [5/5] --env-vars \${NAME} fills from the environment, off the docker run argv"
+FILL_DIR=$(mktemp -d -t cdkd-env-vars-fill-XXXX)
+ENV_FILE="${FILL_DIR}/env-vars.json"
+ARGV_LOG="${FILL_DIR}/argv.log"
+FILL_LOG="${FILL_DIR}/fill.log"
+cat > "${ENV_FILE}" <<'JSON'
+{ "Parameters": { "FILLED_7993": "${CDKD_INTEG_7993_SECRET}", "LITERAL_7993": "$${CDKD_INTEG_7993_SECRET}" } }
+JSON
+cat > "${FILL_DIR}/argv-shim" <<'SHIM'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${CDKD_VERIFY_ARGV_LOG}"
+exec docker "$@"
+SHIM
+chmod +x "${FILL_DIR}/argv-shim"
+SECRET_VALUE="integ-7993-$$-value"
+CDK_DOCKER="${FILL_DIR}/argv-shim" CDKD_VERIFY_ARGV_LOG="${ARGV_LOG}" CDKD_INTEG_7993_SECRET="${SECRET_VALUE}" \
+  ${CDKD} local run-task CdkdLocalRunTaskFixture/NginxTask --detach --no-pull --container-host 127.0.0.1 \
+  --env-vars "${ENV_FILE}" </dev/null >"${FILL_LOG}" 2>&1 || {
+  echo "FAIL: run-task with a \${NAME} --env-vars value failed. Log:"
+  cat "${FILL_LOG}"
+  exit 1
+}
+NGINX_ID=$(docker ps --filter "name=cdkd-local-" --filter "ancestor=${NGINX_IMAGE}" --format '{{.ID}}' | head -1 || true)
+[[ -n "${NGINX_ID}" ]] || {
+  echo "FAIL: no running nginx task container. Log:"
+  cat "${FILL_LOG}"
+  exit 1
+}
+IN_CONTAINER=$(docker exec "${NGINX_ID}" printenv FILLED_7993 2>&1 || true)
+[[ "${IN_CONTAINER}" == "${SECRET_VALUE}" ]] || {
+  echo "FAIL: FILLED_7993 inside the container is '${IN_CONTAINER}', expected the filled value"
+  exit 1
+}
+LITERAL_IN=$(docker exec "${NGINX_ID}" printenv LITERAL_7993 2>&1 || true)
+[[ "${LITERAL_IN}" == '${CDKD_INTEG_7993_SECRET}' ]] || {
+  echo "FAIL: LITERAL_7993 inside the container is '${LITERAL_IN}', expected the literal \${CDKD_INTEG_7993_SECRET}"
+  exit 1
+}
+# Guards against vacuity: the shim saw the nginx container's run, with the key.
+grep -E '^run .*-e FILLED_7993( |$)' "${ARGV_LOG}" | grep -q nginx || {
+  echo "FAIL: no nginx 'docker run' carrying a value-less '-e FILLED_7993' was recorded. Argv log:"
+  cat "${ARGV_LOG}"
+  exit 1
+}
+if grep -qF "${SECRET_VALUE}" "${ARGV_LOG}" "${FILL_LOG}"; then
+  echo "FAIL: the filled value appeared on a docker argv or in cdkd's output"
+  exit 1
+fi
+# Stop the detached task before the next run; the files stay for it.
+docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | xargs -r docker rm -f >/dev/null 2>&1 || true
+docker network ls --filter "name=cdkd-local-task-" --format '{{.ID}}' | xargs -r docker network rm >/dev/null 2>&1 || true
+
+echo "    unset reference: refused before any container starts"
+: > "${ARGV_LOG}"
+if env -u CDKD_INTEG_7993_SECRET CDK_DOCKER="${FILL_DIR}/argv-shim" CDKD_VERIFY_ARGV_LOG="${ARGV_LOG}" \
+  ${CDKD} local run-task CdkdLocalRunTaskFixture/NginxTask --detach --no-pull --container-host 127.0.0.1 \
+  --env-vars "${ENV_FILE}" </dev/null >"${FILL_LOG}" 2>&1; then
+  echo "FAIL: run-task succeeded although CDKD_INTEG_7993_SECRET is unset. Log:"
+  cat "${FILL_LOG}"
+  exit 1
+fi
+grep -q 'references the environment variable CDKD_INTEG_7993_SECRET, which is not set' "${FILL_LOG}" || {
+  echo "FAIL: expected the unset-reference error naming CDKD_INTEG_7993_SECRET. Log:"
+  cat "${FILL_LOG}"
+  exit 1
+}
+if grep -q '^run ' "${ARGV_LOG}"; then
+  echo "FAIL: a container was started although the --env-vars file could not be filled"
+  exit 1
+fi
+echo "    [\${NAME} --env-vars] OK (value in the container, not on the argv; unset refused)"
 
 echo "==> All local-run-task tests passed"

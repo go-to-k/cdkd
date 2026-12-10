@@ -1994,6 +1994,50 @@ describe('runEcsTask under finch on macOS (issue #3600)', () => {
     ).resolves.toBeDefined();
   });
 
+
+  // go-to-k/cdkd#7993: fill the variable through cdk-local's real reader, which
+  // records it as a `${NAME}`-filled --env-vars value (a process-wide record,
+  // so the name is unique to this case).
+  async function fillFromEnv(entry: string, key: string, value: string): Promise<void> {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const nodePath = await import('node:path');
+    const { readEnvVarsFileText } = await import('cdk-local/internal');
+    const file = nodePath.join(mkdtempSync(nodePath.join(tmpdir(), 'cdkd-7993-')), 'env.json');
+    writeFileSync(file, JSON.stringify({ [entry]: { [key]: '${CDKD_TEST_7993_FILL}' } }));
+    vi.stubEnv('CDKD_TEST_7993_FILL', value);
+    try {
+      readEnvVarsFileText(file);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it('refuses an --env-vars value a ${NAME} reference filled, and only for the container it overrides', async () => {
+    await fillFromEnv('app', 'FILLED_ECS_7993', 'filled-secret');
+    const c = makeContainer({ name: 'app' });
+    const err = (await runEcsTask(
+      makeTask({ containers: [c] }),
+      { ...baseOptions(), envOverrides: { app: { FILLED_ECS_7993: 'filled-secret' } } },
+      createEcsRunState()
+    ).then(
+      () => new Error('runEcsTask did not refuse'),
+      (e: unknown) => e
+    )) as Error;
+    expect(err.message).toMatch(
+      /Container app: refusing to forward secret\(s\) FILLED_ECS_7993 under CDK_DOCKER=finch/
+    );
+    expect(err.message).not.toContain('filled-secret');
+    expect(captured.calls).toHaveLength(0);
+    await expect(
+      runEcsTask(
+        makeTask({ containers: [c] }),
+        { ...baseOptions(), envOverrides: { other: { FILLED_ECS_7993: 'filled-secret' } } },
+        createEcsRunState()
+      )
+    ).resolves.toBeDefined();
+  });
+
   it('names every refused container in one error, not only the first', async () => {
     const a = makeContainer({
       name: 'a',

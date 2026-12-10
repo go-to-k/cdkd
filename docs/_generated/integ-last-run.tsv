@@ -376,7 +376,7 @@ local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
 local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
-local-run-task	2026-11-14T08:17:37Z	PASS	22	verify.sh	rc ok, docker sweep clean, #6288 SIGTERM step 4 (probe SIGINT-only fails)
+local-run-task	2026-12-10T11:54:22Z	PASS	30	verify.sh	rc ok, docker clean, ${NAME} env-vars arm
 local-run-task-awsvpc	2026-11-15T18:31:17Z	PASS	10	verify.sh	rc ok, docker sweep clean
 local-run-task-cdkd-assets	2026-11-29T13:02:41Z	PASS	18	verify.sh	rc ok, orph clean; #7208 full sweep
 local-run-task-from-state	2026-11-29T15:33:00Z	PASS	197	verify.sh	rc ok, orph clean; #7208 full sweep

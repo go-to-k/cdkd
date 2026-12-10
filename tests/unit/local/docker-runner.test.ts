@@ -745,6 +745,44 @@ describe('runDetached under finch on macOS (issue #3600)', () => {
     expect(childProcessMock.execFile).not.toHaveBeenCalled();
   });
 
+
+  // go-to-k/cdkd#7993: fill the variable through cdk-local's real reader, which
+  // records it as a `${NAME}`-filled --env-vars value (a process-wide record,
+  // so the name is unique to this case).
+  async function fillFromEnv(entry: string, key: string, value: string): Promise<void> {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const nodePath = await import('node:path');
+    const { readEnvVarsFileText } = await import('cdk-local/internal');
+    const file = nodePath.join(mkdtempSync(nodePath.join(tmpdir(), 'cdkd-7993-')), 'env.json');
+    writeFileSync(file, JSON.stringify({ [entry]: { [key]: '${CDKD_TEST_7993_FILL}' } }));
+    vi.stubEnv('CDKD_TEST_7993_FILL', value);
+    try {
+      readEnvVarsFileText(file);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it('refuses an --env-vars value a ${NAME} reference filled, though the caller did not mark it', async () => {
+    await fillFromEnv('fn', 'FILLED_RUNDETACHED_7993', 'filled-secret');
+    const err = (await runDetached({
+      image: 'my-image:latest',
+      mounts: [],
+      env: { FILLED_RUNDETACHED_7993: 'filled-secret' },
+      cmd: [],
+      hostPort: 9000,
+    }).then(
+      () => new Error('runDetached did not refuse'),
+      (e: unknown) => e
+    )) as Error;
+    expect(err.message).toMatch(
+      /refusing to forward secret\(s\) FILLED_RUNDETACHED_7993 under CDK_DOCKER=finch/
+    );
+    expect(err.message).not.toContain('filled-secret');
+    expect(childProcessMock.execFile).not.toHaveBeenCalled();
+  });
+
   it('the refusal names no value', async () => {
     const err = await runDetached({
       image: 'my-image:latest',
