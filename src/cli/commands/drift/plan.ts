@@ -415,7 +415,9 @@ export function printRevertPlan(
       const createOnly = createOnlyDrift?.get(o) ?? [];
       if (createOnly.length > 0) {
         const refusal = createOnlyRevertRefusal(o.resourceType, o.logicalId, createOnly);
-        out.write(`  ⊘ ${reportResource(o)}: NOT reverted — ${refusal.message}\n`);
+        // The suggestion, not the message: the message repeats the logical id
+        // and type unsanitized, which `reportResource` already printed.
+        out.write(`  ⊘ ${reportResource(o)}: NOT reverted — ${refusal.suggestion ?? ''}\n`);
         continue;
       }
       const word = o.changes.length === 1 ? 'property path' : 'property paths';

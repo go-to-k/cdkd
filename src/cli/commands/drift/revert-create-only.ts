@@ -17,6 +17,7 @@ import {
   getCreateOnlyPropertyPaths,
 } from '../../../provisioning/create-only-properties.js';
 import { revertReplacementRefusal } from '../../../provisioning/revert-no-replace.js';
+import { SPEC_REPLACEMENT_PATHS } from '../../../analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import type { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js';
 import { revertPathSegments } from './redaction.js';
 
@@ -93,8 +94,30 @@ export async function lookupDriftedCreateOnlyPaths(
 ): Promise<string[]> {
   if (changes.length === 0) return [];
   const snapshot = await cachedCreateOnlyPropertyPaths(resourceType);
-  if (snapshot !== undefined && driftedCreateOnlyPaths(changes, snapshot).length === 0) return [];
-  return driftedCreateOnlyPaths(changes, await getCreateOnlyPropertyPaths(resourceType));
+  if (
+    snapshot !== undefined &&
+    driftedCreateOnlyPaths(changes, schemaCreateOnly(resourceType, snapshot)).length === 0
+  ) {
+    return [];
+  }
+  const live = await getCreateOnlyPropertyPaths(resourceType);
+  return driftedCreateOnlyPaths(changes, schemaCreateOnly(resourceType, live));
+}
+
+/**
+ * The schema's own create-only paths: both lookups also answer the measured
+ * spec-replacement rows (#7070), properties the schema leaves MUTABLE that a
+ * DEPLOY replaces. Cloud Control updates those in place, so a revert of one is
+ * sent, as before.
+ */
+function schemaCreateOnly(
+  resourceType: string,
+  paths: ReadonlyArray<readonly string[]>
+): ReadonlyArray<readonly string[]> {
+  const spec = SPEC_REPLACEMENT_PATHS.get(resourceType);
+  if (spec === undefined) return paths;
+  const specKeys = new Set(spec.map((path) => JSON.stringify(path)));
+  return paths.filter((path) => !specKeys.has(JSON.stringify(path)));
 }
 
 /** The refusal the plan prints and the revert counts as update-not-supported. */

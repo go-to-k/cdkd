@@ -211,9 +211,10 @@ export async function runRevert(
   await Promise.all(
     reports.flatMap((report) =>
       report.outcomes.flatMap((o) => {
-        if (o.kind !== 'drifted') return [];
+        if (o.kind !== 'drifted' || writeOnlyUnknown.has(o)) return [];
         const record = report.state.resources[o.logicalId];
-        if (!record) return [];
+        // Refused before this arm in the plan and the run, so not looked up.
+        if (!record || record.observedBaselineRefused === true) return [];
         const scope = regionScope(report.region);
         const { provisionedBy } = scope.registry.getProviderFor({
           resourceType: o.resourceType,

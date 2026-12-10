@@ -127,6 +127,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { REVERT_RECREATE_REMEDY } from '../../../src/provisioning/revert-no-replace.js';
+import { lookupDriftedCreateOnlyPaths } from '../../../src/cli/commands/drift/revert-create-only.js';
 
 const TYPE = 'AWS::EC2::VPCDHCPOptionsAssociation';
 const CREATE_ONLY = [['DhcpOptionsId'], ['VpcId']];
@@ -252,5 +253,23 @@ describe('cdkd drift --revert refuses a drifted create-only property (go-to-k/cd
     await runDrift(['--revert', '--yes']);
     expect(mockLiveCreateOnly).toHaveBeenCalledWith(TYPE);
     expect(provider.update).not.toHaveBeenCalled();
+  });
+
+  it('never refuses a measured spec-replacement row, which the schema leaves mutable (#7070)', async () => {
+    const type = 'AWS::ElastiCache::ReplicationGroup';
+    const paths = [['NumNodeGroups'], ['ReplicationGroupId']];
+    mockCachedCreateOnly.mockReturnValue(Promise.resolve(paths));
+    mockLiveCreateOnly.mockResolvedValue(paths);
+    const change = (path: string) => ({ path, stateValue: 1, awsValue: 2 });
+    expect(await lookupDriftedCreateOnlyPaths(type, [change('NumNodeGroups')])).toEqual([]);
+    expect(await lookupDriftedCreateOnlyPaths(type, [change('ReplicationGroupId')])).toEqual([
+      'ReplicationGroupId',
+    ]);
+  });
+
+  it('prints the plan line without repeating the identity', async () => {
+    await runDrift(['--revert', '--dry-run']);
+    expect(stdout).toContain(`  ⊘ Assoc (${TYPE}): NOT reverted — ${REASON}, so reverting it`);
+    expect(stdout).not.toContain(`${TYPE} (Assoc) cannot be updated in place`);
   });
 });
