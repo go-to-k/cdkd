@@ -236,8 +236,39 @@ if [ "${ENC_CLEAN}" != "1" ]; then
   cat "${DRIFT_JSON}" >&2
   exit 1
 fi
-rm -f "${DRIFT_JSON}"
 echo "    OK: EncryptedVpc reads back drift-clean (issue #5633)"
+
+# go-to-k/cdkd#7980: the two routes' ids keep the template's non-canonical
+# destination while EC2 holds the canonical one (the premise), and drift
+# reads each back CLEAN (it reported them deleted: an exact id match).
+for pair in "NonCanonicalRouteV4|10.99.0.5/24|10.99.0.0/24|DestinationCidrBlock" \
+  "NonCanonicalRouteV6|2001:DB8:0:0::5/64|2001:db8::/64|DestinationIpv6CidrBlock"; do
+  IFS='|' read -r ROUTE_LID ROUTE_SPELLED ROUTE_HELD ROUTE_KEY <<<"${pair}"
+  ROUTE_ID=$(physical_id "${ROUTE_LID}")
+  ROUTE_RTB="${ROUTE_ID%%|*}"
+  if [ "${ROUTE_ID}" != "${ROUTE_RTB}|${ROUTE_SPELLED}" ]; then
+    echo "FAIL: ${ROUTE_LID} physical id is '${ROUTE_ID}', expected '<rtb>|${ROUTE_SPELLED}' (issue #7980 premise)" >&2
+    exit 1
+  fi
+  ROUTE_LIVE=$(aws ec2 describe-route-tables --route-table-ids "${ROUTE_RTB}" --region "${REGION}" \
+    --query "length(RouteTables[0].Routes[?${ROUTE_KEY}=='${ROUTE_HELD}' && Origin=='CreateRoute'])" \
+    --output text 2>&1) || {
+    echo "FAIL: describe-route-tables ${ROUTE_RTB} failed: ${ROUTE_LIVE} (issue #7980)" >&2
+    exit 1
+  }
+  if [ "${ROUTE_LIVE}" != "1" ]; then
+    echo "FAIL: ${ROUTE_RTB} holds ${ROUTE_LIVE} CreateRoute route(s) at ${ROUTE_HELD}, expected 1 (issue #7980 premise)" >&2
+    exit 1
+  fi
+  ROUTE_CLEAN=$(jq --arg id "${ROUTE_LID}" '[.[].clean[] | select(.logicalId == $id)] | length' "${DRIFT_JSON}") || ROUTE_CLEAN="?"
+  if [ "${ROUTE_CLEAN}" != "1" ]; then
+    echo "FAIL: ${ROUTE_LID} (${ROUTE_SPELLED}, held as ${ROUTE_HELD}) is not drift-clean right after the deploy (clean=${ROUTE_CLEAN} rc=${DRIFT_RC}) (issue #7980):" >&2
+    cat "${DRIFT_JSON}" >&2
+    exit 1
+  fi
+  echo "    OK: ${ROUTE_LID} spelled ${ROUTE_SPELLED}, held as ${ROUTE_HELD}, reads back drift-clean (issue #7980)"
+done
+rm -f "${DRIFT_JSON}"
 
 # Issue #1160 baseline: the private zone is associated with the main VPC
 # only, so an association still there after the removal is the keep.

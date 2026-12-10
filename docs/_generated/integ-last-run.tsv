@@ -172,7 +172,7 @@ drift-revert-events-connection-basic	2026-11-29T11:24:24Z	PASS	117	verify.sh	rc 
 drift-revert-firehose	2026-12-05T08:15:27Z	PASS	757	verify.sh	PR #7738 sha 6a272291c (#7734); rc=0, orph clean
 drift-revert-nested-write-only	2026-11-29T14:32:58Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-readback-placeholders	2026-11-29T10:53:38Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-revert-vpc	2026-12-03T10:18:48Z	PASS	411	verify.sh	rc ok, orph clean, #7635 @ebaa119fd
+drift-revert-vpc	2026-12-10T06:49:08Z	PASS	434	verify.sh	rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-sg-sibling-rules	2026-12-03T06:01:48Z	PASS	406	verify.sh	rc ok, orph clean; #7620 baseline on create + no-change redeploy arm
 drift-sns-sibling-subscription	2026-11-29T11:05:56Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -202,7 +202,7 @@ ec2-instance-volume-attachment-drift	2026-11-29T11:08:03Z	PASS	198	verify.sh	rc 
 ec2-route-targets	2026-11-30T06:42:37Z	PASS	942	verify.sh	rc ok, orph clean, Phase 1a #7356 drift --revert TGW route
 ec2-sg-source-group-name	2026-11-29T12:57:59Z	PASS	58	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-vpc	2026-12-03T20:39:39Z	PASS	196	verify.sh	rc ok, orph clean; #7656 NACL create path
+ec2-vpc	2026-12-10T06:49:08Z	PASS	240	verify.sh	rc ok, orph clean, non-canonical routes #7980
 ec2-vpc-endpoint	2026-12-08T13:12:46Z	PASS	486	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
 ec2-vpc-ipam	2026-11-29T07:19:10Z	PASS	2874	verify.sh	rc ok, orph clean; #7208 full sweep
 ecr	2026-12-03T10:42:06Z	PASS	80	standard	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)

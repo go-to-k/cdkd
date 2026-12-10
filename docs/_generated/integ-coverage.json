@@ -3285,6 +3285,7 @@
           "literal"
         ],
         "ec2-vpc": [
+          "l1",
           "l2"
         ],
         "ec2-vpc-endpoint": [

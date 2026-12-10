@@ -12,6 +12,7 @@ import {
   isEc2NotFoundCode,
 } from './common.js';
 import { narrowRouteDestinations } from './network-support.js';
+import { alignCidrSpellings } from './cidr-spelling.js';
 import {
   canonicalizeSgInlineRuleProtocols,
   canonicalizeSgRuleProtocol,
@@ -128,6 +129,9 @@ export async function canonicalizeDriftPair(
     }
     return { baseline, aws };
   }
+  // go-to-k/cdkd#7980: EC2 reports a CIDR in its own spelling, the baseline
+  // can hold the template's (a record with no observed capture).
+  const alignedAws = alignCidrSpellings(resourceType, baseline, aws);
   const key = 'Ipv6CidrBlock';
   if (resourceType === 'AWS::EC2::Subnet') {
     const old = baseline[key];
@@ -138,10 +142,10 @@ export async function canonicalizeDriftPair(
       typeof live === 'string' &&
       canonical === canonicalizeIpv6Cidr(live)
     ) {
-      return { baseline: { ...baseline, [key]: live }, aws };
+      return { baseline: { ...baseline, [key]: live }, aws: alignedAws };
     }
   }
-  return { baseline, aws };
+  return { baseline, aws: alignedAws };
 }
 
 export function canonicalizeUnsettledProperties(

@@ -32,6 +32,7 @@ import {
   routeTargetParams,
 } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { sameCidrSpelling } from './cidr-spelling.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
 
 // ─── AWS::EC2::RouteTable ─────────────────────────────────────────
@@ -444,7 +445,7 @@ export async function updateRoute(
     usedDestinationKey !== undefined &&
     typeof routeTableId === 'string' &&
     typeof destination === 'string' &&
-    `${routeTableId}|${destination}` === physicalId
+    routeIdNames(physicalId, routeTableId, destination)
   ) {
     // Only the two state-borne callers get here with more than one
     // destination (the template path refused above). They keep the
@@ -774,3 +775,18 @@ export const routeMethods = {
   updateSubnetRouteTableAssociation,
   deleteSubnetRouteTableAssociation,
 };
+
+/**
+ * Whether `<routeTableId>|<destination>` names the route the bag does: the
+ * same table, and the same network however either side spells it (EC2 acts on
+ * the stored route for any spelling, go-to-k/cdkd#7980).
+ */
+function routeIdNames(physicalId: string, routeTableId: string, destination: string): boolean {
+  const [idTable, idDestination, ...rest] = physicalId.split('|');
+  return (
+    rest.length === 0 &&
+    idTable === routeTableId &&
+    idDestination !== undefined &&
+    sameCidrSpelling(idDestination, destination)
+  );
+}
