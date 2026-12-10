@@ -111,7 +111,7 @@ describe('CloudFrontDistributionProvider delegators hand each argument to the mo
 
   it('covers every class method and every companion export, once each', () => {
     const methods = Object.getOwnPropertyNames(CloudFrontDistributionProvider.prototype).filter(
-      (name) => name !== 'constructor'
+      (name) => name !== 'constructor' && name !== 'readResourceAbsence' // go-to-k/cdkd#7977: kept on the class
     );
     expect([...methods].sort()).toEqual(CASES.map(([, method]) => method).sort());
     const exported = Object.entries(MODULES).flatMap(([mod, exports]) =>

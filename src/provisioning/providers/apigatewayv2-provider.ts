@@ -88,6 +88,7 @@ import {
   toCfnResponseParameters,
   mirrorDeclaredResponsePairs,
 } from './apigatewayv2/response-parameters.js';
+import { readApiGatewayV2Absence } from './apigatewayv2/absence.js';
 import type { TagChange } from './apigatewayv2/shared.js';
 
 export { resetApiGatewayV2CreateRetryStateForTests } from './apigatewayv2/shared.js';
@@ -533,6 +534,20 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readAuthorizer.call(this, physicalId, properties);
+  }
+
+  /** go-to-k/cdkd#7977: whether AWS holds nothing under an `AWS::ApiGatewayV2::Api` id. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readApiGatewayV2Absence(
+      this.getClient(),
+      physicalId,
+      resourceType,
+      context.expectedRegion
+    );
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

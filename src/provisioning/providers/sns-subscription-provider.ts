@@ -29,6 +29,7 @@ import {
   wireAttributeValue,
 } from './sns-subscription/attribute-plan.js';
 import { confirmTopicMembership } from './sns-subscription/topic-membership.js';
+import { readSubscriptionAbsence } from './sns-subscription/absence.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import type {
   CreateContext,
@@ -970,6 +971,15 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       return { physicalId: input.knownPhysicalId, attributes: {} };
     }
     return null;
+  }
+
+  /** go-to-k/cdkd#7977: see `readSubscriptionAbsence`. */
+  readResourceAbsence(
+    id: string,
+    type: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readSubscriptionAbsence(this.snsClient, id, type, context.expectedRegion);
   }
 }
 

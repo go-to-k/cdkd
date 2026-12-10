@@ -56,6 +56,7 @@ import {
   buildCrawlerCommonFields,
   toCfnCrawlerTargets,
 } from './crawler-targets.js';
+import { crawlerReadResourceAbsence } from './absence.js';
 
 /**
  * Crawler properties whose REMOVAL from the template cdkd leaves in place
@@ -588,4 +589,8 @@ export async function crawlerImport(
   }
 }
 
-export const crawlerMethods = { stopCrawlerAndWait, refuseCreate: crawlerCreatePreflight };
+export const crawlerMethods = {
+  stopCrawlerAndWait,
+  refuseCreate: crawlerCreatePreflight,
+  readResourceAbsence: crawlerReadResourceAbsence,
+};

@@ -87,6 +87,7 @@ import {
   readCurrentState,
   getDriftUnknownPaths,
   importImpl,
+  readResourceAbsence,
 } from './firehose/read-state.js';
 import {
   canonicalizeDisabledExtendedS3Blocks,
@@ -482,6 +483,15 @@ export class FirehoseProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties);
+  }
+
+  /** go-to-k/cdkd#7977: whether the journaled orphan `physicalId` is gone from AWS. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readResourceAbsence.call(this, physicalId, resourceType, context);
   }
 
   getDriftUnknownPaths(): string[] {

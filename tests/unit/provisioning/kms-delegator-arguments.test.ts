@@ -97,8 +97,8 @@ describe('KMSProvider delegators hand every argument to the moved body', () => {
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(KMSProvider.prototype).length).toBe(
       // constructor, wrapCaughtError, getClient, getCreateClient, create,
-      // update, delete, readCurrentState, getDriftUnknownPaths
-      own.length + 9
+      // update, delete, readCurrentState, getDriftUnknownPaths, readResourceAbsence
+      own.length + 10
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

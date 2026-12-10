@@ -22,6 +22,7 @@ import {
   mapHttpEndpointDescriptionToCfn,
 } from './describe-to-cfn.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 
 /**
  * Adopt an existing Kinesis Firehose delivery stream into cdkd state.
@@ -303,4 +304,35 @@ export async function importImpl(
   // DescribeStackResources or the template's physical-name property; a
   // delivery stream reaching here needs an explicit `--resource` override.
   return null;
+}
+
+/**
+ * go-to-k/cdkd#7977: whether no delivery stream is named `physicalId` in the
+ * stack's region. A stream still `DELETING` is returned, so it reads as present.
+ */
+export function readResourceAbsence(
+  this: FirehoseProvider,
+  physicalId: string,
+  resourceType: string,
+  context: { expectedRegion: string }
+): Promise<boolean | undefined> {
+  if (
+    resourceType !== 'AWS::KinesisFirehose::DeliveryStream' ||
+    !physicalId ||
+    physicalId.startsWith('arn:')
+  ) {
+    return Promise.resolve(undefined);
+  }
+  const client = this.getClient();
+  return readAbsenceInRegion(
+    client,
+    context.expectedRegion,
+    async () => {
+      const resp = await client.send(
+        new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId })
+      );
+      return resp.DeliveryStreamDescription?.DeliveryStreamName === physicalId ? false : undefined;
+    },
+    (error) => errorNamed(error, 'ResourceNotFoundException')
+  );
 }

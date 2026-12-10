@@ -8,6 +8,8 @@ import {
   type CreateArchiveCommandInput,
   type UpdateArchiveCommandInput,
 } from '@aws-sdk/client-eventbridge';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-text.js';
@@ -639,6 +641,22 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
       new DescribeArchiveCommand({ ArchiveName: physicalId })
     );
     return resp.ArchiveArn;
+  }
+
+  /** go-to-k/cdkd#7977: whether no archive is named `physicalId`. */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Events::Archive') return undefined;
+    if (!/^[.\-_A-Za-z0-9]+$/.test(physicalId)) return undefined;
+    const client = this.eventBridgeClient;
+    const probe = async (): Promise<boolean | undefined> => {
+      const resp = await client.send(new DescribeArchiveCommand({ ArchiveName: physicalId }));
+      return resp.ArchiveName === physicalId ? false : undefined;
+    };
+    return readAbsenceInRegion(client, context.expectedRegion, probe, isResourceNotFound);
   }
 
   /**

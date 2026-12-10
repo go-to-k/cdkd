@@ -33,6 +33,7 @@ import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
 import { isS3BucketName, ownPolicyHolder } from '../s3-bucket-policy-helpers.js';
 import { OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
 import { settleBucketPolicyRead } from './s3-bucket-policy-own-write.js';
+import { readBucketPolicyAbsence } from './s3-bucket-policy-absence.js';
 import {
   IAM_UNIQUE_ID_RE,
   OAI_USER_ARN_RE,
@@ -731,6 +732,11 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     return operation === 'delete' && cause !== undefined && cause.name.includes('NotFound')
       ? markNotGone(stamped)
       : stamped;
+  }
+
+  /** go-to-k/cdkd#7977: see `readBucketPolicyAbsence`. */
+  readResourceAbsence(physicalId: string, resourceType: string): Promise<boolean | undefined> {
+    return readBucketPolicyAbsence(this.s3Client, physicalId, resourceType);
   }
 
   /**

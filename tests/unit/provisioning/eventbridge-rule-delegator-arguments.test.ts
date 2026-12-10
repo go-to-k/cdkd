@@ -77,8 +77,8 @@ describe('EventBridgeRuleProvider delegators hand every argument to the moved bo
       // toCfnEcsParameters, lowerCaseItemKeys, renameItemKeys, getAttribute,
       // readCurrentState, generatedCreateName, lookupNeedsResolvedProperties,
       // lookupNames, import, wrapCaughtError, extractRuleNameFromArn,
-      // busParamFromArn, extractBusNameFromArn
-      own.length + 17
+      // busParamFromArn, extractBusNameFromArn, readResourceAbsence
+      own.length + 18
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

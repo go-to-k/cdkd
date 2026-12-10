@@ -20,6 +20,8 @@ import {
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
 import { advancedSelectorsToCfn, trailAttributes } from './shared.js';
+import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
+import { arnInRegion } from '../orphan-absence-ids.js';
 
 /**
  * Adopt an existing CloudTrail trail into cdkd state.
@@ -326,4 +328,34 @@ export async function importImpl(
   // DescribeStackResources or the template's physical-name property; a trail
   // reaching here needs an explicit `--resource` override.
   return null;
+}
+
+/**
+ * go-to-k/cdkd#7977: whether the trail the ARN `physicalId` names is gone. Read
+ * only when the ARN's region (the trail's home region, where a multi-region or
+ * organization trail is read too) is the stack's; `TrailNotFoundException` is
+ * the only "absent".
+ */
+export function readResourceAbsence(
+  this: CloudTrailProvider,
+  physicalId: string,
+  resourceType: string,
+  context: { expectedRegion: string }
+): Promise<boolean | undefined> {
+  if (
+    resourceType !== 'AWS::CloudTrail::Trail' ||
+    !arnInRegion(physicalId, 'cloudtrail', context.expectedRegion, /^trail\/[^/]+$/)
+  ) {
+    return Promise.resolve(undefined);
+  }
+  const client = this.getClient();
+  return readAbsenceInRegion(
+    client,
+    context.expectedRegion,
+    async () => {
+      const resp = await client.send(new GetTrailCommand({ Name: physicalId }));
+      return resp.Trail?.TrailARN === physicalId ? false : undefined;
+    },
+    (error) => errorNamed(error, 'TrailNotFoundException')
+  );
 }

@@ -737,9 +737,9 @@ export class CloudControlProvider implements ResourceProvider {
   readResourceAbsence(
     identifier: string,
     resourceType: string,
-    expectedRegion: string
+    context: { expectedRegion: string }
   ): Promise<boolean | undefined> {
-    return readResourceAbsence.call(this, identifier, resourceType, expectedRegion);
+    return readResourceAbsence.call(this, identifier, resourceType, context.expectedRegion);
   }
 
   maskDeployedNonAttributeKeys(

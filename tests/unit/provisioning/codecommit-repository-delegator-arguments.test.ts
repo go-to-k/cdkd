@@ -60,6 +60,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['confirmDeleteTarget', del, 'confirmDeleteTarget', 5],
   ['proceedUnconfirmed', del, 'proceedUnconfirmed', 2],
   ['readCurrentState', readState, 'readCurrentState', 3],
+  ['readResourceAbsence', readState, 'readResourceAbsence', 3],
   ['import', readState, 'importImpl', 1],
 ];
 

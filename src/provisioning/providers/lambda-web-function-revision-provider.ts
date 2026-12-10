@@ -13,6 +13,8 @@ import {
   type GetWebFunctionRevisionResponse,
   type CreateWebFunctionRevisionResponse,
 } from '@aws-sdk/client-lambda-web';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../masked-retry-logger.js';
@@ -443,6 +445,32 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
       if (error instanceof ResourceNotFoundException) return null;
       throw error;
     }
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no revision has the ARN `physicalId`; the
+   * function is in the ARN, so its not-found counts.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::WebFunctionRevision') return undefined;
+    const parts = parseWebFunctionChildArn(physicalId, 'revision');
+    if (!parts || !arnInRegion(physicalId, 'lambda', context.expectedRegion, /^web-function\//)) {
+      return undefined;
+    }
+    const probe = async (): Promise<boolean | undefined> => {
+      const resp = await this.client.send(
+        new GetWebFunctionRevisionCommand({
+          functionName: parts.functionArn,
+          revisionId: physicalId,
+        })
+      );
+      return resp.revisionArn === physicalId ? false : undefined;
+    };
+    return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
   /**

@@ -12,6 +12,7 @@ import {
   type AlarmState,
 } from '@aws-sdk/client-lightsail';
 import { getLogger } from '../../utils/logger.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
@@ -570,5 +571,31 @@ export class LightsailAlarmProvider implements ResourceProvider {
 
   private isNotFound(err: unknown): boolean {
     return err instanceof Error && err.name === 'NotFoundException';
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no alarm has the name `physicalId`: `GetAlarms`
+   * for exactly that name answers NotFoundException or lists no alarm.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lightsail::Alarm') return undefined;
+    if (!/^[\w-]+$/.test(physicalId)) return undefined;
+    return readAbsenceInRegion(
+      this.getClient(),
+      context.expectedRegion,
+      async () => {
+        const { alarms } = await this.send('GetAlarms', physicalId, (client) =>
+          client.send(new GetAlarmsCommand({ alarmName: physicalId }))
+        );
+        if (!Array.isArray(alarms)) return undefined;
+        if (alarms.length === 0) return true;
+        return alarms.some((alarm) => alarm.name === physicalId) ? false : undefined;
+      },
+      (error) => this.isNotFound(error)
+    );
   }
 }

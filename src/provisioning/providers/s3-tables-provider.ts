@@ -20,6 +20,7 @@ import type {
 } from '../../types/resource.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import type { TablePartsResolution, CfnObject } from './s3-tables/shared.js';
+import { readS3TablesAbsence } from './s3-tables/absence.js';
 import {
   wrapCaughtError,
   getClient,
@@ -355,6 +356,15 @@ export class S3TablesProvider implements ResourceProvider {
     resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, logicalId, resourceType);
+  }
+
+  /** go-to-k/cdkd#7977: see `readS3TablesAbsence`. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readS3TablesAbsence.call(this, physicalId, resourceType, context.expectedRegion);
   }
 
   readTableBucketCurrentState(

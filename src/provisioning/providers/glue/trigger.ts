@@ -52,6 +52,7 @@ import {
   withoutReadbackPlaceholders,
 } from './shared.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+import { triggerReadResourceAbsence } from './absence.js';
 
 /**
  * go-to-k/cdkd#5487: the top-level keys `UpdateTrigger`'s `TriggerUpdate`
@@ -579,4 +580,8 @@ export async function triggerImport(
   }
 }
 
-export const triggerMethods = { waitForTriggerDeactivated, refuseCreate: triggerCreatePreflight };
+export const triggerMethods = {
+  waitForTriggerDeactivated,
+  refuseCreate: triggerCreatePreflight,
+  readResourceAbsence: triggerReadResourceAbsence,
+};

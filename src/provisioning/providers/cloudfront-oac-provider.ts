@@ -13,6 +13,7 @@ import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-cl
 import { withoutServerErrorRetries } from './ambiguous-create.js';
 import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import type {
   CreateContext,
   ResourceProvider,
@@ -451,6 +452,27 @@ export class CloudFrontOACProvider implements ResourceProvider {
       if (error instanceof NoSuchOriginAccessControl) return RESOURCE_NOT_FOUND;
       throw error;
     }
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `GetOriginAccessControl` on the id, gone on
+   * `NoSuchOriginAccessControl`. CloudFront is global: the id names one OAC from any region.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::CloudFront::OriginAccessControl') return undefined;
+    if (!/^[A-Z0-9]+$/.test(physicalId)) return undefined;
+    return readGlobalAbsence(
+      async () => {
+        const { OriginAccessControl } = await this.cloudFrontClient.send(
+          new GetOriginAccessControlCommand({ Id: physicalId })
+        );
+        return OriginAccessControl?.Id === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'NoSuchOriginAccessControl')
+    );
   }
 
   /**

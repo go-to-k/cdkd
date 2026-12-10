@@ -42,7 +42,7 @@ import {
 } from './codebuild/create.js';
 import { reconcileWebhook, applyVisibility, update } from './codebuild/update.js';
 import { deleteImpl } from './codebuild/delete.js';
-import { readCurrentState, importImpl } from './codebuild/read-state.js';
+import { readCurrentState, importImpl, readResourceAbsence } from './codebuild/read-state.js';
 import { canonicalizeDriftPair } from './codebuild/drift.js';
 
 /**
@@ -285,6 +285,15 @@ export class CodeBuildProvider implements ResourceProvider {
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties, context);
+  }
+
+  /** go-to-k/cdkd#7977: whether the journaled orphan `physicalId` is gone from AWS. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readResourceAbsence.call(this, physicalId, resourceType, context);
   }
 
   /** go-to-k/cdkd#6659: an absent `LogsConfig.S3Logs.EncryptionDisabled` is `false`. */

@@ -2,6 +2,7 @@ import {
   S3Client,
   DeleteBucketMetricsConfigurationCommand,
   DeleteBucketInventoryConfigurationCommand,
+  HeadBucketCommand,
 } from '@aws-sdk/client-s3';
 import { S3ControlClient } from '@aws-sdk/client-s3-control';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
@@ -12,6 +13,7 @@ import { getAwsClients } from '../../utils/aws-clients.js';
 import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import {
   markRedactedCause,
@@ -488,6 +490,28 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
     _resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return this.readState(physicalId);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `HeadBucket` on the `{name}--{az-id}--x-s3` name in the
+   * stack's region, gone on its 404 (`NotFound`, or `NoSuchBucket` from the session call).
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::S3Express::DirectoryBucket') return undefined;
+    if (!/^[a-z0-9][a-z0-9-]*--[a-z0-9-]+--x-s3$/.test(physicalId)) return undefined;
+    return readAbsenceInRegion(
+      this.s3Client,
+      context.expectedRegion,
+      async () => {
+        await this.s3Client.send(new HeadBucketCommand({ Bucket: physicalId }));
+        return false;
+      },
+      (error) => errorNamed(error, 'NotFound', 'NoSuchBucket')
+    );
   }
 
   readState(physicalId: string): Promise<Record<string, unknown> | ResourceNotFound> {

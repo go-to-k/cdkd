@@ -494,6 +494,26 @@ export interface ResourceProvider {
   ): Promise<string | ResourceNotFound | undefined>;
 
   /**
+   * go-to-k/cdkd#7975 / #7977: whether AWS holds nothing under
+   * `physicalId`, for a journaled orphan whose type needs an identity
+   * (`orphanDeleteNeedsIdentity`) when the provider has no
+   * {@link resourceIdentity}. `true` only on the service's own not-found
+   * answer for exactly that id form (a thrown not-found, or an exact-key
+   * query answered empty), asked through a client in `expectedRegion`;
+   * `false` when the resource is there. `undefined` for every doubt: a type
+   * or id form the provider does not read, a client in another region, a
+   * response naming something else. Other errors may throw; callers treat a
+   * throw as `undefined`. Read only by the orphan settle
+   * (`createdResourceStillThere`), never on an ordinary deploy or destroy.
+   * `src/provisioning/resource-absence.ts` holds the shared region guard.
+   */
+  readResourceAbsence?(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined>;
+
+  /**
    * go-to-k/cdkd#6621: who holds a replaced resource's old physical id, for
    * a type whose names are global and AWS-unminted (an S3 bucket). Read when
    * a deploy defers the old resource's delete (its `identity` is journaled)

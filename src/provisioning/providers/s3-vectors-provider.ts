@@ -16,6 +16,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { assertRegionMatch, holderRefusalMask, type DeleteContext } from '../region-check.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { normalizeAwsTagsToCfn } from '../import-helpers.js';
 import {
   planTagDiff,
@@ -835,6 +836,31 @@ export class S3VectorsProvider implements ResourceProvider {
     // DescribeStackResources or the template's physical-name property; a vector
     // bucket reaching here needs an explicit `--resource` override.
     return null;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `GetVectorBucket` on the bucket name in the stack's
+   * region, gone on `NotFoundException`.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::S3Vectors::VectorBucket') return undefined;
+    if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(physicalId)) return undefined;
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const { vectorBucket } = await client.send(
+          new GetVectorBucketCommand({ vectorBucketName: physicalId })
+        );
+        return vectorBucket?.vectorBucketName === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'NotFoundException')
+    );
   }
 
   private isNotFoundError(error: unknown): boolean {

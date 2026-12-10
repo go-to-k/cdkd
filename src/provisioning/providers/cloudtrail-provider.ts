@@ -21,7 +21,12 @@ import { wrapCaughtError, create, createPreflight } from './cloudtrail/core.js';
 import { update } from './cloudtrail/update.js';
 import { deleteImpl } from './cloudtrail/delete.js';
 import { applyTagDiff } from './cloudtrail/tags.js';
-import { readCurrentState, importImpl, readLiveForRecord } from './cloudtrail/read-state.js';
+import {
+  readCurrentState,
+  importImpl,
+  readLiveForRecord,
+  readResourceAbsence,
+} from './cloudtrail/read-state.js';
 
 /**
  * SDK Provider for AWS CloudTrail resources
@@ -255,6 +260,15 @@ export class CloudTrailProvider implements ResourceProvider {
     _resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
+  }
+
+  /** go-to-k/cdkd#7977: whether the journaled orphan `physicalId` is gone from AWS. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readResourceAbsence.call(this, physicalId, resourceType, context);
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

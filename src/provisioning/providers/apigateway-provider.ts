@@ -84,6 +84,7 @@ import {
   readCurrentStateMethod,
   importImpl,
 } from './apigateway/read-state.js';
+import { readApiGatewayAbsence } from './apigateway/absence.js';
 
 export { resetApiGatewayCreateRetryStateForTests, methodChildCalls } from './apigateway/shared.js';
 
@@ -744,5 +745,19 @@ export class ApiGatewayProvider implements ResourceProvider {
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
+  }
+
+  /** go-to-k/cdkd#7977: whether AWS holds nothing under a RestApi / Method id. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readApiGatewayAbsence(
+      this.apiGatewayClient,
+      physicalId,
+      resourceType,
+      context.expectedRegion
+    );
   }
 }

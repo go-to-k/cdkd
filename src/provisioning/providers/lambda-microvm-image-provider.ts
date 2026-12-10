@@ -17,6 +17,8 @@ import {
   type CpuConfiguration,
   type Resources,
 } from '@aws-sdk/client-lambda-microvms';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -535,6 +537,25 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       if (error instanceof ResourceNotFoundException) return null;
       throw error;
     }
+  }
+
+  /** go-to-k/cdkd#7977: whether no image has the ARN `physicalId` (a DELETING one is still there). */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::MicrovmImage') return undefined;
+    if (!arnInRegion(physicalId, 'lambda', context.expectedRegion, /^microvm-image:[^:/]+$/)) {
+      return undefined;
+    }
+    const probe = async (): Promise<boolean | undefined> => {
+      const resp = await this.client.send(
+        new GetMicrovmImageCommand({ imageIdentifier: physicalId })
+      );
+      return resp.imageArn === physicalId ? false : undefined;
+    };
+    return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
   /**

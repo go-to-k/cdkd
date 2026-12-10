@@ -15,6 +15,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { clearOnUpdateRemoval } from '../update-removal.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import type {
   ResourceImportInput,
   ResourceImportResult,
@@ -457,6 +458,34 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
   /** `DeletionProtectionCheck` is write-only: nothing reads it back. */
   getDriftUnknownPaths(): string[] {
     return ['DeletionProtectionCheck'];
+  }
+
+  /** go-to-k/cdkd#7977: whether AWS holds nothing under `<applicationId>|<environmentId>`. */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    const parts = physicalId.split('|');
+    if (resourceType !== 'AWS::AppConfig::Environment' || parts.length !== 2) return undefined;
+    const [applicationId = '', environmentId = ''] = parts;
+    if (!/^[A-Za-z0-9]+$/.test(applicationId) || !/^[A-Za-z0-9]+$/.test(environmentId)) {
+      return undefined;
+    }
+    // A ResourceNotFoundException names the environment or its application,
+    // both segments of the id.
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const env = await client.send(
+          new GetEnvironmentCommand({ ApplicationId: applicationId, EnvironmentId: environmentId })
+        );
+        return env.Id === environmentId && env.ApplicationId === applicationId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
   }
 
   /**

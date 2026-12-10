@@ -35,7 +35,7 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import {
   RESOURCE_IDENTITY_TIMEOUT_MS,
   createdResourceStillThere,
-  readCloudControlAbsence,
+  readOrphanAbsence,
 } from '../../../src/deployment/rollback-executor/orphan-identity.js';
 import {
   replayFailedOperations,
@@ -114,12 +114,24 @@ describe('createdResourceStillThere reads a Cloud Control orphan’s absence (go
   it('gone: GetResource answers ResourceNotFoundException in the stack’s region', async () => {
     send.mockRejectedValue(NOT_FOUND);
     expect(await createdResourceStillThere(warmPool(), ctxOf().ctx)).toBe('gone');
-    expect(getResourceCalls()).toEqual([{ TypeName: TYPE, Identifier: ASG_NAME }]);
+    // go-to-k/cdkd#7977: the not-found is confirmed by a second read.
+    expect(getResourceCalls()).toEqual([
+      { TypeName: TYPE, Identifier: ASG_NAME },
+      { TypeName: TYPE, Identifier: ASG_NAME },
+    ]);
   });
 
   it('gone after a throttle: the read is asked again', async () => {
     send.mockRejectedValueOnce(awsError('ThrottlingException')).mockRejectedValue(NOT_FOUND);
     expect(await createdResourceStillThere(warmPool(), ctxOf().ctx)).toBe('gone');
+    expect(getResourceCalls()).toHaveLength(3);
+  });
+
+  it('unproven when the confirming read finds the resource (go-to-k/cdkd#7977)', async () => {
+    send
+      .mockRejectedValueOnce(NOT_FOUND)
+      .mockResolvedValue({ ResourceDescription: { Identifier: ASG_NAME, Properties: '{}' } });
+    expect(await createdResourceStillThere(warmPool(), ctxOf().ctx)).toBe('unproven');
     expect(getResourceCalls()).toHaveLength(2);
   });
 
@@ -161,7 +173,7 @@ describe('createdResourceStillThere reads a Cloud Control orphan’s absence (go
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('asks nothing for an SDK-routed orphan, nor for a unique Cloud Control identifier', async () => {
+  it('asks Cloud Control nothing for an SDK-routed orphan (its id is not a Cloud Control identifier), nor for a unique one', async () => {
     send.mockRejectedValue(NOT_FOUND);
     const sdkOp = warmPool({ provisionedBy: 'sdk', resourceType: 'AWS::SQS::Queue' });
     expect(await createdResourceStillThere(sdkOp, ctxOf().ctx)).toBe('unproven');
@@ -175,9 +187,9 @@ describe('createdResourceStillThere reads a Cloud Control orphan’s absence (go
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       send.mockImplementation(() => new Promise<never>(() => {}));
-      const pending = readCloudControlAbsence(
+      const pending = readOrphanAbsence(
         ctxOf().ctx.providerRegistry,
-        { resourceType: TYPE, physicalId: ASG_NAME },
+        { resourceType: TYPE, physicalId: ASG_NAME, provisionedBy: 'cc-api' },
         REGION
       );
       await vi.advanceTimersByTimeAsync(RESOURCE_IDENTITY_TIMEOUT_MS);
@@ -191,7 +203,7 @@ describe('createdResourceStillThere reads a Cloud Control orphan’s absence (go
   it('answers RESOURCE_NOT_FOUND directly for a gone identifier', async () => {
     send.mockRejectedValue(NOT_FOUND);
     expect(
-      await readCloudControlAbsence(ctxOf().ctx.providerRegistry, { resourceType: TYPE, physicalId: ASG_NAME }, REGION)
+      await readOrphanAbsence(ctxOf().ctx.providerRegistry, { resourceType: TYPE, physicalId: ASG_NAME, provisionedBy: 'cc-api' }, REGION)
     ).toBe(RESOURCE_NOT_FOUND);
   });
 });

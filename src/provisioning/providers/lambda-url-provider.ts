@@ -8,6 +8,8 @@ import {
   type FunctionUrlAuthType,
   type InvokeMode,
 } from '@aws-sdk/client-lambda';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
 import { lambdaFunctionNameForMask } from '../../utils/lambda-function-name.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -781,5 +783,30 @@ export class LambdaUrlProvider implements ResourceProvider {
     if (cors['AllowCredentials'] !== undefined)
       config.AllowCredentials = cors['AllowCredentials'] as boolean;
     return config;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no URL is on the function ARN `physicalId`. Only
+   * the ARN `CreateFunctionUrlConfig` returns (qualified for an alias) is read:
+   * a name-form id can omit the `Qualifier` the URL was created on.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::Url') return undefined;
+    const fnArn = /^function:[A-Za-z0-9_-]+(?::[A-Za-z0-9$_-]+)?$/;
+    if (!arnInRegion(physicalId, 'lambda', context.expectedRegion, fnArn)) return undefined;
+    const probe = async (): Promise<boolean> => {
+      await this.lambdaClient.send(new GetFunctionUrlConfigCommand({ FunctionName: physicalId }));
+      return false;
+    };
+    return readAbsenceInRegion(
+      this.lambdaClient,
+      context.expectedRegion,
+      probe,
+      isResourceNotFound
+    );
   }
 }

@@ -19,6 +19,26 @@
 #      retention, no state record holds them, and the rollback journal carries
 #      each as a proven orphan whose identity is the ARN and creation time
 #      CloudWatch Logs reports for it now.
+#      The same role then deploys a second stack of the app,
+#      `CdkdLogsLogGroupFixForwardOrphanSns` (only in the app with
+#      WITH_SNS_ORPHAN=true; lib/sns-orphan-stack.ts), with `--no-rollback`:
+#      `SnsAnchor` (a log group) is created, then the CreateTopic of each of
+#      `SnsOrphan` and `SnsOrphanLive` succeeds, its DataProtectionPolicy's
+#      SetTopicAttributes is denied, and the provider's own DeleteTopic
+#      cleanup is denied too.
+#   2s. go-to-k/cdkd#7977, the SDK-route orphan with no identity. Asserted
+#      after the deploy: it failed, both topics exist with no data protection
+#      policy, the state holds `SnsAnchor` and neither topic, and the journal
+#      carries both as proven orphans (via sdk) with NO identity
+#      (`SNSTopicProvider` has no `resourceIdentity`). Only `SnsOrphan`'s
+#      topic is then deleted out of band, as cdkd's warning tells the user,
+#      and one `cdkd destroy` of that stack must settle it as already gone
+#      with no skip line for it (before #7977 it was skipped as "left in
+#      AWS"), while the CONTROL, `SnsOrphanLive`'s live topic, is still
+#      skipped and kept (nothing proves it is the one created), so the
+#      destroy exits exactly 2. The stack's state file and journal are
+#      removed either way (docs/cli-destroy-skipped.md); the kept topic is
+#      then deleted by ARN.
 #   2b. The re-used name: `OrphanC`'s log group is deleted and its name
 #      created again outside the stack, with a marker tag. Asserted: it
 #      reports another creation time (the premise the identity rests on). A
@@ -38,7 +58,9 @@
 #
 # Cost: a few empty log groups and one IAM role (free; nothing is logged).
 # On any failure, cleanup destroys the stack, deletes every log group this run
-# names and deletes the restricted role.
+# names and deletes the restricted role. Step 2's second stack adds two
+# never-published SNS topics, deleted in step 2s (cleanup deletes both by ARN,
+# destroys that stack and removes its rollback journal).
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -75,7 +97,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
+# An empty argument must never open the CLI's interactive prompt or a pager.
+export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 STACK="CdkdLogsLogGroupFixForwardOrphan"
+# go-to-k/cdkd#7977's stack (lib/sns-orphan-stack.ts), in the app only with
+# WITH_SNS_ORPHAN=true.
+SNS_STACK="CdkdLogsLogGroupFixForwardOrphanSns"
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/logs-loggroup-fix-forward-orphan"
@@ -93,6 +120,9 @@ STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+SNS_STATE_KEY="cdkd/${SNS_STACK}/${REGION}/state.json"
+SNS_JOURNAL_KEY="cdkd/${SNS_STACK}/${REGION}/rollback-journal.json"
+SNS_STATE_PREFIX="$(s3_stack_prefix "${SNS_STACK}" "${REGION}")"
 
 # The names the stack derives (lib/logs-loggroup-fix-forward-orphan-stack.ts).
 NAME_PREFIX="cdkd-lgffo-"
@@ -101,7 +131,16 @@ LG_A="cdkd-lgffo-a"
 LG_A_B="cdkd-lgffo-a-b"
 LG_C="cdkd-lgffo-c"
 LG_C_B="cdkd-lgffo-c-b"
-ALL_LOG_GROUPS=("${LG_BASE}" "${LG_A}" "${LG_A_B}" "${LG_C}" "${LG_C_B}")
+LG_SNS_ANCHOR="cdkd-lgffo-sns-anchor"
+ALL_LOG_GROUPS=("${LG_BASE}" "${LG_A}" "${LG_A_B}" "${LG_C}" "${LG_C_B}" "${LG_SNS_ANCHOR}")
+# lib/sns-orphan-stack.ts's topic (go-to-k/cdkd#7977).
+# `SnsOrphan`'s topic is deleted by hand in step 2s; `SnsOrphanLive`'s is the
+# control the destroy keeps.
+TOPIC_NAME="cdkd-lgffo-sns-orphan"
+TOPIC_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${TOPIC_NAME}"
+TOPIC_LIVE_NAME="cdkd-lgffo-sns-orphan-live"
+TOPIC_LIVE_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${TOPIC_LIVE_NAME}"
+ALL_TOPIC_ARNS=("${TOPIC_ARN}" "${TOPIC_LIVE_ARN}")
 
 DENY_ROLE="${STACK}-no-wire"
 DENY_POLICY_NAME="create-without-wiring"
@@ -156,6 +195,11 @@ delete_lg_by_name() { ( # usage: delete_lg_by_name <name>  (best-effort)
   aws logs delete-log-group --log-group-name "$1" >/dev/null 2>&1
   true
 ); }
+delete_topic_by_arn() { ( # usage: delete_topic_by_arn <arn>  (best-effort)
+  set +eu
+  aws sns delete-topic --topic-arn "$1" >/dev/null 2>&1
+  true
+); }
 delete_deny_role() { ( # usage: delete_deny_role
   set +eu
   aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" >/dev/null 2>&1
@@ -187,6 +231,30 @@ cleanup() {
     # From the fixture directory: a failure before the script's own `cd`
     # would otherwise synthesize whatever app the caller's cwd holds.
     (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
+    # go-to-k/cdkd#7977's stack: its topic (no record holds it) by ARN, then
+    # the stack (its anchor log group), with the token that puts it in the app.
+    for t in "${ALL_TOPIC_ARNS[@]}"; do
+      delete_topic_by_arn "${t}"
+    done
+    (cd "${TEST_DIR}" && env -u WITH_ORPHANS -u ORPHAN_FIX_FORWARD WITH_SNS_ORPHAN=true \
+      ${CLI} destroy "${SNS_STACK}" --state-bucket "${STATE_BUCKET}" --force)
+    SNS_TOPICS_GONE=1
+    for t in "${ALL_TOPIC_ARNS[@]}"; do
+      if ! ( gone_probe aws sns get-topic-attributes --topic-arn "${t}" ); then
+        SNS_TOPICS_GONE=""
+        echo "[verify] WARN: topic ${t} could not be confirmed deleted; delete it by hand" >&2
+      fi
+    done
+    # A journal a failed settle left would fail every later run's
+    # precondition. Removed only once both topics it records are proven gone
+    # (otherwise it is the record of what to delete); the noncurrent sweep
+    # below takes its versions.
+    if [ -n "${SNS_TOPICS_GONE}" ]; then
+      aws s3api delete-object --bucket "${STATE_BUCKET:-}" --key "${SNS_JOURNAL_KEY:-}" >/dev/null 2>&1 \
+        || echo "[verify] WARN: could not delete ${SNS_JOURNAL_KEY}; delete it by hand" >&2
+    else
+      echo "[verify] WARN: ${SNS_STACK}'s rollback journal ${SNS_JOURNAL_KEY} is kept (a topic it records may remain)" >&2
+    fi
     for g in "${ALL_LOG_GROUPS[@]}"; do
       delete_lg_by_name "${g}"
     done
@@ -201,6 +269,7 @@ cleanup() {
   # be the only record of what is still standing. The success path sweeps all.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
+    s3_purge_prefix_versions "${STATE_BUCKET:-}" "${SNS_STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
@@ -243,10 +312,19 @@ if [ -n "${PRE_LISTED}" ]; then
 fi
 assert_gone "precondition: role ${DENY_ROLE} already exists (left by an earlier run); delete it first" \
   aws iam get-role --role-name "${DENY_ROLE}"
+# go-to-k/cdkd#7977's stack: no record, journal or topic of an earlier run.
+assert_gone "precondition: a state record for ${SNS_STACK} already exists at ${SNS_STATE_KEY} (left by an earlier run); destroy it first (WITH_SNS_ORPHAN=true)" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${SNS_STATE_KEY}"
+assert_gone "precondition: a rollback journal for ${SNS_STACK} already exists at ${SNS_JOURNAL_KEY} (left by an earlier run); delete what it records, then the journal, first" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${SNS_JOURNAL_KEY}"
+for t in "${ALL_TOPIC_ARNS[@]}"; do
+  assert_gone "precondition: topic ${t} already exists (left by an earlier run); delete it first" \
+    aws sns get-topic-attributes --topic-arn "${t}"
+done
 CLEANUP_ARMED=1
 
 echo "[verify] step 1: baseline deploy (BaseLogGroup)"
-env -u WITH_ORPHANS -u ORPHAN_FIX_FORWARD ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
+env -u WITH_ORPHANS -u ORPHAN_FIX_FORWARD -u WITH_SNS_ORPHAN ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
 if ! lg_exists "${LG_BASE}"; then
   echo "[verify] FAIL: ${LG_BASE} does not read back after step 1" >&2
   exit 1
@@ -271,7 +349,17 @@ TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Stat
 # from. No statement allows a credential, a PassRole or an IAM write.
 # sts:AssumeRole is denied everywhere: nothing this session runs assumes a
 # role (cdkd is run without --role-arn).
-DENY_POLICY="$(node -e 'const [bucket,stack,acct,region]=process.argv.slice(1);const lg=`arn:aws:logs:${region}:${acct}:log-group:cdkd-lgffo-*`;process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["logs:CreateLogGroup","logs:ListTagsForResource","logs:ListTagsLogGroup","logs:GetDataProtectionPolicy","logs:DescribeIndexPolicies"],Resource:lg},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","logs:DescribeLogGroups","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:["logs:PutRetentionPolicy","logs:DeleteRetentionPolicy","logs:DeleteLogGroup","logs:PutLogGroupDeletionProtection"],Resource:lg},{Effect:"Deny",Action:["iam:PassRole","sts:AssumeRole"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}" "${REGION}")"
+# go-to-k/cdkd#7977's stack (${SNS_STACK}) gets the same S3 verbs on its own
+# state prefix. On this run's topics (`cdkd-lgffo-*`) the role may CreateTopic
+# (TagResource beside it, for a create that sends Tags), GetTopicAttributes
+# (`topicHeldBefore`'s read before CreateTopic) and read tags and the data
+# protection policy; sns:ListTopics takes no topic, so it is `*`.
+# SetTopicAttributes (the DataProtectionPolicy write after CreateTopic,
+# src/provisioning/providers/sns-topic/create.ts) and PutDataProtectionPolicy
+# are denied, so the CREATE fails after SNS made the topic; DeleteTopic is
+# denied, so the provider's own cleanup cannot remove it; Subscribe is denied
+# (the stack declares no subscription).
+DENY_POLICY="$(node -e 'const [bucket,stack,acct,region,snsStack]=process.argv.slice(1);const lg=`arn:aws:logs:${region}:${acct}:log-group:cdkd-lgffo-*`;const topic=`arn:aws:sns:${region}:${acct}:cdkd-lgffo-*`;process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:[`arn:aws:s3:::${bucket}/cdkd/${stack}/*`,`arn:aws:s3:::${bucket}/cdkd/${snsStack}/*`]},{Effect:"Allow",Action:["logs:CreateLogGroup","logs:ListTagsForResource","logs:ListTagsLogGroup","logs:GetDataProtectionPolicy","logs:DescribeIndexPolicies"],Resource:lg},{Effect:"Allow",Action:["sns:CreateTopic","sns:TagResource","sns:GetTopicAttributes","sns:ListTagsForResource","sns:GetDataProtectionPolicy"],Resource:topic},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","logs:DescribeLogGroups","sns:ListTopics","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:["logs:PutRetentionPolicy","logs:DeleteRetentionPolicy","logs:DeleteLogGroup","logs:PutLogGroupDeletionProtection"],Resource:lg},{Effect:"Deny",Action:["sns:SetTopicAttributes","sns:PutDataProtectionPolicy","sns:DeleteTopic","sns:Subscribe"],Resource:topic},{Effect:"Deny",Action:["iam:PassRole","sts:AssumeRole"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}" "${REGION}" "${SNS_STACK}")"
 # Armed BEFORE the create: an interrupt between a successful create-role and
 # the flag would otherwise leave the role behind. The precondition above
 # proved the name absent, so the cleanup's best-effort delete (a NoSuchEntity
@@ -370,6 +458,22 @@ if [ -z "${ALLOW_PROBE}" ]; then
   echo "[verify] FAIL: precondition -- ${DENY_ROLE} could not list ${LG_BASE} within 2 minutes" >&2
   exit 1
 fi
+# go-to-k/cdkd#7977: the SNS deny binds too (same inline policy). IAM answers
+# before SNS reads the topic, so the probe on the not-yet-created topic reads
+# the explicit deny; no statement allows DeleteTopic, so it can never delete.
+SNS_DENY_PROBE=""
+for _ in $(seq 1 24); do
+  if SNS_DENY_PROBE="$(as_deny_role aws sns delete-topic --topic-arn "${TOPIC_ARN}" 2>&1)"; then
+    SNS_DENY_PROBE=""
+  elif grep -qi 'explicit deny' <<<"${SNS_DENY_PROBE}"; then
+    break
+  fi
+  sleep 5
+done
+if ! grep -qi 'explicit deny' <<<"${SNS_DENY_PROBE}"; then
+  echo "[verify] FAIL: precondition -- ${DENY_ROLE}'s explicit deny on sns:DeleteTopic never bound within 2 minutes (last answer: ${SNS_DENY_PROBE:-<allowed>})" >&2
+  exit 1
+fi
 
 echo "[verify] step 2: --no-rollback deploy as ${DENY_ROLE}: every orphan CREATE fails after CloudWatch Logs made the log group"
 set +e
@@ -378,6 +482,13 @@ as_deny_role env -u ORPHAN_FIX_FORWARD WITH_ORPHANS=true ${CLI} deploy "${STACK}
 INJECT_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/inject.log" || true
+echo "[verify] step 2: --no-rollback deploy of ${SNS_STACK} as ${DENY_ROLE}: each topic's CREATE fails after SNS made the topic (go-to-k/cdkd#7977)"
+set +e
+as_deny_role env -u WITH_ORPHANS -u ORPHAN_FIX_FORWARD WITH_SNS_ORPHAN=true ${CLI} deploy "${SNS_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --no-rollback > "${LOG_DIR}/sns-inject.log" 2>&1
+SNS_INJECT_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/sns-inject.log" || true
 # The role is not needed again, nor are its live credentials. Still flagged
 # until confirmed gone, so a failure here leaves cleanup to retry the delete.
 unset DENY_AK DENY_SK DENY_ST
@@ -470,6 +581,138 @@ C_TOKEN="$(lg_token "${LG_C}")" || { echo "[verify] FAIL: DescribeLogGroups answ
 assert_journaled OrphanA "${LG_A}" "${A_TOKEN}"
 assert_journaled OrphanC "${LG_C}" "${C_TOKEN}"
 echo "[verify] step 2 ok: two log groups are in AWS, journaled with their identities (${A_TOKEN} ${C_TOKEN}), with no state record"
+
+echo "[verify] step 2s: ${SNS_STACK}'s failed CREATEs left ${TOPIC_NAME} and ${TOPIC_LIVE_NAME}, journaled with no identity (go-to-k/cdkd#7977)"
+if [ "${SNS_INJECT_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: step 2s -- the --no-rollback deploy of ${SNS_STACK} as ${DENY_ROLE} unexpectedly SUCCEEDED" >&2
+  exit 1
+fi
+SNS_INJECT_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/sns-inject.log" | tr '\n' ' ' | tr -s ' ')"
+SNS_STATE_2="$(aws s3 cp "s3://${STATE_BUCKET}/${SNS_STATE_KEY}" -)"
+if [ "$(printf '%s' "${SNS_STATE_2}" | jq -r '.resources.SnsAnchor.physicalId // "<absent>"')" != "${LG_SNS_ANCHOR}" ]; then
+  echo "[verify] FAIL: step 2s -- ${SNS_STACK}'s state does not record SnsAnchor as ${LG_SNS_ANCHOR} (the CREATE before the topics' must have completed)" >&2
+  exit 1
+fi
+# The journal carries each topic as a proven orphan with NO identity: the
+# provider has no `resourceIdentity`, which is go-to-k/cdkd#7977's premise
+# (the settle can only ask whether the topic is gone).
+SNS_JOURNAL_2="$(aws s3 cp "s3://${STATE_BUCKET}/${SNS_JOURNAL_KEY}" -)"
+# usage: assert_sns_orphan <logicalId> <topic arn>
+assert_sns_orphan() {
+  local lid="$1" arn="$2" dpp op
+  if gone_probe aws sns get-topic-attributes --topic-arn "${arn}"; then
+    echo "[verify] FAIL: step 2s -- topic ${arn} (${lid}) does not exist after the failed deploy: its CREATE failed before CreateTopic returned (output above)" >&2
+    exit 1
+  fi
+  # The premise of the injection, from AWS's own answer: the denied
+  # SetTopicAttributes left no data protection policy on the topic.
+  if ! dpp="$(aws sns get-data-protection-policy --resource-arn "${arn}" --query DataProtectionPolicy --output text 2>"${LOG_DIR}/dpp-err")"; then
+    echo "[verify] FAIL: step 2s -- GetDataProtectionPolicy on ${arn} failed: $(tail -3 "${LOG_DIR}/dpp-err" 2>/dev/null | tr '\n' ' ')" >&2
+    exit 1
+  fi
+  if [ -n "${dpp}" ] && [ "${dpp}" != "None" ]; then
+    echo "[verify] FAIL: step 2s -- topic ${arn} (${lid}) carries a data protection policy (expected none: its CREATE must fail on the denied SetTopicAttributes)" >&2
+    exit 1
+  fi
+  # The deploy's own account: the provider's cleanup DeleteTopic was refused
+  # (create.ts's warning, the branch that marks the topic made before the
+  # failure). The ` (` keeps SnsOrphan from matching SnsOrphanLive's line.
+  if ! grep -qF "Failed to clean up partially-created SNS topic ${lid} (" <<<"${SNS_INJECT_FLAT}"; then
+    echo "[verify] FAIL: step 2s -- the deploy of ${SNS_STACK} did not report ${lid}'s refused cleanup (output above)" >&2
+    exit 1
+  fi
+  if [ "$(printf '%s' "${SNS_STATE_2}" | jq --arg l "${lid}" '.resources | has($l)')" != "false" ]; then
+    echo "[verify] FAIL: step 2s -- ${SNS_STACK}'s state records ${lid} (expected no record for a CREATE that threw)" >&2
+    exit 1
+  fi
+  op="$(printf '%s' "${SNS_JOURNAL_2}" | jq -c --arg l "${lid}" '[.segments[-1].failedOperations[]? | select(.logicalId == $l)] | first // empty')" \
+    || { echo "[verify] FAIL: step 2s -- could not read ${lid} from ${SNS_STACK}'s rollback journal" >&2; exit 1; }
+  if [ -z "${op}" ] \
+    || [ "$(printf '%s' "${op}" | jq -r '.physicalId // "<absent>"')" != "${arn}" ] \
+    || [ "$(printf '%s' "${op}" | jq -r '.physicalIdRecoveredFromError // "<absent>"')" != "true" ] \
+    || [ "$(printf '%s' "${op}" | jq -r '.provisionedBy // "<absent>"')" != "sdk" ] \
+    || [ "$(printf '%s' "${op}" | jq -r '.createdResourceIdentity // "<absent>"')" != "<absent>" ]; then
+    echo "[verify] FAIL: step 2s -- the journal does not carry ${lid}'s proven id ${arn} (via sdk) with no identity (op: ${op:-<none>})" >&2
+    exit 1
+  fi
+}
+assert_sns_orphan SnsOrphan "${TOPIC_ARN}"
+assert_sns_orphan SnsOrphanLive "${TOPIC_LIVE_ARN}"
+# What cdkd's warning tells the user to do, for SnsOrphan's topic only:
+# delete it by hand. SnsOrphanLive's stays, the control.
+aws sns delete-topic --topic-arn "${TOPIC_ARN}"
+for _ in $(seq 1 12); do
+  if gone_probe aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}"; then break; fi
+  sleep 5
+done
+# The read cdkd's settle makes (`SNSTopicProvider.readResourceAbsence`).
+assert_gone "step 2s -- topic ${TOPIC_ARN} still exists a minute after its delete" \
+  aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}"
+set +e
+env -u WITH_ORPHANS -u ORPHAN_FIX_FORWARD WITH_SNS_ORPHAN=true ${CLI} destroy "${SNS_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/sns-destroy.log" 2>&1
+SNS_DESTROY_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/sns-destroy.log" || true
+SNS_DESTROY_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/sns-destroy.log" | tr '\n' ' ' | tr -s ' ')"
+# The pre-fix RED discriminator: SnsOrphan's topic is gone, so nothing may
+# skip it as "left in AWS" (the ` (` keeps it from matching SnsOrphanLive).
+if grep -qF "Skipping failed CREATE of SnsOrphan (" <<<"${SNS_DESTROY_FLAT}" \
+  || grep -qF "SnsOrphan (AWS::SNS::Topic), which a failed deploy" <<<"${SNS_DESTROY_FLAT}"; then
+  echo "[verify] FAIL: step 2s -- the destroy skipped SnsOrphan's failed CREATE as left in AWS although ${TOPIC_NAME} is gone (go-to-k/cdkd#7977: an SDK orphan with no identity must be settled by an absence read; output above)" >&2
+  exit 1
+fi
+if ! grep -qF "partially-created SnsOrphan (AWS::SNS::Topic) is already gone" <<<"${SNS_DESTROY_FLAT}"; then
+  echo "[verify] FAIL: step 2s -- the destroy did not settle SnsOrphan as already gone (no 'partially-created SnsOrphan (AWS::SNS::Topic) is already gone' in the output; go-to-k/cdkd#7977)" >&2
+  exit 1
+fi
+# The CONTROL: SnsOrphanLive's topic is still there, so its orphan is kept as
+# unproven. Its skip line is also the sentinel for the SnsOrphan negatives
+# above: two independent markers on that line (the head and the
+# no-identity clause), so a reword fails here instead of letting a skip of
+# SnsOrphan pass unseen.
+if ! grep -qF "Skipping failed CREATE of SnsOrphanLive (AWS::SNS::Topic)" <<<"${SNS_DESTROY_FLAT}"; then
+  if grep -qF "the journal recorded no identity for it" <<<"${SNS_DESTROY_FLAT}"; then
+    echo "[verify] FAIL: step 2s -- the destroy's no-identity keep clause is present but no 'Skipping failed CREATE of SnsOrphanLive (AWS::SNS::Topic)' head: the skip line's wording changed, update the SnsOrphan checks above (output above)" >&2
+  else
+    echo "[verify] FAIL: step 2s -- the destroy did not keep SnsOrphanLive's live topic with a skip (the control: a topic still there is not proven to be the one created, so it must not be settled or deleted; output above)" >&2
+  fi
+  exit 1
+fi
+if ! grep -qF "the journal recorded no identity for it" <<<"${SNS_DESTROY_FLAT}"; then
+  echo "[verify] FAIL: step 2s -- SnsOrphanLive's skip line lacks the no-identity clause ('the journal recorded no identity for it'): the keep reason's wording changed, re-check the SnsOrphan checks above (output above)" >&2
+  exit 1
+fi
+if gone_probe aws sns get-topic-attributes --topic-arn "${TOPIC_LIVE_ARN}"; then
+  echo "[verify] FAIL: step 2s -- the destroy deleted SnsOrphanLive's topic ${TOPIC_LIVE_ARN} (the control: nothing proves it is the one created, so it must be kept)" >&2
+  exit 1
+fi
+# 2: the kept SnsOrphanLive counts as unaddressed. 0 would mean the control
+# was settled too; anything else is a failed destroy.
+if [ "${SNS_DESTROY_RC}" -ne 2 ]; then
+  echo "[verify] FAIL: step 2s -- the destroy of ${SNS_STACK} exited ${SNS_DESTROY_RC} (expected exactly 2: SnsOrphanLive kept, SnsOrphan settled as gone -- go-to-k/cdkd#7977; output above)" >&2
+  exit 1
+fi
+if ! lg_gone_eventually "${LG_SNS_ANCHOR}"; then
+  echo "[verify] FAIL: step 2s -- ${SNS_STACK}'s SnsAnchor log group ${LG_SNS_ANCHOR} still exists after destroy" >&2
+  exit 1
+fi
+# Removed even with the kept skip (docs/cli-destroy-skipped.md).
+assert_gone "step 2s -- the destroy kept ${SNS_STACK}'s rollback journal (expected it removed: SnsOrphan settled as gone, SnsOrphanLive warned about)" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${SNS_JOURNAL_KEY}"
+assert_gone "step 2s -- ${SNS_STACK}'s state file ${SNS_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${SNS_STATE_KEY}"
+assert_gone "step 2s -- topic ${TOPIC_ARN} exists after the destroy" \
+  aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}"
+# The kept control is this run's: deleted by ARN.
+aws sns delete-topic --topic-arn "${TOPIC_LIVE_ARN}"
+for _ in $(seq 1 12); do
+  if gone_probe aws sns get-topic-attributes --topic-arn "${TOPIC_LIVE_ARN}"; then break; fi
+  sleep 5
+done
+assert_gone "step 2s -- topic ${TOPIC_LIVE_ARN} still exists a minute after its delete" \
+  aws sns get-topic-attributes --topic-arn "${TOPIC_LIVE_ARN}"
+echo "[verify] step 2s ok: the destroy settled the hand-deleted SnsOrphan as gone, kept the live SnsOrphanLive (rc=${SNS_DESTROY_RC}), and removed ${SNS_STACK}'s state and journal"
 
 echo "[verify] step 2b: ${LG_C} is deleted and its name re-used outside the stack"
 aws logs delete-log-group --log-group-name "${LG_C}"
@@ -611,5 +854,7 @@ trap - EXIT INT TERM
 rm -rf "${LOG_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "logs-loggroup-fix-forward-orphan state teardown"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${SNS_STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${SNS_STATE_PREFIX}" "logs-loggroup-fix-forward-orphan SNS stack state teardown"
 
-echo "[verify] PASS -- the fix-forward deleted the earlier failed CREATE's log group and kept the one whose name was re-used (go-to-k/cdkd#4606)"
+echo "[verify] PASS -- the fix-forward deleted the earlier failed CREATE's log group and kept the one whose name was re-used (go-to-k/cdkd#4606), and destroy settled a hand-deleted SNS orphan with no identity as gone (go-to-k/cdkd#7977)"

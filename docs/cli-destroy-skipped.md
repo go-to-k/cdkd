@@ -173,7 +173,10 @@ for confirmation.
   another stack's state record may own it, or when nothing proves it is the
   one the failed deploy created (the checks a
   [rollback](cli-rollback-failed-operations.md#when-cdkd-deletes-the-resource-and-when-it-does-not)
-  makes). Delete it by hand if it is not in use. The destroy exits `2`, but no
+  makes). Delete it by hand if it is not in use. Once AWS reports nothing
+  under that ID in the stack's region, the next destroy or rollback settles it
+  with no warning; a few types have no such read and keep the warning. The
+  destroy exits `2`, but no
   state record holds the resource, so the state and the journal are still
   removed, and the final message does not say the state was preserved. If a
   record or the live identity cannot be read, cdkd counts a failure and keeps

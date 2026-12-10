@@ -11,6 +11,8 @@ import {
   type Runtime,
   type Architecture,
 } from '@aws-sdk/client-lambda';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
@@ -649,5 +651,28 @@ export class LambdaLayerVersionProvider implements ResourceProvider {
     // DescribeStackResources or the template's physical-name property; a layer
     // version reaching here needs an explicit `--resource <id>=<arn>` override.
     return null;
+  }
+
+  /** go-to-k/cdkd#7977: whether no layer version has the ARN `physicalId`. */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::LayerVersion') return undefined;
+    if (!arnInRegion(physicalId, 'lambda', context.expectedRegion, /^layer:[^:]+:\d+$/)) {
+      return undefined;
+    }
+    return readAbsenceInRegion(
+      this.lambdaClient,
+      context.expectedRegion,
+      async () => {
+        const resp = await this.lambdaClient.send(
+          new GetLayerVersionByArnCommand({ Arn: physicalId })
+        );
+        return resp.LayerVersionArn === physicalId ? false : undefined;
+      },
+      isResourceNotFound
+    );
   }
 }

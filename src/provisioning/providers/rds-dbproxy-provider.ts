@@ -1,4 +1,5 @@
-import { RDSClient } from '@aws-sdk/client-rds';
+import { DescribeDBProxiesCommand, RDSClient } from '@aws-sdk/client-rds';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -337,5 +338,30 @@ export class RDSDBProxyProvider implements ResourceProvider {
   ): ProvisioningError {
     const thrown = this.wrapCaughtError(error, op, resourceType, logicalId, physicalId, mask);
     return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no proxy has the name `physicalId`
+   * (`DescribeDBProxies` DBProxyNotFoundFault); one still DELETING reads `false`.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::RDS::DBProxy') return undefined;
+    if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(physicalId)) return undefined;
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const { DBProxies } = await client.send(
+          new DescribeDBProxiesCommand({ DBProxyName: physicalId })
+        );
+        return DBProxies?.[0]?.DBProxyName === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'DBProxyNotFoundFault')
+    );
   }
 }

@@ -16,6 +16,8 @@ import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { stringifyValue } from '../../utils/stringify.js';
 import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { sqsQueueUrlInRegion } from './orphan-absence-ids.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { generatedNameFor } from '../resource-name.js';
 import { coerceCfnBoolean } from '../config-shape.js';
@@ -881,5 +883,33 @@ export class SQSQueueProvider implements ResourceProvider {
     // DescribeStackResources or the template's physical-name property; a queue
     // reaching here needs an explicit `--resource` override.
     return null;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no queue is at the URL `physicalId`
+   * (`GetQueueAttributes` QueueDoesNotExist). The URL's host names its region,
+   * which must be `expectedRegion`: the SDK sends to that host.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::SQS::Queue') return undefined;
+    if (!sqsQueueUrlInRegion(physicalId, context.expectedRegion)) return undefined;
+    return readAbsenceInRegion(
+      this.sqsClient,
+      context.expectedRegion,
+      async () => {
+        await this.sqsClient.send(
+          new GetQueueAttributesCommand({
+            QueueUrl: physicalId,
+            AttributeNames: ['QueueArn'],
+          })
+        );
+        return false;
+      },
+      (error) => errorNamed(error, 'QueueDoesNotExist', 'AWS.SimpleQueueService.NonExistentQueue')
+    );
   }
 }

@@ -94,6 +94,8 @@ const KEPT_ON_CLASS = new Set([
   'getClient',
   'getCreateClient',
   'invalidateAttributeCache',
+  // go-to-k/cdkd#7977: the orphan settle's absence read.
+  'readResourceAbsence',
   'wrapCaughtError',
   'wrapDeleteError',
 ]);

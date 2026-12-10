@@ -69,6 +69,7 @@ import {
   deleteImpl,
   getAttribute,
 } from './ecs/core.js';
+import { readEcsResourceAbsence } from './ecs/orphan-absence.js';
 import {
   createCluster,
   updateCluster,
@@ -290,6 +291,20 @@ export class ECSProvider implements ResourceProvider {
 
   getClient(): ECSClient {
     return getClient.call(this);
+  }
+
+  /** go-to-k/cdkd#7977: whether ECS holds nothing under a journaled orphan's id (`ecs/orphan-absence.ts`). */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readEcsResourceAbsence(
+      this.getClient(),
+      physicalId,
+      resourceType,
+      context.expectedRegion
+    );
   }
 
   getTaskDefinitionCreateClient(): ECSClient {

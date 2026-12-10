@@ -13,6 +13,7 @@ import { definedAttributes } from '../attribute-map.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import { readConfigString } from '../config-shape.js';
 import { reserveStackCreateToken } from './create-token-ledger.js';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.js';
@@ -473,6 +474,27 @@ export class CloudFrontOAIProvider implements ResourceProvider {
       if (err instanceof NoSuchCloudFrontOriginAccessIdentity) return RESOURCE_NOT_FOUND;
       throw err;
     }
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `GetCloudFrontOriginAccessIdentity` on the id, gone on
+   * `NoSuchCloudFrontOriginAccessIdentity`. CloudFront is global: the id names one OAI from any region.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::CloudFront::CloudFrontOriginAccessIdentity') return undefined;
+    if (!/^[A-Z0-9]+$/.test(physicalId)) return undefined;
+    return readGlobalAbsence(
+      async () => {
+        const { CloudFrontOriginAccessIdentity } = await this.cloudFrontClient.send(
+          new GetCloudFrontOriginAccessIdentityCommand({ Id: physicalId })
+        );
+        return CloudFrontOriginAccessIdentity?.Id === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'NoSuchCloudFrontOriginAccessIdentity')
+    );
   }
 
   /**

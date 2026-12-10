@@ -19,6 +19,8 @@ import {
   type LaunchTemplateSpecification,
 } from '@aws-sdk/client-gamelift';
 import { getLogger } from '../../utils/logger.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-text.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -936,5 +938,36 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     const group = await this.describeOrUndefined(explicit);
     if (!group?.GameServerGroupArn) return null;
     return { physicalId: group.GameServerGroupArn, attributes: attributesOf(group) };
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no group is at the ARN `physicalId`
+   * (`DescribeGameServerGroup` NotFoundException, or status `DELETED`: GameLift
+   * documents it as "successfully deleted", and `delete()` waits for exactly it).
+   * `DELETE_SCHEDULED` / `DELETING` still hold the group and its name: `false`.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== RESOURCE_TYPE) return undefined;
+    const rest = /^gameservergroup\/[\w.-]+$/;
+    if (!arnInRegion(physicalId, 'gamelift', context.expectedRegion, rest)) return undefined;
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const { GameServerGroup: group } = await client.send(
+          new DescribeGameServerGroupCommand({
+            GameServerGroupName: physicalId,
+          })
+        );
+        if (group?.GameServerGroupArn !== physicalId) return undefined;
+        return group.Status === 'DELETED';
+      },
+      (error) => errorNamed(error, 'NotFoundException')
+    );
   }
 }

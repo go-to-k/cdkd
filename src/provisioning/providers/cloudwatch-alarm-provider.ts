@@ -21,6 +21,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { generatedNameFor } from '../resource-name.js';
 import { chunks, withApiLimit } from '../name-lookup.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { readAlarmAbsence } from './cloudwatch-alarm/absence.js';
 import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../import-helpers.js';
 import {
   planTagDiff,
@@ -450,6 +451,15 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
         ? markNotGone(thrown)
         : thrown;
     }
+  }
+
+  /** go-to-k/cdkd#7977: whether the alarm named `physicalId` is gone (`./cloudwatch-alarm/absence.ts`). */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readAlarmAbsence(this.cloudWatchClient, physicalId, resourceType, context);
   }
 
   /**

@@ -8,6 +8,7 @@ import {
 import { getLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { generatedNameFor } from '../resource-name.js';
 import { clearOnUpdateRemoval } from '../update-removal.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
@@ -360,6 +361,35 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     // A DBSubnetGroup reaching here needs an explicit `--resource` override
     // or a `DBSubnetGroupName` in the template.
     return null;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: an exact-name `DescribeDBSubnetGroups` answering
+   * `DBSubnetGroupNotFoundFault` or an empty list (names are stored lower-cased).
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::DocDB::DBSubnetGroup') return undefined;
+    if (physicalId === '' || physicalId.startsWith('arn:')) return undefined;
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const r = await client.send(
+          new DescribeDBSubnetGroupsCommand({ DBSubnetGroupName: physicalId })
+        );
+        const groups = r.DBSubnetGroups;
+        if (groups === undefined) return undefined;
+        if (groups.length === 0) return true;
+        const name = groups.length === 1 ? groups[0]!.DBSubnetGroupName : undefined;
+        return name?.toLowerCase() === physicalId.toLowerCase() ? false : undefined;
+      },
+      (e) => errorNamed(e, 'DBSubnetGroupNotFoundFault')
+    );
   }
 
   /**
