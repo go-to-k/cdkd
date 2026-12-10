@@ -417,6 +417,28 @@ describe('findStatefulTemplateReplacementRefusals - population (go-to-k/cdkd#796
   }
 });
 
+describe('findStatefulTemplateReplacementRefusals - accepted create-only drops (#2790)', () => {
+  const find = (record: ResourceState) =>
+    findStatefulTemplateReplacementRefusals({
+      changes: new Map([['R', changeOf('certain', TABLE_TYPE)]]),
+      state: { resources: { R: record } },
+      template: { Resources: { R: { Type: TABLE_TYPE } } },
+      stackRegion: REGION,
+    });
+
+  it('leaves a record with accepted drops to the resource, where #2790 refuses it first', () => {
+    const record = {
+      ...rec('t', TABLE_TYPE, { Name: 'a' }, []),
+      acceptedCreateOnlyDrops: ['Name'],
+    } as ResourceState;
+    expect(find(record)).toEqual([]);
+  });
+
+  it('still refuses the same record without them', () => {
+    expect(find(rec('t', TABLE_TYPE, { Name: 'a' }, []))).toHaveLength(1);
+  });
+});
+
 describe('cdkd diff - the plan-time stateful refusal as a warning (go-to-k/cdkd#7963)', () => {
   const change = changeOf('certain', TABLE_TYPE);
   const resources = { R: rec('t', TABLE_TYPE, { Name: 'a' }, []) };

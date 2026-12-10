@@ -1,5 +1,9 @@
-import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
-import { SECRET_MASK } from '../../secret-redaction/pairs.js';
+import {
+  mentionsDynamicReference,
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
+import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import { diffLogMasker } from '../masking.js';
 import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
 import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -283,7 +287,8 @@ export async function refuseUnsafePlan(
  * replacing property change that is no ceiling (`isCertainReplacement`), or a
  * prefix rename, as `provision-update.ts` decides `propertyDrivenReplacement`.
  * Exempt as at the resource: `UpdateReplacePolicy: Retain`, and the `exempt`
- * ids (flag targets checked elsewhere). A replacement that reads a stored
+ * ids (flag targets checked elsewhere). A record with accepted create-only
+ * drops is left to the resource, where #2790 refuses it first. A replacement that reads a stored
  * secret reference against a plain template value is left to the resource,
  * where the deploy repairs it without sending (go-to-k/cdkd#7037). A ceiling
  * settled at run time still meets the guard there. Reads state only; returns
@@ -304,6 +309,11 @@ export function findStatefulTemplateReplacementRefusals(input: {
       : undefined;
     if (record === undefined) continue;
     if (input.template.Resources?.[logicalId]?.UpdateReplacePolicy === 'Retain') continue;
+    // A record carrying create-only drops an earlier deploy accepted meets
+    // #2790's own refusal at the resource (`CREATE_ONLY_DROP_NEEDS_REPLACEMENT`),
+    // which `--force-stateful-recreation` does not lift: refusing here would
+    // name a flag that only moves the deploy on to that refusal.
+    if (acceptedCreateOnlyDropsOf(record).size > 0) continue;
     const typeChanged = record.resourceType !== change.resourceType;
     const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
     const certain =
@@ -342,14 +352,12 @@ export function findStatefulTemplateReplacementRefusals(input: {
  * intrinsic still unresolved (go-to-k/cdkd#7963).
  */
 function planCannotSettle(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
-  return [pc.oldValue, pc.newValue].some((value) => {
-    const text = JSON.stringify(value) ?? '';
-    return (
-      text.includes(SECRET_MASK) ||
-      mentionsDynamicReference(text) ||
-      /"(?:Ref|Fn::[A-Za-z0-9]+)":/.test(text)
-    );
-  });
+  return [pc.oldValue, pc.newValue].some(
+    (value) =>
+      mentionsMask(value) ||
+      valueMentionsDynamicReference(value) ||
+      /"(?:Ref|Fn::[A-Za-z0-9]+)":/.test(JSON.stringify(value) ?? '')
+  );
 }
 
 /**

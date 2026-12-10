@@ -321,8 +321,10 @@ export function previewTypeAndServiceTokenRefusals(
  * The deploy refusals `cdkd diff` reports as WARNINGS: the #2790 row
  * ({@link findUnwrittenCreateOnlyRefusals}) and, with a route predicate, the
  * pre-flight refusal of a route-driving key on a type with no Cloud Control
- * route (issue #5600). Warnings, not blocking reasons: the deploy refuses the
- * second only without `--prefer-sdk-route`, so a stack always deployed WITH
+ * route (issue #5600), and the plan-time refusal of a stateful replacement the
+ * template makes (go-to-k/cdkd#7963). Warnings, not blocking reasons: the
+ * deploy refuses the second only without `--prefer-sdk-route` and the third
+ * only without `--force-stateful-recreation`, so a stack always deployed WITH
  * the flag would otherwise exit 3 on every `cdkd diff`.
  */
 export async function deployRefusalWarnings(
