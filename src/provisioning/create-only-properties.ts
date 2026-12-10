@@ -282,7 +282,6 @@ function fallBackToSnapshot(
   awaited: boolean
 ): ReadonlyArray<readonly string[]> {
   const snapshot = CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType);
-  if (awaited) fellBackTypes.add(resourceType);
   // Under --aws-emulator a type the emulator's registry lacks is no
   // permission problem: one info line per run, not a warning per type (#6249).
   if (isAwsEmulatorRegistryMiss(error)) {
@@ -296,6 +295,8 @@ function fallBackToSnapshot(
     }
     return withSpecReplacementPaths(resourceType, snapshot ?? []);
   }
+  // Not for an emulator miss above: that is no failed lookup a re-run fixes.
+  if (awaited) fellBackTypes.add(resourceType);
   const message = describeAwsFailure(error).detail;
   const child = getLogger().child('CreateOnlyProperties');
   const report = (line: string): void => (awaited ? child.warn(line) : child.debug(line));

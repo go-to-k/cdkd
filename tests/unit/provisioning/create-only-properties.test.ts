@@ -461,6 +461,8 @@ describe('cancelling a prefetch (issue #3718)', () => {
     await flushMicrotasks();
 
     expect(signals.every((signal) => signal.aborted)).toBe(true);
+    // A withdrawn prefetch is no failed lookup (go-to-k/cdkd#8007).
+    expect(all.some((type) => createOnlyLookupFellBack(type))).toBe(false);
     // The queued five were dropped, never sent.
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(DESCRIBE_TYPE_MAX_IN_FLIGHT);
     expect(mockLoggerWarn).not.toHaveBeenCalled();
@@ -1066,6 +1068,8 @@ describe('an unparseable DescribeType schema (issue #5254)', () => {
     mockCloudFormationSend.mockResolvedValueOnce({ Schema: LEAK_BODY });
 
     await getCreateOnlyPropertyPaths(UNSNAPSHOTTED);
+    // An unparseable schema is a failed lookup too (go-to-k/cdkd#8007).
+    expect(createOnlyLookupFellBack(UNSNAPSHOTTED)).toBe(true);
 
     const warned = loggedText(mockLoggerWarn);
     expect(warned).toContain(
@@ -1188,6 +1192,8 @@ describe('spec-replacement paths (go-to-k/cdkd#7070)', () => {
         ['ProbeSpecPath'],
       ]);
       expect(mockLoggerWarn).not.toHaveBeenCalled();
+      // An emulator registry miss is no failed lookup a re-run fixes (#8007).
+      expect(createOnlyLookupFellBack('AWS::NoSnapshot::WithSpecRow')).toBe(false);
     } finally {
       setAwsEndpointOverrideSource(undefined);
     }

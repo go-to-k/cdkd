@@ -382,4 +382,4 @@ done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    data store deleted, cdkd state removed"
 
-echo "[verify] PASS — update-failure fallback stateful guard (#2515): property-driven control, update-failure refusal, forced replacement, destroy: all phases passed"
+echo "[verify] PASS — stateful guard under a failed create-only lookup (#2515, #8007): property-driven control, the same refusal from the snapshot, forced property-driven replacement, destroy: all phases passed"
