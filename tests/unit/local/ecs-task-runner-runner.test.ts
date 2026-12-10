@@ -2016,11 +2016,14 @@ describe('runEcsTask under finch on macOS (issue #3600)', () => {
   it('refuses an --env-vars value a ${NAME} reference filled, and only for the container it overrides', async () => {
     await fillFromEnv('app', 'FILLED_ECS_7993', 'filled-secret');
     const c = makeContainer({ name: 'app' });
-    const err = await runEcsTask(
+    const err = (await runEcsTask(
       makeTask({ containers: [c] }),
       { ...baseOptions(), envOverrides: { app: { FILLED_ECS_7993: 'filled-secret' } } },
       createEcsRunState()
-    ).catch((e: unknown) => e as Error);
+    ).then(
+      () => new Error('runEcsTask did not refuse'),
+      (e: unknown) => e
+    )) as Error;
     expect(err.message).toMatch(
       /Container app: refusing to forward secret\(s\) FILLED_ECS_7993 under CDK_DOCKER=finch/
     );

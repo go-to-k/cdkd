@@ -766,13 +766,16 @@ describe('runDetached under finch on macOS (issue #3600)', () => {
 
   it('refuses an --env-vars value a ${NAME} reference filled, though the caller did not mark it', async () => {
     await fillFromEnv('fn', 'FILLED_RUNDETACHED_7993', 'filled-secret');
-    const err = await runDetached({
+    const err = (await runDetached({
       image: 'my-image:latest',
       mounts: [],
       env: { FILLED_RUNDETACHED_7993: 'filled-secret' },
       cmd: [],
       hostPort: 9000,
-    }).catch((e: unknown) => e as Error);
+    }).then(
+      () => new Error('runDetached did not refuse'),
+      (e: unknown) => e
+    )) as Error;
     expect(err.message).toMatch(
       /refusing to forward secret\(s\) FILLED_RUNDETACHED_7993 under CDK_DOCKER=finch/
     );
