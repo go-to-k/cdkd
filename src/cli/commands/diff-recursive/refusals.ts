@@ -20,6 +20,7 @@ import {
 } from '../../../deployment/custom-resource-service-token.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
+import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
 
 /**
  * The reason a repaired `properties` map puts on the node's `blocking`
@@ -332,6 +333,10 @@ export async function deployRefusalWarnings(
     ccRouteUnavailableReason: CcRouteUnavailableReason | undefined;
     conditionSettled: (name: string) => boolean;
     scalarConversion?: DiffScalarConversion;
+    /** The stack's region, which the stateful refusal's protection note names. */
+    stackRegion: string;
+    /** The `--replace-resource` targets, whose stateful refusal is previewed with their plan. */
+    replaceResources?: ReadonlySet<string>;
   }
 ): Promise<string[]> {
   const reasons = await findUnwrittenCreateOnlyRefusals(
@@ -340,6 +345,20 @@ export async function deployRefusalWarnings(
     options.ccRouteUnavailableReason,
     options.scalarConversion
   );
+  // go-to-k/cdkd#7963: the deploy's plan-time stateful refusal. A warning, as
+  // for a `--replace-resource` target: `cdkd diff` takes no
+  // `--force-stateful-recreation`, which lifts it.
+  for (const refusal of findStatefulTemplateReplacementRefusals({
+    changes,
+    state: { resources: stateResources },
+    template: options.template,
+    stackRegion: options.stackRegion,
+    ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
+  })) {
+    reasons.push(
+      `cdkd deploy refuses this plan unless --force-stateful-recreation is passed:\n${refusal}`
+    );
+  }
   if (options.ccRouteUnavailableReason !== undefined) {
     reasons.push(
       ...findUnroutableDropRefusals(

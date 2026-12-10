@@ -17,6 +17,8 @@ import {
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
+import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import {
   findNestedStackTypeChanges,
   renderNestedStackTypeChangeRefusal,
@@ -97,6 +99,25 @@ export async function refuseUnsafePlan(
       forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
       targetFlag: '--replace-resource',
     });
+  }
+  // go-to-k/cdkd#7963: a stateful resource the TEMPLATE replaces, refused here
+  // rather than when the DAG reaches it, after every other row has run and
+  // must be rolled back. The `--replace-resource` targets were checked above
+  // and the `--recreate-via-*` targets have their own probe.
+  if (engine.options.forceStatefulRecreation !== true) {
+    const refusals = findStatefulTemplateReplacementRefusals({
+      changes,
+      state: currentState,
+      template: effectiveTemplate,
+      stackRegion: engine.stackRegion,
+      exempt: new Set([
+        ...(replaceResourceIds ?? []),
+        ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
+      ]),
+    });
+    if (refusals.length > 0) {
+      throw markNonRetryable(new CdkdError(refusals.join('\n'), 'STATEFUL_REPLACE_BLOCKED'));
+    }
   }
   // Issue #2668: refuse a Type change into or out of
   // `AWS::CloudFormation::Stack` before anything is provisioned. Every
@@ -252,6 +273,61 @@ export async function refuseUnsafePlan(
     });
   }
   return { deferredExports };
+}
+
+/**
+ * go-to-k/cdkd#7963: the stateful guard (`refuseStatefulPropertyReplacement`)
+ * over every replacement the plan already knows is certain: a `Type` change, a
+ * replacing property change that is no ceiling (`isCertainReplacement`), or a
+ * prefix rename, as `provision-update.ts` decides `propertyDrivenReplacement`.
+ * Exempt as at the resource: `UpdateReplacePolicy: Retain`, and the `exempt`
+ * ids (flag targets checked elsewhere). A replacement that reads a stored
+ * secret reference against a plain template value is left to the resource,
+ * where the deploy repairs it without sending (go-to-k/cdkd#7037). A ceiling
+ * settled at run time still meets the guard there. Reads state only; returns
+ * the refusal messages, so `cdkd diff` can print them as warnings.
+ */
+export function findStatefulTemplateReplacementRefusals(input: {
+  changes: ReadonlyMap<string, ResourceChange>;
+  state: Pick<StackState, 'resources'>;
+  template: CloudFormationTemplate;
+  stackRegion: string;
+  exempt?: ReadonlySet<string>;
+}): string[] {
+  const refusals: string[] = [];
+  for (const [logicalId, change] of input.changes) {
+    if (change.changeType !== 'UPDATE' || input.exempt?.has(logicalId) === true) continue;
+    const record = Object.hasOwn(input.state.resources, logicalId)
+      ? input.state.resources[logicalId]
+      : undefined;
+    if (record === undefined) continue;
+    if (input.template.Resources?.[logicalId]?.UpdateReplacePolicy === 'Retain') continue;
+    const typeChanged = record.resourceType !== change.resourceType;
+    const certain =
+      typeChanged ||
+      change.prefixRename !== undefined ||
+      (change.propertyChanges ?? []).some(isCertainReplacement);
+    if (!certain) continue;
+    if (!typeChanged && replacesOnlyOnLegacyReferenceSpelling(change)) continue;
+    try {
+      refuseStatefulPropertyReplacement(
+        { forceStatefulRecreation: false, stackRegion: input.stackRegion },
+        {
+          change,
+          currentProps: change.currentProperties ?? {},
+          currentResource: record,
+          logicalId,
+          oldResourceType: record.resourceType,
+          resourceType: change.resourceType,
+          typeChanged,
+        }
+      );
+    } catch (error) {
+      if (!(error instanceof CdkdError && error.code === 'STATEFUL_REPLACE_BLOCKED')) throw error;
+      refusals.push(error.message);
+    }
+  }
+  return refusals;
 }
 
 /**
