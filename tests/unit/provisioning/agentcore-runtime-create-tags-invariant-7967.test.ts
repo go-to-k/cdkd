@@ -7,7 +7,8 @@
  * `tags` copies every nested `ManagedVpcResource.Tags` onto the runtime
  * (us-east-1, 2026-12-10); with `tags` it may drop them (#2762); under a
  * ClientToken it may answer an EXISTING runtime, whose out-of-band tag must
- * survive.
+ * survive; and an organization's auto-tagger may add a tag during the READY
+ * wait, which CloudFormation keeps too.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
@@ -88,8 +89,9 @@ const NESTED: Array<[string, Record<string, unknown> | undefined]> = [
   ],
 ];
 const TOP: Array<Record<string, string>> = [{}, { a: '1' }, { k: 'top' }, { a: '1', m: 'top' }];
-type Token = 'none' | 'fresh' | 'existing';
-const TOKENS: Token[] = ['none', 'fresh', 'existing'];
+/** `autotag`: no ClientToken, and a tag someone else adds during the wait. */
+type Token = 'none' | 'fresh' | 'existing' | 'autotag';
+const TOKENS: Token[] = ['none', 'fresh', 'existing', 'autotag'];
 
 /** Every `tags` map below the request's top level (the SDK casing). */
 function nestedSdkTags(value: unknown, depth = 0, out: Record<string, string> = {}): Record<string, string> {
@@ -116,7 +118,9 @@ function modelAws(token: Token, dropSentTags: boolean): { tags: Record<string, s
         token === 'existing'
           ? // An earlier create of the same request, since tagged out of band.
             { ...own, oob: 'x', 'aws:system': 's' }
-          : { ...own, 'aws:system': 's' };
+          : token === 'autotag'
+            ? { ...own, auto: 't', 'aws:system': 's' }
+            : { ...own, 'aws:system': 's' };
       return { agentRuntimeId: 'r-1', agentRuntimeArn: ARN };
     }
     if (cmd instanceof ListTagsForResourceCommand) return { tags: { ...store.tags } };
@@ -167,10 +171,11 @@ describe('Runtime create ends holding exactly the top-level user tags (#7967, ge
       ...BASE,
       ...(Object.keys(top).length > 0 && { Tags: top }),
       ...(auth !== undefined && { AuthorizerConfiguration: auth }),
-      ...(token !== 'none' && { ClientToken: 'tok-1' }),
+      ...((token === 'fresh' || token === 'existing') && { ClientToken: 'tok-1' }),
     });
     const user = Object.fromEntries(Object.entries(store.tags).filter(([k]) => !k.startsWith('aws:')));
-    expect(user).toEqual(token === 'existing' ? { ...top, oob: 'x' } : top);
+    const kept = token === 'existing' ? { oob: 'x' } : token === 'autotag' ? { auto: 't' } : {};
+    expect(user).toEqual({ ...top, ...kept });
     expect(store.tags['aws:system']).toBe('s');
     const untags = mockSend.mock.calls
       .slice(before.n)
@@ -181,8 +186,8 @@ describe('Runtime create ends holding exactly the top-level user tags (#7967, ge
 
   it('the population reached every arm', () => {
     expect(cases.length).toBe(NESTED.length * TOP.length * TOKENS.length * 2);
-    // Copies without top-level Tags: 4 nested shapes x 3 tokens x 2 drops.
-    expect(copiedRemoved).toBe(24);
-    expect(untagged).toBeGreaterThanOrEqual(24);
+    // Copies without top-level Tags: 4 nested shapes x 4 token modes x 2 drops.
+    expect(copiedRemoved).toBe(32);
+    expect(untagged).toBeGreaterThanOrEqual(32);
   });
 });

@@ -145,10 +145,14 @@ describe('AgentCoreRuntimeProvider create removes tags AWS copied from nested Ma
     expect(sent(UntagResourceCommand)).toEqual([]);
   });
 
-  it('top-level Tags and no nested Tags: an undeclared live key is untagged too', async () => {
+  it('a live key no nested Tags declares (an auto-tagger during the READY wait) is kept', async () => {
     awsAnswering({ a: '1', extra: 'e' });
     await provider().create('L', TYPE, { ...BASE, Tags: { a: '1' } });
-    expect(sent(UntagResourceCommand)).toEqual([{ resourceArn: ARN, tagKeys: ['extra'] }]);
+    expect(sent(UntagResourceCommand)).toEqual([]);
+    awsAnswering({ k: 'v', extra: 'e' });
+    mockSend.mockClear();
+    await provider().create('L', TYPE, { ...BASE, ...OVERRIDE_AUTH });
+    expect(sent(UntagResourceCommand)).toEqual([{ resourceArn: ARN, tagKeys: ['k'] }]);
   });
 
   it('a runtime already holding exactly its declared tags gets no write', async () => {
@@ -164,7 +168,7 @@ describe('AgentCoreRuntimeProvider create removes tags AWS copied from nested Ma
     expect(mockSend).toHaveBeenCalledTimes(1);
   });
 
-  it('under a declared ClientToken only a nested-declared key is untagged, never an out-of-band one', async () => {
+  it('under a declared ClientToken (an existing runtime) an out-of-band key is kept', async () => {
     awsAnswering({ k: 'v', oob: 'x' });
     await provider().create('L', TYPE, { ...BASE, ...OVERRIDE_AUTH, ClientToken: 'tok-1' });
     expect(sent(UntagResourceCommand)).toEqual([{ resourceArn: ARN, tagKeys: ['k'] }]);

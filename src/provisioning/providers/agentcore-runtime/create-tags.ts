@@ -56,7 +56,8 @@ export function nestedTagKeys(properties: Record<string, unknown>): Set<string> 
 }
 
 /**
- * Leave a NEW runtime holding exactly the template's top-level user tags.
+ * Leave a NEW runtime holding the template's top-level user tags and none of
+ * the nested tags AWS copied onto it.
  *
  * Two AWS behaviours meet here. `CreateAgentRuntime` sent with `tags` has
  * answered with a runtime holding none of them (go-to-k/cdkd#2762 integ,
@@ -65,14 +66,13 @@ export function nestedTagKeys(properties: Record<string, unknown>): Set<string> 
  * NO `tags` copies the nested `ManagedVpcResource.Tags` onto the runtime
  * itself (go-to-k/cdkd#7967, measured us-east-1 on both the override and the
  * non-override `PrivateEndpoint`), which CloudFormation never meets: its
- * request always carries the `aws:cloudformation:*` tags. So every user key
- * the top-level `Tags` does not declare is untagged. Only here, at create:
- * `UpdateAgentRuntime` never copies, and CloudFormation keeps a tag added
- * out of band.
- *
- * Under a declared `ClientToken` the answer may be an EXISTING runtime
- * (AWS's idempotency), so only a key a nested `Tags` declares — the one
- * kind AWS copies — is untagged there, never one added out of band.
+ * request always carries the `aws:cloudformation:*` tags. So a live user key
+ * that a nested `Tags` declares and the top-level `Tags` does not is
+ * untagged. Decided by provenance: a key no nested `Tags` declares was added
+ * by someone else (an organization's auto-tagger during the READY wait, or
+ * out of band on the EXISTING runtime a declared `ClientToken` can answer
+ * with), and CloudFormation keeps those. Only here, at create:
+ * `UpdateAgentRuntime` never copies.
  *
  * Calls: none when the template declares no top-level and no nested tags.
  * A failed read sets every declared tag when no nested `Tags` exists (no key
@@ -111,9 +111,7 @@ export async function reconcileCreateTags(
   );
   const declared = new Set(desired.map((t) => t.Key));
   const mayUntag = (key: string): boolean =>
-    isUserTagKey(key) &&
-    !declared.has(key) &&
-    (properties['ClientToken'] === undefined || copied.has(key));
+    isUserTagKey(key) && copied.has(key) && !declared.has(key);
   const extra = Object.keys(live ?? {}).filter(mayUntag);
   if (Object.keys(missing).length > 0) {
     if (live !== undefined) {
@@ -125,7 +123,7 @@ export async function reconcileCreateTags(
   }
   if (extra.length > 0) {
     deps.debug(
-      safeMsg`New runtime ${agentRuntimeId} holds ${extra.length} tag(s) its top-level Tags does not declare (AWS copies nested ManagedVpcResource tags); removing them with UntagResource`
+      safeMsg`New runtime ${agentRuntimeId} holds ${extra.length} tag(s) AWS copied from a nested ManagedVpcResource.Tags that its top-level Tags does not declare; removing them with UntagResource`
     );
     await deps.send(() =>
       deps.client.send(new UntagResourceCommand({ resourceArn, tagKeys: extra }))
