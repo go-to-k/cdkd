@@ -28,6 +28,9 @@ vi.mock(
       SPEC_REPLACEMENT_PATHS: new Map([
         ...actual.SPEC_REPLACEMENT_PATHS,
         ['AWS::Glue::Database', [['ProbeOnlyPath']]],
+        // A type newer than the committed snapshot (go-to-k/cdkd#8007: every
+        // registry type is in it), so the no-snapshot arms stay exercised.
+        ['AWS::NoSnapshot::WithSpecRow', [['ProbeSpecPath']]],
       ]),
     };
   }
@@ -55,6 +58,7 @@ import {
   templateResourceTypes,
   createOnlyChangeRequiresReplacement,
   clearCreateOnlyPropertiesCache,
+  createOnlyLookupFellBack,
 } from '../../../src/provisioning/create-only-properties.js';
 import {
   LEAK_BODY,
@@ -224,6 +228,39 @@ describe('getCreateOnlyPropertyPaths — committed-snapshot fallback on FAILURE 
     mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
 
     expect(await getCreateOnlyPropertyPaths(type)).toEqual(paths);
+  });
+
+  it('a throttled lookup of a type with NO schema fixture answers its registry create-only paths (go-to-k/cdkd#8007)', async () => {
+    // AWS::Events::EventBusPolicy is Cloud Control routed and has no
+    // tests/fixtures/cfn-schemas file: before #8007 its fallback was `[]`, so a
+    // StatementId change previewed as an in-place update.
+    mockCloudFormationSend.mockRejectedValueOnce(new Error('Rate exceeded'));
+
+    const result = await getCreateOnlyPropertyPaths('AWS::Events::EventBusPolicy');
+
+    expect(result.map((p) => p.join('.')).sort()).toEqual(['EventBusName', 'StatementId']);
+    expect(mockLoggerWarn.mock.calls[0]![0]).toContain("cdkd's bundled schema snapshot");
+    expect(createOnlyLookupFellBack('AWS::Events::EventBusPolicy')).toBe(true);
+  });
+
+  it('records a fallen-back type only for an AWAITED failure, and a later success keeps it', async () => {
+    mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
+    prefetchCreateOnlyPropertyPaths(['AWS::SQS::Queue']);
+    await vi.waitFor(() => expect(mockLoggerDebug).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(createOnlyLookupFellBack('AWS::SQS::Queue')).toBe(false);
+
+    mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
+    await getCreateOnlyPropertyPaths('AWS::SQS::Queue');
+    expect(createOnlyLookupFellBack('AWS::SQS::Queue')).toBe(true);
+
+    mockCloudFormationSend.mockResolvedValueOnce(schemaResponse(['/properties/QueueName']));
+    await getCreateOnlyPropertyPaths('AWS::SQS::Queue');
+    // Kept: the diff that classified the change used the fallback even though
+    // a later (update-time) lookup of the type succeeded.
+    expect(createOnlyLookupFellBack('AWS::SQS::Queue')).toBe(true);
+    clearCreateOnlyPropertiesCache();
+    expect(createOnlyLookupFellBack('AWS::SQS::Queue')).toBe(false);
   });
 
   it('a successful live lookup wins over the snapshot', async () => {
@@ -424,6 +461,8 @@ describe('cancelling a prefetch (issue #3718)', () => {
     await flushMicrotasks();
 
     expect(signals.every((signal) => signal.aborted)).toBe(true);
+    // A withdrawn prefetch is no failed lookup (go-to-k/cdkd#8007).
+    expect(all.some((type) => createOnlyLookupFellBack(type))).toBe(false);
     // The queued five were dropped, never sent.
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(DESCRIBE_TYPE_MAX_IN_FLIGHT);
     expect(mockLoggerWarn).not.toHaveBeenCalled();
@@ -1029,6 +1068,8 @@ describe('an unparseable DescribeType schema (issue #5254)', () => {
     mockCloudFormationSend.mockResolvedValueOnce({ Schema: LEAK_BODY });
 
     await getCreateOnlyPropertyPaths(UNSNAPSHOTTED);
+    // An unparseable schema is a failed lookup too (go-to-k/cdkd#8007).
+    expect(createOnlyLookupFellBack(UNSNAPSHOTTED)).toBe(true);
 
     const warned = loggedText(mockLoggerWarn);
     expect(warned).toContain(
@@ -1114,9 +1155,10 @@ describe('spec-replacement paths (go-to-k/cdkd#7070)', () => {
   });
 
   it('adds them when the lookup fails and no snapshot exists', async () => {
+    expect(CREATE_ONLY_PATHS_SNAPSHOT.has('AWS::NoSnapshot::WithSpecRow')).toBe(false);
     mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
-    const paths = await getCreateOnlyPropertyPaths('AWS::Route53Resolver::ResolverRule');
-    expect(paths).toEqual([['DomainName']]);
+    const paths = await getCreateOnlyPropertyPaths('AWS::NoSnapshot::WithSpecRow');
+    expect(paths).toEqual([['ProbeSpecPath']]);
   });
 
   it('adds them to the committed snapshot on a failed lookup', async () => {
@@ -1143,13 +1185,15 @@ describe('spec-replacement paths (go-to-k/cdkd#7070)', () => {
     resetAwsEmulatorRegistryMissReportForTests();
     setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9497' }));
     try {
-      const error = new Error("The type 'AWS::Route53Resolver::ResolverRule' cannot be found.");
+      const error = new Error("The type 'AWS::NoSnapshot::WithSpecRow' cannot be found.");
       error.name = 'TypeNotFoundException';
       mockCloudFormationSend.mockRejectedValueOnce(error);
-      expect(await getCreateOnlyPropertyPaths('AWS::Route53Resolver::ResolverRule')).toEqual([
-        ['DomainName'],
+      expect(await getCreateOnlyPropertyPaths('AWS::NoSnapshot::WithSpecRow')).toEqual([
+        ['ProbeSpecPath'],
       ]);
       expect(mockLoggerWarn).not.toHaveBeenCalled();
+      // An emulator registry miss is no failed lookup a re-run fixes (#8007).
+      expect(createOnlyLookupFellBack('AWS::NoSnapshot::WithSpecRow')).toBe(false);
     } finally {
       setAwsEndpointOverrideSource(undefined);
     }

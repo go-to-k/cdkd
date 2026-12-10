@@ -169,7 +169,7 @@ drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph cle
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-create-only	2026-12-10T10:19:45Z	PASS	90	verify.sh	PR #7990 sha 2c10ff6a2; rc ok, orph clean
-drift-revert-events-connection-basic	2026-11-29T11:24:24Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
+drift-revert-events-connection-basic	2026-12-10T17:42:11Z	PASS	161	verify.sh	rc ok, orph clean; #8007
 drift-revert-firehose	2026-12-05T08:15:27Z	PASS	757	verify.sh	PR #7738 sha 6a272291c (#7734); rc=0, orph clean
 drift-revert-nested-write-only	2026-11-29T14:32:58Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-readback-placeholders	2026-11-29T10:53:38Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -235,7 +235,7 @@ eventbridge-archive	2026-12-03T15:38:23Z	PASS	205	verify.sh	PR #7650 sha 0a50908
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-12-09T03:23:13Z	PASS	321	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbus-policy	2026-11-30T18:47:33Z	PASS	281	verify.sh	rc ok, orph clean
+eventbus-policy	2026-12-10T17:42:11Z	PASS	206	verify.sh	rc ok, orph clean; #8007 Phase 3d
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
 export	2026-12-03T10:18:48Z	PASS	867	verify.sh	rc ok, orph clean, #7635 @ebaa119fd
 export-common-shapes	2026-12-01T03:32:21Z	PASS	331	verify.sh	rc ok, orph clean; #7467
@@ -275,7 +275,7 @@ globaltable-template-baseline-drift	2026-11-29T12:43:12Z	PASS	77	verify.sh	rc ok
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
 glue-update-hardening	2026-12-08T14:51:05Z	PASS	326	verify.sh	#7871 assertion 18; probe red pre-fix
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
-healthimaging-stateful-update-fallback	2026-11-29T14:45:11Z	FAIL	14	verify.sh	env: sts get-federation-token needs IAM-user credentials
+healthimaging-stateful-update-fallback	2026-12-10T17:42:11Z	PASS	271	verify.sh	rc ok, orph clean; #8007 endpoint-override premise
 held-key-rename	2026-11-30T15:36:39Z	PASS	130	verify.sh	us-east-1; #7395 PR #7417
 iam-access-key	2026-12-09T20:42:38Z	PASS	367	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 iam-managed-policy	2026-11-29T10:59:28Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep

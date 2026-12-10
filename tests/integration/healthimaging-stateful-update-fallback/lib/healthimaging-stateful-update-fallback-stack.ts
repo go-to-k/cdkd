@@ -3,8 +3,8 @@ import { Construct } from 'constructs';
 import * as healthimaging from 'aws-cdk-lib/aws-healthimaging';
 
 /**
- * One HealthImaging data store, the subject of the stateful guard on the deploy
- * engine's UPDATE-FAILURE fallback (issue #2515).
+ * One HealthImaging data store, the subject of the stateful guard on a
+ * create-only change whose schema lookup fails (issues #2515, #8007).
  *
  *   covers: AWS::HealthImaging::Datastore
  *
@@ -12,14 +12,14 @@ import * as healthimaging from 'aws-cdk-lib/aws-healthimaging';
  * delete handlers and no update handler, and every writable property —
  * `Tags` included — is create-only in its registry schema. It is in
  * `STATEFUL_TYPES`, has no SDK provider, no `ReplacementRulesRegistry` rule and
- * no entry in cdkd's committed create-only snapshot.
+ * no schema fixture in tests/fixtures/cfn-schemas/.
  *
  * Phase 2 (CDKD_TEST_UPDATE=true) changes ONE tag value. With
  * `cloudformation:DescribeType` available that is a create-only change and
- * takes the property-driven replacement guard; with it denied, the lookup
- * falls back to `[]`, the change goes to Cloud Control as an in-place UPDATE,
- * Cloud Control answers `UnsupportedActionException`, and the update-failure
- * guard is the one that must refuse. verify.sh drives both identities.
+ * takes the property-driven replacement guard. With the lookup failing, cdkd's
+ * bundled create-only snapshot (every registry type since #8007) must classify
+ * it the same way, never sending it to Cloud Control as an in-place UPDATE.
+ * verify.sh drives both.
  *
  * `DatastoreName` is fixed so verify.sh can find and sweep the data store; a
  * CFn L1 carries no DeletionPolicy, so destroy deletes it.

@@ -81,8 +81,9 @@ Second — for any property the registry does NOT explicitly classify — the di
 falls back to the type's CFn **registry schema** `createOnlyProperties`,
 resolved at diff time via `cloudformation:DescribeType`
 (`src/provisioning/create-only-properties.ts`, cached per type for the run; a
-failed lookup falls back to cdkd's bundled schema snapshot where it has one,
-else to the registry-only behavior).
+failed lookup falls back to cdkd's bundled schema snapshot, which holds every
+registry type, else — a type newer than the snapshot — to the registry-only
+behavior).
 
 The fallback only fills the gap (`ReplacementRulesRegistry.isClassified` guards
 it) so a deliberate `updateableProperties` decision is never overridden, but it

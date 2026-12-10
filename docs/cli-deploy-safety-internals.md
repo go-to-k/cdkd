@@ -63,8 +63,9 @@ The flag is for the cases the auto-routed update cannot deliver:
   so cdkd recreates the resource for you with no flag. (Where cdkd has no rule
   of its own, that verdict is read from the type's CFn schema through
   `cloudformation:DescribeType`. Without that permission cdkd warns and reads
-  the verdict from its bundled schema snapshot, for the types it ships one
-  for. For any other type it classifies the change as in-place instead, so that
+  the verdict from its bundled schema snapshot, which holds every registry
+  type. For a type newer than the snapshot it classifies the change as
+  in-place instead, so that
   property-driven replacement does not happen — and where nothing rejects the
   in-place update, the deploy can report success with the property
   unapplied.) A stateful type

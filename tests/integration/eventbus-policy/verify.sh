@@ -22,6 +22,10 @@
 #   3b. Re-deploy adding CDKD_TEST_BUS_POLICY_UPDATE=true; assert the second
 #      bus's EventBus `Policy` (issue #5044, asserted live since Phase 1) now
 #      carries the new Sid and no longer the old one (whole-document replace).
+#   3d. Adding CDKD_TEST_BUS_POLICY_SID=true, with DescribeType unreachable
+#      (issue #8007): `diff --fail-on destructive` exits 1 listing the
+#      BusPolicy replacement, `deploy --require-approval destructive` refuses
+#      without touching AWS, and `deploy --yes` replaces the statement.
 #   4. Destroy + assert bus is gone and the cdkd state is removed.
 #
 # Required env vars:
@@ -387,6 +391,63 @@ assert_same "${POLICY_BUS_NAME}'s ARN and CreationTime" "${BUS_ID_BEFORE}" \
   "$(aws events describe-event-bus --name "${POLICY_BUS_NAME}" --region "${REGION}" --query '[Arn, CreationTime]' --output text)"
 assert_same "PolicyPropBus's state physical id" "${PID_BEFORE}" "$(state_json | jq -r '.resources.PolicyPropBus.physicalId')"
 assert_drift_clean "the phase 3c revert" "${P3C_ENV[@]}"
+
+# --- Phase 3d: a create-only change while DescribeType fails (issue #8007) ---
+# AWS::Events::EventBusPolicy has no schema fixture; before #8007 a failed
+# create-only lookup answered "no create-only property" for it, so this
+# StatementId change previewed in place, passed --fail-on / --require-approval
+# destructive, and Cloud Control then refused the update as NotUpdatable.
+# Nothing listens at the override: every DescribeType cdkd sends fails at once,
+# and nothing else cdkd does goes through that client.
+echo "==> Phase 3d: a StatementId change with DescribeType failing previews and gates a replacement (#8007)"
+P3D_ENV=(CDKD_TEST_UPDATE=true CDKD_TEST_BUS_POLICY_UPDATE=true CDKD_TEST_BUS_POLICY_SID=true)
+UNREACHABLE_CFN="http://127.0.0.1:9"
+P3D_LOG="${REVERT_DIR}/phase-3d.log"
+LOOKUP_8007="Failed to resolve create-only properties for AWS::Events::EventBusPolicy via cloudformation:DescribeType"
+SNAPSHOT_8007="Falling back to cdkd's bundled schema snapshot for this resource"
+expect_3d_log() { # usage: expect_3d_log <fixed string> <what>
+  grep -qF -- "$1" "${P3D_LOG}" || { cat "${P3D_LOG}" >&2; echo "FAIL: Phase 3d: $2 (missing: $1)" >&2; exit 1; }
+}
+# The premise: the lookup really fails, so the snapshot is what answers.
+if AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" aws cloudformation describe-type --type RESOURCE \
+    --type-name AWS::Events::EventBusPolicy --region "${REGION}" --query TypeName --output text >/dev/null 2>&1; then
+  echo "FAIL: Phase 3d: DescribeType succeeded through ${UNREACHABLE_CFN} — the override is not honored" >&2
+  exit 1
+fi
+P3D_RC=0
+env "${P3D_ENV[@]}" AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail-on destructive </dev/null >"${P3D_LOG}" 2>&1 || P3D_RC=$?
+[ "${P3D_RC}" -eq 1 ] || { cat "${P3D_LOG}" >&2; echo "FAIL: Phase 3d: diff --fail-on destructive exited ${P3D_RC}, want 1" >&2; exit 1; }
+expect_3d_log "${LOOKUP_8007}" "the create-only lookup did not fail"
+expect_3d_log "${SNAPSHOT_8007}" "the failed lookup did not fall back to the snapshot"
+if ! grep -F "AWS::Events::EventBusPolicy" "${P3D_LOG}" | grep -qF "will be replaced"; then
+  cat "${P3D_LOG}" >&2; echo "FAIL: Phase 3d: the diff does not list the BusPolicy replacement as destructive" >&2; exit 1
+fi
+echo "    diff --fail-on destructive exits 1 with the replacement"
+P3D_RC=0
+env "${P3D_ENV[@]}" AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --require-approval destructive </dev/null >"${P3D_LOG}" 2>&1 || P3D_RC=$?
+[ "${P3D_RC}" -ne 0 ] || { cat "${P3D_LOG}" >&2; echo "FAIL: Phase 3d: deploy --require-approval destructive did not refuse" >&2; exit 1; }
+expect_3d_log "requires approval (--require-approval=destructive), but stdin is not interactive" \
+  "the refusal is not the approval gate"
+POLICY_P3D="$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" --query 'Policy' --output text)"
+grep -qF '"Sid":"cdkd-integ-buspolicy-stmt"' <<<"${POLICY_P3D}" \
+  || { echo "FAIL: Phase 3d: the refused deploy changed the bus policy: ${POLICY_P3D}" >&2; exit 1; }
+echo "    deploy --require-approval destructive refused; bus policy untouched"
+P3D_RC=0
+env "${P3D_ENV[@]}" AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes </dev/null >"${P3D_LOG}" 2>&1 || P3D_RC=$?
+[ "${P3D_RC}" -eq 0 ] || { cat "${P3D_LOG}" >&2; echo "FAIL: Phase 3d: the consented deploy exited ${P3D_RC}, want 0" >&2; exit 1; }
+if grep -qF "NotUpdatable" "${P3D_LOG}"; then
+  cat "${P3D_LOG}" >&2; echo "FAIL: Phase 3d: the StatementId change was sent in place (NotUpdatable)" >&2; exit 1
+fi
+POLICY_P3D="$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" --query 'Policy' --output text)"
+grep -qF '"Sid":"cdkd-integ-buspolicy-stmt2"' <<<"${POLICY_P3D}" \
+  || { echo "FAIL: Phase 3d: the replacement statement is not live: ${POLICY_P3D}" >&2; exit 1; }
+if grep -qF '"Sid":"cdkd-integ-buspolicy-stmt"' <<<"${POLICY_P3D}"; then
+  echo "FAIL: Phase 3d: the replaced statement is still live: ${POLICY_P3D}" >&2; exit 1
+fi
+echo "    replaced: the policy now holds only Sid cdkd-integ-buspolicy-stmt2"
 
 # --- Phase 4: destroy -----------------------------------------------------
 echo "==> Phase 4: destroy"

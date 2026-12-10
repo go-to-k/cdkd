@@ -340,9 +340,10 @@ describe('a fixture sentinel still DISCRIMINATES one stateful reason (#2615)', (
 });
 
 /**
- * The `healthimaging-stateful-update-fallback` fixture (issue #2515) greps
- * cdkd's output for six strings, and it reaches the update-failure arm only
- * while three facts about `AWS::HealthImaging::Datastore` hold. Both halves are
+ * The `healthimaging-stateful-update-fallback` fixture (issues #2515, #8007)
+ * greps cdkd's output for seven strings, and its failed-lookup phases prove the
+ * snapshot fallback only while the facts about `AWS::HealthImaging::Datastore`
+ * below hold. Both halves are
  * pinned here, so a reword or a premise change reds at unit time instead of
  * surfacing as a failed real-AWS run.
  *
@@ -399,30 +400,38 @@ describe('the healthimaging-stateful-update-fallback fixture greps strings cdkd 
     );
   });
 
-  it('a failed create-only lookup with no snapshot still logs LOOKUP_MARKER + REGISTRY_ONLY_MARKER', () => {
-    // The report() AFTER the snapshot arm's return is the no-snapshot one, the
-    // only one this fixture can see. The arm adds the measured spec paths
-    // (go-to-k/cdkd#7070) to the snapshot it returns.
+  it('a failed create-only lookup logs LOOKUP_MARKER with SNAPSHOT_MARKER or REGISTRY_ONLY_MARKER', () => {
+    // The first report() is the snapshot arm's, the one after its return the
+    // no-snapshot arm's; the fixture requires the first and refuses the second.
     const snapshotArm = CREATE_ONLY_SRC.indexOf(
       'return withSpecReplacementPaths(resourceType, snapshot);'
     );
     expect(snapshotArm, 'the snapshot arm moved').toBeGreaterThan(0);
+    const reportLine = (from: number): string =>
+      CREATE_ONLY_SRC.slice(from, CREATE_ONLY_SRC.indexOf(');', from)).replace(/`\s*\+\s*`/g, '');
+    const snapshotReport = CREATE_ONLY_SRC.lastIndexOf('report(', snapshotArm);
     const noSnapshot = CREATE_ONLY_SRC.indexOf('report(', snapshotArm);
     expect(noSnapshot, 'the no-snapshot report() moved').toBeGreaterThan(snapshotArm);
-    const line = CREATE_ONLY_SRC.slice(noSnapshot, CREATE_ONLY_SRC.indexOf(');', noSnapshot)).replace(
-      /`\s*\+\s*`/g,
-      ''
+    for (const line of [reportLine(snapshotReport), reportLine(noSnapshot)]) {
+      expect(line).toContain(
+        'Failed to resolve create-only properties for ${resourceType} via cloudformation:DescribeType'
+      );
+    }
+    expect(reportLine(snapshotReport)).toContain(
+      "Falling back to cdkd's bundled schema snapshot for this resource"
     );
-    expect(line).toContain(
-      'Failed to resolve create-only properties for ${resourceType} via cloudformation:DescribeType'
+    expect(reportLine(noSnapshot)).toContain(
+      'Falling back to the registry-only replacement classification'
     );
-    expect(line).toContain('Falling back to the registry-only replacement classification');
     const text = verify();
     expect(text).toContain(
       'LOOKUP_MARKER="Failed to resolve create-only properties for ${TYPE} via cloudformation:DescribeType"'
     );
     expect(text).toContain(
       "REGISTRY_ONLY_MARKER='Falling back to the registry-only replacement classification'"
+    );
+    expect(text).toContain(
+      'SNAPSHOT_MARKER="Falling back to cdkd\'s bundled schema snapshot for this resource"'
     );
   });
 
@@ -445,11 +454,11 @@ describe('the healthimaging-stateful-update-fallback fixture greps strings cdkd 
     ).toContain("new healthimaging.CfnDatastore(this, 'Datastore', {");
   });
 
-  it('the subject still reaches the update-failure arm when DescribeType is denied', () => {
-    // No committed snapshot entry: with one, the denied lookup would still
-    // classify Tags as create-only and the fixture would retake the
-    // property-driven arm.
-    expect(CREATE_ONLY_PATHS_SNAPSHOT.has(TYPE)).toBe(false);
+  it('the subject takes the property-driven arm from the snapshot when the lookup fails (#8007)', () => {
+    // No schema fixture, so only the every-type snapshot (#8007) knows Tags is
+    // create-only — the case the failed-lookup phases exist to prove.
+    expect(existsSync(join(REPO_ROOT, 'tests/fixtures/cfn-schemas/AWS-HealthImaging-Datastore.json'))).toBe(false);
+    expect(CREATE_ONLY_PATHS_SNAPSHOT.get(TYPE)).toContainEqual(['Tags']);
     // No hand-authored rule for Tags, which would decide before the schema.
     expect(new ReplacementRulesRegistry().isClassified(TYPE, 'Tags')).toBe(false);
     // Routed to Cloud Control: no SDK provider, and Cloud Control has handlers.
