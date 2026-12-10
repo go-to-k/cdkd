@@ -23,6 +23,11 @@ import * as events from 'aws-cdk-lib/aws-events';
  * changes, and the whole document must be replaced, as CloudFormation
  * replaces it.
  *
+ * Phase 3d (adding CDKD_TEST_BUS_POLICY_SID=true): the BusPolicy's
+ * create-only `StatementId` changes while `cloudformation:DescribeType` is
+ * unreachable (issue #8007). The type has no schema fixture, so only cdkd's
+ * every-type create-only snapshot can classify it as a replacement.
+ *
  * Destroy exercises the policy-before-bus deletion ordering.
  *
  * covers: AWS::Events::EventBus
@@ -45,11 +50,17 @@ export class EventbusPolicyStack extends cdk.Stack {
       ...(update ? { description: 'cdkd integ bus, updated' } : {}),
     });
 
+    // go-to-k/cdkd#8007: `StatementId` is create-only, so Phase 3d's change of
+    // it is a replacement, which a failed schema lookup must still preview.
+    const statementId =
+      process.env.CDKD_TEST_BUS_POLICY_SID === 'true'
+        ? 'cdkd-integ-buspolicy-stmt2'
+        : 'cdkd-integ-buspolicy-stmt';
     new events.CfnEventBusPolicy(this, 'BusPolicy', {
       eventBusName: bus.eventBusName,
-      statementId: 'cdkd-integ-buspolicy-stmt',
+      statementId,
       statement: {
-        Sid: 'cdkd-integ-buspolicy-stmt',
+        Sid: statementId,
         Effect: 'Allow',
         Principal: { AWS: `arn:aws:iam::${this.account}:root` },
         Action: 'events:PutEvents',

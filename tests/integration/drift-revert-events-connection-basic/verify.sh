@@ -234,11 +234,12 @@ fi
 echo "==> Phase 5: a revert whose write-only lookup fails reverts from the snapshot"
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-1-before" "${STACK}" "${CONN_ID}" || exit 1
 AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" run_drift --revert -y
-# The create-only lookup fails too, and its warning names the replacement
-# classification it falls back to: that wording, not a replacement.
+# A create-only lookup that runs fails too, and its warning names the
+# replacement classification it falls back to: that wording, not a
+# replacement. Since go-to-k/cdkd#8007 the type is in the bundled snapshot, so
+# that is the snapshot fallback's warning.
 revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 1 "${DRIFT_LOG}" \
-  "ignore=Falling back to the registry-only replacement classification for this resource" \
-  "ignore=to enable schema-driven replacement detection" || exit 1
+  "ignore=may be classified as a replacement" || exit 1
 expect_drift_rc 0 "Phase 5"
 # Only after the fix: before it, this run was refused (exit 2) or sent no password.
 if ! grep -qF "AWS::Events::Connection schema (cloudformation:DescribeType failed twice): its write-only properties come from cdkd's committed registry schema snapshot" "${DRIFT_LOG}"; then

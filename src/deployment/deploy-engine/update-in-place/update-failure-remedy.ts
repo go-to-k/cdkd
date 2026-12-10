@@ -1,3 +1,4 @@
+import { createOnlyLookupFellBack } from '../../../provisioning/create-only-properties.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { usesOnlineResharding } from '../../../analyzer/diff-calculator/elasticache-online-resharding.js';
 import { isStatefulRecreateTargetForReplace } from '../../../provisioning/stateful-types.js';
@@ -158,13 +159,20 @@ export function notUpdatableRemedy(input: {
       ' (or `increase-replica-count` / `decrease-replica-count`), then deploy the matching template.'
     );
   }
+  // go-to-k/cdkd#8007: when this type's create-only lookup failed, the diff
+  // classified the change from the bundled snapshot, so the cause is the
+  // failed lookup, not a missing rule; a run whose lookup succeeds previews
+  // the replacement.
+  const lookupFailed = createOnlyLookupFellBack(input.resourceType);
   const issueUrl = replacementRuleIssueUrl(input.resourceType, properties);
   return (
     safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}; CloudFormation replaces the resource for such a change.` +
     how +
-    (issueUrl === undefined
-      ? ''
-      : `\ncdkd has no replacement rule for this property yet; report it so one is added: ${issueUrl}`)
+    (lookupFailed
+      ? safeMsg`\ncdkd could not read the ${input.resourceType} schema (cloudformation:DescribeType failed; see the warning above), so it classified this change from its bundled schema snapshot, which can lag AWS. Re-run once DescribeType succeeds to preview the replacement.`
+      : issueUrl === undefined
+        ? ''
+        : `\ncdkd has no replacement rule for this property yet; report it so one is added: ${issueUrl}`)
   );
 }
 

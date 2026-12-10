@@ -27,12 +27,12 @@
  * A FAILED lookup (missing IAM permission, a throttle outlasting its retries,
  * a 5xx) is logged — as a warning when a caller awaits it, at debug when only
  * a prefetch does (the awaited retry then warns once) — and resolves to cdkd's COMMITTED snapshot of
- * the type's create-only paths when it has one (issue #3718,
- * `create-only-snapshot.generated.ts`), else to an empty list — the
- * registry-only classification. The fallback is NOT cached: a later resource
- * of the same type retries the live lookup, and the live answer always wins
- * when it succeeds. Before the snapshot, a failed lookup silently missed every
- * schema-only create-only change for that resource.
+ * the type's create-only paths (issue #3718, `create-only-snapshot.generated.ts`,
+ * every registry type since go-to-k/cdkd#8007), else — a type newer than the
+ * snapshot — to an empty list, the registry-only classification. The fallback
+ * is NOT cached: a later resource of the same type retries the live lookup, and
+ * the live answer always wins when it succeeds. Before the snapshot, a failed
+ * lookup silently missed every schema-only create-only change for that resource.
  */
 
 import type { DescribeTypeCommandOutput } from '@aws-sdk/client-cloudformation';
@@ -67,6 +67,19 @@ const createOnlyPropertiesCache = new Map<string, Promise<ReadonlyArray<readonly
  */
 const inFlightLookups = new Map<string, InFlightLookup>();
 
+/**
+ * The types whose latest AWAITED lookup failed and fell back to the snapshot
+ * (go-to-k/cdkd#8007), so a later Cloud Control `NotUpdatable` refusal names
+ * the failed lookup as its cause rather than asking for a missing replacement
+ * rule. A successful lookup removes the type.
+ */
+const fellBackTypes = new Set<string>();
+
+/** Did the latest awaited create-only lookup of `resourceType` fail (go-to-k/cdkd#8007)? */
+export function createOnlyLookupFellBack(resourceType: string): boolean {
+  return fellBackTypes.has(resourceType);
+}
+
 interface InFlightLookup {
   readonly scheduled: ScheduledTask<DescribeTypeCommandOutput>;
   /** Some caller is awaiting the answer (an urgent lookup, or one that joined). */
@@ -79,6 +92,7 @@ interface InFlightLookup {
 export function clearCreateOnlyPropertiesCache(): void {
   createOnlyPropertiesCache.clear();
   inFlightLookups.clear();
+  fellBackTypes.clear();
 }
 
 /**
@@ -237,7 +251,10 @@ function lookupCreateOnlyPropertyPaths(
   const lookup: InFlightLookup = { scheduled, awaited: !background };
   inFlightLookups.set(resourceType, lookup);
   const entry: Promise<ReadonlyArray<readonly string[]>> = scheduled.promise
-    .then((response) => parseCreateOnlyResponse(resourceType, response.Schema))
+    .then((response) => {
+      fellBackTypes.delete(resourceType);
+      return parseCreateOnlyResponse(resourceType, response.Schema);
+    })
     .catch((error: unknown) => {
       // A withdrawn prefetch is not a failure: its owner no longer needs the
       // answer, and `cancel()` already dropped it from the cache.
@@ -267,6 +284,7 @@ function fallBackToSnapshot(
   awaited: boolean
 ): ReadonlyArray<readonly string[]> {
   const snapshot = CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType);
+  if (awaited) fellBackTypes.add(resourceType);
   // Under --aws-emulator a type the emulator's registry lacks is no
   // permission problem: one info line per run, not a warning per type (#6249).
   if (isAwsEmulatorRegistryMiss(error)) {

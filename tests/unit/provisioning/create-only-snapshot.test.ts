@@ -4,13 +4,18 @@
  * resolved by `getCreateOnlyPropertyPaths` only when the live DescribeType
  * lookup fails.
  *
- * Three relations, each of which can drift on its own:
+ * Since go-to-k/cdkd#8007 the snapshot is built from the every-type registry
+ * capture (`cfn-registry-create-only-paths.json`), with the fixtures filling a
+ * type it lacks and required to agree with it on the rest.
+ *
+ * Relations, each of which can drift on its own:
  *  - every fixture carries the field (a fixture without it would silently
  *    fall back to "no create-only properties" at runtime);
  *  - its top-level projection equals the older `createOnlyProperties` field,
  *    so the two captures of one schema cannot disagree;
- *  - the generated module equals the fixtures (CI's gen:all-matrices diff
- *    catches staleness too; this names the type that drifted).
+ *  - the generated module holds every registry type and equals its sources
+ *    (CI's gen:all-matrices diff catches staleness too; this names the type
+ *    that drifted).
  */
 
 import { describe, it, expect } from 'vite-plus/test';
@@ -109,59 +114,104 @@ describe('extractCreateOnlyPropertyPaths (the producer)', () => {
   });
 });
 
+const REGISTRY_CREATE_ONLY = (
+  JSON.parse(
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../fixtures/cfn-registry-create-only-paths.json'
+      ),
+      'utf8'
+    )
+  ) as { types: Record<string, string[][]> }
+).types;
+
+const fixtureOf = (resourceType: string, paths?: string[][]) => ({
+  file: `${resourceType.replace(/::/g, '-')}.json`,
+  fixture: {
+    resourceType,
+    generatedAt: '2026-01-01',
+    properties: [],
+    readOnlyProperties: [],
+    ...(paths === undefined ? {} : { createOnlyPropertyPaths: paths }),
+  },
+});
+
+const setKey = (paths: unknown): string =>
+  JSON.stringify((paths as string[][]).map((p) => JSON.stringify(p)).sort());
+
 describe('create-only-snapshot.generated.ts', () => {
-  it('equals the fixtures, type for type', () => {
-    const fromFixtures = new Map(
+  // go-to-k/cdkd#8007: the fallback must know EVERY registry type, not only the
+  // ones with a schema fixture — a type it lacks reads as "no create-only
+  // property" when DescribeType fails, and a replacement previews in place.
+  it('holds every registry type, plus each fixture type the capture lacks', () => {
+    const registryTypes = Object.keys(REGISTRY_CREATE_ONLY);
+    // A literal floor, so a truncated capture cannot pass by shrinking both
+    // sides together.
+    expect(registryTypes.length).toBeGreaterThan(1900);
+    const expected = new Set([...registryTypes, ...fixtures.map(({ fixture }) => fixture.resourceType)]);
+    expect([...CREATE_ONLY_PATHS_SNAPSHOT.keys()].sort()).toEqual([...expected].sort());
+  });
+
+  it('equals the registry capture type for type, and every fixture agrees with it', () => {
+    const fixturePaths = new Map(
       fixtures.map(({ fixture }) => [fixture.resourceType, fixture.createOnlyPropertyPaths])
     );
-    expect([...CREATE_ONLY_PATHS_SNAPSHOT.keys()].sort()).toEqual([...fromFixtures.keys()].sort());
     const drifted = [...CREATE_ONLY_PATHS_SNAPSHOT]
-      .filter(([type, paths]) => JSON.stringify(paths) !== JSON.stringify(fromFixtures.get(type)))
+      .filter(
+        ([type, paths]) =>
+          JSON.stringify(paths) !==
+          JSON.stringify(REGISTRY_CREATE_ONLY[type] ?? fixturePaths.get(type))
+      )
       .map(([type]) => type);
     expect(drifted).toEqual([]);
+    const disagreeing = [...fixturePaths]
+      .filter(
+        ([type, paths]) =>
+          REGISTRY_CREATE_ONLY[type] !== undefined &&
+          setKey(REGISTRY_CREATE_ONLY[type]) !== setKey(paths)
+      )
+      .map(([type]) => type);
+    expect(disagreeing).toEqual([]);
+  });
+
+  it('serves a fixture-less Cloud Control type (the #8007 repro type)', () => {
+    expect(fixtures.some(({ fixture }) => fixture.resourceType === 'AWS::Events::EventBusPolicy')).toBe(
+      false
+    );
+    expect(CREATE_ONLY_PATHS_SNAPSHOT.get('AWS::Events::EventBusPolicy')).toEqual([
+      ['EventBusName'],
+      ['StatementId'],
+    ]);
   });
 
   it('the generator REFUSES a fixture without the field rather than skipping it', () => {
-    expect(() =>
-      renderCreateOnlySnapshot([
-        {
-          file: 'AWS-Old-Type.json',
-          fixture: {
-            resourceType: 'AWS::Old::Type',
-            generatedAt: '2026-01-01',
-            properties: [],
-            readOnlyProperties: [],
-          },
-        },
-      ])
-    ).toThrow('AWS-Old-Type.json');
+    expect(() => renderCreateOnlySnapshot([fixtureOf('AWS::Old::Type')], {})).toThrow(
+      'AWS-Old-Type.json'
+    );
   });
 
-  it('the generator renders nested and empty entries', () => {
-    const out = renderCreateOnlySnapshot([
-      {
-        file: 'b.json',
-        fixture: {
-          resourceType: 'AWS::B::T',
-          generatedAt: '2026-01-01',
-          properties: [],
-          readOnlyProperties: [],
-          createOnlyPropertyPaths: [['X', 'Y']],
-        },
-      },
-      {
-        file: 'a.json',
-        fixture: {
-          resourceType: 'AWS::A::T',
-          generatedAt: '2026-01-01',
-          properties: [],
-          readOnlyProperties: [],
-          createOnlyPropertyPaths: [],
-        },
-      },
-    ]);
-    expect(out).toContain('["X","Y"]');
+  it('the generator REFUSES a fixture that disagrees with the registry capture', () => {
+    expect(() =>
+      renderCreateOnlySnapshot([fixtureOf('AWS::A::T', [['X']])], { 'AWS::A::T': [['Y']] })
+    ).toThrow('AWS::A::T');
+    // Order alone is no disagreement.
+    expect(() =>
+      renderCreateOnlySnapshot([fixtureOf('AWS::A::T', [['X'], ['Y']])], {
+        'AWS::A::T': [['Y'], ['X']],
+      })
+    ).not.toThrow();
+  });
+
+  it('the generator renders registry-only, fixture-only, nested and empty entries, sorted', () => {
+    const out = renderCreateOnlySnapshot([fixtureOf('AWS::C::FixtureOnly', [['F']])], {
+      'AWS::B::T': [['X', 'Y']],
+      'AWS::A::T': [],
+    });
+    expect(out).toContain('["AWS::B::T", [["X","Y"]]],');
+    expect(out).toContain('["AWS::A::T", []],');
+    expect(out).toContain('["AWS::C::FixtureOnly", [["F"]]],');
     expect(out.indexOf('"AWS::A::T"')).toBeLessThan(out.indexOf('"AWS::B::T"'));
-    expect(out).toMatch(/"AWS::A::T",\n\s+\[\],/);
+    expect(out.indexOf('"AWS::B::T"')).toBeLessThan(out.indexOf('"AWS::C::FixtureOnly"'));
   });
 });
