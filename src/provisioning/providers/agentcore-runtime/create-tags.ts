@@ -1,27 +1,80 @@
 import {
   ListTagsForResourceCommand,
+  ResourceNotFoundException,
   TagResourceCommand,
   UntagResourceCommand,
   type BedrockAgentCoreControlClient,
 } from '@aws-sdk/client-bedrock-agentcore-control';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { isThrottlingError } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import { isUserTagKey } from './shared.js';
 
 /**
- * What {@link reconcileCreateTags} reads and writes through: the provider's
- * client, its transient-retrying send (`sendCreateTagCall`) and its debug log.
+ * Backoff between attempts of a post-create tag call (go-to-k/cdkd#2762); its
+ * length is the number of retries. Kept short: it runs inside one create.
+ */
+export const CREATE_TAG_RETRY_DELAYS_MS: readonly number[] = [500, 1000, 2000, 4000];
+
+/**
+ * A post-create tag call's failure worth retrying in place: a throttle, or a
+ * not-found from a resource the create just returned (read-after-create
+ * lag). Retrying here matters because the alternative is worse: the failure
+ * would reach the engine's retry, which replays the whole create, and a second
+ * create collides with the resource this attempt made.
+ */
+function isTransientTagFailure(error: unknown): boolean {
+  return (
+    isThrottlingError(error) ||
+    error instanceof ResourceNotFoundException ||
+    (error instanceof Error && error.name === 'ResourceNotFoundException')
+  );
+}
+
+/**
+ * Send a post-create tag call, retrying only {@link isTransientTagFailure}
+ * on {@link CREATE_TAG_RETRY_DELAYS_MS}; anything else, or the last
+ * attempt's failure, is thrown as it is. Shared by the Runtime provider and
+ * the Cloud Control route's create (go-to-k/cdkd#7969).
+ */
+export async function sendCreateTagCallWithRetry<T>(
+  send: () => Promise<T>,
+  sleep: (ms: number) => Promise<void>,
+  debug: (message: string) => void
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send();
+    } catch (error) {
+      const delay = CREATE_TAG_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !isTransientTagFailure(error)) throw error;
+      debug(
+        safeMsg`Post-create tag call failed transiently (${describeAwsFailure(error).summary}); retrying in ${delay}ms`
+      );
+      await sleep(delay);
+    }
+  }
+}
+
+/**
+ * What {@link reconcileCreateTags} reads and writes through: an AgentCore
+ * control client, a transient-retrying send
+ * ({@link sendCreateTagCallWithRetry}) and a debug log. `subject` names the
+ * resource in those lines (`runtime` when absent; `gateway` on the Cloud
+ * Control route, go-to-k/cdkd#7969).
  */
 export interface CreateTagDeps {
   client: BedrockAgentCoreControlClient;
   send: <T>(call: () => Promise<T>) => Promise<T>;
   debug: (message: string) => void;
+  subject?: string;
 }
 
 /**
- * The keys of every `Tags` member BELOW the top level of a Runtime's
- * properties (go-to-k/cdkd#7967): today the `ManagedVpcResource.Tags` of
+ * The keys of every `Tags` member BELOW the top level of an AgentCore
+ * resource's properties (go-to-k/cdkd#7967, #7969): today the
+ * `ManagedVpcResource.Tags` of
  * `AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint` and of each
  * `PrivateEndpointOverrides[].PrivateEndpoint`. Walked rather than listed, so
  * a nested `Tags` a later schema adds is found too. A map's keys and a
@@ -56,7 +109,8 @@ export function nestedTagKeys(properties: Record<string, unknown>): Set<string> 
 }
 
 /**
- * Leave a NEW runtime holding the template's top-level user tags and none of
+ * Leave a NEW runtime (or, on the Cloud Control route, gateway:
+ * go-to-k/cdkd#7969) holding the template's top-level user tags and none of
  * the nested tags AWS copied onto it.
  *
  * Two AWS behaviours meet here. `CreateAgentRuntime` sent with `tags` has
@@ -88,6 +142,7 @@ export async function reconcileCreateTags(
   desired: CfnTagEntry[],
   properties: Record<string, unknown>
 ): Promise<void> {
+  const subject = deps.subject ?? 'runtime';
   const copied = nestedTagKeys(properties);
   if (desired.length === 0 && copied.size === 0) return;
   let live: Record<string, string> | undefined;
@@ -98,12 +153,12 @@ export async function reconcileCreateTags(
   } catch (err) {
     if (copied.size > 0) {
       deps.debug(
-        safeMsg`Could not read the tags of new runtime ${agentRuntimeId}, which may hold the nested ManagedVpcResource tags AWS copies onto it: ${describeAwsFailure(err).detail}`
+        safeMsg`Could not read the tags of new ${subject} ${agentRuntimeId}, which may hold the nested ManagedVpcResource tags AWS copies onto it: ${describeAwsFailure(err).detail}`
       );
       throw err;
     }
     deps.debug(
-      safeMsg`Could not read the tags of new runtime ${agentRuntimeId} (${describeAwsFailure(err).detail}); setting every declared tag`
+      safeMsg`Could not read the tags of new ${subject} ${agentRuntimeId} (${describeAwsFailure(err).detail}); setting every declared tag`
     );
   }
   const missing = Object.fromEntries(
@@ -116,14 +171,14 @@ export async function reconcileCreateTags(
   if (Object.keys(missing).length > 0) {
     if (live !== undefined) {
       deps.debug(
-        safeMsg`New runtime ${agentRuntimeId} lacks ${Object.keys(missing).length} of the tag(s) CreateAgentRuntime was sent; setting them with TagResource`
+        safeMsg`New ${subject} ${agentRuntimeId} lacks ${Object.keys(missing).length} of the tag(s) its create request was sent; setting them with TagResource`
       );
     }
     await deps.send(() => deps.client.send(new TagResourceCommand({ resourceArn, tags: missing })));
   }
   if (extra.length > 0) {
     deps.debug(
-      safeMsg`New runtime ${agentRuntimeId} holds ${extra.length} tag(s) AWS copied from a nested ManagedVpcResource.Tags that its top-level Tags does not declare; removing them with UntagResource`
+      safeMsg`New ${subject} ${agentRuntimeId} holds ${extra.length} tag(s) AWS copied from a nested ManagedVpcResource.Tags that its top-level Tags does not declare; removing them with UntagResource`
     );
     await deps.send(() =>
       deps.client.send(new UntagResourceCommand({ resourceArn, tagKeys: extra }))

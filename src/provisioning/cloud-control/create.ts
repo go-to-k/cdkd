@@ -153,6 +153,18 @@ export async function createInIdLogScope(
       result.attributes
     );
 
+    // go-to-k/cdkd#7969: AWS copied a nested ManagedVpcResource.Tags onto
+    // the new resource; CloudFormation's never holds it. Reads the ARN from
+    // the model before the narrowing below can mask it.
+    await this.reconcileCopiedNestedTagsAfterCcCreate(
+      logicalId,
+      resourceType,
+      progressEvent.Identifier,
+      result.attributes,
+      properties,
+      mask
+    );
+
     result.attributes = await this.maskDeployedNonAttributeKeys(
       result.attributes,
       modelKeys,

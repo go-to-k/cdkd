@@ -15,7 +15,8 @@
 # SDK route, and the removal phase clears all three. Phase 1 also pins
 # issue #7967: a runtime with no top-level Tags whose PrivateEndpointOverrides
 # ManagedVpcResource carries Tags holds no user tag after create (AWS copies
-# the nested tags onto it; CloudFormation's runtime holds none). Phase 1b redeploys
+# the nested tags onto it; CloudFormation's runtime holds none), and issue
+# #7969: the Cloud Control-routed gateway twin holds none either. Phase 1b redeploys
 # with RequestHeaderConfiguration {} and expects the refusal (issue #7921).
 # Then destroys clean.
 #
@@ -66,6 +67,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CODE_RUNTIME_LOGICAL_ID="CodeRuntime71A3EE1C"
 DOCKER_RUNTIME_LOGICAL_ID="DockerRuntime395AC11E"
 COPY_TAGS_RUNTIME_LOGICAL_ID="CopyTagsRuntime74B21E2C"
+COPY_TAGS_GATEWAY_LOGICAL_ID="CopyTagsGateway"
 AUTH_POOL_LOGICAL_ID="AuthPool6048658F"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -199,14 +201,15 @@ env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
 RUNTIME_ID=$(physical_id "${CODE_RUNTIME_LOGICAL_ID}")
 DOCKER_RUNTIME_ID=$(physical_id "${DOCKER_RUNTIME_LOGICAL_ID}")
 COPY_TAGS_RUNTIME_ID=$(physical_id "${COPY_TAGS_RUNTIME_LOGICAL_ID}")
+COPY_TAGS_GATEWAY_ID=$(physical_id "${COPY_TAGS_GATEWAY_LOGICAL_ID}")
 AUTH_POOL_ID=$(physical_id "${AUTH_POOL_LOGICAL_ID}")
 AUTH_VPC_ID=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::VPC") | .value.physicalId] | first // empty')
 if [ -z "${AUTH_VPC_ID}" ]; then
   echo "FAIL: the auth VPC (issue #5433) is missing from state" >&2
   exit 1
 fi
-if [ -z "${RUNTIME_ID}" ] || [ -z "${DOCKER_RUNTIME_ID}" ] || [ -z "${COPY_TAGS_RUNTIME_ID}" ] || [ -z "${AUTH_POOL_ID}" ]; then
-  echo "FAIL: physical ids missing from state: ${CODE_RUNTIME_LOGICAL_ID}='${RUNTIME_ID}' ${DOCKER_RUNTIME_LOGICAL_ID}='${DOCKER_RUNTIME_ID}' ${COPY_TAGS_RUNTIME_LOGICAL_ID}='${COPY_TAGS_RUNTIME_ID}' ${AUTH_POOL_LOGICAL_ID}='${AUTH_POOL_ID}'" >&2
+if [ -z "${RUNTIME_ID}" ] || [ -z "${DOCKER_RUNTIME_ID}" ] || [ -z "${COPY_TAGS_RUNTIME_ID}" ] || [ -z "${COPY_TAGS_GATEWAY_ID}" ] || [ -z "${AUTH_POOL_ID}" ]; then
+  echo "FAIL: physical ids missing from state: ${CODE_RUNTIME_LOGICAL_ID}='${RUNTIME_ID}' ${DOCKER_RUNTIME_LOGICAL_ID}='${DOCKER_RUNTIME_ID}' ${COPY_TAGS_RUNTIME_LOGICAL_ID}='${COPY_TAGS_RUNTIME_ID}' ${COPY_TAGS_GATEWAY_LOGICAL_ID}='${COPY_TAGS_GATEWAY_ID}' ${AUTH_POOL_LOGICAL_ID}='${AUTH_POOL_ID}'" >&2
   exit 1
 fi
 # Issue #2762: the route first, so a pre-fix (Cloud Control) run goes red HERE,
@@ -285,6 +288,33 @@ if [ "${COPY_TAGS_USER}" != "{}" ]; then
   exit 1
 fi
 echo "    OK: the runtime with nested override Tags holds no undeclared tag after create (issue #7967)"
+
+# Issue #7969: the Cloud Control-routed twin. Cloud Control's CreateGateway
+# carries no tags when the template declares no top-level Tags, so AWS
+# copies the PrivateEndpoint ManagedVpcResource.Tags onto the gateway;
+# CloudFormation's holds none. The route first, so the arm cannot pass on
+# another route. The pre-fix run (the fix reverted) is the discrimination
+# proof: it leaves {"cdkd-7969":"copied"} here.
+GW_ROUTE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg l "${COPY_TAGS_GATEWAY_LOGICAL_ID}" '.resources[$l].provisionedBy // "<absent>"')
+if [ "${GW_ROUTE}" != "cc-api" ]; then
+  echo "FAIL (issue #7969): the gateway was provisioned by '${GW_ROUTE}', expected Cloud Control (cc-api)" >&2
+  exit 1
+fi
+COPY_TAGS_GW_ARN=$(aws bedrock-agentcore-control get-gateway --gateway-identifier "${COPY_TAGS_GATEWAY_ID}" \
+  --region "${REGION}" --output json | jq -r '.gatewayArn // empty')
+if [ -z "${COPY_TAGS_GW_ARN}" ]; then
+  echo "FAIL (issue #7969): get-gateway ${COPY_TAGS_GATEWAY_ID} returned no gatewayArn" >&2
+  exit 1
+fi
+COPY_TAGS_GW_RAW=$(aws bedrock-agentcore-control list-tags-for-resource --resource-arn "${COPY_TAGS_GW_ARN}" \
+  --region "${REGION}" --output json)
+COPY_TAGS_GW_USER=$(printf '%s' "${COPY_TAGS_GW_RAW:-{\}}" | jq -c -S '(.tags // {}) | with_entries(select(.key | startswith("aws:") | not))') \
+  || { echo "FAIL (issue #7969): list-tags-for-resource ${COPY_TAGS_GW_ARN} returned unparseable JSON: ${COPY_TAGS_GW_RAW}" >&2; exit 1; }
+if [ "${COPY_TAGS_GW_USER}" != "{}" ]; then
+  echo "FAIL (issue #7969): gateway ${COPY_TAGS_GATEWAY_ID} declares no top-level Tags but holds ${COPY_TAGS_GW_USER} (the nested ManagedVpcResource.Tags AWS copied at create); CloudFormation's holds none" >&2
+  exit 1
+fi
+echo "    OK: the Cloud Control gateway with nested Tags holds no undeclared tag after create (issue #7969)"
 
 # --- Phase 1b: an emptied RequestHeaderConfiguration is refused (#7921) ---
 # AgentCore, and so CloudFormation, refuses `RequestHeaderConfiguration: {}`
@@ -385,6 +415,21 @@ for RT in "${RUNTIME_ID}" "${DOCKER_RUNTIME_ID}" "${COPY_TAGS_RUNTIME_ID}"; do
   fi
 done
 echo "    OK: all three runtimes are gone"
+
+# Issue #7969: the gateway, polled the same way.
+gone=false
+for _ in $(seq 1 36); do
+  if gone_probe aws bedrock-agentcore-control get-gateway --gateway-identifier "${COPY_TAGS_GATEWAY_ID}" --region "${REGION}"; then
+    gone=true
+    break
+  fi
+  sleep 5
+done
+if [ "${gone}" != true ]; then
+  echo "FAIL: gateway '${COPY_TAGS_GATEWAY_ID}' still exists 180s after destroy" >&2
+  exit 1
+fi
+echo "    OK: the gateway is gone"
 
 assert_gone "user pool '${AUTH_POOL_ID}' still exists after destroy" aws cognito-idp describe-user-pool --user-pool-id "${AUTH_POOL_ID}" --region "${REGION}"
 echo "    OK: auth user pool is gone"
