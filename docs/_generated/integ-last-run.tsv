@@ -323,7 +323,7 @@ kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph c
 kinesisvideo-empty-tags-update	2026-12-07T00:24:49Z	PASS	206	verify.sh	rc ok, orph clean, #7799 empty-key retry
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-09T00:57:14Z	PASS	120	verify.sh	rc ok, orph clean; #7896 broad regression
+lambda	2026-12-10T01:24:25Z	PASS	120	verify.sh	rc ok, 9 deleted 0 errors, orph clean (#7951)
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
