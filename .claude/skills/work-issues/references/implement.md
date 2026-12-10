@@ -140,8 +140,8 @@ subjects spelling their own, `--query 'length(...)'` (per PAGE). #7683 A/Bs drop
 ONE member per v2 step (CFn rolls back on one refusal, #7777); a struct whose
 ONLY member is optional is v2 `{}` (#7770); one with NO optional member is
 measured too, by dropping a REQUIRED one: CFn ignores nested `required` on most
-types, and a refusal is verdict CFN-ENFORCES (`CFN_ENFORCED_PATHS`; 28 found
-in batch 9, #7950).
+types, and a refusal is verdict CFN-ENFORCES (`CFN_ENFORCED_PATHS`,
+#7950).
 Record a refusal only from a cdkd log with AWS's error (a dropped required
 member fails `CfnInclude`'s synth — deploy a pre-synthesized assembly via
 `--app <dir>`; the parent greps all lanes' logs for `CfnSynthesisError`, #7810). Pin a CURRENT
