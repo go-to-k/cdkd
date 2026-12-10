@@ -137,10 +137,13 @@ describe('AgentCoreRuntimeProvider user-keyed map keys (issue #5433)', () => {
   });
 
   it('create sends map keys verbatim while flipping the member names', async () => {
-    mockSend.mockResolvedValueOnce({
-      agentRuntimeId: 'runtime-1',
-      agentRuntimeArn: 'arn:aws:bedrock-agentcore:us-east-1:123:runtime/runtime-1',
-    });
+    mockSend
+      .mockResolvedValueOnce({
+        agentRuntimeId: 'runtime-1',
+        agentRuntimeArn: 'arn:aws:bedrock-agentcore:us-east-1:123:runtime/runtime-1',
+      })
+      // go-to-k/cdkd#7967: the nested Tags make create read the runtime's tags.
+      .mockResolvedValueOnce({ tags: {} });
 
     await provider.create('MyRuntime', RESOURCE_TYPE, PROPERTIES);
 

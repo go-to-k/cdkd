@@ -12,7 +12,10 @@
 # also pins the authorizer private endpoint's tag keys, sent and read back
 # verbatim (issue #5433), and the issue #2762 backfill: the top-level Tags,
 # RequestHeaderConfiguration and FilesystemConfigurations reach AWS on the
-# SDK route, and the removal phase clears all three. Phase 1b redeploys
+# SDK route, and the removal phase clears all three. Phase 1 also pins
+# issue #7967: a runtime with no top-level Tags whose PrivateEndpointOverrides
+# ManagedVpcResource carries Tags holds no user tag after create (AWS copies
+# the nested tags onto it; CloudFormation's runtime holds none). Phase 1b redeploys
 # with RequestHeaderConfiguration {} and expects the refusal (issue #7921).
 # Then destroys clean.
 #
@@ -62,6 +65,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CODE_RUNTIME_LOGICAL_ID="CodeRuntime71A3EE1C"
 DOCKER_RUNTIME_LOGICAL_ID="DockerRuntime395AC11E"
+COPY_TAGS_RUNTIME_LOGICAL_ID="CopyTagsRuntime74B21E2C"
 AUTH_POOL_LOGICAL_ID="AuthPool6048658F"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -194,14 +198,15 @@ env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
 
 RUNTIME_ID=$(physical_id "${CODE_RUNTIME_LOGICAL_ID}")
 DOCKER_RUNTIME_ID=$(physical_id "${DOCKER_RUNTIME_LOGICAL_ID}")
+COPY_TAGS_RUNTIME_ID=$(physical_id "${COPY_TAGS_RUNTIME_LOGICAL_ID}")
 AUTH_POOL_ID=$(physical_id "${AUTH_POOL_LOGICAL_ID}")
 AUTH_VPC_ID=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::VPC") | .value.physicalId] | first // empty')
 if [ -z "${AUTH_VPC_ID}" ]; then
   echo "FAIL: the auth VPC (issue #5433) is missing from state" >&2
   exit 1
 fi
-if [ -z "${RUNTIME_ID}" ] || [ -z "${DOCKER_RUNTIME_ID}" ] || [ -z "${AUTH_POOL_ID}" ]; then
-  echo "FAIL: physical ids missing from state: ${CODE_RUNTIME_LOGICAL_ID}='${RUNTIME_ID}' ${DOCKER_RUNTIME_LOGICAL_ID}='${DOCKER_RUNTIME_ID}' ${AUTH_POOL_LOGICAL_ID}='${AUTH_POOL_ID}'" >&2
+if [ -z "${RUNTIME_ID}" ] || [ -z "${DOCKER_RUNTIME_ID}" ] || [ -z "${COPY_TAGS_RUNTIME_ID}" ] || [ -z "${AUTH_POOL_ID}" ]; then
+  echo "FAIL: physical ids missing from state: ${CODE_RUNTIME_LOGICAL_ID}='${RUNTIME_ID}' ${DOCKER_RUNTIME_LOGICAL_ID}='${DOCKER_RUNTIME_ID}' ${COPY_TAGS_RUNTIME_LOGICAL_ID}='${COPY_TAGS_RUNTIME_ID}' ${AUTH_POOL_LOGICAL_ID}='${AUTH_POOL_ID}'" >&2
   exit 1
 fi
 # Issue #2762: the route first, so a pre-fix (Cloud Control) run goes red HERE,
@@ -257,6 +262,29 @@ if [ "${RT_CLEAN}" != "1" ] || [ "${RT_DRIFTED}" != "0" ]; then
   exit 1
 fi
 echo "    OK: code runtime reads back drift-clean, tag keys intact (issue #5433)"
+
+# Issue #7967: CreateAgentRuntime sent no top-level tags copies the
+# PrivateEndpointOverrides ManagedVpcResource.Tags onto the runtime itself.
+# CloudFormation's runtime holds exactly its (absent) top-level Tags, so the
+# copied `cdkd-7967` key must be gone once cdkd's create returns. Reserved
+# `aws:` keys are AWS's and ignored. The pre-fix run (the fix reverted) is
+# the discrimination proof: it leaves {"cdkd-7967":"copied"} here.
+wait_ready "${COPY_TAGS_RUNTIME_ID}"
+COPY_TAGS_ARN=$(aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${COPY_TAGS_RUNTIME_ID}" \
+  --region "${REGION}" --output json | jq -r '.agentRuntimeArn // empty')
+if [ -z "${COPY_TAGS_ARN}" ]; then
+  echo "FAIL (issue #7967): get-agent-runtime ${COPY_TAGS_RUNTIME_ID} returned no agentRuntimeArn" >&2
+  exit 1
+fi
+COPY_TAGS_RAW=$(aws bedrock-agentcore-control list-tags-for-resource --resource-arn "${COPY_TAGS_ARN}" \
+  --region "${REGION}" --output json)
+COPY_TAGS_USER=$(printf '%s' "${COPY_TAGS_RAW:-{\}}" | jq -c -S '(.tags // {}) | with_entries(select(.key | startswith("aws:") | not))') \
+  || { echo "FAIL (issue #7967): list-tags-for-resource ${COPY_TAGS_ARN} returned unparseable JSON: ${COPY_TAGS_RAW}" >&2; exit 1; }
+if [ "${COPY_TAGS_USER}" != "{}" ]; then
+  echo "FAIL (issue #7967): runtime ${COPY_TAGS_RUNTIME_ID} declares no top-level Tags but holds ${COPY_TAGS_USER} (the nested ManagedVpcResource.Tags AWS copied at create); CloudFormation's holds none" >&2
+  exit 1
+fi
+echo "    OK: the runtime with nested override Tags holds no undeclared tag after create (issue #7967)"
 
 # --- Phase 1b: an emptied RequestHeaderConfiguration is refused (#7921) ---
 # AgentCore, and so CloudFormation, refuses `RequestHeaderConfiguration: {}`
@@ -342,7 +370,7 @@ env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \
   --force
 
 # DeleteAgentRuntime is asynchronous: poll (bounded) until the read says gone.
-for RT in "${RUNTIME_ID}" "${DOCKER_RUNTIME_ID}"; do
+for RT in "${RUNTIME_ID}" "${DOCKER_RUNTIME_ID}" "${COPY_TAGS_RUNTIME_ID}"; do
   gone=false
   for _ in $(seq 1 36); do
     if gone_probe aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RT}" --region "${REGION}"; then
@@ -356,7 +384,7 @@ for RT in "${RUNTIME_ID}" "${DOCKER_RUNTIME_ID}"; do
     exit 1
   fi
 done
-echo "    OK: both runtimes are gone"
+echo "    OK: all three runtimes are gone"
 
 assert_gone "user pool '${AUTH_POOL_ID}' still exists after destroy" aws cognito-idp describe-user-pool --user-pool-id "${AUTH_POOL_ID}" --region "${REGION}"
 echo "    OK: auth user pool is gone"

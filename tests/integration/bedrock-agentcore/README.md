@@ -6,6 +6,7 @@ This example demonstrates deploying an Amazon Bedrock AgentCore Runtime using cd
 
 - **AgentCore Runtime (Code)** - Runtime with S3 code asset source
 - **AgentCore Runtime (Docker)** - Runtime with ECR Docker asset source
+- **AgentCore Runtime (copy tags)** - a code runtime with no top-level Tags whose JWT authorizer routes the Cognito host through a `PrivateEndpointOverrides` managed VPC resource carrying Tags (issue #7967)
 - **Cognito User Pool** - the OIDC issuer the code runtime's JWT authorizer points at
 - **VPC** (public + private subnets, one NAT gateway) - the managed VPC Lattice private endpoint the JWT authorizer uses in Phase 1; the NAT gives AgentCore the egress it needs to validate the Cognito discovery URL
 
@@ -19,13 +20,16 @@ This example demonstrates deploying an Amazon Bedrock AgentCore Runtime using cd
    reports the code runtime clean (issue #5433). The code runtime's top-level
    Tags (`Env`, `lowerKey`), RequestHeaderConfiguration allowlist and
    SessionStorage FilesystemConfigurations read back from AWS as declared, and
-   the runtime stays on the SDK provider (issue #2762).
+   the runtime stays on the SDK provider (issue #2762). The copy-tags runtime
+   holds no user tag after create: AWS copies the override's
+   `ManagedVpcResource.Tags` onto a runtime created without top-level tags,
+   and CloudFormation's runtime holds none (issue #7967).
 2. **Phase 2 (REMOVAL, `CDKD_TEST_REMOVAL=true`)** - all five are removed from
    the template (issue #1160). A CloudFormation A/B cleared each one, the
    lifecycle back to the service defaults 900 / 28800, so the runtime must
    read back that way, in place. The three issue #2762 properties are removed
    too: the tags are untagged and the other two read back absent.
-3. **Phase 3 (destroy)** - both runtimes, the user pool, the VPC and the cdkd state file are gone.
+3. **Phase 3 (destroy)** - all three runtimes, the user pool, the VPC and the cdkd state file are gone.
 
 ## Prerequisites
 
