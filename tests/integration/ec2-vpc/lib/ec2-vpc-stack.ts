@@ -22,6 +22,7 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
  * - VpcEncryptionControl on CreateVpc, on the SDK path (issue #5633)
  * - A private hosted zone whose `VPCs` the removal phase drops (issue #1160)
  * - A network interface that gains a secondary private address in place (issue #7099)
+ * - Routes whose destinations the template spells non-canonically, drift-clean (issue #7980)
  * - Fn::GetAtt for outputs (VPC ID, Security Group ID, Subnet IDs, NACL ID, EIP, Launch Template)
  *
  * Note: No EC2 instances are created to avoid costs.
@@ -188,6 +189,33 @@ export class Ec2VpcStack extends cdk.Stack {
         ...(isRemoval && !eniUnassign ? [{ privateIpAddress: '10.0.0.201', primary: false }] : []),
       ],
     });
+
+    // go-to-k/cdkd#7980: two routes whose destinations the template spells
+    // non-canonically. CreateRoute accepts both and EC2 stores
+    // `10.99.0.0/24` / `2001:db8::/64` (measured us-east-1), while the route
+    // id keeps the template's spelling; `cdkd drift` must read them back
+    // clean, not deleted. The IPv6 route needs an IPv6 block on the VPC (an
+    // Amazon-provided /56, free). Unchanged in every phase.
+    const ipv6Block = new ec2.CfnVPCCidrBlock(this, 'Ipv6Block', {
+      vpcId: vpc.vpcId,
+      amazonProvidedIpv6CidrBlock: true,
+    });
+    const publicRouteTableId = vpc.publicSubnets[0]!.routeTable.routeTableId;
+    // A route to the IGW needs it ATTACHED, as the L2's default route does.
+    const igwAttachment = vpc.node.findChild('VPCGW') as ec2.CfnVPCGatewayAttachment;
+    const v4Route = new ec2.CfnRoute(this, 'NonCanonicalRouteV4', {
+      routeTableId: publicRouteTableId,
+      destinationCidrBlock: '10.99.0.5/24',
+      gatewayId: vpc.internetGatewayId,
+    });
+    v4Route.addDependency(igwAttachment);
+    const v6Route = new ec2.CfnRoute(this, 'NonCanonicalRouteV6', {
+      routeTableId: publicRouteTableId,
+      destinationIpv6CidrBlock: '2001:DB8:0:0::5/64',
+      gatewayId: vpc.internetGatewayId,
+    });
+    v6Route.addDependency(igwAttachment);
+    v6Route.addDependency(ipv6Block);
 
     // Elastic IP
     const eip = new ec2.CfnEIP(this, 'TestEip', {
