@@ -34,7 +34,7 @@
 #   C. The destroy-side settle. CCACR_SECOND=true adds `PrefixList2`
 #      (`cdkd-ccacr-2`); a deploy as the role again abandons its CREATE
 #      (journal token for `PrefixList2`; state still holds PL_A), and the
-#      token is polled to SUCCESS (PL_C). The role is then deleted. `cdkd
+#      token is polled to SUCCESS (PL_C). `cdkd
 #      destroy` with the caller's credentials re-polls the token and records
 #      PL_C as a resource the failed deploy created. A prefix list's Cloud
 #      Control identifier is its `PrefixListId`, which EC2 mints (a read-only
@@ -42,12 +42,28 @@
 #      `createdIdentifierUnique` and needs no identity token: the destroy
 #      deletes it, and PL_A, which state records. Asserted: exit 0, the
 #      settle line and the made-PL_C line, no skip warning, PL_A and PL_C
-#      gone, then the gone-probes for both lists, the role, the state file and
-#      the journal; the state prefix's object versions are swept.
+#      gone.
+#   D. A NAME-keyed orphan AWS no longer holds (go-to-k/cdkd#7975). A deploy
+#      with the caller's credentials records `PrefixList` again (PL_D);
+#      CCACR_SG=true adds `ScheduleGroup` (`cdkd-ccacr-sg`), whose type has no
+#      SDK provider and whose Cloud Control identifier is the name the
+#      template sends; a deploy as the role abandons its CREATE, and the token
+#      is polled to SUCCESS (Identifier = the name). The role is then deleted.
+#      The group is deleted OUT OF BAND with the Scheduler API, until both
+#      Scheduler and Cloud Control `GetResource` answer not-found. `cdkd
+#      destroy` with the caller's credentials re-polls the token and records
+#      the name as a resource the failed deploy created: not provably unique,
+#      so no identity token proves it, and before #7975 it was kept with
+#      "left in AWS" and exit 2. Asserted: exit 0, the settle line, the made
+#      line, the already-gone line, no skip or left-in-AWS warning, PL_D
+#      gone; then the gone-probes for every list, the group, the role, the
+#      state file and the journal; the state prefix's object versions are
+#      swept.
 #
-# Cost: two empty customer-managed prefix lists (free) and one IAM role. On any
-# failure, cleanup deletes the role, destroys the stack and deletes every
-# prefix list this run names or created.
+# Cost: three empty customer-managed prefix lists (free), one EventBridge
+# Scheduler schedule group (free) and one IAM role. On any failure, cleanup
+# deletes the role, destroys the stack and deletes every prefix list this run
+# names or created and the schedule group by its name.
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -109,6 +125,10 @@ PL_NAME_2="cdkd-ccacr-2"
 LOGICAL_ID="PrefixList"
 LOGICAL_ID_2="PrefixList2"
 RESOURCE_TYPE="AWS::EC2::PrefixList"
+# Step D's name-keyed Cloud Control resource (go-to-k/cdkd#7975).
+SCHED_GROUP="cdkd-ccacr-sg"
+LOGICAL_ID_SCHED="ScheduleGroup"
+SCHED_TYPE="AWS::Scheduler::ScheduleGroup"
 
 DENY_ROLE="${STACK}-no-status"
 DENY_POLICY_NAME="create-without-status-read"
@@ -116,6 +136,7 @@ DENY_ROLE_CREATED=""
 # The lists the two abandoned creates made, once known.
 PL_A=""
 PL_C=""
+PL_D=""
 # Set once the preconditions below pass: before that, the lists or the stack
 # may belong to a concurrent or earlier run, which a failure-path delete must
 # not tear down.
@@ -170,6 +191,11 @@ delete_pl() { ( # usage: delete_pl <pl-id>  (best-effort)
   esac
   true
 ); }
+delete_sched_group() { ( # usage: delete_sched_group  (best-effort; this script's literal name only)
+  set +eu
+  aws scheduler delete-schedule-group --name "${SCHED_GROUP}" --region "${REGION}" >/dev/null 2>&1
+  true
+); }
 delete_deny_role() { ( # usage: delete_deny_role
   set +eu
   aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" >/dev/null 2>&1
@@ -196,17 +222,21 @@ cleanup() {
     # From the fixture directory: a failure before the script's own `cd`
     # would otherwise synthesize whatever app the caller's cwd holds. The
     # destroy also settles a journaled token a later step never reached.
-    (cd "${TEST_DIR}" && CCACR_SECOND=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
+    (cd "${TEST_DIR}" && CCACR_SECOND=true CCACR_SG=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
     # Then by id: the abandoned creates' lists (no state record may hold
     # them), and any list under this run's names a failed destroy left.
     leftover="$(named_prefix_lists "${PL_NAME},${PL_NAME_2}" 2>/dev/null)"
-    for id in ${PL_A} ${PL_C} ${leftover}; do
+    for id in ${PL_A} ${PL_C} ${PL_D} ${leftover}; do
       delete_pl "${id}"
     done
+    delete_sched_group
     sleep 10
     leftover="$(named_prefix_lists "${PL_NAME},${PL_NAME_2}" 2>&1)" || leftover="<describe failed: ${leftover}>"
     if [ -n "${leftover}" ]; then
       echo "[verify] WARN: prefix list(s) ${leftover} (${PL_NAME} / ${PL_NAME_2}) could not be confirmed deleted; delete them by hand" >&2
+    fi
+    if ! ( gone_probe aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}" ); then
+      echo "[verify] WARN: schedule group ${SCHED_GROUP} could not be confirmed deleted; delete it by hand" >&2
     fi
   elif [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
@@ -250,6 +280,8 @@ if [ -n "${PRE_LISTS}" ]; then
 fi
 assert_gone "precondition: role ${DENY_ROLE} already exists (left by an earlier run); delete it first" \
   aws iam get-role --role-name "${DENY_ROLE}"
+assert_gone "precondition: schedule group ${SCHED_GROUP} already exists (left by an earlier run); delete it first" \
+  aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
 CLEANUP_ARMED=1
 
 echo "[verify] step A: a role that may create a prefix list through Cloud Control but not read the request's status"
@@ -263,17 +295,19 @@ TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Stat
 # Cloud Control: CreateResource, and GetResource for any read the provider
 # makes around it. The handler runs with the caller's credentials, so the EC2
 # verbs its create and read call are granted (the EC2 Describe/Get verbs take
-# no resource-level scope; CreateManagedPrefixList is scoped to prefix lists).
+# no resource-level scope; CreateManagedPrefixList is scoped to prefix lists),
+# and the schedule group's create and read handler permissions (step D),
+# scoped to the one group this script names.
 # GetResourceRequestStatus is EXPLICITLY denied: cdkd's first status poll is
 # refused, a non-transient failure, and the wait is abandoned at once.
-DENY_POLICY="$(node -e 'const [bucket,stack,acct]=process.argv.slice(1);process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["s3:GetObject"],Resource:`arn:aws:s3:::${bucket}/_cdkd-registry/*/${stack}.json`},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Allow",Action:["cloudformation:CreateResource","cloudformation:GetResource"],Resource:"*"},{Effect:"Allow",Action:["ec2:CreateManagedPrefixList"],Resource:`arn:aws:ec2:*:${acct}:prefix-list/*`},{Effect:"Allow",Action:["ec2:CreateTags"],Resource:`arn:aws:ec2:*:${acct}:prefix-list/*`,Condition:{StringEquals:{"ec2:CreateAction":"CreateManagedPrefixList"}}},{Effect:"Allow",Action:["ec2:DescribeManagedPrefixLists","ec2:GetManagedPrefixListEntries","ec2:GetManagedPrefixListAssociations"],Resource:"*"},{Effect:"Deny",Action:["cloudformation:GetResourceRequestStatus"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}")"
+DENY_POLICY="$(node -e 'const [bucket,stack,acct]=process.argv.slice(1);process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["s3:GetObject"],Resource:`arn:aws:s3:::${bucket}/_cdkd-registry/*/${stack}.json`},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Allow",Action:["cloudformation:CreateResource","cloudformation:GetResource"],Resource:"*"},{Effect:"Allow",Action:["ec2:CreateManagedPrefixList"],Resource:`arn:aws:ec2:*:${acct}:prefix-list/*`},{Effect:"Allow",Action:["ec2:CreateTags"],Resource:`arn:aws:ec2:*:${acct}:prefix-list/*`,Condition:{StringEquals:{"ec2:CreateAction":"CreateManagedPrefixList"}}},{Effect:"Allow",Action:["ec2:DescribeManagedPrefixLists","ec2:GetManagedPrefixListEntries","ec2:GetManagedPrefixListAssociations"],Resource:"*"},{Effect:"Allow",Action:["scheduler:CreateScheduleGroup","scheduler:GetScheduleGroup","scheduler:TagResource","scheduler:ListTagsForResource"],Resource:`arn:aws:scheduler:*:${acct}:schedule-group/cdkd-ccacr-sg`},{Effect:"Deny",Action:["cloudformation:GetResourceRequestStatus"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}")"
 aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
   --tags Key=cdkd-integ,Value=cc-abandoned-create-resume >/dev/null
 DENY_ROLE_CREATED=1
 aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" \
   --policy-document "${DENY_POLICY}"
 # A new role is assumable only once IAM has propagated it. The session's
-# default hour covers both abandoned deploys (steps A and C).
+# default hour covers the three abandoned deploys (steps A, C and D).
 DENY_CREDS=""
 for _ in $(seq 1 24); do
   if DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
@@ -360,9 +394,10 @@ if [ -z "${ALLOW_PROBE}" ]; then
 fi
 
 # The assertions an abandoned deploy shares (steps A and C). Sets TOKEN.
-#   $1 step label, $2 the deploy's log file, $3 the logical id abandoned.
+#   $1 step label, $2 the deploy's log file, $3 the logical id abandoned,
+#   $4 its resource type (default: the prefix list's).
 assert_abandoned() {
-  local step="$1" log="$2" lid="$3" flat journal pending op
+  local step="$1" log="$2" lid="$3" rtype="${4:-${RESOURCE_TYPE}}" flat journal pending op
   flat="$(sed 's/\x1b\[[0-9;]*m//g' "${log}" | tr '\n' ' ' | tr -s ' ')"
   # CloudControlWaitAbandonedError's head (cloud-control-provider.ts,
   # `abandonWait`), and the reason of its non-transient arm: two independent
@@ -390,21 +425,22 @@ assert_abandoned() {
   # with (create.ts, `resumeAbandonedCreate`).
   if [ -z "${TOKEN}" ] \
     || [ "$(printf '%s' "${op}" | jq -r '.logicalId')" != "${lid}" ] \
-    || [ "$(printf '%s' "${op}" | jq -r '.resourceType')" != "${RESOURCE_TYPE}" ] \
+    || [ "$(printf '%s' "${op}" | jq -r '.resourceType')" != "${rtype}" ] \
     || [ "$(printf '%s' "${op}" | jq -r '.changeType')" != "CREATE" ] \
     || [ "$(printf '%s' "${op}" | jq -r '.provisionedBy // "<absent>"')" != "cc-api" ] \
     || [ "$(printf '%s' "${op}" | jq -r '.physicalId // "<absent>"')" != "<absent>" ] \
     || [ "$(printf '%s' "${op}" | jq -r '.physicalIdRecoveredFromError // "<absent>"')" != "<absent>" ] \
     || [ "$(printf '%s' "${op}" | jq -r '.attemptedProperties | type')" != "object" ]; then
-    echo "[verify] FAIL: ${step} -- the journaled op is not a cc-api CREATE of ${lid} (${RESOURCE_TYPE}) with a request token, its attempted properties and no physical id: ${op}" >&2
+    echo "[verify] FAIL: ${step} -- the journaled op is not a cc-api CREATE of ${lid} (${rtype}) with a request token, its attempted properties and no physical id: ${op}" >&2
     exit 1
   fi
 }
 # Read the token with the caller's own credentials until it ends. Bounded: the
 # handler creates a prefix list in seconds. Sets MADE.
-#   $1 step label, $2 token.
+#   $1 step label, $2 token, $3 the identifier the event must name (default:
+#   any prefix-list id).
 poll_token() {
-  local step="$1" token="$2" out="" st=""
+  local step="$1" token="$2" want="${3:-}" out="" st=""
   MADE=""
   for _ in $(seq 1 60); do
     out="$(aws cloudcontrol get-resource-request-status --region "${REGION}" --request-token "${token}" \
@@ -419,6 +455,13 @@ poll_token() {
   if [ "${st}" != "SUCCESS" ]; then
     echo "[verify] FAIL: ${step} -- the abandoned CREATE ended '${st:-<still running after 5 minutes>}' in Cloud Control (expected SUCCESS; a FAILED one usually means the role lacks a permission the handler needs): ${out}" >&2
     exit 1
+  fi
+  if [ -n "${want}" ]; then
+    if [ "${MADE}" != "${want}" ]; then
+      echo "[verify] FAIL: ${step} -- the SUCCESS event names '${MADE}', not ${want}" >&2
+      exit 1
+    fi
+    return 0
   fi
   case "${MADE}" in
     pl-?*) ;;
@@ -516,20 +559,11 @@ echo "[verify] step B ok: ${PL_A} was taken over and recorded, the token dropped
 
 echo "[verify] step C: PrefixList2 added; deploy as ${DENY_ROLE} again: its CREATE is abandoned"
 set +e
-as_deny_role env CCACR_SECOND=true ${CLI} deploy "${STACK}" \
+as_deny_role env -u CCACR_SG CCACR_SECOND=true ${CLI} deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/abandon-c.log" 2>&1
 C_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/abandon-c.log" || true
-# The role is not needed again. Still flagged until confirmed gone, so a
-# failure here leaves cleanup to retry the delete.
-delete_deny_role
-for _ in $(seq 1 12); do
-  if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
-  sleep 5
-done
-assert_gone "role ${DENY_ROLE} still exists a minute after its delete" aws iam get-role --role-name "${DENY_ROLE}"
-DENY_ROLE_CREATED=""
 if [ "${C_RC}" -eq 0 ]; then
   echo "[verify] FAIL: step C -- the deploy as ${DENY_ROLE} unexpectedly SUCCEEDED (its status polls are denied)" >&2
   exit 1
@@ -552,7 +586,7 @@ fi
 assert_pl_live "step C" "${PL_C}" "the abandoned CREATE completed"
 echo "[verify] step C: the CREATE of ${LOGICAL_ID_2} was abandoned (token ${TOKEN_C}) and made ${PL_C}; destroy with the caller's credentials"
 set +e
-CCACR_SECOND=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force \
+env -u CCACR_SG CCACR_SECOND=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force \
   > "${LOG_DIR}/destroy.log" 2>&1
 D_RC=$?
 set -e
@@ -592,9 +626,114 @@ if grep -qF 'Skipping failed CREATE' <<<"${D_FLAT}"; then
 fi
 echo "[verify] step C ok: the destroy settled ${LOGICAL_ID_2}'s token and deleted ${PL_C} and ${PL_A} (rc=${D_RC})"
 
-echo "[verify] step C: final gone-probes"
+echo "[verify] step D: deploy with the caller's credentials: ${LOGICAL_ID} is recorded again"
+set +e
+env -u CCACR_SECOND -u CCACR_SG ${CLI} deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy-d.log" 2>&1
+D0_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-d.log" || true
+if [ "${D0_RC}" -ne 0 ]; then
+  echo "[verify] FAIL: step D -- the deploy exited ${D0_RC} (expected 0: an ordinary create of ${LOGICAL_ID} -- output above)" >&2
+  exit 1
+fi
+PL_D="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg l "${LOGICAL_ID}" '.resources[$l].physicalId // ""')"
+case "${PL_D}" in
+  pl-?*) ;;
+  *)
+    echo "[verify] FAIL: step D -- state records ${LOGICAL_ID} as '${PL_D}' (expected a prefix-list id)" >&2
+    exit 1
+    ;;
+esac
+
+echo "[verify] step D: ${LOGICAL_ID_SCHED} added; deploy as ${DENY_ROLE}: its CREATE is abandoned"
+set +e
+as_deny_role env -u CCACR_SECOND CCACR_SG=true ${CLI} deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/abandon-d.log" 2>&1
+D1_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/abandon-d.log" || true
+# The role is not needed again. Still flagged until confirmed gone, so a
+# failure here leaves cleanup to retry the delete.
+delete_deny_role
+for _ in $(seq 1 12); do
+  if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
+  sleep 5
+done
+assert_gone "role ${DENY_ROLE} still exists a minute after its delete" aws iam get-role --role-name "${DENY_ROLE}"
+DENY_ROLE_CREATED=""
+if [ "${D1_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: step D -- the deploy as ${DENY_ROLE} unexpectedly SUCCEEDED (its status polls are denied)" >&2
+  exit 1
+fi
+assert_abandoned "step D" "${LOG_DIR}/abandon-d.log" "${LOGICAL_ID_SCHED}" "${SCHED_TYPE}"
+TOKEN_D="${TOKEN}"
+poll_token "step D" "${TOKEN_D}" "${SCHED_GROUP}" \
+  || { echo "[verify] FAIL: step D -- could not read the abandoned request's status (aws or jq failed; output above)" >&2; exit 1; }
+SCHED_STATE="$(aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}" --query State --output text)" \
+  || { echo "[verify] FAIL: step D -- could not read schedule group ${SCHED_GROUP}" >&2; exit 1; }
+if [ "${SCHED_STATE}" != "ACTIVE" ]; then
+  echo "[verify] FAIL: step D -- schedule group ${SCHED_GROUP} reads '${SCHED_STATE}' (expected ACTIVE: the abandoned CREATE completed)" >&2
+  exit 1
+fi
+
+echo "[verify] step D: delete ${SCHED_GROUP} out of band, then destroy with the caller's credentials"
+aws scheduler delete-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
+# A deleted group reads DELETING for a moment; the destroy's read must meet
+# AWS's not-found, so wait for it, bounded.
+for _ in $(seq 1 24); do
+  if gone_probe aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"; then break; fi
+  sleep 5
+done
+assert_gone "step D -- schedule group ${SCHED_GROUP} still exists two minutes after its delete" \
+  aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
+# The read cdkd's settle makes (orphan-identity.ts, `readCloudControlAbsence`).
+assert_gone "step D -- Cloud Control still reports ${SCHED_GROUP} after Scheduler stopped" \
+  aws cloudcontrol get-resource --region "${REGION}" --type-name "${SCHED_TYPE}" --identifier "${SCHED_GROUP}"
+set +e
+env -u CCACR_SECOND CCACR_SG=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force \
+  > "${LOG_DIR}/destroy-d.log" 2>&1
+DD_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/destroy-d.log" || true
+# 0: Cloud Control reports nothing under the name, so the orphan settles as
+# gone (go-to-k/cdkd#7975). Before the fix it was kept unproven with a
+# "left in AWS" warning and the destroy exited 2.
+if [ "${DD_RC}" -ne 0 ]; then
+  echo "[verify] FAIL: step D -- the destroy exited ${DD_RC} (expected 0: ${SCHED_GROUP} is gone, so its orphan settles with no warning -- go-to-k/cdkd#7975; output above)" >&2
+  exit 1
+fi
+assert_pl_gone_eventually "step D -- ${PL_D} (state's ${LOGICAL_ID}) still exists after destroy" "${PL_D}"
+assert_gone "step D -- the destroy kept the rollback journal (expected the token settled and its orphan settled as gone)" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+# The resolver's head, its made-<name> clause and the replay's already-gone
+# line are independent markers, so the absent warnings below cannot pass on a
+# reworded log alone.
+DD_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/destroy-d.log" | tr '\n' ' ' | tr -s ' ')"
+if ! grep -qF "stopped waiting for the Cloud Control CREATE of ${LOGICAL_ID_SCHED} (${SCHED_TYPE})" <<<"${DD_FLAT}"; then
+  echo "[verify] FAIL: step D -- the destroy did not report re-polling the abandoned CREATE of ${LOGICAL_ID_SCHED} (output above)" >&2
+  exit 1
+fi
+if ! grep -qF "completed in AWS after cdkd stopped waiting, and made ${SCHED_GROUP}." <<<"${DD_FLAT}"; then
+  echo "[verify] FAIL: step D -- the destroy did not report that the abandoned CREATE completed and made ${SCHED_GROUP} (output above)" >&2
+  exit 1
+fi
+if ! grep -qF "partially-created ${LOGICAL_ID_SCHED} (${SCHED_TYPE}) is already gone" <<<"${DD_FLAT}"; then
+  echo "[verify] FAIL: step D -- the destroy did not settle ${LOGICAL_ID_SCHED} as already gone (go-to-k/cdkd#7975; output above)" >&2
+  exit 1
+fi
+if grep -qF 'Skipping failed CREATE' <<<"${DD_FLAT}" || grep -qF 'left in AWS' <<<"${DD_FLAT}"; then
+  echo "[verify] FAIL: step D -- the destroy skipped a failed CREATE or left a resource in AWS (expected ${SCHED_GROUP}, gone, settled with no warning -- go-to-k/cdkd#7975; output above)" >&2
+  exit 1
+fi
+echo "[verify] step D ok: the destroy settled ${LOGICAL_ID_SCHED}'s token, found ${SCHED_GROUP} gone and deleted ${PL_D} (rc=${DD_RC})"
+
+echo "[verify] final gone-probes"
 assert_pl_gone_eventually "prefix list ${PL_A} still exists after the run" "${PL_A}"
 assert_pl_gone_eventually "prefix list ${PL_C} still exists after the run" "${PL_C}"
+assert_pl_gone_eventually "prefix list ${PL_D} still exists after the run" "${PL_D}"
+assert_gone "schedule group ${SCHED_GROUP} still exists after the run" \
+  aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
 LEFT_LISTS="$(named_prefix_lists "${PL_NAME},${PL_NAME_2}")"
 if [ -n "${LEFT_LISTS}" ]; then
   echo "[verify] FAIL: prefix list(s) ${LEFT_LISTS} named ${PL_NAME} / ${PL_NAME_2} still exist after the run" >&2
@@ -612,4 +751,4 @@ rm -rf "${LOG_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-abandoned-create-resume state teardown"
 
-echo "[verify] PASS -- an abandoned Cloud Control CREATE was taken over by the next deploy, and a second one was settled and named by destroy (go-to-k/cdkd#3252)"
+echo "[verify] PASS -- an abandoned Cloud Control CREATE was taken over by the next deploy, a second one was settled and named by destroy (go-to-k/cdkd#3252), and a name-keyed one deleted out of band was settled as gone (go-to-k/cdkd#7975)"
