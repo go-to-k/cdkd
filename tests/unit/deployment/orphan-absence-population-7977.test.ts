@@ -263,7 +263,7 @@ describe('journaled-orphan absence reads: every SDK type without an identity tok
     for (const [, , reason] of ROWS) expect(reason.trim()).not.toBe('');
   });
 
-  it('gives every read row a provider read and a sample id, and none to a none row', () => {
+  it('gives every read row a provider read and a sample id', () => {
     expect(Object.keys(SAMPLE_IDS).sort()).toEqual(readRows.map(([type]) => type).sort());
     for (const [type, kind] of ROWS) {
       const provider = registry.getProvider(type);

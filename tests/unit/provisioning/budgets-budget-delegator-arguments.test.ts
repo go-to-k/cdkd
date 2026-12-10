@@ -90,12 +90,13 @@ describe('BudgetsBudgetProvider delegators hand every argument to the moved body
     );
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(BudgetsBudgetProvider.prototype).length).toBe(
-      own.length + 20
+      own.length + 21
       // constructor, getClient, wrapBudgetError, wrapMaskedError, getCreateClient,
       // resolveAccountId, budgetArn, toSdkSpend, toSdkDate, toSdkBudget,
       // toSdkNotification, toSdkSubscriber, toSdkNotificationsWithSubscribers,
       // notificationKey, subscriberKey, toSdkResourceTags, getAttribute,
-      // getDriftUnorderedPaths, getDriftUnknownPaths, canonicalizeDriftProperties
+      // getDriftUnorderedPaths, getDriftUnknownPaths, canonicalizeDriftProperties,
+      // readResourceAbsence (go-to-k/cdkd#7977)
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

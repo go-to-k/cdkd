@@ -40,6 +40,8 @@ const CLASS_BODY_METHODS = [
   'getAttribute',
   'isSameResource',
   'import',
+  // go-to-k/cdkd#7977: the orphan settle's absence read.
+  'readResourceAbsence',
 ] as const;
 
 describe('EC2Provider prototype install of its companion-module methods', () => {

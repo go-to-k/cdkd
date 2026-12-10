@@ -374,7 +374,13 @@ implementation. Three details are worth copying:
     `DbiResourceId`), pass it as the optional fifth argument,
     `createdResourceIdentity`. It is journaled without a later read, and it must be the value the
     provider's `resourceIdentity` returns for that resource, since a later
-    successful deploy deletes a name-keyed orphan only when the two match. Set it
+    successful deploy deletes a name-keyed orphan only when the two match. A
+    provider of such a type with no `resourceIdentity` implements
+    `readResourceAbsence` instead, so an orphan the user already deleted settles
+    as gone (issue [#7977](https://github.com/go-to-k/cdkd/issues/7977)):
+    `true` only on the service's own not-found for exactly the marked id form,
+    behind `readAbsenceInRegion` (`src/provisioning/resource-absence.ts`);
+    `orphan-absence-population-7977.test.ts` fails on a type with neither. Set it
     only behind a flag the create call's success sets (Kinesis's
     `streamCreated`): `ProvisioningError.physicalId` is NOT that proof, since
     providers put the intended name on refusals and on the create call's own

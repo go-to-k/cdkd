@@ -128,6 +128,8 @@ const KEPT_ON_CLASS = new Set([
   'constructor',
   'getDriftUnknownPaths',
   'getDriftAbsentMeansDefaultKeys',
+  // go-to-k/cdkd#7977: the orphan settle's absence read (forwards context.expectedRegion, not the context).
+  'readResourceAbsence',
 ]);
 
 type Callable = (...args: unknown[]) => unknown;

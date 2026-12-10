@@ -35,7 +35,7 @@ and you implement it only when your resource type needs it:
 | `disableCcApiFallback` | Cloud Control cannot manage the type, so an unhandled property must be an error |
 | `disableOuterRetry` | A retry by the engine would break per-call state the provider prepares |
 | `getMinResourceTimeoutMs` | An operation on the type can outlast the default per-resource timeout |
-| `isSameResource`, `resourceIdentity` | A failed create can leave an orphan under a name that can be reused |
+| `isSameResource`, `resourceIdentity`, `readResourceAbsence` | A failed create can leave an orphan under a name that can be reused |
 
 `create` and `update` can also return two less common fields,
 `effectiveProperties` and `noEchoAttributes`.

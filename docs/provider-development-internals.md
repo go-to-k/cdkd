@@ -484,7 +484,27 @@ behind under the same logical id.
     resourceType: string,
     context: { expectedRegion: string }
   ): Promise<string | typeof RESOURCE_NOT_FOUND | undefined>;
+
+  /**
+   * Whether AWS holds nothing under a journaled orphan's physical id, for a
+   * name-keyed type whose provider has no `resourceIdentity` (issue #7977).
+   * Without it an orphan the user already deleted keeps its warning and
+   * `cdkd destroy` exits 2. `true` only on the service's own not-found for
+   * exactly the marked id form, asked through the client `delete()` uses
+   * behind `readAbsenceInRegion` (src/provisioning/resource-absence.ts);
+   * `false` when found; `undefined` for any doubt (another type or id form,
+   * another region, an answer naming something else). Use no state or
+   * template value: a masked one reads as a different, missing id.
+   */
+  readResourceAbsence?(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined>;
 ```
+
+`tests/unit/deployment/orphan-absence-population-7977.test.ts` lists every
+type that needs one of the two, with a reason for each type that has neither.
 
 ## What `import` returns
 

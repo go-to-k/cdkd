@@ -122,6 +122,8 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['read-state', 'canonicalizeDriftProperties', 'canonicalizeDriftProperties', 2],
   ['read-state', 'getDriftUnorderedPaths', 'getDriftUnorderedPaths', 1],
   ['read-state', 'readCurrentState', 'readCurrentState', 4],
+  // go-to-k/cdkd#7977: the orphan settle's absence read.
+  ['read-state', 'readResourceAbsence', 'readRecordAbsence', 2],
   ['read-state', 'readHostedZone', 'readHostedZone', 3],
   ['read-state', 'readRecordSet', 'readRecordSet', 2],
   ['read-state', 'readRecordSetAt', 'readRecordSetAt', 2],

@@ -122,7 +122,11 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
 ];
 
 /** Methods whose bodies stay on the class. */
-const KEPT_ON_CLASS = new Set(['constructor']);
+const KEPT_ON_CLASS = new Set([
+  'constructor',
+  // go-to-k/cdkd#7977: the orphan settle's absence read.
+  'readResourceAbsence',
+]);
 
 type Callable = (...args: unknown[]) => unknown;
 type Spy = ReturnType<typeof vi.fn>;
