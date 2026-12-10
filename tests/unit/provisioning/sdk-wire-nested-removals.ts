@@ -986,6 +986,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'IcebergDestinationConfiguration.BufferingHints': '#7683',
     'IcebergDestinationConfiguration.CloudWatchLoggingOptions': '#7683',
     'IcebergDestinationConfiguration.DestinationTableConfigurationList.*': '#7683',
+    // Unmeasurable (2026-12-10, #7683): `PartitionSpec can not be specified for the requested stream type` on DirectPut, MSK and Kinesis sources, and a database source is "not available in the current region" in all 15 regions tried. Re-check with `aws firehose create-delivery-stream` from a database source.
     'IcebergDestinationConfiguration.DestinationTableConfigurationList.*.PartitionSpec': UNMEASURED_NESTED,
     'IcebergDestinationConfiguration.DestinationTableConfigurationList.*.PartitionSpec.Identity.*': UNMEASURED_NESTED,
     'IcebergDestinationConfiguration.ProcessingConfiguration': '#7683',
@@ -1107,6 +1108,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DeliveryDestinationPolicy.DeliveryDestinationPolicy': '#7683',
   },
   'AWS::Logs::DeliverySource': {
+    // Unmeasurable (2026-12-10, #7683): accepted on INSIGHTS_QUERY_LOGS / EventBridge log types, but no read returns it (`GetDeliverySource`, `DescribeDeliverySources`, Cloud Control). Re-check whether `aws logs get-delivery-source` returns it.
     'DeliverySourceConfiguration': UNMEASURED_NESTED,
   },
   'AWS::Logs::LogGroup': {
@@ -1333,6 +1335,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::SNS::Topic': {
     'ArchivePolicy': '#7683',
+    // Unmeasurable (2026-12-10, #7683): `PutDataProtectionPolicy` is "not supported in this region" in all 14 regions tried. Re-check with `aws sns put-data-protection-policy` on a throwaway topic.
     'DataProtectionPolicy': UNMEASURED_NESTED,
     'DeliveryStatusLogging.*': '#7683',
   },
@@ -1429,6 +1432,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DefaultAction.Block.CustomResponse': '#7683',
     'DefaultAction.Block.CustomResponse.ResponseHeaders.*': '#7683',
     'MonetizationConfig': '#7683',
+    // Unmeasurable (2026-12-10, #7683), these 3 rows: `ConnectedAccountArn` must be an AWS Billing Stripe-backed connected account (console only); REGIONAL scope is refused, and CLOUDFRONT answers `WAFNonexistentItemException` for any other ARN.
     'MonetizationConfig.ConnectedAccountConfigs.*': UNMEASURED_NESTED,
     'MonetizationConfig.ConnectedAccountConfigs.*.PaymentNetworks.*': UNMEASURED_NESTED,
     'MonetizationConfig.ConnectedAccountConfigs.*.PaymentNetworks.*.Prices.*': UNMEASURED_NESTED,
