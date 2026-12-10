@@ -155,7 +155,7 @@ echo "    ArchivePolicy=${ARCHIVE_P1} (✓)"
 
 echo ""
 echo "==> Phase 2: re-deploy with CDKD_TEST_REMOVAL=true (the three attributes removed)"
-PHASE2_LOG="$(mktemp -t sns-topic-attr-removal-phase2)"
+PHASE2_LOG="$(mktemp -t sns-topic-attr-removal-phase2.XXXXXX)"
 CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 \
   | tee "${PHASE2_LOG}"
 
@@ -172,7 +172,7 @@ expect_attr "${STANDARD_ARN}" DisplayName cdkd-6226-kept "after removal"
 
 echo ""
 echo "==> Phase 3: re-deploy unchanged — must be a clean no-op (phantom-drift guard)"
-PHASE3_LOG="$(mktemp -t sns-topic-attr-removal-phase3)"
+PHASE3_LOG="$(mktemp -t sns-topic-attr-removal-phase3.XXXXXX)"
 CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 \
   | tee "${PHASE3_LOG}"
 # Match only PER-RESOURCE status lines (`<glyph> <id> (AWS::Type) <verb>`), never
@@ -253,7 +253,7 @@ echo ""
 echo "==> Phase 5 (#8000): add SignatureVersion=2 + an archive policy to the FIFO topic beside a failing queue"
 expect_attr "${FIFO_ARN}" ArchivePolicy None "before the failing deploy"
 PHASE5_RC=0
-PHASE5_LOG="$(mktemp -t sns-topic-attr-removal-phase5)"
+PHASE5_LOG="$(mktemp -t sns-topic-attr-removal-phase5.XXXXXX)"
 CDKD_TEST_REMOVAL=true CDKD_TEST_ROLLBACK=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}" >"${PHASE5_LOG}" 2>&1 || PHASE5_RC=$?
 cat "${PHASE5_LOG}"
@@ -264,12 +264,13 @@ if [[ "${PHASE5_RC}" -eq 0 ]]; then
 fi
 # Sentinel: the topic update must have reached AWS before the queue failed, or
 # the rollback below has nothing to revert and the asserts pass vacuously.
-if ! sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE5_LOG}" | grep -qE 'Restoring FifoTopic[A-Za-z0-9]* \(AWS::SNS::Topic\)'; then
+PHASE5_TEXT=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE5_LOG}")
+if ! grep -qE 'Restoring FifoTopic[A-Za-z0-9]* \(AWS::SNS::Topic\)' <<<"${PHASE5_TEXT}"; then
   echo "FAIL: the rollback never restored the FIFO topic (no 'Restoring FifoTopic... (AWS::SNS::Topic)' line)"
   rm -f "${PHASE5_LOG}"
   exit 1
 fi
-if sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE5_LOG}" | grep -qE 'Rollback failed for FifoTopic'; then
+if grep -qE 'Rollback failed for FifoTopic' <<<"${PHASE5_TEXT}"; then
   echo "FAIL: the FIFO topic's rollback failed (#8000: SignatureVersion reset refused)"
   rm -f "${PHASE5_LOG}"
   exit 1
