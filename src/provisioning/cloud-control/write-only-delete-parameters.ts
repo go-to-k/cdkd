@@ -283,6 +283,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   notOnDelete('AWS::EC2::CapacityReservationFleet', 'NoRemoveEndDate'),
   notOnDelete('AWS::EC2::CapacityReservationFleet', 'RemoveEndDate'),
   notOnDelete('AWS::EC2::TransitGatewayVpcAttachment', 'RemoveSubnetIds'),
+  notOnDelete(
+    'AWS::EC2::Volume',
+    'MultiAvailabilityZoneConfiguration/ForceDetachStandby',
+    'a ModifyVolume parameter (relocating the standby replica); DeleteVolume takes no such member'
+  ),
   notOnDelete('AWS::ECS::Service', 'ForceNewDeployment'),
   notOnDelete('AWS::EFS::FileSystem', 'BypassPolicyLockoutSafetyCheck'),
   notOnDelete('AWS::EKS::Cluster', 'Force'),
