@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Events::Rule",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "Description",
@@ -568,6 +568,132 @@
       "DISABLED",
       "ENABLED",
       "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"
+    ]
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "Targets": [
+      "AppSyncParameters",
+      "Arn",
+      "BatchParameters",
+      "DeadLetterConfig",
+      "EcsParameters",
+      "HttpParameters",
+      "Id",
+      "Input",
+      "InputPath",
+      "InputTransformer",
+      "KinesisParameters",
+      "RedshiftDataParameters",
+      "RetryPolicy",
+      "RoleArn",
+      "RunCommandParameters",
+      "SageMakerPipelineParameters",
+      "SqsParameters"
+    ],
+    "Targets.AppSyncParameters": [
+      "GraphQLOperation"
+    ],
+    "Targets.BatchParameters": [
+      "ArrayProperties",
+      "JobDefinition",
+      "JobName",
+      "RetryStrategy"
+    ],
+    "Targets.BatchParameters.ArrayProperties": [
+      "Size"
+    ],
+    "Targets.BatchParameters.RetryStrategy": [
+      "Attempts"
+    ],
+    "Targets.DeadLetterConfig": [
+      "Arn"
+    ],
+    "Targets.EcsParameters": [
+      "CapacityProviderStrategy",
+      "EnableECSManagedTags",
+      "EnableExecuteCommand",
+      "Group",
+      "LaunchType",
+      "NetworkConfiguration",
+      "PlacementConstraints",
+      "PlacementStrategies",
+      "PlatformVersion",
+      "PropagateTags",
+      "ReferenceId",
+      "TagList",
+      "TaskCount",
+      "TaskDefinitionArn"
+    ],
+    "Targets.EcsParameters.CapacityProviderStrategy": [
+      "Base",
+      "CapacityProvider",
+      "Weight"
+    ],
+    "Targets.EcsParameters.NetworkConfiguration": [
+      "AwsVpcConfiguration"
+    ],
+    "Targets.EcsParameters.NetworkConfiguration.AwsVpcConfiguration": [
+      "AssignPublicIp",
+      "SecurityGroups",
+      "Subnets"
+    ],
+    "Targets.EcsParameters.PlacementConstraints": [
+      "Expression",
+      "Type"
+    ],
+    "Targets.EcsParameters.PlacementStrategies": [
+      "Field",
+      "Type"
+    ],
+    "Targets.EcsParameters.TagList": [
+      "Key",
+      "Value"
+    ],
+    "Targets.HttpParameters": [
+      "HeaderParameters",
+      "PathParameterValues",
+      "QueryStringParameters"
+    ],
+    "Targets.InputTransformer": [
+      "InputPathsMap",
+      "InputTemplate"
+    ],
+    "Targets.KinesisParameters": [
+      "PartitionKeyPath"
+    ],
+    "Targets.RedshiftDataParameters": [
+      "Database",
+      "DbUser",
+      "SecretManagerArn",
+      "Sql",
+      "Sqls",
+      "StatementName",
+      "WithEvent"
+    ],
+    "Targets.RetryPolicy": [
+      "MaximumEventAgeInSeconds",
+      "MaximumRetryAttempts"
+    ],
+    "Targets.RunCommandParameters": [
+      "RunCommandTargets"
+    ],
+    "Targets.RunCommandParameters.RunCommandTargets": [
+      "Key",
+      "Values"
+    ],
+    "Targets.SageMakerPipelineParameters": [
+      "PipelineParameterList"
+    ],
+    "Targets.SageMakerPipelineParameters.PipelineParameterList": [
+      "Name",
+      "Value"
+    ],
+    "Targets.SqsParameters": [
+      "MessageGroupId"
     ]
   }
 }

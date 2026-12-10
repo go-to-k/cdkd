@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ECS::Service",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AvailabilityZoneRebalancing",
     "CapacityProviderStrategy",
@@ -1199,6 +1199,240 @@
     "VolumeConfigurations[].ManagedEBSVolume.TagSpecifications[].PropagateTags": [
       "SERVICE",
       "TASK_DEFINITION"
+    ]
+  },
+  "closedObjectMembers": {
+    "CapacityProviderStrategy": [
+      "Base",
+      "CapacityProvider",
+      "Weight"
+    ],
+    "DeploymentConfiguration": [
+      "Alarms",
+      "BakeTimeInMinutes",
+      "CanaryConfiguration",
+      "DeploymentCircuitBreaker",
+      "EarlySuccessCriteria",
+      "LifecycleHooks",
+      "LinearConfiguration",
+      "MaximumPercent",
+      "MinimumHealthyPercent",
+      "Strategy"
+    ],
+    "DeploymentConfiguration.Alarms": [
+      "AlarmNames",
+      "Enable",
+      "Rollback"
+    ],
+    "DeploymentConfiguration.CanaryConfiguration": [
+      "CanaryBakeTimeInMinutes",
+      "CanaryPercent"
+    ],
+    "DeploymentConfiguration.DeploymentCircuitBreaker": [
+      "Enable",
+      "ResetOnHealthyTask",
+      "Rollback",
+      "ThresholdConfiguration"
+    ],
+    "DeploymentConfiguration.DeploymentCircuitBreaker.ThresholdConfiguration": [
+      "Type",
+      "Value"
+    ],
+    "DeploymentConfiguration.EarlySuccessCriteria": [
+      "Enable",
+      "HealthyPercent",
+      "SourceServiceRevisionCleanup"
+    ],
+    "DeploymentConfiguration.LifecycleHooks": [
+      "HookDetails",
+      "HookTargetArn",
+      "LifecycleStages",
+      "RoleArn",
+      "TargetType",
+      "TimeoutConfiguration"
+    ],
+    "DeploymentConfiguration.LifecycleHooks.TimeoutConfiguration": [
+      "Action",
+      "TimeoutInMinutes"
+    ],
+    "DeploymentConfiguration.LinearConfiguration": [
+      "StepBakeTimeInMinutes",
+      "StepPercent"
+    ],
+    "DeploymentController": [
+      "Type"
+    ],
+    "ForceNewDeployment": [
+      "EnableForceNewDeployment",
+      "ForceNewDeploymentNonce"
+    ],
+    "GatewayConnectors": [
+      "DeregistrationDelay",
+      "Filters",
+      "HealthCheck",
+      "PortName"
+    ],
+    "GatewayConnectors.DeregistrationDelay": [
+      "TimeoutSeconds"
+    ],
+    "GatewayConnectors.Filters": [
+      "AccessTypes"
+    ],
+    "GatewayConnectors.HealthCheck": [
+      "HealthCheckIntervalSeconds",
+      "HealthCheckPath",
+      "HealthCheckPort",
+      "HealthCheckProtocol",
+      "HealthCheckTimeoutSeconds",
+      "HealthyThresholdCount",
+      "Matcher",
+      "UnhealthyThresholdCount"
+    ],
+    "GatewayConnectors.HealthCheck.Matcher": [
+      "GrpcCode",
+      "HttpCode"
+    ],
+    "LoadBalancers": [
+      "AdvancedConfiguration",
+      "ContainerName",
+      "ContainerPort",
+      "LoadBalancerName",
+      "TargetGroupArn"
+    ],
+    "LoadBalancers.AdvancedConfiguration": [
+      "AlternateTargetGroupArn",
+      "ProductionListenerRule",
+      "RoleArn",
+      "TestListenerRule"
+    ],
+    "Monitoring": [
+      "MetricConfigurations"
+    ],
+    "Monitoring.MetricConfigurations": [
+      "MetricNames",
+      "ResolutionSeconds"
+    ],
+    "NetworkConfiguration": [
+      "AwsvpcConfiguration"
+    ],
+    "NetworkConfiguration.AwsvpcConfiguration": [
+      "AssignPublicIp",
+      "SecurityGroups",
+      "Subnets"
+    ],
+    "PlacementConstraints": [
+      "Expression",
+      "Type"
+    ],
+    "PlacementStrategies": [
+      "Field",
+      "Type"
+    ],
+    "ServiceConnectConfiguration": [
+      "AccessLogConfiguration",
+      "ContainerConfigurations",
+      "Enabled",
+      "LogConfiguration",
+      "Namespace",
+      "Services"
+    ],
+    "ServiceConnectConfiguration.AccessLogConfiguration": [
+      "Format",
+      "IncludeQueryParameters"
+    ],
+    "ServiceConnectConfiguration.ContainerConfigurations": [
+      "LogLevel"
+    ],
+    "ServiceConnectConfiguration.LogConfiguration": [
+      "LogDriver",
+      "Options",
+      "SecretOptions"
+    ],
+    "ServiceConnectConfiguration.LogConfiguration.SecretOptions": [
+      "Name",
+      "ValueFrom"
+    ],
+    "ServiceConnectConfiguration.Services": [
+      "ClientAliases",
+      "DiscoveryName",
+      "IngressPortOverride",
+      "PortName",
+      "Timeout",
+      "Tls"
+    ],
+    "ServiceConnectConfiguration.Services.ClientAliases": [
+      "DnsName",
+      "Port",
+      "TestTrafficRules"
+    ],
+    "ServiceConnectConfiguration.Services.ClientAliases.TestTrafficRules": [
+      "Header"
+    ],
+    "ServiceConnectConfiguration.Services.ClientAliases.TestTrafficRules.Header": [
+      "Name",
+      "Value"
+    ],
+    "ServiceConnectConfiguration.Services.ClientAliases.TestTrafficRules.Header.Value": [
+      "Exact"
+    ],
+    "ServiceConnectConfiguration.Services.Timeout": [
+      "IdleTimeoutSeconds",
+      "PerRequestTimeoutSeconds"
+    ],
+    "ServiceConnectConfiguration.Services.Tls": [
+      "IssuerCertificateAuthority",
+      "KmsKey",
+      "RoleArn"
+    ],
+    "ServiceConnectConfiguration.Services.Tls.IssuerCertificateAuthority": [
+      "AwsPcaAuthorityArn"
+    ],
+    "ServiceRegistries": [
+      "ContainerName",
+      "ContainerPort",
+      "Port",
+      "RegistryArn"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "VolumeConfigurations": [
+      "ManagedEBSVolume",
+      "Name"
+    ],
+    "VolumeConfigurations.ManagedEBSVolume": [
+      "Encrypted",
+      "FilesystemType",
+      "Iops",
+      "KmsKeyId",
+      "RoleArn",
+      "SizeInGiB",
+      "SnapshotId",
+      "TagSpecifications",
+      "Throughput",
+      "VolumeInitializationRate",
+      "VolumeType"
+    ],
+    "VolumeConfigurations.ManagedEBSVolume.TagSpecifications": [
+      "PropagateTags",
+      "ResourceType",
+      "Tags"
+    ],
+    "VolumeConfigurations.ManagedEBSVolume.TagSpecifications.Tags": [
+      "Key",
+      "Value"
+    ],
+    "VpcLatticeConfigurations": [
+      "AdvancedConfiguration",
+      "PortName",
+      "RoleArn",
+      "TargetGroupArn"
+    ],
+    "VpcLatticeConfigurations.AdvancedConfiguration": [
+      "AlternateTargetGroupArn",
+      "ProductionListenerRule",
+      "TestListenerRule"
     ]
   }
 }

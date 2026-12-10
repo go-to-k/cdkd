@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EC2::Instance",
-  "generatedAt": "2026-12-05",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AdditionalInfo",
     "Affinity",
@@ -606,6 +606,21 @@
       "VolumeId"
     ]
   },
+  "requiredAlternatives": {
+    "LaunchTemplate": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "LaunchTemplateId",
+          "Version"
+        ],
+        [
+          "LaunchTemplateName",
+          "Version"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "BlockDeviceMappings": "array",
     "BlockDeviceMappings[]": "object",
@@ -802,6 +817,96 @@
     "PrivateDnsNameOptions.HostnameType": [
       "ip-name",
       "resource-name"
+    ]
+  },
+  "closedObjectMembers": {
+    "BlockDeviceMappings": [
+      "DeviceName",
+      "Ebs",
+      "NoDevice",
+      "VirtualName"
+    ],
+    "BlockDeviceMappings.Ebs": [
+      "DeleteOnTermination",
+      "Encrypted",
+      "Iops",
+      "KmsKeyId",
+      "SnapshotId",
+      "Throughput",
+      "VolumeSize",
+      "VolumeType"
+    ],
+    "CpuOptions": [
+      "CoreCount",
+      "ThreadsPerCore"
+    ],
+    "CreditSpecification": [
+      "CPUCredits"
+    ],
+    "ElasticGpuSpecifications": [
+      "Type"
+    ],
+    "ElasticInferenceAccelerators": [
+      "Count",
+      "Type"
+    ],
+    "EnclaveOptions": [
+      "Enabled"
+    ],
+    "HibernationOptions": [
+      "Configured"
+    ],
+    "Ipv6Addresses": [
+      "Ipv6Address"
+    ],
+    "LicenseSpecifications": [
+      "LicenseConfigurationArn"
+    ],
+    "NetworkInterfaces": [
+      "AssociateCarrierIpAddress",
+      "AssociatePublicIpAddress",
+      "DeleteOnTermination",
+      "Description",
+      "DeviceIndex",
+      "EnaSrdSpecification",
+      "GroupSet",
+      "Ipv6AddressCount",
+      "Ipv6Addresses",
+      "NetworkInterfaceId",
+      "PrivateIpAddress",
+      "PrivateIpAddresses",
+      "SecondaryPrivateIpAddressCount",
+      "SubnetId"
+    ],
+    "NetworkInterfaces.EnaSrdSpecification": [
+      "EnaSrdEnabled",
+      "EnaSrdUdpSpecification"
+    ],
+    "NetworkInterfaces.EnaSrdSpecification.EnaSrdUdpSpecification": [
+      "EnaSrdUdpEnabled"
+    ],
+    "NetworkInterfaces.Ipv6Addresses": [
+      "Ipv6Address"
+    ],
+    "NetworkInterfaces.PrivateIpAddresses": [
+      "Primary",
+      "PrivateIpAddress"
+    ],
+    "SsmAssociations": [
+      "AssociationParameters",
+      "DocumentName"
+    ],
+    "SsmAssociations.AssociationParameters": [
+      "Key",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "Volumes": [
+      "Device",
+      "VolumeId"
     ]
   }
 }

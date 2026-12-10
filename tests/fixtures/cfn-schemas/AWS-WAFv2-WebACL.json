@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::WAFv2::WebACL",
-  "generatedAt": "2026-11-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AnalyticsConfig",
     "ApplicationConfig",
@@ -2298,6 +2298,11 @@
       "SampledRequestsEnabled"
     ]
   },
+  "orphanNestedRequired": {
+    "ExcludedRules": [
+      "Name"
+    ]
+  },
   "propertyShapes": {
     "AnalyticsConfig": "object",
     "ApplicationConfig": "object",
@@ -4319,6 +4324,1110 @@
     "Scope": [
       "CLOUDFRONT",
       "REGIONAL"
+    ]
+  },
+  "closedObjectMembers": {
+    "AnalyticsConfig": [
+      "Mode"
+    ],
+    "ApplicationConfig": [
+      "Attributes"
+    ],
+    "ApplicationConfig.Attributes": [
+      "Name",
+      "Values"
+    ],
+    "AssociationConfig": [
+      "ChallengeJavascriptSdkInjection",
+      "RequestBody"
+    ],
+    "CaptchaConfig": [
+      "ImmunityTimeProperty"
+    ],
+    "CaptchaConfig.ImmunityTimeProperty": [
+      "ImmunityTime"
+    ],
+    "ChallengeConfig": [
+      "ImmunityTimeProperty"
+    ],
+    "ChallengeConfig.ImmunityTimeProperty": [
+      "ImmunityTime"
+    ],
+    "DataProtectionConfig": [
+      "DataProtections"
+    ],
+    "DataProtectionConfig.DataProtections": [
+      "Action",
+      "ExcludeRateBasedDetails",
+      "ExcludeRuleMatchDetails",
+      "Field"
+    ],
+    "DataProtectionConfig.DataProtections.Field": [
+      "FieldKeys",
+      "FieldType"
+    ],
+    "DefaultAction": [
+      "Allow",
+      "Block"
+    ],
+    "DefaultAction.Allow": [
+      "CustomRequestHandling"
+    ],
+    "DefaultAction.Allow.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "DefaultAction.Allow.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "DefaultAction.Block": [
+      "CustomResponse"
+    ],
+    "DefaultAction.Block.CustomResponse": [
+      "CustomResponseBodyKey",
+      "ResponseCode",
+      "ResponseHeaders"
+    ],
+    "DefaultAction.Block.CustomResponse.ResponseHeaders": [
+      "Name",
+      "Value"
+    ],
+    "MonetizationConfig": [
+      "ConnectedAccountConfigs",
+      "CryptoConfig",
+      "CurrencyMode"
+    ],
+    "MonetizationConfig.ConnectedAccountConfigs": [
+      "ConnectedAccountArn",
+      "PaymentNetworks"
+    ],
+    "MonetizationConfig.ConnectedAccountConfigs.PaymentNetworks": [
+      "Chain",
+      "Prices"
+    ],
+    "MonetizationConfig.ConnectedAccountConfigs.PaymentNetworks.Prices": [
+      "Amount",
+      "Currency"
+    ],
+    "MonetizationConfig.CryptoConfig": [
+      "PaymentNetworks"
+    ],
+    "MonetizationConfig.CryptoConfig.PaymentNetworks": [
+      "Chain",
+      "Prices",
+      "WalletAddress"
+    ],
+    "MonetizationConfig.CryptoConfig.PaymentNetworks.Prices": [
+      "Amount",
+      "Currency"
+    ],
+    "OnSourceDDoSProtectionConfig": [
+      "ALBLowReputationMode"
+    ],
+    "Rules": [
+      "Action",
+      "CaptchaConfig",
+      "ChallengeConfig",
+      "Name",
+      "OverrideAction",
+      "Priority",
+      "RuleLabels",
+      "Statement",
+      "VisibilityConfig"
+    ],
+    "Rules.Action": [
+      "Allow",
+      "Block",
+      "Captcha",
+      "Challenge",
+      "Count",
+      "Monetize"
+    ],
+    "Rules.Action.Allow": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Action.Allow.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Action.Allow.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Action.Block": [
+      "CustomResponse"
+    ],
+    "Rules.Action.Block.CustomResponse": [
+      "CustomResponseBodyKey",
+      "ResponseCode",
+      "ResponseHeaders"
+    ],
+    "Rules.Action.Block.CustomResponse.ResponseHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Action.Captcha": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Action.Captcha.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Action.Captcha.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Action.Challenge": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Action.Challenge.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Action.Challenge.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Action.Count": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Action.Count.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Action.Count.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Action.Monetize": [
+      "PriceMultiplier"
+    ],
+    "Rules.CaptchaConfig": [
+      "ImmunityTimeProperty"
+    ],
+    "Rules.CaptchaConfig.ImmunityTimeProperty": [
+      "ImmunityTime"
+    ],
+    "Rules.ChallengeConfig": [
+      "ImmunityTimeProperty"
+    ],
+    "Rules.ChallengeConfig.ImmunityTimeProperty": [
+      "ImmunityTime"
+    ],
+    "Rules.OverrideAction": [
+      "Count",
+      "None"
+    ],
+    "Rules.RuleLabels": [
+      "Name"
+    ],
+    "Rules.Statement": [
+      "AndStatement",
+      "AsnMatchStatement",
+      "ByteMatchStatement",
+      "GeoMatchStatement",
+      "IPSetReferenceStatement",
+      "LabelMatchStatement",
+      "ManagedRuleGroupStatement",
+      "NotStatement",
+      "OrStatement",
+      "RateBasedStatement",
+      "RegexMatchStatement",
+      "RegexPatternSetReferenceStatement",
+      "RuleGroupReferenceStatement",
+      "SizeConstraintStatement",
+      "SqliMatchStatement",
+      "XssMatchStatement"
+    ],
+    "Rules.Statement.AndStatement": [
+      "Statements"
+    ],
+    "Rules.Statement.AsnMatchStatement": [
+      "AsnList",
+      "ForwardedIPConfig"
+    ],
+    "Rules.Statement.AsnMatchStatement.ForwardedIPConfig": [
+      "FallbackBehavior",
+      "HeaderName"
+    ],
+    "Rules.Statement.ByteMatchStatement": [
+      "FieldToMatch",
+      "PositionalConstraint",
+      "PreParseTextTransformations",
+      "SearchString",
+      "SearchStringBase64",
+      "TextTransformations"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch": [
+      "AllQueryArguments",
+      "Body",
+      "Cookies",
+      "HeaderOrder",
+      "Headers",
+      "JA3Fingerprint",
+      "JA4Fingerprint",
+      "JsonBody",
+      "Method",
+      "QueryString",
+      "SingleHeader",
+      "SingleQueryArgument",
+      "UriFragment",
+      "UriPath"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.Body": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.Cookies": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.Cookies.MatchPattern": [
+      "All",
+      "ExcludedCookies",
+      "IncludedCookies"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.HeaderOrder": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.Headers": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.Headers.MatchPattern": [
+      "All",
+      "ExcludedHeaders",
+      "IncludedHeaders"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.JA3Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.JA4Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.JsonBody": [
+      "InvalidFallbackBehavior",
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.JsonBody.MatchPattern": [
+      "All",
+      "IncludedPaths"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.SingleHeader": [
+      "Name"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.SingleQueryArgument": [
+      "Name"
+    ],
+    "Rules.Statement.ByteMatchStatement.FieldToMatch.UriFragment": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.ByteMatchStatement.PreParseTextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.ByteMatchStatement.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.GeoMatchStatement": [
+      "CountryCodes",
+      "ForwardedIPConfig"
+    ],
+    "Rules.Statement.GeoMatchStatement.ForwardedIPConfig": [
+      "FallbackBehavior",
+      "HeaderName"
+    ],
+    "Rules.Statement.IPSetReferenceStatement": [
+      "Arn",
+      "IPSetForwardedIPConfig"
+    ],
+    "Rules.Statement.IPSetReferenceStatement.IPSetForwardedIPConfig": [
+      "FallbackBehavior",
+      "HeaderName",
+      "Position"
+    ],
+    "Rules.Statement.LabelMatchStatement": [
+      "Key",
+      "Scope"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement": [
+      "ExcludedRules",
+      "ManagedRuleGroupConfigs",
+      "Name",
+      "RuleActionOverrides",
+      "ScopeDownStatement",
+      "VendorName",
+      "Version"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ExcludedRules": [
+      "Name"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs": [
+      "AWSManagedRulesACFPRuleSet",
+      "AWSManagedRulesATPRuleSet",
+      "AWSManagedRulesAntiDDoSRuleSet",
+      "AWSManagedRulesBotControlRuleSet",
+      "LoginPath",
+      "PasswordField",
+      "PayloadType",
+      "UsernameField"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet": [
+      "CreationPath",
+      "EnableRegexInPath",
+      "RegistrationPagePath",
+      "RequestInspection",
+      "ResponseInspection"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.RequestInspection": [
+      "AddressFields",
+      "EmailField",
+      "PasswordField",
+      "PayloadType",
+      "PhoneNumberFields",
+      "UsernameField"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.RequestInspection.AddressFields": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.RequestInspection.EmailField": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.RequestInspection.PasswordField": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.RequestInspection.PhoneNumberFields": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.RequestInspection.UsernameField": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.ResponseInspection": [
+      "BodyContains",
+      "Header",
+      "Json",
+      "StatusCode"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.ResponseInspection.BodyContains": [
+      "FailureStrings",
+      "SuccessStrings"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.ResponseInspection.Header": [
+      "FailureValues",
+      "Name",
+      "SuccessValues"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.ResponseInspection.Json": [
+      "FailureValues",
+      "Identifier",
+      "SuccessValues"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.ResponseInspection.StatusCode": [
+      "FailureCodes",
+      "SuccessCodes"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet": [
+      "EnableRegexInPath",
+      "LoginPath",
+      "RequestInspection",
+      "ResponseInspection"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.RequestInspection": [
+      "PasswordField",
+      "PayloadType",
+      "UsernameField"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.RequestInspection.PasswordField": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.RequestInspection.UsernameField": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.ResponseInspection": [
+      "BodyContains",
+      "Header",
+      "Json",
+      "StatusCode"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.ResponseInspection.BodyContains": [
+      "FailureStrings",
+      "SuccessStrings"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.ResponseInspection.Header": [
+      "FailureValues",
+      "Name",
+      "SuccessValues"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.ResponseInspection.Json": [
+      "FailureValues",
+      "Identifier",
+      "SuccessValues"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.ResponseInspection.StatusCode": [
+      "FailureCodes",
+      "SuccessCodes"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet": [
+      "ClientSideActionConfig",
+      "SensitivityToBlock"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig": [
+      "Challenge"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig.Challenge": [
+      "ExemptUriRegularExpressions",
+      "Sensitivity",
+      "UsageOfAction"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesBotControlRuleSet": [
+      "EnableMachineLearning",
+      "InspectionLevel"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.PasswordField": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.UsernameField": [
+      "Identifier"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides": [
+      "ActionToUse",
+      "Name"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse": [
+      "Allow",
+      "Block",
+      "Captcha",
+      "Challenge",
+      "Count",
+      "Monetize"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Allow": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Allow.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Allow.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Block": [
+      "CustomResponse"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Block.CustomResponse": [
+      "CustomResponseBodyKey",
+      "ResponseCode",
+      "ResponseHeaders"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Block.CustomResponse.ResponseHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Captcha": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Captcha.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Captcha.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Challenge": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Challenge.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Challenge.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Count": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Count.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Count.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Monetize": [
+      "PriceMultiplier"
+    ],
+    "Rules.Statement.NotStatement": [
+      "Statement"
+    ],
+    "Rules.Statement.OrStatement": [
+      "Statements"
+    ],
+    "Rules.Statement.RateBasedStatement": [
+      "AggregateKeyType",
+      "CustomKeys",
+      "EvaluationWindowSec",
+      "ForwardedIPConfig",
+      "Limit",
+      "ScopeDownStatement"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys": [
+      "ASN",
+      "Cookie",
+      "ForwardedIP",
+      "HTTPMethod",
+      "Header",
+      "IP",
+      "JA3Fingerprint",
+      "JA4Fingerprint",
+      "LabelNamespace",
+      "QueryArgument",
+      "QueryString",
+      "UriPath"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.Cookie": [
+      "Name",
+      "TextTransformations"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.Cookie.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.Header": [
+      "Name",
+      "TextTransformations"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.Header.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.JA3Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.JA4Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.LabelNamespace": [
+      "Namespace"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.QueryArgument": [
+      "Name",
+      "TextTransformations"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.QueryArgument.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.QueryString": [
+      "TextTransformations"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.QueryString.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.UriPath": [
+      "TextTransformations"
+    ],
+    "Rules.Statement.RateBasedStatement.CustomKeys.UriPath.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RateBasedStatement.ForwardedIPConfig": [
+      "FallbackBehavior",
+      "HeaderName"
+    ],
+    "Rules.Statement.RegexMatchStatement": [
+      "FieldToMatch",
+      "PreParseTextTransformations",
+      "RegexString",
+      "TextTransformations"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch": [
+      "AllQueryArguments",
+      "Body",
+      "Cookies",
+      "HeaderOrder",
+      "Headers",
+      "JA3Fingerprint",
+      "JA4Fingerprint",
+      "JsonBody",
+      "Method",
+      "QueryString",
+      "SingleHeader",
+      "SingleQueryArgument",
+      "UriFragment",
+      "UriPath"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.Body": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.Cookies": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.Cookies.MatchPattern": [
+      "All",
+      "ExcludedCookies",
+      "IncludedCookies"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.HeaderOrder": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.Headers": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.Headers.MatchPattern": [
+      "All",
+      "ExcludedHeaders",
+      "IncludedHeaders"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.JA3Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.JA4Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.JsonBody": [
+      "InvalidFallbackBehavior",
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.JsonBody.MatchPattern": [
+      "All",
+      "IncludedPaths"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.SingleHeader": [
+      "Name"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.SingleQueryArgument": [
+      "Name"
+    ],
+    "Rules.Statement.RegexMatchStatement.FieldToMatch.UriFragment": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RegexMatchStatement.PreParseTextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RegexMatchStatement.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement": [
+      "Arn",
+      "FieldToMatch",
+      "PreParseTextTransformations",
+      "TextTransformations"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch": [
+      "AllQueryArguments",
+      "Body",
+      "Cookies",
+      "HeaderOrder",
+      "Headers",
+      "JA3Fingerprint",
+      "JA4Fingerprint",
+      "JsonBody",
+      "Method",
+      "QueryString",
+      "SingleHeader",
+      "SingleQueryArgument",
+      "UriFragment",
+      "UriPath"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.Body": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.Cookies": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.Cookies.MatchPattern": [
+      "All",
+      "ExcludedCookies",
+      "IncludedCookies"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.HeaderOrder": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.Headers": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.Headers.MatchPattern": [
+      "All",
+      "ExcludedHeaders",
+      "IncludedHeaders"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.JA3Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.JA4Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.JsonBody": [
+      "InvalidFallbackBehavior",
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.JsonBody.MatchPattern": [
+      "All",
+      "IncludedPaths"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.SingleHeader": [
+      "Name"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.SingleQueryArgument": [
+      "Name"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.UriFragment": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.PreParseTextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RegexPatternSetReferenceStatement.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement": [
+      "Arn",
+      "ExcludedRules",
+      "RuleActionOverrides"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.ExcludedRules": [
+      "Name"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides": [
+      "ActionToUse",
+      "Name"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse": [
+      "Allow",
+      "Block",
+      "Captcha",
+      "Challenge",
+      "Count",
+      "Monetize"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Allow": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Allow.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Allow.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Block": [
+      "CustomResponse"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Block.CustomResponse": [
+      "CustomResponseBodyKey",
+      "ResponseCode",
+      "ResponseHeaders"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Block.CustomResponse.ResponseHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Captcha": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Captcha.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Captcha.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Challenge": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Challenge.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Challenge.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Count": [
+      "CustomRequestHandling"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Count.CustomRequestHandling": [
+      "InsertHeaders"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Count.CustomRequestHandling.InsertHeaders": [
+      "Name",
+      "Value"
+    ],
+    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Monetize": [
+      "PriceMultiplier"
+    ],
+    "Rules.Statement.SizeConstraintStatement": [
+      "ComparisonOperator",
+      "FieldToMatch",
+      "PreParseTextTransformations",
+      "Size",
+      "TextTransformations"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch": [
+      "AllQueryArguments",
+      "Body",
+      "Cookies",
+      "HeaderOrder",
+      "Headers",
+      "JA3Fingerprint",
+      "JA4Fingerprint",
+      "JsonBody",
+      "Method",
+      "QueryString",
+      "SingleHeader",
+      "SingleQueryArgument",
+      "UriFragment",
+      "UriPath"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.Body": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.Cookies": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.Cookies.MatchPattern": [
+      "All",
+      "ExcludedCookies",
+      "IncludedCookies"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.HeaderOrder": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.Headers": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.Headers.MatchPattern": [
+      "All",
+      "ExcludedHeaders",
+      "IncludedHeaders"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.JA3Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.JA4Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.JsonBody": [
+      "InvalidFallbackBehavior",
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.JsonBody.MatchPattern": [
+      "All",
+      "IncludedPaths"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.SingleHeader": [
+      "Name"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.SingleQueryArgument": [
+      "Name"
+    ],
+    "Rules.Statement.SizeConstraintStatement.FieldToMatch.UriFragment": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.SizeConstraintStatement.PreParseTextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.SizeConstraintStatement.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.SqliMatchStatement": [
+      "FieldToMatch",
+      "PreParseTextTransformations",
+      "SensitivityLevel",
+      "TextTransformations"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch": [
+      "AllQueryArguments",
+      "Body",
+      "Cookies",
+      "HeaderOrder",
+      "Headers",
+      "JA3Fingerprint",
+      "JA4Fingerprint",
+      "JsonBody",
+      "Method",
+      "QueryString",
+      "SingleHeader",
+      "SingleQueryArgument",
+      "UriFragment",
+      "UriPath"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.Body": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.Cookies": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.Cookies.MatchPattern": [
+      "All",
+      "ExcludedCookies",
+      "IncludedCookies"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.HeaderOrder": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.Headers": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.Headers.MatchPattern": [
+      "All",
+      "ExcludedHeaders",
+      "IncludedHeaders"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.JA3Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.JA4Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.JsonBody": [
+      "InvalidFallbackBehavior",
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.JsonBody.MatchPattern": [
+      "All",
+      "IncludedPaths"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.SingleHeader": [
+      "Name"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.SingleQueryArgument": [
+      "Name"
+    ],
+    "Rules.Statement.SqliMatchStatement.FieldToMatch.UriFragment": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.SqliMatchStatement.PreParseTextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.SqliMatchStatement.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.XssMatchStatement": [
+      "FieldToMatch",
+      "PreParseTextTransformations",
+      "TextTransformations"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch": [
+      "AllQueryArguments",
+      "Body",
+      "Cookies",
+      "HeaderOrder",
+      "Headers",
+      "JA3Fingerprint",
+      "JA4Fingerprint",
+      "JsonBody",
+      "Method",
+      "QueryString",
+      "SingleHeader",
+      "SingleQueryArgument",
+      "UriFragment",
+      "UriPath"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.Body": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.Cookies": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.Cookies.MatchPattern": [
+      "All",
+      "ExcludedCookies",
+      "IncludedCookies"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.HeaderOrder": [
+      "OversizeHandling"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.Headers": [
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.Headers.MatchPattern": [
+      "All",
+      "ExcludedHeaders",
+      "IncludedHeaders"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.JA3Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.JA4Fingerprint": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.JsonBody": [
+      "InvalidFallbackBehavior",
+      "MatchPattern",
+      "MatchScope",
+      "OversizeHandling"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.JsonBody.MatchPattern": [
+      "All",
+      "IncludedPaths"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.SingleHeader": [
+      "Name"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.SingleQueryArgument": [
+      "Name"
+    ],
+    "Rules.Statement.XssMatchStatement.FieldToMatch.UriFragment": [
+      "FallbackBehavior"
+    ],
+    "Rules.Statement.XssMatchStatement.PreParseTextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.Statement.XssMatchStatement.TextTransformations": [
+      "Priority",
+      "Type"
+    ],
+    "Rules.VisibilityConfig": [
+      "CloudWatchMetricsEnabled",
+      "MetricName",
+      "SampledRequestsEnabled"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "VisibilityConfig": [
+      "CloudWatchMetricsEnabled",
+      "MetricName",
+      "SampledRequestsEnabled"
     ]
   }
 }

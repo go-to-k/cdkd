@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::CertificateManager::Certificate",
-  "generatedAt": "2026-11-21",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CertificateArn",
     "CertificateAuthorityArn",
@@ -164,6 +164,17 @@
     "RootHierarchyType": [
       "N2_AMAZON_MANAGED",
       "N2_SFG2_AMAZON_MANAGED"
+    ]
+  },
+  "closedObjectMembers": {
+    "DomainValidationOptions": [
+      "DomainName",
+      "HostedZoneId",
+      "ValidationDomain"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::GameLift::GameServerGroup",
-  "generatedAt": "2026-12-02",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AutoScalingGroupArn",
     "AutoScalingPolicy",
@@ -145,6 +145,11 @@
       "InstanceType"
     ]
   },
+  "orphanNestedRequired": {
+    "GameServerGroup.InstanceDefinitions": [
+      "InstanceType"
+    ]
+  },
   "propertyShapes": {
     "AutoScalingPolicy": "object",
     "AutoScalingPolicy.TargetTrackingConfiguration": "object",
@@ -198,6 +203,28 @@
     "GameServerProtectionPolicy": [
       "FULL_PROTECTION",
       "NO_PROTECTION"
+    ]
+  },
+  "closedObjectMembers": {
+    "AutoScalingPolicy": [
+      "EstimatedInstanceWarmup",
+      "TargetTrackingConfiguration"
+    ],
+    "AutoScalingPolicy.TargetTrackingConfiguration": [
+      "TargetValue"
+    ],
+    "InstanceDefinitions": [
+      "InstanceType",
+      "WeightedCapacity"
+    ],
+    "LaunchTemplate": [
+      "LaunchTemplateId",
+      "LaunchTemplateName",
+      "Version"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

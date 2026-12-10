@@ -40,6 +40,7 @@ tell you anything the title has not already said.
 | A pull request saying the nested-key check failed unreadably | Read that job's log; the other sections still hold. |
 | A comment on an open pull request | New drift was added to it. Same classes. |
 | A section naming a failed CI check | That check's own guidance is in the PR; its findings are not covered by the other sections. |
+| A type that failed to capture with `extractNestedRequired: ... a conditional this capture does not model` | Its schema gained `not` / `if` / a schema dependency. The committed fixture stays as it was. Teach `walkNestedRequired` in `scripts/refresh-cfn-schemas.mjs` the shape (issue #7953), then re-capture. Four unregistered types already carry one (EventsV2 Subscriber, EVS Environment, ImageBuilder Image, RTBFabric LinkRoutingRule): registering a provider for one of them needs this first. |
 
 The job keeps **at most one pull request open**. While one is open, later runs
 push the new drift onto that same branch and comment with what it added, so
@@ -94,7 +95,8 @@ Daily, on `bot/cfn-schema-refresh/<YYYY-MM-DD>`:
    ships a delta of its own: a withdrawn property loses the row that made it
    route through Cloud Control and becomes unrecognized. On a type the
    undeclared-property pre-flight checks (#7573), any template still carrying
-   it is refused before deploy, since the live schema lacks it too. Elsewhere a
+   it is refused before deploy, since the live schema lacks it too; the same
+   holds for a member withdrawn from a closed nested object (#7944). Elsewhere a
    new resource, or a changed value, still routes and Cloud Control rejects
    the key AWS withdrew; an existing resource carrying it unchanged stays on
    the SDK path with a warn. The entry says which of the two things

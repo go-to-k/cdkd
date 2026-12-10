@@ -82,7 +82,8 @@
             lambda-event-invoke-config-provider.ts:525 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
             private-dns-restore.ts:40, apigateway/removal-restore.ts:196-202
-            (a canary override key, :255-257; a MethodSettings member,
+            (a canary override key, :309-311; an AccessLogSetting member
+            the block keeps, :259-261, #7943; a MethodSettings member,
             shared.ts's keepDroppedFields), rest-api-held-binary-types.ts:82-103
             (a RestApi binary media type the definition drops: AWS's own list,
             put back after the overwrite put),
@@ -173,13 +174,16 @@
             which skips a snapshot equal to the failed side's declared value,
             what AWS already holds; appconfig-environment-restore.ts:50-54,
             which does the same, a snapshot lacking the key being AWS holding
-            none (sent as ''); apigateway/removal-restore.ts:204-211, :258-271
+            none (sent as ''); apigateway/removal-restore.ts:204-211, :313-324,
+            :262-266 (an AccessLogSetting member: API Gateway takes no empty
+            reset, and holds both members while the block stays, so a
+            snapshot lacking one is unusable, not none: the warn arm below)
             and rest-api-held-binary-types.ts:55-63 (never dropped by
             the failed side's declared list, and with no put compared with
             AWS's own list, :115-134), where a key the snapshot
             lacks is AWS holding none and the update's reset arm runs (a
             MethodSettings member has no usable snapshot, the reader emitting
-            only declared fields: kept and named, :293); pipes/removal-restore.ts:102, :128, where the
+            only declared fields: kept and named, :347); pipes/removal-restore.ts:102, :128, where the
             read-back's '' / {} placeholders restore none;
             service-removal-keep.ts:193-199, the same, where
             readCurrentState emits `[]` for none; billing-removal.ts:91-93,
@@ -192,7 +196,7 @@
             profile the failed deploy DELETED is re-created at IAM's default
             there, outside the model), private-dns-restore.ts:47,
             appconfig-environment-restore.ts:56,
-            apigateway/removal-restore.ts:213-218 and :272-281,
+            apigateway/removal-restore.ts:213-218, :326-335 and :267-272,
             rest-api-held-binary-types.ts:94-101, pipes/removal-restore.ts:133,
             service-removal-keep.ts:202-207, billing-removal.ts:94).
             AWS refusing a restored value (a log group, key or destination

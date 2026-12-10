@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::RDS::DBCluster",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AllocatedStorage",
     "AssociatedRoles",
@@ -462,5 +462,39 @@
     "VpcSecurityGroupIds": "array",
     "VpcSecurityGroupIds[]": "string",
     "WithExpressConfiguration": "boolean"
+  },
+  "closedObjectMembers": {
+    "AssociatedRoles": [
+      "FeatureName",
+      "RoleArn"
+    ],
+    "Endpoint": [
+      "Address",
+      "Port"
+    ],
+    "MasterUserSecret": [
+      "KmsKeyId",
+      "SecretArn"
+    ],
+    "ReadEndpoint": [
+      "Address"
+    ],
+    "ScalingConfiguration": [
+      "AutoPause",
+      "MaxCapacity",
+      "MinCapacity",
+      "SecondsBeforeTimeout",
+      "SecondsUntilAutoPause",
+      "TimeoutAction"
+    ],
+    "ServerlessV2ScalingConfiguration": [
+      "MaxCapacity",
+      "MinCapacity",
+      "SecondsUntilAutoPause"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

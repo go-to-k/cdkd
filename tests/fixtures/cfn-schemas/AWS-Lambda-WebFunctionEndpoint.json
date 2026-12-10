@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Lambda::WebFunctionEndpoint",
-  "generatedAt": "2026-10-14",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AuthType",
     "CreatedAt",
@@ -228,6 +228,18 @@
       "Failed",
       "InProgress",
       "Successful"
+    ]
+  },
+  "closedObjectMembers": {
+    "RevisionWeights": [
+      "RevisionId",
+      "Weight"
+    ],
+    "ScalingConfig": [
+      "MaxEnvironments"
+    ],
+    "ThrottleConfig": [
+      "RateLimit"
     ]
   }
 }

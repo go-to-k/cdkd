@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Lambda::WebFunctionRevision",
-  "generatedAt": "2026-11-18",
+  "generatedAt": "2026-12-09",
   "properties": [
     "BuildConfig",
     "CreatedAt",
@@ -208,6 +208,39 @@
       "Active",
       "Failed",
       "Pending"
+    ]
+  },
+  "closedObjectMembers": {
+    "BuildConfig": [
+      "CodeConfig",
+      "RuntimeConfig"
+    ],
+    "BuildConfig.CodeConfig": [
+      "S3Object"
+    ],
+    "BuildConfig.CodeConfig.S3Object": [
+      "Bucket",
+      "Key",
+      "VersionId"
+    ],
+    "BuildConfig.RuntimeConfig": [
+      "Runtime"
+    ],
+    "ServiceConfig": [
+      "EgressNetworkConnectorArn",
+      "EnvironmentVariables",
+      "ExecutionRoleArn",
+      "MaxConcurrencyPerEnvironment",
+      "TelemetryConfig",
+      "TimeoutSeconds"
+    ],
+    "ServiceConfig.TelemetryConfig": [
+      "LoggingConfig"
+    ],
+    "ServiceConfig.TelemetryConfig.LoggingConfig": [
+      "ApplicationLogLevel",
+      "LogGroup",
+      "SystemLogLevel"
     ]
   }
 }

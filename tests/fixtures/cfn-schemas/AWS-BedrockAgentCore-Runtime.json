@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::BedrockAgentCore::Runtime",
-  "generatedAt": "2026-12-07",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AgentRuntimeArn",
     "AgentRuntimeArtifact",
@@ -645,6 +645,59 @@
       "WorkloadIdentityArn"
     ]
   },
+  "combinatorNestedRequired": {
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource": [
+      "EndpointIpAddressType",
+      "SubnetIds",
+      "VpcIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.SelfManagedLatticeResource": [
+      "ResourceConfigurationIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource": [
+      "EndpointIpAddressType",
+      "SubnetIds",
+      "VpcIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource": [
+      "ResourceConfigurationIdentifier"
+    ]
+  },
+  "requiredAlternatives": {
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "S3"
+        ],
+        [
+          "SecretsManager"
+        ]
+      ]
+    },
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "ManagedVpcResource"
+        ],
+        [
+          "SelfManagedLatticeResource"
+        ]
+      ]
+    },
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint": {
+      "kind": "oneOf",
+      "arms": [
+        [
+          "ManagedVpcResource"
+        ],
+        [
+          "SelfManagedLatticeResource"
+        ]
+      ]
+    }
+  },
   "propertyShapes": {
     "AgentRuntimeArtifact": "object",
     "AgentRuntimeArtifact.CodeConfiguration": "object",
@@ -906,6 +959,186 @@
       "READY",
       "UPDATE_FAILED",
       "UPDATING"
+    ]
+  },
+  "closedObjectMembers": {
+    "AgentRuntimeArtifact": [
+      "CodeConfiguration",
+      "ContainerConfiguration"
+    ],
+    "AgentRuntimeArtifact.CodeConfiguration": [
+      "Code",
+      "EntryPoint",
+      "Runtime"
+    ],
+    "AgentRuntimeArtifact.CodeConfiguration.Code": [
+      "S3"
+    ],
+    "AgentRuntimeArtifact.CodeConfiguration.Code.S3": [
+      "Bucket",
+      "Prefix",
+      "VersionId"
+    ],
+    "AgentRuntimeArtifact.ContainerConfiguration": [
+      "ContainerUri"
+    ],
+    "AuthorizerConfiguration": [
+      "CustomJWTAuthorizer"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer": [
+      "AllowedAudience",
+      "AllowedClients",
+      "AllowedScopes",
+      "AllowedWorkloadConfiguration",
+      "CertificateConfigurations",
+      "CustomClaims",
+      "DiscoveryUrl",
+      "PrivateEndpoint",
+      "PrivateEndpointOverrides"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration": [
+      "HostingEnvironments",
+      "WorkloadIdentities"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration.HostingEnvironments": [
+      "Arn"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations": [
+      "S3",
+      "SecretsManager"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3": [
+      "BucketOwnerAccountId",
+      "Uri"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.SecretsManager": [
+      "SecretArn"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims": [
+      "AuthorizingClaimMatchValue",
+      "InboundTokenClaimName",
+      "InboundTokenClaimValueType"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue": [
+      "ClaimMatchOperator",
+      "ClaimMatchValue"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue.ClaimMatchValue": [
+      "MatchValueString",
+      "MatchValueStringList"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint": [
+      "ManagedVpcResource",
+      "SelfManagedLatticeResource"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource": [
+      "EndpointIpAddressType",
+      "RoutingDomain",
+      "SecurityGroupIds",
+      "SubnetIds",
+      "Tags",
+      "VpcIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.SelfManagedLatticeResource": [
+      "ResourceConfigurationIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides": [
+      "Domain",
+      "PrivateEndpoint"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint": [
+      "ManagedVpcResource",
+      "SelfManagedLatticeResource"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource": [
+      "EndpointIpAddressType",
+      "RoutingDomain",
+      "SecurityGroupIds",
+      "SubnetIds",
+      "Tags",
+      "VpcIdentifier"
+    ],
+    "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource": [
+      "ResourceConfigurationIdentifier"
+    ],
+    "CapacityProviderConfiguration": [
+      "CapacityProviderArn",
+      "OperatingSystemConfiguration"
+    ],
+    "CapacityProviderConfiguration.OperatingSystemConfiguration": [
+      "Linux"
+    ],
+    "CapacityProviderConfiguration.OperatingSystemConfiguration.Linux": [
+      "PrivilegeMode"
+    ],
+    "CpuConfigurations": [
+      "Architecture"
+    ],
+    "FilesystemConfigurations": [
+      "CapacityProviderVolume",
+      "EfsAccessPoint",
+      "S3BucketMount",
+      "S3FilesAccessPoint",
+      "SessionStorage"
+    ],
+    "FilesystemConfigurations.CapacityProviderVolume": [
+      "MountPath",
+      "VolumeName"
+    ],
+    "FilesystemConfigurations.EfsAccessPoint": [
+      "AccessPointArn",
+      "MountPath"
+    ],
+    "FilesystemConfigurations.S3BucketMount": [
+      "Bucket",
+      "MountPath",
+      "Prefix",
+      "S3BucketOwner",
+      "S3BucketRegion"
+    ],
+    "FilesystemConfigurations.S3FilesAccessPoint": [
+      "AccessPointArn",
+      "MountPath"
+    ],
+    "FilesystemConfigurations.SessionStorage": [
+      "MountPath"
+    ],
+    "HooksConfiguration": [
+      "Build"
+    ],
+    "HooksConfiguration.Build": [
+      "Warmup"
+    ],
+    "HooksConfiguration.Build.Warmup": [
+      "Action"
+    ],
+    "HooksConfiguration.Build.Warmup.Action": [
+      "HttpPost"
+    ],
+    "HooksConfiguration.Build.Warmup.Action.HttpPost": [
+      "Path",
+      "Port"
+    ],
+    "LifecycleConfiguration": [
+      "IdleRuntimeSessionTimeout",
+      "MaxLifetime"
+    ],
+    "NetworkConfiguration": [
+      "NetworkMode",
+      "NetworkModeConfig"
+    ],
+    "NetworkConfiguration.NetworkModeConfig": [
+      "SecurityGroups",
+      "Subnets"
+    ],
+    "RequestHeaderConfiguration": [
+      "RequestHeaderAllowlist"
+    ],
+    "ResourceConfigurations": [
+      "MinimumMemoryInMiB"
+    ],
+    "WorkloadIdentityDetails": [
+      "WorkloadIdentityArn"
     ]
   }
 }

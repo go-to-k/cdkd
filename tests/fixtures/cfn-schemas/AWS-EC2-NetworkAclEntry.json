@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::EC2::NetworkAclEntry",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "CidrBlock",
     "Egress",
@@ -104,5 +104,15 @@
     "Protocol": "integer",
     "RuleAction": "string",
     "RuleNumber": "integer"
+  },
+  "closedObjectMembers": {
+    "Icmp": [
+      "Code",
+      "Type"
+    ],
+    "PortRange": [
+      "From",
+      "To"
+    ]
   }
 }

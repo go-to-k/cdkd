@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Glue::Crawler",
-  "generatedAt": "2026-08-13",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Classifiers",
     "Configuration",
@@ -338,5 +338,79 @@
     "Targets.S3Targets[].Exclusions[]": "string",
     "Targets.S3Targets[].Path": "string",
     "Targets.S3Targets[].SampleSize": "integer"
+  },
+  "closedObjectMembers": {
+    "LakeFormationConfiguration": [
+      "AccountId",
+      "UseLakeFormationCredentials"
+    ],
+    "RecrawlPolicy": [
+      "RecrawlBehavior"
+    ],
+    "Schedule": [
+      "ScheduleExpression"
+    ],
+    "SchemaChangePolicy": [
+      "DeleteBehavior",
+      "UpdateBehavior"
+    ],
+    "Targets": [
+      "CatalogTargets",
+      "DeltaTargets",
+      "DynamoDBTargets",
+      "HudiTargets",
+      "IcebergTargets",
+      "JdbcTargets",
+      "MongoDBTargets",
+      "S3Targets"
+    ],
+    "Targets.CatalogTargets": [
+      "ConnectionName",
+      "DatabaseName",
+      "DlqEventQueueArn",
+      "EventQueueArn",
+      "Tables"
+    ],
+    "Targets.DeltaTargets": [
+      "ConnectionName",
+      "CreateNativeDeltaTable",
+      "DeltaTables",
+      "WriteManifest"
+    ],
+    "Targets.DynamoDBTargets": [
+      "Path",
+      "ScanAll",
+      "ScanRate"
+    ],
+    "Targets.HudiTargets": [
+      "ConnectionName",
+      "Exclusions",
+      "MaximumTraversalDepth",
+      "Paths"
+    ],
+    "Targets.IcebergTargets": [
+      "ConnectionName",
+      "Exclusions",
+      "MaximumTraversalDepth",
+      "Paths"
+    ],
+    "Targets.JdbcTargets": [
+      "ConnectionName",
+      "EnableAdditionalMetadata",
+      "Exclusions",
+      "Path"
+    ],
+    "Targets.MongoDBTargets": [
+      "ConnectionName",
+      "Path"
+    ],
+    "Targets.S3Targets": [
+      "ConnectionName",
+      "DlqEventQueueArn",
+      "EventQueueArn",
+      "Exclusions",
+      "Path",
+      "SampleSize"
+    ]
   }
 }

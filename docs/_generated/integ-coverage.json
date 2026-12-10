@@ -4060,6 +4060,7 @@
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
         "tags-propagation",
+        "unrecognized-key-autoroute",
         "update-replace",
         "vpc-lambda",
         "vpc-lambda-cr-race"
@@ -4282,6 +4283,9 @@
         "tags-propagation": [
           "l1"
         ],
+        "unrecognized-key-autoroute": [
+          "l1"
+        ],
         "update-replace": [
           "l2",
           "literal"
@@ -4306,7 +4310,8 @@
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
-        "sg-rule-description-update"
+        "sg-rule-description-update",
+        "unrecognized-key-autoroute"
       ],
       "signals": {
         "alb": [
@@ -4340,6 +4345,10 @@
           "literal"
         ],
         "sg-rule-description-update": [
+          "l1",
+          "literal"
+        ],
+        "unrecognized-key-autoroute": [
           "l1",
           "literal"
         ]
@@ -10804,7 +10813,8 @@
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
-        "sdk-unmodelled-nested-route"
+        "sdk-unmodelled-nested-route",
+        "unrecognized-key-autoroute"
       ],
       "signals": {
         "cc-to-sdk-reroute-hosted-zone": [
@@ -10825,6 +10835,10 @@
           "l2"
         ],
         "sdk-unmodelled-nested-route": [
+          "l1",
+          "literal"
+        ],
+        "unrecognized-key-autoroute": [
           "l1",
           "literal"
         ]
@@ -13622,6 +13636,7 @@
         "cc-to-sdk-reroute-common-types-10",
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
+        "unrecognized-key-autoroute",
         "wafv2"
       ],
       "signals": {
@@ -13635,6 +13650,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "unrecognized-key-autoroute": [
+          "l1",
+          "literal"
         ],
         "wafv2": [
           "l1",

@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
-  "generatedAt": "2026-11-29",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Certificates",
     "Id",
@@ -44,6 +44,11 @@
     "#top": [
       "Certificates",
       "ListenerArn"
+    ]
+  },
+  "closedObjectMembers": {
+    "Certificates": [
+      "CertificateArn"
     ]
   }
 }

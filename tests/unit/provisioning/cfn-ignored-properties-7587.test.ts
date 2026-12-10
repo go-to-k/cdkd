@@ -53,14 +53,43 @@ beforeEach(() => {
 });
 
 describe('the measured tables (go-to-k/cdkd#7587)', () => {
-  it('lists the two ignoring types, disjoint from the enforced set, each routable', () => {
-    expect([...CFN_IGNORED_UNDECLARED_TYPES].sort()).toEqual([SG, LG]);
+  it('lists the measured ignoring types, disjoint from the enforced set, each routable', () => {
+    expect([...CFN_IGNORED_UNDECLARED_TYPES].sort()).toEqual([
+      SG,
+      // Measured with real resources to CREATE_COMPLETE / UPDATE_COMPLETE (#7958).
+      'AWS::EC2::SecurityGroupIngress',
+      'AWS::ElasticLoadBalancingV2::Listener',
+      LG,
+      'AWS::Route53::HostedZone',
+      'AWS::WAFv2::WebACL',
+    ]);
     for (const type of CFN_IGNORED_UNDECLARED_TYPES) {
       expect(CFN_ENFORCED_UNDECLARED_TYPES.has(type), type).toBe(false);
       expect(PROPERTY_COVERAGE_BY_TYPE.get(type)?.ccRouteUnavailable, type).toBe(false);
       // The premise: the bogus key would route today.
       expect(findRoutableUnrecognizedProperties(type, { [BOGUS]: 'x' }, NONE), type).toEqual([BOGUS]);
     }
+  });
+});
+
+describe('the #7958 ignoring types stay on the SDK route', () => {
+  it.each([
+    'AWS::EC2::SecurityGroupIngress',
+    'AWS::ElasticLoadBalancingV2::Listener',
+    'AWS::Route53::HostedZone',
+    'AWS::WAFv2::WebACL',
+  ])('%s: a key the live schema lacks is recorded and no longer routes', async (type) => {
+    const live = liveSchema([]);
+    await resolveCfnIgnoredProperties(
+      [{ resourceType: type, properties: { [BOGUS]: 'x' } }],
+      undefined,
+      NONE,
+      live
+    );
+    expect(live).toHaveBeenCalledWith(type);
+    expect(isCfnIgnoredProperty(type, BOGUS)).toBe(true);
+    expect(findRoutableUnrecognizedProperties(type, { [BOGUS]: 'x' }, NONE)).toEqual([]);
+    expect(findActionableSdkUnwired(type, { [BOGUS]: 'x' }, NONE)).toEqual([]);
   });
 });
 

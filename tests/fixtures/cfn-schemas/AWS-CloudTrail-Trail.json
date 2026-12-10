@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::CloudTrail::Trail",
-  "generatedAt": "2026-11-12",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AdvancedEventSelectors",
     "AggregationConfigurations",
@@ -308,6 +308,43 @@
     "InsightSelectors[].EventCategories[]": [
       "Data",
       "Management"
+    ]
+  },
+  "closedObjectMembers": {
+    "AdvancedEventSelectors": [
+      "FieldSelectors",
+      "Name"
+    ],
+    "AdvancedEventSelectors.FieldSelectors": [
+      "EndsWith",
+      "Equals",
+      "Field",
+      "NotEndsWith",
+      "NotEquals",
+      "NotStartsWith",
+      "StartsWith"
+    ],
+    "AggregationConfigurations": [
+      "EventCategory",
+      "Templates"
+    ],
+    "EventSelectors": [
+      "DataResources",
+      "ExcludeManagementEventSources",
+      "IncludeManagementEvents",
+      "ReadWriteType"
+    ],
+    "EventSelectors.DataResources": [
+      "Type",
+      "Values"
+    ],
+    "InsightSelectors": [
+      "EventCategories",
+      "InsightType"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

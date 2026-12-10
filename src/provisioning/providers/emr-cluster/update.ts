@@ -29,6 +29,9 @@ import { EMRInstanceFleetConfigProvider } from '../emr-instance-fleet-config-pro
 import { isSecretDerivedValue, type MaskerFn } from '../../masked-retry-logger.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { managedScalingPolicyUnbuildable, nonObjectPolicyBlock } from './create.js';
+import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
 import {
   MUTABLE_TOP_LEVEL_PROPS,
   LEFT_IN_PLACE_ON_REMOVAL,
@@ -429,6 +432,57 @@ export async function update(
     instancesPlan = { ...instancesPlan, unhealthyNodeReplacement: false };
   }
 
+  // go-to-k/cdkd#7946: a DECLARED ManagedScalingPolicy with nothing to put
+  // (`managedScalingPolicyUnbuildable`) used to route to
+  // RemoveManagedScalingPolicy, deleting the live policy while the deploy
+  // reported success. CloudFormation fails that update and keeps the live
+  // policy (us-west-2, 2026-12-10), so a deploy refuses it before any call.
+  // (A CREATE with such a block is CloudFormation parity: no policy.)
+  //
+  // Not refused when the desired bag is a record or a readback, where the
+  // block means NO live policy, so the Remove below is the right call:
+  //  - a rollback replay: every path that recorded such a block left the
+  //    cluster with no policy (the create above, or a pre-fix update's Remove);
+  //  - `drift --revert`: `readCurrentState` spells no policy as `{}`.
+  if (!context?.replayingState && !context?.desiredFromAwsReadback) {
+    const nonObject = nonObjectPolicyBlock(properties);
+    if (nonObject !== undefined && changed(nonObject)) {
+      throw markRefusedBeforeApplying(
+        markNonRetryable(
+          new ProvisioningError(
+            safeMsg`Failed to update EMR Cluster ${logicalId}: ${nonObject} is not an object, and CloudFormation refuses it too. Nothing was changed.`,
+            resourceType,
+            logicalId,
+            physicalId
+          )
+        )
+      );
+    }
+    // Only over a policy the record says is live: from no policy, the Remove
+    // below changes nothing (CloudFormation's answer there is unmeasured).
+    const previousPolicy = previousProperties['ManagedScalingPolicy'];
+    if (
+      changed('ManagedScalingPolicy') &&
+      managedScalingPolicyUnbuildable(properties) &&
+      previousPolicy != null &&
+      !managedScalingPolicyUnbuildable(previousProperties)
+    ) {
+      // A template error, not an immutable property: never the `--replace`
+      // route (a new cluster would start with no policy at all).
+      throw markRefusedBeforeApplying(
+        markNonRetryable(
+          new ProvisioningError(
+            safeMsg`Failed to update EMR Cluster ${logicalId}: ManagedScalingPolicy declares no ComputeLimits, so there is no policy to put; CloudFormation fails this update too ("The input provided is null or empty"). Declare ComputeLimits, or remove the whole ManagedScalingPolicy to remove the policy. Nothing was changed.`,
+            resourceType,
+            logicalId,
+            physicalId
+          )
+        )
+      );
+    }
+  }
+  const managedScalingChanged = changed('ManagedScalingPolicy');
+
   // A count or capacity that is PRESENT but not a number (a `***` NoEcho
   // value on a rollback replay, an intrinsic left unresolved) would reach
   // the delegates as absent and be sent as 0, scaling a TASK group or fleet
@@ -556,7 +610,6 @@ export async function update(
   const visibleChanged = visibleToSend !== undefined && changed('VisibleToAllUsers');
   const stepConcurrencyChanged =
     changed('StepConcurrencyLevel') && properties['StepConcurrencyLevel'] !== undefined;
-  const managedScalingChanged = changed('ManagedScalingPolicy');
   const autoTerminationChanged = changed('AutoTerminationPolicy');
   const tagsChanged = changed('Tags');
 

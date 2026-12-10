@@ -24,7 +24,9 @@
  *   `AWS::NoValue`). Every doubt passes through: a false refusal blocks a valid
  *   deploy with no escape hatch, a missed one reaches AWS as it did before.
  * - {@link CFN_ENFORCED_TYPES} (whole types) and {@link CFN_ENFORCED_PATHS}
- *   (single paths) gate the check. A schema's `required`
+ *   (single paths) gate the check; {@link CFN_ENFORCED_COMBINATOR_PATHS} and
+ *   {@link CFN_ENFORCED_ORPHAN_PATHS} add measured paths the schema reaches
+ *   only through a combinator or an unreferenced definition. A schema's `required`
  *   list is NOT evidence that CloudFormation enforces it: measured, CFn accepted
  *   an `AWS::Logs::LogGroup` tag with neither `Key` nor `Value`, and sent an
  *   `AWS::EC2::SecurityGroup` ingress rule without `IpProtocol` to the EC2 API.
@@ -35,7 +37,11 @@
  * remedy (declare the missing member) is always available.
  */
 import { hasOwnKey } from '../utils/own-keys.js';
-import { NESTED_REQUIRED } from './nested-required.generated.js';
+import {
+  NESTED_REQUIRED,
+  NESTED_REQUIRED_IN_COMBINATORS,
+  NESTED_REQUIRED_IN_ORPHANS,
+} from './nested-required.generated.js';
 
 /**
  * Types whose nested `required` lists CloudFormation was MEASURED to enforce.
@@ -71,7 +77,8 @@ import { NESTED_REQUIRED } from './nested-required.generated.js';
  * Logs LogGroup, Route53 HostedZone, WAFv2 WebACL. Left out because
  * CloudFormation reports only the FIRST missing member
  * (`Property X cannot be empty.`), so the rest of the table was not confirmed:
- * EMR Cluster, InstanceFleetConfig, InstanceGroupConfig. A type in none of
+ * EMR Cluster, InstanceFleetConfig (InstanceGroupConfig's paths were measured
+ * later, at early validation, and are listed by path). A type in none of
  * these lists (added later) is not checked until it is measured.
  */
 export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
@@ -178,6 +185,25 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
  * Kinesis-source structs. For the others the update changed a valid S3
  * stream's destination, because the destination itself needs paid or external
  * infrastructure.
+ *
+ * Added by #7950 (#7683 batch 9, real-AWS A/B, then one CREATE change set per
+ * struct in us-east-1, none executed):
+ *
+ * - EMR InstanceGroupConfig, every one of its 10 paths: each empty struct was
+ *   refused at early validation (`PROPERTY_VALIDATION`), naming every
+ *   required member. (#7908 left the type out because an execution-stage
+ *   refusal named only the first member; early validation names them all.)
+ * - GameLift GameServerGroup `AutoScalingPolicy.TargetTrackingConfiguration`:
+ *   an update dropping `TargetValue` failed in the registry handler
+ *   (`Model validation failed`), and cdkd reported success. Its other paths
+ *   are not measured.
+ * - Firehose `ProcessingConfiguration.Processors.*.Parameters.*` and the
+ *   `KMSEncryptionConfig` under an `S3Configuration` / `S3BackupConfiguration`,
+ *   on the OpenSearch Serverless, OpenSearch, Elasticsearch, ExtendedS3,
+ *   Iceberg and Redshift destinations: `Model validation failed`, before any
+ *   service call (ExtendedS3 on UPDATE, the others on CREATE). The
+ *   HttpEndpoint, Snowflake and Splunk copies of these structs are not
+ *   measured.
  */
 export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [
@@ -185,20 +211,49 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
     new Set(['EncryptionConfiguration', 'ImageTagMutabilityExclusionFilters']),
   ],
   ['AWS::EFS::FileSystem', new Set(['BackupPolicy'])],
+  [
+    'AWS::EMR::InstanceGroupConfig',
+    new Set([
+      'AutoScalingPolicy',
+      'AutoScalingPolicy.Constraints',
+      'AutoScalingPolicy.Rules',
+      'AutoScalingPolicy.Rules.Action',
+      'AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration',
+      'AutoScalingPolicy.Rules.Trigger',
+      'AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition',
+      'AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Dimensions',
+      'EbsConfiguration.EbsBlockDeviceConfigs',
+      'EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification',
+    ]),
+  ],
+  ['AWS::GameLift::GameServerGroup', new Set(['AutoScalingPolicy.TargetTrackingConfiguration'])],
   ['AWS::KMS::Key', new Set(['Tags'])],
   [
     'AWS::KinesisFirehose::DeliveryStream',
     new Set([
+      'AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors.Parameters',
+      'AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig',
       'AmazonopensearchserviceDestinationConfiguration.DocumentIdOptions',
+      'AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors.Parameters',
+      'AmazonopensearchserviceDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig',
       'DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration.SecretsManagerConfiguration',
       'DatabaseSourceConfiguration.DatabaseSourceVPCConfiguration',
       'ElasticsearchDestinationConfiguration.DocumentIdOptions',
+      'ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors.Parameters',
+      'ElasticsearchDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig',
       'ExtendedS3DestinationConfiguration',
       'ExtendedS3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig',
+      'ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors.Parameters',
+      'ExtendedS3DestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig',
       'HttpEndpointDestinationConfiguration.EndpointConfiguration',
       'HttpEndpointDestinationConfiguration.SecretsManagerConfiguration',
+      'IcebergDestinationConfiguration.ProcessingConfiguration.Processors.Parameters',
+      'IcebergDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig',
       'KinesisStreamSourceConfiguration',
       'RedshiftDestinationConfiguration.CopyCommand',
+      'RedshiftDestinationConfiguration.ProcessingConfiguration.Processors.Parameters',
+      'RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig',
+      'RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig',
       'RedshiftDestinationConfiguration.SecretsManagerConfiguration',
       'S3DestinationConfiguration',
       'S3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig',
@@ -238,19 +293,86 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
 ]);
 
 /**
- * The slice of `NESTED_REQUIRED` the pre-flight checks for a type: the whole
- * table for a {@link CFN_ENFORCED_TYPES} type, its measured paths for a
- * {@link CFN_ENFORCED_PATHS} type, nothing otherwise.
+ * Paths of `NESTED_REQUIRED_IN_COMBINATORS` (a struct the schema declares only
+ * inside a `oneOf` / `anyOf` arm or an `allOf` member) whose `required` list
+ * CloudFormation was MEASURED to enforce. Kept apart from
+ * {@link CFN_ENFORCED_TYPES}: a type's whole-type measurement emptied only
+ * the blocks of `NESTED_REQUIRED`, so a combinator path a schema refresh adds
+ * passes until measured, even on a type enforced whole (issue
+ * [#7953](https://github.com/go-to-k/cdkd/issues/7953)).
+ *
+ * BedrockAgentCore Runtime's `PrivateEndpoint` declares `ManagedVpcResource`
+ * and `SelfManagedLatticeResource` only in its arms. Every member of each was
+ * refused at early validation (`Required property [X] not found`) by a CREATE
+ * change set (us-east-1, none executed), and the #7683 batch 9 A/B saw cdkd
+ * send each one: AWS answered with a `ValidationException` or an HTTP 500
+ * (issue [#7950](https://github.com/go-to-k/cdkd/issues/7950)).
+ */
+export const CFN_ENFORCED_COMBINATOR_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [
+    'AWS::BedrockAgentCore::Runtime',
+    new Set([
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.SelfManagedLatticeResource',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource',
+    ]),
+  ],
+]);
+
+/**
+ * Paths of `NESTED_REQUIRED_IN_ORPHANS` (under a schema definition no property
+ * reaches, keyed `<Definition>.<path>`) that are TEMPLATE paths
+ * CloudFormation was MEASURED to enforce: the registry schema omits the
+ * top-level property, CloudFormation accepts it under the definition's name
+ * (issue [#7953](https://github.com/go-to-k/cdkd/issues/7953)).
+ *
+ * Route53 RecordSet's `GeoProximityLocation`: both members of `Coordinates`
+ * were refused at early validation (`Required property [X] not found`) by a
+ * CREATE change set (us-east-1, none executed), and the #7683 batch 9 A/B saw
+ * cdkd send it: Route53 answered with an XML parse error (issue
+ * [#7950](https://github.com/go-to-k/cdkd/issues/7950)).
+ */
+export const CFN_ENFORCED_ORPHAN_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['AWS::Route53::RecordSet', new Set(['GeoProximityLocation.Coordinates'])],
+]);
+
+/** The rows of `table` for `resourceType` at the measured `paths`. */
+function measuredRows(
+  table: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>,
+  measured: ReadonlyMap<string, ReadonlySet<string>>,
+  resourceType: string
+): Array<[string, readonly string[]]> {
+  const rows = table.get(resourceType);
+  const paths = measured.get(resourceType);
+  if (!rows || !paths) return [];
+  return [...rows].filter(([path]) => paths.has(path));
+}
+
+/**
+ * The nested `required` lists the pre-flight checks for a type: the whole
+ * `NESTED_REQUIRED` table for a {@link CFN_ENFORCED_TYPES} type, its measured
+ * paths for a {@link CFN_ENFORCED_PATHS} type, nothing otherwise; plus the
+ * type's measured combinator and orphan paths
+ * ({@link CFN_ENFORCED_COMBINATOR_PATHS}, {@link CFN_ENFORCED_ORPHAN_PATHS}).
  */
 export function enforcedNestedRequired(
   resourceType: string
 ): ReadonlyMap<string, readonly string[]> | undefined {
   const table = NESTED_REQUIRED.get(resourceType);
-  if (!table) return undefined;
-  if (CFN_ENFORCED_TYPES.has(resourceType)) return table;
-  const paths = CFN_ENFORCED_PATHS.get(resourceType);
-  if (!paths) return undefined;
-  return new Map([...table].filter(([path]) => paths.has(path)));
+  let enforced: ReadonlyMap<string, readonly string[]> | undefined;
+  if (table && CFN_ENFORCED_TYPES.has(resourceType)) {
+    enforced = table;
+  } else if (table) {
+    const paths = CFN_ENFORCED_PATHS.get(resourceType);
+    if (paths) enforced = new Map([...table].filter(([path]) => paths.has(path)));
+  }
+  const unreached = [
+    ...measuredRows(NESTED_REQUIRED_IN_COMBINATORS, CFN_ENFORCED_COMBINATOR_PATHS, resourceType),
+    ...measuredRows(NESTED_REQUIRED_IN_ORPHANS, CFN_ENFORCED_ORPHAN_PATHS, resourceType),
+  ];
+  if (unreached.length === 0) return enforced;
+  return new Map([...(enforced ?? []), ...unreached]);
 }
 
 /** One present nested block missing one or more required members. */

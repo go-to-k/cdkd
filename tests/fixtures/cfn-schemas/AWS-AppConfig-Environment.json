@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::AppConfig::Environment",
-  "generatedAt": "2026-11-06",
+  "generatedAt": "2026-12-09",
   "properties": [
     "ApplicationId",
     "DeletionProtectionCheck",
@@ -112,6 +112,16 @@
       "ACCOUNT_DEFAULT",
       "APPLY",
       "BYPASS"
+    ]
+  },
+  "closedObjectMembers": {
+    "Monitors": [
+      "AlarmArn",
+      "AlarmRoleArn"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
     ]
   }
 }

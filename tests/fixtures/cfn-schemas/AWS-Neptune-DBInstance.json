@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Neptune::DBInstance",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AllowMajorVersionUpgrade",
     "AutoMinorVersionUpgrade",
@@ -130,5 +130,11 @@
     "Tags[]": "object",
     "Tags[].Key": "string",
     "Tags[].Value": "string"
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

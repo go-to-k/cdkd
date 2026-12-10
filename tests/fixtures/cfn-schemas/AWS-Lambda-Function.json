@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::Lambda::Function",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-09",
   "properties": [
     "AcceleratorConfig",
     "Architectures",
@@ -627,6 +627,95 @@
     "TracingConfig.Mode": [
       "Active",
       "PassThrough"
+    ]
+  },
+  "closedObjectMembers": {
+    "AcceleratorConfig": [
+      "AcceleratorMemorySize"
+    ],
+    "CapacityProviderConfig": [
+      "LambdaManagedInstancesCapacityProviderConfig"
+    ],
+    "CapacityProviderConfig.LambdaManagedInstancesCapacityProviderConfig": [
+      "CapacityProviderArn",
+      "ExecutionEnvironmentMemoryGiBPerVCpu",
+      "PerExecutionEnvironmentMaxConcurrency"
+    ],
+    "Code": [
+      "ImageUri",
+      "S3Bucket",
+      "S3Key",
+      "S3ObjectStorageMode",
+      "S3ObjectVersion",
+      "SourceKMSKeyArn",
+      "ZipFile"
+    ],
+    "DeadLetterConfig": [
+      "TargetArn"
+    ],
+    "DurableConfig": [
+      "ExecutionTimeout",
+      "KMSKeyArn",
+      "RetentionPeriodInDays"
+    ],
+    "Environment": [
+      "Variables"
+    ],
+    "EphemeralStorage": [
+      "Size"
+    ],
+    "FileSystemConfigs": [
+      "Arn",
+      "LocalMountPath",
+      "S3FilesConfig"
+    ],
+    "FileSystemConfigs.S3FilesConfig": [
+      "DirectS3Read"
+    ],
+    "FunctionScalingConfig": [
+      "MaxExecutionEnvironments",
+      "MinExecutionEnvironments"
+    ],
+    "ImageConfig": [
+      "Command",
+      "EntryPoint",
+      "WorkingDirectory"
+    ],
+    "LoggingConfig": [
+      "ApplicationLogLevel",
+      "LogFormat",
+      "LogGroup",
+      "SystemLogLevel"
+    ],
+    "RuntimeConfig": [
+      "RuntimeAlias",
+      "RuntimeArn"
+    ],
+    "RuntimeManagementConfig": [
+      "RuntimeVersionArn",
+      "UpdateRuntimeOn"
+    ],
+    "SnapStart": [
+      "ApplyOn"
+    ],
+    "SnapStartResponse": [
+      "ApplyOn",
+      "OptimizationStatus"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "TenancyConfig": [
+      "TenantIsolationMode"
+    ],
+    "TracingConfig": [
+      "Mode"
+    ],
+    "VpcConfig": [
+      "Ipv6AllowedForDualStack",
+      "SecurityGroupIds",
+      "SubnetIds"
     ]
   }
 }

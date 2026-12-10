@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::CloudWatch::AnomalyDetector",
-  "generatedAt": "2026-10-17",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Configuration",
     "Dimensions",
@@ -239,6 +239,61 @@
     "MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric.Dimensions": [
       "Name",
       "Value"
+    ],
+    "SingleMetricAnomalyDetector.Dimensions": [
+      "Name",
+      "Value"
+    ]
+  },
+  "closedObjectMembers": {
+    "Configuration": [
+      "ExcludedTimeRanges",
+      "MetricTimeZone"
+    ],
+    "Configuration.ExcludedTimeRanges": [
+      "EndTime",
+      "StartTime"
+    ],
+    "Dimensions": [
+      "Name",
+      "Value"
+    ],
+    "MetricCharacteristics": [
+      "PeriodicSpikes"
+    ],
+    "MetricMathAnomalyDetector": [
+      "MetricDataQueries"
+    ],
+    "MetricMathAnomalyDetector.MetricDataQueries": [
+      "AccountId",
+      "Expression",
+      "Id",
+      "Label",
+      "MetricStat",
+      "Period",
+      "ReturnData"
+    ],
+    "MetricMathAnomalyDetector.MetricDataQueries.MetricStat": [
+      "Metric",
+      "Period",
+      "Stat",
+      "Unit"
+    ],
+    "MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric": [
+      "Dimensions",
+      "MetricName",
+      "Namespace"
+    ],
+    "MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric.Dimensions": [
+      "Name",
+      "Value"
+    ],
+    "SingleMetricAnomalyDetector": [
+      "AccountId",
+      "Dimensions",
+      "MetricName",
+      "Namespace",
+      "Stat"
     ],
     "SingleMetricAnomalyDetector.Dimensions": [
       "Name",

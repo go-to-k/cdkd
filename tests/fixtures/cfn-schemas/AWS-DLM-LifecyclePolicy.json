@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::DLM::LifecyclePolicy",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-12-09",
   "properties": [
     "Arn",
     "CopyTags",
@@ -696,5 +696,179 @@
     "Tags[]": "object",
     "Tags[].Key": "string",
     "Tags[].Value": "string"
+  },
+  "closedObjectMembers": {
+    "CrossRegionCopyTargets": [
+      "TargetRegion"
+    ],
+    "Exclusions": [
+      "ExcludeBootVolumes",
+      "ExcludeTags",
+      "ExcludeVolumeTypes"
+    ],
+    "Exclusions.ExcludeTags": [
+      "Key",
+      "Value"
+    ],
+    "PolicyDetails": [
+      "Actions",
+      "CopyTags",
+      "CreateInterval",
+      "CrossRegionCopyTargets",
+      "EventSource",
+      "Exclusions",
+      "ExtendDeletion",
+      "Parameters",
+      "PolicyLanguage",
+      "PolicyType",
+      "ResourceLocations",
+      "ResourceType",
+      "ResourceTypes",
+      "RetainInterval",
+      "Schedules",
+      "TargetTags"
+    ],
+    "PolicyDetails.Actions": [
+      "CrossRegionCopy",
+      "Name"
+    ],
+    "PolicyDetails.Actions.CrossRegionCopy": [
+      "EncryptionConfiguration",
+      "RetainRule",
+      "Target"
+    ],
+    "PolicyDetails.Actions.CrossRegionCopy.EncryptionConfiguration": [
+      "CmkArn",
+      "Encrypted"
+    ],
+    "PolicyDetails.Actions.CrossRegionCopy.RetainRule": [
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.CrossRegionCopyTargets": [
+      "TargetRegion"
+    ],
+    "PolicyDetails.EventSource": [
+      "Parameters",
+      "Type"
+    ],
+    "PolicyDetails.EventSource.Parameters": [
+      "DescriptionRegex",
+      "EventType",
+      "SnapshotOwner"
+    ],
+    "PolicyDetails.Exclusions": [
+      "ExcludeBootVolumes",
+      "ExcludeTags",
+      "ExcludeVolumeTypes"
+    ],
+    "PolicyDetails.Exclusions.ExcludeTags": [
+      "Key",
+      "Value"
+    ],
+    "PolicyDetails.Parameters": [
+      "ExcludeBootVolume",
+      "ExcludeDataVolumeTags",
+      "NoReboot"
+    ],
+    "PolicyDetails.Parameters.ExcludeDataVolumeTags": [
+      "Key",
+      "Value"
+    ],
+    "PolicyDetails.Schedules": [
+      "ArchiveRule",
+      "CopyTags",
+      "CreateRule",
+      "CrossRegionCopyRules",
+      "DeprecateRule",
+      "FastRestoreRule",
+      "Name",
+      "RetainRule",
+      "ShareRules",
+      "TagsToAdd",
+      "VariableTags"
+    ],
+    "PolicyDetails.Schedules.ArchiveRule": [
+      "RetainRule"
+    ],
+    "PolicyDetails.Schedules.ArchiveRule.RetainRule": [
+      "RetentionArchiveTier"
+    ],
+    "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier": [
+      "Count",
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.Schedules.CreateRule": [
+      "CronExpression",
+      "Interval",
+      "IntervalUnit",
+      "Location",
+      "Scripts",
+      "Times"
+    ],
+    "PolicyDetails.Schedules.CreateRule.Scripts": [
+      "ExecuteOperationOnScriptFailure",
+      "ExecutionHandler",
+      "ExecutionHandlerService",
+      "ExecutionTimeout",
+      "MaximumRetryCount",
+      "Stages"
+    ],
+    "PolicyDetails.Schedules.CrossRegionCopyRules": [
+      "CmkArn",
+      "CopyTags",
+      "DeprecateRule",
+      "Encrypted",
+      "RetainRule",
+      "Target",
+      "TargetRegion"
+    ],
+    "PolicyDetails.Schedules.CrossRegionCopyRules.DeprecateRule": [
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.Schedules.CrossRegionCopyRules.RetainRule": [
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.Schedules.DeprecateRule": [
+      "Count",
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.Schedules.FastRestoreRule": [
+      "AvailabilityZoneIds",
+      "AvailabilityZones",
+      "Count",
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.Schedules.RetainRule": [
+      "Count",
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.Schedules.ShareRules": [
+      "TargetAccounts",
+      "UnshareInterval",
+      "UnshareIntervalUnit"
+    ],
+    "PolicyDetails.Schedules.TagsToAdd": [
+      "Key",
+      "Value"
+    ],
+    "PolicyDetails.Schedules.VariableTags": [
+      "Key",
+      "Value"
+    ],
+    "PolicyDetails.TargetTags": [
+      "Key",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
   }
 }

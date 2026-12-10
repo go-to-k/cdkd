@@ -61,6 +61,8 @@ import {
 } from '../../../../src/utils/error-handler.js';
 import { RESOURCE_NOT_FOUND } from '../../../../src/types/resource.js';
 import { getLogger } from '../../../../src/utils/logger.js';
+import { isMarkedNonRetryable } from '../../../../src/deployment/retryable-errors/marks.js';
+import { isRefusedBeforeApplying } from '../../../../src/deployment/prior-attempt-scope.js';
 
 /** The provider's child logger (the mock hands out one object). */
 const providerWarn = (): string[] =>
@@ -1689,21 +1691,169 @@ describe('EMRClusterProvider polling + error paths', () => {
     expect(callsOf(ModifyClusterCommand)).toHaveLength(1);
   });
 
-  it('removes the managed-scaling policy when the desired policy has no ComputeLimits', async () => {
-    routeSend({
-      RemoveManagedScalingPolicyCommand: {},
-      DescribeClusterCommand: clusterOf('WAITING'),
+  // go-to-k/cdkd#7946: CloudFormation FAILS an update to a ManagedScalingPolicy
+  // with no ComputeLimits ("The input provided is null or empty", the live
+  // policy stays; us-west-2, 2026-12-10, both shapes below). cdkd used to send
+  // RemoveManagedScalingPolicy and report success.
+  describe.each([
+    ['an empty block', {}],
+    ['a ScalingStrategy-only block', { ScalingStrategy: 'DEFAULT' }],
+    ['a block without ComputeLimits', { UtilizationPerformanceIndex: 25 }],
+  ])('a declared ManagedScalingPolicy with no ComputeLimits (%s)', (_label, declared) => {
+    const policy = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 4 } };
+
+    it('refuses the update before any call, non-retryable and refused-before-applying', async () => {
+      routeSend({ DescribeClusterCommand: clusterOf('WAITING') });
+      const error = await newProvider()
+        .update(
+          'MyCluster',
+          CLUSTER_ID,
+          RESOURCE_TYPE,
+          { ...BASE_PROPS, ManagedScalingPolicy: declared },
+          { ...BASE_PROPS, ManagedScalingPolicy: policy }
+        )
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect(error).not.toBeInstanceOf(ResourceUpdateNotSupportedError);
+      expect(String((error as Error).message)).toMatch(/ManagedScalingPolicy declares no ComputeLimits/);
+      expect(String((error as Error).message)).toMatch(/Nothing was changed/);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+      expect(isRefusedBeforeApplying(error, 'MyCluster')).toBe(true);
+      expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(0);
+      expect(callsOf(PutManagedScalingPolicyCommand)).toHaveLength(0);
     });
+
+    it('removes the live policy on a rollback replay (the record means no policy)', async () => {
+      routeSend({ RemoveManagedScalingPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
+      await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        { ...BASE_PROPS, ManagedScalingPolicy: declared },
+        { ...BASE_PROPS, ManagedScalingPolicy: policy },
+        { replayingState: true }
+      );
+      expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(1);
+      expect(callsOf(PutManagedScalingPolicyCommand)).toHaveLength(0);
+    });
+
+    it('creates the cluster with no policy, as CloudFormation does', async () => {
+      routeSend({
+        RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
+        DescribeClusterCommand: [clusterOf('WAITING')],
+      });
+      await newProvider().create('MyCluster', RESOURCE_TYPE, {
+        ...BASE_PROPS,
+        ManagedScalingPolicy: declared,
+      });
+      expect(callsOf(RunJobFlowCommand)[0]!.input['ManagedScalingPolicy']).toBeUndefined();
+    });
+  });
+
+  it('does not refuse a ManagedScalingPolicy with no ComputeLimits over no live policy', async () => {
+    // The record holds no buildable policy, so nothing live is at stake.
+    routeSend({ RemoveManagedScalingPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
+    await newProvider().update(
+      'MyCluster',
+      CLUSTER_ID,
+      RESOURCE_TYPE,
+      { ...BASE_PROPS, ManagedScalingPolicy: { ScalingStrategy: 'DEFAULT' } },
+      { ...BASE_PROPS, ManagedScalingPolicy: {} }
+    );
+    expect(callsOf(PutManagedScalingPolicyCommand)).toHaveLength(0);
+  });
+
+  it('still removes the policy on drift --revert, whose readback spells no policy as {}', async () => {
+    routeSend({ RemoveManagedScalingPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
     const policy = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 4 } };
     await newProvider().update(
       'MyCluster',
       CLUSTER_ID,
       RESOURCE_TYPE,
-      { ...BASE_PROPS, ManagedScalingPolicy: {} }, // present but empty → not a valid Put
-      { ...BASE_PROPS, ManagedScalingPolicy: policy }
+      { ...BASE_PROPS, ManagedScalingPolicy: {} },
+      { ...BASE_PROPS, ManagedScalingPolicy: policy },
+      { desiredFromAwsReadback: true }
     );
     expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(1);
-    expect(callsOf(PutManagedScalingPolicyCommand)).toHaveLength(0);
+  });
+
+  // AutoTerminationPolicy {} keeps its Remove: CloudFormation fails that update
+  // too (NotStabilized, measured), but #7683 batch 8 recorded cdkd's Remove as a
+  // deliberate DECISION row. A create with it starts with no policy (parity).
+  it('still removes the auto-termination policy for an empty block (the #7683 DECISION row)', async () => {
+    routeSend({ RemoveAutoTerminationPolicyCommand: {}, DescribeClusterCommand: clusterOf('WAITING') });
+    await newProvider().update(
+      'MyCluster',
+      CLUSTER_ID,
+      RESOURCE_TYPE,
+      { ...BASE_PROPS, AutoTerminationPolicy: {} },
+      { ...BASE_PROPS, AutoTerminationPolicy: { IdleTimeout: 3600 } }
+    );
+    expect(callsOf(RemoveAutoTerminationPolicyCommand)).toHaveLength(1);
+  });
+
+  it('creates the cluster with no auto-termination policy for an empty block, as CloudFormation does', async () => {
+    routeSend({
+      RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
+      DescribeClusterCommand: [clusterOf('WAITING')],
+    });
+    await newProvider().create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS, AutoTerminationPolicy: {} });
+    expect(callsOf(RunJobFlowCommand)[0]!.input['AutoTerminationPolicy']).toEqual({ IdleTimeout: undefined });
+  });
+
+  describe.each([
+    ['ManagedScalingPolicy', 'x'],
+    ['ManagedScalingPolicy', [{ ComputeLimits: {} }]],
+    ['AutoTerminationPolicy', 'x'],
+  ])('a %s that is not an object (%j)', (key, value) => {
+    it('refuses the create before any call', async () => {
+      const error = await newProvider()
+        .create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS, [key]: value })
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+      expect(String((error as Error).message)).toContain(`${key} of EMR Cluster MyCluster is not an object`);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('refuses the update before any call', async () => {
+      routeSend({ DescribeClusterCommand: clusterOf('WAITING') });
+      const error = await newProvider()
+        .update('MyCluster', CLUSTER_ID, RESOURCE_TYPE, { ...BASE_PROPS, [key]: value }, { ...BASE_PROPS })
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      expect(error).toBeInstanceOf(ProvisioningError);
+      expect(isRefusedBeforeApplying(error, 'MyCluster')).toBe(true);
+      expect(String((error as Error).message)).toContain(`${key} is not an object`);
+    });
+
+    it('warns and launches without it on a replayed create', async () => {
+      routeSend({ RunJobFlowCommand: { JobFlowId: CLUSTER_ID }, DescribeClusterCommand: [clusterOf('WAITING')] });
+      await newProvider().create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS, [key]: value }, { replayingState: true });
+      expect(callsOf(RunJobFlowCommand)).toHaveLength(1);
+      expect(providerWarn().some((m) => m.includes('the replayed create launches without it'))).toBe(true);
+    });
+  });
+
+  it('still removes the policy when the whole ManagedScalingPolicy is removed', async () => {
+    routeSend({
+      RemoveManagedScalingPolicyCommand: {},
+      DescribeClusterCommand: clusterOf('WAITING'),
+    });
+    const policy = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 4 } };
+    await newProvider().update('MyCluster', CLUSTER_ID, RESOURCE_TYPE, { ...BASE_PROPS }, {
+      ...BASE_PROPS,
+      ManagedScalingPolicy: policy,
+    });
+    expect(callsOf(RemoveManagedScalingPolicyCommand)).toHaveLength(1);
   });
 
   it('drops a non-numeric StepConcurrencyLevel instead of forwarding NaN to RunJobFlow', async () => {
