@@ -1,8 +1,9 @@
-import { CloudFrontClient, type Tag } from '@aws-sdk/client-cloudfront';
+import { CloudFrontClient, GetDistributionCommand, type Tag } from '@aws-sdk/client-cloudfront';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
+import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import type {
   ResourceProvider,
   UpdateContext,
@@ -51,6 +52,9 @@ import {
   applyQuantityAtPath,
 } from './cloudfront-distribution/convert.js';
 import { toSdkTags, computeTagDiff, applyTagDiff } from './cloudfront-distribution/tags.js';
+
+/** The AWS-minted id `create()` records (`E…`); anything else is not read (#7977). */
+const CLOUDFRONT_ID = /^[A-Z0-9]+$/;
 
 /**
  * SDK Provider for AWS::CloudFront::Distribution
@@ -151,6 +155,27 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
 
   getAttribute(physicalId: string, _resourceType: string, attributeName: string): Promise<unknown> {
     return getAttribute.call(this, physicalId, _resourceType, attributeName);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `GetDistribution` on the id, gone on `NoSuchDistribution`.
+   * CloudFront is global: the id names one distribution of the account from any region.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::CloudFront::Distribution') return undefined;
+    if (!CLOUDFRONT_ID.test(physicalId)) return undefined;
+    return readGlobalAbsence(
+      async () => {
+        const { Distribution } = await this.cloudFrontClient.send(
+          new GetDistributionCommand({ Id: physicalId })
+        );
+        return Distribution?.Id === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'NoSuchDistribution')
+    );
   }
 
   settleDistribution(logicalId: string, distributionId: string): Promise<void> {

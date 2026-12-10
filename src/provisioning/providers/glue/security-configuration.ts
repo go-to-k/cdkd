@@ -26,6 +26,7 @@ import { markNotGone } from '../../not-gone.js';
 import type { GlueSecurityConfigurationProvider } from '../glue-provider.js';
 import { wrapGlueError, newGlueClients, glueOperationSinks, secretNamePairs } from './names.js';
 import { buildEncryptionConfiguration, mapEncryptionConfigurationToCfn } from './shared.js';
+import { securityConfigurationReadResourceAbsence } from './absence.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function securityConfigurationWrapMaskedError(
@@ -312,4 +313,7 @@ export async function securityConfigurationImport(
 }
 
 /** Installed on the provider's prototype (`installMethods`). */
-export const securityConfigurationMethods = { refuseCreate: securityConfigurationCreatePreflight };
+export const securityConfigurationMethods = {
+  refuseCreate: securityConfigurationCreatePreflight,
+  readResourceAbsence: securityConfigurationReadResourceAbsence,
+};

@@ -46,6 +46,7 @@ import {
   asRecord,
   withoutReadbackPlaceholders,
 } from './shared.js';
+import { jobReadResourceAbsence } from './absence.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function jobWrapMaskedError(
@@ -572,4 +573,7 @@ export function parameterKeySet(value: unknown): Set<string> {
 }
 
 /** Installed on the provider's prototype (`installMethods`). */
-export const jobMethods = { refuseCreate: jobCreatePreflight };
+export const jobMethods = {
+  refuseCreate: jobCreatePreflight,
+  readResourceAbsence: jobReadResourceAbsence,
+};

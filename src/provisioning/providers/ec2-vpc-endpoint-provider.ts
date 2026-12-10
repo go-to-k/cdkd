@@ -40,6 +40,7 @@ import { policyContentKey } from '../policy-document-content.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
 import { acquireIdempotencyToken } from './idempotency-token.js';
 import { isNamedError } from './ec2/common.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
 import {
   VPC_ENDPOINT_CREATE_ONLY,
   createOnlyChange,
@@ -813,6 +814,36 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
       return RESOURCE_NOT_FOUND;
     }
     return readbackVpcEndpoint(endpoint, properties);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether EC2 holds no endpoint under `physicalId`. `deleted`
+   * is terminal (EC2 lists it a while after the delete); `deleting` still exists.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::EC2::VPCEndpoint' || !/^vpce-[0-9a-f]+$/.test(physicalId)) {
+      return undefined;
+    }
+    return readAbsenceInRegion(
+      this.ec2Client,
+      context.expectedRegion,
+      async () => {
+        const r = await this.ec2Client.send(
+          new DescribeVpcEndpointsCommand({ VpcEndpointIds: [physicalId] })
+        );
+        const listed = r.VpcEndpoints;
+        if (listed === undefined) return undefined;
+        if (listed.length === 0) return true;
+        const endpoint = listed.length === 1 ? listed[0] : undefined;
+        if (endpoint?.VpcEndpointId !== physicalId) return undefined;
+        return endpointState(endpoint) === 'deleted';
+      },
+      (e) => isNamedError(e, VPC_ENDPOINT_NOT_FOUND_NAMES)
+    );
   }
 
   /**

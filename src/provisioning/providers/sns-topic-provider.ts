@@ -35,6 +35,8 @@ import {
 } from './sns-topic/update.js';
 import { deleteImpl } from './sns-topic/delete.js';
 import { readCurrentState, importImpl } from './sns-topic/read-state.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 
 export {
   SNS_MAXIMUM_MESSAGE_SIZE_DEFAULT,
@@ -333,5 +335,27 @@ export class SNSTopicProvider implements ResourceProvider {
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
+  }
+
+  /** go-to-k/cdkd#7977: whether no topic is at the ARN `physicalId` (`GetTopicAttributes` NotFound). */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::SNS::Topic') return undefined;
+    if (!arnInRegion(physicalId, 'sns', context.expectedRegion, /^[\w.-]+$/)) return undefined;
+    return readAbsenceInRegion(
+      this.snsClient,
+      context.expectedRegion,
+      async () => {
+        const { Attributes } = await this.snsClient.send(
+          new GetTopicAttributesCommand({ TopicArn: physicalId })
+        );
+        const arn = Attributes?.['TopicArn'];
+        return arn === undefined || arn === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'NotFoundException')
+    );
   }
 }

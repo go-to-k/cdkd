@@ -1,4 +1,5 @@
 import {
+  DescribeAccessPointsCommand,
   EFSClient,
   type CreateFileSystemCommandInput,
   type FileSystemDescription,
@@ -8,6 +9,7 @@ import {
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { type DeleteContext } from '../region-check.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { type StackCreateToken } from './create-token-ledger.js';
 import { type ReadCurrentStateContext, type ResourceNotFound } from '../../types/resource.js';
 import { OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
@@ -508,6 +510,35 @@ export class EFSProvider implements ResourceProvider {
     physicalId: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readAccessPoint.call(this, physicalId);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether EFS holds no access point under `physicalId`
+   * (`AccessPointNotFound`; `deleted` is terminal, `deleting` still exists).
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::EFS::AccessPoint' || !/^fsap-[0-9a-f]+$/.test(physicalId)) {
+      return undefined;
+    }
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const r = await client.send(new DescribeAccessPointsCommand({ AccessPointId: physicalId }));
+        const listed = r.AccessPoints;
+        if (listed === undefined) return undefined;
+        if (listed.length === 0) return true;
+        const ap = listed.length === 1 ? listed[0] : undefined;
+        if (ap?.AccessPointId !== physicalId) return undefined;
+        return ap.LifeCycleState === 'deleted';
+      },
+      (e) => errorNamed(e, 'AccessPointNotFound')
+    );
   }
 
   readMountTarget(

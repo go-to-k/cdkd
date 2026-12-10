@@ -11,6 +11,8 @@ import {
   type UpdateWebFunctionEndpointRequest,
   type GetWebFunctionEndpointResponse,
 } from '@aws-sdk/client-lambda-web';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -454,6 +456,32 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
       if (error instanceof ResourceNotFoundException) return null;
       throw error;
     }
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no endpoint has the ARN `physicalId`; the
+   * function is in the ARN, so its not-found counts.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::WebFunctionEndpoint') return undefined;
+    const parts = parseWebFunctionChildArn(physicalId, 'endpoint');
+    if (!parts || !arnInRegion(physicalId, 'lambda', context.expectedRegion, /^web-function\//)) {
+      return undefined;
+    }
+    const probe = async (): Promise<boolean | undefined> => {
+      const resp = await this.client.send(
+        new GetWebFunctionEndpointCommand({
+          functionName: parts.functionArn,
+          endpointName: parts.childId,
+        })
+      );
+      return resp.endpointArn === physicalId ? false : undefined;
+    };
+    return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
   /** Read the live endpoint for `cdkd drift`, laid onto the recorded bag's shape. */

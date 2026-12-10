@@ -1188,6 +1188,10 @@ describe('shapes deliberately NOT treated as seeding, and the premises behind th
       // registered symbol, no module state), stamped on the delete wrap.
       '../not-gone.js',
       '../region-check.js',
+      // go-to-k/cdkd#7977: the orphan settle's absence read (region guard and
+      // error-name check; no module state). It reads the secret's metadata by
+      // ARN, never its value.
+      '../resource-absence.js',
       '../resource-name.js',
       // go-to-k/cdkd#6609: `warnUnsettledMember` (names the logical id, the
       // type and the key, never a value) and the classifier of a read failure.
@@ -1200,6 +1204,9 @@ describe('shapes deliberately NOT treated as seeding, and the premises behind th
       // TagResource sent and the keys it untagged, held in memory only
       // (never logged or persisted); it reads tags, never the secret value.
       '../tags-own-write-baseline.js',
+      // go-to-k/cdkd#7977: the ARN id-form check (a LEAF but for the region
+      // canonicalizer; no module state).
+      './orphan-absence-ids.js',
       // go-to-k/cdkd#5835: the provider family itself -- the class file and
       // its companion directory, every one of them read by this fence.
       './secretsmanager-secret-provider.js',

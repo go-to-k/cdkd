@@ -1,4 +1,4 @@
-import { LambdaClient } from '@aws-sdk/client-lambda';
+import { GetEventSourceMappingCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -41,6 +41,8 @@ import {
   canonicalizeDriftPair,
   importImpl,
 } from './lambda-eventsource/read-state.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { isResourceNotFound } from './orphan-absence-ids.js';
 
 export {
   classifyEventSource,
@@ -351,5 +353,28 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
+  }
+
+  /** go-to-k/cdkd#7977: whether no mapping has the UUID `physicalId`. */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::EventSourceMapping') return undefined;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(physicalId)) {
+      return undefined;
+    }
+    return readAbsenceInRegion(
+      this.lambdaClient,
+      context.expectedRegion,
+      async () => {
+        const resp = await this.lambdaClient.send(
+          new GetEventSourceMappingCommand({ UUID: physicalId })
+        );
+        return resp.UUID === physicalId ? false : undefined;
+      },
+      isResourceNotFound
+    );
   }
 }

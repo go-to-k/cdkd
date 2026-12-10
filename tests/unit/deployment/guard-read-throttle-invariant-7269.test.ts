@@ -38,7 +38,7 @@ import {
 import { verifyRestoreSourceIdentity } from '../../../src/deployment/restore-source-identity.js';
 import { probeReplacedSurvivor } from '../../../src/deployment/rollback-executor/replaced-survivor.js';
 import {
-  readCloudControlAbsence,
+  readOrphanAbsence,
   readResourceIdentity,
 } from '../../../src/deployment/rollback-executor/orphan-identity.js';
 import { planOrphanAdoption } from '../../../src/deployment/orphan-adoption.js';
@@ -432,11 +432,28 @@ const ENTRY_POINTS: EntryPoint[] = [
     'gone',
     'unread',
     async (read) => {
-      const answer = await readCloudControlAbsence(
+      const answer = await readOrphanAbsence(
         {
           getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'cc-api' }),
         } as never,
-        { resourceType: 'AWS::Scheduler::ScheduleGroup', physicalId: 'group' },
+        { resourceType: 'AWS::Scheduler::ScheduleGroup', physicalId: 'group', provisionedBy: 'cc-api' },
+        'us-east-1'
+      );
+      return answer === undefined ? 'unread' : 'gone';
+    },
+    () => true
+  ),
+  entry(
+    // go-to-k/cdkd#7977: an SDK provider's orphan absence read.
+    'rollback SDK orphan absence (readResourceAbsence)',
+    'gone',
+    'unread',
+    async (read) => {
+      const answer = await readOrphanAbsence(
+        {
+          getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'sdk' }),
+        } as never,
+        { resourceType: 'AWS::SQS::Queue', physicalId: 'queue-url', provisionedBy: 'sdk' },
         'us-east-1'
       );
       return answer === undefined ? 'unread' : 'gone';
@@ -653,7 +670,7 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
   });
 
   it('covers every entry point the class names', () => {
-    expect(ENTRY_POINTS).toHaveLength(23);
+    expect(ENTRY_POINTS).toHaveLength(24);
   });
 
   // The reads raced against a deadline stop retrying when it passes. Under
@@ -722,11 +739,26 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
       [
         'rollback Cloud Control orphan absence (readResourceAbsence)',
         (read: ReturnType<typeof slowThrottle>) =>
-          readCloudControlAbsence(
+          readOrphanAbsence(
             {
               getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'cc-api' }),
             } as never,
-            { resourceType: 'AWS::Scheduler::ScheduleGroup', physicalId: 'group' },
+            { resourceType: 'AWS::Scheduler::ScheduleGroup', physicalId: 'group', provisionedBy: 'cc-api' },
+            'us-east-1',
+            2_500
+          ),
+        0,
+        undefined,
+        2,
+      ],
+      [
+        'rollback SDK orphan absence (readResourceAbsence)',
+        (read: ReturnType<typeof slowThrottle>) =>
+          readOrphanAbsence(
+            {
+              getProviderFor: () => ({ provider: { readResourceAbsence: read }, provisionedBy: 'sdk' }),
+            } as never,
+            { resourceType: 'AWS::SQS::Queue', physicalId: 'queue-url', provisionedBy: 'sdk' },
             'us-east-1',
             2_500
           ),

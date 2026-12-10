@@ -1,7 +1,8 @@
-import { KMSClient, type CreateKeyCommandInput } from '@aws-sdk/client-kms';
+import { DescribeKeyCommand, KMSClient, type CreateKeyCommandInput } from '@aws-sdk/client-kms';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import type {
   CreateContext,
   ResourceProvider,
@@ -451,6 +452,32 @@ export class KMSProvider implements ResourceProvider {
     physicalId: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentStateAlias.call(this, physicalId);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `DescribeKey` on the `alias/<name>` id in the stack's
+   * region, gone on `NotFoundException`. An alias always targets a live key (a
+   * key pending deletion still resolves; its deletion removes its aliases).
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::KMS::Alias') return undefined;
+    if (!/^alias\/[a-zA-Z0-9/_-]{1,250}$/.test(physicalId) || physicalId.startsWith('alias/aws/')) {
+      return undefined;
+    }
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const { KeyMetadata } = await client.send(new DescribeKeyCommand({ KeyId: physicalId }));
+        return KeyMetadata?.KeyId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'NotFoundException')
+    );
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

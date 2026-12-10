@@ -76,6 +76,7 @@ import {
   readHostedZone,
   readRecordSet,
   readRecordSetAt,
+  readRecordAbsence,
   canonicalizeDriftProperties,
 } from './route53/read-state.js';
 import {
@@ -597,6 +598,11 @@ export class Route53Provider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readRecordSetAt.call(this, identity, properties);
+  }
+
+  /** go-to-k/cdkd#7977: see `readRecordAbsence` (Route 53 record sets and groups). */
+  readResourceAbsence(physicalId: string, resourceType: string): Promise<boolean | undefined> {
+    return readRecordAbsence.call(this, physicalId, resourceType);
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

@@ -687,7 +687,7 @@ for _ in $(seq 1 24); do
 done
 assert_gone "step D -- schedule group ${SCHED_GROUP} still exists two minutes after its delete" \
   aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
-# The read cdkd's settle makes (orphan-identity.ts, `readCloudControlAbsence`).
+# The read cdkd's settle makes (orphan-identity.ts, `readOrphanAbsence`).
 assert_gone "step D -- Cloud Control still reports ${SCHED_GROUP} after Scheduler stopped" \
   aws cloudcontrol get-resource --region "${REGION}" --type-name "${SCHED_TYPE}" --identifier "${SCHED_GROUP}"
 set +e

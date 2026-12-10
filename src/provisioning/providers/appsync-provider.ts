@@ -123,6 +123,7 @@ import {
   openIDConnectConfigToCfn,
   lambdaAuthorizerConfigToCfn,
 } from './appsync/read-state.js';
+import { readAppSyncAbsence } from './appsync/absence.js';
 import { waitForSchemaCreation } from './appsync/schema-wait.js';
 import { readDataSource, readResolver, readApiKey, importImpl } from './appsync/read-children.js';
 
@@ -878,6 +879,15 @@ export class AppSyncProvider implements ResourceProvider {
   readApiKey(physicalId: string): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readApiKey.call(this, physicalId);
   }
+  /** go-to-k/cdkd#7977: whether AWS holds nothing under a schema / data source / resolver / API key id. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readAppSyncAbsence(this.getClient(), physicalId, resourceType, context.expectedRegion);
+  }
+
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
   }

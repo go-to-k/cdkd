@@ -133,6 +133,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['mapS3ConfigToUpdate', 's3-destination', 'mapS3ConfigToUpdate', 1],
   ['unsettledInTransition', 'read-state', 'unsettledInTransition', 4],
   ['readCurrentState', 'read-state', 'readCurrentState', 4],
+  ['readResourceAbsence', 'read-state', 'readResourceAbsence', 3],
   ['getDriftUnknownPaths', 'read-state', 'getDriftUnknownPaths', 0],
   ['import', 'read-state', 'importImpl', 1],
   ['waitForActive', 'core', 'waitForActive', 4],

@@ -28,6 +28,7 @@ import type {
   ResourceNotFound,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
 import {
   PropertyReader,
   isLogsNotFound,
@@ -262,6 +263,30 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
       if (isLogsNotFound(error)) return null;
       throw error;
     }
+  }
+
+  /** go-to-k/cdkd#7977: whether no delivery source is named `physicalId` (`GetDeliverySource`). */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (
+      resourceType !== 'AWS::Logs::DeliverySource' ||
+      !physicalId ||
+      physicalId.startsWith('arn:')
+    )
+      return Promise.resolve(undefined);
+    return readAbsenceInRegion(
+      this.client,
+      context.expectedRegion,
+      async () =>
+        (await this.client.send(new GetDeliverySourceCommand({ name: physicalId }))).deliverySource
+          ?.name === physicalId
+          ? false
+          : undefined,
+      isLogsNotFound
+    );
   }
 
   /** Read the live source for `cdkd drift`, in the CFn shape. */

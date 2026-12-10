@@ -1,4 +1,6 @@
-import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { DescribeSecretCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import type { ProvisioningError } from '../../utils/error-handler.js';
@@ -296,5 +298,32 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no secret is at the ARN `physicalId`
+   * (`DescribeSecret` ResourceNotFoundException). One scheduled for deletion
+   * is still there (restorable, its name held), so it reads `false`.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::SecretsManager::Secret') return undefined;
+    if (!arnInRegion(physicalId, 'secretsmanager', context.expectedRegion, /^secret:[^:]+$/)) {
+      return undefined;
+    }
+    return readAbsenceInRegion(
+      this.smClient,
+      context.expectedRegion,
+      async () => {
+        const { ARN } = await this.smClient.send(
+          new DescribeSecretCommand({ SecretId: physicalId })
+        );
+        return ARN === undefined || ARN === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
   }
 }

@@ -12,6 +12,8 @@ import {
   type ElasticIpConfiguration,
   type ElasticIpType,
 } from '@aws-sdk/client-lambda-core';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import {
   LambdaClient,
   TagResourceCommand,
@@ -406,6 +408,25 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
       if (error instanceof ResourceNotFoundException) return null;
       throw error;
     }
+  }
+
+  /** go-to-k/cdkd#7977: whether no connector has the ARN `physicalId` (a deleting one is still there). */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::NetworkConnector') return undefined;
+    if (!arnInRegion(physicalId, 'lambda', context.expectedRegion, /^network-connector:[^:/]+$/)) {
+      return undefined;
+    }
+    const probe = async (): Promise<boolean | undefined> => {
+      const resp = await this.client.send(
+        new GetNetworkConnectorCommand({ Identifier: physicalId })
+      );
+      return resp.Arn === physicalId ? false : undefined;
+    };
+    return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
   /** Read the live connector for `cdkd drift`, in the CFn shape. */

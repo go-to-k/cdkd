@@ -26,6 +26,7 @@ import {
   ResourceNotFoundException,
 } from '@aws-sdk/client-bedrock-agentcore-control';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { markNotGone } from '../not-gone.js';
@@ -924,5 +925,29 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no runtime has the id `physicalId`
+   * (`GetAgentRuntime` ResourceNotFoundException); one still DELETING reads `false`.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::BedrockAgentCore::Runtime') return undefined;
+    if (!/^[\w-]+$/.test(physicalId)) return undefined;
+    return readAbsenceInRegion(
+      this.client,
+      context.expectedRegion,
+      async () => {
+        const { agentRuntimeId } = await this.client.send(
+          new GetAgentRuntimeCommand({ agentRuntimeId: physicalId })
+        );
+        return agentRuntimeId === undefined || agentRuntimeId === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
   }
 }

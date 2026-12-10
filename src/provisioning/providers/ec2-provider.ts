@@ -28,6 +28,7 @@ import {
 } from './ec2/common.js';
 import type { Logger } from '../../types/config.js';
 import { orphansMethods } from './ec2/orphans.js';
+import { readEc2ResourceAbsence } from './ec2/orphan-absence.js';
 import { dispatchMethods } from './ec2/dispatch.js';
 import { vpcMethods } from './ec2/vpc.js';
 import { subnetMethods } from './ec2/subnet.js';
@@ -761,6 +762,15 @@ export class EC2Provider implements ResourceProvider {
     if ((await read(recordId)) !== recordId) return 'unknown';
     const journaledLive = await read(journaledId);
     return journaledLive === recordId ? 'same' : 'different';
+  }
+
+  /** go-to-k/cdkd#7977: whether EC2 holds nothing under a journaled orphan's id (`ec2/orphan-absence.ts`). */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readEc2ResourceAbsence(this.ec2Client, physicalId, resourceType, context.expectedRegion);
   }
 
   /**

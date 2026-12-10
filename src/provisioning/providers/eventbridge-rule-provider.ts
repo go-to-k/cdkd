@@ -5,6 +5,8 @@ import {
   ListTagsForResourceCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-eventbridge';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -561,6 +563,32 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     this.logger.debug(mask(build(mask(failure.detail)).message));
     const wrapped = build(`${mask(failure.summary)}${relayedNameCollision(failure.detail)}`);
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no rule has the ARN `physicalId`. The ARN names
+   * the rule's bus, so a custom bus's not-found counts; a bare name does not.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Events::Rule') return undefined;
+    if (!arnInRegion(physicalId, 'events', context.expectedRegion, /^rule\/[^/]+(?:\/[^/]+)*$/)) {
+      return undefined;
+    }
+    const client = this.eventBridgeClient;
+    const probe = async (): Promise<boolean | undefined> => {
+      const resp = await client.send(
+        new DescribeRuleCommand({
+          Name: this.extractRuleNameFromArn(physicalId),
+          ...this.busParamFromArn(physicalId),
+        })
+      );
+      return resp.Arn === physicalId ? false : undefined;
+    };
+    return readAbsenceInRegion(client, context.expectedRegion, probe, isResourceNotFound);
   }
 
   /**

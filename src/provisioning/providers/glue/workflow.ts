@@ -36,6 +36,7 @@ import {
 } from './names.js';
 import { desiredGlueTags, coerceNumber, applyGlueTagDiff } from './shared.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { workflowReadResourceAbsence } from './absence.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function workflowWrapMaskedError(
@@ -401,6 +402,7 @@ export async function getAccountId(this: GlueWorkflowProvider): Promise<string> 
 }
 
 export const workflowMethods = {
+  readResourceAbsence: workflowReadResourceAbsence,
   buildWorkflowArn,
   getRegion,
   getAccountId,

@@ -1,4 +1,6 @@
 import {
+  DescribeCacheClustersCommand,
+  DescribeCacheSubnetGroupsCommand,
   ElastiCacheClient,
   type AZMode,
   type LogDeliveryConfigurationRequest,
@@ -7,6 +9,7 @@ import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import type {
   ResourceProvider,
   ResourceCreateResult,
@@ -514,6 +517,56 @@ export class ElastiCacheProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: the exact-id describe's own `*NotFoundFault` (or an empty
+   * list). ElastiCache stores both ids lower-cased; a `deleting` cluster exists.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (physicalId === '' || physicalId.startsWith('arn:')) return undefined;
+    const client = this.getClient();
+    const same = (id: string | undefined): boolean =>
+      id !== undefined && id.toLowerCase() === physicalId.toLowerCase();
+    const answer = <T>(items: T[] | undefined, idOf: (item: T) => string | undefined) =>
+      items === undefined
+        ? undefined
+        : items.length === 0
+          ? true
+          : items.length === 1 && same(idOf(items[0]!))
+            ? false
+            : undefined;
+    if (resourceType === 'AWS::ElastiCache::CacheCluster') {
+      return readAbsenceInRegion(
+        client,
+        context.expectedRegion,
+        async () => {
+          const r = await client.send(
+            new DescribeCacheClustersCommand({ CacheClusterId: physicalId })
+          );
+          return answer(r.CacheClusters, (c) => c.CacheClusterId);
+        },
+        (e) => errorNamed(e, 'CacheClusterNotFoundFault')
+      );
+    }
+    if (resourceType === 'AWS::ElastiCache::SubnetGroup') {
+      return readAbsenceInRegion(
+        client,
+        context.expectedRegion,
+        async () => {
+          const r = await client.send(
+            new DescribeCacheSubnetGroupsCommand({ CacheSubnetGroupName: physicalId })
+          );
+          return answer(r.CacheSubnetGroups, (g) => g.CacheSubnetGroupName);
+        },
+        (e) => errorNamed(e, 'CacheSubnetGroupNotFoundFault')
+      );
+    }
+    return undefined;
   }
 
   readCacheCluster(

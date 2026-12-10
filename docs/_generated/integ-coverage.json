@@ -11524,6 +11524,7 @@
         "intrinsics-torture-2",
         "launchtemplate-asg-inplace",
         "local-aws-emulator",
+        "logs-loggroup-fix-forward-orphan",
         "microservices",
         "migrate-from-cfn",
         "monitoring",
@@ -11672,6 +11673,9 @@
         "local-aws-emulator": [
           "l2",
           "literal"
+        ],
+        "logs-loggroup-fix-forward-orphan": [
+          "l1"
         ],
         "microservices": [
           "l2"

@@ -34,6 +34,7 @@ import type {
   ReadCurrentStateContext,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
 import {
   type MemberRead,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -333,6 +334,30 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
       if (isLogsNotFound(error)) return null;
       throw error;
     }
+  }
+
+  /** go-to-k/cdkd#7977: whether no delivery destination is named `physicalId` (`GetDeliveryDestination`). */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (
+      resourceType !== 'AWS::Logs::DeliveryDestination' ||
+      !physicalId ||
+      physicalId.startsWith('arn:')
+    )
+      return Promise.resolve(undefined);
+    return readAbsenceInRegion(
+      this.client,
+      context.expectedRegion,
+      async () =>
+        (await this.client.send(new GetDeliveryDestinationCommand({ name: physicalId })))
+          .deliveryDestination?.name === physicalId
+          ? false
+          : undefined,
+      isLogsNotFound
+    );
   }
 
   /**

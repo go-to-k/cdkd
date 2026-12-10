@@ -40,6 +40,8 @@ import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
 import { acquireIdempotencyToken } from './idempotency-token.js';
 import { connectInstanceIdOf } from '../connect-instance-id.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 import {
   CONNECT_INSTANCE_ASYNC_DEFAULTS,
   CONNECT_INSTANCE_ATTRIBUTE_TYPES,
@@ -962,5 +964,29 @@ export class ConnectInstanceProvider implements ResourceProvider {
       nextToken = page.NextToken;
     } while (nextToken);
     return null;
+  }
+
+  /** go-to-k/cdkd#7977: whether no instance is at the ARN `physicalId` (`DescribeInstance` 404). */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== RESOURCE_TYPE) return undefined;
+    if (!arnInRegion(physicalId, 'connect', context.expectedRegion, /^instance\/[\da-f-]{36}$/)) {
+      return undefined;
+    }
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const id = connectInstanceIdOf(physicalId);
+        const arn = (await client.send(new DescribeInstanceCommand({ InstanceId: id }))).Instance
+          ?.Arn;
+        return arn === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
   }
 }

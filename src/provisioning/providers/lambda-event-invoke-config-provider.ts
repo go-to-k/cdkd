@@ -44,6 +44,8 @@ import {
   type MaskerFn,
 } from '../masked-retry-logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
+import { isResourceNotFound, lambdaFunctionInRegion } from './orphan-absence-ids.js';
 import {
   declaredFields,
   hasFields,
@@ -818,6 +820,35 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     if (Object.keys(kept).length === 0) delete out['DestinationConfig'];
     else out['DestinationConfig'] = kept;
     return out;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no config is on `<FunctionName>|<Qualifier>`;
+   * the function and qualifier are both in the id, so their not-found counts.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Lambda::EventInvokeConfig') return undefined;
+    const [functionName, qualifier, ...extra] = physicalId.split('|');
+    if (!functionName || !qualifier || extra.length > 0) return undefined;
+    if (!lambdaFunctionInRegion(functionName, context.expectedRegion)) return undefined;
+    return readAbsenceInRegion(
+      this.lambdaClient,
+      context.expectedRegion,
+      async () => {
+        await this.lambdaClient.send(
+          new GetFunctionEventInvokeConfigCommand({
+            FunctionName: functionName,
+            ...(qualifier !== '$LATEST' && { Qualifier: qualifier }),
+          })
+        );
+        return false;
+      },
+      isResourceNotFound
+    );
   }
 
   /**

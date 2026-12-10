@@ -15,7 +15,8 @@ import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { stringifyValue } from '../../utils/stringify.js';
-import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { canonicalizeRegion, derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { generatedNameFor } from '../resource-name.js';
 import { coerceCfnBoolean } from '../config-shape.js';
@@ -881,5 +882,39 @@ export class SQSQueueProvider implements ResourceProvider {
     // DescribeStackResources or the template's physical-name property; a queue
     // reaching here needs an explicit `--resource` override.
     return null;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no queue is at the URL `physicalId`
+   * (`GetQueueAttributes` QueueDoesNotExist). The URL's host names its region,
+   * which must be `expectedRegion`: the SDK sends to that host.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::SQS::Queue') return undefined;
+    const url =
+      /^https:\/\/(?:sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?|([a-z0-9-]+)\.queue\.amazonaws\.com(?:\.cn)?)\/\d{12}\/[\w-]+(?:\.fifo)?$/.exec(
+        physicalId
+      );
+    const urlRegion = url?.[1] ?? url?.[2];
+    const expected = canonicalizeRegion(context.expectedRegion.trim());
+    if (!urlRegion || !expected || canonicalizeRegion(urlRegion) !== expected) return undefined;
+    return readAbsenceInRegion(
+      this.sqsClient,
+      context.expectedRegion,
+      async () => {
+        await this.sqsClient.send(
+          new GetQueueAttributesCommand({
+            QueueUrl: physicalId,
+            AttributeNames: ['QueueArn'],
+          })
+        );
+        return false;
+      },
+      (error) => errorNamed(error, 'QueueDoesNotExist', 'AWS.SimpleQueueService.NonExistentQueue')
+    );
   }
 }

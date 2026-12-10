@@ -83,6 +83,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['delete', 'delete', 'deleteImpl', 5],
   ['read-state', 'import', 'importImpl', 1],
   ['read-state', 'readCurrentState', 'readCurrentState', 3],
+  ['read-state', 'readResourceAbsence', 'readResourceAbsence', 3],
   ['tags', 'applyTagDiff', 'applyTagDiff', 5],
   ['read-state', 'readLiveForRecord', 'readLiveForRecord', 2],
   ['update', 'update', 'update', 6],

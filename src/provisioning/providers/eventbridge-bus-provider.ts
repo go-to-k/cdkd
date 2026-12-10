@@ -12,6 +12,7 @@ import {
   ResourceNotFoundException,
   type Tag,
 } from '@aws-sdk/client-eventbridge';
+import { readEventBusAbsence } from './eventbridge-bus/orphan-absence.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
@@ -769,6 +770,11 @@ export class EventBridgeBusProvider implements ResourceProvider {
         )
       )
     );
+  }
+
+  /** go-to-k/cdkd#7977: whether no bus is named `physicalId`. */
+  readResourceAbsence(id: string, type: string, ctx: { expectedRegion: string }) {
+    return readEventBusAbsence(this.eventBridgeClient, id, type, ctx.expectedRegion);
   }
 
   getAttribute(physicalId: string, _resourceType: string, attributeName: string): Promise<unknown> {

@@ -1,4 +1,5 @@
-import { SSMClient } from '@aws-sdk/client-ssm';
+import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
@@ -432,6 +433,30 @@ export class SSMParameterProvider implements ResourceProvider {
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no parameter has the NAME `physicalId`
+   * (`GetParameter` ParameterNotFound). An ARN or `name:version` selector is not read.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::SSM::Parameter') return undefined;
+    if (physicalId === '' || physicalId.includes(':')) return undefined;
+    return readAbsenceInRegion(
+      this.ssmClient,
+      context.expectedRegion,
+      async () => {
+        const { Parameter } = await this.ssmClient.send(
+          new GetParameterCommand({ Name: physicalId, WithDecryption: false })
+        );
+        return Parameter?.Name === undefined || Parameter.Name === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ParameterNotFound')
+    );
   }
 }
 

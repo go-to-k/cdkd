@@ -13,6 +13,7 @@ import {
   settleDeclaredMember,
   warnUnsettledMember,
 } from '../../settle-after-own-write.js';
+import { readAbsenceInRegion } from '../../resource-absence.js';
 
 /**
  * Adopt an existing CodeBuild project into cdkd state.
@@ -435,4 +436,31 @@ export async function importImpl(
   // `DescribeStackResources` or the template's physical-name property; a
   // project reaching here needs an explicit `--resource` override.
   return null;
+}
+
+/**
+ * go-to-k/cdkd#7977: whether no project is named `physicalId` in the stack's
+ * region. `BatchGetProjects` answers a missing name in `projectsNotFound`.
+ */
+export function readResourceAbsence(
+  this: CodeBuildProvider,
+  physicalId: string,
+  resourceType: string,
+  context: { expectedRegion: string }
+): Promise<boolean | undefined> {
+  if (resourceType !== 'AWS::CodeBuild::Project' || !physicalId || physicalId.startsWith('arn:')) {
+    return Promise.resolve(undefined);
+  }
+  const client = this.getClient();
+  return readAbsenceInRegion(
+    client,
+    context.expectedRegion,
+    async () => {
+      const resp = await client.send(new BatchGetProjectsCommand({ names: [physicalId] }));
+      const projects = resp.projects ?? [];
+      if (projects.length === 0) return resp.projectsNotFound?.includes(physicalId) || undefined;
+      return projects.length === 1 && projects[0]?.name === physicalId ? false : undefined;
+    },
+    () => false
+  );
 }

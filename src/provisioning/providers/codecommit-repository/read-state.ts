@@ -16,6 +16,7 @@ import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { triggersToCfn } from './shared.js';
 import { isPermissionDenial } from '../../identity-read-denied.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 
 /**
  * Read the currently-deployed properties for `cdkd drift`.
@@ -157,4 +158,29 @@ export async function importImpl(
   // DescribeStackResources or the template's physical-name property; a
   // repository reaching here needs an explicit `--resource` override.
   return null;
+}
+
+/**
+ * go-to-k/cdkd#7977: whether no repository is named `physicalId` in the
+ * stack's region (`GetRepository` throws `RepositoryDoesNotExistException`).
+ */
+export function readResourceAbsence(
+  this: CodeCommitRepositoryProvider,
+  physicalId: string,
+  resourceType: string,
+  context: { expectedRegion: string }
+): Promise<boolean | undefined> {
+  if (resourceType !== 'AWS::CodeCommit::Repository' || !physicalId) {
+    return Promise.resolve(undefined);
+  }
+  const client = this.getClient();
+  return readAbsenceInRegion(
+    client,
+    context.expectedRegion,
+    async () => {
+      const resp = await client.send(new GetRepositoryCommand({ repositoryName: physicalId }));
+      return resp.repositoryMetadata?.repositoryName === physicalId ? false : undefined;
+    },
+    (error) => errorNamed(error, 'RepositoryDoesNotExistException')
+  );
 }

@@ -56,7 +56,11 @@ import {
   confirmDeleteTarget,
   proceedUnconfirmed,
 } from './codecommit-repository/delete.js';
-import { readCurrentState, importImpl } from './codecommit-repository/read-state.js';
+import {
+  readCurrentState,
+  importImpl,
+  readResourceAbsence,
+} from './codecommit-repository/read-state.js';
 import { canonicalizeTriggers } from './codecommit-repository/shared.js';
 import type { CfnCode, RepoListKind } from './codecommit-repository/shared.js';
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
@@ -379,6 +383,15 @@ export class CodeCommitRepositoryProvider implements ResourceProvider {
     _resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
+  }
+
+  /** go-to-k/cdkd#7977: whether the journaled orphan `physicalId` is gone from AWS. */
+  readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    return readResourceAbsence.call(this, physicalId, resourceType, context);
   }
 
   /**

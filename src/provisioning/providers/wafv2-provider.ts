@@ -1,4 +1,4 @@
-import { WAFV2Client } from '@aws-sdk/client-wafv2';
+import { GetWebACLCommand, WAFV2Client } from '@aws-sdk/client-wafv2';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import {
@@ -9,6 +9,8 @@ import {
 import type { MaskerFn } from '../masked-retry-logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import type {
   ResourceProvider,
   ResourceCreateResult,
@@ -26,6 +28,10 @@ import { create, createPreflight } from './wafv2/create.js';
 import { update, applyTagDiff } from './wafv2/update.js';
 import { deleteImpl } from './wafv2/delete.js';
 import { readCurrentState, importImpl } from './wafv2/read-state.js';
+
+/** The web ACL ARN `create()` records: region, scope, name, id (#7977). */
+const WEB_ACL_ARN =
+  /^arn:aws[a-z-]*:wafv2:([a-z0-9-]+):\d{12}:(regional|global)\/webacl\/([^/]+)\/([^/]+)$/;
 
 /**
  * AWS WAFv2 WebACL Provider
@@ -200,6 +206,40 @@ export class WAFv2WebACLProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `GetWebACL` on the name, id and scope of the recorded
+   * ARN, gone on `WAFNonexistentItemException`. Read only where the ARN's
+   * region is the stack's and the client's (a CLOUDFRONT-scope ACL lives in us-east-1).
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::WAFv2::WebACL') return undefined;
+    const arn = WEB_ACL_ARN.exec(physicalId);
+    const [, region = '', scope, name, id] = arn ?? [];
+    if (!arn || canonicalizeRegion(region) !== canonicalizeRegion(context.expectedRegion.trim())) {
+      return undefined;
+    }
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const { WebACL } = await client.send(
+          new GetWebACLCommand({
+            Name: name,
+            Id: id,
+            Scope: scope === 'global' ? 'CLOUDFRONT' : 'REGIONAL',
+          })
+        );
+        return WebACL?.ARN === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'WAFNonexistentItemException')
+    );
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

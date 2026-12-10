@@ -14,6 +14,7 @@ import {
   type Tag,
 } from '@aws-sdk/client-rds';
 import { getLogger } from '../../utils/logger.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
@@ -922,5 +923,32 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
   ): ProvisioningError {
     const thrown = this.wrapCaughtError(error, op, resourceType, logicalId, physicalId, mask);
     return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: whether no proxy endpoint has the name `physicalId`
+   * (`DescribeDBProxyEndpoints` DBProxyEndpointNotFoundFault; the id names no proxy).
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::RDS::DBProxyEndpoint') return undefined;
+    if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(physicalId)) return undefined;
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const { DBProxyEndpoints } = await client.send(
+          new DescribeDBProxyEndpointsCommand({
+            DBProxyEndpointName: physicalId,
+          })
+        );
+        return DBProxyEndpoints?.[0]?.DBProxyEndpointName === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'DBProxyEndpointNotFoundFault')
+    );
   }
 }

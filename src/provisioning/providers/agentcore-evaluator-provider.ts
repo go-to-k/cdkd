@@ -41,6 +41,8 @@ import {
   type GetEvaluatorCommandOutput,
 } from '@aws-sdk/client-bedrock-agentcore-control';
 import { getLogger } from '../../utils/logger.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import {
@@ -762,5 +764,31 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
         evaluatorId: response.evaluatorId ?? evaluatorIdFromArn(input.knownPhysicalId),
       }),
     };
+  }
+
+  /** go-to-k/cdkd#7977: whether no evaluator is at the ARN `physicalId` (`GetEvaluator` ResourceNotFoundException). */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::BedrockAgentCore::Evaluator') return undefined;
+    const rest = /^evaluator\/[\w-]+$/;
+    if (!arnInRegion(physicalId, 'bedrock-agentcore', context.expectedRegion, rest)) {
+      return undefined;
+    }
+    return readAbsenceInRegion(
+      this.client,
+      context.expectedRegion,
+      async () => {
+        const { evaluatorArn } = await this.client.send(
+          new GetEvaluatorCommand({
+            evaluatorId: evaluatorIdFromArn(physicalId),
+          })
+        );
+        return evaluatorArn === undefined || evaluatorArn === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
   }
 }

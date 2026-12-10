@@ -19,6 +19,7 @@ import { getAwsClients } from '../../utils/aws-clients.js';
 import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
+import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import type {
   ResourceNotFound,
   ResourceProvider,
@@ -619,6 +620,29 @@ export class BudgetsBudgetProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: `DescribeBudget` on the budget name in the caller's
+   * account, gone on `NotFoundException`. Budgets is global (one endpoint, one
+   * namespace per account), so the client's region does not change the answer.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::Budgets::Budget') return undefined;
+    if (!/^[^:\\]{1,100}$/.test(physicalId) || /^\**$/.test(physicalId)) return undefined;
+    return readGlobalAbsence(
+      async () => {
+        const AccountId = await this.resolveAccountId();
+        const { Budget } = await this.getClient().send(
+          new DescribeBudgetCommand({ AccountId, BudgetName: physicalId })
+        );
+        return Budget?.BudgetName === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'NotFoundException')
+    );
   }
 
   listNotifications(accountId: string, budgetName: string): Promise<Notification[] | undefined> {

@@ -12,6 +12,7 @@ import { canonicalizeRoute53QueryName as canonicalizeQueryName } from '../../com
 import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { isUsableAttemptedName } from '../../../state/unsettled-properties.js';
+import { errorNamed, readGlobalAbsence } from '../../resource-absence.js';
 import {
   ACCELERATED_RECOVERY_ON_STATUSES,
   bareHostedZoneId,
@@ -398,6 +399,60 @@ async function recordProvablyAbsent(
     };
   }
   return false;
+}
+
+/** A hosted zone id as `create()` records it (`Z…`, optionally `/hostedzone/`-prefixed). */
+const HOSTED_ZONE_ID = /^(\/hostedzone\/)?Z[A-Z0-9]+$/;
+
+/**
+ * go-to-k/cdkd#7977: whether Route 53 holds nothing under a record set's
+ * `<zone>|<name>|<type>` id or a record set group's `<zone>|<group>` id.
+ * Route 53 is global: the zone id names one zone of the account from any
+ * region. A group's records are not named by its id, so only its zone's
+ * `NoSuchHostedZone` reads it gone. A record set is gone when its zone is, or
+ * when the listing AWS starts AT its name + type (#6660's ordering) begins
+ * with another record: any record of that name + type, whatever its
+ * `SetIdentifier` (which the id omits), would be listed first.
+ */
+export async function readRecordAbsence(
+  this: Route53Provider,
+  physicalId: string,
+  resourceType: string
+): Promise<boolean | undefined> {
+  const isNoSuchZone = (error: unknown): boolean => errorNamed(error, 'NoSuchHostedZone');
+  if (resourceType === 'AWS::Route53::RecordSetGroup') {
+    const parts = physicalId.split('|');
+    const zone = parts[0] ?? '';
+    if (parts.length !== 2 || !parts[1] || !HOSTED_ZONE_ID.test(zone)) return undefined;
+    return readGlobalAbsence(async () => {
+      await this.getClient().send(new GetHostedZoneCommand({ Id: zone }));
+      return undefined;
+    }, isNoSuchZone);
+  }
+  if (resourceType !== 'AWS::Route53::RecordSet') return undefined;
+  const parsed = parseRecordSetCompositeId(physicalId);
+  if (!parsed || !HOSTED_ZONE_ID.test(parsed.hostedZoneId) || !/^[A-Z]+$/.test(parsed.type)) {
+    return undefined;
+  }
+  const { hostedZoneId, name, type } = parsed;
+  if (!POSITIONABLE_RECORD_NAME.test(name.toLowerCase())) return undefined;
+  return readGlobalAbsence(async () => {
+    const resp = await this.getClient().send(
+      new ListResourceRecordSetsCommand({
+        HostedZoneId: hostedZoneId,
+        StartRecordName: canonicalizeQueryName(name),
+        StartRecordType: type as RRType,
+        MaxItems: 1,
+      })
+    );
+    const first = resp.ResourceRecordSets?.[0];
+    if (first === undefined) return resp.IsTruncated === true ? undefined : true;
+    const same =
+      first.Name !== undefined &&
+      normalizeRecordName(first.Name) === normalizeRecordName(name) &&
+      first.Type === type;
+    return !same;
+  }, isNoSuchZone);
 }
 
 /** {@link readRecordSet} for an identity already resolved. */

@@ -86,7 +86,7 @@ describe('SSMParameterProvider delegators hand every argument to the moved body'
     expect(Object.getOwnPropertyNames(SSMParameterProvider.prototype).length).toBe(
       // constructor, wrapCaughtError, getCreateClient, buildParameterArn,
       // buildParameterArnUnguarded
-      own.length + 5
+      own.length + 6
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

@@ -10,6 +10,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
 import type {
   ResourceProvider,
   ResourceCreateResult,
@@ -461,6 +462,36 @@ export class ASGProvider implements ResourceProvider {
 
   isNotFoundError(error: unknown): boolean {
     return isNotFoundError.call(this, error);
+  }
+
+  /**
+   * go-to-k/cdkd#7977: an exact-name `DescribeAutoScalingGroups` listing no
+   * group. A group whose delete is in progress still exists.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    resourceType: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') return undefined;
+    if (physicalId === '' || physicalId.startsWith('arn:')) return undefined;
+    const client = this.getClient();
+    return readAbsenceInRegion(
+      client,
+      context.expectedRegion,
+      async () => {
+        const r = await client.send(
+          new DescribeAutoScalingGroupsCommand({ AutoScalingGroupNames: [physicalId] })
+        );
+        const groups = r.AutoScalingGroups;
+        if (groups === undefined) return undefined;
+        if (groups.length === 0) return r.NextToken ? undefined : true;
+        return groups.length === 1 && groups[0]!.AutoScalingGroupName === physicalId
+          ? false
+          : undefined;
+      },
+      () => false
+    );
   }
 
   waitForGroupDeleted(groupName: string, maxWaitMs = 900_000): Promise<void> {
