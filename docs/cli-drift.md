@@ -361,8 +361,8 @@ A stack with no drift prints one line:
 ✓ MyStack (us-east-1): no drift detected (12 resources checked, 0 unsupported)
 ```
 
-A stack with drift prints a block for the stack. This run found every kind of
-entry a report can hold:
+A stack with drift prints a block for the stack. This run found a deleted, a
+drifted and a not-compared resource:
 
 ```text
 ⚠ MyStack (us-east-1): drift detected on 2 resources
@@ -376,9 +376,6 @@ entry a report can hold:
 
   1 resource(s) NOT fully compared — 1 not compared AT ALL (the read or comparison failed):
     ! ApiFunction (AWS::Lambda::Function) — the read or comparison threw, so NONE of its properties were compared
-
-  1 resource(s) reported as drift unknown — provider does not yet support drift detection:
-    ? WebTemplate (AWS::EC2::LaunchTemplate)
 ```
 
 Reading it from the top:
@@ -390,9 +387,9 @@ Reading it from the top:
 - `! ApiFunction` is a resource cdkd could not compare. The text after the
   dash gives the reason. Here cdkd's read of the function failed, so the
   function may or may not have drifted.
-- `? WebTemplate` is a resource type cdkd cannot read back at all.
 
-Resources that matched are not listed.
+A resource whose type cdkd cannot read back at all gets a `?` line, under
+`reported as drift unknown`. Resources that matched are not listed.
 
 ### The five outcomes
 
