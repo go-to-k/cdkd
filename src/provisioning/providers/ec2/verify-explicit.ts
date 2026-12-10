@@ -213,11 +213,10 @@ export async function verifyExplicit(
         // AWS stores a destination canonical, while an id can spell the
         // template's non-canonical CIDR (issues #1771, #7980), so both IPv4
         // and IPv6 compare canonically; the id is recorded as it came in.
-        const found = (resp.RouteTables?.[0]?.Routes ?? []).some(
-          (r) =>
-            [r.DestinationCidrBlock, r.DestinationIpv6CidrBlock, r.DestinationPrefixListId].some(
-              (d) => d !== undefined && sameCidrSpelling(d, destination)
-            )
+        const found = (resp.RouteTables?.[0]?.Routes ?? []).some((r) =>
+          [r.DestinationCidrBlock, r.DestinationIpv6CidrBlock, r.DestinationPrefixListId].some(
+            (d) => d !== undefined && sameCidrSpelling(d, destination)
+          )
         );
         return found ? { physicalId, attributes: {} } : null;
       }
