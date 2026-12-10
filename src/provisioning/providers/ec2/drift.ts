@@ -122,12 +122,16 @@ export async function canonicalizeDriftPair(
     // declaration: such a baseline owner is no drift, and its absence is no
     // removal (`update()` sends only a declared owner, and a group id names
     // one owner).
+    // go-to-k/cdkd#7985: the CIDR alignment too, so the rule compares as it
+    // does on the Cloud Control route (the read already answers in the
+    // recorded spelling, #6854; this covers a baseline it did not write).
     const owner = 'SourceSecurityGroupOwnerId';
+    const alignedRule = alignCidrSpellings(resourceType, baseline, aws);
     if (properties?.[owner] == null && Object.hasOwn(baseline, owner)) {
       const { [owner]: _recorded, ...rest } = baseline;
-      return { baseline: rest, aws };
+      return { baseline: rest, aws: alignedRule };
     }
-    return { baseline, aws };
+    return { baseline, aws: alignedRule };
   }
   // go-to-k/cdkd#7980: EC2 reports a CIDR in its own spelling, the baseline
   // can hold the template's (a record with no observed capture).
