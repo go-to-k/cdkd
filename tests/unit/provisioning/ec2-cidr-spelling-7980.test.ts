@@ -261,6 +261,38 @@ describe('EC2 CIDR spelling (#7980)', () => {
     });
   });
 
+  // A table's `local` route and a propagated one at the SAME network are no
+  // Route resource's (#6854), whichever spelling the id uses.
+  it.each(CASES)('$spelling: a local or propagated route at the network is not the resource', async (c) => {
+    mockSend.mockImplementation(async (command: unknown) =>
+      command instanceof DescribeRouteTablesCommand
+        ? {
+            RouteTables: [
+              {
+                RouteTableId: RTB,
+                Routes: [
+                  { [destKey(c)]: c.canonical, GatewayId: 'local', Origin: 'CreateRouteTable' },
+                  { [destKey(c)]: c.canonical, GatewayId: 'vgw-1', Origin: 'EnableVgwRoutePropagation' },
+                ],
+              },
+            ],
+          }
+        : {}
+    );
+    const id = `${RTB}|${c.spelling}`;
+    expect(await provider.readCurrentState(id, 'R', 'AWS::EC2::Route')).toBe(RESOURCE_NOT_FOUND);
+    expect(
+      await provider.readResourceAbsence(id, 'AWS::EC2::Route', { expectedRegion: 'us-east-1' })
+    ).toBe(true);
+    expect(
+      await (
+        provider as unknown as {
+          verifyExplicit(l: string, t: string, i: string, p: Record<string, unknown>): Promise<unknown>;
+        }
+      ).verifyExplicit('R', 'AWS::EC2::Route', id, {})
+    ).toBeNull();
+  });
+
   it('update() still deletes and re-creates for a different network', async () => {
     const c = CASES[0]!;
     mockSend.mockResolvedValue({});

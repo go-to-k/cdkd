@@ -246,9 +246,14 @@ describe('Subnet maintainer review (#5778)', () => {
   it('does not apply the Subnet drift fold to another EC2 type (M4)', async () => {
     const baseline = Object.freeze({ Ipv6CidrBlock: expanded });
     const aws = Object.freeze({ Ipv6CidrBlock: first });
+    // The Subnet fold rewrites the BASELINE; a NetworkAclEntry's baseline stays.
     const pair = await driftPair(baseline, aws, 'AWS::EC2::NetworkAclEntry');
     expect(pair.baseline).toBe(baseline);
-    expect(pair.aws).toBe(aws);
+    // go-to-k/cdkd#7980: its own arm gives the readback the baseline's spelling.
+    expect(pair.aws).toEqual({ Ipv6CidrBlock: expanded });
+    const other = await driftPair(baseline, aws, 'AWS::EC2::RouteTable');
+    expect(other.baseline).toBe(baseline);
+    expect(other.aws).toBe(aws);
   });
 
 });

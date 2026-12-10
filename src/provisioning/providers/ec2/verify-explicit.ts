@@ -11,7 +11,7 @@ import {
   DescribeInstancesCommand,
   DescribeNetworkAclsCommand,
 } from '@aws-sdk/client-ec2';
-import { sameCidrSpelling } from './cidr-spelling.js';
+import { findResourceRoute } from './cidr-spelling.js';
 import { compositeIdSeparatorRefusal, packCompositeId } from '../../composite-id.js';
 import { definedAttributes } from '../../attribute-map.js';
 import type { ResourceImportResult } from '../../../types/resource.js';
@@ -212,12 +212,10 @@ export async function verifyExplicit(
         );
         // AWS stores a destination canonical, while an id can spell the
         // template's non-canonical CIDR (issues #1771, #7980), so both IPv4
-        // and IPv6 compare canonically; the id is recorded as it came in.
-        const found = (resp.RouteTables?.[0]?.Routes ?? []).some((r) =>
-          [r.DestinationCidrBlock, r.DestinationIpv6CidrBlock, r.DestinationPrefixListId].some(
-            (d) => d !== undefined && sameCidrSpelling(d, destination)
-          )
-        );
+        // and IPv6 compare canonically; the id is recorded as it came in. The
+        // match the drift and absence reads make: a table's `local` or a
+        // propagated route is no AWS::EC2::Route's (#6854).
+        const found = findResourceRoute(resp.RouteTables?.[0]?.Routes, destination) !== undefined;
         return found ? { physicalId, attributes: {} } : null;
       }
       case 'AWS::EC2::VPCGatewayAttachment': {
