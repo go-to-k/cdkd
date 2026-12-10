@@ -23,6 +23,7 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
  * - A private hosted zone whose `VPCs` the removal phase drops (issue #1160)
  * - A network interface that gains a secondary private address in place (issue #7099)
  * - Routes whose destinations the template spells non-canonically, drift-clean (issue #7980)
+ * - Cloud-Control-routed CIDRs spelled non-canonically, drift-clean with no observed baseline (issue #7985)
  * - Fn::GetAtt for outputs (VPC ID, Security Group ID, Subnet IDs, NACL ID, EIP, Launch Template)
  *
  * Note: No EC2 instances are created to avoid costs.
@@ -217,6 +218,21 @@ export class Ec2VpcStack extends cdk.Stack {
     v6Route.addDependency(igwAttachment);
     v6Route.addDependency(ipv6Block);
 
+    // go-to-k/cdkd#7985: Cloud-Control-routed types whose CIDR the template
+    // spells non-canonically; Cloud Control reads each back canonical
+    // (`10.97.0.0/16`, `10.0.0.128/26`, `10.96.0.0/16`, `2001:db8::/64`,
+    // measured us-east-1). verify.sh drops their observed baselines and asserts
+    // `cdkd drift` still reads them clean. Unchanged in every phase.
+    new ec2.CfnVPCCidrBlock(this, 'NonCanonicalVpcCidr', {
+      vpcId: vpc.vpcId,
+      cidrBlock: '10.97.0.5/16',
+    });
+    new ec2.CfnSubnetCidrReservation(this, 'NonCanonicalReservation', {
+      subnetId: vpc.publicSubnets[0]!.subnetId,
+      cidr: '10.0.0.133/26',
+      reservationType: 'explicit',
+    });
+
     // Elastic IP
     const eip = new ec2.CfnEIP(this, 'TestEip', {
       tags: [{ key: 'Name', value: `${this.stackName}/TestEip` }],
@@ -235,6 +251,21 @@ export class Ec2VpcStack extends cdk.Stack {
       toPort: 443,
       cidrIp: '0.0.0.0/0',
       description: 'Allow HTTPS outbound',
+    });
+    // go-to-k/cdkd#7985: see NonCanonicalVpcCidr.
+    new ec2.CfnSecurityGroupEgress(this, 'NonCanonicalEgressV6', {
+      groupId: securityGroup.securityGroupId,
+      ipProtocol: 'tcp',
+      fromPort: 8444,
+      toPort: 8444,
+      cidrIpv6: '2001:DB8:0:0::5/64',
+    });
+    new ec2.CfnSecurityGroupEgress(this, 'NonCanonicalEgressV4', {
+      groupId: securityGroup.securityGroupId,
+      ipProtocol: 'tcp',
+      fromPort: 8443,
+      toPort: 8443,
+      cidrIp: '10.96.0.5/16',
     });
 
     // Launch Template

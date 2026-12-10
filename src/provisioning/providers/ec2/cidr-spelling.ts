@@ -44,12 +44,34 @@ export function findResourceRoute(
   );
 }
 
-/** Per drift-read type, the CIDR-valued top-level keys whose readback is EC2's spelling. */
+/**
+ * Per type, the CIDR-valued top-level keys whose readback is EC2's spelling,
+ * on EITHER route: `EC2Provider` and `CloudControlProvider` both align through
+ * {@link alignCidrSpellings}, so a type is covered whichever provider holds
+ * its record (an SDK type auto-routed to Cloud Control included).
+ *
+ * go-to-k/cdkd#7985, MEASURED us-east-1 2026-12-10: Cloud Control
+ * `CreateResource` accepts `VPCCidrBlock` `CidrBlock: 10.1.0.5/16`,
+ * `SubnetCidrReservation` `Cidr: 10.30.1.133/26` and `SecurityGroupEgress`
+ * `CidrIp: 10.40.0.5/16` / `CidrIpv6: 2001:DB8:0:0::/64`, and `GetResource`
+ * reports `10.1.0.0/16`, `10.30.1.128/26`, `10.40.0.0/16`, `2001:db8::/64`.
+ * `CreateTransitGatewayRoute` and `CreateTrafficMirrorFilterRule` REFUSE host
+ * bits, so those types cannot hold a non-canonical spelling and are not listed.
+ * The IPv6 keys of `VPCCidrBlock` / `SubnetCidrBlock` take an address from the
+ * VPC's pool through the same `Associate*CidrBlock` calls; an alignment only
+ * ever replaces the readback with the baseline's spelling of the SAME
+ * network, so a row can hide no real difference.
+ */
 export const EC2_DRIFT_CIDR_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::EC2::Route': ['DestinationCidrBlock', 'DestinationIpv6CidrBlock'],
   'AWS::EC2::NetworkAclEntry': ['CidrBlock', 'Ipv6CidrBlock'],
   'AWS::EC2::VPC': ['CidrBlock'],
   'AWS::EC2::Subnet': ['CidrBlock'],
+  'AWS::EC2::VPCCidrBlock': ['CidrBlock', 'Ipv6CidrBlock'],
+  'AWS::EC2::SubnetCidrBlock': ['Ipv6CidrBlock'],
+  'AWS::EC2::SubnetCidrReservation': ['Cidr'],
+  'AWS::EC2::SecurityGroupEgress': ['CidrIp', 'CidrIpv6'],
+  'AWS::EC2::SecurityGroupIngress': ['CidrIp', 'CidrIpv6'],
 };
 
 /**
