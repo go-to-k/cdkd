@@ -135,21 +135,78 @@ export async function readResourceIdentity(
   region: string,
   timeoutMs: number = RESOURCE_IDENTITY_TIMEOUT_MS
 ): Promise<string | ResourceNotFound | undefined> {
+  return withReadBound(
+    (signal) => askResourceIdentity(providerRegistry, target, region, signal),
+    timeoutMs
+  );
+}
+
+/**
+ * `read`'s answer, or `undefined` once `timeoutMs` passes first. The signal
+ * aborts when this stops waiting, ending the read's throttle retry
+ * (go-to-k/cdkd#7269).
+ */
+async function withReadBound<T>(
+  read: (signal: AbortSignal) => Promise<T | undefined>,
+  timeoutMs: number
+): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), timeoutMs);
   });
-  // go-to-k/cdkd#7269: ends the read's throttle retry once this stops waiting.
   const done = new AbortController();
   try {
-    return await Promise.race([
-      askResourceIdentity(providerRegistry, target, region, done.signal),
-      timedOut,
-    ]);
+    return await Promise.race([read(done.signal), timedOut]);
   } finally {
     done.abort();
     clearTimeout(timer);
   }
+}
+
+/** The Cloud Control provider's existence read (`CloudControlProvider.readResourceAbsence`). */
+interface CloudControlAbsenceReader {
+  readResourceAbsence(
+    identifier: string,
+    resourceType: string,
+    expectedRegion: string
+  ): Promise<boolean | undefined>;
+}
+
+/**
+ * go-to-k/cdkd#7975: `RESOURCE_NOT_FOUND` when Cloud Control `GetResource`
+ * reports nothing under the Cloud Control-routed `target`'s identifier in
+ * `region`; `undefined` for every other outcome: found, a routing decision
+ * that is not Cloud Control, a provider without the read, a client in
+ * another region, any error after the throttle retry (never thrown), and a
+ * read that has not answered within `timeoutMs`. Only existence is read, never
+ * an identity: a resource found there is not proven to be the one created.
+ */
+export async function readCloudControlAbsence(
+  providerRegistry: Pick<ProviderRegistry, 'getProviderFor'>,
+  target: { resourceType: string; physicalId: string },
+  region: string,
+  timeoutMs: number = RESOURCE_IDENTITY_TIMEOUT_MS
+): Promise<ResourceNotFound | undefined> {
+  return withReadBound(async (signal) => {
+    try {
+      const routed = providerRegistry.getProviderFor({
+        resourceType: target.resourceType,
+        provisionedBy: 'cc-api',
+      });
+      if (routed.provisionedBy !== 'cc-api') return undefined;
+      const provider = routed.provider as Partial<CloudControlAbsenceReader>;
+      if (typeof provider.readResourceAbsence !== 'function') return undefined;
+      const read = provider.readResourceAbsence.bind(provider);
+      const absent = await withGuardReadRetry(
+        () => read(target.physicalId, target.resourceType, region),
+        target.resourceType,
+        { signal }
+      );
+      return absent === true ? RESOURCE_NOT_FOUND : undefined;
+    } catch {
+      return undefined;
+    }
+  }, timeoutMs);
 }
 
 async function askResourceIdentity(
@@ -189,8 +246,11 @@ async function askResourceIdentity(
  * no identity (`orphanDeleteNeedsIdentity`); otherwise `'proven'` only when
  * the provider's live `resourceIdentity` equals the journaled
  * `createdResourceIdentity`, `'mismatch'` when it reads another token, and
- * `'gone'` when it reports the id gone. A legacy entry with no identity, a
- * provider without the method, and any failed read are `'unproven'`. A match
+ * `'gone'` when it reports the id gone — for a Cloud Control orphan, whose
+ * provider has no identity read, when Cloud Control `GetResource` reports it
+ * gone in the stack's region (go-to-k/cdkd#7975). A legacy entry with no
+ * identity, a provider without the method, and any failed read are
+ * `'unproven'`. A match
  * is read before the delete runs, not with it: no delete this check precedes
  * is conditional on an identity.
  */
@@ -210,6 +270,19 @@ export async function createdResourceStillThere(
     ctx.region
   );
   if (live === RESOURCE_NOT_FOUND) return 'gone';
+  // go-to-k/cdkd#7975: Cloud Control has no identity token, so without this
+  // read an orphan AWS no longer holds was kept as unproven forever (destroy
+  // exiting 2, "delete it by hand" for nothing). On that route the physical
+  // id IS the Cloud Control identifier. Only a not-found settles it: a
+  // resource found there stays unproven, as before.
+  if (live === undefined && op.provisionedBy === 'cc-api') {
+    const absent = await readCloudControlAbsence(
+      ctx.providerRegistry,
+      { resourceType: op.resourceType, physicalId },
+      ctx.region
+    );
+    if (absent === RESOURCE_NOT_FOUND) return 'gone';
+  }
   const journaled = op.createdResourceIdentity;
   if (typeof journaled !== 'string' || journaled === '' || typeof live !== 'string') {
     return 'unproven';

@@ -17,6 +17,7 @@ import type { ResourceNotFound } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { maskCallerIdentity, describeJsonKeys } from './caller-identity.js';
 import { type IdLogSink, isLiteralDeployOnlyKey, maskLeavesDeep } from './id-log.js';
+import { canonicalizeRegion } from '../../utils/aws-partition.js';
 
 /**
  * Parse resource model JSON string.
@@ -387,6 +388,42 @@ export async function readCurrentState(
     if (err.name === 'ResourceNotFoundException') {
       return RESOURCE_NOT_FOUND;
     }
+    throw error;
+  }
+}
+
+/**
+ * go-to-k/cdkd#7975: whether Cloud Control reports nothing under
+ * `identifier` in `expectedRegion`. `true` only for a `GetResource` that
+ * AWS answers `ResourceNotFoundException` from a client built for
+ * `expectedRegion`; `false` when the resource is there. On a client region
+ * that differs from `expectedRegion` (or that cannot be read, or an empty
+ * `expectedRegion`), nothing is asked and `undefined` is returned: a
+ * not-found from the wrong region would read a live resource as gone. Every
+ * other error is THROWN, so a caller's throttle retry can ask again and any
+ * other failure stays "unknown".
+ *
+ * Unlike {@link readCurrentState}, the model is never parsed or returned:
+ * the one caller (the journaled orphan settle, `createdResourceStillThere`)
+ * needs only existence, and logs nothing that could carry the identifier.
+ */
+export async function readResourceAbsence(
+  this: CloudControlProvider,
+  identifier: string,
+  resourceType: string,
+  expectedRegion: string
+): Promise<boolean | undefined> {
+  const expected = canonicalizeRegion(expectedRegion.trim());
+  if (!expected) return undefined;
+  const clientRegion = await this.ccClientRegion();
+  if (clientRegion !== expected) return undefined;
+  try {
+    await this.cloudControlClient.send(
+      new GetResourceCommand({ TypeName: resourceType, Identifier: identifier })
+    );
+    return false;
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'ResourceNotFoundException') return true;
     throw error;
   }
 }
