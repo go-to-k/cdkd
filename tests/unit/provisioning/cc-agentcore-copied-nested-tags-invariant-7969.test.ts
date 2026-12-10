@@ -85,6 +85,9 @@ const NESTED: Array<[string, Record<string, unknown> | undefined]> = [
   ],
 ];
 const TOP: Array<Record<string, string>> = [{}, { a: '1' }, { k: 'top' }, { a: '1', m: 'top' }];
+/** Another party's tag: none, a new key, or a nested-declared key set to its own value. */
+type Autotag = 'none' | 'new' | 'same-key';
+const AUTOTAG: Autotag[] = ['none', 'new', 'same-key'];
 
 /** Every `Tags` map below the desired state's top level. */
 function nestedTags(value: unknown, depth = 0, out: Record<string, string> = {}): Record<string, string> {
@@ -104,12 +107,12 @@ beforeEach(() => {
 
 describe('a Cloud Control AgentCore create ends holding exactly the top-level user tags (#7969, generated)', () => {
   const cases: Array<
-    [string, string, string, Record<string, unknown>, Record<string, string>, Record<string, unknown> | undefined, boolean, boolean]
+    [string, string, string, Record<string, unknown>, Record<string, string>, Record<string, unknown> | undefined, Autotag, boolean]
   > = [];
   for (const [type, arnAttr, base] of TYPES) {
     for (const [nestedName, auth] of NESTED) {
       for (const top of TOP) {
-        for (const autotag of [false, true]) {
+        for (const autotag of AUTOTAG) {
           for (const drop of [false, true]) {
             cases.push([
               `${type} | nested ${nestedName} | top ${JSON.stringify(top)} | autotag ${autotag} | drop ${drop}`,
@@ -136,7 +139,12 @@ describe('a Cloud Control AgentCore create ends holding exactly the top-level us
       const desired = JSON.parse(cmd.input.DesiredState!) as Record<string, unknown>;
       const sent = desired['Tags'] as Record<string, string> | undefined;
       const own = sent !== undefined ? (drop ? {} : { ...sent }) : nestedTags(desired);
-      store.tags = { ...own, ...(autotag && { auto: 't' }), 'aws:system': 's' };
+      store.tags = {
+        ...own,
+        ...(autotag === 'new' && { auto: 't' }),
+        ...(autotag === 'same-key' && { k: 'org' }),
+        'aws:system': 's',
+      };
       return { ProgressEvent: { RequestToken: 'tok' } };
     });
     const tagSend = vi.fn(async (cmd: unknown) => {
@@ -178,7 +186,15 @@ describe('a Cloud Control AgentCore create ends holding exactly the top-level us
     // nothing else), and the reconcile costs a template without nested
     // Tags nothing.
     const expectedTop = auth === undefined && drop ? {} : top;
-    expect(user).toEqual({ ...expectedTop, ...(autotag && { auto: 't' }) });
+    // The other party's value survives unless the top-level Tags declares
+    // the key, which the top-up sets back (only when a call is made).
+    const expected =
+      autotag === 'new'
+        ? { ...expectedTop, auto: 't' }
+        : autotag === 'same-key'
+          ? { ...expectedTop, k: 'org', ...(auth !== undefined && top) }
+          : expectedTop;
+    expect(user).toEqual(expected);
     expect(store.tags['aws:system']).toBe('s');
     if (auth === undefined) expect(tagSend).not.toHaveBeenCalled();
     const untagged = tagSend.mock.calls.some(([c]) => c instanceof UntagResourceCommand);
@@ -186,8 +202,10 @@ describe('a Cloud Control AgentCore create ends holding exactly the top-level us
   });
 
   it('the population reached every arm', () => {
-    expect(cases.length).toBe(TYPES.length * NESTED.length * TOP.length * 2 * 2);
-    // Copies without top-level Tags: 2 types x 4 nested shapes x 2 autotag x 2 drops.
-    expect(copiedRemoved).toBe(32);
+    expect(cases.length).toBe(TYPES.length * NESTED.length * TOP.length * AUTOTAG.length * 2);
+    // Copies removed without top-level Tags: 2 types x 4 nested shapes x 2 drops
+    // x 3 modes, less the 'same-key' runs where `k` was the only copied key
+    // (direct {k}, override {k}: 2 types x 2 shapes x 2 drops).
+    expect(copiedRemoved).toBe(48 - 8);
   });
 });

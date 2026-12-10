@@ -47,8 +47,8 @@ const REVIEWED: Record<string, string> = {
     RECONCILED,
   'AWS::BedrockAgentCore::Runtime AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.Tags':
     RECONCILED,
-  // The stream's own tags, set by TagResource on the stream ARN after
-  // CreateTable (#3458): CreateTable is never sent them.
+  // The stream's own tags, never the table's (the SDK route sets them by
+  // TagResource on the stream ARN after CreateTable, #3458).
   'AWS::DynamoDB::Table StreamSpecification.Tags': OTHER_RESOURCE,
   // A replica table's own tags; the GlobalTable has no top-level Tags.
   'AWS::DynamoDB::GlobalTable Replicas.Tags': OTHER_RESOURCE,
@@ -78,6 +78,8 @@ const REVIEWED: Record<string, string> = {
 const FILTER = 'a match criterion, not tags to apply';
 const NO_COPY_MEASURED =
   'measured: CloudFormation and Cloud Control both leave the parent without the nested tags (#7969)';
+const NO_COPY_INFERRED =
+  'not measured: the override path, inferred from the measured non-override PrivateEndpoint of the same type (#7969)';
 const NOT_TAGGABLE =
   'the parent takes no tags, so CloudFormation adds no aws:cloudformation:* tags and both routes send the same create';
 const TAG_SPECIFICATIONS =
@@ -91,11 +93,11 @@ const CC_REVIEWED: Record<string, string> = {
   'AWS::BedrockAgentCore::Harness AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource.Tags':
     NO_COPY_MEASURED,
   'AWS::BedrockAgentCore::Harness AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.Tags':
-    NO_COPY_MEASURED,
+    NO_COPY_INFERRED,
   'AWS::BedrockAgentCore::OAuth2CredentialProvider Oauth2ProviderConfigInput.CustomOauth2ProviderConfig.PrivateEndpoint.ManagedVpcResource.Tags':
     NO_COPY_MEASURED,
   'AWS::BedrockAgentCore::OAuth2CredentialProvider Oauth2ProviderConfigInput.CustomOauth2ProviderConfig.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.Tags':
-    NO_COPY_MEASURED,
+    NO_COPY_INFERRED,
   'AWS::BedrockAgentCore::GatewayTarget PrivateEndpoint.ManagedVpcResource.Tags': NOT_TAGGABLE,
   'AWS::DevOpsAgent::Association Configuration.SourceAws.Tags': NOT_TAGGABLE,
   'AWS::DevOpsAgent::Association Configuration.Aws.Tags': NOT_TAGGABLE,

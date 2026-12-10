@@ -156,6 +156,13 @@ describe('Cloud Control create removes the nested tags AWS copies onto an AgentC
     expect(sent(UntagResourceCommand)).toEqual([{ resourceArn: GW_ARN, tagKeys: ['k'] }]);
   });
 
+  it('a nested-declared key holding another value (another party set it) is kept', async () => {
+    liveTags({ k: 'org-value', m: 'w' });
+    const h = harness(GW_ID, { GatewayArn: GW_ARN });
+    await h.provider.create('Gw', GATEWAY, { ...GW_BASE, ...authWith({ k: 'v', m: 'w' }) });
+    expect(sent(UntagResourceCommand)).toEqual([{ resourceArn: GW_ARN, tagKeys: ['m'] }]);
+  });
+
   it('nested Tags as a {Key, Value} list count too', async () => {
     liveTags({ k: 'v' });
     const h = harness(GW_ID, { GatewayArn: GW_ARN });

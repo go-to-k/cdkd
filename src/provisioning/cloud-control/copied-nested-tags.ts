@@ -6,7 +6,6 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../auxiliary-failure.js';
-import { isInterruptedWaitError } from '../interrupt-watch.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import {
@@ -54,15 +53,16 @@ export const agentCoreClientIn: CopiedTagClientFactory = async (region) => {
  * a nested `Tags` declares and the top-level `Tags` does not, through the
  * same reconcile the Runtime's SDK create runs (`reconcileCreateTags`, which
  * also sets a declared top-level tag the resource lacks). No call at all
- * when no nested `Tags` is declared. Never on update: AWS copies only at
- * create, and CloudFormation keeps out-of-band tags.
+ * when no nested `Tags` is declared. Never on update: CloudFormation keeps
+ * out-of-band tags, and AWS was measured not to copy on `UpdateAgentRuntime`
+ * (#7967); an `UpdateGateway` copy is not measured.
  *
  * Failure semantics, as the SDK Runtime's create (#7967): a failed read or
  * write fails the create as an AUXILIARY failure (never a name collision),
  * and the new resource is deleted again, as CloudFormation's CREATE_FAILED
  * rollback does; the error is then non-retryable, so the engine does not
- * replay a create that met the same refusal. Not deleted on an interrupt or
- * under a declared `ClientToken` (an idempotent create may have answered
+ * replay a create that met the same refusal. Not deleted under a declared
+ * `ClientToken` (an idempotent create may have answered
  * with a resource this deploy does not own), nor when the delete fails:
  * then the error names the survivor with a pasteable delete, and marks it
  * created-before-failure for `cdkd rollback --revert-failed`.
@@ -148,9 +148,7 @@ export async function failCopiedTagReconcile(
   const deleteCommand =
     aws`aws cloudcontrol delete-resource --type-name ${resourceType} --identifier ${physicalId}${regionArg}`.render();
   let survivor: string;
-  if (isInterruptedWaitError(error)) {
-    survivor = ` cdkd left ${physicalId} in place; delete it with: ${deleteCommand}`;
-  } else if (properties['ClientToken'] !== undefined) {
+  if (properties['ClientToken'] !== undefined) {
     survivor =
       ` The template declares a ClientToken, so AWS may have returned an existing resource ` +
       `for it: cdkd left ${physicalId} in place. If this deploy created it, delete it with: ${deleteCommand}`;

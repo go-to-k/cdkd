@@ -82,7 +82,22 @@ export interface CreateTagDeps {
  * `EnvironmentVariables` entry) holds none.
  */
 export function nestedTagKeys(properties: Record<string, unknown>): Set<string> {
-  const keys = new Set<string>();
+  return new Set(nestedTagValues(properties).keys());
+}
+
+/**
+ * {@link nestedTagKeys} with the values each key is declared with
+ * (go-to-k/cdkd#7969 review): a live tag is a copy only when its value is one
+ * of them, so a same-named tag another party set to another value is kept.
+ */
+export function nestedTagValues(properties: Record<string, unknown>): Map<string, Set<string>> {
+  const values = new Map<string, Set<string>>();
+  const add = (key: unknown, value: unknown): void => {
+    if (typeof key !== 'string') return;
+    const set = values.get(key) ?? new Set<string>();
+    if (value !== null && value !== undefined && typeof value !== 'object') set.add(String(value));
+    values.set(key, set);
+  };
   const walk = (value: unknown, depth: number): void => {
     if (depth > 32 || value === null || typeof value !== 'object') return;
     if (Array.isArray(value)) {
@@ -93,11 +108,11 @@ export function nestedTagKeys(properties: Record<string, unknown>): Set<string> 
       if (name === 'Tags' && depth > 0) {
         if (Array.isArray(member)) {
           for (const t of member) {
-            const key = (t as { Key?: unknown } | null)?.Key;
-            if (typeof key === 'string') keys.add(key);
+            const entry = t as { Key?: unknown; Value?: unknown } | null;
+            add(entry?.Key, entry?.Value);
           }
         } else if (member !== null && typeof member === 'object') {
-          for (const key of Object.keys(member)) keys.add(key);
+          for (const [key, v] of Object.entries(member)) add(key, v);
         }
         continue;
       }
@@ -105,7 +120,7 @@ export function nestedTagKeys(properties: Record<string, unknown>): Set<string> 
     }
   };
   walk(properties, 0);
-  return keys;
+  return values;
 }
 
 /**
@@ -122,7 +137,9 @@ export function nestedTagKeys(properties: Record<string, unknown>): Set<string> 
  * non-override `PrivateEndpoint`), which CloudFormation never meets: its
  * request always carries the `aws:cloudformation:*` tags. So a live user key
  * that a nested `Tags` declares and the top-level `Tags` does not is
- * untagged. Decided by provenance: a key no nested `Tags` declares was added
+ * untagged when it holds a value a nested `Tags` declares for it. Decided
+ * by provenance: a key no nested `Tags` declares, or one holding another
+ * value, was added
  * by someone else (an organization's auto-tagger during the READY wait, or
  * out of band on the EXISTING runtime a declared `ClientToken` can answer
  * with), and CloudFormation keeps those. Only here, at create:
@@ -143,7 +160,7 @@ export async function reconcileCreateTags(
   properties: Record<string, unknown>
 ): Promise<void> {
   const subject = deps.subject ?? 'runtime';
-  const copied = nestedTagKeys(properties);
+  const copied = nestedTagValues(properties);
   if (desired.length === 0 && copied.size === 0) return;
   let live: Record<string, string> | undefined;
   try {
@@ -165,8 +182,10 @@ export async function reconcileCreateTags(
     desired.filter((t) => live?.[t.Key] !== t.Value).map((t) => [t.Key, t.Value])
   );
   const declared = new Set(desired.map((t) => t.Key));
+  // A copy carries the nested value: a same-named key holding another value
+  // was set by someone else (an auto-tagger), and CloudFormation keeps it.
   const mayUntag = (key: string): boolean =>
-    isUserTagKey(key) && copied.has(key) && !declared.has(key);
+    isUserTagKey(key) && copied.get(key)?.has(live?.[key] ?? '') === true && !declared.has(key);
   const extra = Object.keys(live ?? {}).filter(mayUntag);
   if (Object.keys(missing).length > 0) {
     if (live !== undefined) {
