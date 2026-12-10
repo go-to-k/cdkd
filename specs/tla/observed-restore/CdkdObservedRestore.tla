@@ -70,7 +70,7 @@
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
             omits P (kinesis/update.ts:246-253, readLiveRetentionHours, #7563;
-            ec2-vpc-endpoint-provider.ts:525-533; S3 diffs record vs
+            ec2-vpc-endpoint-provider.ts:526-534; S3 diffs record vs
             template, apply-diffs.ts:593).
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
@@ -79,7 +79,7 @@
             update-in-place.ts:323), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:590, kinesis/update.ts:225, retention-restore.ts:39,
-            lambda-event-invoke-config-provider.ts:525 -- with another
+            lambda-event-invoke-config-provider.ts:527 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
             private-dns-restore.ts:40, apigateway/removal-restore.ts:196-202
             (a canary override key, :309-311; an AccessLogSetting member
@@ -88,7 +88,7 @@
             (a RestApi binary media type the definition drops: AWS's own list,
             put back after the overwrite put),
             appconfig-environment-restore.ts:45, a revert's snapshot handed
-            only under replayingState, appconfig-environment-provider.ts:257
+            only under replayingState, appconfig-environment-provider.ts:258
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, :200 (or one kept by an earlier deploy, :155, and on the
             referent's refused delete, stage-referent-detach.ts, which also
@@ -202,7 +202,7 @@
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:281-288,
-            lambda-event-invoke-config-provider.ts:536-551, a disabled or
+            lambda-event-invoke-config-provider.ts:538-553, a disabled or
             pending-deletion key, pipes/removal-restore.ts:176): the same
             send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
