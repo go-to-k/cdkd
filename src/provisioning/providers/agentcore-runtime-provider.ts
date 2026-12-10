@@ -30,7 +30,6 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { markNotGone } from '../not-gone.js';
 import {
-  isThrottlingError,
   markNonRetryable,
   markRedactedCause,
   relayedNameCollision,
@@ -68,7 +67,10 @@ import {
   isUserTagKey,
 } from './agentcore-runtime/shared.js';
 import { createPreflight } from './agentcore-runtime/create-preflight.js';
-import { reconcileCreateTags } from './agentcore-runtime/create-tags.js';
+import {
+  reconcileCreateTags,
+  sendCreateTagCallWithRetry,
+} from './agentcore-runtime/create-tags.js';
 import { readCurrentState, importImpl } from './agentcore-runtime/read-state.js';
 import {
   keptIdempotentRuntimeNote,
@@ -80,26 +82,9 @@ import {
 } from './agentcore-runtime/wait.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
 
-/**
- * Backoff between attempts of a post-create tag call (go-to-k/cdkd#2762); its
- * length is the number of retries. Kept short: it runs inside one create.
- */
-export const CREATE_TAG_RETRY_DELAYS_MS: readonly number[] = [500, 1000, 2000, 4000];
-
-/**
- * A post-create tag call's failure worth retrying in place: a throttle, or a
- * not-found from a runtime the create call just returned (read-after-create
- * lag). Retrying here matters because the alternative is worse: the failure
- * would reach the engine's retry, which replays the whole create, and a second
- * `CreateAgentRuntime` collides with the runtime this attempt made.
- */
-function isTransientTagFailure(error: unknown): boolean {
-  return (
-    isThrottlingError(error) ||
-    error instanceof ResourceNotFoundException ||
-    (error instanceof Error && error.name === 'ResourceNotFoundException')
-  );
-}
+// go-to-k/cdkd#2762: the post-create tag retry lives beside the reconcile it
+// serves, shared with the Cloud Control route (go-to-k/cdkd#7969).
+export { CREATE_TAG_RETRY_DELAYS_MS } from './agentcore-runtime/create-tags.js';
 
 /** A non-empty plain object: the only shape these config blocks can send. */
 function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
@@ -254,24 +239,13 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
     return { status: ready.status, lastUpdatedAt: ready.lastUpdatedAt };
   }
 
-  /**
-   * Send a post-create tag call, retrying only {@link isTransientTagFailure}
-   * on {@link CREATE_TAG_RETRY_DELAYS_MS}; anything else, or the last
-   * attempt's failure, is thrown as it is.
-   */
+  /** A post-create tag call through {@link sendCreateTagCallWithRetry}. */
   private async sendCreateTagCall<T>(send: () => Promise<T>): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await send();
-      } catch (error) {
-        const delay = CREATE_TAG_RETRY_DELAYS_MS[attempt];
-        if (delay === undefined || !isTransientTagFailure(error)) throw error;
-        this.logger.debug(
-          safeMsg`Post-create tag call failed transiently (${describeAwsFailure(error).summary}); retrying in ${delay}ms`
-        );
-        await this.sleep(delay);
-      }
-    }
+    return sendCreateTagCallWithRetry(
+      send,
+      (ms) => this.sleep(ms),
+      (m) => this.logger.debug(m)
+    );
   }
 
   /**

@@ -446,6 +446,14 @@ export const EXCEPTIONS: readonly Exception[] = [
   },
   {
     shape: 'provider-own-delete',
+    key: 'src/provisioning/cloud-control/copied-nested-tags.ts:failCopiedTagReconcile',
+    count: 1,
+    kind: 'not-a-replacement',
+    reason:
+      'deletes the resource a Cloud Control create just made when removing the nested tags AWS copied onto it fails (go-to-k/cdkd#7969), not a replaced one',
+  },
+  {
+    shape: 'provider-own-delete',
     key: 'src/provisioning/providers/lambda-web-function-revision-provider.ts:create',
     count: 1,
     kind: 'not-a-replacement',

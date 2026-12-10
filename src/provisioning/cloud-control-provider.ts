@@ -48,6 +48,12 @@ import {
   ec2ClientInCcRegion,
 } from './cloud-control/delete.js';
 import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
+import {
+  agentCoreClientIn,
+  failCopiedTagReconcile,
+  reconcileCopiedNestedTagsAfterCcCreate,
+  type CopiedTagClientFactory,
+} from './cloud-control/copied-nested-tags.js';
 import type { SdkDeleteFamily } from './cloud-control/delete-guards.js';
 import {
   assertRecordedRegionAgainstClient,
@@ -227,6 +233,13 @@ export class CloudControlProvider implements ResourceProvider {
    */
   readonly asgDeleteDelegates = new Map<string | undefined, ResourceProvider>();
 
+  /**
+   * Builds the AgentCore client a create's copied-tag reconcile goes through
+   * (go-to-k/cdkd#7969), pinned to the new resource's ARN region. A field so
+   * a test can answer it.
+   */
+  copiedTagClientIn: CopiedTagClientFactory = agentCoreClientIn;
+
   constructor() {
     const awsClients = getAwsClients();
     this.cloudControlClient = awsClients.cloudControl;
@@ -249,6 +262,46 @@ export class CloudControlProvider implements ResourceProvider {
     mask: MaskerFn
   ): Promise<ResourceCreateResult> {
     return createInIdLogScope.call(this, logicalId, resourceType, properties, idLog, mask);
+  }
+
+  reconcileCopiedNestedTagsAfterCcCreate(
+    logicalId: string,
+    resourceType: string,
+    physicalId: string,
+    attributes: Record<string, unknown>,
+    properties: Record<string, unknown>,
+    mask: MaskerFn
+  ): Promise<void> {
+    return reconcileCopiedNestedTagsAfterCcCreate.call(
+      this,
+      logicalId,
+      resourceType,
+      physicalId,
+      attributes,
+      properties,
+      mask
+    );
+  }
+
+  failCopiedTagReconcile(
+    error: unknown,
+    logicalId: string,
+    resourceType: string,
+    physicalId: string,
+    properties: Record<string, unknown>,
+    region: string | undefined,
+    mask: MaskerFn
+  ): Promise<Error> {
+    return failCopiedTagReconcile.call(
+      this,
+      error,
+      logicalId,
+      resourceType,
+      physicalId,
+      properties,
+      region,
+      mask
+    );
   }
 
   cleanupFailedCreateRemnant(

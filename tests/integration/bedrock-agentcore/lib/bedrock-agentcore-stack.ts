@@ -4,6 +4,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'node:url';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as bedrockagentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as agentcore from '@aws-cdk/aws-bedrock-agentcore-alpha';
 
@@ -56,7 +57,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * PrivateEndpointOverrides ManagedVpcResource with Tags; its runtime must
  * end the create holding no user tag (see the construct below).
  *
- * covers: AWS::BedrockAgentCore::Runtime
+ * Issue #7969: CopyTagsGateway is the Cloud Control-routed twin, a gateway
+ * with no top-level Tags whose JWT authorizer's PrivateEndpoint
+ * ManagedVpcResource carries Tags; it must also end the create holding no
+ * user tag.
+ *
+ * covers: AWS::BedrockAgentCore::Runtime, AWS::BedrockAgentCore::Gateway
  */
 export class BedrockAgentcoreStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -192,6 +198,39 @@ export class BedrockAgentcoreStack extends cdk.Stack {
         },
       ]
     );
+
+    // Issue #7969: the gateway twin of CopyTagsRuntime. AWS::BedrockAgentCore::Gateway
+    // has no SDK provider, so Cloud Control creates it, and Cloud Control's
+    // CreateGateway carries no tags when the template has no top-level Tags:
+    // AWS copies the nested ManagedVpcResource.Tags onto the gateway, where
+    // CloudFormation's (whose request carries aws:cloudformation:* tags) holds
+    // none (measured us-east-1). verify.sh asserts cdkd's holds none either.
+    // The discovery URL's Cognito host resolves publicly and is reached
+    // through the auth VPC's NAT, as for the runtimes. Same in both phases.
+    const copyTagsGatewayRole = new iam.Role(this, 'CopyTagsGatewayRole', {
+      assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com'),
+    });
+    const copyTagsGateway = new bedrockagentcore.CfnGateway(this, 'CopyTagsGateway', {
+      name: 'cdkd-test-copy-tags-gateway',
+      authorizerType: 'CUSTOM_JWT',
+      protocolType: 'MCP',
+      roleArn: copyTagsGatewayRole.roleArn,
+    });
+    copyTagsGateway.node.addDependency(authVpc);
+    copyTagsGateway.addPropertyOverride('AuthorizerConfiguration', {
+      CustomJWTAuthorizer: {
+        DiscoveryUrl: `https://cognito-idp.${this.region}.amazonaws.com/${authPool.userPoolId}/.well-known/openid-configuration`,
+        AllowedClients: ['cdkd-integ-client'],
+        PrivateEndpoint: {
+          ManagedVpcResource: {
+            VpcIdentifier: authVpc.vpcId,
+            SubnetIds: authVpc.privateSubnets.map((s) => s.subnetId),
+            EndpointIpAddressType: 'IPV4',
+            Tags: { 'cdkd-7969': 'copied' },
+          },
+        },
+      },
+    });
 
     // Option 2: Docker Asset (ECR source) - builds and pushes Docker image
     const dockerArtifact = agentcore.AgentRuntimeArtifact.fromAsset(

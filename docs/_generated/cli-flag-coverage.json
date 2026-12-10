@@ -3818,6 +3818,7 @@
     "--game-server-group-name",
     "--gateway",
     "--gateway-id",
+    "--gateway-identifier",
     "--global-cluster-identifier",
     "--global-secondary-index-updates",
     "--graph-identifier",

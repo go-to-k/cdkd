@@ -8003,6 +8003,7 @@
         "appsync",
         "batch",
         "batch-jobdefinition-ref",
+        "bedrock-agentcore",
         "budgets-action",
         "cc-api-fallback",
         "cc-getatt-readback",
@@ -8184,6 +8185,9 @@
           "l2"
         ],
         "batch-jobdefinition-ref": [
+          "l2"
+        ],
+        "bedrock-agentcore": [
           "l2"
         ],
         "budgets-action": [
@@ -13696,6 +13700,7 @@
     "AWS::Batch::ComputeEnvironment",
     "AWS::Batch::JobDefinition",
     "AWS::Bedrock::AutomatedReasoningPolicy",
+    "AWS::BedrockAgentCore::Gateway",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
     "AWS::CloudFormation::CustomResource",
