@@ -286,6 +286,7 @@ while IFS='|' read -r CC_LID CC_KEY CC_SPELLED CC_HELD; do
     '.resources[$l] | "\(.provisionedBy // "sdk")|\(.properties[$k] // "")|\(.observedProperties[$k] // "")"' "${CC_STATE}")
   if [ "${CC_SEEN}" != "cc-api|${CC_SPELLED}|${CC_HELD}" ]; then
     echo "FAIL: ${CC_LID} records '${CC_SEEN}', expected 'cc-api|${CC_SPELLED}|${CC_HELD}' (issue #7985 premise)" >&2
+    rm -f "${CC_STATE}"
     exit 1
   fi
 done <<<"${CC_CIDRS}"

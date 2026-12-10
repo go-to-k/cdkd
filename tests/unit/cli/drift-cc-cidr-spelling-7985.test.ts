@@ -175,6 +175,17 @@ describe.each([
   });
 });
 
+it('EC2Provider SecurityGroupIngress: the undeclared owner strip and the CIDR alignment both apply', async () => {
+  const provider = new EC2Provider() as ResourceProvider;
+  const type = 'AWS::EC2::SecurityGroupIngress';
+  const baseline = { CidrIp: '10.40.0.5/16', SourceSecurityGroupOwnerId: '123456789012' };
+  const same = await provider.canonicalizeDriftPair!(type, baseline, { CidrIp: '10.40.0.0/16' }, {});
+  expect(same.baseline).toEqual({ CidrIp: '10.40.0.5/16' });
+  expect(calculateResourceDrift(same.baseline, same.aws)).toEqual([]);
+  const moved = await provider.canonicalizeDriftPair!(type, baseline, { CidrIp: '10.41.0.0/16' }, {});
+  expect(calculateResourceDrift(moved.baseline, moved.aws).map((d) => d.path)).toEqual(['CidrIp']);
+});
+
 // ---- end to end: `cdkd drift` over a record with no observed baseline
 
 let live: Record<string, unknown> = {};
