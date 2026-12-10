@@ -480,6 +480,10 @@ export async function updateSecurityGroupIngress(
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
+      // go-to-k/cdkd#8001: the old rule was revoked above, before the new one
+      // was authorized, so a rollback reverses it delete-new-first. Not when a
+      // surviving record kept the old rule: nothing was deleted then.
+      ...(keptFor === undefined && { oldDeletedBeforeCreate: true as const }),
       ...(createResult.attributes && { attributes: createResult.attributes }),
       // Forward the re-create's narrowing (issue #1633). This arm is the one
       // the phantom drift is actually reachable through today — a malformed

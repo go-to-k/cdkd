@@ -540,6 +540,9 @@ export async function updateRoute(
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
+      // go-to-k/cdkd#8001: the old route was deleted above, before the
+      // create, so a rollback reverses it delete-new-first.
+      oldDeletedBeforeCreate: true,
       ...(createResult.attributes && { attributes: createResult.attributes }),
       // Forwarded, not re-derived: the re-create above is the call that
       // narrowed, and this is the path the phantom drift actually reached

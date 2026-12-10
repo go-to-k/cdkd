@@ -3964,7 +3964,10 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
   // deleting the new resource first, so the completed UPDATE says which order
   // the forward ran in.
   describe('journals oldDeletedBeforeCreate on a completed UPDATE (go-to-k/cdkd#4690)', () => {
-    async function completedB(shape: 'delete-first' | 'create-first' | 'in-place', reuse = false) {
+    async function completedB(
+      shape: 'delete-first' | 'create-first' | 'in-place' | 'provider-delete-first' | 'provider-replaced',
+      reuse = false
+    ) {
       const changeB = {
         logicalId: 'B',
         changeType: 'UPDATE',
@@ -4024,6 +4027,14 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         provider.update.mockResolvedValue({ physicalId: 'b-old', wasReplaced: false });
       } else if (shape === 'delete-first') {
         unsupported();
+      } else if (shape === 'provider-delete-first' || shape === 'provider-replaced') {
+        // go-to-k/cdkd#8001: the provider replaced the resource inside its own
+        // update() (an SNS subscription's filter policy and scope together).
+        provider.update.mockResolvedValue({
+          physicalId: 'phys-B',
+          wasReplaced: true,
+          ...(shape === 'provider-delete-first' && { oldDeletedBeforeCreate: true }),
+        });
       }
       provider.delete.mockClear();
       await expect(engine.deploy(stackName, tmpl)).rejects.toThrow();
@@ -4052,6 +4063,20 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
 
     it('records false for an in-place update', async () => {
       expect((await completedB('in-place')).op).toHaveProperty('oldDeletedBeforeCreate', false);
+    });
+
+    it('records true for a replacement the provider ran delete-first inside update() (go-to-k/cdkd#8001)', async () => {
+      const { op, deleted } = await completedB('provider-delete-first');
+      // The engine deleted nothing itself: the provider did, inside update().
+      expect(deleted).toEqual([]);
+      expect(op.physicalId).toBe('phys-B');
+      expect(op.oldDeletedBeforeCreate).toBe(true);
+    });
+
+    it('records false for a replacement the provider ran without reporting delete-first', async () => {
+      const { op } = await completedB('provider-replaced');
+      expect(op.physicalId).toBe('phys-B');
+      expect(op).toHaveProperty('oldDeletedBeforeCreate', false);
     });
 
     // `--replace`'s delete-first fallback: the create-first attempt collides

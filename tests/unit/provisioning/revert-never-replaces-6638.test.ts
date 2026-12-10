@@ -205,6 +205,8 @@ describe('AWS::SNS::Subscription', () => {
     expect(sent(UnsubscribeCommand)).toHaveLength(1);
     expect(sent(SubscribeCommand)).toHaveLength(1);
     expect(result).toMatchObject({ physicalId: NEW_SUB_ARN, wasReplaced: true });
+    // go-to-k/cdkd#8001: unsubscribed first, so the rollback must reverse it delete-new-first.
+    expect(result).toHaveProperty('oldDeletedBeforeCreate', true);
   });
 
   it('revert still updates a mutable attribute in place', async () => {
@@ -310,6 +312,8 @@ describe('AWS::CertificateManager::Certificate', () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(del).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ physicalId: NEW_ARN, wasReplaced: true });
+    // go-to-k/cdkd#8001: created first, so no delete-first reversal.
+    expect(result).not.toHaveProperty('oldDeletedBeforeCreate');
   });
 });
 
@@ -395,6 +399,8 @@ describe('AWS::EC2::SecurityGroupIngress', () => {
     expect(sent(RevokeSecurityGroupIngressCommand)).toHaveLength(1);
     expect(sent(AuthorizeSecurityGroupIngressCommand)).toHaveLength(1);
     expect(result).toMatchObject({ wasReplaced: true, attributes: { Id: NEW_RULE_ID } });
+    // go-to-k/cdkd#8001: revoked before the new rule was authorized.
+    expect(result).toHaveProperty('oldDeletedBeforeCreate', true);
   });
 });
 
@@ -463,6 +469,8 @@ describe('AWS::ApiGateway::Resource', () => {
     expect(sent(CreateResourceCommand)).toHaveLength(1);
     expect(sent(DeleteResourceCommand)).toHaveLength(1);
     expect(result).toMatchObject({ physicalId: 'new001', wasReplaced: true });
+    // go-to-k/cdkd#8001: created first, so no delete-first reversal.
+    expect(result).not.toHaveProperty('oldDeletedBeforeCreate');
   });
 });
 
@@ -493,6 +501,8 @@ describe('AWS::EC2::Route', () => {
     expect(sent(DeleteRouteCommand)).toHaveLength(1);
     expect(sent(CreateRouteCommand)).toHaveLength(1);
     expect(result).toMatchObject({ physicalId: 'rtb-1|10.2.0.0/16', wasReplaced: true });
+    // go-to-k/cdkd#8001: the recorded route was deleted before the create.
+    expect(result).toHaveProperty('oldDeletedBeforeCreate', true);
   });
 });
 

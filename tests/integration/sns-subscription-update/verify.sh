@@ -30,10 +30,15 @@
 #     replacement the provider makes (#6509); `--fail-on=destructive` must
 #     fail; the deploy re-creates the subscription (new ARN) with kind=c and
 #     the MessageBody scope.
-#   Phase 2r (filter-c + fail-after, before 2c): the same re-create in a deploy
-#     that a later resource fails (#6731). The rollback's Subscribe returns the
-#     live new subscription, so it is adopted: state must record its policy c,
-#     and a redeploy of the 2b template must clear it.
+#   Phase 2s (filter-c + fail-after, after 2): the policy-and-scope re-create
+#     in a deploy a later resource fails (go-to-k/cdkd#8001). The provider
+#     unsubscribed first, so the rollback deletes the new subscription first and
+#     re-creates phase 2's (policy b on the attributes); re-creating first
+#     collided and the rollback failed.
+#   Phase 2r (filter-c + fail-after, before 2c): the same from 2b's state. The
+#     rollback restores 2b's subscription (no policy), state records none, and
+#     drift is clean. Before #8001 the rollback adopted the new subscription
+#     with policy c (#6731).
 #   Phase 2e (go-to-k/cdkd#7677): 2c's MessageBody filter dropped again, then
 #     a policy with NO scope (filter-d) added: both in place, and the policy
 #     must filter the message ATTRIBUTES (before the fix SNS applied it under
@@ -430,6 +435,63 @@ if [ "$(state_sub_physical_id)" != "${SUB_ARN_1}" ] \
 fi
 echo "    OK: ${SUB_ARN_1} kept; RawMessageDelivery=true, FilterPolicy kind=b; state in sync"
 
+# --- Phase 2s: a policy-and-scope replacement rolled back (go-to-k/cdkd#8001) --
+# From phase 2 (policy b on the message attributes), policy c on the message
+# body needs both attributes at once, which the provider does by unsubscribing
+# and subscribing again (DELETE first). The deploy then fails on Breaker. The
+# rollback must delete the NEW subscription first and re-create the old one:
+# re-creating it first is refused ("Subscription already exists with different
+# attributes"), which left the new filter live and the rollback failed.
+echo "==> Phase 2s: policy b -> c with the scope moved to the body, in a deploy that fails (rollback restores b)"
+FAIL_LOG_2S="$(mktemp)"
+FAIL_RC_2S=0
+CDKD_TEST_UPDATE=raw-delivery,filter-b,filter-c,fail-after node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes </dev/null >"${FAIL_LOG_2S}" 2>&1 || FAIL_RC_2S=$?
+FAIL_TEXT_2S=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${FAIL_LOG_2S}")
+rm -f "${FAIL_LOG_2S}"
+if [ "${FAIL_RC_2S}" -eq 0 ] || ! grep -qF 'Failed to create SSM parameter Breaker' <<<"${FAIL_TEXT_2S}"; then
+  echo "FAIL: phase 2s premise: the deploy did not fail on Breaker (rc ${FAIL_RC_2S})" >&2
+  printf '%s\n' "${FAIL_TEXT_2S}" >&2
+  exit 1
+fi
+# Sentinel: the subscription was replaced at all, whatever the rollback did.
+if ! grep -qF 'Resource StandaloneSubscription was replaced' <<<"${FAIL_TEXT_2S}"; then
+  echo "FAIL: phase 2s premise: no replacement line for StandaloneSubscription (wording drift?)" >&2
+  printf '%s\n' "${FAIL_TEXT_2S}" >&2
+  exit 1
+fi
+if grep -qF 'Rollback failed for StandaloneSubscription' <<<"${FAIL_TEXT_2S}" \
+  || ! grep -qE 'Reversing replacement of StandaloneSubscription .*deleting the new resource and re-creating the old one' <<<"${FAIL_TEXT_2S}"; then
+  echo "FAIL: phase 2s: the rollback did not reverse the replacement delete-new-first (#8001)" >&2
+  printf '%s\n' "${FAIL_TEXT_2S}" | grep -E 'StandaloneSubscription' >&2 || true
+  exit 1
+fi
+assert_exactly_one_subscription "phase 2s"
+SUB_ARN_2S=$(sub_arn)
+SCOPE_2S=$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${SUB_ARN_2S}" \
+  --query 'Attributes.FilterPolicyScope' --output text)
+if [ "$(filter_policy_of "${SUB_ARN_2S}")" != '{"kind":["b"]}' ] \
+  || { [ "${SCOPE_2S}" != "MessageAttributes" ] && [ "${SCOPE_2S}" != "None" ]; } \
+  || [ "$(raw_delivery_of "${SUB_ARN_2S}")" != "true" ]; then
+  echo "FAIL: phase 2s: the rollback left policy '$(filter_policy_of "${SUB_ARN_2S}")' / scope '${SCOPE_2S}', expected phase 2's kind=b on the message attributes" >&2
+  exit 1
+fi
+if [ "$(state_sub_physical_id)" != "${SUB_ARN_2S}" ]; then
+  echo "FAIL: phase 2s: state physicalId does not name the live ${SUB_ARN_2S}" >&2
+  exit 1
+fi
+DRIFT_RC_2S=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >/dev/null 2>&1 || DRIFT_RC_2S=$?
+if [ "${DRIFT_RC_2S}" -ne 0 ]; then
+  echo "FAIL: phase 2s: cdkd drift exited ${DRIFT_RC_2S} after the rollback (expected 0)" >&2
+  exit 1
+fi
+echo "    OK: the rollback deleted the new subscription first and re-created ${SUB_ARN_2S} with policy b; drift clean"
+# The re-create minted a new ARN; the later phases read this one.
+SUB_ARN_1="${SUB_ARN_2S}"
+
 # --- Phase 2a: a scope-only edit ---------------------------------------------
 echo "==> Phase 2a: FilterPolicyScope MessageAttributes -> MessageBody (in place)"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -526,40 +588,47 @@ fi
 echo "    OK: FilterPolicy, RedrivePolicy and DeliveryPolicy cleared on ${SUB_ARN_1}; RawMessageDelivery still true"
 SUB_ARN_2="${SUB_ARN_1}"
 
-# --- Phase 2r: the same re-create in a deploy that then fails (#6731) --------
+# --- Phase 2r: the same re-create in a deploy that then fails (#6731, #8001) --
 # The provider re-creates the subscription (delete, then Subscribe with policy
-# c on the message body), then Breaker fails the deploy. The rollback's
-# re-create of the old subscription is a Subscribe for the same topic,
-# protocol and endpoint, which SNS answers with the LIVE new subscription, so
-# the rollback adopts it. State must then describe what AWS holds (policy c),
-# so the next deploy of the 2b template clears it; before the fix state kept
-# 2b's record, that deploy diffed no change, and the filter stayed on.
-echo "==> Phase 2r: the 2c change in a deploy that fails after the re-create (rollback adopts the live subscription)"
+# c on the message body), then Breaker fails the deploy. The rollback deletes
+# the new subscription first and re-creates 2b's, so AWS and state both hold no
+# policy afterwards.
+echo "==> Phase 2r: the 2c change in a deploy that fails after the re-create (rollback restores the 2b subscription)"
 FAIL_LOG_2R="$(mktemp)"
 FAIL_RC_2R=0
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c,fail-after node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes </dev/null >"${FAIL_LOG_2R}" 2>&1 || FAIL_RC_2R=$?
-if [ "${FAIL_RC_2R}" -eq 0 ] || ! grep -qF 'Failed to create SSM parameter Breaker' "${FAIL_LOG_2R}"; then
-  echo "FAIL: phase 2r premise: the deploy did not fail on Breaker (rc ${FAIL_RC_2R})" >&2
-  cat "${FAIL_LOG_2R}" >&2
-  exit 1
-fi
-# PREMISE: the rollback adopted the live new subscription (the arm under test).
-if ! grep -qF 'StandaloneSubscription adopted the live resource' "${FAIL_LOG_2R}"; then
-  # Sentinel: the subscription's replacement line, present whatever the rollback did.
-  grep -qF 'Resource StandaloneSubscription was replaced' "${FAIL_LOG_2R}" \
-    || { echo "FAIL: phase 2r premise: no replacement line for StandaloneSubscription (wording drift?)" >&2; cat "${FAIL_LOG_2R}" >&2; exit 1; }
-  echo "FAIL: phase 2r premise: the rollback did not adopt the live subscription, so this run does not reach #6731" >&2
-  cat "${FAIL_LOG_2R}" >&2
-  exit 1
-fi
+FAIL_TEXT_2R=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${FAIL_LOG_2R}")
 rm -f "${FAIL_LOG_2R}"
+if [ "${FAIL_RC_2R}" -eq 0 ] || ! grep -qF 'Failed to create SSM parameter Breaker' <<<"${FAIL_TEXT_2R}"; then
+  echo "FAIL: phase 2r premise: the deploy did not fail on Breaker (rc ${FAIL_RC_2R})" >&2
+  printf '%s\n' "${FAIL_TEXT_2R}" >&2
+  exit 1
+fi
+# Sentinel: the subscription's replacement line, present whatever the rollback did.
+grep -qF 'Resource StandaloneSubscription was replaced' <<<"${FAIL_TEXT_2R}" \
+  || { echo "FAIL: phase 2r premise: no replacement line for StandaloneSubscription (wording drift?)" >&2; printf '%s\n' "${FAIL_TEXT_2R}" >&2; exit 1; }
+# go-to-k/cdkd#8001: the provider unsubscribed first, so the rollback deletes the
+# new subscription first and re-creates 2b's (no policy). Before #8001 it
+# re-created first, and SNS answered with the LIVE new subscription, which the
+# rollback adopted with the failed deploy's policy c (#6731).
+if grep -qF 'Rollback failed for StandaloneSubscription' <<<"${FAIL_TEXT_2R}" \
+  || ! grep -qE 'Reversing replacement of StandaloneSubscription .*deleting the new resource and re-creating the old one' <<<"${FAIL_TEXT_2R}"; then
+  echo "FAIL: phase 2r: the rollback did not reverse the replacement delete-new-first (#8001)" >&2
+  printf '%s\n' "${FAIL_TEXT_2R}" | grep -E 'StandaloneSubscription' >&2 || true
+  exit 1
+fi
 assert_exactly_one_subscription "phase 2r"
 SUB_ARN_2R=$(sub_arn)
-if [ "$(filter_policy_of "${SUB_ARN_2R}")" != '{"kind":["c"]}' ]; then
-  echo "FAIL: phase 2r premise: the adopted subscription does not carry the failed deploy's policy c" >&2
+FILTER_2R=$(filter_policy_of "${SUB_ARN_2R}")
+if [ "${FILTER_2R}" != "None" ] && [ -n "${FILTER_2R}" ]; then
+  echo "FAIL: phase 2r: the rollback left FilterPolicy '${FILTER_2R}', expected 2b's none" >&2
+  exit 1
+fi
+if [ "$(raw_delivery_of "${SUB_ARN_2R}")" != "true" ]; then
+  echo "FAIL: phase 2r: RawMessageDelivery changed, expected the untouched 'true'" >&2
   exit 1
 fi
 STATE_FILTER_2R=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c --arg t "${SUB_TYPE}" \
@@ -567,35 +636,21 @@ STATE_FILTER_2R=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c --arg 
   echo "FAIL: phase 2r: state.json unreadable" >&2
   exit 1
 }
-if [ "${STATE_FILTER_2R}" != '{"kind":["c"]}' ]; then
-  echo "FAIL: phase 2r: state records FilterPolicy ${STATE_FILTER_2R} while AWS holds kind=c, so the next deploy cannot see the difference (#6731)" >&2
+if [ "${STATE_FILTER_2R}" != 'null' ]; then
+  echo "FAIL: phase 2r: state records FilterPolicy ${STATE_FILTER_2R}, expected none after the rollback" >&2
   exit 1
 fi
 if [ "$(state_sub_physical_id)" != "${SUB_ARN_2R}" ]; then
   echo "FAIL: phase 2r: state physicalId does not name the live ${SUB_ARN_2R}" >&2
   exit 1
 fi
-CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" \
-  --yes
-assert_exactly_one_subscription "phase 2r (redeploy)"
-FILTER_2R=$(filter_policy_of "$(sub_arn)")
-if [ "${FILTER_2R}" != "None" ] && [ -n "${FILTER_2R}" ]; then
-  echo "FAIL: phase 2r: the redeploy of the 2b template left FilterPolicy '${FILTER_2R}' on (#6731)" >&2
-  exit 1
-fi
-if [ "$(raw_delivery_of "$(sub_arn)")" != "true" ]; then
-  echo "FAIL: phase 2r: RawMessageDelivery changed, expected the untouched 'true'" >&2
-  exit 1
-fi
 DRIFT_RC_2R=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >/dev/null 2>&1 || DRIFT_RC_2R=$?
 if [ "${DRIFT_RC_2R}" -ne 0 ]; then
-  echo "FAIL: phase 2r: cdkd drift exited ${DRIFT_RC_2R} after the redeploy (expected 0, no drift)" >&2
+  echo "FAIL: phase 2r: cdkd drift exited ${DRIFT_RC_2R} after the rollback (expected 0, no drift)" >&2
   exit 1
 fi
-echo "    OK: the rollback adopted ${SUB_ARN_2R} and recorded its policy; the redeploy cleared it; drift clean"
+echo "    OK: the rollback deleted the new subscription first and restored ${SUB_ARN_2R} with no policy; drift clean"
 # 2c reads the subscription the arm left.
 SUB_ARN_1=$(sub_arn)
 

@@ -153,6 +153,17 @@ interface ResourceUpdateResultBase extends EffectivePropertiesResult, NoEchoAttr
    * retires the old resource itself.
    */
   oldPhysicalIdLeftForCleanup?: true;
+  /**
+   * go-to-k/cdkd#8001: the provider replaced the resource inside `update()`
+   * (`wasReplaced`) by deleting the OLD one BEFORE it created the new one.
+   * The engine journals it as `oldDeletedBeforeCreate`, so a rollback
+   * reverses it delete-new-first (go-to-k/cdkd#4690): re-creating the old
+   * one first collides with the new one wherever the two share an identity
+   * (an SNS subscription's topic + protocol + endpoint). Every provider whose
+   * `update()` deletes before it creates must set it;
+   * `provider-delete-first-replacement.test.ts` lists them.
+   */
+  oldDeletedBeforeCreate?: true;
 }
 
 /**
