@@ -59,7 +59,7 @@ export const REQUIRED_MEMBERS_ONLY = 'required-members-only';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBERS_ONLY;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 20;
+export const MAX_NESTED_UNMEASURED = 10;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
 export const MAX_NESTED_REQUIRED_ONLY = 170;
@@ -286,7 +286,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*': REQUIRED_MEMBERS_ONLY,
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint': '#7683',
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint.ManagedVpcResource': '#7683',
-    'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint.ManagedVpcResource.Tags': UNMEASURED_NESTED,
+    'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint.ManagedVpcResource.Tags': '#7967',
     'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.*.PrivateEndpoint.SelfManagedLatticeResource': REQUIRED_MEMBERS_ONLY,
     'CapacityProviderConfiguration': '#7855',
     'CapacityProviderConfiguration.OperatingSystemConfiguration': '#7855',
@@ -791,11 +791,11 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'ConnectionInput.AuthenticationConfiguration': '#7683',
     'ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials': '#7683',
     'ConnectionInput.AuthenticationConfiguration.CustomAuthenticationCredentials': '#7683',
-    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties': UNMEASURED_NESTED,
-    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties': UNMEASURED_NESTED,
-    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2ClientApplication': UNMEASURED_NESTED,
-    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials': UNMEASURED_NESTED,
-    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.TokenUrlParametersMap': UNMEASURED_NESTED,
+    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties': '#7683',
+    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties': '#7683',
+    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2ClientApplication': '#7683',
+    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials': '#7683',
+    'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.TokenUrlParametersMap': '#7683',
     'ConnectionInput.ConnectionProperties': '#7683',
     'ConnectionInput.PhysicalConnectionRequirements': '#7683',
     'ConnectionInput.PythonProperties': '#7683',
@@ -820,7 +820,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::Glue::Database': {
     'DatabaseInput': '#7683',
     'DatabaseInput.CreateTableDefaultPermissions.*': '#7683',
-    'DatabaseInput.FederatedDatabase': UNMEASURED_NESTED,
+    'DatabaseInput.FederatedDatabase': '#7683',
     'DatabaseInput.Parameters': '#7683',
     'DatabaseInput.TargetDatabase': '#7683',
   },
@@ -1363,8 +1363,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Target.EcsParameters.Tags.*': '#7683',
     'Target.EventBridgeParameters': REQUIRED_MEMBERS_ONLY,
     'Target.EventBridgePutEventsV2Parameters': REQUIRED_MEMBERS_ONLY,
-    'Target.EventBridgePutRawEventsParameters': UNMEASURED_NESTED,
-    'Target.EventBridgePutRawEventsParameters.Metadata': UNMEASURED_NESTED,
+    'Target.EventBridgePutRawEventsParameters': '#7683',
+    'Target.EventBridgePutRawEventsParameters.Metadata': '#7683',
     'Target.KinesisParameters': REQUIRED_MEMBERS_ONLY,
     'Target.RetryPolicy': '#7683',
     'Target.SageMakerPipelineParameters': '#7683',
@@ -1487,7 +1487,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Rules.*.Statement.ManagedRuleGroupStatement.ScopeDownStatement': '#7683',
     'Rules.*.Statement.ManagedRuleGroupStatement.ScopeDownStatement.NotStatement': '#7683',
     'Rules.*.Statement.ManagedRuleGroupStatement.ScopeDownStatement.NotStatement.Statement': '#7683',
-    'Rules.*.Statement.ManagedRuleGroupStatement.ScopeDownStatement.NotStatement.Statement.RuleGroupReferenceStatement': UNMEASURED_NESTED,
+    'Rules.*.Statement.ManagedRuleGroupStatement.ScopeDownStatement.NotStatement.Statement.RuleGroupReferenceStatement': '#7683',
     'Rules.*.Statement.OrStatement': '#7683',
     'Rules.*.Statement.OrStatement.Statements.*': '#7683',
     'Rules.*.Statement.OrStatement.Statements.*.ByteMatchStatement': '#7683',
