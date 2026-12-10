@@ -50,6 +50,32 @@ apply to every resource.
 
 A `null` value removes the variable from the container environment.
 
+### Taking a value from your environment
+
+A value can take part or all of itself from cdkd's own environment with
+`${NAME}`. The file can then be committed while a credential stays in your
+shell, a CI secret or a `.env` file you load yourself:
+
+```json
+{
+  "app": {
+    "DB_HOST": "host.docker.internal",
+    "DB_PASSWORD": "${DB_PASSWORD}",
+    "DATABASE_URL": "postgres://app:${DB_PASSWORD}@host.docker.internal:5432/app"
+  }
+}
+```
+
+```bash
+DB_PASSWORD=... cdkd local run-task MyStack/TaskDef --from-cfn-stack --env-vars env-vars.json
+```
+
+- A reference to a variable that is not set stops the command before any
+  container starts. The error names the variable, never a value.
+- A filled value is passed to the container the way a secret is, off the
+  `docker run` command line.
+- `$${NAME}` passes the literal text `${NAME}`. Any other `$` is literal.
+
 Under `--aws-emulator`, the value `"real-aws"` on an
 `AWS_ENDPOINT_URL_<SERVICE>` variable keeps that service on real AWS while
 everything else goes to the emulator; without the flag it is a no-op, so one

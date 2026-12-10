@@ -1,3 +1,4 @@
+import { envVarsExpandedKeys } from 'cdk-local/internal';
 import { displayIdent, safeMsg } from '../display-safe.js';
 import { getLogger } from '../logger.js';
 import { defineOwnKey } from '../own-keys.js';
@@ -44,6 +45,13 @@ import { getDockerCmd } from './spawn.js';
  * the container silently receives the HOST's value for that var (issue #2183)
  * -- e.g. the host's `HTTPS_PROXY` credential, or a macOS `PATH` inside a
  * Linux image. Dropping the flag is what makes "not forwarded" literally true.
+ *
+ * An `--env-vars` value a `${NAME}` reference filled from cdkd's own
+ * environment (cdk-local's `envVarsExpandedKeys`) is usually a credential, so
+ * it is sensitive too without the caller listing it (go-to-k/cdkd#7993). One
+ * that could not take the value-less form (a docker-client, malformed or
+ * win32-ambiguous name) stays `-e KEY=value` rather than being dropped: the
+ * user asked for it, and that is where it was before.
  */
 export function partitionSensitiveEnv(
   env: Record<string, string>,
@@ -56,8 +64,15 @@ export function partitionSensitiveEnv(
   const collisions: string[] = [];
   const names = platform === 'win32' ? new Win32EnvNames(Object.keys(process.env)) : undefined;
   const ambiguous: string[] = [];
+  const expandedKeys = envVarsExpandedKeys();
   for (const [k, v] of Object.entries(env)) {
-    if (!sensitiveKeys.has(k)) {
+    const filled =
+      !sensitiveKeys.has(k) &&
+      expandedKeys.has(k) &&
+      !isMalformedEnvKey(k) &&
+      !isDockerClientEnvKey(k) &&
+      !names?.lookup(k).ambiguous;
+    if (!sensitiveKeys.has(k) && !filled) {
       flags.push('-e', `${k}=${v}`);
       continue;
     }

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   containsDynamicReference,
+  envVarsExpandedKeys,
   firstUsableRegion,
   resolveDynamicReferencesInEnv,
 } from 'cdk-local/internal';
@@ -196,6 +197,11 @@ export async function runEcsTask(
         ),
         ...(c.resolvedDynamicReferenceKeys ?? []),
         ...dynamicReferenceEnvKeys(c, options.envOverrides),
+        // An `--env-vars` value a `${NAME}` reference filled from cdkd's own
+        // environment (go-to-k/cdkd#7993).
+        ...overriddenEnvKeys(options.envOverrides, c.name).filter((n) =>
+          envVarsExpandedKeys().has(n)
+        ),
       ].filter((n) => !isMalformedEnvKey(n) && !isDockerClientEnvKey(n)),
       `Container ${displayIdent(c.name)}`
     );
