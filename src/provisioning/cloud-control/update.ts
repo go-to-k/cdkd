@@ -480,9 +480,9 @@ export async function updateInIdLogScope(
       // over a nested read-only member would not name the cause.
       if (readOnlyPaths === undefined) {
         this.logger.warn(
-          `Could not resolve the read-only properties of ${displaySafe(resourceType, { asciiOnly: true })} ` +
+          safeMsg`Could not resolve the read-only properties of ${resourceType} ` +
             `(cloudformation:DescribeType failed and cdkd's bundled schema snapshot lacks the type), ` +
-            `so no nested read-only member is carried into the update of ${displaySafe(logicalId, { asciiOnly: true })}. ` +
+            safeMsg`so no nested read-only member is carried into the update of ${logicalId}. ` +
             `If Cloud Control refuses it over a read-only property, re-run once DescribeType succeeds.`
         );
       }

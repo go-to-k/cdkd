@@ -3769,7 +3769,9 @@ describe('CloudControlProvider update: a nested read-only member (go-to-k/cdkd#6
     ]);
   });
 
-  it('carries nothing when the read-only schema cannot be resolved', async () => {
+  // go-to-k/cdkd#8009: a failed lookup used to carry nothing, and Cloud
+  // Control refused the update; the bundled read-only snapshot now answers.
+  it('carries the live member from the bundled snapshot when the read-only schema cannot be resolved', async () => {
     mockCloudFormationSend.mockRejectedValue(
       Object.assign(new Error('AccessDenied'), { $metadata: { httpStatusCode: 403 } })
     );
@@ -3783,6 +3785,8 @@ describe('CloudControlProvider update: a nested read-only member (go-to-k/cdkd#6
     );
 
     const codeOps = updatePatches()[0]!.filter((op) => op.path === '/Code');
-    expect(codeOps.map((op) => op.value)).toEqual([{ Handler: 'index.handler', Script: 'two' }]);
+    expect(codeOps.map((op) => op.value)).toEqual([
+      { Handler: 'index.handler', Script: 'two', SourceLocationArn: LAYER },
+    ]);
   });
 });
