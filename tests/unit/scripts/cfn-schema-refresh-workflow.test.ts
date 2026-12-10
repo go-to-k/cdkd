@@ -94,6 +94,16 @@ const parsed: any = parseYaml(workflow);
     );
   });
 
+  // go-to-k/cdkd#8009: the read-only capture is written by the same task, and
+  // must count as drift and be committed too, or the read-only fallback goes
+  // stale (and the generator refuses the two captures' differing type sets).
+  it('counts the registry read-only capture as drift and commits it', () => {
+    expect(shellOf('Detect drift')).toContain('tests/fixtures/cfn-registry-read-only-paths.json');
+    expect(shellOf('Publish the refresh')).toContain(
+      'tests/fixtures/cfn-registry-read-only-paths.json'
+    );
+  });
+
   // go-to-k/cdkd#7061: the secret-path snapshot the schema redaction
   // invariant reads is refreshed by the same job and counts as drift.
   it('refreshes the registry secret-path snapshot and counts it as drift', () => {
@@ -907,7 +917,7 @@ describe('cfn-schema-refresh workflow (issue #2718)', () => {
       // The same three paths `Publish the refresh` commits, or the probe grades
       // a different tree than the one the PR carries.
       expect(mark).toContain(
-        'regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json)'
+        'regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json)'
       );
       const publish = shellOf('Publish the refresh');
       for (const path of [
@@ -916,6 +926,7 @@ describe('cfn-schema-refresh workflow (issue #2718)', () => {
         'docs/',
         'tests/fixtures/cfn-schemas/',
         'tests/fixtures/cfn-registry-create-only-paths.json',
+        'tests/fixtures/cfn-registry-read-only-paths.json',
         'tests/fixtures/cfn-registry-secret-paths.json',
         'tests/fixtures/cfn-registry-unordered-paths.json',
         'tests/fixtures/cfn-registry-positional-set-paths.json',
@@ -935,7 +946,7 @@ describe('cfn-schema-refresh workflow (issue #2718)', () => {
       // could not fail. What is falsifiable is the probe being INSIDE the arm
       // and running `git status` over the regenerated paths.
       expect(noPublish, 'the clean-tree probe escaped its no-publish guard').toContain(
-        'git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json'
+        'git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json'
       );
       const dirty = guardArm(mark, 'if [ -n "${regen}" ]; then');
       expect(dirty, 'a dirty tree still gets its marking cleared').toContain('exit 0');

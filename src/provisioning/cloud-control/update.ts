@@ -474,6 +474,18 @@ export async function updateInIdLogScope(
         getCreateOnlyPropertyPaths(resourceType),
         getReadOnlyPropertyPaths(resourceType),
       ]);
+      // go-to-k/cdkd#8009: a failed lookup answers from the bundled snapshot,
+      // so `undefined` is a type neither knows (registered after the capture).
+      // Nothing can be carried then; say so, since Cloud Control's refusal
+      // over a nested read-only member would not name the cause.
+      if (readOnlyPaths === undefined) {
+        this.logger.warn(
+          `Could not resolve the read-only properties of ${displaySafe(resourceType, { asciiOnly: true })} ` +
+            `(cloudformation:DescribeType failed and cdkd's bundled schema snapshot lacks the type), ` +
+            `so no nested read-only member is carried into the update of ${displaySafe(logicalId, { asciiOnly: true })}. ` +
+            `If Cloud Control refuses it over a read-only property, re-run once DescribeType succeeds.`
+        );
+      }
       const gaps = [
         ...nestedCreateOnlyGaps(patch, createOnlyPaths),
         ...nestedReadOnlyGaps(

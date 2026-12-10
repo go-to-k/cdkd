@@ -52,6 +52,8 @@ import AdmZip from 'adm-zip';
 // `gen:cfn-schemas-from-zip` task passes. Duplicating the parser in plain JS
 // instead would re-open the two-spellings drift this import exists to close.
 import { parseCreateOnlyPropertyPointers } from '../src/provisioning/create-only-paths.ts';
+// Same reason (go-to-k/cdkd#8009): the read-only snapshot's capture.
+import { parseReadOnlyPropertyPointers } from '../src/provisioning/read-only-paths.ts';
 // Same reason (issue #7944): the nested undeclared-member pre-flight confirms
 // a snapshot hit against the live schema with this function.
 import { extractClosedObjectMembers } from '../src/provisioning/closed-object-members.ts';
@@ -206,6 +208,22 @@ export function extractConditionalCreateOnlyPropertyPaths(schemaJson) {
   /** @type {{conditionalCreateOnlyProperties?: unknown}} */
   const schema = JSON.parse(schemaJson);
   return parseCreateOnlyPropertyPointers(schema.conditionalCreateOnlyProperties).sort(comparePaths);
+}
+
+/**
+ * Extract the per-type read-only property paths as segment arrays after
+ * `/properties/` (go-to-k/cdkd#8009), the source of the offline fallback
+ * `getReadOnlyPropertyPaths` answers when the live `DescribeType` lookup
+ * fails. The live resolver's own parse, sorted like
+ * {@link extractCreateOnlyPropertyPaths}.
+ *
+ * @param {string} schemaJson
+ * @returns {string[][]}
+ */
+export function extractReadOnlyPropertyPaths(schemaJson) {
+  /** @type {{readOnlyProperties?: unknown}} */
+  const schema = JSON.parse(schemaJson);
+  return parseReadOnlyPropertyPointers(schema.readOnlyProperties).sort(comparePaths);
 }
 
 /**

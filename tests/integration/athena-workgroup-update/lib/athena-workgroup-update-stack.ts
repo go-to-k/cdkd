@@ -19,7 +19,10 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  * cannot be updated`).
  *
  * Phase 1 (no env): base configuration. Phase 2 (CDKD_TEST_UPDATE=true): a new
- * output location, cutoff, enforcement flag, description and tags. Phase 3
+ * output location, cutoff, enforcement flag, description and tags. Phase 2b
+ * (also CDKD_TEST_CUTOFF_BUMP=true): a cutoff change while every
+ * `cloudformation:DescribeType` call fails, so the read-only paths come from
+ * cdkd's bundled snapshot (go-to-k/cdkd#8009). Phase 3
  * (also CDKD_TEST_ENGINE=declare): the template declares `EngineVersion`.
  * Phase 4 (CDKD_TEST_UPDATE=true again): the template REMOVES it; Cloud
  * Control still needs the read-only leaf, while CloudFormation resets
@@ -31,6 +34,7 @@ export class AthenaWorkgroupUpdateStack extends cdk.Stack {
     super(scope, id, props);
     const updated = process.env.CDKD_TEST_UPDATE === 'true';
     const declareEngine = process.env.CDKD_TEST_ENGINE === 'declare';
+    const cutoffBump = process.env.CDKD_TEST_CUTOFF_BUMP === 'true';
 
     const results = new s3.Bucket(this, 'ResultsBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -43,7 +47,7 @@ export class AthenaWorkgroupUpdateStack extends cdk.Stack {
       recursiveDeleteOption: true,
       workGroupConfiguration: {
         enforceWorkGroupConfiguration: !updated,
-        bytesScannedCutoffPerQuery: updated ? 20_000_000 : 10_000_000,
+        bytesScannedCutoffPerQuery: cutoffBump ? 30_000_000 : updated ? 20_000_000 : 10_000_000,
         publishCloudWatchMetricsEnabled: false,
         ...(declareEngine
           ? { engineVersion: { selectedEngineVersion: 'Athena engine version 3' } }

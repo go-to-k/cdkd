@@ -621,7 +621,10 @@ template does not set. The snapshot recorded at deploy time holds the whole
 Cloud Control model, so without this a field such as `UpdateTime` changed on
 every out-of-band edit, and `--revert` would send the old value in a patch
 Cloud Control refuses. The schema comes from `cloudformation:DescribeType`,
-read once per type; when it cannot be read, every field is compared.
+read once per type; when it cannot be read, the read-only paths come from
+cdkd's committed snapshot of the public registry schemas
+(`read-only-snapshot.generated.ts`, issue #8009), and only for a type that
+snapshot lacks is every field compared.
 
 A Cloud Control read never returns a write-only property. On a record with no
 deploy-time snapshot, whose template is the baseline, the type's schema

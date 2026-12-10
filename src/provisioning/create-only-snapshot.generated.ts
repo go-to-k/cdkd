@@ -424,6 +424,22 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     [['ProtectedResourceType'], ['RestoreTestingPlanName'], ['RestoreTestingSelectionName']],
   ],
   ['AWS::Backup::TieringConfiguration', [['TieringConfigurationName']]],
+  [
+    'AWS::BackupExternal::Appliance',
+    [
+      ['ApplianceName'],
+      ['EnvironmentType'],
+      ['NetworkConfiguration', 'SubnetGateway'],
+      ['NetworkConfiguration', 'SubnetMask'],
+      ['NodeFaultTolerance'],
+    ],
+  ],
+  ['AWS::BackupExternal::ApplianceNode', [['ApplianceArn'], ['InstanceId']]],
+  [
+    'AWS::BackupExternal::ResourceProvider',
+    [['ApplianceArn'], ['ProviderConfiguration', 'NasShare'], ['ProviderType']],
+  ],
+  ['AWS::BackupExternal::ResourceTarget', [['Arn']]],
   ['AWS::BackupGateway::Hypervisor', [['KmsKeyArn'], ['Tags']]],
   [
     'AWS::Batch::ComputeEnvironment',
@@ -835,6 +851,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::CloudFormation::Stack', [['StackName']]],
   ['AWS::CloudFormation::StackSet', [['PermissionModel'], ['StackSetName']]],
   ['AWS::CloudFormation::TypeActivation', [['LoggingConfig']]],
+  ['AWS::CloudFormation::TypePolicy', [['TypeArn']]],
   ['AWS::CloudFormation::WaitCondition', []],
   ['AWS::CloudFormation::WaitConditionHandle', []],
   ['AWS::CloudFront::AnycastIpList', [['IpCount'], ['Name'], ['Tags']]],
@@ -3281,6 +3298,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   ['AWS::Lambda::Function', [['FunctionName'], ['PackageType'], ['TenancyConfig']]],
+  ['AWS::Lambda::Layer', [['LayerName']]],
   [
     'AWS::Lambda::LayerVersion',
     [
@@ -3863,6 +3881,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::NovaAct::WorkflowDefinition', [['Description'], ['ExportConfig'], ['Name']]],
   ['AWS::Oam::Link', [['LabelTemplate'], ['SinkIdentifier']]],
   ['AWS::Oam::Sink', [['Name']]],
+  ['AWS::ObservabilityAdmin::Connector', [['ConnectorConfiguration'], ['Name'], ['RoleArn']]],
   ['AWS::ObservabilityAdmin::DatasetIntegration', []],
   ['AWS::ObservabilityAdmin::OrganizationCentralizationRule', [['RuleName']]],
   ['AWS::ObservabilityAdmin::OrganizationTelemetryRule', [['Rule', 'AllRegions'], ['RuleName']]],
