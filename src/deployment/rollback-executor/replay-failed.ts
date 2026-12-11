@@ -486,10 +486,8 @@ export async function replayFailedOperationsUnbound(
               op,
               orphanDeleteChecked || ctx.orphanDeleteProven?.has(op) === true
             );
-          // go-to-k/cdkd#8038: the journal's bag in its schema's scalar types, a
-          // copy under the op's masker bags; the journal stays as written.
           const failedCreateDeleteProps = await convertDeleteBag(
-            op.resourceType,
+            op.resourceType, // go-to-k/cdkd#8038: a schema-typed copy; the journal stays as written
             op.attemptedProperties,
             [secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)]
           );
