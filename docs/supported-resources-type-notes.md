@@ -408,6 +408,20 @@ remove the association from the template and deploy, then add it back without
 `SecurityGroupIds`. Changing the list to other security groups updates in
 place.
 
+A rollback that restores a record without `SecurityGroupIds` (the automatic
+rollback, `cdkd rollback`, `--revert-failed`) is not refused: it keeps the
+security groups AWS holds, records them, and warns. The next deploy of a
+template without `SecurityGroupIds` then meets the refusal above. A
+`--revert-failed` revert reads the association back first, since the failed
+update may never have attached them.
+
+A stack deployed by a cdkd release without this refusal may record no
+security groups while AWS still holds them; nothing reports it. Check the
+association's `securityGroupIds` with
+`aws vpc-lattice get-service-network-vpc-association`. If AWS holds any,
+declare them in `SecurityGroupIds` and deploy (the record then matches AWS),
+or remove the association from the template and deploy, then add it back.
+
 ## Related
 
 - [Supported Resources](supported-resources.md): the list of types
