@@ -101,6 +101,7 @@ vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
 }));
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: vi.fn(async () => new Set(['AuthParameters'])),
+  tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async () => new Set(['AuthParameters'])),
   getTopLevelKeysHoldingUnreadableCreateOnly: vi.fn(() => new Set()),
   // An Events connection has no kept-when-omitted key (go-to-k/cdkd#7239).
   getWriteOnlyKeysKeptWhenOmittedOnRevert: vi.fn(() => new Set()),

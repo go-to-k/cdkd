@@ -18,6 +18,13 @@ const denied = (): Promise<never> =>
       $metadata: { httpStatusCode: 403, requestId: 'test-request-id' },
     })
   );
+const throttled = (): Promise<never> =>
+  Promise.reject(
+    Object.assign(new Error('Rate exceeded'), {
+      name: 'ThrottlingException',
+      $metadata: { httpStatusCode: 400, requestId: 'test-request-id' },
+    })
+  );
 const fromSnapshot = (command: { input?: { TypeName?: string } }): Promise<unknown> => {
   const paths = CREATE_ONLY_PATHS_SNAPSHOT.get(command.input?.TypeName ?? '');
   if (paths === undefined) return denied();
@@ -40,6 +47,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
+import { describeTypeRetryDelays } from '../../../src/provisioning/describe-type.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { PropertyChange, StackState } from '../../../src/types/state.js';
 
@@ -578,8 +586,64 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
     });
 
     it('replaces it with the write-only list unknown: a plain Ref needs no write-only answer', async () => {
-      // DescribeType denied: the create-only paths come from the snapshot
-      // (ScalingPolicy is not in it, so an API Gateway reader stands in).
+      // A type no snapshot carries, whose create-only lookup succeeds and
+      // whose write-only lookup then fails: the write-only list is unknown.
+      const READER = 'AWS::Cdkd8015::Reader';
+      const readerAsked = { count: 0 };
+      const schema = (command: { input?: { TypeName?: string } }): Promise<unknown> => {
+        if (command.input?.TypeName !== READER) return denied();
+        readerAsked.count += 1;
+        return readerAsked.count === 1
+          ? Promise.resolve({
+              Schema: JSON.stringify({ createOnlyProperties: ['/properties/RestApiId'] }),
+            })
+          : denied();
+      };
+      const state = baseState();
+      state.resources['Api'] = {
+        physicalId: 'api-1',
+        resourceType: 'AWS::ApiGateway::RestApi',
+        properties: { Name: 'api' },
+        attributes: {},
+      };
+      state.resources['Plain'] = {
+        physicalId: 'r-1',
+        resourceType: READER,
+        properties: { RestApiId: 'api-1' },
+        attributes: {},
+      };
+      state.resources['Built'] = {
+        physicalId: 'r-2',
+        resourceType: READER,
+        properties: { RestApiId: 'api-1' },
+        attributes: {},
+      };
+      const changes = await diff(
+        state,
+        {
+          Resources: {
+            Api: { Type: 'AWS::ApiGateway::RestApi', Properties: { Name: 'api' } },
+            Plain: { Type: READER, Properties: { RestApiId: { Ref: 'Api' } } },
+            Built: { Type: READER, Properties: { RestApiId: { 'Fn::Join': ['', [{ Ref: 'Api' }]] } } },
+          },
+        },
+        new Set(['Api']),
+        schema
+      );
+
+      expect(readerAsked.count).toBeGreaterThanOrEqual(2);
+      expect(changeOf(changes, 'Plain', 'RestApiId')?.requiresReplacement).toBe(true);
+      // Built from the reference: unknown write-only keeps it in place (#3803).
+      const built = changeOf(changes, 'Built', 'RestApiId');
+      expect(built?.replacementPropagated).toBe(true);
+      expect(built?.requiresReplacement).toBe(false);
+    });
+
+    it('replaces a reader BUILT from the reference when DescribeType fails: the snapshot knows it is not write-only (#8015)', async () => {
+      // DescribeType denied: the create-only AND write-only answers come from
+      // the committed snapshots. On main the write-only one was "unknown", so
+      // `Built` stayed an in-place update the same run shows as a replacement
+      // when DescribeType answers.
       const state = baseState();
       state.resources['Api'] = {
         physicalId: 'api-1',
@@ -616,10 +680,9 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
       );
 
       expect(changeOf(changes, 'Plain', 'RestApiId')?.requiresReplacement).toBe(true);
-      // Built from the reference: unknown write-only keeps it in place (#3803).
       const built = changeOf(changes, 'Built', 'RestApiId');
       expect(built?.replacementPropagated).toBe(true);
-      expect(built?.requiresReplacement).toBe(false);
+      expect(built?.requiresReplacement).toBe(true);
     });
 
     function bucketState(): StackState {
@@ -741,11 +804,17 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
     });
   });
 
-  it('raises no ceiling when the write-only list cannot be looked up (fail closed)', async () => {
-    // DescribeType denied: create-only paths still come from the snapshot,
-    // but whether `Description` is write-only is unknown, so no ceiling.
+  it.each([
+    ['denied', denied],
+    ['throttled past its retries', throttled],
+  ])('raises the ceiling when DescribeType is %s: both answers come from the snapshots (#8015)', async (_label, fail) => {
+    // On main the write-only answer was "unknown" here, so no ceiling: an
+    // in-place update the same run with DescribeType answering shows as a
+    // replacement, and `--fail-on destructive` missed it.
     clearWriteOnlyPropertiesCache();
-    mockCloudFormationSend.mockImplementation(() => denied());
+    clearCreateOnlyPropertiesCache();
+    describeTypeRetryDelays.sleep = async () => {};
+    mockCloudFormationSend.mockImplementation(() => fail());
     try {
       const state = crState();
       state.resources['Policy'] = {
@@ -771,9 +840,12 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
       );
       const pc = changeOf(changes, 'Policy', 'Description');
       expect(pc?.inPlacePropagated).toBe(true);
-      expect(pc?.requiresReplacement).toBe(false);
+      expect(pc?.requiresReplacement).toBe(true);
     } finally {
       mockCloudFormationSend.mockImplementation(fromSnapshot);
+      delete describeTypeRetryDelays.sleep;
+      clearWriteOnlyPropertiesCache();
+      clearCreateOnlyPropertiesCache();
     }
   });
 

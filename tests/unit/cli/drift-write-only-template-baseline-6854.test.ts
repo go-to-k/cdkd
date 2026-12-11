@@ -87,6 +87,7 @@ const writeOnly = vi.hoisted(() => ({
 vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   tryGetTopLevelWriteOnlyProperties: writeOnly.top,
+  tryGetLiveTopLevelWriteOnlyProperties: writeOnly.top,
   getSettledWriteOnlyPropertyPaths: writeOnly.paths,
 }));
 

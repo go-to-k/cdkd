@@ -96,6 +96,7 @@ const mockUnreadableCreateOnly = vi.hoisted(() =>
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: mockWriteOnly,
+  tryGetLiveTopLevelWriteOnlyProperties: mockWriteOnly,
   getTopLevelKeysHoldingUnreadableCreateOnly: mockUnreadableCreateOnly,
   // A rotation schedule has no kept-when-omitted key (go-to-k/cdkd#7239).
   getWriteOnlyKeysKeptWhenOmittedOnRevert: () => new Set(),

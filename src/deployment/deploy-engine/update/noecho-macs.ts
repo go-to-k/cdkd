@@ -31,7 +31,8 @@ export type MacWriteOnlyLookups = Map<string, Promise<ReadonlySet<string> | unde
 
 /**
  * A type's schema write-only top-level keys for the NoEcho value MAC paths
- * (deploy and diff), or `undefined` when the lookup failed. One lookup per
+ * (deploy and diff), or `undefined` when the lookup failed on a type the
+ * committed snapshot does not carry (go-to-k/cdkd#8015). One lookup per
  * type per run (`lookups`, held by the run: the deploy's `NoEchoRunState`, a
  * diff's own call), shared while in flight, its failure remembered for that
  * run only: in an account that denies `DescribeType`, twenty records of one

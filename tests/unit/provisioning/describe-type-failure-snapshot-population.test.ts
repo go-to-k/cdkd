@@ -1,0 +1,308 @@
+/**
+ * Every `DescribeType`-backed resolver answers a FAILED lookup from cdkd's
+ * committed registry snapshot, or says in {@link RESOLVERS} why it must not
+ * (go-to-k/cdkd#8015).
+ *
+ * The defect is a MISSING failure branch: #8007 (create-only), #8009
+ * (read-only) and #8015 (the `try` write-only variant) were one shape found
+ * three times, a throttle past the retries read as "unknown" or "none" while a
+ * committed snapshot knew the answer. So the subject is the population:
+ *
+ * 1. An AST scan finds every exported function of `src/` that reaches
+ *    `describeTypeWithThrottleRetry` / `scheduleDescribeType` within its own
+ *    file (directly, through a same-file helper, or as a default argument). The
+ *    set must equal {@link RESOLVERS}' keys, so a new resolver fails here until
+ *    it is classified.
+ * 2. Each `snapshot` row is called with every `DescribeType` call failing, for
+ *    a type the snapshot carries, and must return the snapshot's answer.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+// `typescript-v6` is an npm alias of typescript@6 (see the sibling AST tests).
+import ts from 'typescript-v6';
+
+const mockSend = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({ cloudFormation: { send: mockSend } }),
+}));
+
+import { describeTypeRetryDelays } from '../../../src/provisioning/describe-type.js';
+import {
+  clearCreateOnlyPropertiesCache,
+  getCreateOnlyPropertyPaths,
+} from '../../../src/provisioning/create-only-properties.js';
+import {
+  clearReadOnlyPropertiesCache,
+  getReadOnlyPropertyPaths,
+} from '../../../src/provisioning/read-only-properties.js';
+import {
+  clearWriteOnlyPropertiesCache,
+  getTopLevelWriteOnlyProperties,
+  tryGetTopLevelWriteOnlyProperties,
+} from '../../../src/provisioning/write-only-properties.js';
+import {
+  applyStackTagsToTemplate,
+  clearStackTagTargetCache,
+  getStackTagTarget,
+} from '../../../src/provisioning/stack-tag-targets.js';
+import {
+  cachedTypeSchemaInfo,
+  fetchPrimaryIdentifier,
+} from '../../../src/cli/commands/export/type-schema.js';
+import { PRIMARY_IDENTIFIER_FALLBACK } from '../../../src/cli/commands/export/composite-id-splitters.js';
+import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
+import { readOnlyPathsFromSegments } from '../../../src/provisioning/read-only-paths.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { PROPERTY_SHAPES } from '../../../src/provisioning/property-shape.generated.js';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
+import type { AwsClients } from '../../../src/utils/aws-clients.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+
+const SRC_ROOT = new URL('../../../src', import.meta.url).pathname;
+const SEEDS = new Set(['describeTypeWithThrottleRetry', 'scheduleDescribeType']);
+
+type Row =
+  | {
+      kind: 'snapshot';
+      /** The resolver's answer with every DescribeType call failing. */
+      call: () => Promise<unknown>;
+      /** The answer derived from the committed snapshot alone. */
+      expected: () => unknown;
+    }
+  | { kind: 'no-snapshot'; reason: string };
+
+const SQS = 'AWS::SQS::Queue';
+const CONNECTION = 'AWS::Events::Connection';
+// In the committed schema coverage, outside `PRIMARY_IDENTIFIER_FALLBACK`.
+const PRIMARY_ID_TYPE = 'AWS::ApiGateway::Account';
+const rejectingClient = { send: mockSend } as unknown as AwsClients['cloudFormation'];
+const writeOnlyTopLevel = (type: string): ReadonlySet<string> =>
+  new Set(WRITE_ONLY_PATHS_SNAPSHOT.get(type)!.map((path) => path[0]!));
+const primaryIdentifierFromSnapshot = (type: string): unknown => ({
+  fields: [...PROPERTY_COVERAGE_BY_TYPE.get(type)!.primaryIdentifier],
+  importSupport: 'unknown',
+});
+const sqsTagsShape = (): unknown =>
+  (JSON.parse(PROPERTY_SHAPES.get(SQS)!) as Record<string, unknown>)['Tags'];
+const tagTemplate = (): CloudFormationTemplate => ({
+  Resources: { Queue: { Type: SQS, Properties: {} } },
+});
+
+/** `<file under src>#<export>` -> how its failed lookup answers. */
+const RESOLVERS: Record<string, Row> = {
+  'provisioning/create-only-properties.ts#getCreateOnlyPropertyPaths': {
+    kind: 'snapshot',
+    call: async () => getCreateOnlyPropertyPaths(SQS),
+    // `withSpecReplacementPaths` may add measured rows: the snapshot's paths
+    // must all be there.
+    expected: () => expect.arrayContaining(CREATE_ONLY_PATHS_SNAPSHOT.get(SQS)!.map((p) => [...p])),
+  },
+  'provisioning/create-only-properties.ts#prefetchCreateOnlyPropertyPaths': {
+    kind: 'no-snapshot',
+    reason: 'answers nothing: it warms the cache getCreateOnlyPropertyPaths reads',
+  },
+  'provisioning/read-only-properties.ts#getReadOnlyPropertyPaths': {
+    kind: 'snapshot',
+    call: async () => getReadOnlyPropertyPaths(SQS),
+    expected: () => readOnlyPathsFromSegments(READ_ONLY_PATHS_SNAPSHOT.get(SQS)!).paths,
+  },
+  'provisioning/read-only-properties.ts#getTopLevelReadOnlyProperties': {
+    kind: 'no-snapshot',
+    reason:
+      'a top-level certification: its undefined arm fails closed (a Cloud Control identifier ' +
+      'is not unique, so the resource is kept), and a capture lagging AWS would change that (#8012)',
+  },
+  'provisioning/read-only-properties.ts#getTopLevelAttributeNames': {
+    kind: 'no-snapshot',
+    reason: 'a top-level certification: undefined masks every attribute of an import (#8012)',
+  },
+  'provisioning/read-only-properties.ts#getTopLevelDeployAttributeNames': {
+    kind: 'no-snapshot',
+    reason:
+      'a top-level certification: undefined keeps the model so Fn::GetAtt works without ' +
+      'DescribeType (#2925, #8012)',
+  },
+  'provisioning/write-only-properties.ts#getTopLevelWriteOnlyProperties': {
+    kind: 'snapshot',
+    call: async () => getTopLevelWriteOnlyProperties(CONNECTION),
+    expected: () => writeOnlyTopLevel(CONNECTION),
+  },
+  'provisioning/write-only-properties.ts#tryGetTopLevelWriteOnlyProperties': {
+    kind: 'snapshot',
+    call: async () => tryGetTopLevelWriteOnlyProperties(CONNECTION),
+    expected: () => writeOnlyTopLevel(CONNECTION),
+  },
+  'provisioning/write-only-properties.ts#tryGetLiveTopLevelWriteOnlyProperties': {
+    kind: 'no-snapshot',
+    reason:
+      'drift --revert asks it twice, then answers from the snapshot itself and warns (#7240; ' +
+      'drift-revert-write-only-lookup-failed-7240.test.ts)',
+  },
+  'provisioning/stack-tag-targets.ts#getStackTagTarget': {
+    kind: 'snapshot',
+    call: async () => getStackTagTarget(SQS),
+    expected: () => ({ kind: 'apply', property: 'Tags', shape: sqsTagsShape() }),
+  },
+  'provisioning/stack-tag-targets.ts#applyStackTagsToTemplate': {
+    kind: 'snapshot',
+    call: async () =>
+      (await applyStackTagsToTemplate(tagTemplate(), { team: 'a' }, () => {})).Resources['Queue']!
+        .Properties?.['Tags'],
+    expected: () => (sqsTagsShape() === 'array' ? [{ Key: 'team', Value: 'a' }] : { team: 'a' }),
+  },
+  'cli/commands/export/type-schema.ts#fetchPrimaryIdentifier': {
+    kind: 'snapshot',
+    call: async () => fetchPrimaryIdentifier(PRIMARY_ID_TYPE, rejectingClient),
+    expected: () => primaryIdentifierFromSnapshot(PRIMARY_ID_TYPE),
+  },
+  'cli/commands/export/type-schema.ts#cachedTypeSchemaInfo': {
+    kind: 'snapshot',
+    call: async () => cachedTypeSchemaInfo(PRIMARY_ID_TYPE, rejectingClient, new Map()),
+    expected: () => primaryIdentifierFromSnapshot(PRIMARY_ID_TYPE),
+  },
+  'provisioning/cc-import-identifier.ts#getPrimaryIdentifierFields': {
+    kind: 'no-snapshot',
+    reason:
+      'Cloud Control joins a composite identifier in SCHEMA order, which the snapshot (a set) ' +
+      'does not hold; a wrong order is a wrong identifier, while undefined passes the id unchanged',
+  },
+  'provisioning/undeclared-properties.ts#liveRegistrySchemaProperties': {
+    kind: 'no-snapshot',
+    reason:
+      'the live lookup CONFIRMS what the snapshot nominates: a failure must not refuse a ' +
+      'property AWS published after the capture',
+  },
+  'provisioning/undeclared-properties.ts#validateUndeclaredProperties': {
+    kind: 'no-snapshot',
+    reason: 'reaches DescribeType only through liveRegistrySchemaProperties (its default)',
+  },
+  'provisioning/nested-undeclared-properties.ts#liveRegistryClosedObjects': {
+    kind: 'no-snapshot',
+    reason:
+      'the live lookup CONFIRMS what the snapshot nominates: a failure must not refuse a ' +
+      'nested member AWS published after the capture',
+  },
+};
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) sourceFiles(path, out);
+    else if (path.endsWith('.ts') && !path.endsWith('.generated.ts')) out.push(path);
+  }
+  return out;
+}
+
+/** Exported top-level functions/consts that reach a seed within their own file. */
+function discoverResolvers(): string[] {
+  const found: string[] = [];
+  for (const file of sourceFiles(SRC_ROOT)) {
+    const rel = relative(SRC_ROOT, file);
+    if (rel === 'provisioning/describe-type.ts') continue;
+    const text = readFileSync(file, 'utf8');
+    if (![...SEEDS].some((seed) => text.includes(seed))) continue;
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const bodies = new Map<string, ts.Node>();
+    const exported = new Set<string>();
+    for (const statement of source.statements) {
+      const isExported =
+        ts.canHaveModifiers(statement) &&
+        ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
+      if (ts.isFunctionDeclaration(statement) && statement.name) {
+        bodies.set(statement.name.text, statement);
+        if (isExported) exported.add(statement.name.text);
+      } else if (ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) {
+          if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined) continue;
+          bodies.set(declaration.name.text, declaration.initializer);
+          if (isExported) exported.add(declaration.name.text);
+        }
+      }
+    }
+    const mentions = new Map<string, Set<string>>();
+    for (const [name, node] of bodies) {
+      const names = new Set<string>();
+      const visit = (n: ts.Node): void => {
+        if (ts.isIdentifier(n)) names.add(n.text);
+        ts.forEachChild(n, visit);
+      };
+      visit(node);
+      mentions.set(name, names);
+    }
+    const reaches = new Set(
+      [...mentions].filter(([, names]) => [...names].some((n) => SEEDS.has(n))).map(([n]) => n)
+    );
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [name, names] of mentions) {
+        if (!reaches.has(name) && [...names].some((n) => reaches.has(n))) {
+          reaches.add(name);
+          grew = true;
+        }
+      }
+    }
+    for (const name of reaches) if (exported.has(name)) found.push(`${rel}#${name}`);
+  }
+  return found.sort();
+}
+
+function throttled(): Promise<never> {
+  return Promise.reject(
+    Object.assign(new Error('Rate exceeded'), {
+      name: 'ThrottlingException',
+      $metadata: { httpStatusCode: 400 },
+    })
+  );
+}
+function denied(): Promise<never> {
+  return Promise.reject(
+    Object.assign(new Error('not authorized to perform: cloudformation:DescribeType'), {
+      name: 'AccessDeniedException',
+      $metadata: { httpStatusCode: 403 },
+    })
+  );
+}
+
+describe('DescribeType-backed resolvers answer a failed lookup from the committed snapshot (go-to-k/cdkd#8015)', () => {
+  it('every exported resolver reaching DescribeType is classified', () => {
+    expect(discoverResolvers()).toEqual(Object.keys(RESOLVERS).sort());
+  });
+
+  describe.each([
+    ['throttled past its retries', throttled],
+    ['denied', denied],
+  ])('with every DescribeType call %s', (_label, fail) => {
+    beforeEach(() => {
+      describeTypeRetryDelays.sleep = async () => {};
+      mockSend.mockReset();
+      mockSend.mockImplementation(() => fail());
+      clearCreateOnlyPropertiesCache();
+      clearReadOnlyPropertiesCache();
+      clearWriteOnlyPropertiesCache();
+      clearStackTagTargetCache();
+    });
+    afterEach(() => {
+      delete describeTypeRetryDelays.sleep;
+    });
+
+    const snapshotRows = Object.entries(RESOLVERS).filter(
+      (entry): entry is [string, Extract<Row, { kind: 'snapshot' }>] => entry[1].kind === 'snapshot'
+    );
+    it.each(snapshotRows)('%s answers from the snapshot', async (_key, row) => {
+      const answer = await row.call();
+      expect(mockSend).toHaveBeenCalled();
+      expect(answer).toEqual(row.expected());
+    });
+  });
+
+  it('the rows ask about types the snapshots carry, outside the hand-written fallbacks', () => {
+    expect(CREATE_ONLY_PATHS_SNAPSHOT.get(SQS)?.length).toBeGreaterThan(0);
+    expect(READ_ONLY_PATHS_SNAPSHOT.get(SQS)?.length).toBeGreaterThan(0);
+    expect(WRITE_ONLY_PATHS_SNAPSHOT.get(CONNECTION)?.length).toBeGreaterThan(0);
+    expect(PROPERTY_COVERAGE_BY_TYPE.get(PRIMARY_ID_TYPE)?.primaryIdentifier.size).toBeGreaterThan(0);
+    expect(Object.hasOwn(PRIMARY_IDENTIFIER_FALLBACK, PRIMARY_ID_TYPE)).toBe(false);
+    expect(PROPERTY_SHAPES.get(SQS)).toBeDefined();
+  });
+});

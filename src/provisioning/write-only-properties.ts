@@ -196,14 +196,42 @@ export function getTopLevelWriteOnlyProperties(resourceType: string): Promise<Re
 
 /**
  * {@link getTopLevelWriteOnlyProperties} for a caller that must tell "none"
- * from "unknown" (go-to-k/cdkd#3803): `undefined` when the lookup failed,
- * which that function reports as an empty set. Warns nothing (the other
- * variant's warning describes the Cloud Control update path). It reads and
- * writes the settled successes both variants record, and caches only a
- * success. It does not join the other variant's in-flight lookup, whose
- * failure would read as "none".
+ * from "unknown" (go-to-k/cdkd#3803). A failed lookup answers from the
+ * committed snapshot, as that function does (go-to-k/cdkd#8015): before, it
+ * answered `undefined`, and a throttle made the diff's promoted readers raise
+ * no create-only replacement ceiling. `undefined` is left for a type the
+ * snapshot does not carry, and for an AWS Emulator registry miss
+ * ({@link isWriteOnlyEmulatorRegistryMissType}). The snapshot answer is not
+ * cached, so a later live lookup wins. Warns nothing (the other variant's
+ * warning describes the Cloud Control update path).
  */
 export async function tryGetTopLevelWriteOnlyProperties(
+  resourceType: string
+): Promise<ReadonlySet<string> | undefined> {
+  const live = await tryGetLiveTopLevelWriteOnlyProperties(resourceType);
+  if (live !== undefined || emulatorRegistryMissTypes.has(resourceType)) return live;
+  const snapshot = getSnapshotTopLevelWriteOnlyProperties(resourceType);
+  getLogger()
+    .child('WriteOnlyProperties')
+    .debug(
+      safeMsg`DescribeType for ${resourceType} failed; write-only properties ` +
+        (snapshot === undefined
+          ? 'unknown (the committed snapshot does not carry the type)'
+          : 'from the committed registry schema snapshot')
+    );
+  return snapshot;
+}
+
+/**
+ * The live lookup alone: `undefined` when `DescribeType` failed, with no
+ * snapshot answer. Only for a caller that answers a failure from the snapshot
+ * itself after asking again (`cdkd drift --revert`, go-to-k/cdkd#7240), and
+ * says so. Every other caller takes {@link tryGetTopLevelWriteOnlyProperties}.
+ * It reads and writes the settled successes both variants record, and caches
+ * only a success. It does not join the other variant's in-flight lookup, whose
+ * failure would read as "none".
+ */
+export async function tryGetLiveTopLevelWriteOnlyProperties(
   resourceType: string
 ): Promise<ReadonlySet<string> | undefined> {
   if (hasNoRegistrySchema(resourceType)) return new Set<string>();
@@ -223,7 +251,7 @@ export async function tryGetTopLevelWriteOnlyProperties(
 }
 
 /**
- * Types whose {@link tryGetTopLevelWriteOnlyProperties} lookup failed because
+ * Types whose {@link tryGetLiveTopLevelWriteOnlyProperties} lookup failed because
  * the AWS Emulator's registry lacks them (go-to-k/cdkd#6249): no permission
  * remedy applies, and the Cloud Control update reads that miss as "none".
  * Never set against real AWS.

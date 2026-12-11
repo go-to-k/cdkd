@@ -102,6 +102,7 @@ vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
 
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: vi.fn(async () => new Set()),
+  tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async () => new Set()),
   getTopLevelKeysHoldingUnreadableCreateOnly: vi.fn(() => new Set()),
   getSettledWriteOnlyPropertyPaths: () => [],
 }));

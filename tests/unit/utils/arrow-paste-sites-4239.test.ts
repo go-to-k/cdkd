@@ -54,6 +54,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async () => {
 });
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: vi.fn(async () => []),
+  tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async () => []),
 }));
 vi.mock('node:readline/promises', () => ({
   createInterface: vi.fn(() => ({ question: vi.fn(async () => 'n'), close: vi.fn() })),

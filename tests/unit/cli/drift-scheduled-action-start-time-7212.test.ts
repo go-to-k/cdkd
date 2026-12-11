@@ -96,6 +96,7 @@ const mockUnreadableCreateOnly = vi.hoisted(() =>
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: mockWriteOnly,
+  tryGetLiveTopLevelWriteOnlyProperties: mockWriteOnly,
   getTopLevelKeysHoldingUnreadableCreateOnly: mockUnreadableCreateOnly,
   getSettledWriteOnlyPropertyPaths: () => [],
 }));

@@ -105,6 +105,7 @@ const mockTryWriteOnly = vi.hoisted(() =>
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: mockTryWriteOnly,
+  tryGetLiveTopLevelWriteOnlyProperties: mockTryWriteOnly,
   isWriteOnlyEmulatorRegistryMissType: mockEmulatorMiss,
   getSnapshotTopLevelWriteOnlyProperties: mockSnapshot,
   getTopLevelKeysHoldingUnreadableCreateOnly: vi.fn(() => new Set()),
