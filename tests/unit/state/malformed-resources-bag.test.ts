@@ -8092,6 +8092,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
    * not a rule about what reaches this code.
    */
   const NUL_JOINS_THAT_ARE_NOT_RECORD_KEYS: ReadonlyArray<readonly [string, number, string]> = [
+    [
+      'src/provisioning/cloud-control/handler-settle.ts',
+      3,
+      'the NotStabilized re-send budget key `<type>\\0<physicalId>\\0<region>` and its ' +
+        'forget prefix (go-to-k/cdkd#8063): a process-local, in-memory map, never a ' +
+        'state record key; a type holds no NUL and a region none either, so it is injective',
+    ],
     // `secret-redaction.ts` split into `secret-redaction/*.ts` (#4415); one reason
     // covers all three, so it is stated once on the first.
     [
@@ -8267,6 +8274,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
    * held in a variable, and a key built over several statements.
    */
   const TEMPLATE_KEY_EXPRESSIONS: ReadonlyArray<readonly [string, number, string]> = [
+    [
+      'src/provisioning/cloud-control/handler-settle.ts',
+      1,
+      'the NotStabilized re-send budget key `<type>\\0<physicalId>\\0<region>` and its ' +
+        'forget prefix (go-to-k/cdkd#8063): a process-local, in-memory map, never a ' +
+        'state record key; a type holds no NUL and a region none either, so it is injective',
+    ],
     // --- arm A: a template literal passed straight to .get/.set/.has/.add ---
     [
       'src/provisioning/empty-struct-refusal.ts',
