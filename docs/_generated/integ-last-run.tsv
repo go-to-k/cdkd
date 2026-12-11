@@ -163,6 +163,7 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-11-29T10:57:23Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
+drift-firewall-rule-group	2026-12-11T19:20:10Z	PASS	266	verify.sh	rc ok, orph clean, 5f7078b8d
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-revert	2026-12-11T07:01:12Z	PASS	923	verify.sh	rc ok, orph clean, #8039 PR #8043
 drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
@@ -633,7 +634,7 @@ vpclattice-default-name	2026-12-11T17:07:48Z	PASS	156	verify.sh	rc ok, orph clea
 vpclattice-rule-update	2026-12-11T03:03:40Z	PASS	126	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean; new fixture, retry needle matched
 vpclattice-vpc-association-sg	2026-12-11T15:01:07Z	PASS	1015	verify.sh	rc ok, orph clean; #8057 DnsOptions read-back fix under phase 4 (PR #8053 head 834922f83)
 wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
-wafv2-sets-update	2026-11-29T07:35:33Z	PASS	161	verify.sh	#7262 sha ea8dcb434 (rebased onto #7259); rc ok, orph clean (verify.sh asserts)
+wafv2-sets-update	2026-12-11T19:20:10Z	PASS	145	verify.sh	rc ok, orph clean, 5f7078b8d
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep
 wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider

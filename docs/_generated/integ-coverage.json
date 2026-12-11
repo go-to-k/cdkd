@@ -13935,6 +13935,8 @@
     "AWS::ResourceGroups::Group",
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
+    "AWS::Route53Resolver::FirewallDomainList",
+    "AWS::Route53Resolver::FirewallRuleGroup",
     "AWS::Route53Resolver::ResolverRule",
     "AWS::S3::AccessPoint",
     "AWS::S3Vectors::Index",
