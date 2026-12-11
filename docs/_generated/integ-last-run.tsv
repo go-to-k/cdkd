@@ -35,7 +35,7 @@ asset-auto-create	2026-11-29T13:06:38Z	PASS	192	verify.sh	rc ok, orph clean; #72
 asset-bootstrap	2026-11-29T13:50:51Z	PASS	180	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-migration	2026-11-29T14:02:00Z	PASS	647	verify.sh	rc ok, orph clean; #7208 full sweep
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
-athena-workgroup-update	2026-12-10T18:15:43Z	PASS	171	verify.sh	rc ok, orph clean; #8009 Phase 2b (DescribeType unreachable) carried EngineVersion from the read-only snapshot
+athena-workgroup-update	2026-12-11T01:01:50Z	PASS	157	verify.sh	rc ok, orph clean; #8019 07f4601d5
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 backup	2026-11-28T19:52:02Z	PASS	90	verify.sh	lane B #7208 destroy-dag sha 015a927c1; 1st run deploy IAM-propagation flake (tag:GetResources not authorized), re-run PASS rc ok
 basic	2026-12-09T18:16:31Z	PASS	110	standard	sha 0d37f8081, rc ok, orph clean
@@ -169,7 +169,7 @@ drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph cle
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-create-only	2026-12-10T10:19:45Z	PASS	90	verify.sh	PR #7990 sha 2c10ff6a2; rc ok, orph clean
-drift-revert-events-connection-basic	2026-12-10T18:15:43Z	PASS	166	verify.sh	rc ok, orph clean; #8009 read-only snapshot under failed lookup
+drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
 drift-revert-firehose	2026-12-05T08:15:27Z	PASS	757	verify.sh	PR #7738 sha 6a272291c (#7734); rc=0, orph clean
 drift-revert-nested-write-only	2026-11-29T14:32:58Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-readback-placeholders	2026-11-29T10:53:38Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -235,7 +235,7 @@ eventbridge-archive	2026-12-03T15:38:23Z	PASS	205	verify.sh	PR #7650 sha 0a50908
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-12-09T03:23:13Z	PASS	321	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbus-policy	2026-12-10T18:15:43Z	PASS	216	verify.sh	rc ok, orph clean; #8009
+eventbus-policy	2026-12-11T01:01:50Z	PASS	195	verify.sh	rc ok, orph clean; #8019 07f4601d5
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
 export	2026-12-03T10:18:48Z	PASS	867	verify.sh	rc ok, orph clean, #7635 @ebaa119fd
 export-common-shapes	2026-12-01T03:32:21Z	PASS	331	verify.sh	rc ok, orph clean; #7467
@@ -275,7 +275,7 @@ globaltable-template-baseline-drift	2026-11-29T12:43:12Z	PASS	77	verify.sh	rc ok
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
 glue-update-hardening	2026-12-08T14:51:05Z	PASS	326	verify.sh	#7871 assertion 18; probe red pre-fix
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
-healthimaging-stateful-update-fallback	2026-12-10T18:15:43Z	PASS	281	verify.sh	rc ok, orph clean; #8009
+healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
 held-key-rename	2026-11-30T15:36:39Z	PASS	130	verify.sh	us-east-1; #7395 PR #7417
 iam-access-key	2026-12-09T20:42:38Z	PASS	367	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 iam-managed-policy	2026-11-29T10:59:28Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -438,7 +438,7 @@ no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph 
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-11-29T12:42:58Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-parameter-masking	2026-12-07T17:49:27Z	PASS	1318	verify.sh	rc ok, orph clean, own bucket (#7847 review round 1)
-noecho-restapi-body-mac	2026-11-29T20:15:47Z	PASS	160	verify.sh	#7330 2e217ae71 rc ok, orph clean
+noecho-restapi-body-mac	2026-12-11T01:01:50Z	PASS	124	verify.sh	rc ok, orph clean; #8019 07f4601d5
 opensearch-domain-getatt	2026-11-28T21:12:32Z	PASS	2010	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 orphan-getatt-takeover	2026-11-29T11:20:49Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
 orphan-resource	2026-11-29T12:45:19Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
@@ -472,7 +472,7 @@ recreate-nested-logical-id-collision	2026-12-03T18:42:01Z	PASS	140	verify.sh	#76
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-07T00:24:49Z	PASS	170	verify.sh	rc ok, orph clean, #7799 empty-key retry
+recreate-via-cc-api	2026-12-11T01:01:50Z	PASS	169	verify.sh	rc ok, orph clean; #8019 07f4601d5
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
