@@ -1,6 +1,7 @@
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import type { ServiceDiscoveryClient } from '@aws-sdk/client-servicediscovery';
 import type { ConnectClient } from '@aws-sdk/client-connect';
+import type { ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { getAwsClients, type AwsClients } from '../../utils/aws-clients.js';
 import { canonicalizeRegion, sameRegion } from '../../utils/aws-partition.js';
@@ -84,6 +85,11 @@ export class ResolverClients {
    * (go-to-k/cdkd#6912), keyed and built as {@link serviceDiscoveryClients}.
    */
   readonly connectClients = new Map<string, Promise<ConnectClient>>();
+  /**
+   * ELBv2 clients for the live `TargetGroup.LoadBalancerArns` read
+   * (go-to-k/cdkd#8021), keyed and built as {@link serviceDiscoveryClients}.
+   */
+  readonly elbv2Clients = new Map<string, Promise<ElasticLoadBalancingV2Client>>();
   /**
    * Per-region CloudFormation clients for the cross-stack fallback
    * lookups (issue #1697). Keyed by region because `Fn::GetStackOutput`
@@ -373,6 +379,36 @@ export class ResolverClients {
     this.connectClients.set(key, building);
     building.catch(() => {
       if (this.connectClients.get(key) === building) this.connectClients.delete(key);
+    });
+    return building;
+  }
+
+  /**
+   * The ELBv2 client for the live `TargetGroup.LoadBalancerArns` read
+   * (go-to-k/cdkd#8021). Built here for {@link serviceDiscoveryClient}'s
+   * reason: an `AwsClients` member would put a static
+   * `@aws-sdk/client-elastic-load-balancing-v2` import on every command's
+   * startup path. Same region decision, credential carry-over and promise memo.
+   */
+  async elbv2Client(): Promise<ElasticLoadBalancingV2Client> {
+    const scoped = this.clientsForRegion(this.deps.explicitRegion);
+    const region = scoped.configuredRegion;
+    const credentialConfig: CredentialConfig = scoped.credentialConfig ?? {};
+    const key = clientCacheKey(region ?? '', credentialConfig);
+    const cached = this.elbv2Clients.get(key);
+    if (cached) return cached;
+
+    const building = (async () => {
+      const { ElasticLoadBalancingV2Client } =
+        await import('@aws-sdk/client-elastic-load-balancing-v2');
+      return new ElasticLoadBalancingV2Client({
+        ...clientDefaultsFor(credentialConfig),
+        ...(region ? { region } : {}),
+      });
+    })();
+    this.elbv2Clients.set(key, building);
+    building.catch(() => {
+      if (this.elbv2Clients.get(key) === building) this.elbv2Clients.delete(key);
     });
     return building;
   }

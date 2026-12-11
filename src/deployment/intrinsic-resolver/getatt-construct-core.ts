@@ -785,9 +785,10 @@ export async function constructAttributeForCoreTypes(
     }
     let loadBalancerArns: string[] | undefined;
     try {
-      // Region-sensitive: a target group ARN only resolves in its own region.
+      // Region-sensitive: a target group ARN only resolves in its own region,
+      // which `elbv2Client` takes from `clientsForRegion(explicitRegion)`.
       loadBalancerArns = await readTargetGroupLoadBalancerArns(
-        resolver.clients.clientsForRegion(resolver.explicitRegion).elbv2,
+        await resolver.clients.elbv2Client(),
         physicalId
       );
     } catch (err) {

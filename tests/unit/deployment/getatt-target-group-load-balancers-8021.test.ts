@@ -21,14 +21,35 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 const mockElbv2Send = vi.hoisted(() => vi.fn());
-vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({
+// The region each ELBv2 client was BUILT for, to pin the region decision.
+const builtRegions = vi.hoisted(() => [] as Array<string | undefined>);
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  // A CONFIGURED ambient in us-east-1 that can scope itself to another region,
+  // so `clientsForRegion` takes its real region-scoped arm.
+  const ambient = {
     sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
-    elbv2: { send: mockElbv2Send },
-  }),
-}));
+    configuredRegion: 'us-east-1',
+    credentialConfig: {},
+    withRegion: (region: string) => ({ ...ambient, configuredRegion: region }),
+  };
+  return { getAwsClients: () => ambient };
+});
+vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-elastic-load-balancing-v2')>();
+  return {
+    ...actual,
+    ElasticLoadBalancingV2Client: class {
+      send = mockElbv2Send;
+      constructor(config: { region?: string }) {
+        builtRegions.push(config.region);
+      }
+    },
+  };
+});
 
 const TG_ARN = 'arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/my-tg/0123456789abcdef';
+const TG_ARN_EU =
+  'arn:aws:elasticloadbalancing:eu-west-1:123456789012:targetgroup/my-tg/0123456789abcdef';
 const ALB_ARN =
   'arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/my-alb/fedcba9876543210';
 
@@ -63,6 +84,16 @@ describe('Fn::GetAtt LoadBalancerArns on AWS::ElasticLoadBalancingV2::TargetGrou
     resetAccountInfoCache();
     mockElbv2Send.mockReset();
     warnSpy.mockReset();
+    builtRegions.length = 0;
+  });
+
+  it("reads in the resolver's region, not the ambient one", async () => {
+    mockElbv2Send.mockResolvedValue({
+      TargetGroups: [{ TargetGroupArn: TG_ARN_EU, LoadBalancerArns: [] }],
+    });
+    const euResolver = new IntrinsicFunctionResolver('eu-west-1');
+    expect(await euResolver.resolve(GETATT, makeContext({}, TG_ARN_EU))).toStrictEqual([]);
+    expect(builtRegions).toEqual(['eu-west-1']);
   });
 
   it('is always live, and only for this one attribute', () => {
