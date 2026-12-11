@@ -95,15 +95,21 @@ export async function loadSyntheticCreateOnlyPaths(
   desiredTemplate: CloudFormationTemplate,
   rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
   freshParameters: ReadonlySet<string> | undefined,
-  forcedReplacements: ReadonlySet<string>
+  forcedReplacements: ReadonlySet<string>,
+  // go-to-k/cdkd#8032: the owners whose attributes the given movers move.
+  siblingOwnersOf: (moverIds: ReadonlySet<string>) => readonly string[] = () => []
 ): Promise<Map<string, SyntheticCreateOnly>> {
   const loaded = new Map<string, SyntheticCreateOnly>();
   const queue: string[] = [...(freshParameters ?? [])];
+  const changedIds = new Set<string>();
   for (const [logicalId, change] of changes) {
     if (change.changeType === 'UPDATE' || forcedReplacements.has(logicalId)) {
       queue.push(logicalId);
     }
+    if (change.changeType !== 'NO_CHANGE') changedIds.add(logicalId);
   }
+  // A changed mover moves its owners' attributes (go-to-k/cdkd#8032).
+  queue.push(...siblingOwnersOf(changedIds));
   if (queue.length === 0) return loaded;
 
   // Reverse reference edges: referenced id -> ids of the resources reading it.
@@ -131,10 +137,20 @@ export async function loadSyntheticCreateOnlyPaths(
 
   const reached = new Set<string>(queue);
   while (queue.length > 0) {
-    for (const readerId of readersOf.get(queue.shift()!) ?? []) {
-      if (reached.has(readerId)) continue;
-      reached.add(readerId);
-      queue.push(readerId);
+    while (queue.length > 0) {
+      for (const readerId of readersOf.get(queue.shift()!) ?? []) {
+        if (reached.has(readerId)) continue;
+        reached.add(readerId);
+        queue.push(readerId);
+      }
+    }
+    // go-to-k/cdkd#8032: a reached mover may be promoted by a pass, moving
+    // its owners' attributes, so their readers are reached too. A mover no
+    // change reaches is never promoted and costs no schema read.
+    for (const ownerId of siblingOwnersOf(reached)) {
+      if (reached.has(ownerId)) continue;
+      reached.add(ownerId);
+      queue.push(ownerId);
     }
   }
 
