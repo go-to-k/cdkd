@@ -27,7 +27,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
   // A CONFIGURED ambient in us-east-1 that can scope itself to another region,
   // so `clientsForRegion` takes its real region-scoped arm.
   const ambient = {
-    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
+    // An implementation, not a setter: `mockReset` would wipe a module-scope default.
+    sts: { send: vi.fn(() => Promise.resolve({ Account: '123456789012' })) },
     configuredRegion: 'us-east-1',
     credentialConfig: {},
     withRegion: (region: string) => ({ ...ambient, configuredRegion: region }),
