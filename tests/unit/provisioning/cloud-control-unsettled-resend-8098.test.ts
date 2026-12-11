@@ -53,7 +53,16 @@ import {
   withLeftUnsettled,
 } from '../../../src/state/unsettled-properties.js';
 import type { ResourceState } from '../../../src/types/state.js';
-import { LATE_APPLY_STABLE_MS } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import {
+  LATE_APPLY_DEPLOY_BOUND_MS,
+  LATE_APPLY_STABLE_MS,
+  confirmLateApplyRevert,
+} from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
+import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
 
 type Bag = Record<string, unknown>;
@@ -347,7 +356,7 @@ describe('an update re-sending an unsettled property is confirmed against AWS (g
         (error: unknown) => error
       );
     expect(String(failure)).toMatch(
-      /Failed to update Mw: Cloud Control accepted the update, but AWS did not hold the sent Description, Duration, Schedule for 60s within 300s.*cdkd rollback/
+      /Failed to restore Mw: Cloud Control accepted the update of Mw, but AWS did not hold the sent Description, Duration, Schedule for 60s within 300s.*cdkd rollback.*again.*cdkd drift.*--accept/
     );
     expect(isMarkedNonRetryable(failure)).toBe(true);
   });
@@ -375,6 +384,95 @@ describe('an update re-sending an unsettled property is confirmed against AWS (g
     aws.serve();
     await newProvider().update('Mw', 'w', TYPE, BEFORE, FAILED, { replayingState: true });
     expect(reads()).toBe(1);
+  });
+});
+
+describe('confirmLateApplyRevert, branch by branch (go-to-k/cdkd#8098)', () => {
+  const desired = { Schedule: 's1', Description: 'd1' };
+  const base = (over: Partial<Parameters<typeof confirmLateApplyRevert>[0]>) => {
+    let clock = 0;
+    return {
+      logicalId: 'Mw',
+      resourceType: TYPE,
+      physicalId: 'w',
+      desired,
+      context: { replayingState: true, unsettledProperties: new Set(['Schedule']) },
+      first: { physicalId: 'w', wasReplaced: false },
+      read: async () => ({ ...desired }),
+      resend: vi.fn(async () => ({ physicalId: 'w', wasReplaced: false })),
+      sleep: async () => undefined,
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+      debug: vi.fn(),
+      warn: vi.fn(),
+      ...over,
+    } as Parameters<typeof confirmLateApplyRevert>[0];
+  };
+
+  afterEach(() => clearResolvedResourceTimeouts());
+
+  it('confirms only its own names: a name the read-back flagged on another key stays unsettled and kept', async () => {
+    const result = await confirmLateApplyRevert(
+      base({
+        first: {
+          physicalId: 'w',
+          wasReplaced: false,
+          leftUnsettled: ['Description', 'Schedule'],
+          effectiveProperties: { Schedule: 's0', Description: 'd0' },
+        },
+      })
+    );
+    expect(result.leftUnsettled).toEqual(['Description']);
+    expect(result.effectiveProperties).toEqual({ Schedule: 's1', Description: 'd0' });
+  });
+
+  it('a read that keeps failing is never counted as held: the revert fails and nothing is re-sent', async () => {
+    const input = base({ read: async () => undefined });
+    await expect(confirmLateApplyRevert(input)).rejects.toThrow(/Failed to restore Mw/);
+    expect(input.resend).not.toHaveBeenCalled();
+  });
+
+  it('a Ctrl-C during the wait ends it with InterruptedWaitError', async () => {
+    const input = base({ pause: async () => false });
+    await expect(confirmLateApplyRevert(input)).rejects.toBeInstanceOf(InterruptedWaitError);
+  });
+
+  it('a deploy (not a revert) at its bound warns, naming drift --accept, and keeps the names unsettled', async () => {
+    let clock = 0;
+    const input = base({
+      context: { unsettledProperties: new Set(['Schedule']) },
+      read: async () => ({ Schedule: 's0' }),
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+    });
+    const result = await confirmLateApplyRevert(input);
+    expect(result.leftUnsettled).toEqual(['Schedule']);
+    expect(clock).toBeGreaterThanOrEqual(LATE_APPLY_DEPLOY_BOUND_MS);
+    expect(clock).toBeLessThan(LATE_APPLY_DEPLOY_BOUND_MS + 10_000);
+    expect(String((input.warn as ReturnType<typeof vi.fn>).mock.calls[0]?.[0])).toMatch(
+      /keeps them unsettled.*cdkd drift.*--accept/
+    );
+  });
+
+  it('an explicit --resource-timeout caps the wait at half of it', async () => {
+    setResolvedResourceTimeouts({ globalMs: 120_000 });
+    let clock = 0;
+    const input = base({
+      read: async () => ({ Schedule: 's0' }),
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+    });
+    await expect(confirmLateApplyRevert(input)).rejects.toThrow(/within 60s/);
+    expect(clock).toBeLessThan(70_000);
   });
 });
 

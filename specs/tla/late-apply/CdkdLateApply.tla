@@ -91,9 +91,11 @@
      A2  AWS applies accepted writes in order and eventually; a later write
          supersedes a pending one.  No out-of-band change.
      A3  The revert never fails; a failed rollback is out of scope.
-     A5  Every accepted write lands within the confirmation's stable window
-         (60 s; measured 13-43 s), and within its bound once no new write
-         follows.  A write that lands later still is outside the model.
+     A5  CUpdate's `ok` branch is ASSUMED, not derived from the loop: every
+         accepted write lands within the confirmation's stable window (60 s;
+         measured 13-43 s), and a failed read never counts as held
+         (late-apply-settle.ts, unit-tested branch by branch).  A write
+         landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
          unapplied member (update.ts:694) instead of keeping it. *)
 EXTENDS Naturals
@@ -125,23 +127,26 @@ Update(d, r, u, lagged, vis, pend) ==
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:69;
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:108;
 \* update.ts:116): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
-\* nothing pending, or fails at its bound: the update throws and the record
-\* keeps P unsettled.  <<visible', pending', record', succeeded>>.
-CUpdate(d, r, u, lagged, ok, vis, pend) ==
+\* nothing pending, or reaches its bound: a revert throws and the record keeps
+\* P unsettled; a deploy warns and records P unsettled (a value AWS never
+\* applies must not fail every later deploy).
+\* <<visible', pending', record', succeeded>>.
+CUpdate(d, r, u, lagged, ok, revert, vis, pend) ==
   LET up == Update(d, r, u, lagged, vis, pend) IN
   IF ~(Confirm /\ Resend /\ u) THEN <<up[1], up[2], up[3], TRUE>>
   ELSE IF ok THEN <<d, None, Rec(d, FALSE), TRUE>>
-  ELSE <<up[1], up[2], [r EXCEPT !.uns = TRUE], FALSE>>
+  ELSE IF revert THEN <<up[1], up[2], [r EXCEPT !.uns = TRUE], FALSE>>
+  ELSE <<up[1], up[2], [up[3] EXCEPT !.uns = TRUE], TRUE>>
 
 \* The plan's verdict on the completed op, then the revert:
 \* <<visible', pending', record', restored>>.
 Revert(prev, cur, lagged, ok, vis, pend) ==
   IF cur.val = prev.val /\ (~ClassifyGate \/ ~cur.uns)
   THEN <<vis, pend, prev, TRUE>>                          \* skip-already-done
-  ELSE CUpdate(prev.val, cur, cur.uns \/ prev.uns, lagged, ok, vis, pend)
+  ELSE CUpdate(prev.val, cur, cur.uns \/ prev.uns, lagged, ok, TRUE, vis, pend)
 
 \* ------------------------------------------------- spec
 Init ==
@@ -153,14 +158,13 @@ Init ==
   /\ rbGoal = None
 
 \* Also after `--no-rollback`: a redeploy supersedes that journal segment.
-\* R's own confirmed update failing fails the deploy with R's record kept
-\* (its failed op is `--revert-failed`'s, outside the model).  A failed
+\* A failed
 \* automatic rollback keeps its journal: `cdkd rollback` may follow.
 Deploy(t, out, lag1, lag2, ok1, ok2) ==
   /\ n < MaxDeploys
   /\ n' = n + 1
   /\ (t # rec.val \/ rec.uns)
-  /\ LET fwd == CUpdate(t, rec, rec.uns, lag1, ok1, visible, pending)
+  /\ LET fwd == CUpdate(t, rec, rec.uns, lag1, ok1, FALSE, visible, pending)
          rv == Revert(rec, fwd[3], lag2, ok2, fwd[1], fwd[2])
          rb == fwd[4] /\ out = "failRb"
          after == IF rb THEN rv ELSE <<fwd[1], fwd[2], fwd[3], FALSE>>

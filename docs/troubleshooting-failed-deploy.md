@@ -53,7 +53,9 @@ value marks the property the same way, on success too: the automatic
 rollback, `cdkd rollback` and the next deploy then send the value again and
 wait (up to 5 minutes) until AWS has held it for a minute, since the service
 may apply the earlier change after reporting success. If it does not settle in
-that time, the command fails naming the properties; run it again later.
+that time, a rollback fails naming the properties (run it again later), and a
+deploy warns and keeps them unsettled. If AWS never applies the value, record
+what it holds with `cdkd drift --accept`.
 
 A failed deploy can also leave an orphaned resource, which is one that exists
 in AWS but is in no cdkd state file. cdkd saves state after every completed
