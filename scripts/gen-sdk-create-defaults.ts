@@ -487,7 +487,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::EC2::NetworkAclEntry CreateNetworkAclEntry.Egress',
-    { kind: 'constant', evidence: '(properties[\'Egress\'] as boolean) ?? false', note: 'false, CloudFormation\'s documented default' },
+    { kind: 'constant', evidence: 'coerceCfnBoolean(properties[\'Egress\']) ?? false', note: 'false, CloudFormation\'s documented default' },
   ],
   [
     'AWS::EC2::SecurityGroup CreateSecurityGroup.Description',

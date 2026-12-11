@@ -2296,7 +2296,7 @@
       "member": "Egress",
       "cfnProperty": "Egress",
       "classification": "constant",
-      "evidence": "(properties['Egress'] as boolean) ?? false",
+      "evidence": "coerceCfnBoolean(properties['Egress']) ?? false",
       "note": "false, CloudFormation's documented default"
     },
     {
