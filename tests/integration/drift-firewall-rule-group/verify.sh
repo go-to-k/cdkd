@@ -121,7 +121,9 @@ record_field() {
 }
 
 # cdkd drift --json for this stack: the drifted logical ids with their change
-# paths (`Rg:FirewallRules`), sorted, then `|` and the not-compared count.
+# paths (`Rg:FirewallRules`), sorted; `|` the not-compared count; `|` the bucket
+# Rg landed in (clean / drifted / deleted / notSupported / absent); `|` the
+# deleted + notSupported count. So a clean summary proves Rg was compared.
 drift_summary() {
   local report
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
@@ -129,7 +131,10 @@ drift_summary() {
     [.[] | select(.stack == $stack)] as $r |
     if ($r | length) != 1 then error("no single report for the stack") else
     ([$r[0].drifted[] | .logicalId as $id | .changes[] | "\($id):\(.path)"] | sort | join(",")) + "|" +
-    ($r[0].notCompared | length | tostring) end
+    ($r[0].notCompared | length | tostring) + "|" +
+    ([("clean", "drifted", "deleted", "notSupported") as $b
+      | select([$r[0][$b][]?.logicalId] | index("Rg")) | $b] | first // "absent") + "|" +
+    (($r[0].deleted | length) + ($r[0].notSupported | length) | tostring) end
   ' <<<"${report}" || { echo "FAIL: unreadable drift report: ${report}" >&2; exit 1; }
 }
 
@@ -150,7 +155,7 @@ echo "    OK: group ${GROUP_ID} holds 2 rules"
 
 echo "==> Phase 2: drift right after the deploy is clean"
 SUMMARY="$(drift_summary)"
-[ "${SUMMARY}" = "|0" ] || { echo "FAIL: Phase 2: drift not clean right after the deploy: ${SUMMARY}" >&2; exit 1; }
+[ "${SUMMARY}" = "|0|clean|0" ] || { echo "FAIL: Phase 2: drift not clean right after the deploy: ${SUMMARY}" >&2; exit 1; }
 echo "    OK: drift is clean on the observed baseline"
 
 echo "==> Phase 3: drift on the template baseline is clean"
@@ -181,7 +186,7 @@ aws s3 cp "${STATE_TMP}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}
 [ "$(record_field Rg observedProperties)" = undefined ] \
   || { echo "FAIL: Phase 3: Rg still records observedProperties after the strip" >&2; exit 1; }
 SUMMARY="$(drift_summary)"
-[ "${SUMMARY}" = "|0" ] || { echo "FAIL: Phase 3: drift not clean on the template baseline: ${SUMMARY}" >&2; exit 1; }
+[ "${SUMMARY}" = "|0|clean|0" ] || { echo "FAIL: Phase 3: drift not clean on the template baseline: ${SUMMARY}" >&2; exit 1; }
 echo "    OK: drift is clean on the template baseline"
 
 echo "==> Phase 4: change the ALERT rule to ALLOW out of band"
@@ -191,7 +196,7 @@ LIVE_ACTION="$(aws route53resolver list-firewall-rules --firewall-rule-group-id 
   --query "FirewallRules[?FirewallDomainListId=='${ALERT_LIST}'].Action | [0]" --output text)"
 [ "${LIVE_ACTION}" = ALLOW ] || { echo "FAIL: Phase 4: the rule's live action is '${LIVE_ACTION}', expected ALLOW" >&2; exit 1; }
 SUMMARY="$(drift_summary)"
-[ "${SUMMARY}" = "Rg:FirewallRules|0" ] \
+[ "${SUMMARY}" = "Rg:FirewallRules|0|drifted|0" ] \
   || { echo "FAIL: Phase 4: drift should report Rg:FirewallRules only, got: ${SUMMARY}" >&2; exit 1; }
 # ...and the reported live side is the ALLOW rule, so the drift is the Action.
 REPORTED="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
