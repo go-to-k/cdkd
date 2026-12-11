@@ -857,7 +857,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     subject: 'AWS::S3::Bucket: the BucketName / BucketNamePrefix / BucketNamespace combinations CloudFormation refuses',
     kind: 'plan-time',
     measuredOn: '2026-11-01',
-    evidence: '#8006',
+    evidence: '#5599',
     remeasure: 'a CREATE change set per refused combination',
   },
   {
@@ -866,7 +866,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     subject: '`--tags`: an empty tag key or value',
     kind: 'plan-time',
     measuredOn: '2026-11-24',
-    evidence: '#8006',
+    evidence: '#6904',
     remeasure: 'CreateStack with Tags [{Key: "a", Value: ""}]; expect "Member must have length greater than or equal to 1"',
   },
   {

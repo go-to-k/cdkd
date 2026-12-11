@@ -68,15 +68,15 @@ function strippedLines(text: string): string[] {
 }
 
 /**
- * The 0-based lines where a verdict phrase starts: line i joined with line
- * i+1 matches, and line i+1 does not match on its own (it is then reported
- * itself).
+ * The 0-based lines where a verdict phrase starts: line i matches on its
+ * own, or joined with line i+1 when line i+1 does not match on its own (it
+ * is then reported itself).
  */
 function phraseLines(text: string): number[] {
   const lines = strippedLines(text);
   return lines.flatMap((line, i) => {
     const next = lines[i + 1] ?? '';
-    return VERDICT_PHRASE.test(`${line} ${next}`) && !VERDICT_PHRASE.test(next) ? [i] : [];
+    return VERDICT_PHRASE.test(line) || (VERDICT_PHRASE.test(`${line} ${next}`) && !VERDICT_PHRASE.test(next)) ? [i] : [];
   });
 }
 
@@ -499,6 +499,7 @@ describe('cfn-verdicts ledger (#8006)', () => {
     expect(phraseLines('// removing it fails under\n// CloudFormation too.')).toEqual([0]);
     expect(phraseLines('// CloudFormation fails that update for an existing instance.')).toEqual([0]);
     expect(phraseLines('// CloudFormation accepts it.')).toEqual([]);
+    expect(phraseLines('// CloudFormation refuses the same template.\n// CloudFormation fails that update too.')).toEqual([0, 1]);
   });
 });
 
