@@ -62,7 +62,13 @@ const sdkName = (type: string, logicalId: string): string =>
 /** Types whose SDK provider sends `generateResourceNameWithFallback` (IAM, ELBv2). */
 const rewritten = reverseReplacementRewrittenNameTypes();
 /** No SDK provider: Cloud Control only. */
-const CC_ONLY = ['AWS::Lambda::CapacityProvider', 'AWS::CloudWatch::MetricStream'];
+const CC_ONLY = [
+  'AWS::Lambda::CapacityProvider',
+  'AWS::CloudWatch::MetricStream',
+  // go-to-k/cdkd#8063
+  'AWS::VpcLattice::TargetGroup',
+  'AWS::VpcLattice::Service',
+];
 
 /**
  * The SDK providers' name expressions before go-to-k/cdkd#5064 / #5095,

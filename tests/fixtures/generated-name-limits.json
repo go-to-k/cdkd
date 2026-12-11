@@ -238,6 +238,20 @@
       "schemaPattern": "^[a-zA-Z0-9_\\-.]{3,128}$",
       "apiForbiddenPrefix": "aws-"
     },
+    "AWS::VpcLattice::TargetGroup": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 128,
+      "schemaMinLength": 3,
+      "schemaPattern": "^(?!tg-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$",
+      "apiForbiddenPrefix": "tg-"
+    },
+    "AWS::VpcLattice::Service": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 40,
+      "schemaMinLength": 3,
+      "schemaPattern": "^(?!svc-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$",
+      "apiForbiddenPrefix": "svc-"
+    },
     "AWS::Scheduler::Schedule": {
       "nameProperty": "Name",
       "schemaMaxLength": 64,
