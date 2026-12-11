@@ -220,52 +220,102 @@ describe('every bag sent to a provider is converted through the one helper (go-t
   // older cdkd wrote it (`'False'`), so every `delete(logicalId, physicalId,
   // type, properties, ...)` call outside the providers hands it the record
   // converted by the ONE helper: its fourth argument is, or is declared from,
-  // an awaited `convertDeleteBag(...)`, or is a literal `undefined` (no bag).
-  // The population is every such call on the AST, whatever its receiver.
+  // an awaited `convertDeleteBag(...)` declared in the call's own or an
+  // enclosing function, or is a literal `undefined` (no bag). The helper's
+  // corpora are a non-empty list (or a caller's `secretCorpora`): an empty one
+  // would retype text a masker finds a secret by. The population is every
+  // such call on the AST, whatever its receiver; a call shape the walk cannot
+  // follow (`['delete']`, `.delete.call`, a destructured `delete`) is refused.
   it('every provider delete call hands it a converted bag (go-to-k/cdkd#8038)', () => {
     const unconverted: string[] = [];
     let seen = 0;
+    const scopeOf = (node: ts.Node): ts.Node => {
+      let x = node.parent;
+      while (x !== undefined && !ts.isFunctionLike(x) && !ts.isSourceFile(x)) x = x.parent;
+      return x ?? node.getSourceFile();
+    };
     for (const { file, text } of files) {
       if (file.startsWith('provisioning/providers/') || file.startsWith('provisioning/cloud-control/')) {
         continue;
       }
       const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-      const declared = new Map<string, ts.Expression>();
+      const declarations: ts.VariableDeclaration[] = [];
       const collect = (node: ts.Node): void => {
-        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-          declared.set(node.name.text, node.initializer);
-        }
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) declarations.push(node);
         ts.forEachChild(node, collect);
       };
       collect(source);
+      // The declaration an identifier at `at` names: the nearest scope out.
+      const resolve = (name: string, at: ts.Node): ts.Expression | undefined => {
+        for (let scope: ts.Node | undefined = scopeOf(at); scope !== undefined; ) {
+          const own = declarations.find(
+            (d) => (d.name as ts.Identifier).text === name && scopeOf(d) === scope
+          );
+          if (own !== undefined) return own.initializer;
+          scope = ts.isSourceFile(scope) ? undefined : scopeOf(scope);
+        }
+        return undefined;
+      };
+      const corporaNamed = (e: ts.Expression | undefined): boolean =>
+        e !== undefined &&
+        ((ts.isArrayLiteralExpression(e) && e.elements.length > 0) ||
+          (ts.isPropertyAccessExpression(e) && e.name.text === 'secretCorpora'));
       const converted = (e: ts.Expression | undefined, depth = 0): boolean => {
         if (e === undefined || depth > 3) return false;
         let x = e;
         while (ts.isParenthesizedExpression(x)) x = x.expression;
         if (ts.isIdentifier(x) && x.text === 'undefined') return true;
-        if (ts.isIdentifier(x)) return converted(declared.get(x.text), depth + 1);
+        if (ts.isIdentifier(x)) return converted(resolve(x.text, x), depth + 1);
         return (
           ts.isAwaitExpression(x) &&
           ts.isCallExpression(x.expression) &&
           ts.isIdentifier(x.expression.expression) &&
-          x.expression.expression.text === 'convertDeleteBag'
+          x.expression.expression.text === 'convertDeleteBag' &&
+          corporaNamed(x.expression.arguments[2])
         );
+      };
+      const isDeleteAccess = (e: ts.Node): boolean =>
+        (ts.isPropertyAccessExpression(e) && e.name.text === 'delete') ||
+        (ts.isElementAccessExpression(e) &&
+          ts.isStringLiteralLike(e.argumentExpression) &&
+          e.argumentExpression.text === 'delete');
+      const refuse = (node: ts.Node): void => {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+        unconverted.push(`${file}:${line + 1}`);
       };
       const visit = (node: ts.Node): void => {
         if (
           ts.isCallExpression(node) &&
-          ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === 'delete' &&
+          isDeleteAccess(node.expression) &&
           (node.arguments.length >= 3 || node.arguments.some((arg) => ts.isSpreadElement(arg)))
         ) {
           seen++;
           const spread = node.arguments.some((arg) => ts.isSpreadElement(arg));
-          // A three-argument call sends no bag; a spread is never accepted.
-          const ok = spread ? false : node.arguments.length === 3 || converted(node.arguments[3]);
-          if (!ok) {
-            const { line } = source.getLineAndCharacterOfPosition(node.getStart());
-            unconverted.push(`${file}:${line + 1}`);
-          }
+          // A three-argument call sends no bag; a spread or an element access
+          // is never accepted.
+          const ok =
+            !spread &&
+            ts.isPropertyAccessExpression(node.expression) &&
+            (node.arguments.length === 3 || converted(node.arguments[3]));
+          if (!ok) refuse(node);
+        } else if (
+          ts.isPropertyAccessExpression(node) &&
+          ['call', 'apply', 'bind'].includes(node.name.text) &&
+          isDeleteAccess(node.expression)
+        ) {
+          seen++;
+          refuse(node);
+        } else if (
+          ts.isBindingElement(node) &&
+          ((node.propertyName !== undefined &&
+            ts.isIdentifier(node.propertyName) &&
+            node.propertyName.text === 'delete') ||
+            (node.propertyName === undefined &&
+              ts.isIdentifier(node.name) &&
+              node.name.text === 'delete'))
+        ) {
+          seen++;
+          refuse(node);
         }
         ts.forEachChild(node, visit);
       };

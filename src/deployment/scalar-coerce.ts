@@ -130,9 +130,9 @@ export async function convertReplayedScalars(
  * The bag every `provider.delete(...)` outside the providers receives
  * (go-to-k/cdkd#8038): the record converted as a replayed bag, so a record an
  * older cdkd wrote as the template spelled it (`'False'`) reaches the delete
- * readers as the boolean CloudFormation would have sent. Never refused, and
- * only a COPY: the caller records and logs nothing from it, and the record
- * stays as written. `secretCorpora` are the bags the delete's masker reads, so
+ * readers as the boolean CloudFormation would have sent. Never refused; a
+ * copy wherever a leaf changes (the record itself when none does), so the
+ * record stays as written, and the caller records and logs nothing from it. `secretCorpora` are the bags the delete's masker reads, so
  * no text a masker finds a secret by is retyped. A bag-less delete stays
  * bag-less.
  */
