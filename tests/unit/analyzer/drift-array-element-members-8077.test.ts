@@ -20,6 +20,15 @@ import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-converge
 
 const TYPE = 'AWS::Route53Resolver::FirewallRuleGroup';
 
+/** {@link template} declaring the read-only member on every rule. */
+const declaringTemplate = (): Record<string, unknown> => {
+  const declared = template();
+  for (const rule of declared.FirewallRules as Array<Record<string, unknown>>) {
+    rule.FirewallThreatProtectionId = 'NOT_APPLICABLE';
+  }
+  return declared;
+};
+
 /** The template the issue deployed (no observed baseline). */
 const template = (): Record<string, unknown> => ({
   Name: 'rg',
@@ -110,10 +119,7 @@ describe('cdkd drift on a Route 53 Resolver firewall rule group (#8077)', () => 
   });
 
   it('keeps comparing a read-only element member the template declares', async () => {
-    const declared = template();
-    for (const rule of declared.FirewallRules as Array<Record<string, unknown>>) {
-      rule.FirewallThreatProtectionId = 'NOT_APPLICABLE';
-    }
+    const declared = declaringTemplate();
     expect(await driftPaths(declared, liveRead())).toEqual([]);
     expect(
       await driftPaths(declared, liveRead({ FirewallThreatProtectionId: 'tp-1' }))
@@ -127,6 +133,13 @@ describe('cdkd drift --revert verification (#8077)', () => {
     expect(sentDiffPaths(sent, liveRead(), ['FirewallRules'], {}, TYPE, template())).toEqual([]);
   });
 
+  it('compares a read-only member the template declares', () => {
+    const live = liveRead({ FirewallThreatProtectionId: 'tp-1' });
+    expect(
+      sentDiffPaths(declaringTemplate(), live, ['FirewallRules'], {}, TYPE, declaringTemplate())
+    ).toEqual(['FirewallRules']);
+  });
+
   it('still fails a rule AWS did not take as sent', () => {
     const sent = template();
     expect(
@@ -136,15 +149,18 @@ describe('cdkd drift --revert verification (#8077)', () => {
 });
 
 describe("a deploy's settle proof after an update (#8077)", () => {
-  const settle = (live: Record<string, unknown>): Promise<string[]> =>
+  const settle = (
+    live: Record<string, unknown>,
+    desired: Record<string, unknown> = template()
+  ): Promise<string[]> =>
     unsettledAfterUpdate({
       provider: { readCurrentState: () => Promise.resolve(live) } as never,
       logicalId: 'Rg',
       physicalId: 'rslvr-frg-1',
       resourceType: TYPE,
-      recordedProperties: template(),
+      recordedProperties: desired,
       names: new Set(['FirewallRules']),
-      desired: template(),
+      desired,
     });
 
   it('proves the rule list settled when AWS holds it with its read-only and default members', async () => {
@@ -153,6 +169,12 @@ describe("a deploy's settle proof after an update (#8077)", () => {
 
   it('keeps it unsettled while a declared member differs', async () => {
     expect(await settle(liveRead({ Action: 'ALLOW' }))).toEqual(['FirewallRules']);
+  });
+
+  it('compares a read-only member the template declares', async () => {
+    expect(
+      await settle(liveRead({ FirewallThreatProtectionId: 'tp-1' }), declaringTemplate())
+    ).toEqual(['FirewallRules']);
   });
 });
 
