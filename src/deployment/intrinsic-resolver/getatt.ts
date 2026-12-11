@@ -85,7 +85,10 @@ export { referencesMatchPhysicalId, reresolveRecordedReferences } from './getatt
  * `BlockPublicAccessStates` (an in-place `Ipv6CidrBlock` update, a
  * `SubnetNetworkAclAssociation`, a VPC block-public-access exclusion;
  * go-to-k/cdkd#5944), and the Route 53 HostedZone's
- * `HostedZoneFeatures.ChangeHistory` (a tier change; go-to-k/cdkd#7822).
+ * `HostedZoneFeatures.ChangeHistory` (a tier change; go-to-k/cdkd#7822), and
+ * the ELBv2 TargetGroup's `LoadBalancerArns` (a Listener / ListenerRule that
+ * forwards to it attaches the load balancer after the group's create;
+ * go-to-k/cdkd#8021).
  * Exported so a reader that otherwise prefers the recorded value can mirror it.
  *
  * Also the EC2 Instance's `PublicIp` / `PublicDnsName`: an
@@ -94,6 +97,8 @@ export { referencesMatchPhysicalId, reresolveRecordedReferences } from './getatt
  * launch-time address after the instance's create (go-to-k/cdkd#8028).
  */
 export function isAlwaysLiveAttribute(resourceType: string, attributeName: string): boolean {
+  if (resourceType === 'AWS::ElasticLoadBalancingV2::TargetGroup')
+    return attributeName === 'LoadBalancerArns';
   if (resourceType === 'AWS::EC2::VPC')
     return attributeName === 'Ipv6CidrBlocks' || attributeName === 'CidrBlockAssociations';
   if (resourceType === 'AWS::Route53::HostedZone')

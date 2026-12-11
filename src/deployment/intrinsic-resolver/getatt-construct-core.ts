@@ -26,6 +26,7 @@ import {
   type VpcEndpoint,
 } from '@aws-sdk/client-ec2';
 import { isoTimestampAttribute } from '../../provisioning/attribute-timestamp.js';
+import { readTargetGroupLoadBalancerArns } from '../../provisioning/providers/elbv2/target-group-load-balancers.js';
 import { dnsEntryStrings } from '../../provisioning/vpc-endpoint-dns-entries.js';
 import {
   HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE,
@@ -752,6 +753,54 @@ export async function constructAttributeForCoreTypes(
     return refuse(
       'GetHostedZone reports no Features.ChangeHistory for the hosted zone',
       'AWS does not report change history for this hosted zone; remove the reference to this attribute.'
+    );
+  }
+
+  // ELBv2 TargetGroup `LoadBalancerArns` (go-to-k/cdkd#8021): a Listener /
+  // ListenerRule attaches the load balancer after the group's create, so the
+  // attribute is read live on every resolution (`isAlwaysLiveAttribute`).
+  // A failed or empty-handed read is REFUSED, never answered from a stale
+  // record or as an empty list it did not observe.
+  if (
+    resourceType === 'AWS::ElasticLoadBalancingV2::TargetGroup' &&
+    attributeName === 'LoadBalancerArns'
+  ) {
+    const refuse = (observed: string, remedy: string): never =>
+      refuseUnservedAttribute(resolver, {
+        logicalId,
+        attributeName,
+        resourceType,
+        physicalId,
+        context,
+        observed,
+        remedy,
+      });
+    // The id goes to AWS as a TargetGroupArns member: a record whose physical
+    // id is not a target group ARN names nothing to read.
+    if (!/^arn:[a-z-]+:elasticloadbalancing:[^:]+:\d{12}:targetgroup\//.test(physicalId)) {
+      return refuse(
+        "the state record's physical id is not a target group ARN",
+        'Repair the record (cdkd import, or re-create the target group) and deploy again.'
+      );
+    }
+    let loadBalancerArns: string[] | undefined;
+    try {
+      // Region-sensitive: a target group ARN only resolves in its own region,
+      // which `elbv2Client` takes from `clientsForRegion(explicitRegion)`.
+      loadBalancerArns = await readTargetGroupLoadBalancerArns(
+        await resolver.clients.elbv2Client(),
+        physicalId
+      );
+    } catch (err) {
+      return refuse(
+        describeFailureObserved(resolver, 'DescribeTargetGroups', err, context),
+        'Fix the read (the elasticloadbalancing:DescribeTargetGroups permission, or the region) and deploy again.'
+      );
+    }
+    if (loadBalancerArns !== undefined) return loadBalancerArns;
+    return refuse(
+      'DescribeTargetGroups reports no LoadBalancerArns for the target group',
+      'Check that the target group still exists, and deploy again.'
     );
   }
   return NOT_CONSTRUCTED;
