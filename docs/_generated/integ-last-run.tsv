@@ -30,7 +30,7 @@ appsync	2026-12-03T18:42:01Z	PASS	315	verify.sh	#7659 a4d70ecf0 rc ok, orph clea
 appsync-schema-update-drift	2026-11-29T11:26:37Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-destroy-running-instances	2026-11-29T10:54:43Z	PASS	238	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
-asg-update-policy	2026-11-29T09:56:49Z	PASS	876	verify.sh	rc ok, orph clean; #7208 full sweep
+asg-update-policy	2026-12-11T13:48:50Z	PASS	918	verify.sh	rc ok, orph clean; #8049 lifecycle hooks on fresh role
 asset-auto-create	2026-11-29T13:06:38Z	PASS	192	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-bootstrap	2026-11-29T13:50:51Z	PASS	180	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-migration	2026-11-29T14:02:00Z	PASS	647	verify.sh	rc ok, orph clean; #7208 full sweep

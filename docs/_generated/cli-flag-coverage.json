@@ -2944,6 +2944,7 @@
       "integs": [
         "agentcore-tools",
         "appsync-schema-update-drift",
+        "asg-update-policy",
         "athena-workgroup-update",
         "budgets-action",
         "cache-streaming",
@@ -3941,6 +3942,7 @@
     "--lb-port",
     "--license-counting-type",
     "--lifecycle-configuration",
+    "--lifecycle-hook-names",
     "--lifecycle-policy",
     "--limit",
     "--listener-arn",

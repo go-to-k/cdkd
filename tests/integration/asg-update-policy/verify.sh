@@ -8,8 +8,18 @@
 #   ReplacingAsg  AutoScalingReplacingUpdate WillReplace: true
 # Both also declare AutoScalingScheduledAction IgnoreUnmodifiedGroupSizeProperties.
 #
+# A third group, HookAsg (go-to-k/cdkd#8049), is empty and carries two
+# lifecycle hooks that notify HookQueue as HookRole, a role the SAME deploy
+# creates: cdkd-hook-spec through the group's LifecycleHookSpecificationList
+# (SDK provider) and cdkd-hook-cc as AWS::AutoScaling::LifecycleHook (Cloud
+# Control). Auto Scaling publishes a test message as the role when a hook is
+# put, and refuses a seconds-old role until it propagates.
+#
 # This test asserts:
-#   1. Phase 1 (deploy): both groups have one InService instance.
+#   1. Phase 1 (deploy): the first deploy succeeds (a build that does not
+#      retry the hooks' "Unable to publish test message" refusal fails here),
+#      both hooks exist on HookAsg with HookRole and HookQueue, and both
+#      updated groups have one InService instance.
 #   2. Phase 2 (both launch templates change, --update-policy):
 #      - RollingAsg is updated in place (same group name), exactly one instance
 #        refresh ran and is Successful, the instance was replaced, and the new
@@ -29,8 +39,8 @@
 #   5. Phase 5 (RollingLt changes, RollingAsg declares AutoScalingInstanceRefresh
 #      instead of the rolling update, --update-policy): one more refresh runs and
 #      succeeds, and the instance is replaced onto the new version.
-#   6. Destroy: every group the run created (the replaced one included), both
-#      launch templates, the VPC, its subnet and route table, and every instance
+#   6. Destroy: every group the run created (the replaced one and HookAsg
+#      included), the three launch templates, HookRole, HookQueue, the VPC, its subnet and route table, and every instance
 #      are gone, and so is the state file.
 #
 # ReplacingAsg's scaling policy reads the group by Ref: after
@@ -87,8 +97,13 @@ TAG_VALUE="asg-update-policy"
 ROLLING_LT="cdkd-asg-update-policy-rolling"
 REPLACING_LT="cdkd-asg-update-policy-replacing"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+HOOK_LT="cdkd-asg-update-policy-hook"
+# IAM names are global, so the stack suffixes the role with its region.
+HOOK_ROLE="cdkd-asg-update-policy-hook-role-${REGION}"
+HOOK_QUEUE="cdkd-asg-update-policy-hook"
 PHASE3_LOG=""
 PHASE2_LOG=""
+PHASE1_LOG=""
 
 # Every group still carrying this run's tag, one name per line.
 # A failed read returns 1 and prints nothing, never an empty list.
@@ -105,6 +120,7 @@ cleanup() {
   set +eu
   [ -n "${PHASE3_LOG}" ] && rm -f "${PHASE3_LOG}"
   [ -n "${PHASE2_LOG}" ] && rm -f "${PHASE2_LOG}"
+  [ -n "${PHASE1_LOG}" ] && rm -f "${PHASE1_LOG}" "${PHASE1_LOG}.plain"
   # Groups first (force delete terminates their instances), then cdkd destroy
   # for the rest of the stack, then the launch templates by name. The tag
   # filter is a literal, so the sweep cannot widen past this fixture's groups.
@@ -120,9 +136,17 @@ cleanup() {
     [ -z "$(tagged_groups 2>/dev/null)" ] && break
     sleep 10
   done
-  for lt in "${ROLLING_LT}" "${REPLACING_LT}"; do
+  for lt in "${ROLLING_LT}" "${REPLACING_LT}" "${HOOK_LT}"; do
     aws ec2 delete-launch-template --launch-template-name "${lt}" --region "${REGION}" >/dev/null 2>&1
   done
+  # HookAsg's role and queue, by their fixed names (the group went with the
+  # tag sweep above).
+  aws iam delete-role-policy --role-name "${HOOK_ROLE}" --policy-name publish >/dev/null 2>&1
+  aws iam delete-role --role-name "${HOOK_ROLE}" >/dev/null 2>&1
+  hook_queue_url=$(aws sqs get-queue-url --queue-name "${HOOK_QUEUE}" --region "${REGION}" \
+    --query QueueUrl --output text 2>/dev/null)
+  [ -n "${hook_queue_url}" ] && aws sqs delete-queue --queue-url "${hook_queue_url}" \
+    --region "${REGION}" >/dev/null 2>&1
   # A VPC a failed run left (tagged by the stack): its subnets and non-main
   # route tables, then the VPC. The tag filter is a literal, as above.
   for vpc in $(aws ec2 describe-vpcs --region "${REGION}" \
@@ -275,7 +299,46 @@ deploy() { # usage: deploy <phase> [extra cdkd flags...]
 
 # --- Phase 1: deploy ------------------------------------------------------------
 echo "==> Phase 1: deploy"
-deploy 1
+PHASE1_LOG=$(mktemp)
+# --verbose: on a pre-fix build HookAsg (SDK route) fails first, and its
+# thrown message carries only "ValidationError"; AWS's own sentence is the
+# provider's debug line, which only --verbose prints (go-to-k/cdkd#8049).
+# The console logger colours its output: strip the escapes before any grep,
+# or the DEBUG filter below matches nothing.
+if ! deploy 1 --verbose >"${PHASE1_LOG}" 2>&1; then
+  sed $'s/\x1b\\[[0-9;]*m//g' "${PHASE1_LOG}" >"${PHASE1_LOG}.plain"
+  cat "${PHASE1_LOG}.plain"
+  if grep -q 'Unable to publish test message to notification target' "${PHASE1_LOG}.plain"; then
+    echo "FAIL: phase 1: a lifecycle hook's test-notification refusal on the fresh HookRole was not retried (go-to-k/cdkd#8049)" >&2
+  fi
+  echo "FAIL: phase 1 deploy failed" >&2
+  exit 1
+fi
+sed $'s/\x1b\\[[0-9;]*m//g' "${PHASE1_LOG}" |
+  grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z DEBUG ' || true
+rm -f "${PHASE1_LOG}" "${PHASE1_LOG}.plain"
+PHASE1_LOG=""
+
+# go-to-k/cdkd#8049: both hooks exist, each publishing to HookQueue as HookRole.
+HOOK_ASG=$(state_physical_id HookAsg)
+[ -n "${HOOK_ASG}" ] || { echo "FAIL: state names no HookAsg" >&2; exit 1; }
+expect_eq "HookAsg lifecycle hooks" "$(aws autoscaling describe-lifecycle-hooks \
+  --auto-scaling-group-name "${HOOK_ASG}" --region "${REGION}" \
+  --query "join(' ', sort(LifecycleHooks[].LifecycleHookName || \`[]\`))" --output text)" \
+  "cdkd-hook-cc cdkd-hook-spec"
+HOOK_ROLE_ARN=$(aws iam get-role --role-name "${HOOK_ROLE}" --query Role.Arn --output text)
+HOOK_QUEUE_URL=$(aws sqs get-queue-url --queue-name "${HOOK_QUEUE}" --region "${REGION}" \
+  --query QueueUrl --output text)
+HOOK_QUEUE_ARN=$(aws sqs get-queue-attributes --queue-url "${HOOK_QUEUE_URL}" --region "${REGION}" \
+  --attribute-names QueueArn --query Attributes.QueueArn --output text)
+for hook in cdkd-hook-cc cdkd-hook-spec; do
+  expect_eq "${hook} RoleARN" "$(aws autoscaling describe-lifecycle-hooks \
+    --auto-scaling-group-name "${HOOK_ASG}" --lifecycle-hook-names "${hook}" --region "${REGION}" \
+    --query 'LifecycleHooks[0].RoleARN' --output text)" "${HOOK_ROLE_ARN}"
+  expect_eq "${hook} NotificationTargetARN" "$(aws autoscaling describe-lifecycle-hooks \
+    --auto-scaling-group-name "${HOOK_ASG}" --lifecycle-hook-names "${hook}" --region "${REGION}" \
+    --query 'LifecycleHooks[0].NotificationTargetARN' --output text)" "${HOOK_QUEUE_ARN}"
+done
 
 ROLLING=$(state_physical_id RollingAsg)
 REPLACING_1=$(state_physical_id ReplacingAsg)
@@ -411,7 +474,7 @@ expect_eq "ReplacingAsg group name (unchanged)" "$(state_physical_id ReplacingAs
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-for group in "${ROLLING}" "${REPLACING_1}" "${REPLACING_2}"; do
+for group in "${ROLLING}" "${REPLACING_1}" "${REPLACING_2}" "${HOOK_ASG}"; do
   expect_eq "groups named ${group} after destroy" "$(group_count "${group}")" 0
 done
 TAGGED=$(tagged_groups)
@@ -420,6 +483,12 @@ assert_gone "launch template ${ROLLING_LT} still exists after destroy" \
   aws ec2 describe-launch-templates --launch-template-names "${ROLLING_LT}" --region "${REGION}"
 assert_gone "launch template ${REPLACING_LT} still exists after destroy" \
   aws ec2 describe-launch-templates --launch-template-names "${REPLACING_LT}" --region "${REGION}"
+assert_gone "launch template ${HOOK_LT} still exists after destroy" \
+  aws ec2 describe-launch-templates --launch-template-names "${HOOK_LT}" --region "${REGION}"
+assert_gone "role ${HOOK_ROLE} still exists after destroy" \
+  aws iam get-role --role-name "${HOOK_ROLE}"
+assert_gone "queue ${HOOK_QUEUE} still exists after destroy" \
+  aws sqs get-queue-url --queue-name "${HOOK_QUEUE}" --region "${REGION}"
 # Every instance the run launched, by tag (the refreshes' in-between ones
 # included), is terminated or on its way there.
 LIVE=$(aws ec2 describe-instances --region "${REGION}" \
@@ -462,4 +531,4 @@ echo "    OK: state file is gone"
 
 trap - EXIT INT TERM
 echo ""
-echo "[verify] PASS — asg-update-policy: rolling update ran an instance refresh, replacing update replaced the group and moved its scaling policy, the rollback reverted the refresh and re-sent the sizes, no flag updated both in place, AutoScalingInstanceRefresh ran its refresh, clean destroy"
+echo "[verify] PASS — asg-update-policy: rolling update ran an instance refresh, replacing update replaced the group and moved its scaling policy, the rollback reverted the refresh and re-sent the sizes, no flag updated both in place, AutoScalingInstanceRefresh ran its refresh, lifecycle hooks on a fresh role created first deploy, clean destroy"
