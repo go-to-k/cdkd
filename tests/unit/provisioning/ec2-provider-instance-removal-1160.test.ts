@@ -10,8 +10,9 @@ import {
 // reset to off; a removed `MetadataOptions` / `CreditSpecification` is kept;
 // a removed `DisableApiTermination` fails the CloudFormation update (from
 // true or false) while an explicit flip is applied. cdkd resets Monitoring,
-// keeps MetadataOptions / CreditSpecification, and refuses a forward removal
-// of DisableApiTermination (a rollback revert arm keeps + warns instead).
+// keeps MetadataOptions / CreditSpecification, and (go-to-k/cdkd#8006) resets
+// a removed DisableApiTermination to `false`, EC2's default, which
+// ModifyInstanceAttribute sets on a running instance (measured 2026-12-10).
 
 const { mockSend, warn } = vi.hoisted(() => ({ mockSend: vi.fn(), warn: vi.fn() }));
 
@@ -41,7 +42,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
-import { prepareRemovalForUpdate } from '../../../src/provisioning/update-removal.js';
+import {
+  prepareRemovalForUpdate,
+  withoutInjectedRemovals,
+} from '../../../src/provisioning/update-removal.js';
 
 const TYPE = 'AWS::EC2::Instance';
 
@@ -76,11 +80,13 @@ describe('EC2Provider AWS::EC2::Instance property removal (#1160)', () => {
     return warn.mock.calls.filter((c) => String(c[0]).includes('DisableApiTermination'));
   }
 
-  it('declares Monitoring -> false (and SourceDestCheck -> true, #5630) as the Instance removal defaults', () => {
+  it('declares the Instance removal defaults (Monitoring, SourceDestCheck #5630, DisableApiTermination / shutdown behavior #8006)', () => {
     expect(provider.removalDefaults.get(TYPE)).toEqual(
       new Map<string, unknown>([
         ['Monitoring', false],
         ['SourceDestCheck', true],
+        ['DisableApiTermination', false],
+        ['InstanceInitiatedShutdownBehavior', 'stop'],
       ])
     );
   });
@@ -150,30 +156,29 @@ describe('EC2Provider AWS::EC2::Instance property removal (#1160)', () => {
     expect(mutatingCommands()).toHaveLength(0);
   });
 
-  describe('DisableApiTermination removal (CloudFormation fails it; issuecomment-6281778130)', () => {
-    const REFUSAL = 'DisableApiTermination was removed from the template';
+  describe('DisableApiTermination removal resets to false (go-to-k/cdkd#8006)', () => {
+    const RESET = { InstanceId: 'i-1', DisableApiTermination: { Value: false } };
 
-    it('a forward deploy removing a true is refused before ANY call, tag change included', async () => {
+    it('a forward deploy removing a true sends false, beside a tag change, and records no value', async () => {
       const previous = { ImageId: 'ami-1', DisableApiTermination: true, Tags: [{ Key: 'a', Value: '1' }] };
       const desired = { ImageId: 'ami-1', Tags: [{ Key: 'a', Value: '2' }] };
       const prep = prepareRemovalForUpdate(provider, TYPE, desired, previous);
-      const err = await provider
-        .update('Web', 'i-1', TYPE, prep.properties, previous, prep.context)
-        .then(
-          () => undefined,
-          (e: unknown) => e as Error
-        );
-      expect(err).toBeInstanceOf(Error);
-      expect(err?.message).toContain(`Web (${TYPE}): ${REFUSAL}`);
-      expect(err?.message).toContain('set it to false to turn termination protection off');
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(prep.injected).toEqual(['DisableApiTermination']);
+      const result = await provider.update('Web', 'i-1', TYPE, prep.properties, previous, prep.context);
+      const modify = mutatingCommands().filter((c) => c instanceof ModifyInstanceAttributeCommand);
+      expect(modify.map((c) => c.input)).toEqual([RESET]);
+      const recorded = withoutInjectedRemovals(result, prep.injected).effectiveProperties;
+      expect(recorded?.['DisableApiTermination']).toBeUndefined();
     });
 
-    it('a forward deploy removing a false is refused too (CloudFormation fails it as well)', async () => {
-      await expect(
-        provider.update('Web', 'i-1', TYPE, { ImageId: 'ami-1' }, { ImageId: 'ami-1', DisableApiTermination: false })
-      ).rejects.toThrow(REFUSAL);
-      expect(mockSend).not.toHaveBeenCalled();
+    it('a direct call removing a true sends false too', async () => {
+      await provider.update('Web', 'i-1', TYPE, { ImageId: 'ami-1' }, { ImageId: 'ami-1', DisableApiTermination: 'true' });
+      expect(mutatingCommands().map((c) => c.input)).toEqual([RESET]);
+    });
+
+    it('a removed false sends nothing (already the default)', async () => {
+      await provider.update('Web', 'i-1', TYPE, { ImageId: 'ami-1' }, { ImageId: 'ami-1', DisableApiTermination: false });
+      expect(mutatingCommands()).toHaveLength(0);
     });
 
     it('explicit flips are applied: true -> false and false -> true', async () => {
@@ -185,10 +190,7 @@ describe('EC2Provider AWS::EC2::Instance property removal (#1160)', () => {
         { ImageId: 'ami-1', DisableApiTermination: true }
       );
       expect(mutatingCommands()).toHaveLength(1);
-      expect(mutatingCommands()[0].input).toEqual({
-        InstanceId: 'i-1',
-        DisableApiTermination: { Value: false },
-      });
+      expect(mutatingCommands()[0].input).toEqual(RESET);
 
       mockSend.mockClear();
       await provider.update(
@@ -205,14 +207,15 @@ describe('EC2Provider AWS::EC2::Instance property removal (#1160)', () => {
       expect(terminationWarnings()).toHaveLength(0);
     });
 
-    it('an absent -> true addition is applied, not refused', async () => {
+    it('an absent -> true addition is applied', async () => {
       await provider.update('Web', 'i-1', TYPE, { ImageId: 'ami-1', DisableApiTermination: true }, { ImageId: 'ami-1' });
       expect(mutatingCommands()[0]).toBeInstanceOf(ModifyInstanceAttributeCommand);
     });
 
-    it('a rollback revert arm (replayingState) keeps the live value and warns, never refuses', async () => {
+    it('a rollback revert arm (replayingState) restoring a record without it resets it to false', async () => {
       // The failed deploy ADDED DisableApiTermination: true; the record being
-      // restored (desired) does not declare it.
+      // restored (desired) does not declare it, so the instance ran with the
+      // default before.
       const attempted = { ImageId: 'ami-1', DisableApiTermination: true };
       const restored = { ImageId: 'ami-1' };
       const prep = prepareRemovalForUpdate(provider, TYPE, restored, attempted);
@@ -220,29 +223,11 @@ describe('EC2Provider AWS::EC2::Instance property removal (#1160)', () => {
         ...prep.context,
         replayingState: true,
       });
-      expect(
-        mutatingCommands().filter((c) => c instanceof ModifyInstanceAttributeCommand)
-      ).toHaveLength(0);
-      const warnings = terminationWarnings();
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0][0]).toContain('Web (AWS::EC2::Instance)');
-      expect(warnings[0][0]).toContain('the rollback leaves termination protection');
-    });
-
-    it('a rollback revert arm restoring over an added false neither refuses nor warns', async () => {
-      await provider.update(
-        'Web',
-        'i-1',
-        TYPE,
-        { ImageId: 'ami-1' },
-        { ImageId: 'ami-1', DisableApiTermination: false },
-        { removedProperties: new Set(['DisableApiTermination']), replayingState: true }
-      );
+      expect(mutatingCommands().map((c) => c.input)).toEqual([RESET]);
       expect(terminationWarnings()).toHaveLength(0);
-      expect(mutatingCommands()).toHaveLength(0);
     });
 
-    it('drift --revert (readback previous, empty removedProperties) neither refuses nor warns', async () => {
+    it('drift --revert (readback previous, empty removedProperties) sends nothing', async () => {
       await provider.update(
         'Web',
         'i-1',

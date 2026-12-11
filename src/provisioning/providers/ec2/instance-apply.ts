@@ -57,11 +57,16 @@ import type { MaskerFn } from '../../masked-retry-logger.js';
  *    (`instancePrivateDnsNameOptionsChangeReplaces`), so only
  *    `cdkd drift --revert` or a direct call brings one here, where it is
  *    refused;
- *  - removing a member FAILS the update ("No valid attributes specified"),
- *    whether or not another member changes with it (three shapes measured),
- *    so it is refused here.
+ *  - a removed `EnableResourceNameDnsARecord` /
+ *    `EnableResourceNameDnsAAAARecord` resets to `false`, EC2's default,
+ *    with ModifyPrivateDnsNameOptions on the running instance
+ *    (go-to-k/cdkd#8006, measured 2026-12-10). CloudFormation leaves the live
+ *    value instead, but the reset is well defined;
+ *  - a removed `HostnameType` is refused: resetting it to `ip-name` needs a
+ *    stopped instance.
  *
- * A rollback revert keeps the live value and warns instead of refusing.
+ * A rollback revert keeps the live HostnameType (and a block it cannot read)
+ * and warns instead of refusing.
  */
 export function planPrivateDnsNameOptions(
   this: EC2Provider,
@@ -136,23 +141,35 @@ export function planPrivateDnsNameOptions(
       request[member] = want[member];
     }
   }
-  // cfn-verdict: ec2-instance-private-dns-removal (dated in scripts/cfn-verdicts.ts, #8006)
-  // A removed member. Every one CloudFormation was MEASURED on fails the
-  // update ("No valid attributes specified"), alone or next to a changed
-  // member, and leaves the instance as it was, so it is refused before any
-  // call. A `cdkd drift --revert` previous side is the readback, which
-  // reports every member, so a member the record omits is no removal there.
+  // A removed member. A `cdkd drift --revert` previous side is the readback,
+  // which reports every member, so a member the record omits is no removal
+  // there. A removed record flag resets to `false` (go-to-k/cdkd#8006), sent
+  // only when the previous template had it on; a rollback revert resets it
+  // too, since the record it restores ran with the default.
   const removedMembers =
     context?.desiredFromAwsReadback === true
-      ? ''
-      : (Object.keys(had) as Array<keyof PrivateDnsNameOptionsRequest>)
-          .filter((m) => want[m] === undefined)
-          .join(', ');
-  if (removedMembers !== '') {
+      ? []
+      : (Object.keys(had) as Array<keyof PrivateDnsNameOptionsRequest>).filter(
+          (m) => want[m] === undefined
+        );
+  for (const member of [
+    'EnableResourceNameDnsARecord',
+    'EnableResourceNameDnsAAAARecord',
+  ] as const) {
+    if (removedMembers.includes(member) && had[member] !== false) request[member] = false;
+  }
+  // A removed `ip-name` is already the default: nothing to reset.
+  if (removedMembers.includes('HostnameType') && had.HostnameType !== 'ip-name') {
+    // cfn-verdict: ec2-instance-private-dns-removal (dated in scripts/cfn-verdicts.ts, #8006)
+    // Resetting HostnameType to `ip-name` needs a stop and a start, so the
+    // removal is refused before any call, not applied with an outage the
+    // template did not ask for (EC2 takes a HostnameType only on a stopped
+    // instance, measured 2026-12-10, go-to-k/cdkd#8006). Removing the whole
+    // block replaces the instance.
     if (!replaying) {
       throw refusedBeforeApplying(
         new ProvisioningError(
-          safeMsg`${logicalId} (${resourceType}): PrivateDnsNameOptions ${removedMembers} was removed from the template, and CloudFormation fails that update ("No valid attributes specified"). Keep it declared (set it to the value the instance has to leave it unchanged), or remove the whole PrivateDnsNameOptions block, which replaces the instance. The instance was not updated.`,
+          safeMsg`${logicalId} (${resourceType}): PrivateDnsNameOptions HostnameType was removed from the template, and resetting it to ip-name needs the instance stopped. Keep it declared (set ip-name to change it with a stop and a start), or remove the whole PrivateDnsNameOptions block, which replaces the instance. The instance was not updated.`,
           resourceType,
           logicalId,
           physicalId
@@ -160,7 +177,7 @@ export function planPrivateDnsNameOptions(
       );
     }
     this.logger.warn(
-      safeMsg`${logicalId} (${resourceType}): the state being restored does not declare PrivateDnsNameOptions ${removedMembers}; the rollback leaves it at its current AWS value.`
+      safeMsg`${logicalId} (${resourceType}): the state being restored does not declare PrivateDnsNameOptions HostnameType; the rollback leaves it at its current AWS value.`
     );
   }
   if (Object.keys(request).length > 0) plan.privateDnsNameOptions = request;

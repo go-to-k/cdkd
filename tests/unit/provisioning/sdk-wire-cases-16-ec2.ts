@@ -360,13 +360,14 @@ const ADDITIONAL_INFO_SILENT: Record<string, string> = Object.fromEntries(
 /**
  * go-to-k/cdkd#5630, CloudFormation measured (us-east-1, 2026-11-04): removing
  * the whole PrivateDnsNameOptions block creates a new instance (the engine's
- * conditional replacement; `update()` refuses one that reaches it), and
- * removing one member fails the update ("No valid attributes specified"), so
- * `update()` refuses it before any call.
+ * conditional replacement; `update()` refuses one that reaches it). A removed
+ * HostnameType is refused before any call: resetting it to `ip-name` needs a
+ * stopped instance (go-to-k/cdkd#8006). A removed EnableResourceName* flag
+ * resets to `false` instead (go-to-k/cdkd#8006).
  */
 const DNS_MEMBER_REMOVAL: Throw = {
-  why: 'CloudFormation fails an update that removes a PrivateDnsNameOptions member ("No valid attributes specified", measured, go-to-k/cdkd#5630), so update() refuses it before any call (planPrivateDnsNameOptions)',
-  says: /was removed from the template, and CloudFormation fails that update \("No valid attributes specified"\)/,
+  why: 'resetting a removed PrivateDnsNameOptions.HostnameType to ip-name needs a stopped instance (go-to-k/cdkd#8006, dated cfn-verdict ec2-instance-private-dns-removal), so update() refuses it before any call (planPrivateDnsNameOptions)',
+  says: /HostnameType was removed from the template, and resetting it to ip-name needs the instance stopped/,
 };
 const DNS_THROWS: Record<string, Throw> = {
   'update-remove:PrivateDnsNameOptions': {
@@ -374,8 +375,6 @@ const DNS_THROWS: Record<string, Throw> = {
     says: /CloudFormation creates a new instance when PrivateDnsNameOptions is removed/,
   },
   'update-remove:PrivateDnsNameOptions.HostnameType': DNS_MEMBER_REMOVAL,
-  'update-remove:PrivateDnsNameOptions.EnableResourceNameDnsARecord': DNS_MEMBER_REMOVAL,
-  'update-remove:PrivateDnsNameOptions.EnableResourceNameDnsAAAARecord': DNS_MEMBER_REMOVAL,
 };
 
 /**
@@ -544,27 +543,21 @@ const INSTANCE_CASE: TypeCase = tc(
           ...VOLUMES_MEMBER_REQUIRED,
           ...DNS_THROWS,
           ...STOPPED_MEMBER_REMOVALS,
-          'update-remove:DisableApiTermination': {
-            why: `CloudFormation fails an update that removes DisableApiTermination from an existing instance (measured, #1160), so update() refuses it before any call (guardTerminationProtectionRemoval, ${SRC}:8088-8093)`,
-            says: /DisableApiTermination was removed from the template, and CloudFormation fails that update/,
-          },
-          'update-remove:InstanceInitiatedShutdownBehavior': {
-            why: `CloudFormation fails an update that removes InstanceInitiatedShutdownBehavior ("No attributes specified", measured, go-to-k/cdkd#5630), so update() refuses it before any call (planInstanceMemberUpdates)`,
-            says: /InstanceInitiatedShutdownBehavior was removed from the template, and CloudFormation fails that update/,
-          },
           'update-remove:BlockDeviceMappings.0.Ebs.DeleteOnTermination': {
             why: 'CloudFormation fails an update that removes Ebs.DeleteOnTermination with the Ebs kept (InternalFailure, rolled back, the volume kept false; measured, go-to-k/cdkd#7905), so update() refuses it before any call (planDeleteOnTerminationFlips) instead of sending the launch default true',
             says: /BlockDeviceMappings Ebs\.DeleteOnTermination of \/dev\/xvda was removed from the template, and CloudFormation fails that update/,
           },
           'update-remove:EbsOptimized': {
-            why: 'CloudFormation fails an update that removes EbsOptimized ("No attributes specified", measured, go-to-k/cdkd#7023), so update() refuses it before any call (planInstanceEbsOptimized)',
-            says: /EbsOptimized was removed from the template, and CloudFormation fails that update/,
+            why: 'EbsOptimized has an instance-type-dependent default and changes only on a stopped instance, so update() refuses its removal before any call (planInstanceEbsOptimized; dated cfn-verdict ec2-instance-ebs-optimized-removal, go-to-k/cdkd#8006)',
+            says: /EbsOptimized was removed from the template; its default depends on the instance type/,
           },
         },
         expectedSilent: {
           'update-remove:MetadataOptions': INSTANCE_KEPT('MetadataOptions'),
           'update-remove:CreditSpecification': INSTANCE_KEPT('CreditSpecification'),
           'update-remove:CreditSpecification.CPUCredits': INSTANCE_KEPT('CreditSpecification'),
+          'update-remove:PrivateDnsNameOptions.EnableResourceNameDnsAAAARecord':
+            'a removed EnableResourceName* flag resets to false (go-to-k/cdkd#8006); this bag declares it false already, so the reset sends nothing (planPrivateDnsNameOptions)',
           ...PROPAGATE_SILENT,
           ...ADDITIONAL_INFO_SILENT,
           ...BDM_REPLACES,

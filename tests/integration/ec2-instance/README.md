@@ -77,8 +77,12 @@ Minimal EC2 Instance deployment example for cdkd.
 - Removing the in-place security properties (issue #1160). `verify.sh` Phase 1d redeploys with
   `CDKD_TEST_REMOVAL=true`, which drops `MetadataOptions`, `Monitoring` and `CreditSpecification`.
   As in CloudFormation, detailed monitoring is turned off and the other two keep their values.
-  Phase 1e also drops `DisableApiTermination` (`CDKD_TEST_DAT=remove`). CloudFormation fails that
-  update, so cdkd refuses it before any AWS call. Phase 1f declares `false` and Phase 1g declares `true` again; both are applied.
+  Phase 1e also drops `DisableApiTermination`, `InstanceInitiatedShutdownBehavior` and
+  `PrivateDnsNameOptions.EnableResourceNameDnsARecord` (`CDKD_TEST_DAT=remove`), with a marker tag
+  in the same update. CloudFormation fails that update; cdkd resets each to EC2's default (`false`,
+  `stop`, `false`) on the running instance and the tag lands (go-to-k/cdkd#8006). A redeploy of the
+  same template must then report no changes. Phase 1f declares `false` and Phase 1g declares `true`
+  again; both are applied.
 - Removing `BlockDeviceMappings[].Ebs.DeleteOnTermination` (issue #7905). Phase 1g1
   (`CDKD_TEST_DOT_7905=false`) turns `PublicInstance`'s `/dev/sdf` flag off in place. Phase 1g2
   (`=remove`) drops the member and adds a marker tag. CloudFormation fails that update and keeps

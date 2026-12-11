@@ -53,9 +53,8 @@ const declares = (ebs: Bag | undefined): boolean =>
  *   DeleteOnTermination: false }` -> the member removed, and the same from an
  *   explicit `true`, are each `UpdateFailed` with a handler `InternalFailure`
  *   ("request" is null), rolled back, the volume unchanged; each reproduced
- *   twice), as it fails the removal of `DisableApiTermination`,
- *   `InstanceInitiatedShutdownBehavior`, `EbsOptimized` and a
- *   `PrivateDnsNameOptions` member, which this provider refuses the same way.
+ *   twice). This provider refuses the removal of `EbsOptimized` and of a
+ *   `PrivateDnsNameOptions.HostnameType` the same way (each needs a stop).
  *   A declared value that reads as neither boolean is refused too.
  * - A rollback revert (`replayingState`) to a record without the member,
  *   where the failed deploy declared it, or to a record declaring an

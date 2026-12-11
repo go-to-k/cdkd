@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  ModifyInstanceAttributeCommand,
   ModifyInstanceCreditSpecificationCommand,
   MonitorInstancesCommand,
   RunInstancesCommand,
@@ -46,6 +47,7 @@ import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { prepareRemovalForUpdate } from '../../../src/provisioning/update-removal.js';
 
 const TYPE = 'AWS::EC2::Instance';
 const BASE = { ImageId: 'ami-1', InstanceType: 't3.nano' };
@@ -206,23 +208,30 @@ describe('EC2 Instance Monitoring / EnaSrdSpecification it cannot read (go-to-k/
   });
 });
 
-describe('EC2 Instance DisableApiTermination replay warning reads a CloudFormation boolean (go-to-k/cdkd#7946)', () => {
+// go-to-k/cdkd#8006: the replay no longer warns and keeps the live value; a
+// record without DisableApiTermination resets it to `false`, whichever
+// spelling of `true` the failed deploy recorded.
+describe('EC2 Instance DisableApiTermination replay reset reads a CloudFormation boolean (go-to-k/cdkd#7946, #8006)', () => {
   beforeEach(() => {
     mockSend.mockReset();
     warn.mockReset();
     mockSend.mockResolvedValue({});
   });
 
-  it.each(['true', 'True', true])('warns when the restored record drops a recorded %j', async (recorded) => {
-    await new EC2Provider().update(
-      'Web',
-      'i-1',
-      TYPE,
-      { ...BASE },
-      { ...BASE, DisableApiTermination: recorded },
-      { replayingState: true, removedProperties: new Set(['DisableApiTermination']) }
-    );
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('DisableApiTermination'))).toBe(true);
+  it.each(['true', 'True', true])('resets to false when the restored record drops a recorded %j', async (recorded) => {
+    const provider = new EC2Provider();
+    const attempted = { ...BASE, DisableApiTermination: recorded };
+    const prep = prepareRemovalForUpdate(provider, TYPE, { ...BASE }, attempted);
+    await provider.update('Web', 'i-1', TYPE, prep.properties, attempted, {
+      ...prep.context,
+      replayingState: true,
+    });
+    const modify = mockSend.mock.calls
+      .map((c) => c[0])
+      .filter((cmd) => cmd instanceof ModifyInstanceAttributeCommand);
+    expect(modify.map((cmd) => cmd.input)).toEqual([
+      { InstanceId: 'i-1', DisableApiTermination: { Value: false } },
+    ]);
   });
 });
 

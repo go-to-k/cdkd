@@ -13,9 +13,10 @@ import {
 // measured (us-east-1, 2026-11-04, a t3.nano):
 //  - PrivateDnsNameOptions: adding it or changing a member keeps the instance
 //    (the EnableResourceName* flags in place; a HostnameType change with a stop
-//    and a start). Removing the whole block creates a new instance. Removing
-//    one member fails the update ("No valid attributes specified"), with or
-//    without another member changing.
+//    and a start). Removing the whole block creates a new instance.
+//    go-to-k/cdkd#8006 (measured 2026-12-10): a removed EnableResourceName*
+//    flag resets to `false` on the running instance; a removed HostnameType
+//    is refused, since resetting it needs a stopped instance.
 //  - AdditionalInfo: EC2 refuses it at launch ("Bad property set"); adding it
 //    to or removing it from a running instance completes with no change.
 //  - Ipv6AddressCount / Ipv6Addresses: create-only in the schema.
@@ -74,6 +75,8 @@ const DNS_ON = {
   EnableResourceNameDnsARecord: true,
   EnableResourceNameDnsAAAARecord: false,
 };
+// go-to-k/cdkd#8006: both record flags on, so removing either resets it.
+const DNS_BOTH = { ...DNS_ON, EnableResourceNameDnsAAAARecord: true };
 const MUTATING = [
   StopInstancesCommand,
   StartInstancesCommand,
@@ -317,56 +320,118 @@ describe('AWS::EC2::Instance PrivateDnsNameOptions update (#5630)', () => {
     expect(mutatingNames()).toEqual([]);
   });
 
-  it.each(['HostnameType', 'EnableResourceNameDnsARecord', 'EnableResourceNameDnsAAAARecord'])(
-    'refuses a removed %s before any call, as CloudFormation fails it',
+  it.each(['EnableResourceNameDnsARecord', 'EnableResourceNameDnsAAAARecord'])(
+    'resets a removed %s to false on the running instance (go-to-k/cdkd#8006)',
     async (member) => {
-      const { [member]: _gone, ...rest } = DNS_ON as Record<string, unknown>;
-      const error = await new EC2Provider()
-        .update(
-          'Inst',
-          'i-new',
-          TYPE,
-          { ...BASE, PrivateDnsNameOptions: rest },
-          { ...BASE, PrivateDnsNameOptions: DNS_ON }
-        )
-        .catch((e: unknown) => e);
-      expect(String(error)).toMatch(
-        new RegExp(`PrivateDnsNameOptions ${member} was removed from the template.*No valid attributes specified`)
+      const { [member]: _gone, ...rest } = DNS_BOTH as Record<string, unknown>;
+      await new EC2Provider().update(
+        'Inst',
+        'i-new',
+        TYPE,
+        { ...BASE, PrivateDnsNameOptions: rest },
+        { ...BASE, PrivateDnsNameOptions: DNS_BOTH }
       );
-      expect(isRefusedBeforeApplying(error, 'Inst')).toBe(true);
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(sent(ModifyPrivateDnsNameOptionsCommand)).toEqual([
+        { InstanceId: 'i-new', [member]: false },
+      ]);
+      expect(mutatingNames()).toEqual(['ModifyPrivateDnsNameOptionsCommand']);
     }
   );
 
-  it('refuses a removed member next to a changed one too (measured: CloudFormation fails it)', async () => {
+  it('resets both removed flags in one call, beside a kept HostnameType', async () => {
+    await new EC2Provider().update(
+      'Inst',
+      'i-new',
+      TYPE,
+      { ...BASE, PrivateDnsNameOptions: { HostnameType: DNS_BOTH.HostnameType } },
+      { ...BASE, PrivateDnsNameOptions: DNS_BOTH }
+    );
+    expect(sent(ModifyPrivateDnsNameOptionsCommand)).toEqual([
+      { InstanceId: 'i-new', EnableResourceNameDnsARecord: false, EnableResourceNameDnsAAAARecord: false },
+    ]);
+  });
+
+  it('sends nothing for a removed flag that was already false', async () => {
+    await new EC2Provider().update(
+      'Inst',
+      'i-new',
+      TYPE,
+      { ...BASE, PrivateDnsNameOptions: { HostnameType: 'ip-name' } },
+      { ...BASE, PrivateDnsNameOptions: { HostnameType: 'ip-name', EnableResourceNameDnsARecord: false } }
+    );
+    expect(mutatingNames()).toEqual([]);
+  });
+
+  it('refuses a removed HostnameType before any call (resetting it needs a stopped instance)', async () => {
+    const { HostnameType: _gone, ...rest } = DNS_ON as Record<string, unknown>;
     const error = await new EC2Provider()
       .update(
         'Inst',
         'i-new',
         TYPE,
-        { ...BASE, PrivateDnsNameOptions: { HostnameType: 'ip-name' } },
-        { ...BASE, PrivateDnsNameOptions: { HostnameType: 'resource-name', EnableResourceNameDnsARecord: true } }
+        { ...BASE, PrivateDnsNameOptions: rest },
+        { ...BASE, PrivateDnsNameOptions: DNS_ON }
       )
       .catch((e: unknown) => e);
-    expect(String(error)).toMatch(/EnableResourceNameDnsARecord was removed/);
+    expect(String(error)).toMatch(
+      /PrivateDnsNameOptions HostnameType was removed from the template, and resetting it to ip-name needs the instance stopped/
+    );
+    expect(isRefusedBeforeApplying(error, 'Inst')).toBe(true);
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('a rollback replay with a removed member warns and still applies the changed one', async () => {
+  it('a removed HostnameType that was ip-name (the default) sends nothing and is not refused', async () => {
     await new EC2Provider().update(
       'Inst',
       'i-new',
       TYPE,
       { ...BASE, PrivateDnsNameOptions: { EnableResourceNameDnsARecord: false } },
-      { ...BASE, PrivateDnsNameOptions: DNS_ON },
+      { ...BASE, PrivateDnsNameOptions: { HostnameType: 'ip-name', EnableResourceNameDnsARecord: false } }
+    );
+    expect(mutatingNames()).toEqual([]);
+  });
+
+  it('a removed HostnameType next to a removed flag still refuses before any call', async () => {
+    const error = await new EC2Provider()
+      .update(
+        'Inst',
+        'i-new',
+        TYPE,
+        { ...BASE, PrivateDnsNameOptions: { EnableResourceNameDnsAAAARecord: true } },
+        { ...BASE, PrivateDnsNameOptions: { HostnameType: 'resource-name', EnableResourceNameDnsARecord: true, EnableResourceNameDnsAAAARecord: true } }
+      )
+      .catch((e: unknown) => e);
+    expect(String(error)).toMatch(/HostnameType was removed/);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('a rollback replay resets a removed flag, warns on a removed HostnameType, and applies the changed one', async () => {
+    await new EC2Provider().update(
+      'Inst',
+      'i-new',
+      TYPE,
+      { ...BASE, PrivateDnsNameOptions: { EnableResourceNameDnsARecord: false } },
+      { ...BASE, PrivateDnsNameOptions: DNS_BOTH },
       { replayingState: true }
     );
     expect(warn.mock.calls.flat().join('\n')).toMatch(
-      /does not declare PrivateDnsNameOptions HostnameType, EnableResourceNameDnsAAAARecord/
+      /does not declare PrivateDnsNameOptions HostnameType; the rollback leaves it/
     );
     expect(sent(ModifyPrivateDnsNameOptionsCommand)).toEqual([
-      { InstanceId: 'i-new', EnableResourceNameDnsARecord: false },
+      { InstanceId: 'i-new', EnableResourceNameDnsARecord: false, EnableResourceNameDnsAAAARecord: false },
     ]);
+  });
+
+  it('drift --revert (readback previous) never reads an omitted member as removed', async () => {
+    await new EC2Provider().update(
+      'Inst',
+      'i-new',
+      TYPE,
+      { ...BASE, PrivateDnsNameOptions: { EnableResourceNameDnsARecord: true } },
+      { ...BASE, PrivateDnsNameOptions: { ...DNS_ON, EnableResourceNameDnsARecord: true } },
+      { desiredFromAwsReadback: true, removedProperties: new Set() }
+    );
+    expect(mutatingNames()).toEqual([]);
   });
 
   it('refuses a whole-block removal that reaches update() (CloudFormation replaces), and warns on a replay', async () => {
