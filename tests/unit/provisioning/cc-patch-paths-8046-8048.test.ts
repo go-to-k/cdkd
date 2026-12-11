@@ -162,6 +162,24 @@ describe('declared read-only paths, every snapshot path × add / change / remove
     expect(nested).toBeGreaterThanOrEqual(400);
   });
 
+  it('keeps `{}` on a side the drop emptied while the other side still holds the object', () => {
+    const generator = new JsonPatchGenerator();
+    // Removing the writable sibling must not become a removal of the whole
+    // object, which would reach the read-only member AWS holds there.
+    for (const [previous, desired] of [
+      [{ Foo: { RO: 'arn', W: 1 } }, { Foo: { RO: 'arn' } }],
+      [{ Foo: { RO: 'arn' } }, { Foo: { RO: 'arn', W: 1 } }],
+      [{ A: { B: { RO: 'arn', W: 1 } } }, { A: { B: { RO: 'arn' } } }],
+    ] as Array<[Record<string, unknown>, Record<string, unknown>]>) {
+      const paths = ['Foo.RO', 'A.B.RO'];
+      expect(dropDeclaredReadOnlyPaths([previous, desired], paths)).toBe(true);
+      const patch = generator.generatePatch(previous, desired);
+      expect(patch.some((op) => op.op === 'remove'), JSON.stringify(patch)).toBe(false);
+      expect(patch).toHaveLength(1);
+      expect(JSON.stringify(patch)).not.toContain('"RO"');
+    }
+  });
+
   it('keeps a writable sibling of a dropped member, and an object the template declared empty', () => {
     const bag: Record<string, unknown> = {
       FunctionMetadata: { FunctionARN: 'arn', Other: 1 },

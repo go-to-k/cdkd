@@ -14,7 +14,10 @@
  *
  * An object left empty only because its read-only members were dropped is
  * dropped too, so a property whose every member is read-only produces no op;
- * an object the template declared empty stays. A pointer through an array is
+ * an object the template declared empty stays. One the OTHER bag still holds
+ * stays as `{}`: collapsing it on one side only would turn a member's removal
+ * into a removal of the whole object, an op over the read-only member AWS
+ * holds there (the carry below then completes the `{}` from the live model). A pointer through an array is
  * not a dotted path ({@link readOnlyPathsFromSegments}), so it is not handled.
  *
  * A read-only member AWS holds under a writable object the template does NOT
@@ -34,8 +37,12 @@ export function dropDeclaredReadOnlyPaths(
   readOnlyPaths: readonly string[] | undefined
 ): boolean {
   if (readOnlyPaths === undefined || readOnlyPaths.length === 0) return false;
+  // Nested values are never mutated, so a shallow copy keeps each bag as given.
+  const originals = bags.map((bag) => ({ ...bag }));
   let changed = false;
-  for (const bag of bags) {
+  bags.forEach((bag, index) => {
+    const heldElsewhere = (at: readonly string[]): boolean =>
+      originals.some((other, i) => i !== index && valueAt(other, at) !== undefined);
     for (const path of readOnlyPaths as readonly string[]) {
       const segments: string[] = path.split('.');
       const head = segments[0]!;
@@ -45,13 +52,13 @@ export function dropDeclaredReadOnlyPaths(
         changed = true;
         continue;
       }
-      const pruned = withoutPath(bag[head], segments.slice(1));
+      const pruned = withoutPath(bag[head], segments.slice(1), [head], heldElsewhere);
       if (pruned === bag[head]) continue;
       changed = true;
       if (pruned === EMPTIED) delete bag[head];
       else bag[head] = pruned;
     }
-  }
+  });
   return changed;
 }
 
@@ -59,19 +66,35 @@ export function dropDeclaredReadOnlyPaths(
 const EMPTIED: unique symbol = Symbol('emptied');
 
 /**
- * `value` without the member at `segments`: the same reference when it holds
- * none, {@link EMPTIED} when dropping it left the object empty, else a copy.
+ * `value` (found at `at`) without the member at `segments`: the same reference
+ * when it holds none, else a copy. A copy left empty is {@link EMPTIED}, unless
+ * `keep(at)` (the other bag holds a value there), when it stays `{}`.
  */
-function withoutPath(value: unknown, segments: readonly string[]): unknown {
+function withoutPath(
+  value: unknown,
+  segments: readonly string[],
+  at: readonly string[],
+  keep: (at: readonly string[]) => boolean
+): unknown {
   if (!isPlainObject(value)) return value;
   const [key, ...rest] = segments as [string, ...string[]];
   if (!Object.hasOwn(value, key)) return value;
-  const inner = rest.length === 0 ? EMPTIED : withoutPath(value[key], rest);
+  const inner = rest.length === 0 ? EMPTIED : withoutPath(value[key], rest, [...at, key], keep);
   if (inner === value[key]) return value;
   const copy: Record<string, unknown> = { ...value };
   if (inner === EMPTIED) delete copy[key];
   else copy[key] = inner;
-  return Object.keys(copy).length === 0 ? EMPTIED : copy;
+  return Object.keys(copy).length === 0 && !keep(at) ? EMPTIED : copy;
+}
+
+/** The value at `path` in `bag`, or `undefined`. */
+function valueAt(bag: Record<string, unknown>, path: readonly string[]): unknown {
+  let node: unknown = bag;
+  for (const segment of path) {
+    if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return undefined;
+    node = node[segment];
+  }
+  return node;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

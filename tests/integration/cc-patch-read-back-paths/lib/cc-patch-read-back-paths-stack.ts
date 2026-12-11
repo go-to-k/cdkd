@@ -1,6 +1,6 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
@@ -69,7 +69,12 @@ export class CcPatchReadBackPathsStack extends cdk.Stack {
     });
     // The code file is written at synth time: `*.js` is not committed under
     // tests/integration. Its content (and so the asset hash) moves with the phase.
-    const codeDir = mkdtempSync(join(tmpdir(), 'cdkd-integ-ccpatch-'));
+    // It lives in the (gitignored) cloud assembly dir, so no temp dir is left behind.
+    const codeDir = join(
+      process.env.CDK_OUTDIR ?? fileURLToPath(new URL('../cdk.out', import.meta.url)),
+      'ccpatch-code'
+    );
+    mkdirSync(codeDir, { recursive: true });
     writeFileSync(
       join(codeDir, 'fn.js'),
       `// ${version}\nexport function request(ctx) { return {}; }\nexport function response(ctx) { return ctx.result; }\n`
