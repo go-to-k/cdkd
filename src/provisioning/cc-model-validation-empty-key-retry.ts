@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonPatchOp } from './json-patch-generator.js';
+import { displayIdent } from '../utils/display-safe.js';
 
 /**
  * go-to-k/cdkd#7799, go-to-k/cdkd#8033: an update refused over a member the
@@ -333,6 +334,22 @@ export function emptyMemberRetryPatch(
   liveModel: Record<string, unknown> | undefined,
   refusals: readonly EmptyMemberRefusal[]
 ): JsonPatchOp[] | undefined {
+  const decision = decideEmptyMemberRetry(patch, desired, liveModel, refusals);
+  return decision !== undefined && 'retry' in decision ? decision.retry : undefined;
+}
+
+/**
+ * {@link emptyMemberRetryPatch}'s decision, naming the one decline that has a
+ * cause to report: `declaredEmpty` is the member the desired bag declares
+ * non-empty while the request model (the read model) holds it empty
+ * (go-to-k/cdkd#8062). Every other decline is `undefined`.
+ */
+function decideEmptyMemberRetry(
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  liveModel: Record<string, unknown> | undefined,
+  refusals: readonly EmptyMemberRefusal[]
+): { retry: JsonPatchOp[] } | { declaredEmpty: readonly string[] } | undefined {
   if (liveModel === undefined || refusals.length === 0) return undefined;
   const sent = appliedModel(liveModel, patch);
   if (sent === undefined) return undefined;
@@ -348,7 +365,9 @@ export function emptyMemberRetryPatch(
       return undefined;
     }
     const declared = valueAt(desired, target.tokens);
-    if (declared !== undefined && !isDeepStrictEqual(declared, target.value)) return undefined;
+    if (declared !== undefined && !isDeepStrictEqual(declared, target.value)) {
+      return { declaredEmpty: target.tokens };
+    }
     targets.push(target);
   }
   let out: JsonPatchOp[] = [...patch];
@@ -384,7 +403,7 @@ export function emptyMemberRetryPatch(
     delete container[last];
     out = out.map((o, i) => (i === index ? { ...o, value: pruned } : o));
   }
-  return out;
+  return { retry: out };
 }
 
 /**
@@ -408,11 +427,33 @@ export function describeRefusals(refusals: readonly EmptyMemberRefusal[]): strin
 }
 
 /**
+ * go-to-k/cdkd#8062: the cause appended to a refusal the declared gate
+ * declined. `tokens` is the member's path; each segment is a schema key or a
+ * map key, shown through `displayIdent`. The declared VALUE is never shown: it
+ * may be secret-derived.
+ */
+export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
+  const path = tokens.map((t) => displayIdent(t)).join('.');
+  return (
+    `\ncdkd: the template declares ${path}, but Cloud Control's read model holds it empty: ` +
+    `AWS did not keep the declared value, or it was emptied outside cdkd. Cloud Control ` +
+    `applies the update on top of that read model, so it is refused (for a value AWS drops, ` +
+    `every update is); CloudFormation compares against the previous template instead. ` +
+    `Unless it was emptied outside cdkd, please report the resource type at ` +
+    `https://github.com/go-to-k/cdkd/issues (go-to-k/cdkd#8062 lists this class; ` +
+    `AWS::SSM::Document is deployed through an SDK provider for this reason).`
+  );
+}
+
+/**
  * Run `send` (the update, through its wait when the caller passes one); on an
  * empty-value refusal {@link emptyMemberRetryPatch} accepts, re-send ONCE with
  * the member removed. `readLiveModel` is called only after such a refusal, so
  * an update that succeeds (or fails any other way) makes no extra call. Every
- * other error, a failed read, and the retry's own refusal propagate as thrown.
+ * other error, a failed read, and the retry's own refusal propagate as thrown;
+ * a refusal declined because the template declares the member non-empty
+ * (go-to-k/cdkd#8062) propagates with {@link declaredEmptyReadBackCause}
+ * appended to its message.
  *
  * A refusal that arrives as the update's `FAILED` event comes after the
  * handler ran, and a handler may have applied other calls before the refused
@@ -443,9 +484,21 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     } catch {
       throw error;
     }
-    const retry = emptyMemberRetryPatch(args.patch, args.desired, liveModel, refusals);
-    if (retry === undefined) throw error;
+    const decision = decideEmptyMemberRetry(args.patch, args.desired, liveModel, refusals);
+    if (decision === undefined) throw error;
+    if ('declaredEmpty' in decision) {
+      // AWS's text stays first and whole; the same error object keeps its
+      // name, fields and cause for every classifier downstream.
+      try {
+        (error as { message: string }).message += declaredEmptyReadBackCause(
+          decision.declaredEmpty
+        );
+      } catch {
+        // A frozen error: propagate it as AWS sent it.
+      }
+      throw error;
+    }
     args.onRetry(refusals);
-    return args.send(retry);
+    return args.send(decision.retry);
   }
 }
