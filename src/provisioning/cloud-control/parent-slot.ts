@@ -18,9 +18,10 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
  *   as gone (`CloudControlProvider.parentSlotMoved`), so it is re-created,
  *   which writes its value back, instead of re-adopted with the slot left on
  *   the new value (then emptied by the new record's delete);
- * - the delete leaves a slot holding another value, for a type whose handler
- *   does not check it itself (`deleteChecksSlot`): the VPC DHCP association's
- *   delete puts the VPC on `default` whatever it is on (measured).
+ * - the delete leaves a slot holding another value: the VPC DHCP
+ *   association's delete puts the VPC on `default` whatever it is on
+ *   (measured). The WAFv2 handler's delete was measured to check the slot
+ *   itself; cdkd checks it too, so the guarantee does not rest on a handler.
  *
  * Only these types pay the extra read; every other type sends nothing more.
  * `scripts/held-key-creates.ts` classifies the population: every
@@ -33,8 +34,6 @@ export interface ParentSlotType {
   readonly value: string;
   /** The IAM action the slot read needs. */
   readonly permission: string;
-  /** Whether the Cloud Control delete already refuses a slot holding another value (measured). */
-  readonly deleteChecksSlot: boolean;
   /** The parent id and the value this record puts in the slot, from its identifier. */
   split(physicalId: string): { parent: string; value: string } | undefined;
   /** What the parent's slot holds now (`undefined`: nothing); `PARENT_GONE` when the parent is gone. */
@@ -61,9 +60,6 @@ const vpcDhcpOptions: ParentSlotType = {
   parent: 'VPC',
   value: 'DHCP options set',
   permission: 'ec2:DescribeVpcs',
-  // Measured (#8076): the delete of `<old options>|<vpc>` puts the VPC on
-  // `default` while it is on the new options set.
-  deleteChecksSlot: false,
   split: (physicalId) => splitPair(physicalId, (p) => p.startsWith('vpc-')),
   async read(region, vpcId) {
     const ec2 = new EC2Client({ ...ambientClientDefaults(), region });
@@ -86,10 +82,6 @@ const wafv2WebAclAssociation: ParentSlotType = {
   parent: 'resource',
   value: 'web ACL',
   permission: 'wafv2:GetWebACLForResource',
-  // Measured (#8076): the delete of `<resource>|<old web ACL>` answers
-  // NotFound ("doesn't match the one from request, disassociate will not be
-  // called") while the resource is on another web ACL.
-  deleteChecksSlot: true,
   split: (physicalId) => splitPair(physicalId, (p) => !/:wafv2:[^|]*\/webacl\//.test(p)),
   async read(region, resourceArn) {
     const waf = new WAFV2Client({ ...ambientClientDefaults(), region });
@@ -119,20 +111,20 @@ export type ParentSlotVerdict =
 /**
  * Read the parent slot `physicalId` names, in the Cloud Control client's
  * region (`region`). `undefined` for a type outside {@link PARENT_SLOT_TYPES}
- * (no call is sent), for a delete the type's handler already checks
- * (`forDelete`), and for an identifier that names no parent (the caller keeps
- * its pre-#8076 behaviour). A failed read throws, naming the type, the
- * permission and the cause: a slot it could not read is left as it is.
+ * (no call is sent) and for an identifier that names no parent (the caller
+ * keeps its pre-#8076 behaviour). A failed read throws, naming the type, the
+ * permission and the cause (AWS's own text goes to `debug`): a slot it could
+ * not read is left as it is.
  */
 export async function readParentSlot(
   resourceType: string,
   logicalId: string,
   physicalId: string,
   region: () => Promise<string | undefined>,
-  forDelete = false
+  debug: (message: string) => void = () => undefined
 ): Promise<ParentSlotVerdict | undefined> {
-  const slot = PARENT_SLOT_TYPES[resourceType];
-  if (slot === undefined || (forDelete && slot.deleteChecksSlot)) return undefined;
+  if (!Object.hasOwn(PARENT_SLOT_TYPES, resourceType)) return undefined;
+  const slot = PARENT_SLOT_TYPES[resourceType]!;
   const key = slot.split(physicalId);
   if (key === undefined) return undefined;
   let current: string | undefined | typeof PARENT_GONE;
@@ -142,10 +134,14 @@ export async function readParentSlot(
     current = await slot.read(at, key.parent);
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
+    const failure = describeAwsFailure(error);
+    debug(
+      safeMsg`${logicalId}: reading its ${slot.parent}'s ${slot.value} failed: ${failure.detail}`
+    );
     // The logical id only: the identifier is not needed to name the cause.
     throw new ProvisioningError(
       safeMsg`${logicalId} (${resourceType}): cdkd could not read which ${slot.value} its ${slot.parent} is on ` +
-        `(${slot.permission}), so it was left as it is: ${describeAwsFailure(error).summary}. ` +
+        `(${slot.permission}), so it was left as it is: ${failure.summary}. ` +
         `Grant ${slot.permission} and run the command again.`,
       resourceType,
       logicalId,

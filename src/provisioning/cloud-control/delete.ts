@@ -237,7 +237,7 @@ export async function deleteInIdLogScope(
     logicalId,
     physicalId,
     () => this.ccClientRegion(),
-    true
+    (m) => this.logger.debug(m)
   );
   if (slot?.kind === 'moved') {
     this.logger.info(

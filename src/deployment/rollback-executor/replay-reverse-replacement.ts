@@ -6,6 +6,7 @@ import { nameGenerationOf } from '../../state/name-generation.js';
 import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import { STATEFUL_TYPES } from '../../provisioning/stateful-types.js';
+import { PARENT_SLOT_TYPES } from '../../provisioning/cloud-control/parent-slot.js';
 import { applyDefaultNameForFallback } from '../../provisioning/resource-name.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import { CdkdError } from '../../utils/error-handler.js';
@@ -196,7 +197,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     if (
       survivor === 'owner-unverified' ||
       survivor === 'free-unreadable' ||
-      survivor === 'vacated'
+      survivor === 'vacated' ||
+      survivor === 'slot-unread'
     ) {
       throw survivorUnprovenRefusal(s, oldType, survivor);
     }
@@ -742,6 +744,7 @@ function survivorUnprovenRefusal(
     | 'vacated'
     | 'identity-uncompared'
     | 'identity-unread'
+    | 'slot-unread'
 ): Error {
   const { op, ctx, mask } = s;
   const remedy = orphanRemedy(op.logicalId, ctx);
@@ -769,29 +772,36 @@ function survivorUnprovenRefusal(
             ? `the name went free while this rollback read it (AWS reported it, then a second read ` +
               `found no bucket under it), so re-adopting it would delete the new resource for ` +
               `nothing; re-running ${rerun} reads it again`
-            : verdict === 'owner-unverified'
-              ? // go-to-k/cdkd#6621: re-adopting another owner's bucket deletes the new one.
-                `cdkd could not read whether it does, nor whether it belongs to this account (this ` +
-                `account's bucket list could not be read; it needs s3:ListAllMyBuckets). Re-adopting ` +
-                `another owner's bucket would delete the new one; re-running ${rerun} reads both again`
-              : verdict === 'unreadable'
-                ? `cdkd has no read for this resource type that can tell whether it does. Re-creating ` +
-                  `it could duplicate it or collide with it`
-                : verdict === 'interrupted'
-                  ? `the rollback was interrupted before cdkd could read whether it does; re-running ` +
-                    `${rerun} reads it`
-                  : verdict === 'unknown'
-                    ? `cdkd could not read whether it does (the read failed or did not answer in time); ` +
-                      `re-running ${rerun} reads it again. Re-creating it could duplicate it or collide ` +
-                      `with it`
-                    : // go-to-k/cdkd#4911 / go-to-k/cdkd#4946: also a delete that stripped
-                      // the resource before AWS refused it, so "accepted" is not the only cause.
-                      `AWS still reports it, but its failed delete may have been accepted and still be ` +
-                      `running, or only partly ran. Re-adopting it could leave neither resource once a ` +
-                      `running delete finishes, or one that delete already stripped; once ` +
-                      `AWS reports it gone, re-running ${rerun} re-creates it. A refused delete is not ` +
-                      `running, so waiting does not help: if its delete was refused, delete it by hand, ` +
-                      `then re-run ${rerun}`;
+            : verdict === 'slot-unread'
+              ? // go-to-k/cdkd#8076: re-adopting leaves the slot on the new value.
+                `AWS reports it, but cdkd could not read which ${PARENT_SLOT_TYPES[oldType]?.value ?? 'value'} ` +
+                `its ${PARENT_SLOT_TYPES[oldType]?.parent ?? 'parent'} is on ` +
+                `(${PARENT_SLOT_TYPES[oldType]?.permission ?? 'its read permission'}; --verbose shows AWS's ` +
+                `message). Re-adopting it may leave the replacement's value there, which the new ` +
+                `resource's delete then removes; re-running ${rerun} reads it again`
+              : verdict === 'owner-unverified'
+                ? // go-to-k/cdkd#6621: re-adopting another owner's bucket deletes the new one.
+                  `cdkd could not read whether it does, nor whether it belongs to this account (this ` +
+                  `account's bucket list could not be read; it needs s3:ListAllMyBuckets). Re-adopting ` +
+                  `another owner's bucket would delete the new one; re-running ${rerun} reads both again`
+                : verdict === 'unreadable'
+                  ? `cdkd has no read for this resource type that can tell whether it does. Re-creating ` +
+                    `it could duplicate it or collide with it`
+                  : verdict === 'interrupted'
+                    ? `the rollback was interrupted before cdkd could read whether it does; re-running ` +
+                      `${rerun} reads it`
+                    : verdict === 'unknown'
+                      ? `cdkd could not read whether it does (the read failed or did not answer in time); ` +
+                        `re-running ${rerun} reads it again. Re-creating it could duplicate it or collide ` +
+                        `with it`
+                      : // go-to-k/cdkd#4911 / go-to-k/cdkd#4946: also a delete that stripped
+                        // the resource before AWS refused it, so "accepted" is not the only cause.
+                        `AWS still reports it, but its failed delete may have been accepted and still be ` +
+                        `running, or only partly ran. Re-adopting it could leave neither resource once a ` +
+                        `running delete finishes, or one that delete already stripped; once ` +
+                        `AWS reports it gone, re-running ${rerun} re-creates it. A refused delete is not ` +
+                        `running, so waiting does not help: if its delete was refused, delete it by hand, ` +
+                        `then re-run ${rerun}`;
   return ownRemedyError(
     markNonRetryable(
       new CdkdError(

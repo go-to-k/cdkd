@@ -138,12 +138,15 @@ describe('Cloud Control delete of a parent-slot record', () => {
     expect(names(ccSend)).toEqual([]);
   });
 
-  it("sends no slot read for a WAFv2 association, whose handler's delete checks the slot itself", async () => {
+  it("leaves a resource on another web ACL, and deletes an association it is still on", async () => {
+    // The handler checks this too (measured); cdkd does not rest on it.
     slotHolds(ACL_B);
+    await new CloudControlProvider().delete('Assoc', `${POOL}|${ACL_A}`, WAF, {});
+    expect(names(ccSend)).toEqual([]);
+    expect(slotSend.mock.calls[0]![0].input).toEqual({ ResourceArn: POOL });
     await new CloudControlProvider()
-      .delete('Assoc', `${POOL}|${ACL_A}`, WAF, {})
+      .delete('Assoc', `${POOL}|${ACL_B}`, WAF, {})
       .catch(() => undefined);
-    expect(slotSend).not.toHaveBeenCalled();
     expect(names(ccSend)).toContain('DeleteResourceCommand');
   });
 
@@ -179,11 +182,11 @@ describe('parentSlotMoved', () => {
     expect(slotSend.mock.calls[0]![0].input).toEqual({ ResourceArn: POOL });
   });
 
-  it('a parent gone is moved; another type sends nothing', async () => {
+  it('a parent gone is not moved (re-creating onto it would fail); another type sends nothing', async () => {
     slotSend.mockRejectedValue(
       Object.assign(new Error('gone'), { name: 'WAFNonexistentItemException' })
     );
-    expect(await moved(`${POOL}|${ACL_A}`, WAF)).toBe(true);
+    expect(await moved(`${POOL}|${ACL_A}`, WAF)).toBe(false);
     slotSend.mockClear();
     expect(await moved('sg-1|vpc-1', 'AWS::EC2::SecurityGroupVpcAssociation')).toBe(false);
     expect(slotSend).not.toHaveBeenCalled();
@@ -235,8 +238,22 @@ describe("the rollback's survivor probe of a replaced parent-slot record", () =>
     expect(await probeReplacedSurvivor(scope(OLD_ID), DHCP)).toBe('gone');
   });
 
-  it('does not report an old association the VPC is still on as gone', async () => {
+  it('reports an old association the VPC is still on as it reports any survivor', async () => {
     slotHolds('dopt-0old');
-    expect(await probeReplacedSurvivor(scope(OLD_ID), DHCP)).not.toBe('gone');
+    // No AWS-minted identity to compare: the #6655 unverified re-adopt.
+    expect(await probeReplacedSurvivor(scope(OLD_ID), DHCP)).toBe('identity-unverified');
+  });
+
+  it('reports a slot it cannot read as slot-unread, which the replay refuses, never unknown', async () => {
+    slotSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+    expect(await probeReplacedSurvivor(scope(OLD_ID), DHCP)).toBe('slot-unread');
+  });
+
+  it('asks a throttled slot read again (#7269)', async () => {
+    slotSend
+      .mockRejectedValueOnce(Object.assign(new Error('slow down'), { name: 'RequestLimitExceeded' }))
+      .mockResolvedValue({ Vpcs: [{ VpcId: VPC, DhcpOptionsId: 'dopt-0new' }] });
+    expect(await probeReplacedSurvivor(scope(OLD_ID), DHCP)).toBe('gone');
+    expect(slotSend).toHaveBeenCalledTimes(2);
   });
 });

@@ -170,7 +170,22 @@ read -r DOPT_B ASSOC_B <<<"$(state_dopt)"
   || { echo "[verify] FAIL: step 7b: the association records ${ASSOC_B}, not ${DOPT_B}"; exit 1; }
 LIVE_DOPT="$(live_dopt)"
 [ "${LIVE_DOPT}" = "${DOPT_B}" ] || { echo "[verify] FAIL: step 7b: the VPC is on ${LIVE_DOPT}, expected ${DOPT_B} (#8076)"; exit 1; }
+assert_gone "step 7b: the replaced DHCP options ${DOPT_ID} leaked" aws ec2 describe-dhcp-options --dhcp-options-ids "${DOPT_ID}" --region "${REGION}"
 DOPT_ID="${DOPT_B}"
+
+# Options sets the stack made for a domain, which a rollback must have deleted.
+assert_no_options_for() { # usage: assert_no_options_for <step> <domain>
+  local left
+  left="$(aws ec2 describe-dhcp-options --region "${REGION}" \
+    --filters "Name=key,Values=domain-name" "Name=value,Values=$2" \
+    --query 'DhcpOptions[].DhcpOptionsId' --output text)"
+  [ -z "${left}" ] || { echo "[verify] FAIL: $1: options for $2 leaked: ${left}"; exit 1; }
+}
+# The rollback re-created the old association (#8076), not re-adopted it.
+assert_recreated() { # usage: assert_recreated <step>
+  grep -qE "old resource of DhcpAssoc .* is gone — re-creating it" "${LOG}" \
+    || { echo "[verify] FAIL: $1: the rollback did not re-create the old association"; exit 1; }
+}
 
 echo "[verify] step 7c: replace it again beside a failing queue; the rollback puts the VPC back on ${DOPT_B}"
 rc=0
@@ -184,6 +199,24 @@ read -r DOPT_C ASSOC_C <<<"$(state_dopt)"
 [ "${ASSOC_C}" = "${ASSOC_B}" ] || { echo "[verify] FAIL: step 7c: state records association ${ASSOC_C}, expected ${ASSOC_B}"; exit 1; }
 LIVE_DOPT="$(live_dopt)"
 [ "${LIVE_DOPT}" = "${DOPT_B}" ] || { echo "[verify] FAIL: step 7c: the VPC is on ${LIVE_DOPT} after the rollback, expected ${DOPT_B} (#8076)"; exit 1; }
+assert_recreated "step 7c"
+assert_no_options_for "step 7c" cdkd-integ-c.internal
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+
+echo "[verify] step 7d: the same failure under --no-rollback, then cdkd rollback"
+rc=0
+${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never --no-rollback \
+  -c domain=cdkd-integ-d.internal -c fail=1 >"${LOG}" 2>&1 </dev/null || rc=$?
+cat "${LOG}"
+[ "${rc}" -ne 0 ] || { echo "[verify] FAIL: step 7d: the deploy with the failing queue succeeded"; exit 1; }
+expect_exit 0 ${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force
+read -r DOPT_D ASSOC_D <<<"$(state_dopt)"
+[ "${DOPT_D}" = "${DOPT_B}" ] && [ "${ASSOC_D}" = "${ASSOC_B}" ] \
+  || { echo "[verify] FAIL: step 7d: state records ${DOPT_D} / ${ASSOC_D} after cdkd rollback, expected ${DOPT_B} / ${ASSOC_B}"; exit 1; }
+LIVE_DOPT="$(live_dopt)"
+[ "${LIVE_DOPT}" = "${DOPT_B}" ] || { echo "[verify] FAIL: step 7d: the VPC is on ${LIVE_DOPT} after cdkd rollback, expected ${DOPT_B} (#8076)"; exit 1; }
+assert_recreated "step 7d"
+assert_no_options_for "step 7d" cdkd-integ-d.internal
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
 echo "[verify] step 8: cdkd destroy"

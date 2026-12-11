@@ -446,10 +446,15 @@ export class CloudControlProvider implements ResourceProvider {
     logicalId: string,
     resourceType: string
   ): Promise<boolean> {
-    const slot = await readParentSlot(resourceType, logicalId, physicalId, () =>
-      this.ccClientRegion()
+    const slot = await readParentSlot(
+      resourceType,
+      logicalId,
+      physicalId,
+      () => this.ccClientRegion(),
+      (m) => this.logger.debug(m)
     );
-    return slot !== undefined && slot.kind !== 'holds';
+    // A parent gone is left to the existence read: re-creating onto it fails.
+    return slot?.kind === 'moved';
   }
 
   assertRecordedRegionAgainstClient(

@@ -21,8 +21,10 @@ back.
    set and the association (a new identifier on the VPC's one DHCP options
    slot); the VPC is on the new options set, not `default`. Then a deploy
    replacing it again beside a queue AWS refuses (`-c fail=1`) fails and rolls
-   back: state names the previous options set and the VPC is on it, and
-   `cdkd drift` is clean.
+   back: state names the previous options set and the VPC is on it, the
+   rollback re-created the old association, the failed deploy's options set is
+   gone, and `cdkd drift` is clean. The same again under `--no-rollback`
+   followed by `cdkd rollback --force`.
 7. `cdkd destroy --force`, then the VPC and the DHCP options are gone.
 
 ## Run
