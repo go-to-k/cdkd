@@ -416,7 +416,10 @@ export async function cleanupFailedCreateRemnant(
  * Every service spells that refusal its own way, so the re-send is keyed on
  * WHO refused (the handler's verdict on this delete), not on the wording: a
  * refusal that does not clear only costs this bounded wait before the same
- * warning as before.
+ * warning as before. How long a remnant stays in its own create is NOT
+ * measured beyond that 15 s, so the 60 s is a bound on the cost, not a
+ * proof that every remnant settles inside it. A create error the engine
+ * retries pays it once per attempt.
  */
 export const REMNANT_DELETE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
 

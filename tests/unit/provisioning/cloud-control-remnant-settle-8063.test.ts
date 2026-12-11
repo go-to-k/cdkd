@@ -177,6 +177,27 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
     expect(remnantWarnings[0]).toContain('CREATE_IN_PROGRESS');
   });
 
+  // Only the handler's verdict on the delete is re-sent: a DeleteResource call
+  // that throws (AWS refused the REQUEST, not the handler the resource) is not.
+  it.each([
+    ['a refused DeleteResource request', Object.assign(new Error('1 validation error detected'), { name: 'ValidationException' })],
+    ['a transport failure', Object.assign(new Error('socket hang up'), { name: 'TimeoutError' })],
+  ])('%s is not re-sent', async (_label, thrown) => {
+    let sends = 0;
+    scriptCloudControl([refused()]);
+    const scripted = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'DeleteResourceCommand') {
+        sends++;
+        return Promise.reject(thrown);
+      }
+      return scripted(command);
+    });
+    await failedCreate(provider);
+    expect(sends).toBe(1);
+    expect(sleeps.filter((ms) => REMNANT_DELETE_RETRY_DELAYS_MS.includes(ms))).toEqual([]);
+  });
+
   it('an access denial is not re-sent: no wait clears it', async () => {
     const cc = scriptCloudControl([refused('User is not authorized to perform vpc-lattice:DeleteTargetGroup', 'AccessDenied')]);
     await failedCreate(provider);
