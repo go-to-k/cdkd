@@ -547,16 +547,15 @@ describe('publishAssetsForExport (go-to-k/cdkd#7435)', () => {
   });
 
   it('publishes a Service Catalog product template but not the stack template (go-to-k/cdkd#8027)', async () => {
-    const tmpl = (path: string, objectKey: string) => ({
+    // Distinct buckets, so a stack template wrongly kept would add an owner check.
+    const tmpl = (path: string, bucketName: string) => ({
       displayName: path,
       source: { path, packaging: 'file' },
-      destinations: {
-        d: { bucketName: 'cdk-hnb659fds-assets-${AWS::AccountId}-${AWS::Region}', objectKey },
-      },
+      destinations: { d: { bucketName, objectKey: 'k.json' } },
     });
     const { path } = manifest({
-      t: tmpl('Serverless.template.json', 't.json'),
-      p: tmpl('ServerlessPsA1B2C3D4.product.template.json', 'p.json'),
+      t: tmpl('Serverless.template.json', 'stack-template-bucket'),
+      p: tmpl('ServerlessPsA1B2C3D4.product.template.json', 'product-template-bucket'),
     });
     const publisher = fakePublisher();
     const assertBucketOwner = vi.fn(async () => {});
@@ -567,7 +566,9 @@ describe('publishAssetsForExport (go-to-k/cdkd#7435)', () => {
       assertBucketOwner,
     });
     expect(n).toBe(1);
-    expect(assertBucketOwner).toHaveBeenCalledTimes(1);
+    expect(assertBucketOwner.mock.calls).toEqual([
+      ['product-template-bucket', '123456789012', 'us-east-1'],
+    ]);
     expect(publisher.addAssetsToGraph).toHaveBeenCalledTimes(1);
   });
 

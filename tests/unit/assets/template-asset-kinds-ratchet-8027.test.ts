@@ -45,18 +45,27 @@ interface Site {
   literal: string;
 }
 
-function templateNameSites(): { sites: Site[]; filesMentioning: string[] } {
+function templateNameSites(): { sites: Site[]; unparsed: string[] } {
   const sites: Site[] = [];
-  const filesMentioning: string[] = [];
+  const unparsed: string[] = [];
   for (const file of jsFiles(cdkLibRoot)) {
     const src = readFileSync(file, 'utf8');
-    if (!src.includes('.template.json')) continue;
-    filesMentioning.push(file);
-    for (const m of src.matchAll(/`([^`]*\.template\.json)`/g)) {
-      sites.push({ file, literal: m[1]! });
+    const mentions = src.split('.template.json').length - 1;
+    if (mentions === 0) continue;
+    const literals = [...src.matchAll(/`([^`]*\.template\.json)`/g)].map((m) => m[1]!);
+    // Fail closed per OCCURRENCE: a second name spelled another way (a quoted
+    // string, a concatenation) beside a parsed literal must not slip by.
+    if (literals.length !== mentions) {
+      unparsed.push(`${file}: ${mentions} mention(s), ${literals.length} parsed`);
     }
+    for (const literal of literals) sites.push({ file, literal });
   }
-  return { sites, filesMentioning };
+  return { sites, unparsed };
+}
+
+/** The first template literal in `<cdkLibRoot>/<rel>` that `re` matches. */
+function literalIn(rel: string, re: RegExp): string | undefined {
+  return readFileSync(join(cdkLibRoot, rel), 'utf8').match(re)?.[0];
 }
 
 /** Sample values for each `${...}`: CDK artifact ids may contain `.`. */
@@ -72,13 +81,10 @@ function staticSuffix(literal: string): string {
 }
 
 describe('every .template.json kind aws-cdk-lib writes is classified (#8027)', () => {
-  const { sites, filesMentioning } = templateNameSites();
+  const { sites, unparsed } = templateNameSites();
 
-  it('parses a file-name literal out of every aws-cdk-lib file naming a .template.json', () => {
-    // Fail closed: a file mentioning `.template.json` in a shape the literal
-    // regex does not parse would otherwise drop out of the population.
-    const parsed = new Set(sites.map((s) => s.file));
-    expect(filesMentioning.filter((f) => !parsed.has(f))).toEqual([]);
+  it('parses a file-name literal out of every .template.json mention in aws-cdk-lib', () => {
+    expect(unparsed).toEqual([]);
     // Floor: the stack, nested and product (incl. ProductStackHistory) sites.
     expect(sites.length).toBeGreaterThanOrEqual(5);
   });
@@ -89,6 +95,21 @@ describe('every .template.json kind aws-cdk-lib writes is classified (#8027)', (
     expect(new Set(sites.map((s) => KINDS[staticSuffix(s.literal)]))).toEqual(
       new Set(['stack', 'nested', 'publish'])
     );
+  });
+
+  it('names the asset manifest and the stack template after the same artifact id', () => {
+    // `stackTemplateFileBeside` derives the stack template from the manifest
+    // name; if aws-cdk-lib stopped pairing them, every stack template would
+    // become publishable (an extra upload on every deploy) with no failure.
+    expect(
+      literalIn(
+        'core/lib/stack-synthesizers/asset-manifest-builder.js',
+        /artifactId=`\$\{stack\.artifactId\}\.assets`,manifestFile=`\$\{artifactId\}\.json`/
+      )
+    ).toBeDefined();
+    expect(
+      literalIn('core/lib/stack.js', /templateFile=`\$\{this\.artifactId\}\.template\.json`/)
+    ).toBeDefined();
   });
 
   it('isTemplateCdkdDeploysItself agrees with each kind on generated paths', () => {
