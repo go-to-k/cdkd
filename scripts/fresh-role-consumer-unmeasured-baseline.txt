@@ -3,114 +3,48 @@
 # item. Checked by tests/unit/deployment/fresh-role-consumers-8049.test.ts: every type of
 # that population is a MEASURED row there or a line here. A measurement removes its line;
 # a type a registry refresh adds is added here by name until it is measured.
-AWS::AIOps::InvestigationGroup CrossAccountConfigurations[].SourceRoleArn RoleArn
 AWS::APS::Scraper RoleArn RoleConfiguration.SourceRoleArn RoleConfiguration.TargetRoleArn
-AWS::ARCRegionSwitch::Plan ExecutionRole Workflows[].Steps[].ExecutionBlockConfiguration.ArcRoutingControlConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.AuroraProvisionedScalingConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.AuroraServerlessScalingConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.CustomActionLambdaConfig.Lambdas[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.DocumentDbConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.Ec2AsgCapacityIncreaseConfig.Asgs[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.EcsCapacityIncreaseConfig.Services[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.EksResourceScalingConfig.EksClusters[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.ExecutionApprovalConfig.ApprovalRole Workflows[].Steps[].ExecutionBlockConfiguration.GlobalAuroraConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.NeptuneGlobalDatabaseConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsCreateCrossRegionReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsPromoteReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsSwitchoverReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RegionSwitchPlanConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.Route53HealthCheckConfig.CrossAccountRole
 AWS::AccountAccess::Entitlement Entitlement.PrincipalRole.RoleArn
 AWS::AgentRegistry::RegistryRecord Descriptors.A2aAgentCard.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn Descriptors.AgentSkillsDefinition.AdditionalData.SkillMd.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn Descriptors.AgentSkillsDefinition.AdditionalData.SkillPackage.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn Descriptors.McpServer.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn
-AWS::Amplify::App ComputeRoleArn IAMServiceRole
-AWS::Amplify::Branch ComputeRoleArn
 AWS::Amplify::Domain AutoSubDomainIAMRole
-AWS::AmplifyGen3::App PreviewEnvironment.EnvironmentRoleArn ProductionEnvironment.EnvironmentRoleArn
 AWS::AmplifyGen3::Environment EnvironmentRoleArn
 AWS::AmplifyGen3::NetworkConnector NetworkConnectorRoleArn
 AWS::ApiGateway::Account CloudWatchRoleArn
-AWS::ApiGateway::Authorizer AuthorizerCredentials
-AWS::ApiGateway::Method Integration.Credentials
-AWS::ApiGatewayV2::Api CredentialsArn
-AWS::ApiGatewayV2::Authorizer AuthorizerCredentialsArn
-AWS::ApiGatewayV2::Integration CredentialsArn
-AWS::AppConfig::ConfigurationProfile RetrievalRoleArn
-AWS::AppConfig::Environment Monitors[].AlarmRoleArn
 AWS::AppFlow::ConnectorProfile ConnectorProfileConfig.ConnectorProfileCredentials.Pardot.ClientCredentialsArn ConnectorProfileConfig.ConnectorProfileCredentials.Salesforce.ClientCredentialsArn ConnectorProfileConfig.ConnectorProfileProperties.Redshift.DataApiRoleArn ConnectorProfileConfig.ConnectorProfileProperties.Redshift.RoleArn CredentialsArn
-AWS::AppFlow::Flow MetadataCatalogConfig.GlueDataCatalog.RoleArn
 AWS::AppRunner::Service InstanceConfiguration.InstanceRoleArn SourceConfiguration.AuthenticationConfiguration.AccessRoleArn
 AWS::AppStream::AppBlockBuilder IamRoleArn
 AWS::AppStream::Fleet IamRoleArn
 AWS::AppStream::ImageBuilder IamRoleArn
-AWS::AppSync::Api EventConfig.LogConfig.CloudWatchLogsRoleArn
-AWS::AppSync::DataSource ServiceRoleArn
-AWS::AppSync::GraphQLApi LogConfig.CloudWatchLogsRoleArn MergedApiExecutionRoleArn
-AWS::ApplicationAutoScaling::ScalableTarget RoleARN
-AWS::Assurance::Environment IdentityStore.IdentityCenterRole OperatorRole ServiceRole
-AWS::Athena::WorkGroup WorkGroupConfiguration.ExecutionRole WorkGroupConfigurationUpdates.ExecutionRole
 AWS::AuditManager::Assessment Delegations[].RoleArn Roles[].RoleArn
-AWS::AutoScaling::LaunchConfiguration IamInstanceProfile
-AWS::BCM::ScheduledReport ScheduledReportExecutionRoleArn
-AWS::Backup::BackupPlan BackupPlan.ScanSettings[].ScannerRoleArn
-AWS::Backup::BackupSelection BackupSelection.IamRoleArn
-AWS::Backup::RestoreTestingSelection IamRoleArn
 AWS::BackupExternal::Appliance ApplianceIamRoleArn
-AWS::Batch::ComputeEnvironment ComputeResources.InstanceRole ComputeResources.ManagedInstancesProvider.InfrastructureRoleArn ComputeResources.ManagedInstancesProvider.InstanceLaunchTemplate.Ec2InstanceProfileArn ComputeResources.SpotIamFleetRole ServiceRole
-AWS::Batch::JobDefinition ContainerProperties.ExecutionRoleArn ContainerProperties.JobRoleArn EcsProperties.TaskProperties[].ExecutionRoleArn EcsProperties.TaskProperties[].TaskRoleArn NodeProperties.NodeRangeProperties[].Container.ExecutionRoleArn NodeProperties.NodeRangeProperties[].Container.JobRoleArn NodeProperties.NodeRangeProperties[].EcsProperties.TaskProperties[].ExecutionRoleArn NodeProperties.NodeRangeProperties[].EcsProperties.TaskProperties[].TaskRoleArn
 AWS::Bedrock::Agent AgentResourceRoleArn
-AWS::Bedrock::Flow ExecutionRoleArn
-AWS::Bedrock::FlowVersion ExecutionRoleArn
-AWS::Bedrock::KnowledgeBase RoleArn
-AWS::Bedrock::Prompt Variants[].TemplateConfiguration.Chat.Messages[].Role
-AWS::Bedrock::PromptVersion Variants[].TemplateConfiguration.Chat.Messages[].Role
-AWS::BedrockAgentCore::BrowserCustom ExecutionRoleArn
-AWS::BedrockAgentCore::CapacityProvider ComputeConfiguration.Ec2Configuration.LaunchTemplateSource.LaunchParameters.InstanceProfileArn PermissionsConfiguration.CapacityProviderOperatorRoleArn
-AWS::BedrockAgentCore::CodeInterpreterCustom ExecutionRoleArn
 AWS::BedrockAgentCore::ConsentPortal ExecutionRoleArn
-AWS::BedrockAgentCore::Gateway RoleArn
-AWS::BedrockAgentCore::Harness ExecutionRoleArn
-AWS::BedrockAgentCore::Memory MemoryExecutionRoleArn
-AWS::BedrockAgentCore::OnlineEvaluationConfig EvaluationExecutionRoleArn
 AWS::BedrockAgentCore::PaymentConnector AwsBillingIamRoleArn
-AWS::BedrockAgentCore::PaymentManager RoleArn
-AWS::BedrockAgentCore::Runtime RoleArn
 AWS::CertificateManager::AcmeExternalAccountBinding RoleArn
 AWS::Chatbot::MicrosoftTeamsChannelConfiguration IamRoleArn
 AWS::Chatbot::SlackChannelConfiguration IamRoleArn
-AWS::Chime::MediaInsightsPipelineConfiguration Elements[].AmazonTranscribeCallAnalyticsProcessorConfiguration.PostCallAnalyticsSettings.DataAccessRoleArn ResourceAccessRoleArn
 AWS::CleanRooms::AnalysisTemplate Source.Artifacts.RoleArn
 AWS::CleanRooms::ConfiguredTableAssociation RoleArn
 AWS::CleanRooms::Membership DefaultJobResultConfiguration.RoleArn DefaultResultConfiguration.RoleArn
-AWS::CleanRoomsML::ConfiguredModelAlgorithm RoleArn
-AWS::CleanRoomsML::TrainingDataset RoleArn
-AWS::CloudExtensions::Profile ExtensionDefaults.ExecutionRole
 AWS::CloudExtensions::ProfileEntry ExecutionRole Inherited.ExecutionRole
-AWS::CloudFormation::ChangeSet RoleARN
-AWS::CloudFormation::GuardHook ExecutionRole
 AWS::CloudFormation::HookVersion ExecutionRoleArn LoggingConfig.LogRoleArn
-AWS::CloudFormation::LambdaHook ExecutionRole LoggingConfig.LogRoleArn
 AWS::CloudFormation::ResourceVersion ExecutionRoleArn LoggingConfig.LogRoleArn
 AWS::CloudFormation::Stack RoleARN
-AWS::CloudFormation::StackSet AdministrationRoleARN
 AWS::CloudFormation::TypeActivation ExecutionRoleArn LoggingConfig.LogRoleArn
-AWS::CloudFront::RealtimeLogConfig EndPoints[].KinesisStreamConfig.RoleArn
 AWS::CloudTrail::EventDataStore FederationRoleArn
 AWS::CloudWatch::DomainForOrganization DomainAccessRoleArn
 AWS::CloudWatch::Experiment ExperimentConfig.Dataset.ExecutionRoleArn
-AWS::CloudWatch::Integration RoleArn
-AWS::CloudWatch::LogAlarm ActionLogLineRoleArn ScheduledQueryConfiguration.ScheduledQueryRoleARN
-AWS::CloudWatch::MetricStream RoleArn
 AWS::CloudWatch::Space AgentCoreEvaluationRoleArn DataAccessRoleArn
-AWS::CodeBuild::Fleet FleetServiceRole
-AWS::CodePipeline::Pipeline RoleArn Stages[].Actions[].RoleArn Stages[].BeforeEntry.Conditions[].Rules[].RoleArn Stages[].OnFailure.Conditions[].Rules[].RoleArn Stages[].OnSuccess.Conditions[].Rules[].RoleArn
 AWS::CodeStarConnections::SyncConfiguration RoleArn
 AWS::Cognito::IdentityPool CognitoStreams.RoleArn PushSync.RoleArn
-AWS::Cognito::IdentityPoolRoleAttachment Roles{}
-AWS::Cognito::UserPoolClient AnalyticsConfiguration.RoleArn
-AWS::Cognito::UserPoolGroup RoleArn
 AWS::Cognito::UserPoolRegionalConfigurationAttachment SmsConfiguration.EumsSms.CallerArn SmsConfiguration.SnsCallerArn
-AWS::Comprehend::DocumentClassifier DataAccessRoleArn
-AWS::Comprehend::EntityRecognizer DataAccessRoleArn
 AWS::Comprehend::EntityRecognizerEndpoint DataAccessRoleArn
-AWS::Comprehend::Flywheel DataAccessRoleArn
 AWS::Config::ConfigurationAggregator OrganizationAggregationSource.RoleArn
 AWS::Config::ConfigurationRecorder RoleARN
 AWS::Connect::Instance ServiceRole
 AWS::ConnectCampaignsV2::InstanceOnboarding ServiceLinkedRoleArn
-AWS::DAX::Cluster IAMRoleARN
 AWS::DMS::DataMigration ServiceAccessRoleArn
-AWS::DMS::DataProvider Settings.MicrosoftSqlServerSettings.S3AccessRoleArn Settings.OracleSettings.S3AccessRoleArn Settings.OracleSettings.SecretsManagerOracleAsmAccessRoleArn Settings.OracleSettings.SecretsManagerSecurityDbEncryptionAccessRoleArn
-AWS::DMS::Endpoint DocDbSettings.SecretsManagerAccessRoleArn DynamoDbSettings.ServiceAccessRoleArn ElasticsearchSettings.ServiceAccessRoleArn GcpMySQLSettings.SecretsManagerAccessRoleArn IbmDb2Settings.SecretsManagerAccessRoleArn KinesisSettings.ServiceAccessRoleArn MicrosoftSqlServerSettings.SecretsManagerAccessRoleArn MongoDbSettings.SecretsManagerAccessRoleArn MySqlSettings.SecretsManagerAccessRoleArn NeptuneSettings.ServiceAccessRoleArn OracleSettings.SecretsManagerAccessRoleArn OracleSettings.SecretsManagerOracleAsmAccessRoleArn PostgreSqlSettings.SecretsManagerAccessRoleArn RedshiftSettings.SecretsManagerAccessRoleArn RedshiftSettings.ServiceAccessRoleArn S3Settings.ServiceAccessRoleArn SybaseSettings.SecretsManagerAccessRoleArn
 AWS::DMS::MigrationProject SchemaConversionApplicationAttributes.S3BucketRoleArn SourceDataProviderDescriptors[].SecretsManagerAccessRoleArn TargetDataProviderDescriptors[].SecretsManagerAccessRoleArn
-AWS::DSQL::Stream TargetDefinition.Kinesis.RoleArn
-AWS::DataBrew::Job RoleArn
-AWS::DataBrew::Project RoleArn
 AWS::DataSync::LocationAzureBlob CustomSecretConfig.SecretAccessRoleArn FederatedIdentity.AwsIamRole
 AWS::DataSync::LocationEFS FileSystemAccessRoleArn
 AWS::DataSync::LocationFSxONTAP Protocol.SMB.CustomSecretConfig.SecretAccessRoleArn
@@ -118,19 +52,13 @@ AWS::DataSync::LocationFSxWindows CustomSecretConfig.SecretAccessRoleArn
 AWS::DataSync::LocationHDFS CustomSecretConfig.SecretAccessRoleArn
 AWS::DataSync::LocationObjectStorage CustomSecretConfig.SecretAccessRoleArn FederatedIdentity.AwsIamRole
 AWS::DataSync::LocationSMB CustomSecretConfig.SecretAccessRoleArn
-AWS::DataSync::Task ManifestConfig.Source.S3.BucketAccessRoleArn TaskReportConfig.Destination.S3.BucketAccessRoleArn
 AWS::DataZone::Connection AwsLocation.AccessRole EnvironmentUserRole Props.IamProperties.RoleArn Props.SparkEmrProperties.InstanceProfileArn Props.SparkEmrProperties.RuntimeRole
 AWS::DataZone::DataSource Configuration.GlueRunConfiguration.DataAccessRole Configuration.RedshiftRunConfiguration.DataAccessRole
-AWS::DataZone::Domain DomainExecutionRole ServiceRole
 AWS::DataZone::Environment EnvironmentRoleArn
 AWS::DataZone::EnvironmentBlueprintConfiguration ManageAccessRoleArn ProvisioningConfigurations[].LakeFormationConfiguration.LocationRegistrationRole ProvisioningRoleArn
 AWS::DataZone::GroupProfile RolePrincipalArn
-AWS::DataZone::Project ProjectExecutionRole
 AWS::DataZone::SubscriptionTarget ManageAccessRole
-AWS::Deadline::Fleet RoleArn
 AWS::Deadline::Monitor RoleArn
-AWS::Deadline::Queue RoleArn
-AWS::DevOpsAgent::AgentSpace OperatorApp.Iam.OperatorAppRoleArn OperatorApp.Idc.OperatorAppRoleArn OperatorApp.Idp.OperatorAppRoleArn
 AWS::DevOpsAgent::Association Configuration.Aws.AgentElevatedRoleArn Configuration.Aws.AssumableRoleArn Configuration.ReleaseManagement.NetworkAccess.PrivateAccess.RuntimeRoleArn Configuration.Slack.Bidirectional.RoleArn Configuration.SourceAws.AgentElevatedRoleArn Configuration.SourceAws.AssumableRoleArn
 AWS::DevOpsAgent::Service AdditionalServiceDetails.AzureIdentity.WebIdentityRoleArn AdditionalServiceDetails.MCPServerSigV4.McpRoleArn AdditionalServiceDetails.MCPServerSigV4.RoleArn ServiceDetails.AzureIdentity.WebIdentityRoleArn ServiceDetails.MCPServerSigV4.AuthorizationConfig.McpRoleArn ServiceDetails.MCPServerSigV4.AuthorizationConfig.RoleArn
 AWS::DeviceFarm::Project ExecutionRoleArn
@@ -138,253 +66,104 @@ AWS::DirectConnect::DirectConnectGatewayAssociation AcceptDirectConnectGatewayAs
 AWS::DirectConnect::PrivateVirtualInterface AllocatePrivateVirtualInterfaceRoleArn
 AWS::DirectConnect::PublicVirtualInterface AllocatePublicVirtualInterfaceRoleArn
 AWS::DirectConnect::TransitVirtualInterface AllocateTransitVirtualInterfaceRoleArn
-AWS::EC2::EC2Fleet LaunchTemplateConfigs[].Overrides[].IamInstanceProfile.Arn LaunchTemplateConfigs[].Overrides[].IamInstanceProfile.Name
 AWS::EC2::EnclaveCertificateIamRoleAssociation RoleArn
 AWS::EC2::FlowLog DeliverCrossAccountRole
-AWS::EC2::Instance IamInstanceProfile
-AWS::EC2::LaunchTemplate LaunchTemplateData.IamInstanceProfile.Arn LaunchTemplateData.IamInstanceProfile.Name
-AWS::EC2::SpotFleet SpotFleetRequestConfigData.IamFleetRole SpotFleetRequestConfigData.LaunchSpecifications[].IamInstanceProfile.Arn
-AWS::EC2::SqlHaStandbyDetectedInstance SqlServerCredentials
 AWS::EC2::VPCPeeringConnection PeerRoleArn
 AWS::ECR::PullThroughCacheRule CustomRoleArn UpstreamRoleArn
-AWS::ECR::RepositoryCreationTemplate CustomRoleArn
-AWS::ECS::DaemonTaskDefinition ExecutionRoleArn TaskRoleArn
-AWS::ECS::ExpressGatewayService ActiveConfigurations[].ExecutionRoleArn ActiveConfigurations[].TaskRoleArn ExecutionRoleArn InfrastructureRoleArn TaskRoleArn
-AWS::ECS::Service DeploymentConfiguration.LifecycleHooks[].RoleArn LoadBalancers[].AdvancedConfiguration.RoleArn Role ServiceConnectConfiguration.Services[].Tls.RoleArn VolumeConfigurations[].ManagedEBSVolume.RoleArn VpcLatticeConfigurations[].RoleArn
-AWS::ECS::TaskDefinition ExecutionRoleArn TaskRoleArn
-AWS::EFS::FileSystem ReplicationConfiguration.Destinations[].RoleArn
-AWS::EKS::Addon PodIdentityAssociations[].RoleArn ServiceAccountRoleArn
 AWS::EKS::Capability Configuration.ArgoCd.RbacRoleMappings[].Role RoleArn
-AWS::EKS::Cluster ComputeConfig.NodeRoleArn RoleArn
-AWS::EKS::FargateProfile PodExecutionRoleArn
-AWS::EKS::Nodegroup NodeRole
-AWS::EKS::PodIdentityAssociation RoleArn TargetRoleArn
-AWS::EMR::InstanceGroupConfig InstanceRole
-AWS::EMR::Studio ServiceRole UserRole
 AWS::EMRContainers::Endpoint ExecutionRoleArn
-AWS::EMRContainers::JobTemplate JobTemplateData.ExecutionRoleArn
 AWS::EMRContainers::SecurityConfiguration SecurityConfigurationData.AuthenticationConfiguration.IAMConfiguration.SystemRole SecurityConfigurationData.AuthorizationConfiguration.LakeFormationConfiguration.QueryEngineRoleArn
-AWS::ElastiCache::GlobalReplicationGroup Members[].Role
-AWS::ElasticBeanstalk::Application ResourceLifecycleConfig.ServiceRole
 AWS::ElasticBeanstalk::ApplicationVersion BuildConfiguration.CodeBuildServiceRole ImageConfiguration.Build.CodeBuildServiceRole
-AWS::ElasticBeanstalk::Environment OperationsRole
-AWS::ElasticLoadBalancingProxy::Proxy RoleArn
-AWS::Elasticsearch::Domain CognitoOptions.RoleArn
-AWS::ElementalInference::Feed AccessRoleArn
-AWS::EntityResolution::IdMappingWorkflow RoleArn
-AWS::EntityResolution::IdNamespace RoleArn
-AWS::EntityResolution::MatchingWorkflow RoleArn
-AWS::Events::Endpoint RoleArn
-AWS::Events::Rule RoleArn Targets[].RoleArn
-AWS::EventsV2::EventSource Configuration.WebhookEventsConfiguration.RoleArn
-AWS::EventsV2::Subscriber InvokeConfiguration.RoleArn
-AWS::FIS::ExperimentTemplate RoleArn
-AWS::FIS::TargetAccountConfiguration RoleArn
 AWS::Forecast::Dataset EncryptionConfig.RoleArn
-AWS::GameLift::Build StorageLocation.RoleArn
 AWS::GameLift::ContainerFleet FleetRoleArn
-AWS::GameLift::Fleet InstanceRoleARN
-AWS::GameLift::GameServerGroup RoleArn
-AWS::GameLift::Script StorageLocation.RoleArn
 AWS::Glue::Catalog CatalogProperties.DataLakeAccessProperties.DataTransferRole FederatedCatalog.SyncConfiguration.RoleArn
 AWS::Glue::DataCatalogEncryptionSettings DataCatalogEncryptionSettings.EncryptionAtRest.CatalogEncryptionServiceRole
-AWS::Glue::IntegrationResourceProperty SourceProcessingProperties.RoleArn TargetProcessingProperties.RoleArn
-AWS::Glue::MLTransform Role
-AWS::Glue::Session Role
-AWS::Glue::TableOptimizer TableOptimizerConfiguration.RoleArn
-AWS::Grafana::Workspace RoleArn SamlConfiguration.AssertionAttributes.Role
-AWS::GroundStation::Config ConfigData.S3RecordingConfig.RoleArn ConfigData.TelemetrySinkConfig.TelemetrySinkData.KinesisDataStreamData.KinesisRoleArn
-AWS::GroundStation::DataflowEndpointGroup EndpointDetails[].SecurityDetails.RoleArn
-AWS::GroundStation::MissionProfile StreamsKmsRole
 AWS::GuardDuty::MalwareProtectionPlan Role
-AWS::IAM::InstanceProfile Roles[]
-AWS::IAM::ManagedPolicy Roles[]
-AWS::IAM::Policy Roles[]
 AWS::ImageBuilder::Image DeletionSettings.ExecutionRole ExecutionRole
-AWS::ImageBuilder::ImagePipeline ExecutionRole
-AWS::ImageBuilder::InfrastructureConfiguration InstanceProfileName
 AWS::ImageBuilder::LifecyclePolicy ExecutionRole
 AWS::IoT::AccountAuditConfiguration AuditNotificationTargetConfigurations.Sns.RoleArn RoleArn
-AWS::IoT::CACertificate RegistrationConfig.RoleArn
 AWS::IoT::Command RoleArn
 AWS::IoT::EncryptionConfiguration KmsAccessRoleArn
-AWS::IoT::Job PresignedUrlConfig.RoleArn
-AWS::IoT::JobTemplate PresignedUrlConfig.RoleArn
 AWS::IoT::Logging RoleArn
-AWS::IoT::MitigationAction RoleArn
 AWS::IoT::OTAUpdate RoleArn
-AWS::IoT::ProvisioningTemplate ProvisioningRoleArn
-AWS::IoT::RoleAlias RoleAliasArn RoleArn
 AWS::IoT::SecurityProfile MetricsExportConfig.RoleArn
-AWS::IoT::Stream RoleArn
-AWS::IoT::TopicRuleDestination VpcProperties.RoleArn
 AWS::IoTAnalytics::Channel ChannelStorage.CustomerManagedS3.RoleArn
 AWS::IoTAnalytics::Dataset Actions[].ContainerAction.ExecutionRoleArn ContentDeliveryRules[].Destination.IotEventsDestinationConfiguration.RoleArn ContentDeliveryRules[].Destination.S3DestinationConfiguration.RoleArn
 AWS::IoTAnalytics::Datastore DatastoreStorage.CustomerManagedS3.RoleArn
 AWS::IoTAnalytics::Pipeline PipelineActivities[].DeviceRegistryEnrich.RoleArn PipelineActivities[].DeviceShadowEnrich.RoleArn
-AWS::IoTCoreDeviceAdvisor::SuiteDefinition SuiteDefinitionConfiguration.DevicePermissionRoleArn
 AWS::IoTFleetWise::Campaign DataDestinationConfigs[].MqttTopicConfig.ExecutionRoleArn DataDestinationConfigs[].TimestreamConfig.ExecutionRoleArn
 AWS::IoTManagedIntegrations::ManagedThing Role
 AWS::IoTSiteWise::Dataset DatasetSource.SourceDetail.Kendra.RoleArn
 AWS::IoTSiteWise::Portal Alarms.AlarmRoleArn RoleArn
 AWS::IoTSiteWise::Task TaskConfiguration.ContainerTaskConfiguration.TaskExecutionRole
-AWS::IoTTwinMaker::SyncJob SyncRole
-AWS::IoTTwinMaker::Workspace Role
-AWS::IoTWireless::Destination RoleArn
-AWS::IoTWireless::FuotaTask FirmwareUpdateRole
-AWS::IoTWireless::TaskDefinition Update.UpdateDataRole
-AWS::IoTWireless::WirelessDeviceImportTask Sidewalk.Role
 AWS::KafkaConnect::Connector ServiceExecutionRoleArn
 AWS::Kendra::DataSource CustomDocumentEnrichmentConfiguration.RoleArn DataSourceConfiguration.WebCrawlerConfiguration.AuthenticationConfiguration.BasicAuthentication[].Credentials DataSourceConfiguration.WebCrawlerConfiguration.ProxyConfiguration.Credentials RoleArn
 AWS::Kendra::Faq RoleArn
 AWS::Kendra::Index RoleArn
 AWS::Kendra::QuerySuggestionsBlockList RoleArn
 AWS::Kendra::Thesaurus RoleArn
-AWS::Kinesis::Channel ServiceExecutionRoleARN
-AWS::KinesisAnalyticsV2::Application ServiceExecutionRole
 AWS::KinesisAnalyticsV2::Snapshot ImportSourceConfiguration.ImportRoleArn
-AWS::LakeFormation::Resource RoleArn
 AWS::Lambda::MicrovmImage BuildRoleArn
-AWS::Lambda::WebFunctionRevision ServiceConfig.ExecutionRoleArn
-AWS::Lex::Bot RoleArn
-AWS::Logs::Destination RoleArn
-AWS::Logs::Integration ResourceConfig.OpenSearchResourceConfig.DataSourceRoleArn
-AWS::Logs::ScheduledQuery DestinationConfiguration.S3Configuration.RoleArn ExecutionRoleArn
 AWS::LookoutEquipment::InferenceScheduler RoleArn
 AWS::M2::Application RoleArn
 AWS::MSK::Channel IcebergDestinationConfiguration.ServiceExecutionRoleArn S3DestinationConfiguration.ServiceExecutionRoleArn
 AWS::MSK::Replicator ServiceExecutionRoleArn
 AWS::MWAA::Environment ExecutionRoleArn
-AWS::MWAAServerless::Workflow RoleArn
 AWS::Macie::Session ServiceRole
-AWS::MediaConnect::Flow Source.Decryption.RoleArn Source.RouterIntegrationTransitDecryption.EncryptionKeyConfiguration.SecretsManager.RoleArn VpcInterfaces[].RoleArn
-AWS::MediaConnect::FlowEntitlement Encryption.RoleArn
-AWS::MediaConnect::FlowOutput Encryption.RoleArn RouterIntegrationTransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn
-AWS::MediaConnect::FlowSource Decryption.RoleArn
 AWS::MediaConnect::FlowVpcInterface RoleArn
-AWS::MediaConnect::RouterInput Configuration.Failover.ProtocolConfigurations[].SrtCaller.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Failover.ProtocolConfigurations[].SrtListener.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.MediaConnectFlow.SourceTransitDecryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.MediaLiveChannel.SourceTransitDecryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.Merge.ProtocolConfigurations[].SrtCaller.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Merge.ProtocolConfigurations[].SrtListener.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Standard.ProtocolConfiguration.SrtCaller.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Standard.ProtocolConfiguration.SrtListener.DecryptionConfiguration.EncryptionKey.RoleArn TransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn
-AWS::MediaConnect::RouterOutput Configuration.MediaConnectFlow.DestinationTransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.MediaLiveInput.DestinationTransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.Standard.ProtocolConfiguration.SrtCaller.EncryptionConfiguration.EncryptionKey.RoleArn Configuration.Standard.ProtocolConfiguration.SrtListener.EncryptionConfiguration.EncryptionKey.RoleArn
-AWS::MediaLive::Cluster InstanceRoleArn
-AWS::MediaLive::Input RoleArn
-AWS::MediaLive::Node Role
 AWS::MediaPackage::Asset SourceRoleArn
-AWS::MediaPackage::OriginEndpoint Authorization.SecretsRoleArn CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn
 AWS::MediaPackage::PackagingConfiguration CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn
 AWS::MediaPackage::PackagingGroup Authorization.SecretsRoleArn
-AWS::MediaPackageV2::OriginEndpoint Segment.Encryption.SpekeKeyProvider.RoleArn
-AWS::MediaPackageV2::OriginEndpointPolicy CdnAuthConfiguration.SecretsRoleArn
-AWS::Neptune::DBCluster AssociatedRoles[].RoleArn
-AWS::NeptuneGraph::Graph ImportTask.RoleArn
 AWS::NimbleStudio::Studio AdminRoleArn UserRoleArn
 AWS::ODB::CloudAutonomousVmCluster IamRoles[].IamRoleArn
 AWS::ODB::CloudVmCluster IamRoles[].IamRoleArn
-AWS::OSIS::Pipeline PipelineRoleArn
 AWS::ObservabilityAdmin::Connector RoleArn
 AWS::ObservabilityAdmin::DatasetIntegration RoleArn
 AWS::ObservabilityAdmin::OrganizationCentralizationRule Rule.Destination.DestinationLogsConfiguration.TagPropagationConfiguration.DestinationRoleArn
-AWS::ObservabilityAdmin::S3TableIntegration RoleArn
-AWS::OpenSearch::DataSource DataSourceType.S3GlueDataCatalog.RoleArn
 AWS::OpenSearchService::Application IamIdentityCenterOptions.IamRoleForIdentityCenterApplicationArn
-AWS::OpenSearchService::Domain AdvancedSecurityOptions.SAMLOptions.MasterBackendRole CognitoOptions.RoleArn
 AWS::OpenSearchService::ReplicationPeer PeerRole Role
 AWS::PCS::ComputeNodeGroup IamInstanceProfileArn
 AWS::Panorama::ApplicationInstance RuntimeRoleArn
-AWS::Personalize::Dataset DatasetImportJob.RoleArn
-AWS::Personalize::DatasetGroup RoleArn
-AWS::Personalize::MetricAttribution MetricsOutputConfig.RoleArn
-AWS::Pipes::Pipe RoleArn TargetParameters.EcsTaskParameters.Overrides.ExecutionRoleArn TargetParameters.EcsTaskParameters.Overrides.TaskRoleArn
 AWS::Proton::EnvironmentAccountConnection CodebuildRoleArn ComponentRoleArn RoleArn
-AWS::QBusiness::Application RoleArn
-AWS::QBusiness::DataSource DocumentEnrichmentConfiguration.PostExtractionHookConfiguration.RoleArn DocumentEnrichmentConfiguration.PreExtractionHookConfiguration.RoleArn RoleArn
-AWS::QBusiness::Plugin AuthConfiguration.BasicAuthConfiguration.RoleArn AuthConfiguration.OAuth2ClientCredentialConfiguration.RoleArn
-AWS::QBusiness::Retriever RoleArn
-AWS::QBusiness::WebExperience IdentityProviderConfiguration.OpenIDConnectConfiguration.SecretsRole RoleArn
 AWS::QLDB::Stream RoleArn
 AWS::QuickSight::ActionConnector AuthenticationConfig.AuthenticationMetadata.IamConnectionMetadata.RoleArn
-AWS::QuickSight::Analysis Definition.ColumnConfigurations[].Role Definition.Sheets[].Visuals[].PivotTableVisual.ConditionalFormatting.ConditionalFormattingOptions[].Cell.Scope.Role
-AWS::QuickSight::Dashboard Definition.ColumnConfigurations[].Role Definition.Sheets[].Visuals[].PivotTableVisual.ConditionalFormatting.ConditionalFormattingOptions[].Cell.Scope.Role
 AWS::QuickSight::DataSource AlternateDataSourceParameters[].AthenaParameters.ConsumerAccountRoleArn AlternateDataSourceParameters[].AthenaParameters.RoleArn AlternateDataSourceParameters[].RedshiftParameters.IAMParameters.RoleArn AlternateDataSourceParameters[].S3Parameters.RoleArn AlternateDataSourceParameters[].SnowflakeParameters.DatabaseAccessControlRole AlternateDataSourceParameters[].StarburstParameters.DatabaseAccessControlRole Credentials.CredentialPair.AlternateDataSourceParameters[].AthenaParameters.ConsumerAccountRoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].AthenaParameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].RedshiftParameters.IAMParameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].S3Parameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].SnowflakeParameters.DatabaseAccessControlRole Credentials.CredentialPair.AlternateDataSourceParameters[].StarburstParameters.DatabaseAccessControlRole DataSourceParameters.AthenaParameters.ConsumerAccountRoleArn DataSourceParameters.AthenaParameters.RoleArn DataSourceParameters.RedshiftParameters.IAMParameters.RoleArn DataSourceParameters.S3Parameters.RoleArn DataSourceParameters.SnowflakeParameters.DatabaseAccessControlRole DataSourceParameters.StarburstParameters.DatabaseAccessControlRole
-AWS::QuickSight::Template Definition.ColumnConfigurations[].Role Definition.DataSetConfigurations[].DataSetSchema.ColumnSchemaList[].GeographicRole Definition.Sheets[].Visuals[].PivotTableVisual.ConditionalFormatting.ConditionalFormattingOptions[].Cell.Scope.Role Definition.TopicConfigurations[].DataSetSchema.ColumnSchemaList[].GeographicRole Version.DataSetConfigurations[].DataSetSchema.ColumnSchemaList[].GeographicRole
-AWS::QuickSight::Topic DataSets[].CalculatedFields[].ColumnDataRole DataSets[].Columns[].ColumnDataRole DataSets[].NamedEntities[].Definition[].PropertyRole
 AWS::QuickSight::VPCConnection RoleArn
-AWS::RDS::DBCluster AssociatedRoles[].RoleArn MonitoringRoleArn
-AWS::RDS::DBProxy RoleArn
-AWS::RDS::DBProxyEndpoint TargetRole
 AWS::RTBFabric::ResponderGateway ManagedEndpointConfiguration.AutoScalingGroupsConfiguration.RoleArn ManagedEndpointConfiguration.EksEndpointsConfiguration.RoleArn
-AWS::RUM::AppMonitor AppMonitorConfiguration.GuestRoleArn AppMonitorConfiguration.MetricDestinations[].IamRoleArn
-AWS::Redshift::Cluster IamRoles[]
 AWS::Redshift::RedshiftIdcApplication IamRoleArn
-AWS::Redshift::ScheduledAction IamRole
-AWS::RedshiftServerless::Namespace DefaultIamRoleArn IamRoles[] Namespace.DefaultIamRoleArn Namespace.IamRoles[]
 AWS::Rekognition::StreamProcessor RoleArn
-AWS::ResilienceHub::App PermissionModel.CrossAccountRoleArns[]
 AWS::ResilienceHubV2::Service PermissionModel.CrossAccountRoleArns[].CrossAccountRoleArn
 AWS::ResourceGroups::TagSyncTask RoleArn
-AWS::RolesAnywhere::Profile RoleArns[]
 AWS::S3::AccessGrantsLocation IamRoleArn
-AWS::S3::Bucket MetadataConfiguration.AnnotationTableConfiguration.Role ReplicationConfiguration.Role
-AWS::S3Files::FileSystem RoleArn
-AWS::S3Tables::TableBucket ReplicationConfiguration.Role
-AWS::SES::ConfigurationSetEventDestination EventDestination.KinesisFirehoseDestination.IAMRoleARN
-AWS::SES::MailManagerRuleSet Rules[].Actions[].Bounce.RoleArn Rules[].Actions[].DeliverToMailbox.RoleArn Rules[].Actions[].DeliverToQBusiness.RoleArn Rules[].Actions[].InvokeLambda.RoleArn Rules[].Actions[].PublishToSns.RoleArn Rules[].Actions[].Send.RoleArn Rules[].Actions[].WriteToS3.RoleArn
-AWS::SES::ReceiptRule Rule.Actions[].ConnectAction.IAMRoleARN Rule.Actions[].S3Action.IamRoleArn
-AWS::SMSVOICE::ConfigurationSet EventDestinations[].CloudWatchLogsDestination.IamRoleArn EventDestinations[].KinesisFirehoseDestination.IamRoleArn
 AWS::SMSVOICE::PhoneNumber TwoWay.ChannelRole
 AWS::SMSVOICE::Pool TwoWay.ChannelRole
 AWS::SMSVOICE::RcsAgent TwoWayChannelRole TwoWayMediaS3Role
-AWS::SNS::Subscription SubscriptionRoleArn
-AWS::SSM::Association AssociationDispatchAssumeRole
 AWS::SSM::CloudConnector RoleArn
 AWS::SSM::DefaultHostManagementConfiguration CustomerManagedRoleArn RoleArn
-AWS::SSM::MaintenanceWindowTask ServiceRoleArn TaskInvocationParameters.MaintenanceWindowRunCommandParameters.ServiceRoleArn
 AWS::SSMIncidents::ResponsePlan Actions[].SsmAutomation.RoleArn
 AWS::SSMQuickSetup::ConfigurationManager ConfigurationDefinitions[].LocalDeploymentAdministrationRoleArn
 AWS::SageMaker::Cluster ClusterRole InstanceGroups[].ExecutionRole RestrictedInstanceGroups[].ExecutionRole
 AWS::SageMaker::DataQualityJobDefinition RoleArn
 AWS::SageMaker::DeviceFleet RoleArn
-AWS::SageMaker::Domain DefaultSpaceSettings.ExecutionRole DefaultUserSettings.ExecutionRole DomainSettings.RStudioServerProDomainSettings.DomainExecutionRoleArn
-AWS::SageMaker::EndpointConfig ExecutionRoleArn
-AWS::SageMaker::FeatureGroup RoleArn
 AWS::SageMaker::Image ImageRoleArn
 AWS::SageMaker::InferenceExperiment RoleArn
-AWS::SageMaker::MlflowApp RoleArn
-AWS::SageMaker::MlflowTrackingServer RoleArn
-AWS::SageMaker::Model ExecutionRoleArn
 AWS::SageMaker::ModelBiasJobDefinition RoleArn
 AWS::SageMaker::ModelExplainabilityJobDefinition RoleArn
-AWS::SageMaker::ModelPackage ValidationSpecification.ValidationRole
 AWS::SageMaker::ModelQualityJobDefinition RoleArn
 AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig.MonitoringJobDefinition.RoleArn
-AWS::SageMaker::NotebookInstance RoleArn
 AWS::SageMaker::PartnerApp ExecutionRoleArn
-AWS::SageMaker::Pipeline RoleArn
 AWS::SageMaker::ProcessingJob ProcessingInputs[].DatasetDefinition.RedshiftDatasetDefinition.ClusterRoleArn RoleArn
-AWS::SageMaker::Project TemplateProviderDetails[].CfnTemplateProviderDetail.RoleARN
-AWS::SageMaker::UserProfile UserSettings.ExecutionRole UserSettings.JupyterLabAppSettings.EmrSettings.AssumableRoleArns[] UserSettings.JupyterLabAppSettings.EmrSettings.ExecutionRoleArns[]
-AWS::Scheduler::Schedule Target.RoleArn
 AWS::SecretsManager::RotationSchedule ExternalSecretRotationRoleArn HostedRotationLambda.RoleArn
-AWS::SecurityAgent::AgentSpace AwsResources.IamRoles[]
-AWS::SecurityAgent::Application RoleArn
 AWS::SecurityAgent::Pentest ServiceRole
 AWS::SecurityLake::DataLake MetaStoreManagerRoleArn ReplicationConfiguration.RoleArn
 AWS::SecurityLake::Subscriber SubscriberRoleArn
 AWS::SecurityLake::SubscriberNotification NotificationConfiguration.HttpsNotificationConfiguration.TargetRoleArn
-AWS::ServiceCatalog::LaunchRoleConstraint RoleArn
-AWS::ServiceCatalog::StackSetConstraint AdminRole ExecutionRole
 AWS::Shield::DRTAccess RoleArn
 AWS::SimSpaceWeaver::Simulation RoleArn
 AWS::StorageGateway::NFSFileShare Role
 AWS::StorageGateway::SMBFileShare Role
 AWS::SupportApp::SlackChannelConfiguration ChannelRoleArn
-AWS::Synthetics::Canary ExecutionRoleArn
 AWS::Timestream::ScheduledQuery SQScheduledQueryExecutionRoleArn ScheduledQueryExecutionRoleArn
-AWS::Transcribe::CallAnalyticsCategory Rules[].InterruptionFilter.ParticipantRole Rules[].SentimentFilter.ParticipantRole Rules[].TranscriptFilter.ParticipantRole
-AWS::Transcribe::Vocabulary DataAccessRoleArn
-AWS::Transcribe::VocabularyFilter DataAccessRoleArn
-AWS::Transfer::Agreement AccessRole
-AWS::Transfer::Connector AccessRole LoggingRole
-AWS::Transfer::Server IdentityProviderDetails.InvocationRole LoggingRole WorkflowDetails.OnPartialUpload[].ExecutionRole WorkflowDetails.OnUpload[].ExecutionRole
-AWS::Transfer::User Role
 AWS::Transfer::WebApp IdentityProviderDetails.Role
 AWS::WellArchitected::AgentProfile AggregationConfiguration[].AccessRoleArn ExecutionRoleArn
 AWS::Wisdom::AssistantAssociation Association.ExternalBedrockKnowledgeBaseConfig.AccessRoleArn

@@ -112,14 +112,14 @@ export const FRESH_ROLE_REFUSAL_SHAPES: readonly RegExp[] = [
   // 1. A negation, then assume / invoke / use / pass, then `role`.
   /\b(?:unable|cannot|can ?not|can't|could ?not|couldn't|failed|no permission|not able|error trying|exception in|permission denied|must be allowed|insufficient \w+|(?:doesn't|does not|don't|do not) have (?:the |sufficient |enough )?(?:privileges|permissions?))\b[^.\n]{0,20}?\b(?:to )?(?:sts:)?(?:assum(?:e|ing)|invoke|use|pass)\s?(?:(?:the|an?|this|that)\s+)?(?:[\w-]+\s+){0,4}?role\b/i,
   // 2. The role, then a verdict on it, in one sentence.
-  /role(?:\s*arn)?\b[^.\n]{0,160}?\b(?:is invalid|isn't valid|is not valid|is not configured properly|(?:is )?(?:unable to|could not|can ?not|can't) be assumed|should be given (?:sts:)?assume\s?role permissions|(?:does not|doesn't) have (?:the )?(?:proper |sufficient |required )?(?:access|permissions?) to (?:the )?(?:input|output|data))/i,
+  /role(?:\s*arn)?\b[^.\n]{0,160}?\b(?:is invalid|isn't valid|is not valid|is not configured properly|(?:is )?(?:unable to|could not|can ?not|can't) be assumed|should be given (?:sts:)?assume\s?role permissions|(?:does not|doesn't) have (?:the )?(?:proper |sufficient |required )?(?:access|permissions?) to (?:it\b|(?:the )?(?:input|output|data)))/i,
   /\bmisconfigured \w*role trust policy\b/i,
   // 3. A negation, then reaching something through, or reaching, the role.
   /\b(?:could not|cannot|can't|unable to)\b[^.\n]{0,80}?\b(?:(?:using|with|through) the|access(?: the)?) (?:given|provided|specified|configured|passed) (?:IAM )?role\b/i,
 ];
 
 /**
- * Fresh-role refusals whose sentence names NO role, so no shape in
+ * Fresh-role refusals whose refusing sentence names NO role, so no shape in
  * {@link FRESH_ROLE_REFUSAL_SHAPES} can take them: the service reads a
  * resource as the role and reports only the read. Each is anchored on the
  * service's own sentence, so a missing object or bucket only burns the bounded
@@ -144,6 +144,16 @@ export const FRESH_ROLE_UNNAMED_REFUSALS: readonly string[] = [
   // failed; the same bucket, bucket policy and role policy with a role about 75
   // seconds old succeeded). Names no role either.
   'Unable to create new S3 endpoint config - unable to get location of bucket',
+  // Personalize `CreateDatasetImportJob` (`AWS::Personalize::Dataset`) and
+  // `CreateMetricAttribution` refuse a seconds-old role with "Insufficient
+  // privileges for accessing data in S3. Please look at <doc url> and ensure
+  // your role is configured correctly." and "Insufficient privileges for put
+  // metric to cloudwatch. Please ensure that the supplied role is configured
+  // correctly." (InvalidInputException, issue #8059: 3 fresh failures each;
+  // roles 100 s to 7 min old succeeded). The role is named only in the
+  // second sentence, which no single-sentence shape spans.
+  'Insufficient privileges for accessing data in S3',
+  'Insufficient privileges for put metric to cloudwatch',
 ];
 
 /**
