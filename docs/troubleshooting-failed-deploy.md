@@ -51,8 +51,9 @@ unless AWS is still making the change (run it again once the change ends).
 A Cloud Control update that reported success while AWS still showed the old
 value marks the property the same way, on success too: the automatic
 rollback, `cdkd rollback` and the next deploy then send the value again and
-wait (up to 5 minutes) until AWS has held it for a minute, since the service
-may apply the earlier change after reporting success. If it does not settle in
+wait until AWS has held it for a minute (a rollback up to 5 minutes, a deploy
+up to 3, never more than half an explicit `--resource-timeout`), since the
+service may apply the earlier change after reporting success. If it does not settle in
 that time, a rollback fails naming the properties (run it again later), and a
 deploy warns and keeps them unsettled. If AWS never applies the value, record
 what it holds with `cdkd drift --accept`.

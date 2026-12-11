@@ -166,8 +166,9 @@ export async function confirmLateApplyRevert(
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
   if (!replaying) {
     input.warn(
-      `${what}. cdkd keeps them unsettled and sends them again on the next deploy. If AWS never ` +
-        `applies this value, record what it holds with ${accept}.`
+      `${what}. cdkd keeps them unsettled and sends them again on the next deploy. If the ` +
+        `template spells a value AWS normalizes, use AWS's spelling; if AWS never applies this ` +
+        `value, record what it holds with ${accept}.`
     );
     return {
       ...result,
@@ -178,8 +179,8 @@ export async function confirmLateApplyRevert(
   throw markNonRetryable(
     new ProvisioningError(
       `Failed to restore ${input.logicalId}: ${what}. The record keeps them unsettled; run ` +
-        `${proseQuoted(cdkdRemedy('cdkd rollback'))} again once AWS has settled, or, if AWS never ` +
-        `applies this value, record what it holds with ${accept}.`,
+        `${proseQuoted(cdkdRemedy('cdkd rollback'))} again once AWS has settled. If the template spells a value AWS normalizes, ` +
+        `use AWS's spelling; if AWS never applies this value, record what it holds with ${accept}.`,
       input.resourceType,
       input.logicalId,
       input.physicalId

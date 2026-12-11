@@ -456,7 +456,7 @@ describe('confirmLateApplyRevert, branch by branch (go-to-k/cdkd#8098)', () => {
     expect(clock).toBeGreaterThanOrEqual(LATE_APPLY_DEPLOY_BOUND_MS);
     expect(clock).toBeLessThan(LATE_APPLY_DEPLOY_BOUND_MS + 10_000);
     expect(String((input.warn as ReturnType<typeof vi.fn>).mock.calls[0]?.[0])).toMatch(
-      /keeps them unsettled.*cdkd drift.*--accept/
+      /keeps them unsettled.*use AWS's spelling.*cdkd drift.*--accept/
     );
   });
 
