@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 152,
+    "types": 153,
     "noReadback": 1,
-    "properties": 1614,
-    "read": 1464,
-    "unknown": 126,
+    "properties": 1624,
+    "read": 1472,
+    "unknown": 128,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -7683,6 +7683,55 @@
         },
         {
           "property": "Queues",
+          "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::SSM::Document",
+      "file": "src/provisioning/providers/ssm-document-provider.ts",
+      "className": "SSMDocumentProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "Attachments",
+          "status": "unknown"
+        },
+        {
+          "property": "Content",
+          "status": "read"
+        },
+        {
+          "property": "DocumentFormat",
+          "status": "read"
+        },
+        {
+          "property": "DocumentType",
+          "status": "read"
+        },
+        {
+          "property": "Name",
+          "status": "read"
+        },
+        {
+          "property": "Requires",
+          "status": "read"
+        },
+        {
+          "property": "Tags",
+          "status": "read"
+        },
+        {
+          "property": "TargetType",
+          "status": "read"
+        },
+        {
+          "property": "UpdateMethod",
+          "status": "unknown"
+        },
+        {
+          "property": "VersionName",
           "status": "read"
         }
       ],

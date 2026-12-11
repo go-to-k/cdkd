@@ -16,9 +16,9 @@ Gap severity depends on the tier. A gap on an **SDK-backed** type (`sdk-fallback
 
 ## Summary
 
-- Classified types (cached schema): **152**
+- Classified types (cached schema): **153**
 - Fully enriched: **52**
-- No computed attribute (Ref == physicalId is correct): **18**
+- No computed attribute (Ref == physicalId is correct): **19**
 - **Pure-CC latent gaps (unenriched-computed, blocks CI): 0**
 - SDK-fallback gaps (informational, #614 path only): **82**
 - Types with allow-listed (not-a-gap) attributes: **94**
@@ -269,6 +269,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::SNS::TopicPolicy` | yes | enriched | `Id` (allow) |
 | `AWS::SQS::Queue` | yes | sdk-fallback-gap | `Arn` (GAP), `QueueUrl` (allow) |
 | `AWS::SQS::QueuePolicy` | yes | enriched | `Id` (allow) |
+| `AWS::SSM::Document` | yes | no-computed-attr | _(none)_ |
 | `AWS::SSM::Parameter` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::StepFunctions::StateMachine` | yes | sdk-fallback-gap | `Arn` (allow), `Name` (GAP), `StateMachineRevisionId` (GAP) |
 | `AWS::WAFv2::WebACL` | yes | sdk-fallback-gap | `Arn` (GAP), `Capacity` (GAP), `Id` (allow), `LabelNamespace` (GAP) |

@@ -7,7 +7,7 @@ Scripts for comparing deploy speed between cdkd and AWS CDK (CloudFormation).
 | Scenario | Resources | Purpose |
 | --- | --- | --- |
 | `bench-sdk` | S3 / DynamoDB / SQS / SNS / SSM Parameter (5, independent) | All resources are served by cdkd's native SDK providers. Pure SDK vs CloudFormation comparison. |
-| `bench-ccapi` | SSM Document × 3 + Athena WorkGroup × 2 (5, independent) | No SDK provider registered — all resources fall through to Cloud Control API. Exercises the fallback path. |
+| `bench-ccapi` | CloudWatch Dashboard × 3 + Athena WorkGroup × 2 (5, independent) | No SDK provider registered — all resources fall through to Cloud Control API. Exercises the fallback path. |
 | `basic` | S3 Bucket + SSM Document (legacy) | Kept for backward compatibility. |
 
 All resources are independent within each scenario, so cdkd's DAG scheduler can provision them fully in parallel.

@@ -5,8 +5,7 @@ import type { Construct } from 'constructs';
 /**
  * Two SSM Command documents whose `content` changes (issue #6568).
  *
- * `AWS::SSM::Document` has no SDK provider, so both go through Cloud Control.
- * Under the default `UpdateMethod: Replace` a `Content` change replaces the
+ * Every document goes through the SDK provider (go-to-k/cdkd#8052). Under the default `UpdateMethod: Replace` a `Content` change replaces the
  * document in CloudFormation; with `NewVersion` it adds a document version in
  * place. cdkd called every such change an in-place update, and the Cloud
  * Control handler refused the default one ("Create-Only Property cannot be
@@ -17,8 +16,16 @@ import type { Construct } from 'constructs';
  *  - `DocNamed`: a fixed name and `updateMethod: 'NewVersion'`. The change
  *    must stay an in-place update that adds a version.
  *
- * `CDKD_TEST_UPDATE=true` changes the command each document runs (v1 -> v2).
- * Both carry a stack tag, so the teardown finds a document a failed deploy
+ *  - `DocRequires` (go-to-k/cdkd#8052): an unnamed Command document that
+ *    declares `Requires`, which AWS drops from a Command document. The
+ *    verify moves it onto Cloud Control (`--recreate-via-cc-api`), whose
+ *    every update of it failed (`#/Requires: expected minimum item count`);
+ *    the update below changes only its tag, which must flip the record to
+ *    the SDK provider under the same name and apply.
+ *
+ * `CDKD_TEST_UPDATE=true` changes the command the first two documents run
+ * (v1 -> v2) and `DocRequires`' `cdkd-8052` tag (v1 -> v2). Every document
+ * carries a stack tag, so the teardown finds a document a failed deploy
  * created before state recorded it.
  *
  * covers: AWS::SSM::Document
@@ -34,7 +41,7 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
         {
           action: 'aws:runShellScript',
           name: 'run',
-          inputs: { runCommand: [`echo cdkd-${label}-${marker}`] },
+          inputs: { runCommand: [`echo cdkd-${label}-${label === 'requires' ? 'v1' : marker}`] },
         },
       ],
     });
@@ -55,7 +62,15 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
       tags,
     });
 
+    const requiring = new ssm.CfnDocument(this, 'DocRequires', {
+      documentType: 'Command',
+      content: content('requires'),
+      requires: [{ name: named.ref }],
+      tags: [...tags, { key: 'cdkd-8052', value: marker }],
+    });
+
     new cdk.CfnOutput(this, 'UnnamedDocumentName', { value: unnamed.ref });
+    new cdk.CfnOutput(this, 'RequiresDocumentName', { value: requiring.ref });
     new cdk.CfnOutput(this, 'NamedDocumentName', { value: named.ref });
   }
 }

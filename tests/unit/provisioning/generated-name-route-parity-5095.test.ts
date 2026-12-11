@@ -196,6 +196,8 @@ const LEGACY_DIVERGENT: Record<string, { sdk: string; cc: string | undefined }> 
   'AWS::ServiceDiscovery::Service': { sdk: 'MyStack-Resource', cc: undefined },
   // go-to-k/cdkd#6578: no SDK provider before; the handler named it.
   'AWS::Events::Archive': { sdk: 'MyStack-Resource', cc: undefined },
+  // go-to-k/cdkd#8052: the same, for an SSM document.
+  'AWS::SSM::Document': { sdk: 'MyStack-Resource', cc: undefined },
   // go-to-k/cdkd#7366: the SDK provider refused it; the handler named it.
   'AWS::Glue::Workflow': { sdk: 'MyStack-Resource', cc: undefined },
   // go-to-k/cdkd#7366: the same, for an API Gateway stage.
@@ -212,6 +214,8 @@ const SDK_NAMED_SINCE: readonly string[] = [
   'AWS::ServiceDiscovery::Service',
   // go-to-k/cdkd#6578: an SDK provider since, which names it through the rule.
   'AWS::Events::Archive',
+  // go-to-k/cdkd#8052: the same, for an SSM document.
+  'AWS::SSM::Document',
   // go-to-k/cdkd#6830: the same, for a Lightsail alarm (its AlarmName is required).
   'AWS::Lightsail::Alarm',
   // go-to-k/cdkd#7366: the same, for a Glue workflow.

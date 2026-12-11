@@ -1267,7 +1267,6 @@ AWS::SMSVOICE::VerifiedDestinationNumber Tags
 AWS::SSM::Association ApplyOnlyAtCronInterval AssociationDispatchAssumeRole AssociationName AutomationTargetParameterName CalendarNames ComplianceSeverity DocumentVersion MaxConcurrency MaxErrors Name OutputLocation ScheduleExpression ScheduleOffset SyncCompliance Tags Targets WaitForSuccessTimeoutSeconds
 AWS::SSM::CloudConnector Configuration Description DisplayName Tags
 AWS::SSM::DefaultHostManagementConfiguration CustomerManagedRoleArn PermissionModel
-AWS::SSM::Document Attachments DocumentFormat Requires Tags TargetType UpdateMethod VersionName
 AWS::SSM::MaintenanceWindow AllowUnassociatedTargets Cutoff Description Duration EndDate Name Schedule ScheduleOffset ScheduleTimezone StartDate Tags
 AWS::SSM::MaintenanceWindowTarget Description Name OwnerInformation ResourceType Targets
 AWS::SSM::MaintenanceWindowTask CutoffBehavior Description LoggingInfo MaxConcurrency MaxErrors Name Priority ServiceRoleArn Targets TaskArn TaskInvocationParameters

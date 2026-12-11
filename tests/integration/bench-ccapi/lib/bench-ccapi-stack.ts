@@ -1,13 +1,14 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as athena from 'aws-cdk-lib/aws-athena';
 
 /**
  * Benchmark stack: Cloud Control API only.
  *
- * All 5 resources fall back to the CC API path because cdkd has no native
- * SDK provider registered for AWS::SSM::Document or AWS::Athena::WorkGroup.
+ * All 5 resources fall back to the CC API path because cdkd has no native SDK
+ * provider registered for AWS::CloudWatch::Dashboard or AWS::Athena::WorkGroup
+ * (AWS::SSM::Document, used here before, gained one in go-to-k/cdkd#8052).
  * Resources are independent so cdkd can provision them in parallel.
  */
 export class BenchCcapiStack extends cdk.Stack {
@@ -15,20 +16,20 @@ export class BenchCcapiStack extends cdk.Stack {
     super(scope, id, props);
 
     for (let i = 0; i < 3; i++) {
-      new ssm.CfnDocument(this, `Document${i}`, {
-        name: `${this.stackName}-doc-${i}`,
-        documentType: 'Command',
-        content: {
-          schemaVersion: '2.2',
-          description: `Benchmark SSM document ${i}`,
-          mainSteps: [
+      new cloudwatch.CfnDashboard(this, `Dashboard${i}`, {
+        dashboardName: `${this.stackName}-dash-${i}`,
+        dashboardBody: JSON.stringify({
+          widgets: [
             {
-              action: 'aws:runShellScript',
-              name: `step${i}`,
-              inputs: { runCommand: [`echo "benchmark ${i}"`] },
+              type: 'text',
+              x: 0,
+              y: 0,
+              width: 6,
+              height: 3,
+              properties: { markdown: `Benchmark dashboard ${i}` },
             },
           ],
-        },
+        }),
       });
     }
 

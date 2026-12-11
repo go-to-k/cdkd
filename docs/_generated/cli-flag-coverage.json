@@ -1513,7 +1513,8 @@
         "sdk-ccapi-crossref",
         "sdk-to-cc-autoroute",
         "sdk-unmodelled-nested-route",
-        "sns-sqs-policy-rename"
+        "sns-sqs-policy-rename",
+        "ssm-document-replace"
       ]
     },
     {

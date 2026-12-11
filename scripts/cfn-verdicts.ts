@@ -986,4 +986,22 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#7868',
     remeasure: 'an UPDATE declaring RedirectRule as `{}`; expect "At least one of [HostName, ...] needs to be specified"',
   },
+  {
+    id: 'ssm-document-text-object-content',
+    file: 'src/provisioning/providers/ssm-document/shape.ts',
+    subject: 'an `AWS::SSM::Document` whose object `Content` is declared under `DocumentFormat: TEXT`',
+    kind: 'plan-time',
+    measuredOn: '2026-12-11',
+    evidence: '#8052',
+    remeasure: 'create a Command document with an object Content and DocumentFormat TEXT; expect CREATE_FAILED "Document format not supported TEXT"',
+  },
+  {
+    id: 'ssm-document-new-version-removal',
+    file: 'src/provisioning/providers/ssm-document-provider.ts',
+    subject: 'removing `VersionName`, `TargetType` or `DocumentFormat` alone from an `AWS::SSM::Document` under `UpdateMethod: NewVersion` (Systems Manager answers DuplicateDocumentContent)',
+    kind: 'runtime',
+    measuredOn: '2026-12-11',
+    evidence: '#8040 (batch 1, SSM rows)',
+    remeasure: 'a NewVersion Command document declaring VersionName / TargetType / DocumentFormat; remove one per update; expect UPDATE_FAILED "has the same metadata and content"',
+  },
 ];

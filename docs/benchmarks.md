@@ -80,9 +80,12 @@ round than the other two cells.
 
 ### Types deployed through the Cloud Control API: 1.6x faster
 
-The stack has 3 SSM documents and 2 Athena workgroups. cdkd has no SDK
-provider for either type, so it deploys them through the Cloud Control API,
-AWS's generic resource API. That path is slower per call.
+The figures below were measured on a stack of 3 SSM documents and 2 Athena
+workgroups, when cdkd had no SDK provider for either type, so it deployed them
+through the Cloud Control API, AWS's generic resource API. That path is slower
+per call. SSM documents have since gained an SDK provider, so the `bench-ccapi`
+stack now uses 3 CloudWatch dashboards instead; these figures predate that
+change.
 
 | | AWS CDK (CFn) | cdkd | Speedup |
 | --- | ---: | ---: | ---: |

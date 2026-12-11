@@ -377,7 +377,6 @@ describe('replacement verdict evidence (go-to-k/cdkd#7024, #7038)', () => {
     // SDK types only) are still judged against the spec.
     for (const type of [
       'AWS::Lambda::Version',
-      'AWS::SSM::Document',
       'AWS::EC2::Volume',
       'AWS::ElasticLoadBalancingV2::ListenerRule',
     ]) {

@@ -1,9 +1,9 @@
 {
   "issue": 7132,
-  "total": 176,
+  "total": 178,
   "counts": {
     "no-wait-by-design": 54,
-    "waits": 122
+    "waits": 124
   },
   "rows": [
     {
@@ -6069,6 +6069,74 @@
       "classification": {
         "verdict": "no-wait-by-design",
         "reason": "CloudFormation does not wait for the first execution either: the association read Pending right after UPDATE_COMPLETE and Success 67-81 s later (3 of 3) (#7132)"
+      }
+    },
+    {
+      "key": "ssm:CreateDocument",
+      "client": "ssm",
+      "operation": "CreateDocument",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "DocumentDescription.Status: DocumentStatus (Creating, Deleting, Updating)"
+        },
+        {
+          "signal": "transitional-enum",
+          "detail": "DocumentDescription.ReviewInformation.Status: ReviewStatus (PENDING)"
+        },
+        {
+          "signal": "transitional-enum",
+          "detail": "DocumentDescription.ReviewStatus: ReviewStatus (PENDING)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/ssm-document-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/ssm-document-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "waitForActive"
+        ],
+        "failureStatuses": [
+          "Failed"
+        ]
+      }
+    },
+    {
+      "key": "ssm:UpdateDocument",
+      "client": "ssm",
+      "operation": "UpdateDocument",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "DocumentDescription.Status: DocumentStatus (Creating, Deleting, Updating)"
+        },
+        {
+          "signal": "transitional-enum",
+          "detail": "DocumentDescription.ReviewInformation.Status: ReviewStatus (PENDING)"
+        },
+        {
+          "signal": "transitional-enum",
+          "detail": "DocumentDescription.ReviewStatus: ReviewStatus (PENDING)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/ssm-document-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/ssm-document-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "waitForActive"
+        ],
+        "failureStatuses": [
+          "Failed"
+        ]
       }
     }
   ]

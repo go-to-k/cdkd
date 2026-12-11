@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 152,
+    "types": 153,
     "typesWithoutCreateCall": 5,
-    "createOperations": 163,
-    "requiredMembersCfnRequired": 177,
-    "sites": 138,
+    "createOperations": 164,
+    "requiredMembersCfnRequired": 178,
+    "sites": 139,
     "constant": 14,
-    "derived": 86,
+    "derived": 87,
     "cfnRequired": 22,
     "cfnRefuses": 15,
     "cfnSame": 1,
     "unmeasured": 0,
     "unmapped": 0,
-    "candidates": 248
+    "candidates": 250
   },
   "types": [
     {
@@ -1844,6 +1844,18 @@
       "note": "the policy is a queue attribute"
     },
     {
+      "type": "AWS::SSM::Document",
+      "unit": "src/provisioning/providers/ssm-document-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ssm",
+          "operation": "CreateDocument"
+        }
+      ],
+      "note": ""
+    },
+    {
       "type": "AWS::SSM::Parameter",
       "unit": "src/provisioning/providers/ssm-parameter-provider.ts",
       "mapping": "auto",
@@ -3354,6 +3366,17 @@
       "classification": "cfn-required",
       "evidence": "for (const queueUrl of queues)",
       "note": "one call per entry of the CFn-required Queues"
+    },
+    {
+      "key": "AWS::SSM::Document CreateDocument.Name",
+      "type": "AWS::SSM::Document",
+      "unit": "src/provisioning/providers/ssm-document-provider.ts",
+      "operation": "CreateDocument",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::SSM::Document', logicalId",
+      "note": "a generated physical name when the template names none"
     },
     {
       "key": "AWS::SSM::Parameter PutParameter.Name",
@@ -5585,6 +5608,24 @@
       "operation": "CreateSecret",
       "member": "SecretString",
       "cfnProperty": "SecretString",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::SSM::Document CreateDocument.DocumentFormat",
+      "type": "AWS::SSM::Document",
+      "operation": "CreateDocument",
+      "member": "DocumentFormat",
+      "cfnProperty": "DocumentFormat",
+      "cfnDefault": "JSON",
+      "settled": ""
+    },
+    {
+      "key": "AWS::SSM::Document CreateDocument.TargetType",
+      "type": "AWS::SSM::Document",
+      "operation": "CreateDocument",
+      "member": "TargetType",
+      "cfnProperty": "TargetType",
       "cfnDefault": "(documented)",
       "settled": ""
     },

@@ -348,6 +348,11 @@ const EXEMPT: { file: string; phrase: string; why: string }[] = [
     why: 'provisioning an AWS::SSM::Parameter on deploy',
   },
   {
+    file: 'src/provisioning/providers/ssm-document-provider.ts',
+    phrase: 'clientDefaultsFor(this.credentialConfig)',
+    why: 'provisioning an AWS::SSM::Document on deploy',
+  },
+  {
     file: 'src/synthesis/context-providers/ssm-provider.ts',
     phrase: 'ambientClientDefaults()',
     why: "a synth-time context lookup: the TEMPLATE must not depend on one run's routing (cdk.context.json caches it)",

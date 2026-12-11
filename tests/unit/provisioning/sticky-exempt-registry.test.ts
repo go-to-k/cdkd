@@ -298,6 +298,11 @@ describe('sticky-CC exemption table', () => {
       'AWS::Logs::Delivery',
       { DeliverySourceName: 's', DeliveryDestinationArn: 'arn', Tags: [{ Key: 'k', Value: 'v' }] },
     ],
+    // go-to-k/cdkd#8052, as ssm-document-replace's DocRequires declares it.
+    [
+      'AWS::SSM::Document',
+      { DocumentType: 'Command', Content: {}, Requires: [{ Name: 'd' }], Tags: [{ Key: 'k', Value: 'v' }] },
+    ],
     // go-to-k/cdkd#6943, as the reroute fixture declares it.
     [
       'AWS::EC2::VPCEndpoint',

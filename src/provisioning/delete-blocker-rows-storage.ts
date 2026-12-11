@@ -427,6 +427,7 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
     perms('sns:SetTopicAttributes (the delete itself)')
   ),
   none('AWS::SSM::Parameter', 'DeleteParameterCommand', perms('ssm:DeleteParameter')),
+  none('AWS::SSM::Document', 'DeleteDocumentCommand', perms('ssm:DeleteDocument')),
   none(
     'AWS::KMS::Key',
     'ScheduleKeyDeletionCommand',

@@ -1354,6 +1354,13 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'PolicyDocument.Statement.*': '#7683',
     'PolicyDocument.Statement.*.Principal': '#7683',
   },
+  // go-to-k/cdkd#8052: CloudFormation A/B (us-east-1, 2026-12-11), a NewVersion
+  // Command document: removing a Requires entry's Version was UPDATE_COMPLETE
+  // with no new version and Requires unchanged, as no API updates it; cdkd
+  // sends nothing for it either (it warns).
+  'AWS::SSM::Document': {
+    'Requires.*': '#8052',
+  },
   'AWS::Scheduler::Schedule': {
     'FlexibleTimeWindow': '#7683',
     'Target': '#7683',

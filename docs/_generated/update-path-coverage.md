@@ -12,10 +12,10 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **152**
-- Handled properties classified: **1605**
-- Read on the update path: **1171**
-- Replacement: **413**
+- SDK provider types: **153**
+- Handled properties classified: **1615**
+- Read on the update path: **1179**
+- Replacement: **415**
 - Allow-listed (does NOT block CI): **21**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
@@ -199,6 +199,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::SNS::TopicPolicy` | `SNSTopicPolicyProvider` | PolicyDocument, Topics |  |
 | `AWS::SQS::Queue` | `SQSQueueProvider` | ContentBasedDeduplication, DeduplicationScope, DelaySeconds, FifoThroughputLimit, KmsDataKeyReusePeriodSeconds, KmsMasterKeyId, MaximumMessageSize, MessageRetentionPeriod, ReceiveMessageWaitTimeSeconds, RedriveAllowPolicy, RedrivePolicy, SqsManagedSseEnabled, Tags, VisibilityTimeout | FifoQueue, QueueName |
 | `AWS::SQS::QueuePolicy` | `SQSQueuePolicyProvider` | PolicyDocument, Queues |  |
+| `AWS::SSM::Document` | `SSMDocumentProvider` | Attachments, Content, DocumentFormat, Requires, Tags, TargetType, UpdateMethod, VersionName | DocumentType, Name |
 | `AWS::SSM::Parameter` | `SSMParameterProvider` | AllowedPattern, DataType, Description, Policies, Tags, Tier, Type, Value | Name |
 | `AWS::StepFunctions::StateMachine` | `StepFunctionsProvider` | Definition, DefinitionS3Location, DefinitionString, DefinitionSubstitutions, EncryptionConfiguration, LoggingConfiguration, RoleArn, Tags, TracingConfiguration | StateMachineName, StateMachineType |
 | `AWS::WAFv2::WebACL` | `WAFv2WebACLProvider` | AnalyticsConfig, ApplicationConfig, AssociationConfig, CaptchaConfig, ChallengeConfig, CustomResponseBodies, DataProtectionConfig, DefaultAction, Description, MonetizationConfig, OnSourceDDoSProtectionConfig, Rules, Tags, TokenDomains, VisibilityConfig | Name, Scope |

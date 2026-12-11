@@ -9,9 +9,9 @@
     }
   ],
   "summary": {
-    "classifiedCount": 152,
+    "classifiedCount": 153,
     "covered": 79,
-    "noArnAttr": 73,
+    "noArnAttr": 74,
     "gap": 0,
     "knownGap": 0,
     "refused": 1
@@ -1347,6 +1347,12 @@
     },
     {
       "resourceType": "AWS::SQS::QueuePolicy",
+      "bucket": "no-arn-attr",
+      "arnAttributes": [],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::SSM::Document",
       "bucket": "no-arn-attr",
       "arnAttributes": [],
       "gaps": []

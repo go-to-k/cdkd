@@ -178,6 +178,7 @@ const ROWS: ReadonlyArray<readonly [string, IdClass, string]> = [
   ['AWS::SNS::TopicPolicy', 'no-create-only', 'joined topic ARNs; snapshot lists no create-only properties'],
   ['AWS::SQS::Queue', 'name', 'queue URL with account, region and name; unique'],
   ['AWS::SQS::QueuePolicy', 'no-create-only', 'first queue URL; snapshot lists no create-only properties'],
+  ['AWS::SSM::Document', 'name', 'document name, unique per account and region'],
   ['AWS::SSM::Parameter', 'name', 'parameter name, unique per account and region'],
   ['AWS::StepFunctions::StateMachine', 'name', 'state machine ARN with account, region and name; unique'],
   ['AWS::WAFv2::WebACL', 'minted', 'ARN with AWS-assigned web ACL UUID'],
@@ -214,6 +215,7 @@ const NOT_A_SCOPE: ReadonlyMap<string, Readonly<Record<string, string>>> = new M
   }],
   ['AWS::Glue::Connection', { CatalogId: 'defaults to the account id; a move to another account is out of scope (one account)' }],
   ['AWS::Glue::Database', { CatalogId: 'defaults to the account id; a move to another account is out of scope (one account)' }],
+  ['AWS::SSM::Document', { VersionName: 'a version selector DeleteDocument takes; the provider deletes every version and never sends it' }],
   ['AWS::RDS::DBCluster', { DeleteAutomatedBackups: 'a delete option, not an address' }],
   ['AWS::RDS::DBInstance', { DeleteAutomatedBackups: 'a delete option, not an address' }],
   ['AWS::S3Vectors::VectorBucket', { VectorBucketName: 'the name the id (bucket ARN) carries' }],
@@ -238,6 +240,8 @@ const DELETE_OPTION: ReadonlyMap<string, string> = new Map([
   ['AccountId', 'the caller account, one account'],
   ['registryId', 'the caller account registry, one account'],
   ['Qualifier', 'a version selector; the id names the unqualified function'],
+  ['Force', 'delete option (SSM DeleteDocument)'],
+  ['DocumentVersion', 'a version selector; the id names the whole document (SSM DeleteDocument)'],
 ]);
 const ID_SPELLING: ReadonlyMap<string, readonly string[]> = new Map([
   ['AWS::Budgets::Budget', ['BudgetName']],

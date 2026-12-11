@@ -3746,6 +3746,28 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     },
   ],
   [
+    'AWS::SSM::Document',
+    {
+      handled: new Set<string>([
+        'Attachments',
+        'Content',
+        'DocumentFormat',
+        'DocumentType',
+        'Name',
+        'Requires',
+        'Tags',
+        'TargetType',
+        'UpdateMethod',
+        'VersionName',
+      ]),
+      sdkUnwired: new Map<string, string>(),
+      createOnlyDrops: new Set<string>(),
+      readOnly: new Set<string>(),
+      primaryIdentifier: new Set<string>(['Name']),
+      ccRouteUnavailable: false,
+    },
+  ],
+  [
     'AWS::SSM::Parameter',
     {
       handled: new Set<string>([

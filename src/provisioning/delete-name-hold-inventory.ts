@@ -379,6 +379,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::SSM::Parameter': released(
     `${API}systems-manager/latest/APIReference/API_DeleteParameter.html (synchronous)`
   ),
+  'AWS::SSM::Document': released(
+    `${API}systems-manager/latest/APIReference/API_DeleteDocument.html (DescribeDocument reads InvalidDocument at once and CreateDocument takes the name right after the delete; measured in #8052)`
+  ),
   'AWS::Events::Rule': released(
     `${API}eventbridge/latest/APIReference/API_DeleteRule.html (synchronous)`
   ),

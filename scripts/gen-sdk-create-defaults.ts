@@ -810,6 +810,10 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
     { kind: 'cfn-required', evidence: 'for (const queueUrl of queues)', note: 'one call per entry of the CFn-required Queues' },
   ],
   [
+    'AWS::SSM::Document CreateDocument.Name',
+    { kind: 'derived', evidence: 'generatedNameFor(\'AWS::SSM::Document\', logicalId', note: 'a generated physical name when the template names none' },
+  ],
+  [
     'AWS::SSM::Parameter PutParameter.Name',
     { kind: 'derived', evidence: 'generatedNameFor(\'AWS::SSM::Parameter\', logicalId', note: 'a generated physical name when the template names none' },
   ],

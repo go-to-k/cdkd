@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **103**
-- Wrapped: **95**
+- Provider classes with `update()`: **104**
+- Wrapped: **96**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -126,6 +126,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `SQSQueuePolicyProvider` | `sqs-queue-policy-provider.ts` | wrapped |
 | `SQSQueueProvider` | `sqs-queue-provider.ts` | wrapped |
 | `CloudControlProvider` | `src/provisioning/cloud-control-provider.ts` | wrapped |
+| `SSMDocumentProvider` | `ssm-document-provider.ts` | wrapped |
 | `SSMParameterProvider` | `ssm-parameter-provider.ts` | wrapped |
 | `StepFunctionsProvider` | `stepfunctions-provider.ts` | wrapped |
 | `WAFv2WebACLProvider` | `wafv2-provider.ts` | wrapped |

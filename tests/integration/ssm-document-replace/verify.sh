@@ -2,7 +2,8 @@
 # verify.sh -- cdkd AWS::SSM::Document content change under each UpdateMethod
 # (issue #6568).
 #
-# `AWS::SSM::Document` goes through Cloud Control. Under the default
+# `AWS::SSM::Document` goes through its SDK provider (issue #8052; Cloud
+# Control before it). Under the default
 # `UpdateMethod: Replace` a `Content` change replaces the document (what
 # CloudFormation does); cdkd called it an in-place update, and the handler
 # refused it with "Create-Only Property cannot be updated". The conditional
@@ -11,10 +12,14 @@
 # document's change in place.
 #
 # Phases:
-#   1. Deploy an unnamed Command document (no updateMethod) and a named one
-#      (`updateMethod: NewVersion`), both running `echo cdkd-<label>-v1`.
-#      Assert state records both on the Cloud Control route, AWS reports both
-#      Active with the v1 command, and the outputs agree.
+#   1. Deploy an unnamed Command document (no updateMethod), a named one
+#      (`updateMethod: NewVersion`), both running `echo cdkd-<label>-v1`, and
+#      `DocRequires`, a Command document declaring `Requires`. Assert state
+#      records all three on the SDK route, AWS reports the first two Active
+#      with the v1 command, and the outputs agree. Assert AWS dropped
+#      `DocRequires`' Requires (the #8052 premise).
+#   1b. `--recreate-via-cc-api DocRequires`: the record moves to Cloud
+#      Control (a new name), the shape every existing record of the type has.
 #   2. `cdkd diff` reports no changes.
 #   3. `cdkd diff` under CDKD_TEST_UPDATE=true (v1 -> v2) marks the unnamed
 #      document's Content `[requires replacement]` and the named one's not.
@@ -22,7 +27,11 @@
 #      replaced: a new name in state carrying the v2 command, the old name
 #      gone. Assert the named document kept its name, gained one version
 #      (latest = previous + 1, the default version), and its default version
-#      carries the v2 command. A diff under the same mode is clean.
+#      carries the v2 command. Assert `DocRequires` (issue #8052), whose
+#      only change is its `cdkd-8052` tag, flipped to the SDK route under the
+#      SAME name (physicalId parity) and carries the v2 tag: on Cloud Control
+#      the update failed `#/Requires: expected minimum item count: 1, found: 0`.
+#      A diff under the same mode is clean.
 #   5. Destroy. Assert both documents and the state file are gone.
 #
 # Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
@@ -69,6 +78,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 UNNAMED_LOGICAL="DocUnnamed"
 NAMED_LOGICAL="DocNamed"
+REQUIRES_LOGICAL="DocRequires"
 NAMED_DOC="${STACK}-named"
 DIFF_LOG="${TMPDIR:-/tmp}/cdkd-6568-diff.$$.log"
 
@@ -188,6 +198,8 @@ UNNAMED_V1="$(read_state "s['resources']['${UNNAMED_LOGICAL}']['physicalId']")"
 NAMED_ID="$(read_state "s['resources']['${NAMED_LOGICAL}']['physicalId']")"
 UNNAMED_ROUTE="$(read_state "s['resources']['${UNNAMED_LOGICAL}'].get('provisionedBy', '')")"
 NAMED_ROUTE="$(read_state "s['resources']['${NAMED_LOGICAL}'].get('provisionedBy', '')")"
+REQUIRES_ROUTE="$(read_state "s['resources']['${REQUIRES_LOGICAL}'].get('provisionedBy', '')")"
+REQUIRES_SDK="$(read_state "s['resources']['${REQUIRES_LOGICAL}']['physicalId']")"
 OUT_UNNAMED="$(read_state "s.get('outputs', {}).get('UnnamedDocumentName', '')")"
 OUT_NAMED="$(read_state "s.get('outputs', {}).get('NamedDocumentName', '')")"
 
@@ -195,8 +207,8 @@ OUT_NAMED="$(read_state "s.get('outputs', {}).get('NamedDocumentName', '')")"
   { echo "FAIL: ${UNNAMED_LOGICAL} physicalId '${UNNAMED_V1}' is not a generated document name" >&2; exit 1; }
 [ "${NAMED_ID}" = "${NAMED_DOC}" ] ||
   { echo "FAIL: ${NAMED_LOGICAL} physicalId '${NAMED_ID}', expected '${NAMED_DOC}'" >&2; exit 1; }
-[ "${UNNAMED_ROUTE}" = "cc-api" ] && [ "${NAMED_ROUTE}" = "cc-api" ] ||
-  { echo "FAIL: provisionedBy unnamed='${UNNAMED_ROUTE}' named='${NAMED_ROUTE}', expected cc-api for both" >&2; exit 1; }
+[ "${UNNAMED_ROUTE}" = "sdk" ] && [ "${NAMED_ROUTE}" = "sdk" ] && [ "${REQUIRES_ROUTE}" = "sdk" ] ||
+  { echo "FAIL: provisionedBy unnamed='${UNNAMED_ROUTE}' named='${NAMED_ROUTE}' requires='${REQUIRES_ROUTE}', expected sdk for all three" >&2; exit 1; }
 [ "${OUT_UNNAMED}" = "${UNNAMED_V1}" ] && [ "${OUT_NAMED}" = "${NAMED_DOC}" ] ||
   { echo "FAIL: outputs unnamed='${OUT_UNNAMED}' named='${OUT_NAMED}' disagree with state ('${UNNAMED_V1}', '${NAMED_DOC}')" >&2; exit 1; }
 
@@ -209,6 +221,27 @@ assert_runs "${UNNAMED_V1}" "cdkd-unnamed-v1" "phase 1"
 assert_runs "${NAMED_DOC}" "cdkd-named-v1" "phase 1"
 NAMED_LATEST_V1="$(doc_field "${NAMED_DOC}" Document.LatestVersion)"
 echo "    ${UNNAMED_V1} and ${NAMED_DOC} (version ${NAMED_LATEST_V1}) are Active with the v1 command; outputs agree"
+# The #8052 premise: AWS drops a Command document's declared Requires, so a
+# read model (Cloud Control's included) holds `Requires: []`.
+REQUIRES_LIVE="$(doc_field "${REQUIRES_SDK}" 'length(Document.Requires || `[]`)')"
+[ "${REQUIRES_LIVE}" = "0" ] ||
+  { echo "FAIL: ${REQUIRES_SDK} kept ${REQUIRES_LIVE} Requires entries; the #8052 premise (AWS drops them) no longer holds" >&2; exit 1; }
+echo "    ${REQUIRES_SDK} is live with Requires dropped by AWS"
+
+# --- Phase 1b: move DocRequires onto Cloud Control ---------------------------
+echo "==> Phase 1b: --recreate-via-cc-api ${REQUIRES_LOGICAL} (the record every pre-#8052 document has)"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --recreate-via-cc-api "${REQUIRES_LOGICAL}" --yes
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+REQUIRES_CC="$(read_state "s['resources']['${REQUIRES_LOGICAL}']['physicalId']")"
+REQUIRES_ROUTE="$(read_state "s['resources']['${REQUIRES_LOGICAL}'].get('provisionedBy', '')")"
+[ "${REQUIRES_ROUTE}" = "cc-api" ] ||
+  { echo "FAIL: ${REQUIRES_LOGICAL} provisionedBy='${REQUIRES_ROUTE}' after --recreate-via-cc-api, expected cc-api" >&2; exit 1; }
+[ -n "${REQUIRES_CC}" ] && [ "${REQUIRES_CC}" != "None" ] && [ "${REQUIRES_CC}" != "${REQUIRES_SDK}" ] ||
+  { echo "FAIL: ${REQUIRES_LOGICAL} was not recreated (physicalId '${REQUIRES_SDK}' -> '${REQUIRES_CC}')" >&2; exit 1; }
+[ "$(doc_field "${REQUIRES_CC}" Document.Status)" = "Active" ] ||
+  { echo "FAIL: ${REQUIRES_CC} is not Active after the Cloud Control create" >&2; exit 1; }
+echo "    ${REQUIRES_LOGICAL} is on Cloud Control as ${REQUIRES_CC}"
 
 # --- Phase 2: diff is clean -------------------------------------------------
 echo "==> Phase 2: diff (expect no changes)"
@@ -274,6 +307,18 @@ NAMED_DEFAULT_V2="$(doc_field "${NAMED_DOC}" Document.DefaultVersion)"
 assert_runs "${NAMED_DOC}" "cdkd-named-v2" "phase 4"
 echo "    ${NAMED_DOC} updated in place: version ${NAMED_LATEST_V1} -> ${NAMED_LATEST_V2} (default, v2)"
 
+REQUIRES_AFTER="$(read_state "s['resources']['${REQUIRES_LOGICAL}']['physicalId']")"
+REQUIRES_ROUTE="$(read_state "s['resources']['${REQUIRES_LOGICAL}'].get('provisionedBy', '')")"
+[ "${REQUIRES_AFTER}" = "${REQUIRES_CC}" ] ||
+  { echo "FAIL: ${REQUIRES_LOGICAL} physicalId changed across the flip ('${REQUIRES_CC}' -> '${REQUIRES_AFTER}'); the sticky exemption claims parity" >&2; exit 1; }
+[ "${REQUIRES_ROUTE}" = "sdk" ] ||
+  { echo "FAIL: ${REQUIRES_LOGICAL} provisionedBy='${REQUIRES_ROUTE}' after the update, expected sdk (STICKY_CC_MIGRATION_EXEMPT)" >&2; exit 1; }
+REQUIRES_TAG="$(aws ssm list-tags-for-resource --resource-type Document --resource-id "${REQUIRES_CC}" --region "${REGION}" \
+  --query "TagList[?Key=='cdkd-8052'].Value | [0]" --output text)"
+[ "${REQUIRES_TAG}" = "v2" ] ||
+  { echo "FAIL: ${REQUIRES_CC} tag cdkd-8052='${REQUIRES_TAG}', expected v2 (go-to-k/cdkd#8052)" >&2; exit 1; }
+echo "    ${REQUIRES_LOGICAL} flipped to the SDK route as ${REQUIRES_CC} and carries the v2 tag"
+
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    diff under the update mode reports no changes"
 
@@ -285,9 +330,13 @@ assert_gone "document ${UNNAMED_V2} still exists after destroy" \
   aws ssm describe-document --name "${UNNAMED_V2}" --region "${REGION}"
 assert_gone "document ${NAMED_DOC} still exists after destroy" \
   aws ssm describe-document --name "${NAMED_DOC}" --region "${REGION}"
+assert_gone "document ${REQUIRES_CC} still exists after destroy" \
+  aws ssm describe-document --name "${REQUIRES_CC}" --region "${REGION}"
+assert_gone "the recreated-away document ${REQUIRES_SDK} still exists" \
+  aws ssm describe-document --name "${REQUIRES_SDK}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, destroy left nothing"
+echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, destroy left nothing"

@@ -233,6 +233,11 @@
       "schemaMinLength": 1,
       "schemaPattern": "[\\.\\-_A-Za-z0-9]+"
     },
+    "AWS::SSM::Document": {
+      "nameProperty": "Name",
+      "schemaPattern": "^[a-zA-Z0-9_\\-.]{3,128}$",
+      "apiForbiddenPrefix": "aws-"
+    },
     "AWS::Scheduler::Schedule": {
       "nameProperty": "Name",
       "schemaMaxLength": 64,

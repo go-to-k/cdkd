@@ -35,11 +35,30 @@ function deriveRuleName(
   const options =
     reserved > 0 ? { ...rule.options, maxLength: rule.options.maxLength - reserved } : rule.options;
   const name = `${rule.prefix ?? ''}${generateResourceName(logicalId, options)}${suffix}`;
-  const refused = rule.refusedPrefix;
-  if (refused !== undefined && name.toLowerCase().startsWith(refused.toLowerCase())) {
-    return `${name.slice(0, refused.length - 1)}${name.slice(refused.length)}`;
+  const prefixes =
+    rule.refusedPrefix === undefined
+      ? []
+      : typeof rule.refusedPrefix === 'string'
+        ? [rule.refusedPrefix]
+        : rule.refusedPrefix;
+  return withoutRefusedPrefixes(name, prefixes);
+}
+
+/**
+ * `name` with each refused prefix's last character dropped, repeated until
+ * none is left: dropping one can expose another (`amazonnx`). Throws on an
+ * empty prefix, which matches every name and would strip forever.
+ */
+export function withoutRefusedPrefixes(name: string, prefixes: readonly string[]): string {
+  if (prefixes.some((p) => p === '')) {
+    throw new Error('cdkd internal error: a generated-name rule refuses an empty prefix');
   }
-  return name;
+  let out = name;
+  for (;;) {
+    const refused = prefixes.find((p) => out.toLowerCase().startsWith(p.toLowerCase()));
+    if (refused === undefined) return out;
+    out = `${out.slice(0, refused.length - 1)}${out.slice(refused.length)}`;
+  }
 }
 
 /**

@@ -14,7 +14,7 @@ names the guard that keeps the delete of either record from removing what the ot
 describes. Its last column says what CloudFormation does when the key is held by an
 object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 
-152 types: 86 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
+153 types: 87 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
 
 | Type | On a held key | What the create does | Guard | Held outside the stack |
 | --- | --- | --- | --- | --- |
@@ -167,6 +167,7 @@ object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 | `AWS::SNS::TopicPolicy` | upserts-other-id | SetTopicAttributes overwrites the one policy of each topic (#7371) | delete asks the surviving records (src/provisioning/providers/sns-topic-policy-provider.ts) | cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433) |
 | `AWS::SQS::Queue` | adopts-same-id | CreateQueue hands back the queue of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
 | `AWS::SQS::QueuePolicy` | upserts-other-id | SetQueueAttributes overwrites the one policy of each queue (#7371) | delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts) | cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433) |
+| `AWS::SSM::Document` | refuses | CreateDocument answers DocumentAlreadyExists on a taken name |  |  |
 | `AWS::SSM::Parameter` | refuses | PutParameter with Overwrite false answers ParameterAlreadyExists |  |  |
 | `AWS::StepFunctions::StateMachine` | adopts-same-id | CreateStateMachine hands back an identical state machine of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
 | `AWS::WAFv2::WebACL` | refuses | CreateWebACL: a taken name is refused (already-exists) (WAFDuplicateItemException) |  |  |

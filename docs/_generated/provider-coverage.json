@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-10T20:01:46.052Z",
+  "generatedAt": "2026-12-11T13:22:26.018Z",
   "summary": {
-    "tier1Count": 152,
-    "tier2Count": 1711,
+    "tier1Count": 153,
+    "tier2Count": 1710,
     "tier3Count": 324,
     "totalCount": 2187
   },
@@ -151,6 +151,7 @@
     "AWS::SNS::TopicPolicy",
     "AWS::SQS::Queue",
     "AWS::SQS::QueuePolicy",
+    "AWS::SSM::Document",
     "AWS::SSM::Parameter",
     "AWS::Scheduler::Schedule",
     "AWS::SecretsManager::Secret",
@@ -1627,7 +1628,6 @@
     "AWS::SSM::Association",
     "AWS::SSM::CloudConnector",
     "AWS::SSM::DefaultHostManagementConfiguration",
-    "AWS::SSM::Document",
     "AWS::SSM::MaintenanceWindow",
     "AWS::SSM::MaintenanceWindowTarget",
     "AWS::SSM::MaintenanceWindowTask",

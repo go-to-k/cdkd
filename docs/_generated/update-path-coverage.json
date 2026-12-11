@@ -1,9 +1,9 @@
 {
   "summary": {
-    "types": 152,
-    "properties": 1605,
-    "update": 1171,
-    "replacement": 413,
+    "types": 153,
+    "properties": 1615,
+    "update": 1179,
+    "replacement": 415,
     "allowListed": 21,
     "gap": 0,
     "outsideSchema": 13
@@ -8066,6 +8066,57 @@
         },
         {
           "property": "Queues",
+          "status": "update"
+        }
+      ],
+      "outsideSchema": [],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::SSM::Document",
+      "file": "src/provisioning/providers/ssm-document-provider.ts",
+      "className": "SSMDocumentProvider",
+      "properties": [
+        {
+          "property": "Attachments",
+          "status": "update"
+        },
+        {
+          "property": "Content",
+          "status": "update"
+        },
+        {
+          "property": "DocumentFormat",
+          "status": "update"
+        },
+        {
+          "property": "DocumentType",
+          "status": "replacement",
+          "via": "rule"
+        },
+        {
+          "property": "Name",
+          "status": "replacement",
+          "via": "rule"
+        },
+        {
+          "property": "Requires",
+          "status": "update"
+        },
+        {
+          "property": "Tags",
+          "status": "update"
+        },
+        {
+          "property": "TargetType",
+          "status": "update"
+        },
+        {
+          "property": "UpdateMethod",
+          "status": "update"
+        },
+        {
+          "property": "VersionName",
           "status": "update"
         }
       ],

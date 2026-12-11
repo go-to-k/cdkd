@@ -753,6 +753,16 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
     VisibilityTimeout: '#5004',
   },
+  // go-to-k/cdkd#8040 batch 1 (lane H), a NewVersion Command document: a
+  // removed Tags entry is untagged under CloudFormation too; removing
+  // DocumentFormat, TargetType or VersionName alone fails under CloudFormation
+  // as under cdkd (DuplicateDocumentContent), both sending the version without it.
+  'AWS::SSM::Document': {
+    DocumentFormat: '#8040',
+    Tags: '#8040',
+    TargetType: '#8040',
+    VersionName: '#8040',
+  },
   'AWS::SSM::Parameter': {
     Tags: '#7538',
   },

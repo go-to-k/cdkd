@@ -1,0 +1,194 @@
+{
+  "resourceType": "AWS::SSM::Document",
+  "generatedAt": "2026-12-11",
+  "properties": [
+    "Attachments",
+    "Content",
+    "DocumentFormat",
+    "DocumentType",
+    "Name",
+    "Requires",
+    "Tags",
+    "TargetType",
+    "UpdateMethod",
+    "VersionName"
+  ],
+  "readOnlyProperties": [],
+  "createOnlyProperties": [
+    "DocumentType",
+    "Name"
+  ],
+  "createOnlyPropertyPaths": [
+    [
+      "DocumentType"
+    ],
+    [
+      "Name"
+    ]
+  ],
+  "primaryIdentifier": [
+    "Name"
+  ],
+  "conditionalCreateOnlyPropertyPaths": [
+    [
+      "Attachments"
+    ],
+    [
+      "Content"
+    ],
+    [
+      "DocumentFormat"
+    ],
+    [
+      "Requires"
+    ],
+    [
+      "TargetType"
+    ],
+    [
+      "VersionName"
+    ]
+  ],
+  "nestedProperties": {
+    "Requires": [
+      "Name",
+      "Version"
+    ],
+    "Attachments": [
+      "Key",
+      "Name",
+      "Values"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "nestedPropertyPaths": {
+    "Requires": [
+      "Name",
+      "Version"
+    ],
+    "Attachments": [
+      "Key",
+      "Name",
+      "Values"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "definitionShapes": {
+    "#top": {
+      "DocumentFormat": "scalar",
+      "Requires": "array",
+      "Content": "mixed",
+      "TargetType": "scalar",
+      "DocumentType": "scalar",
+      "VersionName": "scalar",
+      "UpdateMethod": "scalar",
+      "Attachments": "array",
+      "Tags": "array",
+      "Name": "scalar"
+    },
+    "AttachmentsSource": {
+      "Values": "array",
+      "Key": "scalar",
+      "Name": "scalar"
+    },
+    "DocumentRequires": {
+      "Version": "scalar",
+      "Name": "scalar"
+    },
+    "Tag": {
+      "Value": "scalar",
+      "Key": "scalar"
+    }
+  },
+  "definitionRequired": {
+    "#top": [
+      "Content"
+    ]
+  },
+  "propertyShapes": {
+    "Attachments": "array",
+    "Attachments[]": "object",
+    "Attachments[].Values": "array",
+    "Requires": "array",
+    "Requires[]": "object",
+    "Tags": "array",
+    "Tags[]": "object"
+  },
+  "propertyTypes": {
+    "Attachments": "array",
+    "Attachments[]": "object",
+    "Attachments[].Key": "string",
+    "Attachments[].Name": "string",
+    "Attachments[].Values": "array",
+    "Attachments[].Values[]": "string",
+    "Content": "object|string",
+    "DocumentFormat": "string",
+    "DocumentType": "string",
+    "Name": "string",
+    "Requires": "array",
+    "Requires[]": "object",
+    "Requires[].Name": "string",
+    "Requires[].Version": "string",
+    "Tags": "array",
+    "Tags[]": "object",
+    "Tags[].Key": "string",
+    "Tags[].Value": "string",
+    "TargetType": "string",
+    "UpdateMethod": "string",
+    "VersionName": "string"
+  },
+  "propertyEnums": {
+    "Attachments[].Key": [
+      "AttachmentReference",
+      "S3FileUrl",
+      "SourceUrl"
+    ],
+    "DocumentFormat": [
+      "JSON",
+      "TEXT",
+      "YAML"
+    ],
+    "DocumentType": [
+      "ApplicationConfiguration",
+      "ApplicationConfigurationSchema",
+      "AutoApprovalPolicy",
+      "Automation",
+      "Automation.ChangeTemplate",
+      "ChangeCalendar",
+      "CloudFormation",
+      "Command",
+      "DeploymentStrategy",
+      "ManualApprovalPolicy",
+      "Package",
+      "Policy",
+      "ProblemAnalysis",
+      "ProblemAnalysisTemplate",
+      "Session"
+    ],
+    "UpdateMethod": [
+      "NewVersion",
+      "Replace"
+    ]
+  },
+  "closedObjectMembers": {
+    "Attachments": [
+      "Key",
+      "Name",
+      "Values"
+    ],
+    "Requires": [
+      "Name",
+      "Version"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  }
+}
