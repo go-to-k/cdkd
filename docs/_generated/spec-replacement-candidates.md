@@ -16,7 +16,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 487 (replace 34, update 253, baseline 96, hand rule 104).
+Candidates: 487 (replace 34, update 294, baseline 55, hand rule 104).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -65,17 +65,17 @@ Candidates: 487 (replace 34, update 253, baseline 96, hand rule 104).
 | `AWS::CleanRooms::ConfiguredTable#TableReference` | yes | update |
 | `AWS::CloudFront::KeyValueStore#ImportSource` | not-supported | replace |
 | `AWS::CodeCommit::Repository#Triggers` | maybe | update |
-| `AWS::CodeStar::GitHubRepository#Code` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#Code.S3` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#Code.S3.Bucket` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#Code.S3.Key` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#Code.S3.ObjectVersion` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#EnableIssues` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#IsPrivate` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#RepositoryAccessToken` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#RepositoryDescription` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#RepositoryName` | not-supported | baseline |
-| `AWS::CodeStar::GitHubRepository#RepositoryOwner` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#Code` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#Code.S3` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#Code.S3.Bucket` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#Code.S3.Key` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#Code.S3.ObjectVersion` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#EnableIssues` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#IsPrivate` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#RepositoryAccessToken` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#RepositoryDescription` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#RepositoryName` | not-supported | update |
+| `AWS::CodeStar::GitHubRepository#RepositoryOwner` | not-supported | update |
 | `AWS::Connect::PhoneNumber#Description` | yes | update |
 | `AWS::Connect::ViewVersion#VersionDescription` | yes | update |
 | `AWS::DataBrew::Dataset#Tags` | yes | update |
@@ -239,33 +239,33 @@ Candidates: 487 (replace 34, update 253, baseline 96, hand rule 104).
 | `AWS::EMRServerless::Application#WorkerTypeSpecifications` | maybe | update |
 | `AWS::EMRServerless::Application#WorkerTypeSpecifications.*.ImageConfiguration` | maybe | update |
 | `AWS::EMRServerless::Application#WorkerTypeSpecifications.*.ImageConfiguration.ImageUri` | maybe | update |
-| `AWS::EVS::Environment#Hosts` | not-supported | baseline |
-| `AWS::EVS::Environment#Hosts.*.DedicatedHostId` | not-supported | baseline |
-| `AWS::EVS::Environment#Hosts.*.HostName` | not-supported | baseline |
-| `AWS::EVS::Environment#Hosts.*.InstanceType` | not-supported | baseline |
-| `AWS::EVS::Environment#Hosts.*.KeyName` | not-supported | baseline |
-| `AWS::EVS::Environment#Hosts.*.PlacementGroupId` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.EdgeVTep` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.EdgeVTep.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.ExpansionVlan1` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.ExpansionVlan1.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.ExpansionVlan2` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.ExpansionVlan2.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.Hcx` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.Hcx.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.NsxUpLink` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.NsxUpLink.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VMotion` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VMotion.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VSan` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VSan.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VTep` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VTep.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VmManagement` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VmManagement.Cidr` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VmkManagement` | not-supported | baseline |
-| `AWS::EVS::Environment#InitialVlans.VmkManagement.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#Hosts` | not-supported | update |
+| `AWS::EVS::Environment#Hosts.*.DedicatedHostId` | not-supported | update |
+| `AWS::EVS::Environment#Hosts.*.HostName` | not-supported | update |
+| `AWS::EVS::Environment#Hosts.*.InstanceType` | not-supported | update |
+| `AWS::EVS::Environment#Hosts.*.KeyName` | not-supported | update |
+| `AWS::EVS::Environment#Hosts.*.PlacementGroupId` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.EdgeVTep` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.EdgeVTep.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan1` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan1.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan2` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan2.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.Hcx` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.Hcx.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.NsxUpLink` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.NsxUpLink.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VMotion` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VMotion.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VSan` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VSan.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VTep` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VTep.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VmManagement` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VmManagement.Cidr` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VmkManagement` | not-supported | update |
+| `AWS::EVS::Environment#InitialVlans.VmkManagement.Cidr` | not-supported | update |
 | `AWS::ElastiCache::CacheCluster#AZMode` | maybe | hand rule |
 | `AWS::ElastiCache::CacheCluster#NumCacheNodes` | maybe | update |
 | `AWS::ElastiCache::CacheCluster#PreferredAvailabilityZone` | maybe | update |
@@ -377,9 +377,9 @@ Candidates: 487 (replace 34, update 253, baseline 96, hand rule 104).
 | `AWS::Omics::SequenceStore#Name` | yes | update |
 | `AWS::Omics::SequenceStore#Tags` | yes | update |
 | `AWS::OpenSearchServerless::Collection#Tags` | yes | update |
-| `AWS::Organizations::Account#AccountName` | not-supported | baseline |
-| `AWS::Organizations::Account#Email` | not-supported | baseline |
-| `AWS::Organizations::Account#RoleName` | not-supported | baseline |
+| `AWS::Organizations::Account#AccountName` | not-supported | update |
+| `AWS::Organizations::Account#Email` | not-supported | update |
+| `AWS::Organizations::Account#RoleName` | not-supported | update |
 | `AWS::RDS::DBCluster#AvailabilityZones` | yes | update |
 | `AWS::RDS::DBCluster#Engine` | maybe | hand rule |
 | `AWS::RDS::DBCluster#GlobalClusterIdentifier` | maybe | hand rule |
