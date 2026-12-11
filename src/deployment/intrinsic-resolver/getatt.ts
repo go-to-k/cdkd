@@ -86,12 +86,21 @@ export { referencesMatchPhysicalId, reresolveRecordedReferences } from './getatt
  * go-to-k/cdkd#5944), and the Route 53 HostedZone's
  * `HostedZoneFeatures.ChangeHistory` (a tier change; go-to-k/cdkd#7822).
  * Exported so a reader that otherwise prefers the recorded value can mirror it.
+ *
+ * Also the EC2 Instance's `PublicIp` / `PublicDnsName`: an
+ * `AWS::EC2::EIPAssociation` (by `InstanceId`, or by the primary
+ * `NetworkInterfaceId`) or an `AWS::EC2::EIP` with `InstanceId` replaces the
+ * launch-time address after the instance's create (go-to-k/cdkd#8028).
  */
 export function isAlwaysLiveAttribute(resourceType: string, attributeName: string): boolean {
   if (resourceType === 'AWS::EC2::VPC')
     return attributeName === 'Ipv6CidrBlocks' || attributeName === 'CidrBlockAssociations';
   if (resourceType === 'AWS::Route53::HostedZone')
     return attributeName === HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE;
+  // go-to-k/cdkd#8028: an EIPAssociation, or an EIP with `InstanceId`,
+  // replaces the instance's public address after its create.
+  if (resourceType === 'AWS::EC2::Instance')
+    return attributeName === 'PublicIp' || attributeName === 'PublicDnsName';
   if (resourceType !== 'AWS::EC2::Subnet') return false;
   return (
     attributeName === 'Ipv6CidrBlocks' ||

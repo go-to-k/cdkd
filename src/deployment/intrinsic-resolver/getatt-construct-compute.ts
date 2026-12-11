@@ -303,7 +303,9 @@ export async function constructAttributeForComputeTypes(
   // an IP (e.g. an ELBv2 IP-target group registration, which rejects
   // `i-...` with `not a valid IPv4 address`).
   //
-  // Reached only when the record OMITS the attribute: `resolveGetAtt`'s
+  // `PublicIp` / `PublicDnsName` always reach this arm (always live,
+  // go-to-k/cdkd#8028). The other members are reached only when the record
+  // OMITS them: `resolveGetAtt`'s
   // flat lookup serves any stored value first, `''` included. Since issue
   // #3077 `EC2Provider` omits a public member only while the instance is
   // `pending` (a `--no-wait` create) and records a settled instance's
@@ -320,7 +322,14 @@ export async function constructAttributeForComputeTypes(
       case 'PublicDnsName':
       case 'AvailabilityZone': {
         const cacheKey = `${physicalId}#${attributeName}`;
-        const cached = cachedEc2InstanceAttributes[cacheKey];
+        // go-to-k/cdkd#8028: the public pair is always live
+        // (`isAlwaysLiveAttribute`): an EIPAssociation or an EIP with
+        // `InstanceId` replaces it after the create, so it is re-read on every
+        // resolution and never memoized. CloudFormation measured (us-east-1,
+        // 2026-12-11): a reader after the association and every Output see the
+        // Elastic IP. The private address and zone never change, so they stay cached.
+        const cacheable = attributeName !== 'PublicIp' && attributeName !== 'PublicDnsName';
+        const cached = cacheable ? cachedEc2InstanceAttributes[cacheKey] : undefined;
         if (cached !== undefined) {
           return cached;
         }
@@ -398,7 +407,7 @@ export async function constructAttributeForComputeTypes(
           }
         }
         if (value !== undefined && value !== null && value !== '') {
-          cachedEc2InstanceAttributes[cacheKey] = value;
+          if (cacheable) cachedEc2InstanceAttributes[cacheKey] = value;
           return value;
         }
         // The SAME three-state rule `EC2Provider.describedInstanceAttributes`
@@ -406,14 +415,14 @@ export async function constructAttributeForComputeTypes(
         // (`isSettledInstanceState`), applied at resolution time: a SETTLED
         // instance (any reported state but `pending`) with no public address
         // is a private-subnet instance, and CloudFormation answers `''` for
-        // `PublicIp` / `PublicDnsName` there. It is a known value, so it is
-        // cached like an address. Without this arm a `--no-wait` create in a
+        // `PublicIp` / `PublicDnsName` there. It is a known value, but like an
+        // address it is not cached (an EIP can still attach, go-to-k/cdkd#8028).
+        // Without this arm a `--no-wait` create in a
         // private subnet — whose record omits the pair and is never rewritten
         // by a no-change deploy — would refuse on every later resolution
         // (the residual that provider's doc comment tracked on #3096).
         const settled = isSettledInstanceState(stateName);
         if (settled && (attributeName === 'PublicIp' || attributeName === 'PublicDnsName')) {
-          cachedEc2InstanceAttributes[cacheKey] = '';
           return '';
         }
         // Still `pending` (a `--no-wait` create read moments after launch),
