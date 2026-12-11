@@ -4064,7 +4064,8 @@
         "unrecognized-key-autoroute",
         "update-replace",
         "vpc-lambda",
-        "vpc-lambda-cr-race"
+        "vpc-lambda-cr-race",
+        "vpclattice-vpc-association-sg"
       ],
       "signals": {
         "alb": [
@@ -4296,6 +4297,9 @@
         ],
         "vpc-lambda-cr-race": [
           "l2"
+        ],
+        "vpclattice-vpc-association-sg": [
+          "l1"
         ]
       }
     },
@@ -5511,6 +5515,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-vpc-association-sg",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -5961,6 +5966,9 @@
         ],
         "vpc-nat-gateway": [
           "l2"
+        ],
+        "vpclattice-vpc-association-sg": [
+          "l1"
         ],
         "wait-condition-ec2-signal": [
           "l2"
@@ -13854,6 +13862,7 @@
     "AWS::VpcLattice::Listener",
     "AWS::VpcLattice::Rule",
     "AWS::VpcLattice::Service",
+    "AWS::VpcLattice::ServiceNetworkVpcAssociation",
     "AWS::WAFv2::IPSet",
     "AWS::WAFv2::RegexPatternSet",
     "AWS::WAFv2::RuleGroup",

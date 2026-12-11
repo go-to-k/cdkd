@@ -22,6 +22,11 @@ import {
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import {
+  CC_TOP_LEVEL_REMOVAL_REFUSED,
+  findCcTopLevelRemovalRefusals,
+  renderCcTopLevelRemovalRefusal,
+} from '../../../provisioning/cc-top-level-removals.js';
 import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import {
@@ -215,6 +220,25 @@ export async function refuseUnsafePlan(
       new CdkdError(
         renderServiceTokenRefusal(serviceTokenRefusals, stackName, mask),
         SERVICE_TOKEN_CHANGE_REFUSED
+      )
+    );
+  }
+
+  // go-to-k/cdkd#8037: a top-level removal a Cloud Control-routed type
+  // cannot apply (its handler keeps the value and reports success) and
+  // CloudFormation fails, refused before any provider call and before the
+  // `--dry-run` return. Rationale and the measured rows in
+  // `cc-top-level-removals.ts`.
+  const ccRemovalRefusals = findCcTopLevelRemovalRefusals({
+    changes,
+    stateResources: currentState.resources,
+    recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
+  });
+  if (ccRemovalRefusals.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        renderCcTopLevelRemovalRefusal(ccRemovalRefusals, stackName),
+        CC_TOP_LEVEL_REMOVAL_REFUSED
       )
     );
   }

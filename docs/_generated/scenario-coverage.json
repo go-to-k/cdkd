@@ -3868,6 +3868,11 @@
       "scenarios": []
     },
     {
+      "name": "vpclattice-vpc-association-sg",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "wafv2",
       "annotated": true,
       "scenarios": []
@@ -5090,6 +5095,7 @@
     "unrecognized-key-autoroute",
     "update-deleted-outside",
     "vpclattice-rule-update",
+    "vpclattice-vpc-association-sg",
     "wafv2-sets-update",
     "wait-condition-ec2-signal",
     "wide-independent",
