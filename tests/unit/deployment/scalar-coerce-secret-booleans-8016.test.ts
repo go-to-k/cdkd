@@ -18,6 +18,7 @@ import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar
 import { NOT_COERCED, type ScalarTypeTree } from '../../../src/provisioning/schema-scalar-coerce.js';
 import { convertScalars, convertReplayedScalars } from '../../../src/deployment/scalar-coerce.js';
 import { possiblyMaskedKeys } from '../../../src/deployment/masked-property-fingerprints.js';
+import { addDerivedSecretText } from '../../../src/deployment/secret-redaction/consumed-references.js';
 
 const ITEMS = '[]';
 const SECRET = 'cdkd-probe-secret-8016-plaintext';
@@ -98,19 +99,56 @@ describe('a boolean beside a secret is converted, the secret is not (go-to-k/cdk
     expect(wrong.slice(0, 20), `${wrong.length} wrong`).toEqual([]);
   });
 
-  it('leaves a boolean leaf that IS the secret as resolved', async () => {
+  it('leaves a boolean leaf that IS the secret as resolved, on the deploy and replay routes', async () => {
     const secrets = new Map([['True', '{{resolve:secretsmanager:flag}}']]);
     const bag = { NetworkInterfaces: [{ DeviceIndex: '0', AssociatePublicIpAddress: 'True' }] };
     const out = (await convertScalars('AWS::EC2::Instance', bag, { secretCorpora: [secrets] })).properties;
     expect(out).toEqual(bag);
+    expect(await convertReplayedScalars('AWS::EC2::Instance', bag, [secrets])).toEqual(bag);
   });
 
-  it('leaves a secret-bearing key whole when no boolean in it is spelled as a string', async () => {
+  it('leaves a schema-boolean leaf holding a secret beside a converted one', async () => {
+    // The secret sits on a schema BOOLEAN path itself, not on an unknown member.
+    const secrets = new Map([['TRUE', '{{resolve:secretsmanager:flag}}']]);
     const bag = {
-      NetworkInterfaces: [{ DeviceIndex: '0', AssociatePublicIpAddress: true, Description: SECRET }],
+      NetworkInterfaces: [{ DeviceIndex: '0', AssociatePublicIpAddress: 'TRUE', DeleteOnTermination: 'True' }],
+    };
+    for (const out of [
+      (await convertScalars('AWS::EC2::Instance', bag, { secretCorpora: [secrets] })).properties,
+      await convertReplayedScalars('AWS::EC2::Instance', bag, [secrets]),
+    ]) {
+      expect(out).toEqual({
+        NetworkInterfaces: [{ DeviceIndex: '0', AssociatePublicIpAddress: 'TRUE', DeleteOnTermination: true }],
+      });
+    }
+  });
+
+  it('converts only booleans in a secret-bearing key, never an integer', async () => {
+    // `Ipv6AddressCount` is a schema integer: the skip keeps its text.
+    const bag = {
+      NetworkInterfaces: [
+        { DeviceIndex: '0', Ipv6AddressCount: '2', AssociatePublicIpAddress: 'True', Description: SECRET },
+      ],
     };
     const out = (await convertScalars('AWS::EC2::Instance', bag, { secretCorpora: [corpus()] })).properties;
-    // `DeviceIndex` stays the string the skip keeps (only booleans convert).
-    expect(out).toBe(bag);
+    expect(out).toEqual({
+      NetworkInterfaces: [
+        { DeviceIndex: '0', Ipv6AddressCount: '2', AssociatePublicIpAddress: true, Description: SECRET },
+      ],
+    });
+  });
+
+  // go-to-k/cdkd#8016 security review: a PERSIST-ONLY derived secret piece
+  // (`!Select [0, !Split [",", "{{resolve:secretsmanager:cfg}}"]]` over a
+  // secret `true,xyz`) is masked by the save only while it is a STRING
+  // (`flattenDerivedSecretText`); converted to `true` it would reach state.
+  it.each([
+    ['a top-level boolean', { DisableApiTermination: 'true' }],
+    ['a nested boolean', { NetworkInterfaces: [{ DeviceIndex: '0', AssociatePublicIpAddress: 'true' }] }],
+  ])('leaves %s that is a derived secret piece as a string, deploy and replay', async (_label, bag) => {
+    const derivedOnly = new Map<string, string>();
+    addDerivedSecretText(derivedOnly, 'true');
+    expect((await convertScalars('AWS::EC2::Instance', bag, { secretCorpora: [derivedOnly] })).properties).toEqual(bag);
+    expect(await convertReplayedScalars('AWS::EC2::Instance', bag, [derivedOnly])).toEqual(bag);
   });
 });

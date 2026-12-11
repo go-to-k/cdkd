@@ -1,4 +1,5 @@
 import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import { derivedSecretTextOf } from '../secret-redaction/consumed-references.js';
 /**
  * The record side: reading, comparing, stamping and backfilling the
  * fingerprint fields of a state record; split out of
@@ -203,10 +204,17 @@ export function possiblyMaskedKeys(
   corpora: ReadonlyArray<RecordedSecretValues | undefined>
 ): string[] {
   const needles = new Set<string>();
+  // go-to-k/cdkd#8016: PERSIST-ONLY derived secret text (an `Fn::Split` /
+  // `Fn::Base64` piece of a secret), which the save masks by EQUALITY of the
+  // whole leaf (`flattenDerivedSecretText`): a key holding one is skipped too,
+  // or the scalar conversion retypes the piece (`'true'` -> `true`) out of the
+  // save's string-only reach.
+  const derived = new Set<string>();
   for (const corpus of corpora) {
     if (corpus === undefined) continue;
     for (const needle of printingCorpusOf(corpus).keys())
       if (needle.length > 0) needles.add(needle);
+    for (const text of derivedSecretTextOf(corpus)) derived.add(text);
   }
   const short = [...needles].filter((needle) => needle.length < MIN_NEEDLE_LENGTH);
   const long = [...needles].filter((needle) => needle.length >= MIN_NEEDLE_LENGTH);
@@ -220,6 +228,7 @@ export function possiblyMaskedKeys(
   const wholeShortLeaf = (value: unknown): boolean => {
     if (typeof value === 'string') {
       return (
+        derived.has(value) ||
         short.some((needle) => value.includes(needle)) ||
         corpora.some((corpus) => corpus !== undefined && containsCarriedSubFloorText(value, corpus))
       );

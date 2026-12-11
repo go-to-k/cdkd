@@ -143,7 +143,20 @@ describe('every bag sent to a provider is converted through the one helper (go-t
   // Every `update(...)` call's fifth argument is, or is declared from, an
   // awaited conversion; a spread is followed to its array literal.
   it('every provider update call hands it a converted previous bag (go-to-k/cdkd#8016)', () => {
-    const CONVERTERS = new Set(['convertReplayedScalars', 'previousAsSent']);
+    const CONVERTERS = new Set(['convertReplayedScalars']);
+    // The deploy's in-place update receives a previous bag the update path
+    // converted upstream: `compare-record.ts` converts the record
+    // (`currentPropsConverted`), the source of `currentPropsAsWritten`.
+    const UPSTREAM: Readonly<Record<string, string>> = {
+      'deployment/deploy-engine/update-in-place.ts': 'deployment/deploy-engine/update/compare-record.ts',
+    };
+    for (const [site, converter] of Object.entries(UPSTREAM)) {
+      const text = files.find(({ file }) => file === converter)?.text ?? '';
+      expect(text, `${site}: ${converter} no longer converts the record`).toMatch(
+        /const currentPropsConverted = \(\s*await convertScalars\(resourceType, currentProps,/
+      );
+      expect(text).toMatch(/const currentPropsAsWritten =\s*witness === undefined \? recordedConverted/);
+    }
     const unconverted: string[] = [];
     let seen = 0;
     for (const { file, text } of files) {
@@ -189,7 +202,7 @@ describe('every bag sent to a provider is converted through the one helper (go-t
             return;
           }
           seen++;
-          if (!converted(previous)) {
+          if (!Object.hasOwn(UPSTREAM, file) && !converted(previous)) {
             const { line } = source.getLineAndCharacterOfPosition(node.getStart());
             unconverted.push(`${file}:${line + 1}`);
           }

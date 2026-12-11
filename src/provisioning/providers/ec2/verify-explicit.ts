@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import {
   DescribeVpcsCommand,
   DescribeInternetGatewaysCommand,
@@ -306,7 +307,8 @@ export async function verifyExplicit(
         // (e.g. `Stack-AclEn-aRdUO3zKO34t`), so the entry is located from the
         // template: cdkd's own `<aclId>|<ruleNumber>|<egress>` when that is
         // what came in, else `NetworkAclId` / `RuleNumber` / `Egress`.
-        const own = /^(acl-[0-9a-f]+)\|(\d+)\|(true|false)$/.exec(physicalId);
+        // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`).
+        const own = /^(acl-[0-9a-f]+)\|(\d+)\|(true|false)$/i.exec(physicalId);
         const networkAclId = own
           ? own[1]
           : typeof properties['NetworkAclId'] === 'string'
@@ -314,8 +316,8 @@ export async function verifyExplicit(
             : undefined;
         const ruleNumber = own ? Number(own[2]) : Number(properties['RuleNumber']);
         const egress = own
-          ? own[3] === 'true'
-          : properties['Egress'] === true || properties['Egress'] === 'true';
+          ? coerceCfnBoolean(own[3]) === true
+          : coerceCfnBoolean(properties['Egress']) === true;
         if (!networkAclId || !/^acl-[0-9a-f]+$/.test(networkAclId)) return null;
         if (!Number.isInteger(ruleNumber)) return null;
         const resp = await this.ec2Client.send(

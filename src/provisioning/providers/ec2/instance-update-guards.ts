@@ -47,8 +47,10 @@ export function guardInPlaceMemberShapes(
     configBooleanRefusal(properties, 'DisableApiTermination', resourceType) ??
     creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
   if (refusal === undefined) return;
-  if (context?.replayingState === true) {
-    this.logger.warn(safeMsg`${refusal}. The rollback leaves the live value as it is.`);
+  // A state replay or a `drift --revert` readback (whose bag the user cannot
+  // edit) warns and leaves the live value, as `planInstanceEbsOptimized` does.
+  if (context?.replayingState === true || context?.desiredFromAwsReadback === true) {
+    this.logger.warn(safeMsg`${refusal}. cdkd leaves the live value as it is.`);
     return;
   }
   throw refusedBeforeApplying(

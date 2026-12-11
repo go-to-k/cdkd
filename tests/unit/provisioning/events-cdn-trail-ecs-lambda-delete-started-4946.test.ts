@@ -311,7 +311,9 @@ describe('CloudTrailProvider.delete stripped mark (#4946)', () => {
 
   it('leaves it unmarked when the record already says the trail is not logging', async () => {
     cloudTrailMock(() => ({}));
-    for (const IsLogging of [false, 'false']) {
+    // go-to-k/cdkd#8016: any case, as CloudFormation reads it (a record an
+    // older cdkd wrote as the template spelled it).
+    for (const IsLogging of [false, 'false', 'False', 'FALSE']) {
       const err = await caught(
         new CloudTrailProvider().delete('Trail', TRAIL_ARN, 'AWS::CloudTrail::Trail', {
           IsLogging,

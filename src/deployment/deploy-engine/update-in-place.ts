@@ -59,7 +59,6 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { CdkdError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { formatResourceLine } from '../../utils/resource-line.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
-import { previousAsSent } from './coerce-resolved.js';
 import { attributesAfterUpdate } from '../recorded-identity-attributes.js';
 import { differingIdentityWarning } from '../../provisioning/recorded-identity.js';
 import { isUpdateUnsupportedError, markNonRetryable } from '../retryable-errors.js';
@@ -430,7 +429,7 @@ export async function updateInPlace(
         // The UPDATE twin of the CREATE call's async-local scope (issue
         // #1903). Both paths bind it or a nested stack that already
         // exists silently keeps persisting the parent's plaintext.
-        withCurrentResourceSecrets(updateSecrets, async () =>
+        withCurrentResourceSecrets(updateSecrets, () =>
           updateProvider.update(
             logicalId,
             currentResource.physicalId,
@@ -446,8 +445,8 @@ export async function updateInPlace(
             // IAM::Policy / UserToGroupAddition principal list whose
             // unchanged secret reference was dropped (go-to-k/cdkd#4064),
             // and at a `reattach` child's list naming a principal this
-            // deploy re-created (go-to-k/cdkd#4461), scalars as sent (#8016).
-            await previousAsSent(engine, resourceType, previousSettled, updateSecrets),
+            // deploy re-created (go-to-k/cdkd#4461).
+            previousSettled,
             // The UPDATE twin of the CREATE call's masker (issue #1932
             // item 3): same resolved bag, same exposure, so the contract
             // is applied on both or it has a hole in the shape of

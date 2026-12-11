@@ -446,12 +446,12 @@ export async function updateVpc(
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   // go-to-k/cdkd#8016: a DNS attribute it cannot read is refused before any
-  // call; a state replay, whose record the user cannot edit, warns and leaves
-  // that attribute as it is (`asBool` below reads it as unset).
+  // call; a state replay or a `drift --revert` readback, which the user cannot
+  // edit, warns and leaves that attribute as it is (`asBool` reads it unset).
   const dnsRefusal = vpcDnsBooleanRefusal(properties, resourceType);
   if (dnsRefusal !== undefined) {
-    if (context?.replayingState === true) {
-      this.logger.warn(safeMsg`${dnsRefusal}. The rollback leaves the live value as it is.`);
+    if (context?.replayingState === true || context?.desiredFromAwsReadback === true) {
+      this.logger.warn(safeMsg`${dnsRefusal}. cdkd leaves the live value as it is.`);
     } else {
       throw markNonRetryable(
         new ProvisioningError(

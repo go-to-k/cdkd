@@ -415,6 +415,26 @@ describe('the deploy sends and records schema-typed scalars (go-to-k/cdkd#7896)'
     expect(JSON.stringify(lastSavedRecord()?.properties)).not.toContain(SECRET_PLAINTEXT);
   });
 
+  // go-to-k/cdkd#8016: the PREVIOUS bag the in-place update hands the
+  // provider is converted too (a record an older cdkd wrote as `'True'`),
+  // while a value the resolution's recorded secret served stays as resolved.
+  it('UPDATE in place: the provider gets the converted previous bag, a secret left alone', async () => {
+    const desired = { ...MISTYPED, EvaluationPeriods: SECRET_REF };
+    const recorded = { ...SENT, AlarmDescription: 'old', ActionsEnabled: 'True', EvaluationPeriods: SECRET_PLAINTEXT };
+    await run(
+      desired,
+      {
+        changeType: 'UPDATE',
+        currentProperties: recorded,
+        propertyChanges: [{ path: 'AlarmDescription', oldValue: 'old', newValue: 123 }],
+      } as never,
+      recorded
+    );
+    const previous = vi.mocked(provider.update).mock.calls[0]![4] as Record<string, unknown>;
+    expect(previous['ActionsEnabled']).toBe(true);
+    expect(previous['EvaluationPeriods']).toBe(SECRET_PLAINTEXT);
+  });
+
   it('refuses an unconvertible value before the provider runs, value withheld', async () => {
     const bad = { ...MISTYPED, EvaluationPeriods: 'two-secret' };
     await expect(run(bad, { changeType: 'CREATE' })).rejects.toThrow();

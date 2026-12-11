@@ -319,7 +319,8 @@ export async function deleteNetworkAclEntry(
   }
   const networkAclId = parts[0]!;
   const ruleNumber = parseInt(parts[1]!, 10);
-  const egress = parts[2] === 'true';
+  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`).
+  const egress = coerceCfnBoolean(parts[2]) === true;
 
   try {
     await this.ec2Client.send(
@@ -385,7 +386,8 @@ export async function updateNetworkAclEntry(
   const ruleNumber = properties['RuleNumber'];
   // go-to-k/cdkd#8016: `'True'` names the same entry as `true`; an unreadable
   // value names no entry, so it is refused below.
-  const egress = coerceCfnBoolean(properties['Egress'] ?? false);
+  const egress =
+    properties['Egress'] === undefined ? false : coerceCfnBoolean(properties['Egress']);
   const parts = physicalId.split('|');
   if (parts.length !== 3) {
     throw new ProvisioningError(
@@ -401,7 +403,7 @@ export async function updateNetworkAclEntry(
     parts[0] !== networkAclId ||
     parts[1] !== String(ruleNumber) ||
     egress === undefined ||
-    parts[2] !== String(egress)
+    coerceCfnBoolean(parts[2]) !== egress
   ) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,
@@ -453,7 +455,7 @@ export async function updateNetworkAclEntry(
       new ReplaceNetworkAclEntryCommand({
         NetworkAclId: networkAclId,
         RuleNumber: parseInt(parts[1]!, 10),
-        Egress: parts[2] === 'true',
+        Egress: coerceCfnBoolean(parts[2]) === true,
         ...ruleParams,
       })
     );

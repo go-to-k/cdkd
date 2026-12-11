@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   CreateNetworkAclEntryCommand,
+  DeleteNetworkAclEntryCommand,
+  DescribeNetworkAclsCommand,
+  ReplaceNetworkAclEntryCommand,
   CreateVpcCommand,
   ModifyInstanceAttributeCommand,
   ModifyVpcAttributeCommand,
@@ -166,6 +169,29 @@ describe('EC2 Instance booleans in any case (go-to-k/cdkd#8016)', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  it('warns on a drift --revert readback too (as EbsOptimized does), for the Instance and the VPC', async () => {
+    await provider.update(
+      'Web',
+      'i-1',
+      INSTANCE,
+      { ...BASE, DisableApiTermination: 'yes' },
+      { ...BASE, DisableApiTermination: false },
+      { desiredFromAwsReadback: true }
+    );
+    await provider.update(
+      'Net',
+      'vpc-1',
+      'AWS::EC2::VPC',
+      { CidrBlock: '10.0.0.0/16', EnableDnsSupport: 'yes' },
+      { CidrBlock: '10.0.0.0/16', EnableDnsSupport: true },
+      { desiredFromAwsReadback: true }
+    );
+    const warned = warn.mock.calls.map((c) => String(c[0]));
+    expect(warned.some((w) => /DisableApiTermination must be a boolean/.test(w))).toBe(true);
+    expect(warned.some((w) => /EnableDnsSupport must be a boolean/.test(w))).toBe(true);
+    expect(sent(ModifyInstanceAttributeCommand)).toHaveLength(0);
+  });
+
   it('warns and leaves termination protection alone on a rollback replay', async () => {
     await provider.update(
       'Web',
@@ -250,5 +276,58 @@ describe('EC2 NetworkAclEntry Egress in any case (go-to-k/cdkd#8016)', () => {
     expect((err as Error).message).toContain('Egress must be a boolean');
     expect(isMarkedNonRetryable(err)).toBe(true);
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling into the
+  // physical id (`acl-1|100|True`); every reader of that segment reads it as
+  // CloudFormation reads the boolean.
+  describe('a "True" egress segment in the physical id', () => {
+    const OLD_ID = 'acl-1|100|True';
+
+    it('deletes the egress entry', async () => {
+      await provider.delete('Rule', OLD_ID, ENTRY, BAG);
+      expect(sent(DeleteNetworkAclEntryCommand)[0]!.input['Egress']).toBe(true);
+    });
+
+    it('replaces the egress entry in place, naming it unchanged', async () => {
+      await provider.update(
+        'Rule',
+        OLD_ID,
+        ENTRY,
+        { ...BAG, Egress: true, RuleAction: 'deny' },
+        { ...BAG, Egress: 'True' }
+      );
+      expect(sent(ReplaceNetworkAclEntryCommand)[0]!.input['Egress']).toBe(true);
+    });
+
+    it('reads the egress entry back', async () => {
+      mockSend.mockImplementation((cmd: unknown) =>
+        Promise.resolve(
+          cmd instanceof DescribeNetworkAclsCommand
+            ? {
+                NetworkAcls: [
+                  {
+                    NetworkAclId: 'acl-1',
+                    Entries: [
+                      { RuleNumber: 100, Egress: false, Protocol: '6', RuleAction: 'deny', CidrBlock: '10.0.0.0/8' },
+                      { RuleNumber: 100, Egress: true, Protocol: '-1', RuleAction: 'allow', CidrBlock: '0.0.0.0/0' },
+                    ],
+                  },
+                ],
+              }
+            : {}
+        )
+      );
+      const state = await provider.readCurrentState!(OLD_ID, 'Rule', ENTRY);
+      expect(state).toMatchObject({ Egress: true, RuleAction: 'allow' });
+    });
+
+    it('refuses an update whose Egress is null, as the create does', async () => {
+      const err = await caught(() =>
+        provider.update('Rule', 'acl-1|100|false', ENTRY, { ...BAG, Egress: null }, { ...BAG })
+      );
+      expect(err).toBeInstanceOf(Error);
+      expect(sent(ReplaceNetworkAclEntryCommand)).toHaveLength(0);
+    });
   });
 });

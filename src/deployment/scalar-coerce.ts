@@ -2,6 +2,7 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues } from './secret-redaction.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
+import { derivedSecretTextOf } from './secret-redaction/consumed-references.js';
 import {
   coerceSchemaScalars,
   numberParameterTextOf,
@@ -38,7 +39,11 @@ export async function convertScalars(
   scope: ScalarConversionScope = {}
 ): Promise<ScalarCoercionResult> {
   const corpora = scope.secretCorpora ?? [];
-  const maskable = corpora.some((corpus) => corpus !== undefined && hasMaskableValues(corpus));
+  // A corpus holding only derived secret text (go-to-k/cdkd#8016) counts too.
+  const maskable = corpora.some(
+    (corpus) =>
+      corpus !== undefined && (hasMaskableValues(corpus) || derivedSecretTextOf(corpus).size > 0)
+  );
   const skipKeys = maskable ? new Set(possiblyMaskedKeys(bag, corpora)) : undefined;
   const result = await coerceSchemaScalars(resourceType, bag, {
     ...(skipKeys && {
