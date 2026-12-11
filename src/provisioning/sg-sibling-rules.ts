@@ -37,6 +37,7 @@
  */
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import { isRedactedRecordedValue } from './redacted-delete-address.js';
+import { scalarText } from './comparable-scalars.js';
 import {
   SG_RULE_ID_PATTERN,
   cfnIngressPortValue,
@@ -95,8 +96,10 @@ export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): 
     from,
     to,
     // go-to-k/cdkd#6854: a CIDR as EC2 stores it, as every rule identity keys it.
+    // go-to-k/cdkd#8038: any other peer as text, so a record an older cdkd
+    // wrote (a number) keys as the live rule and a converted bag (a string) do.
     ...PEER_KEYS[direction].map((key) =>
-      key.startsWith('Cidr') ? sgCidrKey(rule[key] ?? null) : (rule[key] ?? null)
+      key.startsWith('Cidr') ? sgCidrKey(rule[key] ?? null) : scalarText(rule[key] ?? null)
     ),
   ]);
 }

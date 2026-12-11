@@ -810,16 +810,18 @@ export function sgRuleKey(rule: CfnSgRule, direction: SgDirection): string {
     // either; normalizing at the KEY is what heals the existing population
     // with no migration.
     p: sgProtocolKey(rule['IpProtocol']),
-    f: rule['FromPort'] ?? null,
-    t: rule['ToPort'] ?? null,
+    // go-to-k/cdkd#8038: the other members as text, so a record an older cdkd
+    // wrote (`'80'`, a numeric owner id) keys as the converted bag and AWS do.
+    f: scalarText(rule['FromPort'] ?? null),
+    t: scalarText(rule['ToPort'] ?? null),
     // go-to-k/cdkd#6854: as EC2 stores it, so two spellings of one rule key
     // alike and two different rules never do.
     c4: sgCidrKey(rule['CidrIp']) ?? null,
     c6: sgCidrKey(rule['CidrIpv6']) ?? null,
-    peer: peerKey ?? null,
-    peerOwner: peerOwner ?? null,
-    pl: prefixKey ?? null,
-    d: rule['Description'] ?? null,
+    peer: scalarText(peerKey ?? null),
+    peerOwner: scalarText(peerOwner ?? null),
+    pl: scalarText(prefixKey ?? null),
+    d: scalarText(rule['Description'] ?? null),
   });
 }
 

@@ -6,6 +6,7 @@ import { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js
 import { REVERT_RECREATE_REMEDY, markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { sgProtocolKey } from './sg-support.js';
+import { scalarText } from '../../comparable-scalars.js';
 import { sgRevokesHeldBySiblings, sgRulesReadFailure } from './sg-rule-by-id.js';
 import type { SecurityGroupRule } from '@aws-sdk/client-ec2';
 
@@ -53,15 +54,17 @@ export function sgRuleDiffKey(
     // previous side (AWS's `tcp`) differently from the desired side
     // (state's `'6'`), so EVERY rule is revoked and re-authorized instead
     // of only the drifted one — a window with no rules on a live group.
+    // go-to-k/cdkd#8038: every other member as text, so `80` and `'80'`, or a
+    // numeric owner id and its string, key one rule on both sides.
     p: sgProtocolKey(rule['IpProtocol']),
-    f: rule['FromPort'] ?? null,
-    t: rule['ToPort'] ?? null,
-    c4: rule['CidrIp'] ?? null,
-    c6: rule['CidrIpv6'] ?? null,
-    peer: peerKey ?? null,
-    peerName: peerKey ? null : (peerName ?? null),
-    peerOwner: peerOwner ?? null,
-    pl: prefixKey ?? null,
+    f: scalarText(rule['FromPort'] ?? null),
+    t: scalarText(rule['ToPort'] ?? null),
+    c4: scalarText(rule['CidrIp'] ?? null),
+    c6: scalarText(rule['CidrIpv6'] ?? null),
+    peer: scalarText(peerKey ?? null),
+    peerName: peerKey ? null : scalarText(peerName ?? null),
+    peerOwner: scalarText(peerOwner ?? null),
+    pl: scalarText(prefixKey ?? null),
   });
 }
 

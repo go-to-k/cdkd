@@ -14,6 +14,15 @@ import { stackOwnHolders } from '../../../src/provisioning/stack-own-holders.js'
 import { stackRecordHoldingKey } from '../../../src/provisioning/foreign-create-holder.js';
 import { comparableBag, scalarText } from '../../../src/provisioning/comparable-scalars.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import {
+  sgRuleOwnershipIdentity,
+  siblingOwnedSgRuleIdentities,
+} from '../../../src/provisioning/sg-sibling-rules.js';
+import { sgRuleDiffKey } from '../../../src/provisioning/providers/ec2/sg-revert-guard.js';
+import { sgRuleKey } from '../../../src/provisioning/providers/ec2/sg-support.js';
+import { sgSettleRuleKey } from '../../../src/provisioning/sg-own-write-rules.js';
+import { ingressRuleSourceKey } from '../../../src/provisioning/sg-rule-identity.js';
+import { plainString } from '../../../src/provisioning/sibling-owned-members/rows.js';
 
 const record = (
   resourceType: string,
@@ -89,12 +98,49 @@ describe('holder checks compare one representation (go-to-k/cdkd#8038)', () => {
     expect(holders.map((h) => h.name)).toEqual(['alice']);
   });
 
-  it('a create-path holder check reads a record member as its text', () => {
-    const sibling = record('AWS::Some::Thing', 'id-1', { Port: 8080 });
+  it('a create-path holder check reads a STRING member a record holds as a number as its text', () => {
+    // `PolicyName` is a string member: the converted bag spells `'12345'`.
+    const sibling = record('AWS::IAM::RolePolicy', 'id-1', { PolicyName: 12345, RoleName: 'r' });
     const found = withStackRecords(view({ Other: sibling }), () =>
-      stackRecordHoldingKey(false, (w) => w.properties?.['Port'] === '8080')
+      stackRecordHoldingKey(false, (w) => w.properties?.['PolicyName'] === '12345')
     );
     expect(found).toBeDefined();
+  });
+
+  it('a sibling rule whose peer a record holds as a number owns the live (string) rule', () => {
+    const sibling = {
+      GroupId: 'sg-1',
+      IpProtocol: 'tcp',
+      FromPort: 443,
+      ToPort: 443,
+      SourceSecurityGroupName: 12345,
+    };
+    const live = { ...sibling, SourceSecurityGroupName: '12345' };
+    // The key `drift --revert`'s helper re-add (`helper-readd.ts`) keys members by.
+    expect(sgRuleOwnershipIdentity(sibling, 'ingress')).toBe(
+      sgRuleOwnershipIdentity(live, 'ingress')
+    );
+    // ...and the owned set the group's read and revert consult.
+    const owned = siblingOwnedSgRuleIdentities('sg-1', 'ingress', {}, {
+      siblings: { Other: { resourceType: 'AWS::EC2::SecurityGroupIngress', properties: sibling } },
+    } as never);
+    expect(owned.has(sgRuleOwnershipIdentity(live, 'ingress')!)).toBe(true);
+  });
+
+  it('the other rule keys read a number member as its text', () => {
+    const rec = { IpProtocol: 'tcp', FromPort: '80', ToPort: '80', SourcePrefixListId: 'pl-1' };
+    const conv = { ...rec, FromPort: 80, ToPort: 80 };
+    expect(sgRuleDiffKey(rec, 'ingress')).toBe(sgRuleDiffKey(conv, 'ingress'));
+    expect(sgRuleKey({ ...rec, Description: 7 }, 'ingress')).toBe(
+      sgRuleKey({ ...conv, Description: '7' }, 'ingress')
+    );
+    expect(sgSettleRuleKey({ ...rec, Description: 7 }, 'ingress')).toBe(
+      sgSettleRuleKey({ ...conv, Description: '7' }, 'ingress')
+    );
+    expect(ingressRuleSourceKey({ SourcePrefixListId: 12345 })).toBe('SourcePrefixListId=12345');
+    // A sibling-owned member's identity (an EMR group name, an SNS endpoint).
+    expect(plainString(12345)).toBe('12345');
+    expect(plainString('***')).toBeUndefined();
   });
 
   it('the representations', () => {

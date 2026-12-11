@@ -25,8 +25,12 @@ function mapLeaves(value: unknown, leaf: (v: unknown) => unknown): unknown {
 /**
  * Every number or boolean leaf as its text (`123456789012` ->
  * `'123456789012'`), so a STRING member compares equal whether a record holds
- * it as written or converted. Safe on one side only: the conversion of a
- * string member yields exactly that text, and string leaves are untouched.
+ * it as written or converted. Safe on one side only for a predicate that
+ * compares STRING members or physical ids: the conversion of a string member
+ * yields exactly that text, and string leaves are untouched. A predicate
+ * comparing a NUMBER or BOOLEAN member (a port, a flag) must apply it, or
+ * {@link comparableBag}, to both sides: the converted side holds `8080`, which
+ * one-sided text (`'8080'`) never equals.
  */
 export function scalarText(value: unknown): unknown {
   return mapLeaves(value, (v) => (typeof v === 'number' || typeof v === 'boolean' ? String(v) : v));
