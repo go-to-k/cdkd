@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **235**
+- Types: **236**
 - clean: **172**
-- refuses: **21**
+- refuses: **22**
 - no-mutable-property: **42**
 - not-measured: **0**
 
@@ -269,6 +269,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::Synthetics::Canary | clean | Schedule.Expression (UpdateCanary) |  | #7213 | 2026-11-29 |  |
 | AWS::Synthetics::Group | clean | ResourceArns (AssociateResource) |  | #7213 | 2026-11-29 |  |
 | AWS::VerifiedPermissions::PolicyStore | clean | Description (UpdatePolicyStore) |  | #6676 | 2026-11-20 |  |
+| AWS::VpcLattice::ServiceNetworkVpcAssociation | refuses | SecurityGroupIds (UpdateServiceNetworkVpcAssociation) | `cc-read-back-default-paths` | #8055 | 2026-12-11 | An association with PrivateDnsEnabled reads back DnsOptions.PrivateDnsSpecifiedDomains ["*"] beside VERIFIED_DOMAINS_ONLY, which the update refuses; PrivateDnsEnabled false is refused beside any DnsOptions member; Tags alone update fine |
 | AWS::WAFv2::IPSet | refuses | Addresses (UpdateIPSet) | `cc-read-back-empty-keys` | #7262 | 2026-11-29 | A set created without a Description reads back `Description: ""`, refused by Cloud Control model validation (schema pattern); the 2026-11-20 clean probe (#6676) declared a description |
 | AWS::WAFv2::RegexPatternSet | refuses | RegularExpressionList (UpdateRegexPatternSet) | `cc-read-back-empty-keys` | #7262 | 2026-11-29 | A set created without a Description reads back `Description: ""`, refused by Cloud Control model validation (schema pattern) |
 | AWS::WAFv2::RuleGroup | refuses | Rules[0].Statement.GeoMatchStatement.CountryCodes (UpdateRuleGroup) | `cc-read-back-empty-keys` | #7262 | 2026-11-29 | A rule group created without a Description reads back `Description: ""`, refused by Cloud Control model validation (schema pattern) |

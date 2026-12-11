@@ -630,7 +630,7 @@ vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-o
 vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full sweep
 vpc-nat-gateway	2026-12-08T13:54:16Z	PASS	1920	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-east-2
 vpclattice-rule-update	2026-12-11T03:03:40Z	PASS	126	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean; new fixture, retry needle matched
-vpclattice-vpc-association-sg	2026-12-11T07:18:20Z	PASS	852	verify.sh	rc ok, orph clean, #8039 re-check at 22e5cb750
+vpclattice-vpc-association-sg	2026-12-11T14:26:46Z	PASS	817	verify.sh	rc ok, orph clean; #8057 DnsOptions removal on DNS-off association (main fixture, phases 1-3)
 wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
 wafv2-sets-update	2026-11-29T07:35:33Z	PASS	161	verify.sh	#7262 sha ea8dcb434 (rebased onto #7259); rc ok, orph clean (verify.sh asserts)
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep

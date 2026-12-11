@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 235,
+    "types": 236,
     "clean": 172,
-    "refuses": 21,
+    "refuses": 22,
     "no-mutable-property": 42,
     "not-measured": 0
   },
@@ -1658,6 +1658,15 @@
       "result": "clean",
       "issue": 6676,
       "measured": "2026-11-20"
+    },
+    {
+      "type": "AWS::VpcLattice::ServiceNetworkVpcAssociation",
+      "probe": "SecurityGroupIds (UpdateServiceNetworkVpcAssociation)",
+      "result": "refuses",
+      "fix": "cc-read-back-default-paths",
+      "issue": 8055,
+      "measured": "2026-12-11",
+      "note": "An association with PrivateDnsEnabled reads back DnsOptions.PrivateDnsSpecifiedDomains [\"*\"] beside VERIFIED_DOMAINS_ONLY, which the update refuses; PrivateDnsEnabled false is refused beside any DnsOptions member; Tags alone update fine"
     },
     {
       "type": "AWS::WAFv2::IPSet",
