@@ -226,6 +226,24 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
     expect(takeUnsettledDeleteResend('AWS::X::Y', 'name', 'ap-northeast-1')).toBe(true);
   });
 
+  // The region read runs inside the delete's catch: its failure must never
+  // replace the handler verdict the catch holds.
+  it('an unreadable client region means no re-send, and the NotStabilized verdict surfaces', async () => {
+    const cc = scriptDeletes([UNSETTLED]);
+    const client = (provider as unknown as { cloudControlClient: { config: { region: () => Promise<string> } } })
+      .cloudControlClient;
+    const original = client.config.region;
+    client.config.region = () => Promise.reject(new Error('region provider exploded'));
+    try {
+      await expect(provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup')).rejects.toThrow(
+        /Exceeded attempts to wait/
+      );
+    } finally {
+      client.config.region = original;
+    }
+    expect(cc.sends()).toBe(1);
+  });
+
   it('a re-sent delete that finds it gone is a success', async () => {
     const cc = scriptDeletes([UNSETTLED, { code: 'NotFound', message: 'not found' }]);
     await provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup');

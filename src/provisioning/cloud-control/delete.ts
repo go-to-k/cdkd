@@ -55,6 +55,7 @@ import {
   UNSETTLED_DELETE_RESENDS,
   forgetUnsettledDeleteBudget,
   isUnsettledDeleteFailure,
+  regionOrUndefined,
   takeUnsettledDeleteResend,
   waitUnlessInterrupted,
 } from './handler-settle.js';
@@ -849,14 +850,13 @@ export async function deleteThroughCloudControl(
       }
       // go-to-k/cdkd#8063: the handler accepted the delete, then gave up
       // waiting for it (`isUnsettledDeleteFailure`); send it again.
+      const unsettledRegion =
+        isUnsettledDeleteFailure(error) && unsettledResends < UNSETTLED_DELETE_RESENDS
+          ? await regionOrUndefined(this.cloudControlClient)
+          : undefined;
       if (
-        isUnsettledDeleteFailure(error) &&
-        unsettledResends < UNSETTLED_DELETE_RESENDS &&
-        takeUnsettledDeleteResend(
-          resourceType,
-          physicalId,
-          String(await this.cloudControlClient.config.region())
-        )
+        unsettledRegion !== undefined &&
+        takeUnsettledDeleteResend(resourceType, physicalId, unsettledRegion)
       ) {
         unsettledResends++;
         this.logger.info(

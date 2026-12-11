@@ -109,10 +109,16 @@ export const UNSETTLED_DELETE_WINDOW_MS = 15 * 60_000;
  * `cdkd destroy` and rollback delete retries on another transient error in
  * between) shares it, so the window is never nested. The bound is that one
  * budget ({@link UNSETTLED_DELETE_RESENDS} re-sends, each after W) plus one
- * send per outer call of `delete()`, whose count the caller sets: one call is
- * about 4W + 30 s (about 20 min at W = 5 min), inside the 30 min resource
- * timeout. The key carries the region (one stack name can live in two
- * regions of one run). A resource seen gone forgets its budget
+ * send per outer call of `delete()`, whose count the caller sets. One call
+ * takes at most min(4W + 30 s, 2W + 15 min + 10 s): about 20 min at the
+ * measured W = 5 min, inside the default 30 min resource timeout, but past
+ * it once W exceeds about 7.5 min. A slow type gets a wider timeout of its
+ * own (`slowCcOperationTimeoutMs`, read by `resource-budget.ts` and the
+ * destroy runner); where it does not, the timeout ends the delete first, as
+ * it always has. The key carries the region (one stack name can live in two
+ * regions of one run) but not the account: one process deleting a
+ * name-identified type in several accounts shares a budget, which only
+ * leaves fewer re-sends, never fewer than before go-to-k/cdkd#8063 (none). A resource seen gone forgets its budget
  * ({@link forgetUnsettledDeleteBudget}), so a later copy under the same name
  * starts afresh; a budget left unused for twice the window does too. One
  * `delete()` also stops at {@link UNSETTLED_DELETE_RESENDS} on its own, so a
@@ -191,5 +197,21 @@ export async function waitUnlessInterrupted(
     return await sleepUnlessInterrupted(sleep, ms, watch);
   } finally {
     watch.dispose();
+  }
+}
+
+/**
+ * The Cloud Control client's region, or undefined when it cannot be read: a
+ * caller deciding on a re-send inside a `catch` must never replace the error
+ * it holds with this one (go-to-k/cdkd#8063).
+ */
+export async function regionOrUndefined(client: {
+  config: { region: () => Promise<string> };
+}): Promise<string | undefined> {
+  try {
+    const region = await client.config.region();
+    return typeof region === 'string' && region !== '' ? region : undefined;
+  } catch {
+    return undefined;
   }
 }
