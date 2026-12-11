@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import type { ECSProvider } from '../ecs-provider.js';
 import type {
   LogConfiguration,
@@ -315,9 +316,7 @@ export function linuxParametersToCfn(
  * forced to `false`.
  */
 export function coerceBool(this: ECSProvider, value: unknown): boolean | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === 'boolean') return value;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  return undefined;
+  // go-to-k/cdkd#8016: CloudFormation's own reading, case-insensitive
+  // (`'True'` is `true`); an exact-case match dropped it silently.
+  return coerceCfnBoolean(value);
 }

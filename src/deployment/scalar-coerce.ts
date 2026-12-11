@@ -2,6 +2,7 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues } from './secret-redaction.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
+import { derivedSecretTextOf } from './secret-redaction/consumed-references.js';
 import {
   coerceSchemaScalars,
   numberParameterTextOf,
@@ -23,7 +24,10 @@ import {
  *   (`possiblyMaskedKeys` over the caller's corpora: the resolution's recorded
  *   pairs, `NoEcho` needles, a nested child's inherited secrets) is left as
  *   resolved. The state redaction and every log masker find a secret by its
- *   TEXT; a conversion to a number would hide it. Walked only when a corpus
+ *   TEXT; a conversion to a number would hide it. Its BOOLEAN leaves that
+ *   hold no secret are still converted (`'True'` -> `true`, go-to-k/cdkd#8016):
+ *   no secret's text is retyped, and a provider never receives a boolean
+ *   string CloudFormation would have converted. Walked only when a corpus
  *   holds a maskable value: the walk recurses, and a bag too deep for it must
  *   reach the callers' own depth refusals.
  * - **A `Number` parameter's text** on a string member (see
@@ -35,10 +39,20 @@ export async function convertScalars(
   scope: ScalarConversionScope = {}
 ): Promise<ScalarCoercionResult> {
   const corpora = scope.secretCorpora ?? [];
-  const maskable = corpora.some((corpus) => corpus !== undefined && hasMaskableValues(corpus));
+  // A corpus holding only derived secret text (go-to-k/cdkd#8016) counts too.
+  const maskable = corpora.some(
+    (corpus) =>
+      corpus !== undefined && (hasMaskableValues(corpus) || derivedSecretTextOf(corpus).size > 0)
+  );
   const skipKeys = maskable ? new Set(possiblyMaskedKeys(bag, corpora)) : undefined;
   const result = await coerceSchemaScalars(resourceType, bag, {
-    ...(skipKeys && { skipKeys }),
+    ...(skipKeys && {
+      skipKeys,
+      // go-to-k/cdkd#8016: a boolean leaf of a skipped key is converted unless
+      // it may itself be secret text, by the SAME predicate that chose the
+      // key (`possiblyMaskedKeys`, over the leaf alone).
+      secretLeaf: (value: unknown) => possiblyMaskedKeys({ leaf: value }, corpora).length > 0,
+    }),
     ...(scope.numberParameters !== undefined && { numberParameters: scope.numberParameters }),
   });
   return resourceType === NESTED_STACK_TYPE

@@ -76,7 +76,8 @@ export async function updateInstance(
   this.logger.debug(`Updating EC2 Instance ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#7946: a Monitoring / CreditSpecification it cannot read.
+  // go-to-k/cdkd#7946 / #8016: a Monitoring / DisableApiTermination /
+  // CreditSpecification it cannot read.
   this.guardInPlaceMemberShapes(logicalId, physicalId, resourceType, properties, context);
   // Issue #5446: decided (and every refusal raised) before any mutating
   // call, so a refused update applies nothing.
@@ -203,8 +204,10 @@ export async function updateInstanceSecurityProps(
     debug: (m: string) => this.logger.debug(m),
   };
   // DisableApiTermination — ModifyInstanceAttribute.
-  const newDisableApiTermination = this.coerceBool(properties['DisableApiTermination']);
-  const oldDisableApiTermination = this.coerceBool(previousProperties['DisableApiTermination']);
+  // `coerceCfnBoolean`: the same reading `guardInPlaceMemberShapes` accepts
+  // (go-to-k/cdkd#8016: `'True'` used to read as nothing and was skipped).
+  const newDisableApiTermination = coerceCfnBoolean(properties['DisableApiTermination']);
+  const oldDisableApiTermination = coerceCfnBoolean(previousProperties['DisableApiTermination']);
   if (
     newDisableApiTermination !== undefined &&
     newDisableApiTermination !== oldDisableApiTermination

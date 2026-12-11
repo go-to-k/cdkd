@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 /**
  * go-to-k/cdkd#7977: `EC2Provider.readResourceAbsence` for the EC2 types
  * whose journaled orphan has no identity token. Each read is keyed on the
@@ -103,7 +104,7 @@ function ec2AbsenceRead(
         parts.length !== 3 ||
         !idOf('acl', aclId) ||
         !/^\d+$/.test(rule ?? '') ||
-        (egress !== 'true' && egress !== 'false')
+        coerceCfnBoolean(egress) === undefined
       ) {
         return undefined;
       }
@@ -115,7 +116,7 @@ function ec2AbsenceRead(
           if (acl === null) return true;
           if (acl === undefined) return undefined;
           const held = (acl.Entries ?? []).some(
-            (e) => e.RuleNumber === Number(rule) && (e.Egress ?? false) === (egress === 'true')
+            (e) => e.RuleNumber === Number(rule) && (e.Egress ?? false) === coerceCfnBoolean(egress)
           );
           return !held;
         },

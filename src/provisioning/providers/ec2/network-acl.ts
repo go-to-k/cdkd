@@ -1,3 +1,5 @@
+import { coerceCfnBoolean, configBooleanRefusal } from '../../config-shape.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   CreateNetworkAclCommand,
   DeleteNetworkAclCommand,
@@ -197,7 +199,19 @@ export function createNetworkAclEntryPreflight(
   const ruleNumber = properties['RuleNumber'] as number;
   const protocol = properties['Protocol'] as number;
   const ruleAction = properties['RuleAction'] as string;
-  const egress = (properties['Egress'] as boolean) ?? false;
+  // go-to-k/cdkd#8016: read as CloudFormation reads it (`'True'` is `true`);
+  // a value that is no boolean is refused, never defaulted to an ingress rule.
+  const egressRefusal = configBooleanRefusal(properties, 'Egress', resourceType);
+  if (egressRefusal !== undefined) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `${egressRefusal}. The entry ${logicalId} was not created.`,
+        resourceType,
+        logicalId
+      )
+    );
+  }
+  const egress = coerceCfnBoolean(properties['Egress']) ?? false;
 
   if (!networkAclId || ruleNumber === undefined || protocol === undefined || !ruleAction) {
     throw new ProvisioningError(
@@ -292,7 +306,12 @@ export async function deleteNetworkAclEntry(
   this.logger.debug(`Deleting NetworkAclEntry ${logicalId}: ${physicalId}`);
 
   const parts = physicalId.split('|');
-  if (parts.length < 3) {
+  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`),
+  // read as CloudFormation reads it; a segment that is no boolean names no
+  // entry, and is skipped rather than guessed (it would delete the INGRESS
+  // rule of that number).
+  const egress = coerceCfnBoolean(parts[2]);
+  if (parts.length < 3 || egress === undefined) {
     this.logger.warn(
       compositeIdFormatMessage(EC2_NETWORK_ACL_ENTRY_ID_FORMAT, logicalId, physicalId, {
         skipping: true,
@@ -305,7 +324,6 @@ export async function deleteNetworkAclEntry(
   }
   const networkAclId = parts[0]!;
   const ruleNumber = parseInt(parts[1]!, 10);
-  const egress = parts[2] === 'true';
 
   try {
     await this.ec2Client.send(
@@ -369,7 +387,20 @@ export async function updateNetworkAclEntry(
   // rather than rewriting some other rule number in place.
   const networkAclId = properties['NetworkAclId'];
   const ruleNumber = properties['RuleNumber'];
-  const egress = properties['Egress'] ?? false;
+  // go-to-k/cdkd#8016: `'True'` names the same entry as `true`; a value that
+  // is no boolean (`null`, `'yes'`) is refused as the create refuses it.
+  const egressRefusal = configBooleanRefusal(properties, 'Egress', resourceType);
+  if (egressRefusal !== undefined) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `${egressRefusal}. The entry ${logicalId} was not updated.`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
+  const egress = coerceCfnBoolean(properties['Egress']) ?? false;
   const parts = physicalId.split('|');
   if (parts.length !== 3) {
     throw new ProvisioningError(
@@ -384,7 +415,7 @@ export async function updateNetworkAclEntry(
     ruleNumber === undefined ||
     parts[0] !== networkAclId ||
     parts[1] !== String(ruleNumber) ||
-    parts[2] !== String(egress)
+    coerceCfnBoolean(parts[2]) !== egress
   ) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,
@@ -436,7 +467,7 @@ export async function updateNetworkAclEntry(
       new ReplaceNetworkAclEntryCommand({
         NetworkAclId: networkAclId,
         RuleNumber: parseInt(parts[1]!, 10),
-        Egress: parts[2] === 'true',
+        Egress: coerceCfnBoolean(parts[2]) === true,
         ...ruleParams,
       })
     );

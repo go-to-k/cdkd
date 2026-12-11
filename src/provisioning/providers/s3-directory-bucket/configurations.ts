@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import {
   type BucketLifecycleConfiguration,
   type ExpirationStatus,
@@ -72,9 +73,9 @@ function optionalString(value: unknown, path: string, refuse: Refuse): string | 
 /** A boolean, or its `'true'` / `'false'` spelling (a template parameter's). */
 function optionalBoolean(value: unknown, path: string, refuse: Refuse): boolean | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value === 'boolean') return value;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
+  // go-to-k/cdkd#8016: in any case, as CloudFormation reads it (`'True'`).
+  const read = coerceCfnBoolean(value);
+  if (read !== undefined) return read;
   return refuse(path, 'a boolean');
 }
 
@@ -541,7 +542,7 @@ export function canonicalizeConfigurationsForDrift(properties: Json): Json {
       const implied = impliedBucketKey(isRecord(byDefault) ? byDefault['SSEAlgorithm'] : undefined);
       // A template parameter spells the boolean as a string.
       const declared = rule['BucketKeyEnabled'];
-      const asBoolean = declared === 'true' ? true : declared === 'false' ? false : declared;
+      const asBoolean = coerceCfnBoolean(declared) ?? declared;
       if (implied === undefined || asBoolean !== implied) return rule;
       changed = true;
       const { BucketKeyEnabled: _dropped, ...rest } = rule;

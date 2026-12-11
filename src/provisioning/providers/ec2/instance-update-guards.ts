@@ -28,6 +28,11 @@ import { refusedBeforeApplying } from './instance-support.js';
  * (`coerceBool` read nothing), while CloudFormation fails it ("Model
  * validation failed (#/Monitoring: expected type: Boolean, found: String)",
  * measured with `'yes'`, us-west-2, 2026-12-10).
+ *
+ * go-to-k/cdkd#8016: a `DisableApiTermination` that is not a boolean, which
+ * the update used to skip the same way. CloudFormation reads `'True'` /
+ * `'FALSE'` as the boolean (`coerceCfnBoolean`), so only an unreadable value
+ * (`'yes'`, `null`) is refused.
  */
 export function guardInPlaceMemberShapes(
   this: EC2Provider,
@@ -39,10 +44,13 @@ export function guardInPlaceMemberShapes(
 ): void {
   const refusal =
     configBooleanRefusal(properties, 'Monitoring', resourceType) ??
+    configBooleanRefusal(properties, 'DisableApiTermination', resourceType) ??
     creditSpecificationRefusal(properties['CreditSpecification'], resourceType);
   if (refusal === undefined) return;
-  if (context?.replayingState === true) {
-    this.logger.warn(safeMsg`${refusal}. The rollback leaves the live value as it is.`);
+  // A state replay or a `drift --revert` readback (whose bag the user cannot
+  // edit) warns and leaves the live value, as `planInstanceEbsOptimized` does.
+  if (context?.replayingState === true || context?.desiredFromAwsReadback === true) {
+    this.logger.warn(safeMsg`${refusal}. cdkd leaves the live value as it is.`);
     return;
   }
   throw refusedBeforeApplying(
@@ -96,6 +104,43 @@ export function enaSrdSpecificationRefusal(
           )
         : undefined);
     if (refusal !== undefined) return refusal;
+  }
+  return undefined;
+}
+
+/**
+ * go-to-k/cdkd#8016: why a `NetworkInterfaces[]` boolean cannot be read, or
+ * `undefined`. `AssociatePublicIpAddress`, `AssociateCarrierIpAddress`,
+ * `DeleteOnTermination` and `PrivateIpAddresses[].Primary` used to be read by
+ * an exact-case helper that dropped `'True'` and anything unreadable from
+ * RunInstances; they now read through `coerceCfnBoolean`, and a value it
+ * cannot read (`'yes'`, `null`) is refused rather than launched with AWS's
+ * default, as every sibling boolean of the launch is (`Monitoring`,
+ * `EnaSrdEnabled`; CloudFormation's schema validation fails a non-boolean).
+ */
+export function networkInterfaceBooleansRefusal(
+  networkInterfaces: unknown,
+  resourceType: string
+): string | undefined {
+  if (!Array.isArray(networkInterfaces)) return undefined;
+  for (const [i, ni] of networkInterfaces.entries()) {
+    if (ni === null || typeof ni !== 'object' || Array.isArray(ni)) continue;
+    const path = `${resourceType} NetworkInterfaces[${i}]`;
+    for (const key of [
+      'AssociatePublicIpAddress',
+      'AssociateCarrierIpAddress',
+      'DeleteOnTermination',
+    ]) {
+      const refusal = configBooleanRefusal(ni, key, path);
+      if (refusal !== undefined) return refusal;
+    }
+    const addresses = (ni as Record<string, unknown>)['PrivateIpAddresses'];
+    if (!Array.isArray(addresses)) continue;
+    for (const [j, address] of addresses.entries()) {
+      if (address === null || typeof address !== 'object' || Array.isArray(address)) continue;
+      const refusal = configBooleanRefusal(address, 'Primary', `${path}.PrivateIpAddresses[${j}]`);
+      if (refusal !== undefined) return refusal;
+    }
   }
   return undefined;
 }

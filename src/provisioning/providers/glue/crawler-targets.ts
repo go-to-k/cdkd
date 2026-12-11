@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import type {
   CrawlerTargets,
   SchemaChangePolicy,
@@ -88,10 +89,8 @@ const SDK_DYNAMODB_TARGET_BOOLEAN_KEYS: readonly string[] = ['scanAll'];
 
 /** CFn booleans arrive as `true` / `false` or as the strings `"true"` / `"false"`. */
 function coerceBoolean(value: unknown): unknown {
-  if (typeof value === 'string') {
-    if (value === 'true') return true;
-    if (value === 'false') return false;
-  }
+  // go-to-k/cdkd#8016: in any case, as CloudFormation reads it (`'True'`).
+  if (typeof value === 'string') return coerceCfnBoolean(value) ?? value;
   return value;
 }
 

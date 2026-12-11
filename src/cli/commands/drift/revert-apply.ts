@@ -129,6 +129,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     const sentProperties = await convertReplayedScalars(outcome.resourceType, newProperties, [
       secrets,
     ]);
+    // go-to-k/cdkd#8016: the previous side converted as the desired side is.
+    const previousSent = await convertReplayedScalars(outcome.resourceType, revertPrevious, [
+      secrets,
+    ]);
     const updateResult = await withRetry(
       () =>
         provider.update(
@@ -136,7 +140,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           stateResource.physicalId,
           outcome.resourceType,
           sentProperties,
-          revertPrevious,
+          previousSent,
           // The desired bag here is `observedProperties ?? properties`
           // overlaid onto the AWS-current snapshot — an AWS READBACK, not
           // a template (issue #1732). Several `readCurrentState`

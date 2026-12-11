@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import {
   DescribeVpcAttributeCommand,
   DescribeVpcsCommand,
@@ -836,7 +837,8 @@ export async function readNetworkAclEntryCurrentState(
   if (parts.length < 3) return undefined;
   const aclId = parts[0]!;
   const ruleNumber = parseInt(parts[1]!, 10);
-  const egress = parts[2] === 'true';
+  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`).
+  const egress = coerceCfnBoolean(parts[2]) === true;
 
   const resp = await this.ec2Client.send(
     new DescribeNetworkAclsCommand({ NetworkAclIds: [aclId] })

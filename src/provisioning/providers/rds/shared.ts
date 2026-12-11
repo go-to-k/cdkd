@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import { slowCcOperationTimeoutMs } from '../../slow-cc-operation-timeouts.js';
 
 /**
@@ -17,15 +18,15 @@ export const RDS_DELETE_WAIT_MS = Math.max(
  * handler sends the template value. A Cloud Control-routed cluster or
  * instance is deleted through this provider, so a template keeping automated
  * backups with `false` keeps them. Only a boolean or its CFn string spelling
- * is sent; anything else leaves AWS's default (delete them).
+ * (any case) is sent; anything else leaves AWS's default (delete them).
  */
 export function deleteAutomatedBackupsInput(properties: Record<string, unknown> | undefined): {
   DeleteAutomatedBackups?: boolean;
 } {
-  const value = properties?.['DeleteAutomatedBackups'];
-  if (value === true || value === 'true') return { DeleteAutomatedBackups: true };
-  if (value === false || value === 'false') return { DeleteAutomatedBackups: false };
-  return {};
+  // go-to-k/cdkd#8016: in any case, as CloudFormation reads it: a record an
+  // older cdkd wrote as `'False'` keeps the backups, not AWS's default.
+  const value = coerceCfnBoolean(properties?.['DeleteAutomatedBackups']);
+  return value === undefined ? {} : { DeleteAutomatedBackups: value };
 }
 
 /**

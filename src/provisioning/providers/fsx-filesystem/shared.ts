@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import type { FileSystem } from '@aws-sdk/client-fsx';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -531,6 +532,7 @@ export const toNumber = (v: unknown): number | undefined =>
 
 export const toBoolean = (v: unknown): boolean | undefined => {
   if (v === undefined) return undefined;
-  if (typeof v === 'string') return v === 'true';
+  // go-to-k/cdkd#8016: `'True'` is `true`, as CloudFormation reads it.
+  if (typeof v === 'string') return coerceCfnBoolean(v) === true;
   return Boolean(v);
 };
