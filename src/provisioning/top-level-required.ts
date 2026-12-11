@@ -55,33 +55,6 @@ import {
 } from './top-level-required.generated.js';
 
 /**
- * The early-validation measurement (go-to-k/cdkd#8082, extending #7571's
- * 88-type run to the whole registry): per type, a CREATE change set of a
- * template declaring it with `Properties: {}` FAILED with
- * `Required property [X] not found` for each X of
- * `CFN_REFUSED_TOP_LEVEL_REQUIRED` (generated from
- * `tests/fixtures/cfn-top-level-required-measured.json`, written by
- * `scripts/measure-top-level-required.ts`). The change set is never executed,
- * so the whole population is measured in one run. Until #8082 the check read
- * only the 154 types with a schema fixture, so every other type, the Cloud
- * Control population included, reached AWS with the property missing: an
- * `AWS::ElasticLoadBalancingV2::ListenerRule` whose `Actions` was removed
- * deployed with exit 0 while AWS kept the old actions.
- *
- * A type whose change set did not name a property is not checked for it: a
- * schema's `required` list is not evidence CloudFormation enforces it (the
- * nested check measured two types where it did not; at the top level
- * #7571 measured, among others, Budgets Budget, CloudFormation Stack, EFS
- * AccessPoint, EMR InstanceFleetConfig, ELBv2 Listener + ListenerCertificate,
- * FSx FileSystem, GameLift GameServerGroup, RDS DBProxy + DBProxyTargetGroup
- * and WAFv2 WebACL passing the change set). A type a registry refresh adds,
- * or whose list a refresh changes, fails
- * `top-level-required-population.test.ts` until it is measured.
- *
- * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
- */
-
-/**
  * Types refused at EXECUTION rather than at the change set (us-east-1,
  * 2026-12-02): an UPDATE change set removing each listed property from a
  * deployed resource was created, but executing it failed in the handler
@@ -141,6 +114,38 @@ export const UNCHECKED_TOP_LEVEL_REQUIRED_TYPES: ReadonlyMap<string, string> = n
  * `resourceType`, sorted, or `undefined` when none: the change-set-measured
  * ones, plus the whole schema list of an execution-measured type, minus an
  * unchecked type.
+ *
+ * The early-validation measurement (go-to-k/cdkd#8082, extending #7571's
+ * 88-type run to the whole registry): per type, a CREATE change set of a
+ * template declaring it with `Properties: {}` FAILED with
+ * `Required property [X] not found` for each X of
+ * `CFN_REFUSED_TOP_LEVEL_REQUIRED` (generated from
+ * `tests/fixtures/cfn-top-level-required-measured.json`, written by
+ * `scripts/measure-top-level-required.ts`). The change set is never executed,
+ * so the whole population is measured in one run. Until #8082 the check read
+ * only the 154 types with a schema fixture, so every other type, the Cloud
+ * Control population included, reached AWS with the property missing: an
+ * `AWS::ElasticLoadBalancingV2::ListenerRule` whose `Actions` was removed
+ * deployed with exit 0 while AWS kept the old actions.
+ *
+ * A type whose change set did not name a property is not checked for it: a
+ * schema's `required` list is not evidence CloudFormation enforces it (the
+ * nested check measured two types where it did not; at the top level
+ * #7571 measured, among others, Budgets Budget, CloudFormation Stack, EFS
+ * AccessPoint, EMR InstanceFleetConfig, ELBv2 Listener + ListenerCertificate,
+ * FSx FileSystem, GameLift GameServerGroup, RDS DBProxy + DBProxyTargetGroup
+ * and WAFv2 WebACL passing the change set). A type a registry refresh adds,
+ * or whose list a refresh changes, fails
+ * `top-level-required-population.test.ts` until it is measured.
+ *
+ * One known gap from parity, kept on purpose: a template that also
+ * declares a type CloudFormation does not validate early has early
+ * validation turned off for the WHOLE template (measured 2026-12-11), so
+ * CloudFormation accepts such a mixed template up to the handler, which
+ * may tolerate the missing property (the ListenerRule handler does). cdkd
+ * refuses it regardless, since the property is still required.
+ *
+ * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function enforcedTopLevelRequired(resourceType: string): readonly string[] | undefined {
   if (UNCHECKED_TOP_LEVEL_REQUIRED_TYPES.has(resourceType)) return undefined;

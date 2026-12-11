@@ -113,6 +113,17 @@ describe('top-level required population (#8082)', () => {
     }
   });
 
+  it('records a non-required validation message only where reviewed (a reworded refusal would hide there)', () => {
+    const withOther = Object.entries(measured)
+      .filter(([, row]) => row.other !== undefined)
+      .map(([type, row]) => [type, row.other!.map((m) => m.split(':')[0])] as const);
+    // AWS Config resources need a configuration recorder before deployment.
+    expect(withOther).toEqual([['AWS::Config::ConfigRule', ['CONFIG_RECORDER_VALIDATION']]]);
+    for (const [, row] of Object.entries(measured)) {
+      for (const m of row.other ?? []) expect(m).not.toMatch(/required/i);
+    }
+  });
+
   it('gates exactly the refused properties, plus execution-measured types, minus reviewed exceptions', () => {
     for (const type of population.keys()) {
       const row = measured[type]!;

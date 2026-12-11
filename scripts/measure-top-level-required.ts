@@ -133,11 +133,16 @@ async function measureBatch(
   }
   let status: string | undefined;
   let reason = '';
+  const deadline = Date.now() + 5 * 60_000;
   for (;;) {
     const d = await cfn.send(new DescribeChangeSetCommand({ StackName: stackName, ChangeSetName: name }));
     status = d.Status;
     reason = d.StatusReason ?? '';
     if (status === 'FAILED' || status === 'CREATE_COMPLETE') break;
+    if (status !== 'CREATE_PENDING' && status !== 'CREATE_IN_PROGRESS') {
+      throw new Error(`change set ${name} reached ${status ?? 'no status'}: ${reason}`);
+    }
+    if (Date.now() > deadline) throw new Error(`change set ${name} still ${status} after 5 minutes`);
     await sleep(3000);
   }
   const events: OperationEvent[] = [];
@@ -200,13 +205,20 @@ async function main(): Promise<void> {
         }
         if (++done % 100 === 0) process.stderr.write(`measured ${done}/${population.length}\n`);
       }
+    } catch (err) {
+      queue.length = 0; // stop the other workers after their current type
+      throw err;
     } finally {
       await cfn.send(new DeleteStackCommand({ StackName: stackName })).catch((err: unknown) => {
         process.stderr.write(`DELETE ${stackName} by hand: ${(err as Error).message}\n`);
       });
     }
   };
-  await Promise.all(Array.from({ length: WORKERS }, (_, w) => worker(w)));
+  // allSettled, so every worker's `finally` deletes its stack shell before a
+  // failure ends the run.
+  const settled = await Promise.allSettled(Array.from({ length: WORKERS }, (_, w) => worker(w)));
+  const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
   if (Object.keys(types).length !== population.length) {
     throw new Error(`measured ${Object.keys(types).length} of ${population.length} types`);
   }
