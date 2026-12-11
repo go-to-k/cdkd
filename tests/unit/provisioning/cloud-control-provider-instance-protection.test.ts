@@ -35,6 +35,8 @@ vi.mock('../../../src/utils/logger.js', () => ({
   },
 }));
 
+import { TERMINATION_PROTECTION_MAX_ATTEMPTS } from '../../../src/provisioning/ec2-termination-protection.js';
+import { resetUnsettledDeleteBudgetsForTests } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
@@ -82,6 +84,7 @@ describe('CloudControlProvider delete: --remove-protection on a CC-API-routed EC
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetUnsettledDeleteBudgetsForTests();
     mockEc2Send.mockResolvedValue({});
     provider = new CloudControlProvider();
     // No real backoff waits.
@@ -108,6 +111,31 @@ describe('CloudControlProvider delete: --remove-protection on a CC-API-routed EC
       InstanceId: INSTANCE,
       DisableApiTermination: { Value: false },
     });
+  });
+
+  // go-to-k/cdkd#8063: a `NotStabilized` re-send does not spend the race budget.
+  it('NotStabilized re-sends leave the whole propagation-race budget', async () => {
+    let sent = 0;
+    const races = TERMINATION_PROTECTION_MAX_ATTEMPTS - 1;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+      const name = cmd.constructor.name;
+      if (name === 'DeleteResourceCommand') {
+        sent += 1;
+        return Promise.resolve({ ProgressEvent: { RequestToken: `tok-${sent}` } });
+      }
+      if (name === 'GetResourceRequestStatusCommand') {
+        const failed = (code: string | undefined, message: string) =>
+          Promise.resolve({
+            ProgressEvent: { OperationStatus: 'FAILED', ErrorCode: code, StatusMessage: message, TypeName: 'AWS::EC2::Instance', Identifier: INSTANCE },
+          });
+        if (sent <= 2) return failed('NotStabilized', 'Exceeded attempts to wait');
+        if (sent <= 2 + races) return failed(undefined, PROTECTION_MSG);
+        return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS' } });
+      }
+      return Promise.resolve({});
+    });
+    await provider.delete(INSTANCE, INSTANCE, 'AWS::EC2::Instance', undefined, { removeProtection: true });
+    expect(ccCallCount('DeleteResourceCommand')).toBe(2 + races + 1);
   });
 
   it('without --remove-protection: the protection failure surfaces immediately (no EC2 flip, no retry)', async () => {

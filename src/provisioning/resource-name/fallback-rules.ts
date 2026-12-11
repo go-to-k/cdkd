@@ -321,6 +321,35 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     legacy: { cloudControl: 'none' },
     notAdopted: true,
   },
+  // go-to-k/cdkd#8063: no SDK provider. The schemas leave `Name` optional, and
+  // the Cloud Control handler names an un-named one `random-<uuid>` on EACH
+  // invocation: the create's re-invocation re-sends it under the same client
+  // token with another name, and VPC Lattice refuses that ("The request uses
+  // the same client token as a previous, but non-identical request"; measured,
+  // ap-northeast-1, 2026-12-11: an `IP` target group in a VPC, 2 of 2 deploys,
+  // and a service with no properties, 1 direct create; other target group
+  // types were not measured). CloudFormation names one
+  // `<stack>-<logical id>-<random>`, lowercased. The schemas take 3-128 (target
+  // group) / 3-40 (service) characters of `[a-z0-9-]` with no leading,
+  // trailing or doubled `-`, which the generator emits, and refuse a name
+  // starting `tg-` / `svc-`. No `legacy`: every MEASURED un-named create
+  // failed. A legacy stack holding a handler-named one of an unmeasured shape
+  // keeps it: the name is filled on a create only, and the update path takes
+  // it back out. A service network, listener and
+  // rule create in one invocation (measured), so the handler still names them
+  // (tests/unit/provisioning/vpclattice-generated-name-8063.test.ts).
+  'AWS::VpcLattice::TargetGroup': {
+    nameProperty: 'Name',
+    options: { maxLength: 128, lowercase: true },
+    refusedPrefix: 'tg-',
+    notAdopted: true,
+  },
+  'AWS::VpcLattice::Service': {
+    nameProperty: 'Name',
+    options: { maxLength: 40, lowercase: true },
+    refusedPrefix: 'svc-',
+    notAdopted: true,
+  },
   // ...and the handler named these, which a legacy stack keeps.
   'AWS::Scheduler::Schedule': {
     nameProperty: 'Name',

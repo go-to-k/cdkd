@@ -52,6 +52,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
 
   it('finds every model and its cited files', () => {
     expect(models.map((p) => relative(SPECS, p)).sort()).toEqual([
+      'cc-delete-settle/CdkdCcDeleteSettle.tla',
       'create-settle/CdkdCreateSettle.tla',
       'dag/CdkdDag.tla',
       'delete-in-flight/CdkdDeleteInFlight.tla',
@@ -59,6 +60,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'journal/CdkdJournal.tla',
       'lock/CdkdLock.tla',
       'observed-restore/CdkdObservedRestore.tla',
+      'remnant-settle/CdkdRemnantSettle.tla',
       'rollback-order/CdkdRollbackOrder.tla',
       'segments/CdkdSegments.tla',
       'traits/CdkdTraits.tla',

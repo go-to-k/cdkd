@@ -46,6 +46,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
+import { resetUnsettledDeleteBudgetsForTests } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   ccProtectionProperty,
@@ -88,6 +89,8 @@ interface Script {
   reEnableNoToken?: boolean;
   /** The delete's handler outcome; `conflict` rejects the `DeleteResource` send itself. */
   del?: 'SUCCESS' | { failed: string; code?: string } | 'abandon' | 'conflict';
+  /** Successive deletes' handler outcomes (the last repeats), in place of `del`. */
+  delSeq?: ('SUCCESS' | { failed: string; code?: string })[];
   /** The re-enable's handler outcome. */
   reEnable?: 'SUCCESS' | { failed: string; code?: string };
 }
@@ -98,6 +101,7 @@ function patchOf(cmd: Cmd): { path: string; value: unknown } {
 
 function script(type: string, s: Script): void {
   const entry = ccProtectionProperty(type)!;
+  let delSent = 0;
   ccSend.mockImplementation(async (cmd: Cmd) => {
     const name = cmd.constructor.name;
     if (name === 'GetResourceCommand') {
@@ -118,12 +122,18 @@ function script(type: string, s: Script): void {
         e.name = 'ResourceConflictException';
         throw e;
       }
+      if (s.delSeq !== undefined) {
+        delSent++;
+        return { ProgressEvent: { RequestToken: `tok-del-${delSent}` } };
+      }
       return { ProgressEvent: { RequestToken: 'tok-del' } };
     }
     if (name === 'GetResourceRequestStatusCommand') {
       const token = cmd.input['RequestToken'];
-      const outcome =
-        token === 'tok-del'
+      const seq = /^tok-del-(\d+)$/.exec(String(token));
+      const outcome = seq
+        ? s.delSeq![Math.min(Number(seq[1]), s.delSeq!.length) - 1]!
+        : token === 'tok-del'
           ? (s.del ?? 'SUCCESS')
           : token === 'tok-on'
             ? (s.reEnable ?? 'SUCCESS')
@@ -179,6 +189,7 @@ const del = (
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetUnsettledDeleteBudgetsForTests();
   ccSend.mockReset();
   ec2Send.mockReset();
   ec2Region.value = 'us-east-1';
@@ -294,6 +305,25 @@ describe('Cloud Control registry types: --remove-protection compensation (issue 
     await expect(del(newProvider(), DSQL)).rejects.toThrow('did not stabilize');
     expect(updates(DSQL, 'on')).toHaveLength(0);
     expect(childLogger.error).not.toHaveBeenCalled();
+  });
+
+  // go-to-k/cdkd#8063: the re-sent delete may be refused BY the delete the
+  // first one started ("Invalid resource status ... DELETE_IN_PROGRESS").
+  it('does not compensate a refusal after a re-sent NotStabilized delete', async () => {
+    script(DSQL, {
+      observe: true,
+      delSeq: [
+        { failed: 'Exceeded attempts to wait', code: 'NotStabilized' },
+        { failed: 'Invalid resource status for this operation, status: DELETING', code: 'InvalidRequest' },
+      ],
+    });
+    await expect(del(newProvider(), DSQL)).rejects.toThrow('Invalid resource status');
+    expect(names().filter((n) => n === 'DeleteResourceCommand')).toHaveLength(2);
+    expect(updates(DSQL, 'on')).toHaveLength(0);
+    // The latch reaches the warning: the guard may be left off, so it says so.
+    expect(childLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`cannot tell whether AWS had started deleting ${ID}`)
+    );
   });
 
   it('does not compensate a delete FAILED with an AMBIGUOUS handler code, and SAYS so with the commands', async () => {

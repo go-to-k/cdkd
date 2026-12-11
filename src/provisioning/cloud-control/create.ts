@@ -2,11 +2,15 @@ import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { CreateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { displaySafe } from '../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { maskDeep, maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { getTopLevelDeployAttributeNames } from '../read-only-properties.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
-import type { CreateContext, ResourceCreateResult } from '../../types/resource.js';
+import type {
+  CreateContext,
+  ResourceCreateResult,
+  ResourceDeleteResult,
+} from '../../types/resource.js';
 import {
   stringifyJsonProperties,
   stripNullValues,
@@ -23,6 +27,12 @@ import {
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
+import {
+  isSettlingDeleteRefusal,
+  isUnsettledDeleteFailure,
+  sleepUnlessInterrupted,
+} from './handler-settle.js';
+import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 
 /**
@@ -259,9 +269,13 @@ export async function cleanupFailedCreateRemnant(
   try {
     // Reuse the provider's own delete: it polls the async operation to
     // completion and already treats NotFound as idempotent success.
-    const cleanupResult = await this.delete(logicalId, error.physicalId, resourceType, undefined, {
-      maskSecrets: mask,
-    });
+    const cleanupResult = await deleteRemnantOnceSettled.call(
+      this,
+      logicalId,
+      error.physicalId,
+      resourceType,
+      mask
+    );
     // Issue #1778 confirmed the ACCOUNTING half of "the result is
     // uninteresting here": this is a CREATE path, so nothing it returns
     // reaches the destroy runner's deleted/skipped counters, and the only
@@ -390,5 +404,77 @@ export async function cleanupFailedCreateRemnant(
       `Failed to delete the remnant ${error.physicalId} left by the failed CREATE of ${logicalId} ` +
         `(a retry may fail with AlreadyExists until it is removed manually): ${displaySafe(message)}`
     );
+  }
+}
+
+/**
+ * How long the remnant delete waits before each re-send after the handler
+ * refused it (go-to-k/cdkd#8063): 60 s in all.
+ *
+ * A create handler can report FAILED while the resource it materialized is
+ * still in its OWN create (`AWS::VpcLattice::TargetGroup` read
+ * `CREATE_IN_PROGRESS` 15 s after it was created, measured), and the
+ * service refuses a delete until it leaves that state ("Invalid resource
+ * status for this operation ... status: CREATE_IN_PROGRESS"). Sent once, the
+ * delete left the remnant in AWS and out of state, so the rollback could not
+ * delete what it sits in (its VPC: `DependencyViolation`).
+ *
+ * Every service spells that refusal its own way, so the re-send is keyed on
+ * WHO refused (the handler's verdict on this delete), not on the wording: a
+ * refusal that does not clear only costs this bounded wait before the same
+ * warning as before. How long a remnant stays in its own create is NOT
+ * measured beyond that 15 s, so the 60 s is a bound on the cost, not a
+ * proof that every remnant settles inside it. A create error the engine
+ * retries pays it once per attempt.
+ */
+export const REMNANT_DELETE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
+
+/**
+ * Delete a failed create's remnant, re-sending the delete on the
+ * {@link REMNANT_DELETE_RETRY_DELAYS_MS} schedule while the handler refuses
+ * it with a code that can mean "not settled yet" ({@link isSettlingDeleteRefusal},
+ * go-to-k/cdkd#8063). A not-found refusal is not re-sent: the remnant is
+ * gone, and the caller reports it so. A Ctrl-C ends the waits. The last
+ * refusal is thrown.
+ */
+async function deleteRemnantOnceSettled(
+  this: CloudControlProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  mask: MaskerFn
+): Promise<void | ResourceDeleteResult> {
+  const watch = startInterruptWatch(`The remnant delete of ${logicalId}`);
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.delete(logicalId, physicalId, resourceType, undefined, {
+          maskSecrets: mask,
+        });
+      } catch (deleteError) {
+        const delay = REMNANT_DELETE_RETRY_DELAYS_MS[attempt];
+        if (
+          delay === undefined ||
+          !isSettlingDeleteRefusal(deleteError) ||
+          // `delete()` already re-sent it for its whole window: one more round
+          // here would nest that window inside this schedule.
+          isUnsettledDeleteFailure(deleteError) ||
+          isNotFoundMessage(describeAwsFailure(deleteError).detail)
+        ) {
+          throw deleteError;
+        }
+        this.logger.info(
+          safeMsg`The remnant ${physicalId} left by the failed CREATE of ${logicalId} refused its delete ` +
+            safeMsg`(it may still be settling from its create); retrying in ${delay / 1000}s ` +
+            safeMsg`(${attempt + 1}/${REMNANT_DELETE_RETRY_DELAYS_MS.length}): ${describeAwsFailure(deleteError).detail}`
+        );
+        // A Ctrl-C ends the waits: the last refusal takes the caller's warning.
+        if (!(await sleepUnlessInterrupted((ms) => this.sleep(ms), delay, watch))) {
+          throw deleteError;
+        }
+      }
+    }
+  } finally {
+    watch.dispose();
   }
 }

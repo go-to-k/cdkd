@@ -2216,6 +2216,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -2569,6 +2570,9 @@
         "vpc-nat-gateway": [
           "l2"
         ],
+        "vpclattice-default-name": [
+          "l2"
+        ],
         "wait-condition-ec2-signal": [
           "l2"
         ]
@@ -2685,6 +2689,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -3015,6 +3020,9 @@
           "l2",
           "literal"
         ],
+        "vpclattice-default-name": [
+          "l2"
+        ],
         "wait-condition-ec2-signal": [
           "l2"
         ]
@@ -3183,6 +3191,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -3528,6 +3537,9 @@
         "vpc-nat-gateway": [
           "l2"
         ],
+        "vpclattice-default-name": [
+          "l2"
+        ],
         "wait-condition-ec2-signal": [
           "l2"
         ]
@@ -3650,6 +3662,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -3998,6 +4011,9 @@
           "l2"
         ],
         "vpc-nat-gateway": [
+          "l2"
+        ],
+        "vpclattice-default-name": [
           "l2"
         ],
         "wait-condition-ec2-signal": [
@@ -4503,6 +4519,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -4910,6 +4927,9 @@
         "vpc-nat-gateway": [
           "l2"
         ],
+        "vpclattice-default-name": [
+          "l2"
+        ],
         "wait-condition-ec2-signal": [
           "l2"
         ]
@@ -5047,6 +5067,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -5381,6 +5402,9 @@
         "vpc-nat-gateway": [
           "l2"
         ],
+        "vpclattice-default-name": [
+          "l2"
+        ],
         "wait-condition-ec2-signal": [
           "l2"
         ]
@@ -5527,6 +5551,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "vpclattice-vpc-association-sg",
         "wait-condition-ec2-signal"
       ],
@@ -5979,6 +6004,9 @@
         "vpc-nat-gateway": [
           "l2"
         ],
+        "vpclattice-default-name": [
+          "l2"
+        ],
         "vpclattice-vpc-association-sg": [
           "l1"
         ],
@@ -6121,6 +6149,7 @@
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
+        "vpclattice-default-name",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -6473,6 +6502,9 @@
           "l2"
         ],
         "vpc-nat-gateway": [
+          "l2"
+        ],
+        "vpclattice-default-name": [
           "l2"
         ],
         "wait-condition-ec2-signal": [
@@ -13925,6 +13957,7 @@
     "AWS::VpcLattice::Rule",
     "AWS::VpcLattice::Service",
     "AWS::VpcLattice::ServiceNetworkVpcAssociation",
+    "AWS::VpcLattice::TargetGroup",
     "AWS::WAFv2::IPSet",
     "AWS::WAFv2::RegexPatternSet",
     "AWS::WAFv2::RuleGroup",

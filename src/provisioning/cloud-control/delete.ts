@@ -50,6 +50,15 @@ import {
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { CloudControlOperationFailedError } from './shared.js';
+import {
+  UNSETTLED_DELETE_DELAY_MS,
+  UNSETTLED_DELETE_RESENDS,
+  forgetUnsettledDeleteBudget,
+  isUnsettledDeleteFailure,
+  regionOrUndefined,
+  takeUnsettledDeleteResend,
+  waitUnlessInterrupted,
+} from './handler-settle.js';
 import { clientCertificateRefusal } from './apigw-stage-referent.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { getAccountInfo } from '../../deployment/intrinsic-function-resolver.js';
@@ -625,6 +634,7 @@ export async function deleteThroughCloudControl(
   let ipamReleased = false;
   let ipamRechecks = 0;
   let stageDetached = false;
+  let unsettledResends = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
@@ -707,7 +717,10 @@ export async function deleteThroughCloudControl(
       // outage, a throttle) must not erase that an earlier attempt may still
       // be deleting, or a later conflict with that delete would read as a
       // refusal and be compensated.
-      if (flip !== undefined) flip.deleteAccepted = false;
+      // go-to-k/cdkd#8063: never after a re-sent `NotStabilized` delete. That
+      // delete was accepted and may still be running, so a later refusal
+      // (even one naming its DELETE_IN_PROGRESS) must not be compensated.
+      if (flip !== undefined && unsettledResends === 0) flip.deleteAccepted = false;
 
       this.logger.debug(
         `Delete request submitted for ${logicalId}, token: ${deleteResponse.ProgressEvent.RequestToken}`
@@ -722,6 +735,7 @@ export async function deleteThroughCloudControl(
       );
 
       this.logger.debug(`Deleted resource ${logicalId}`);
+      forgetUnsettledDeleteBudget(resourceType, physicalId);
       return withIndeterminateGuard(undefined, indeterminateGuard);
     } catch (error) {
       // Issue #2204: a delete that may already be running must not have its
@@ -771,15 +785,16 @@ export async function deleteThroughCloudControl(
         // a `NotFound` delete is exactly the sequence a DENIED probe produces
         // when the name really does denote something elsewhere, so this is
         // the LAST place to drop the record.
+        forgetUnsettledDeleteBudget(resourceType, physicalId);
         return withIndeterminateGuard(undefined, indeterminateGuard);
       }
       if (
         protectedEc2 !== undefined &&
         isTerminationProtectionPropagationError(err.message ?? '') &&
-        attempt < maxAttempts
+        attempt - unsettledResends < maxAttempts
       ) {
         this.logger.debug(
-          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${attempt}/${maxAttempts}); re-flipping and retrying`
+          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${attempt - unsettledResends}/${maxAttempts}); re-flipping and retrying`
         );
         await reDisableInstanceApiTermination(
           protectedEc2.client,
@@ -788,7 +803,8 @@ export async function deleteThroughCloudControl(
           protectedEc2.observedOn,
           this.logger
         );
-        await this.sleep(3000 * attempt);
+        // go-to-k/cdkd#8063: a `NotStabilized` re-send is not a race attempt.
+        await this.sleep(3000 * (attempt - unsettledResends));
         continue;
       }
       // go-to-k/cdkd#5975: the pool refuses to deprovision this CIDR while a
@@ -831,6 +847,25 @@ export async function deleteThroughCloudControl(
       if (stageRefusal === 'retry') {
         stageDetached = true;
         continue;
+      }
+      // go-to-k/cdkd#8063: the handler accepted the delete, then gave up
+      // waiting for it (`isUnsettledDeleteFailure`); send it again.
+      const unsettledRegion =
+        isUnsettledDeleteFailure(error) && unsettledResends < UNSETTLED_DELETE_RESENDS
+          ? await regionOrUndefined(this.cloudControlClient)
+          : undefined;
+      if (
+        unsettledRegion !== undefined &&
+        takeUnsettledDeleteResend(resourceType, physicalId, unsettledRegion)
+      ) {
+        unsettledResends++;
+        this.logger.info(
+          safeMsg`The delete of ${logicalId} was accepted but not confirmed (${err.message ?? ''}); ` +
+            safeMsg`sending it again in ${UNSETTLED_DELETE_DELAY_MS / 1000}s (${unsettledResends}/${UNSETTLED_DELETE_RESENDS})`
+        );
+        const sleep = (ms: number): Promise<void> => this.sleep(ms);
+        const what = `The re-sent delete of ${logicalId}`;
+        if (await waitUnlessInterrupted(sleep, UNSETTLED_DELETE_DELAY_MS, what)) continue;
       }
       // Issue #5225: what this arm kept must not be dropped one level up by
       // the engine's or the destroy runner's substring classifiers.

@@ -135,6 +135,8 @@ describe('CloudControlProvider create()/delete()/errors withhold a secret-derive
         StatusMessage: `Filter ${DERIVED} could not be stabilized`,
       });
       const provider = new CloudControlProvider();
+      // The refused remnant delete is re-sent on a schedule (go-to-k/cdkd#8063).
+      vi.spyOn(provider as unknown as { sleep: () => Promise<void> }, 'sleep').mockResolvedValue();
       const error = await caught(provider.create('MyFilter', TYPE, desired, context()));
 
       expect(error.message).toContain('CREATE failed for MyFilter');

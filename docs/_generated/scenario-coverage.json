@@ -3873,6 +3873,11 @@
       ]
     },
     {
+      "name": "vpclattice-default-name",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "vpclattice-rule-update",
       "annotated": false,
       "scenarios": []
@@ -5106,6 +5111,7 @@
     "termination-protection",
     "unrecognized-key-autoroute",
     "update-deleted-outside",
+    "vpclattice-default-name",
     "vpclattice-rule-update",
     "vpclattice-vpc-association-sg",
     "wafv2-sets-update",
