@@ -3045,6 +3045,7 @@
         "tags-propagation",
         "throttle-wide-dag",
         "vpc-nat-gateway",
+        "vpclattice-rule-update",
         "wafv2"
       ]
     },

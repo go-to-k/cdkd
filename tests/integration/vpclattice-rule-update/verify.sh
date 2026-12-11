@@ -17,8 +17,8 @@
 #      the Cloud Control route, AWS reports priority 20, and the premise holds:
 #      the Cloud Control read model carries `Match.HttpMatch.HeaderMatches: []`.
 #   2. UPDATE (CDKD_TEST_UPDATE=true: priority 25, nothing else). Assert the
-#      priority reached AWS and the rule was not replaced (same ARN, same
-#      creation time).
+#      retry fired (the --verbose line), the priority reached AWS and the rule
+#      was not replaced (same ARN, same creation time).
 #   3. Change the priority out of band (30). Assert `cdkd drift` reports the
 #      rule, then `cdkd drift --revert` restores 25, replaces nothing, and a
 #      second drift no longer reports it.
@@ -200,6 +200,15 @@ assert_empty_header_matches_premise() { # $1 = phase label
   echo "    premise $1: the Cloud Control read model carries Match.HttpMatch.HeaderMatches: []"
 }
 
+# The retry must have fired: a pass without it means AWS no longer refuses the
+# read-back `[]` (or another guard pre-empted it), and this fixture no longer
+# exercises go-to-k/cdkd#8033.
+assert_retry_fired() { # $1 = phase label, $2 = the --verbose log
+  grep -qF 'Match.HttpMatch.HeaderMatches (list); re-sending it with those members removed' "$2" ||
+    { echo "FAIL: premise gone $1: cdkd's empty-member retry did not fire for the rule, so this fixture no longer exercises go-to-k/cdkd#8033" >&2; exit 1; }
+  echo "    the empty-member retry fired $1"
+}
+
 # --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy (a service, an HTTP listener and a rule at priority 20 without headerMatches)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -222,7 +231,11 @@ assert_empty_header_matches_premise "after the create"
 
 # --- Phase 2: priority-only UPDATE through Cloud Control --------------------
 echo "==> Phase 2: update (priority 25, Match untouched)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+UPDATE_RC=0
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${WORK_DIR}/update.log" 2>&1 || UPDATE_RC=$?
+grep -vF 'DEBUG' "${WORK_DIR}/update.log" || true
+[ "${UPDATE_RC}" -eq 0 ] || { grep -F 'headerMatches' "${WORK_DIR}/update.log" || true; echo "FAIL: the priority-only update failed with exit ${UPDATE_RC} (go-to-k/cdkd#8033)" >&2; exit 1; }
+assert_retry_fired "on the update" "${WORK_DIR}/update.log"
 
 [ "$(rule_field priority)" = "25" ] ||
   { echo "FAIL: rule priority after the update '$(rule_field priority)', expected 25 (go-to-k/cdkd#8033)" >&2; exit 1; }
@@ -257,12 +270,13 @@ grep -qF "~ ${RULE_LOGICAL} (AWS::VpcLattice::Rule)" "${WORK_DIR}/drift.log" ||
 echo "    drift reports the rule drifted"
 
 REVERT_RC=0
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes >"${WORK_DIR}/revert.log" 2>&1 || REVERT_RC=$?
-cat "${WORK_DIR}/revert.log"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes --verbose >"${WORK_DIR}/revert.log" 2>&1 || REVERT_RC=$?
+grep -vF 'DEBUG' "${WORK_DIR}/revert.log" || true
 # Identity first: a revert that replaced the rule would carry priority 25 too.
 [ "$(rule_field arn)" = "${RULE_ARN}" ] && [ "$(rule_field createdAt)" = "${RULE_CREATED}" ] ||
   { echo "FAIL: drift --revert replaced the rule (ARN or creation time changed)" >&2; exit 1; }
-[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: cdkd drift --revert failed with exit ${REVERT_RC} (go-to-k/cdkd#8033)" >&2; exit 1; }
+[ "${REVERT_RC}" -eq 0 ] || { grep -F 'headerMatches' "${WORK_DIR}/revert.log" || true; echo "FAIL: cdkd drift --revert failed with exit ${REVERT_RC} (go-to-k/cdkd#8033)" >&2; exit 1; }
+assert_retry_fired "on the revert" "${WORK_DIR}/revert.log"
 [ "$(rule_field priority)" = "25" ] ||
   { echo "FAIL: drift --revert left priority '$(rule_field priority)', expected 25 (go-to-k/cdkd#8033)" >&2; exit 1; }
 
