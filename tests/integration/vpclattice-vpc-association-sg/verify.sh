@@ -24,7 +24,11 @@
 #      the state record holds [sg]; then that a deploy of the template without
 #      security groups is refused (#8037). Repeat with `--no-rollback` and
 #      `cdkd rollback`.
-#   4. Destroy, assert the association, service network, SG, VPC and state are gone.
+#   4. PrivateDnsEnabled declared (#8040): drop the association, re-add it with
+#      sg and PrivateDnsEnabled, then remove SecurityGroupIds. The deploy
+#      succeeds (CloudFormation completes it too), AWS keeps sg, and the
+#      record has no SecurityGroupIds.
+#   5. Destroy, assert the association, service network, SG, VPC and state are gone.
 #
 # Run via: /run-integ vpclattice-vpc-association-sg
 #         or: bash tests/integration/vpclattice-vpc-association-sg/verify.sh
@@ -359,6 +363,55 @@ fi
 assert_kept "cdkd rollback" "${RB_LOG}"
 rm -f "${RB_LOG}"
 
+# --- Phase 4: PrivateDnsEnabled declared (#8040) ------------------------------
+# CloudFormation completes a SecurityGroupIds removal beside a declared
+# PrivateDnsEnabled and AWS keeps the groups, so cdkd deploys it too: exit 0,
+# no refusal, AWS still holds sg, the record has no SecurityGroupIds.
+echo ""
+echo "==> Phase 4: drop the association, re-add it with SecurityGroupIds and PrivateDnsEnabled"
+CDKD_TEST_NO_ASSOC=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+env -u CDKD_TEST_REMOVAL CDKD_TEST_PRIVATE_DNS=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+STATE_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+ASSOC_ARN=$(physical_id_of "${STATE_BODY}" "SnVpc" "AWS::VpcLattice::ServiceNetworkVpcAssociation")
+[[ -n "${ASSOC_ARN}" ]] || { echo "FAIL: Phase 4: no association in state" >&2; exit 1; }
+DNS=$(aws vpc-lattice get-service-network-vpc-association --region "${AWS_REGION}" \
+  --service-network-vpc-association-identifier "${ASSOC_ARN}" --query 'privateDnsEnabled' --output text)
+GOT=$(live_sgs "${ASSOC_ARN}")
+if [[ "${DNS}" != "True" || "${GOT}" != "${SG_ID}" ]]; then
+  echo "FAIL: Phase 4: the association reads privateDnsEnabled='${DNS}', groups '${GOT}' (expected True, '${SG_ID}')" >&2
+  exit 1
+fi
+
+echo ""
+echo "==> Phase 4: remove SecurityGroupIds beside PrivateDnsEnabled -- deploys, AWS keeps the groups"
+DEPLOY_OUT="$(mktemp -t lattice-8040-dns.XXXXXX)"
+set +e
+CDKD_TEST_PRIVATE_DNS=true CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" >"${DEPLOY_OUT}" 2>&1
+DEPLOY_RC=$?
+set -e
+if [[ "${DEPLOY_RC}" != "0" ]]; then
+  # Sentinel: the #8037 refusal header means the condition did not lift it.
+  if grep -qF "a property removal cannot be applied" "${DEPLOY_OUT}"; then
+    echo "FAIL: Phase 4: the removal beside PrivateDnsEnabled was refused (#8040 condition not applied)" >&2
+  else
+    echo "FAIL: Phase 4: the deploy exited ${DEPLOY_RC}:" >&2
+  fi
+  tail -40 "${DEPLOY_OUT}" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_OUT}"
+GOT=$(live_sgs "${ASSOC_ARN}")
+if [[ "${GOT}" != "${SG_ID}" ]]; then
+  echo "FAIL: Phase 4: the association holds '${GOT}' after the removal; CloudFormation keeps '${SG_ID}'" >&2
+  exit 1
+fi
+REC=$(recorded_sgs | head -1)
+if [[ "${REC}" != "null" ]]; then
+  echo "FAIL: Phase 4: state records SecurityGroupIds ${REC} after the removal" >&2
+  exit 1
+fi
+echo "    deployed; AWS keeps ${SG_ID} as CloudFormation does; state records none (ok)"
+
 echo ""
 echo "==> Destroy"
 env -u CDKD_TEST_REMOVAL ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
@@ -380,4 +433,4 @@ echo "    association, service network, SG, VPC and state removed (ok)"
 
 trap - EXIT INT TERM
 echo ""
-echo "[verify] PASS -- vpclattice-vpc-association-sg (#8037: a SecurityGroupIds removal is refused before any AWS call; #8039: a rollback keeps and records them)"
+echo "[verify] PASS -- vpclattice-vpc-association-sg (#8037: a SecurityGroupIds removal is refused before any AWS call; #8039: a rollback keeps and records them; #8040: beside PrivateDnsEnabled it deploys and AWS keeps them)"

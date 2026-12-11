@@ -133,6 +133,31 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     );
   });
 
+  it('names only real top-level properties of the type as a row condition (#8040)', () => {
+    const known = (type: string): Set<string> =>
+      new Set([
+        ...Object.keys(scalarTypes[type] ?? {}),
+        ...firstSegments(unordered[type]),
+        ...firstSegments(secret[type]?.writeOnly),
+        ...topLevelOnly(createOnly[type]),
+      ]);
+    const conditioned = rows.filter(
+      ({ measurement }) =>
+        measurement.onlyWhileDeclared !== undefined || measurement.onlyWhileUndeclared !== undefined
+    );
+    // The four #8040 sibling-conditioned rows and the Lattice row (#8037).
+    expect(conditioned.length).toBeGreaterThanOrEqual(5);
+    const unknown = conditioned.flatMap(({ type, property, measurement }) =>
+      [...(measurement.onlyWhileDeclared ?? []), ...(measurement.onlyWhileUndeclared ?? [])]
+        .filter((sibling) => sibling === property || !known(type).has(sibling))
+        .map((sibling) => `${type} ${property}: ${sibling}`)
+    );
+    expect(unknown, 'a condition naming no property of the type never holds').toEqual([]);
+    for (const { measurement } of conditioned) {
+      expect(measurement.verdict).toBe('refuse-cfn-fails');
+    }
+  });
+
   it('holds every measured row inside the population', () => {
     const outside = rows
       .filter(({ type, property }) => population.get(type)?.has(property) !== true)
@@ -200,11 +225,17 @@ describe('Cloud Control top-level removal population (#8037)', () => {
 describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)', () => {
   const refusedRows = rows.filter((r) => r.measurement.verdict === 'refuse-cfn-fails');
 
+  // A row refused only beside a declared sibling is judged with that sibling recorded.
+  const siblingsOf = (type: string, property: string): Record<string, unknown> =>
+    Object.fromEntries(
+      (CC_TOP_LEVEL_REMOVALS.get(type)?.[property]?.onlyWhileDeclared ?? []).map((s) => [s, 's'])
+    );
+
   const record = (type: string, property: string, value: unknown): Record<string, ResourceState> => ({
     R: {
       physicalId: 'p',
       resourceType: type,
-      properties: { Kept: 'k', [property]: value },
+      properties: { Kept: 'k', ...siblingsOf(type, property), [property]: value },
       attributes: {},
       dependencies: [],
     } as ResourceState,
@@ -249,6 +280,34 @@ describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)',
       const removal = find(change(type, property, undefined));
       if (removal.length !== 1 || removal[0]!.property !== property) {
         wrong.push(`${type} ${property}: removal not refused`);
+      }
+      // A sibling-conditioned row is not refused once its condition fails.
+      const measurement = CC_TOP_LEVEL_REMOVALS.get(type)![property]!;
+      for (const sibling of measurement.onlyWhileDeclared ?? []) {
+        const gone = findCcTopLevelRemovalRefusals({
+          changes: change(type, property, undefined, {
+            propertyChanges: [
+              { path: property, oldValue: ['x'], newValue: undefined, requiresReplacement: false },
+              ...(measurement.onlyWhileDeclared ?? []).map((s) => ({
+                path: s,
+                oldValue: 's',
+                newValue: undefined,
+                requiresReplacement: false,
+              })),
+            ],
+          }),
+          stateResources: record(type, property, ['x']),
+        });
+        if (gone.length !== 0) wrong.push(`${type} ${property}: refused without ${sibling}`);
+      }
+      for (const sibling of measurement.onlyWhileUndeclared ?? []) {
+        const beside = findCcTopLevelRemovalRefusals({
+          changes: change(type, property, undefined),
+          stateResources: {
+            R: { ...record(type, property, ['x'])['R']!, properties: { [property]: ['x'], [sibling]: true } },
+          },
+        });
+        if (beside.length !== 0) wrong.push(`${type} ${property}: refused beside ${sibling}`);
       }
       if (find(change(type, property, ['y'])).length !== 0) wrong.push(`${type} ${property}: change refused`);
       for (const empty of [[], null, undefined]) {
@@ -365,6 +424,115 @@ describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)',
       },
     });
     expect(found.map((f) => f.property)).toEqual(['Refused']);
+  });
+
+  describe('a row refused only beside, or only without, a sibling (#8040)', () => {
+    const table = new Map([
+      [
+        'AWS::Test::Type',
+        {
+          WhileDeclared: {
+            verdict: 'refuse-cfn-fails' as const,
+            measuredOn: '2026-12-11',
+            evidence: '#1',
+            cause: 'c',
+            nextStep: 'n',
+            onlyWhileDeclared: ['A', 'B'],
+          },
+          WhileUndeclared: {
+            verdict: 'refuse-cfn-fails' as const,
+            measuredOn: '2026-12-11',
+            evidence: '#1',
+            cause: 'c',
+            nextStep: 'n',
+            onlyWhileUndeclared: ['A'],
+          },
+        },
+      ],
+    ]);
+    const find = (
+      property: string,
+      recorded: Record<string, unknown>,
+      siblingChanges: Array<{ path: string; newValue: unknown }> = []
+    ) =>
+      findCcTopLevelRemovalRefusals({
+        table,
+        changes: new Map([
+          [
+            'R',
+            {
+              logicalId: 'R',
+              changeType: 'UPDATE',
+              resourceType: 'AWS::Test::Type',
+              propertyChanges: [
+                { path: property, oldValue: 'x', newValue: undefined, requiresReplacement: false },
+                ...siblingChanges.map(({ path, newValue }) => ({
+                  path,
+                  oldValue: recorded[path],
+                  newValue,
+                  requiresReplacement: false,
+                })),
+              ],
+            },
+          ],
+        ]),
+        stateResources: {
+          R: {
+            physicalId: 'p',
+            resourceType: 'AWS::Test::Type',
+            properties: { [property]: 'x', ...recorded },
+            attributes: {},
+            dependencies: [],
+          } as ResourceState,
+        },
+      }).map((f) => f.property);
+
+    it('refuses an onlyWhileDeclared row while any listed sibling stays declared', () => {
+      expect(find('WhileDeclared', { A: 'a' })).toEqual(['WhileDeclared']);
+      expect(find('WhileDeclared', { B: 'b' })).toEqual(['WhileDeclared']);
+      expect(find('WhileDeclared', {}, [{ path: 'B', newValue: 'new' }])).toEqual(['WhileDeclared']);
+    });
+
+    it('does not refuse an onlyWhileDeclared row once every listed sibling goes too', () => {
+      expect(find('WhileDeclared', {})).toEqual([]);
+      expect(find('WhileDeclared', { Other: 'o' })).toEqual([]);
+      expect(
+        find('WhileDeclared', { A: 'a', B: 'b' }, [
+          { path: 'A', newValue: undefined },
+          { path: 'B', newValue: undefined },
+        ])
+      ).toEqual([]);
+      expect(find('WhileDeclared', { A: 'a' }, [{ path: 'A', newValue: undefined }])).toEqual([]);
+    });
+
+    it('refuses an onlyWhileUndeclared row only while the listed sibling is absent', () => {
+      expect(find('WhileUndeclared', {})).toEqual(['WhileUndeclared']);
+      expect(find('WhileUndeclared', { A: 'a' }, [{ path: 'A', newValue: undefined }])).toEqual([
+        'WhileUndeclared',
+      ]);
+      expect(find('WhileUndeclared', { A: true })).toEqual([]);
+      expect(find('WhileUndeclared', { A: false })).toEqual([]);
+      expect(find('WhileUndeclared', { A: null })).toEqual(['WhileUndeclared']);
+      expect(find('WhileUndeclared', {}, [{ path: 'A', newValue: true }])).toEqual([]);
+    });
+
+    it('keeps the Lattice association row (#8037) refused only without PrivateDnsEnabled', () => {
+      const lattice = (properties: Record<string, unknown>) =>
+        findCcTopLevelRemovalRefusals({
+          changes: change('AWS::VpcLattice::ServiceNetworkVpcAssociation', 'SecurityGroupIds', undefined),
+          stateResources: {
+            R: {
+              physicalId: 'p',
+              resourceType: 'AWS::VpcLattice::ServiceNetworkVpcAssociation',
+              properties: { SecurityGroupIds: ['sg'], ...properties },
+              attributes: {},
+              dependencies: [],
+            } as ResourceState,
+          },
+        });
+      expect(lattice({})).toHaveLength(1);
+      expect(lattice({ PrivateDnsEnabled: true })).toEqual([]);
+    });
   });
 
   it('never refuses a property with no refused row', () => {

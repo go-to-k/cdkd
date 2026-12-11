@@ -40,7 +40,7 @@
  * `cdkd drift --revert` never removes a top-level key: its desired side is
  * the AWS readback overlaid with the record.
  */
-import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 
@@ -58,6 +58,44 @@ export interface CcRemovalMeasurement {
   readonly cause?: string;
   /** For `refuse-cfn-fails`: what the user can do instead, for the refusal. */
   readonly nextStep?: string;
+  /**
+   * For `refuse-cfn-fails`: refused only while at least one of these sibling
+   * properties stays declared on this deploy. CloudFormation fails the removal
+   * only beside them, and accepts it when they go too.
+   */
+  readonly onlyWhileDeclared?: readonly string[];
+  /**
+   * For `refuse-cfn-fails`: refused only while none of these sibling
+   * properties is declared on this deploy. CloudFormation accepts the removal
+   * beside them.
+   *
+   * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+   */
+  readonly onlyWhileUndeclared?: readonly string[];
+}
+
+/** The live A/Bs of go-to-k/cdkd#8040's first batch. */
+const BATCH_1 = { measuredOn: '2026-12-11', evidence: '#8040' } as const;
+const RESET: CcRemovalMeasurement = { ...BATCH_1, verdict: 'reset' };
+const KEPT: CcRemovalMeasurement = { ...BATCH_1, verdict: 'kept-cfn-parity' };
+
+/**
+ * A required property of the registry schema, removed: CloudFormation rejects
+ * the template before the update (`AWS::EarlyValidation::PropertyValidation`)
+ * or fails it, and Cloud Control rejects the update ("Model validation failed
+ * (#: required key [X] not found)"). Measured per row in #8040.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+ */
+function requiredProperty(property: string): CcRemovalMeasurement {
+  return {
+    ...BATCH_1,
+    verdict: 'refuse-cfn-fails',
+    cause:
+      `${property} is a required property, so CloudFormation and Cloud Control both reject ` +
+      `the update`,
+    nextStep: `keep ${property} in the template`,
+  };
 }
 
 /**
@@ -68,20 +106,524 @@ export interface CcRemovalMeasurement {
 export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcRemovalMeasurement>>
-> = new Map([
+> = new Map<string, Readonly<Record<string, CcRemovalMeasurement>>>([
+  [
+    'AWS::ApiGateway::ApiKey',
+    {
+      CustomerId: KEPT,
+      Description: KEPT,
+      Enabled: KEPT,
+      StageKeys: RESET,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::ApiGateway::GatewayResponse',
+    {
+      StatusCode: RESET,
+    },
+  ],
+  [
+    'AWS::ApiGateway::Model',
+    {
+      Description: RESET,
+    },
+  ],
+  [
+    'AWS::ApiGateway::RequestValidator',
+    {
+      ValidateRequestBody: RESET,
+      ValidateRequestParameters: RESET,
+    },
+  ],
+  [
+    'AWS::ApiGateway::UsagePlan',
+    {
+      ApiStages: RESET,
+      Description: KEPT,
+      Quota: RESET,
+      Tags: RESET,
+      Throttle: RESET,
+      UsagePlanName: KEPT,
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Deployment',
+    {
+      Description: KEPT,
+      StageName: KEPT,
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Model',
+    {
+      ContentType: KEPT,
+      Description: KEPT,
+      Name: requiredProperty('Name'),
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::RouteResponse',
+    {
+      ModelSelectionExpression: KEPT,
+      RouteResponseKey: requiredProperty('RouteResponseKey'),
+    },
+  ],
+  [
+    'AWS::ApplicationAutoScaling::ScalableTarget',
+    {
+      MaxCapacity: requiredProperty('MaxCapacity'),
+      MinCapacity: requiredProperty('MinCapacity'),
+      ScheduledActions: RESET,
+      SuspendedState: KEPT,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::ApplicationAutoScaling::ScalingPolicy',
+    {
+      PolicyType: requiredProperty('PolicyType'),
+      StepScalingPolicyConfiguration: KEPT,
+      TargetTrackingScalingPolicyConfiguration: KEPT,
+    },
+  ],
+  [
+    'AWS::AutoScaling::LifecycleHook',
+    {
+      DefaultResult: KEPT,
+      HeartbeatTimeout: KEPT,
+      LifecycleTransition: requiredProperty('LifecycleTransition'),
+      NotificationMetadata: KEPT,
+      NotificationTargetARN: KEPT,
+      RoleARN: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        onlyWhileDeclared: ['NotificationTargetARN'],
+        cause:
+          "a lifecycle hook with a notification target needs a role to publish with; Cloud Control and CloudFormation both fail this update (\"'RoleARN' parameter required when 'NotificationTargetARN' parameter is specified\")",
+        nextStep: 'remove NotificationTargetARN together with RoleARN, or keep it',
+      },
+    },
+  ],
+  [
+    'AWS::AutoScaling::ScalingPolicy',
+    {
+      Cooldown: RESET,
+      EstimatedInstanceWarmup: RESET,
+      MetricAggregationType: RESET,
+      MinAdjustmentMagnitude: RESET,
+    },
+  ],
+  [
+    'AWS::AutoScaling::ScheduledAction',
+    {
+      DesiredCapacity: RESET,
+      EndTime: RESET,
+      MaxSize: RESET,
+      MinSize: RESET,
+      Recurrence: RESET,
+      StartTime: RESET,
+      TimeZone: RESET,
+    },
+  ],
+  [
+    'AWS::AutoScaling::WarmPool',
+    {
+      InstanceReusePolicy: KEPT,
+      MaxGroupPreparedCapacity: RESET,
+      MinSize: RESET,
+      PoolState: RESET,
+    },
+  ],
+  [
+    'AWS::CloudFront::CachePolicy',
+    {
+      CachePolicyConfig: requiredProperty('CachePolicyConfig'),
+    },
+  ],
+  [
+    'AWS::CloudFront::Function',
+    {
+      AutoPublish: KEPT,
+      FunctionCode: requiredProperty('FunctionCode'),
+      FunctionConfig: requiredProperty('FunctionConfig'),
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::CloudFront::KeyGroup',
+    {
+      KeyGroupConfig: requiredProperty('KeyGroupConfig'),
+    },
+  ],
+  [
+    'AWS::CloudFront::KeyValueStore',
+    {
+      Comment: RESET,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::CloudFront::OriginRequestPolicy',
+    {
+      OriginRequestPolicyConfig: requiredProperty('OriginRequestPolicyConfig'),
+    },
+  ],
+  [
+    'AWS::CloudFront::PublicKey',
+    {
+      PublicKeyConfig: requiredProperty('PublicKeyConfig'),
+    },
+  ],
+  [
+    'AWS::CloudFront::RealtimeLogConfig',
+    {
+      EndPoints: requiredProperty('EndPoints'),
+      Fields: requiredProperty('Fields'),
+      SamplingRate: requiredProperty('SamplingRate'),
+    },
+  ],
+  [
+    'AWS::CloudFront::ResponseHeadersPolicy',
+    {
+      ResponseHeadersPolicyConfig: requiredProperty('ResponseHeadersPolicyConfig'),
+    },
+  ],
+  [
+    'AWS::CloudWatch::CompositeAlarm',
+    {
+      ActionConfiguration: RESET,
+      ActionsEnabled: RESET,
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+      ActionsSuppressor: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        onlyWhileDeclared: ['ActionsSuppressorWaitPeriod', 'ActionsSuppressorExtensionPeriod'],
+        cause:
+          'the suppressor\'s wait and extension periods need a suppressor alarm; CloudFormation fails this update ("ActionsSuppressorWaitPeriod requires an ActionSuppressor")',
+        nextStep:
+          'remove ActionsSuppressorWaitPeriod and ActionsSuppressorExtensionPeriod together with ActionsSuppressor, or keep it',
+      },
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+      ActionsSuppressorExtensionPeriod: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        onlyWhileDeclared: ['ActionsSuppressor'],
+        cause:
+          'a composite alarm with an actions suppressor needs its extension period; CloudFormation fails this update ("ActionsSuppressorExtensionPeriod must not be null")',
+        nextStep:
+          'remove ActionsSuppressor, ActionsSuppressorWaitPeriod and ActionsSuppressorExtensionPeriod together, or keep it',
+      },
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+      ActionsSuppressorWaitPeriod: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        onlyWhileDeclared: ['ActionsSuppressor'],
+        cause:
+          'a composite alarm with an actions suppressor needs its wait period; CloudFormation fails this update ("ActionsSuppressorWaitPeriod must not be null")',
+        nextStep:
+          'remove ActionsSuppressor, ActionsSuppressorWaitPeriod and ActionsSuppressorExtensionPeriod together, or keep it',
+      },
+      AlarmActions: RESET,
+      AlarmDescription: RESET,
+      AlarmRule: requiredProperty('AlarmRule'),
+      InsufficientDataActions: RESET,
+      OKActions: RESET,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::CloudWatch::Dashboard',
+    {
+      DashboardBody: requiredProperty('DashboardBody'),
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::Cognito::IdentityPool',
+    {
+      AllowClassicFlow: KEPT,
+      AllowUnauthenticatedIdentities: requiredProperty('AllowUnauthenticatedIdentities'),
+      CognitoIdentityProviders: RESET,
+      DeveloperProviderName: KEPT,
+      IdentityPoolName: KEPT,
+      IdentityPoolTags: RESET,
+      OpenIdConnectProviderARNs: RESET,
+      SamlProviderARNs: KEPT,
+    },
+  ],
+  [
+    'AWS::Cognito::IdentityPoolRoleAttachment',
+    {
+      RoleMappings: RESET,
+    },
+  ],
+  [
+    'AWS::Cognito::UserPoolClient',
+    {
+      AccessTokenValidity: KEPT,
+      AllowedOAuthFlowsUserPoolClient: RESET,
+      AnalyticsConfiguration: RESET,
+      AuthSessionValidity: KEPT,
+      ClientName: KEPT,
+      DefaultRedirectURI: RESET,
+      EnablePropagateAdditionalUserContextData: KEPT,
+      EnableTokenRevocation: KEPT,
+      ExplicitAuthFlows: RESET,
+      IdTokenValidity: KEPT,
+      LogoutURLs: RESET,
+      PreventUserExistenceErrors: KEPT,
+      ReadAttributes: RESET,
+      RefreshTokenRotation: KEPT,
+      RefreshTokenValidity: KEPT,
+      SupportedIdentityProviders: RESET,
+      TokenValidityUnits: KEPT,
+      WriteAttributes: RESET,
+    },
+  ],
+  [
+    'AWS::Cognito::UserPoolDomain',
+    {
+      ManagedLoginVersion: KEPT,
+    },
+  ],
+  [
+    'AWS::Cognito::UserPoolGroup',
+    {
+      Description: KEPT,
+      Precedence: KEPT,
+      RoleArn: KEPT,
+    },
+  ],
+  [
+    'AWS::Cognito::UserPoolResourceServer',
+    {
+      Name: requiredProperty('Name'),
+      Scopes: RESET,
+    },
+  ],
+  [
+    'AWS::EC2::CustomerGateway',
+    {
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::EC2::EgressOnlyInternetGateway',
+    {
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::EC2::FlowLog',
+    {
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::EC2::LaunchTemplate',
+    {
+      LaunchTemplateData: requiredProperty('LaunchTemplateData'),
+      TagSpecifications: KEPT,
+      VersionDescription: RESET,
+    },
+  ],
+  [
+    'AWS::EC2::PrefixList',
+    {
+      AddressFamily: requiredProperty('AddressFamily'),
+      Entries: RESET,
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+      MaxEntries: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        cause:
+          'a prefix list\'s maximum entries cannot be unset; CloudFormation fails this update ("MaxEntries not updated.") and its rollback fails too',
+        nextStep: 'keep MaxEntries in the template',
+      },
+      PrefixListName: requiredProperty('PrefixListName'),
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::EC2::SecurityGroupEgress',
+    {
+      Description: RESET,
+    },
+  ],
+  [
+    'AWS::EC2::VPNGateway',
+    {
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::Events::ApiDestination',
+    {
+      ConnectionArn: requiredProperty('ConnectionArn'),
+      Description: KEPT,
+      HttpMethod: requiredProperty('HttpMethod'),
+      InvocationEndpoint: requiredProperty('InvocationEndpoint'),
+      InvocationRateLimitPerSecond: KEPT,
+    },
+  ],
+  [
+    'AWS::Events::Connection',
+    {
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+      AuthParameters: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        cause:
+          'the EventBridge connection keeps its authorization parameters when Cloud Control removes them and reports success; CloudFormation fails this update ("Couldn\'t create AWS::Events::Connection due to AuthorizationParameters not being provided.")',
+        nextStep:
+          'keep AuthParameters in the template, or remove the connection from the template and deploy, then add it back without AuthParameters',
+      },
+      AuthorizationType: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        cause:
+          'an EventBridge connection cannot drop its authorization type; Cloud Control and CloudFormation both fail this update ("Couldn\'t create AWS::Events::Connection due to AuthorizationType not being provided.")',
+        nextStep: 'keep AuthorizationType in the template',
+      },
+      Description: KEPT,
+      KmsKeyIdentifier: RESET,
+    },
+  ],
+  [
+    'AWS::IAM::OIDCProvider',
+    {
+      ClientIdList: RESET,
+      Tags: RESET,
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+      ThumbprintList: {
+        ...BATCH_1,
+        verdict: 'refuse-cfn-fails',
+        cause:
+          'IAM cannot remove an OIDC provider\'s thumbprint list this way; CloudFormation fails this update ("thumbprintList ... Member must not be null") and Cloud Control fails after about five minutes',
+        nextStep: 'keep ThumbprintList in the template',
+      },
+    },
+  ],
+  [
+    'AWS::IAM::SAMLProvider',
+    {
+      AssertionEncryptionMode: KEPT,
+      SamlMetadataDocument: KEPT,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::Lambda::Alias',
+    {
+      Description: KEPT,
+      FunctionVersion: requiredProperty('FunctionVersion'),
+      ProvisionedConcurrencyConfig: RESET,
+      RoutingConfig: RESET,
+    },
+  ],
+  [
+    'AWS::Lambda::CodeSigningConfig',
+    {
+      AllowedPublishers: requiredProperty('AllowedPublishers'),
+      CodeSigningPolicies: KEPT,
+      Description: KEPT,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::Logs::Destination',
+    {
+      DestinationPolicy: KEPT,
+      RoleArn: requiredProperty('RoleArn'),
+      Tags: RESET,
+      TargetArn: requiredProperty('TargetArn'),
+    },
+  ],
+  [
+    'AWS::Logs::MetricFilter',
+    {
+      ApplyOnTransformedLogs: RESET,
+      EmitSystemFieldDimensions: RESET,
+      FieldSelectionCriteria: RESET,
+      FilterPattern: requiredProperty('FilterPattern'),
+      MetricTransformations: requiredProperty('MetricTransformations'),
+    },
+  ],
+  [
+    'AWS::Logs::QueryDefinition',
+    {
+      LogGroupNames: RESET,
+      Name: requiredProperty('Name'),
+      Parameters: RESET,
+      QueryLanguage: RESET,
+      QueryString: requiredProperty('QueryString'),
+    },
+  ],
+  [
+    'AWS::Logs::SubscriptionFilter',
+    {
+      ApplyOnTransformedLogs: RESET,
+      DestinationArn: requiredProperty('DestinationArn'),
+      Distribution: RESET,
+      EmitSystemFields: RESET,
+      FieldSelectionCriteria: RESET,
+      FilterPattern: requiredProperty('FilterPattern'),
+    },
+  ],
+  [
+    'AWS::Logs::Transformer',
+    {
+      TransformerConfig: requiredProperty('TransformerConfig'),
+    },
+  ],
+  [
+    'AWS::Route53::HealthCheck',
+    {
+      HealthCheckConfig: requiredProperty('HealthCheckConfig'),
+      HealthCheckTags: RESET,
+    },
+  ],
+  [
+    'AWS::S3::AccessPoint',
+    {
+      PublicAccessBlockConfiguration: KEPT,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::Scheduler::ScheduleGroup',
+    {
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::StepFunctions::Activity',
+    {
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::Synthetics::Group',
+    {
+      ResourceArns: RESET,
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::VpcLattice::ServiceNetworkVpcAssociation',
     {
-      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8037)
       // Measured on a template declaring neither SecurityGroupIds nor
-      // PrivateDnsEnabled. With PrivateDnsEnabled still declared, what
-      // CloudFormation does is unmeasured; cdkd refuses that shape too, since
-      // AWS keeps the groups either way and the record would say they are
-      // gone. A desired `SecurityGroupIds: []` is unmeasured and not refused.
+      // PrivateDnsEnabled (#8037): CloudFormation fails. With
+      // PrivateDnsEnabled still declared, CloudFormation completes the update
+      // and AWS keeps the groups (#8040), so that shape is not refused. A
+      // desired `SecurityGroupIds: []` is unmeasured and not refused.
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8037)
       SecurityGroupIds: {
         verdict: 'refuse-cfn-fails',
         measuredOn: '2026-12-11',
         evidence: '#8037',
+        onlyWhileUndeclared: ['PrivateDnsEnabled'],
         cause:
           'the VPC Lattice API cannot remove every security group from a VPC association, so Cloud ' +
           'Control would keep them and report success; CloudFormation fails this update when ' +
@@ -106,6 +648,40 @@ export interface CcTopLevelRemovalRefusal {
 /** A recorded value whose removal changes nothing: absent, null, or an empty array. */
 function nothingRecorded(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+}
+
+/**
+ * Whether a `refuse-cfn-fails` row's sibling condition holds
+ * (`onlyWhileDeclared` / `onlyWhileUndeclared`), given which siblings the
+ * desired properties declare. Shared with the rollback keep (#8039), whose
+ * desired side is the restored record.
+ */
+export function refusalAppliesBeside(
+  measurement: CcRemovalMeasurement,
+  declared: (sibling: string) => boolean
+): boolean {
+  if (
+    measurement.onlyWhileDeclared !== undefined &&
+    !measurement.onlyWhileDeclared.some(declared)
+  ) {
+    return false;
+  }
+  return measurement.onlyWhileUndeclared?.some(declared) !== true;
+}
+
+/**
+ * Whether a sibling top-level property is declared on this deploy: its diff
+ * row's resolved desired side when it changes, else the record's value, which
+ * an unchanged property keeps.
+ */
+function siblingDeclared(
+  sibling: string,
+  propertyChanges: readonly PropertyChange[],
+  recorded: Record<string, unknown> | undefined
+): boolean {
+  const change = propertyChanges.find((pc) => pc.path === sibling);
+  const value = change !== undefined ? change.newValue : recorded?.[sibling];
+  return value !== undefined && value !== null;
 }
 
 /**
@@ -152,6 +728,9 @@ export function findCcTopLevelRemovalRefusals(input: {
       if (measurement.verdict !== 'refuse-cfn-fails') continue;
       if (pc.newValue !== undefined) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
+      const declared = (sibling: string): boolean =>
+        siblingDeclared(sibling, propertyChanges, record.properties);
+      if (!refusalAppliesBeside(measurement, declared)) continue;
       refused.push({
         logicalId,
         resourceType: change.resourceType,

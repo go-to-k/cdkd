@@ -18,7 +18,12 @@ import type { Construct } from 'constructs';
  * association's update, so the rollback reverts the association toward a
  * record without `SecurityGroupIds`.
  *
- * A bare VPC (no subnets, no NAT): the association needs only the VPC id.
+ * go-to-k/cdkd#8040: `CDKD_TEST_PRIVATE_DNS=true` declares `PrivateDnsEnabled`
+ * on the association. Removing `SecurityGroupIds` beside it is not refused:
+ * CloudFormation completes that update and AWS keeps the groups.
+ *
+ * A bare VPC (no subnets, no NAT): the association needs only the VPC id. DNS
+ * support and hostnames are on for the private-DNS association.
  */
 export class CdkdVpcLatticeVpcAssociationSgStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -26,9 +31,12 @@ export class CdkdVpcLatticeVpcAssociationSgStack extends cdk.Stack {
     const removal = process.env['CDKD_TEST_REMOVAL'] === 'true';
     const noAssoc = process.env['CDKD_TEST_NO_ASSOC'] === 'true';
     const fail = process.env['CDKD_TEST_FAIL'] === 'true';
+    const privateDns = process.env['CDKD_TEST_PRIVATE_DNS'] === 'true';
 
     const vpc = new ec2.CfnVPC(this, 'Vpc', {
       cidrBlock: '10.80.0.0/16',
+      enableDnsSupport: true,
+      enableDnsHostnames: true,
       tags: [{ key: 'cdkd-integ', value: '8037' }],
     });
     const sg = new ec2.CfnSecurityGroup(this, 'Sg', {
@@ -45,6 +53,7 @@ export class CdkdVpcLatticeVpcAssociationSgStack extends cdk.Stack {
       vpcIdentifier: vpc.ref,
       ...(removal && !fail ? {} : { securityGroupIds: [sg.attrGroupId] }),
     });
+    if (privateDns) assoc.addPropertyOverride('PrivateDnsEnabled', true);
     if (fail) {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 1 });
       failing.addDependency(assoc);

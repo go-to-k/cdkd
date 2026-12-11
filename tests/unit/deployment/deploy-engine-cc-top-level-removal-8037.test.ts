@@ -163,14 +163,9 @@ beforeEach(() => vi.clearAllMocks());
 describe('DeployEngine - a SecurityGroupIds removal on a VPC Lattice association (#8037)', () => {
   it('refuses before any provider call, naming the property, cause and next step, and saves nothing', async () => {
     const p = provider();
-    const stateBackend = backend({
-      SnVpc: association({ SecurityGroupIds: ['sg-1'], PrivateDnsEnabled: true }),
-    });
+    const stateBackend = backend({ SnVpc: association({ SecurityGroupIds: ['sg-1'] }) });
 
-    const error = await deployError(
-      makeEngine(p, stateBackend),
-      template({ PrivateDnsEnabled: true })
-    );
+    const error = await deployError(makeEngine(p, stateBackend), template({}));
 
     expect(error.code).toBe(CC_TOP_LEVEL_REMOVAL_REFUSED);
     expect(isMarkedNonRetryable(error)).toBe(true);
@@ -195,6 +190,15 @@ describe('DeployEngine - a SecurityGroupIds removal on a VPC Lattice association
       template({})
     );
     expect(error.code).toBe(CC_TOP_LEVEL_REMOVAL_REFUSED);
+  });
+
+  it('does not refuse the removal while PrivateDnsEnabled stays declared, as CloudFormation (#8040)', async () => {
+    const p = provider();
+    await makeEngine(
+      p,
+      backend({ SnVpc: association({ SecurityGroupIds: ['sg-1'], PrivateDnsEnabled: true }) })
+    ).deploy(STACK, template({ PrivateDnsEnabled: true }));
+    expect(p['update']).toHaveBeenCalledTimes(1);
   });
 
   it('updates a changed SecurityGroupIds in place', async () => {

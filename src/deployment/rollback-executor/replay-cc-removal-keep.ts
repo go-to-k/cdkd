@@ -40,6 +40,7 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
+  refusalAppliesBeside,
   type CcRemovalMeasurement,
 } from '../../provisioning/cc-top-level-removals.js';
 import { safe } from './messages.js';
@@ -102,6 +103,11 @@ export function classifyCcRemovals(
     if (measurement.verdict !== 'refuse-cfn-fails') continue;
     if (restored !== undefined && restored[property] !== undefined) continue;
     if (holdsNothing(removedFrom[property])) continue;
+    // A row CloudFormation fails only beside (or only without) a sibling is
+    // judged against the restored record, the revert's desired side (#8040).
+    const declared = (sibling: string): boolean =>
+      restored?.[sibling] !== undefined && restored[sibling] !== null;
+    if (!refusalAppliesBeside(measurement, declared)) continue;
     const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
     (isSecret ? secret : keep).push(property);
   }
