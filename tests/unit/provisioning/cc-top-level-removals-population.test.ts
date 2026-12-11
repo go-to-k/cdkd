@@ -35,20 +35,33 @@ const ROOT = resolve(__dirname, '../../..');
 /** The unmeasured rows by name: `<Type> <Property> <Property> ...` per line. */
 const BASELINE_FILE = 'scripts/cc-top-level-removal-unmeasured-baseline.txt';
 
+/** The baseline's fixed header: exactly these leading `#` lines. */
+const BASELINE_HEADER = [
+  '# Cloud Control top-level removals no one has measured (go-to-k/cdkd#8037), one line per',
+  '# resource type: `<Type> <Property> <Property> ...`, types and properties sorted.',
+  '# Checked by tests/unit/provisioning/cc-top-level-removals-population.test.ts: every',
+  '# population row is a measured row of CC_TOP_LEVEL_REMOVALS',
+  '# (src/provisioning/cc-top-level-removals.ts) or a property here. A measurement drops its',
+  '# property here; a row the snapshots stop yielding is removed; a row a snapshot refresh',
+  '# adds is added here by name until it is measured.',
+];
+
 /** Parse the baseline into `Type.Property` keys, refusing any shape it would not render. */
 function parseBaseline(text: string): { keys: Set<string>; header: string[]; body: string[] } {
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
-  const header = lines.filter((line) => line.startsWith('#'));
-  const body = lines.filter((line) => !line.startsWith('#'));
+  const headerLength = lines.findIndex((line) => !line.startsWith('#'));
+  const header = lines.slice(0, headerLength === -1 ? lines.length : headerLength);
+  const body = lines.slice(header.length);
   const keys = new Set<string>();
   body.forEach((line, i) => {
+    const where = `${BASELINE_FILE}:${header.length + i + 1}`;
     const [type, ...props] = line.split(' ');
     if (!/^[A-Za-z0-9]+(?:::[A-Za-z0-9]+)+$/.test(type ?? '') || props.length === 0) {
-      throw new Error(`${BASELINE_FILE} body line ${i + 1} is malformed: ${line}`);
+      throw new Error(`${where} is malformed: ${line}`);
     }
     for (const prop of props) {
-      if (!/^[A-Za-z0-9_]+$/.test(prop)) throw new Error(`${BASELINE_FILE}: bad property ${type}.${prop}`);
+      if (!/^[A-Za-z0-9_]+$/.test(prop)) throw new Error(`${where}: bad property ${type}.${prop}`);
       keys.add(`${type}.${prop}`);
     }
   });
@@ -157,7 +170,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
   it('keeps the baseline sorted and rendered byte for byte', () => {
     const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
     const { keys, header, body } = parseBaseline(text);
-    expect(header.length).toBeGreaterThan(0);
+    expect(header).toEqual(BASELINE_HEADER);
     expect(keys.size).toBeGreaterThanOrEqual(5000);
     expect(body).toEqual(renderBaselineBody(keys));
     expect(text.endsWith('\n')).toBe(true);
