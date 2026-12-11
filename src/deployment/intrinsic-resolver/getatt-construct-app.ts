@@ -568,10 +568,11 @@ export async function constructAttributeForAppTypes(
   // `Arn`. Its upper-case suffix also slipped past the physical-id fallback's
   // `*Arn` guard then (it tests `*ARN` too since #6268), which served the
   // group NAME. A record lacking `Arn` heals through `ASGProvider.import()`.
-  // The sdk-attr-coverage critic lists AutoScalingGroupARN as `cached` only
-  // because `import()` writes that key; `create()` / `update()` record `Arn`
-  // alone, so deleting this arm would leave the critic green while every
-  // created group's reference fell to the refusal below.
+  // `create()` / `update()` record `Arn` alone (only `import()` writes
+  // `AutoScalingGroupARN`), so this arm is what serves every created group.
+  // The sdk-attr-coverage critic classifies the attribute
+  // `construct-attribute` off this arm since go-to-k/cdkd#8017 (it used to
+  // read `cached` off the `import()` key): deleting the arm reds the critic.
   if (
     resourceType === 'AWS::AutoScaling::AutoScalingGroup' &&
     attributeName === 'AutoScalingGroupARN'

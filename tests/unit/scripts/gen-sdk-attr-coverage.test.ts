@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
   collectStoredAttributeKeys,
+  collectStoredAttributeKeysByType,
+  collectRefusedAttributes,
+  parseFlatObjectAttributes,
+  providerBundle,
   collectConstructAttributes,
   constructAttributeFiles,
   classifyType,
@@ -16,7 +20,158 @@ import { parseProviderSource } from '../../../scripts/gen-property-coverage.js';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { companionFiles } from '../../../scripts/provider-companion-files.ts';
+
+const bundle = (source: string): Parameters<typeof collectStoredAttributeKeysByType>[0] => [
+  { path: 'p.ts', source, entry: true },
+];
+const keysByType = (source: string, types: string[]): Record<string, string[]> =>
+  Object.fromEntries(
+    [...collectStoredAttributeKeysByType(bundle(source), types)].map(([t, k]) => [
+      t,
+      [...k].filter((x) => /(Arn|ARN|Url|URL)$/.test(x)).sort(),
+    ])
+  );
+
+// go-to-k/cdkd#8017: `cached` used to pool every key of a provider file across
+// all its types and all its paths, so an `import()`-only key or another type's
+// key kept an attribute `cached` the deploy never records.
+describe('collectStoredAttributeKeysByType', () => {
+  it('counts keys create / update reach, through helpers, but not an import()-only key', () => {
+    const src = `
+      class P {
+        async create(logicalId, resourceType, props) {
+          return { physicalId: 'x', attributes: this.buildAttributes() };
+        }
+        async update() { return { physicalId: 'x', attributes: { UpdatedArn: a } }; }
+        buildAttributes() { return { HelperArn: a }; }
+        async import() { return { physicalId: 'x', attributes: { ImportOnlyArn: a } }; }
+        async getAttribute() { return { GetAttOnlyArn: a }; }
+      }
+    `;
+    expect(keysByType(src, ['AWS::A::A'])).toEqual({ 'AWS::A::A': ['HelperArn', 'UpdatedArn'] });
+  });
+
+  it('credits each type only with its own switch clause / if branch', () => {
+    const src = `
+      class P {
+        async create(logicalId, resourceType, props) {
+          switch (resourceType) {
+            case 'AWS::A::A':
+              return { attributes: { AOnlyArn: a } };
+            case 'AWS::B::B':
+              return this.createB();
+            default:
+              return { attributes: { DefaultArn: a } };
+          }
+        }
+        async update(logicalId, physicalId, resourceType) {
+          if (resourceType === 'AWS::A::A') return { attributes: { AUpdateArn: a } };
+          return { attributes: { NotAArn: a } };
+        }
+        createB() { return { attributes: { BOnlyArn: a } }; }
+      }
+    `;
+    expect(keysByType(src, ['AWS::A::A', 'AWS::B::B', 'AWS::C::C'])).toEqual({
+      // The code after an \`if\` is the parent's, so A sees NotAArn too: an
+      // over-credit the critic accepts (it can only hide a gap, never invent one).
+      'AWS::A::A': ['AOnlyArn', 'AUpdateArn', 'NotAArn'],
+      'AWS::B::B': ['BOnlyArn', 'NotAArn'],
+      'AWS::C::C': ['DefaultArn', 'NotAArn'],
+    });
+  });
+
+  // Review of #8022: a guard on ANOTHER record's type is a referent check, not
+  // a dispatch on the resource being created, so it must not narrow.
+  it("does not narrow on another record's resourceType", () => {
+    const src = `
+      class P {
+        async create(logicalId, resourceType, props) {
+          for (const record of others) {
+            if (record.resourceType === 'AWS::Other::Thing') continue;
+            if (record.resourceType !== 'AWS::Other::Thing') { detach(record); }
+          }
+          switch (record.resourceType) {
+            case 'AWS::Other::Thing':
+              return { attributes: { SwitchArn: a } };
+          }
+          if (ref.resourceType === 'AWS::Other::Thing') return { attributes: { GuardedArn: a } };
+          return { attributes: { AfterArn: a } };
+        }
+      }
+    `;
+    expect(keysByType(src, ['AWS::A::A'])).toEqual({
+      'AWS::A::A': ['AfterArn', 'GuardedArn', 'SwitchArn'],
+    });
+  });
+
+  it("follows a companion file's exported create and a .call(this) helper", () => {
+    const files = [
+      { path: 'p.ts', source: 'class P { create(...a) { return create.call(this, ...a); } }', entry: true },
+      {
+        path: 'p/create.ts',
+        source: 'export async function create() { return { attributes: built.call(this) }; }',
+        entry: true,
+      },
+      { path: 'helpers.ts', source: 'export function built() { return { BuiltArn: a }; }', entry: false },
+      // A shared helper's own `create` is NOT an entry point.
+      { path: 'other.ts', source: 'export function create() { return { OtherArn: a }; }', entry: false },
+    ];
+    const keys = collectStoredAttributeKeysByType(files, ['AWS::A::A']).get('AWS::A::A')!;
+    expect(keys.has('BuiltArn')).toBe(true);
+    // Named `create`, so the name match reaches it — the documented over-credit.
+    expect(keys.has('OtherArn')).toBe(true);
+    const noEntry = collectStoredAttributeKeysByType([files[2]!, files[3]!], ['AWS::A::A']);
+    expect([...noEntry.get('AWS::A::A')!]).toEqual([]);
+  });
+
+  it('builds a bundle from the provider, its companions and their provisioning imports', () => {
+    const repo = join(import.meta.dirname, '../../..');
+    const files = providerBundle(join(repo, 'src/provisioning/providers/logs-loggroup-provider.ts'));
+    const rel = files.map((f) => f.path.slice(repo.length + 1));
+    expect(rel).toContain('src/provisioning/providers/logs-loggroup/create.ts');
+    expect(files.find((f) => f.path.endsWith('logs-loggroup/create.ts'))?.entry).toBe(true);
+    expect(rel.every((p) => p.startsWith('src/provisioning/'))).toBe(true);
+    expect(files.some((f) => !f.entry)).toBe(true);
+  });
+});
+
+describe('collectRefusedAttributes (per type, #8017)', () => {
+  const fixture = { resourceType: 'AWS::B::B', readOnlyProperties: ['Shared', 'Endpoint'], primaryIdentifier: [] };
+  it('does not let another type’s arm or a name elsewhere vouch for this type', () => {
+    const refused = collectRefusedAttributes(
+      [fixture],
+      new Set(['AWS::B::B']),
+      new Map(),
+      new Map([['AWS::A::A', new Set(['Shared'])]]),
+      new Set()
+    );
+    expect(refused).toEqual([{ resourceType: 'AWS::B::B', attributes: ['Endpoint', 'Shared'] }]);
+  });
+
+  it('serves an object the resolver assembles from members the provider stores', () => {
+    const flat = parseFlatObjectAttributes(
+      "const FLAT_OBJECT_MEMBERS = { 'AWS::B::B': { Endpoint: { required: ['Address'] } } };"
+    );
+    expect([...flat.get('AWS::B::B')!]).toEqual(['Endpoint']);
+    const refused = collectRefusedAttributes(
+      [fixture],
+      new Set(['AWS::B::B']),
+      new Map([['AWS::B::B', new Set(['Endpoint.Address'])]]),
+      new Map([['AWS::B::B', new Set(['Shared'])]]),
+      new Set(),
+      flat
+    );
+    expect(refused).toEqual([]);
+    // Without a recorded member there is nothing to assemble.
+    expect(
+      collectRefusedAttributes([fixture], new Set(['AWS::B::B']), new Map(), new Map(), new Set(), flat)
+    ).toEqual([{ resourceType: 'AWS::B::B', attributes: ['Endpoint', 'Shared'] }]);
+  });
+
+  it('throws when the flat-object table is gone', () => {
+    expect(() => parseFlatObjectAttributes('const X = {};')).toThrow(/FLAT_OBJECT_MEMBERS/);
+  });
+});
 
 /**
  * Every (type, ARN attribute) pair fixed by CACHING rather than by an allow-list
@@ -498,14 +653,11 @@ describe('real repo coverage (regression floor)', () => {
       const src = readFileSync(join(providersDir, file), 'utf8');
       const parsed = parseProviderSource(src, file);
       if (parsed.handled.size === 0) continue;
-      const keys = collectStoredAttributeKeys(src, file);
-      // As the generator does: the companion files' keys are the provider's.
-      for (const companion of companionFiles(join(providersDir, file))) {
-        for (const k of collectStoredAttributeKeys(readFileSync(companion, 'utf8'), companion)) {
-          keys.add(k);
-        }
-      }
-      for (const type of parsed.handled.keys()) {
+      // As the generator does: per type, from what its create / update reach (#8017).
+      const byType = collectStoredAttributeKeysByType(providerBundle(join(providersDir, file)), [
+        ...parsed.handled.keys(),
+      ]);
+      for (const [type, keys] of byType) {
         sdkBacked.add(type);
         const t = cached.get(type) ?? new Set<string>();
         for (const k of keys) t.add(k);
@@ -573,14 +725,10 @@ describe('real repo coverage (regression floor)', () => {
     // `cached` — not merely "not a gap" — pins that the classification comes from
     // real provider caching rather than from a carve-out.
     //
-    // WHAT THIS DOES AND DOES NOT BIND. It binds the provider FILE, not a code
-    // path: `collectStoredAttributeKeys` pools object-literal keys per file, so
-    // any ONE of the create / update / import literals keeps the type `cached`.
-    // Measured — neutralizing BOTH the create and update spreads leaves this test
-    // and `--check` green off the `import()` occurrences alone, and only removing
-    // all three reds them. So do NOT read this as "dropping the caching in
-    // rds/ / ssm-parameter/ reds this test"; the per-path
-    // discrimination lives in
+    // WHAT THIS DOES AND DOES NOT BIND. Since #8017 it binds the create / update
+    // paths (an `import()`-only key no longer counts), but EITHER of the two
+    // keeps the type `cached`. So do NOT read this as "dropping the caching from
+    // update() reds this test"; the per-path discrimination lives in
     // `tests/unit/provisioning/uncached-arn-attributes-issue-1824.test.ts`, which
     // drives each path's real result through the resolver, and this fence's job
     // is only to keep the type off the allow list.

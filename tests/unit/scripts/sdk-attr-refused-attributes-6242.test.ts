@@ -40,7 +40,7 @@ describe('sdk-attr-coverage refused attributes (#6242)', () => {
       ],
       new Set(['AWS::X::A']),
       new Map([['AWS::X::A', new Set(['Arn', 'Recorded'])]]),
-      "case 'Named':",
+      new Map([['AWS::X::A', new Set(['Named'])]]),
       new Set(['AWS::X::A.Allowed'])
     );
     expect(refused).toStrictEqual([{ resourceType: 'AWS::X::A', attributes: ['Gap'] }]);

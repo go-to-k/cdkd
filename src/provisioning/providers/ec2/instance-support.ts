@@ -302,6 +302,11 @@ export function describedInstanceAttributes(
     PublicDnsName: publicMember(instance?.PublicDnsName),
     AvailabilityZone: instance?.Placement?.AvailabilityZone,
     State: state,
+    // go-to-k/cdkd#8017: `Fn::GetAtt Instance.VpcId` (a read-only attribute
+    // CloudFormation serves) was recorded by no path, so the resolver refused
+    // it. The VPC id as DescribeInstances reports it; a record written before
+    // this lacks it and heals through `import()`, which records the same map.
+    VpcId: instance?.VpcId,
   });
 }
 // go-to-k/cdkd#5630: `PlacementGroupName` / `PrivateIpAddress` are create-only
