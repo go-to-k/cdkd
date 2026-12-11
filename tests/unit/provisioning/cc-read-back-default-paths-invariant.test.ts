@@ -156,16 +156,57 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
         `the snapshot without ${e.path.join('.')}`,
         without(live, e.path),
       ]),
+      // Each `revertRefusedUnless` sibling at every supporting value, so the
+      // revert walk reaches the kept-path branch and not only the `absent` one.
+      ...entries.flatMap((e): [string, Bag][] =>
+        (e.revertRefusedUnless?.supporting ?? []).map((s): [string, Bag] => {
+          const d = clone(live);
+          setAt(d, e.revertRefusedUnless!.path, s);
+          return [`the snapshot with ${e.revertRefusedUnless!.path.join('.')} = ${String(s)}`, d];
+        })
+      ),
+    ];
+    // The read model with each listed path missing too (a private-DNS-off
+    // association's `DnsOptions: {}`), so the helper's absent-live branch runs.
+    const lives: [string, Bag][] = [
+      ['every listed path', live],
+      ...entries.map((e): [string, Bag] => [`no ${e.path.join('.')}`, without(live, e.path)]),
     ];
 
     for (const [patchName, patch] of patches) {
       for (const [desiredName, desired] of desireds) {
         for (const revert of [false, true]) {
           it(`${type}: ${patchName}, ${desiredName}${revert ? ', drift --revert' : ''} applies to the read model`, () => {
-            const out = withCcReadBackDefaultRemovals(type, patch, desired, live, revert);
-            expect(() => applyPatch(live, out)).not.toThrow();
+            let walked = 0;
+            for (const [liveName, model] of lives) {
+              // Only a patch the generator could emit against this model.
+              try {
+                applyPatch(model, patch);
+              } catch {
+                continue;
+              }
+              walked++;
+              const out = withCcReadBackDefaultRemovals(type, patch, desired, model, revert);
+              expect(() => applyPatch(model, out), liveName).not.toThrow();
+            }
+            expect(walked).toBeGreaterThan(0);
           });
         }
+      }
+    }
+
+    for (const e of entries.filter((x) => x.revertRefusedUnless !== undefined)) {
+      for (const s of e.revertRefusedUnless!.supporting) {
+        it(`${type}: drift --revert keeps ${e.path.join('.')} beside ${e.revertRefusedUnless!.path.join('.')} = ${String(s)}`, () => {
+          const desired = clone(live);
+          setAt(desired, e.revertRefusedUnless!.path, s);
+          const patch: JsonPatchOp[] = [{ op: 'replace', path: `/${OTHER}`, value: 'new' }];
+          const sent = applyPatch(
+            live,
+            withCcReadBackDefaultRemovals(type, patch, desired, live, true)
+          );
+          expect(hasPath(sent, e.path)).toBe(true);
+        });
       }
     }
 
