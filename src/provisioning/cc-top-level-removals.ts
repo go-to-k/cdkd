@@ -118,7 +118,9 @@ function nothingRecorded(value: unknown): boolean {
  * `provisionedBy` a record carries (`cdkd import` writes `sdk`). A
  * replacement CEILING (a promoted reader whose referent may keep its value)
  * is still refused: when the value does not move, the engine updates in
- * place and sends the removal.
+ * place and sends the removal. The cost, stated: a ceiling whose referent
+ * does move would have replaced the resource, as CloudFormation would, and
+ * that deploy is refused too; the refusal's next step still applies.
  */
 export function findCcTopLevelRemovalRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;

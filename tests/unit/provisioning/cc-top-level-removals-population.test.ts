@@ -246,7 +246,7 @@ describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)',
   });
 
   it('refuses under a replacement CEILING, which may still update in place', () => {
-    for (const flag of ['inPlacePropagated', 'replacementPropagated'] as const) {
+    for (const flag of ['inPlacePropagated', 'replacementPropagated', 'noEchoPromoted'] as const) {
       const refused = findCcTopLevelRemovalRefusals({
         changes: change('AWS::VpcLattice::ServiceNetworkVpcAssociation', 'SecurityGroupIds', undefined, {
           propertyChanges: [
