@@ -322,6 +322,12 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // (`AllocatedStorage`, `DbStorageType`); the cluster/instance IS the store.
   'AWS::Timestream::InfluxDBCluster',
   'AWS::Timestream::InfluxDBInstance',
+  // Aurora DSQL. The cluster IS the database. Its schema gained a create-only
+  // `Source` (go-to-k/cdkd#8060): Cloud Control refuses it in place
+  // (`NotUpdatableException ... createOnlyProperties [/properties/Source]`,
+  // measured), so adding, changing or removing it replaces the cluster and
+  // deletes the old one with its data.
+  'AWS::DSQL::Cluster',
   // Oracle Database@AWS. A VM cluster runs the customer's Oracle databases on
   // its own storage; terminating it destroys them.
   'AWS::ODB::CloudAutonomousVmCluster',
