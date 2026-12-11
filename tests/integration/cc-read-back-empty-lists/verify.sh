@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# verify.sh -- cdkd Cloud Control update of a V2 CodePipeline whose read model
+# holds empty lists the template never declares (issue #8078).
+#
+# Cloud Control applies an update patch on top of the model its read handler
+# returns. A V2 pipeline's model spells the trigger lists the template leaves
+# out as `[]` (`GitConfiguration.PullRequest`, `Push[].Branches.Excludes`),
+# also for the default trigger AWS adds to a pipeline declaring no
+# `Triggers`, and `UpdatePipeline` refuses an empty list, so every update
+# failed ("Member must have length greater than or equal to 1"), where
+# CloudFormation applies it. cdkd now removes every undeclared empty list /
+# string member from the request, for every Cloud Control type.
+#
+# Phases:
+#   1. Deploy `Trig1` (minimal CodeStarSourceConnection trigger) and `NoTrig`
+#      (no Triggers), each with `Variables: [{V1: x}]`, over a PENDING
+#      CodeStar connection. Assert both are on the Cloud Control route and
+#      that each read model holds the empty trigger lists (the premise).
+#   2. UPDATE (CDKD_TEST_UPDATE=true): only the variable default x -> y.
+#      Assert both pipelines report `y`, keep the trigger (push to main), and
+#      the pipeline names are unchanged.
+#   3. drift --revert: set Trig1's default to `z` out of band, run
+#      `cdkd drift --revert`, assert it reports the revert and AWS holds `y`.
+#   4. Destroy. Assert the pipelines, the connection and the state are gone.
+#
+# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
+
+set -euo pipefail
+
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
+cd "$(dirname "$0")"
+export AWS_PAGER=""
+
+STACK="CdkdCcReadBackEmptyLists"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-8078.XXXXXX")"
+
+CLEANED_UP=0
+PRE_RUN=0
+cleanup() {
+  if [ "${CLEANED_UP:-0}" = "1" ]; then
+    return 0
+  fi
+  CLEANED_UP=1
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  # `state destroy` throws when there is no state, as before any run and after a
+  # PASS, so its failure means something only for a state that exists.
+  STATE_LEFT=0
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
+      STATE_LEFT=1
+    elif ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<< "${STATE_HEAD}"; then
+      STATE_LEFT=1
+    fi
+  fi
+  if [ "${STATE_LEFT}" = "1" ] && [ -f "${LOCAL_DIST}" ] &&
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
+    STATE_LEFT=0
+  fi
+  # A deploy that failed before state recorded a resource leaves an id
+  # nothing here knows: the connection is found by its fixed name, the
+  # pipelines and bucket by the stack tag. The account is shared and a peer
+  # may be running this fixture, so the pre-run pass only reports a match.
+  LEFT_BEHIND=""
+  case "${STACK}" in
+    CdkdCcReadBackEmptyLists)
+      if CONN_ARNS="$(aws codestar-connections list-connections --region "${REGION}" \
+        --query "Connections[?ConnectionName=='${STACK}'].ConnectionArn" --output text 2>&1)"; then
+        for arn in ${CONN_ARNS}; do
+          [ "${arn}" = "None" ] && continue
+          if [ "${PRE_RUN}" = "1" ]; then
+            LEFT_BEHIND="${LEFT_BEHIND} connection:${arn}"
+          else
+            aws codestar-connections delete-connection --connection-arn "${arn}" --region "${REGION}" >/dev/null 2>&1 ||
+              echo "WARN: could not delete connection ${arn}" >&2
+          fi
+        done
+      else
+        echo "WARN: could not list connections named ${STACK}: ${CONN_ARNS}" >&2
+      fi
+      if TAGGED="$(aws resourcegroupstaggingapi get-resources --region "${REGION}" \
+        --tag-filters "Key=cdkd-integ,Values=${STACK}" \
+        --query 'ResourceTagMappingList[].ResourceARN' --output text 2>&1)"; then
+        for arn in ${TAGGED}; do
+          case "${arn}" in
+            arn:aws:codepipeline:*)
+              if [ "${PRE_RUN}" = "1" ]; then
+                LEFT_BEHIND="${LEFT_BEHIND} pipeline:${arn##*:}"
+              else
+                aws codepipeline delete-pipeline --name "${arn##*:}" --region "${REGION}" >/dev/null 2>&1 ||
+                  echo "WARN: could not delete pipeline ${arn##*:}" >&2
+              fi
+              ;;
+            arn:aws:s3:::*)
+              if [ "${PRE_RUN}" = "1" ]; then
+                LEFT_BEHIND="${LEFT_BEHIND} bucket:${arn#arn:aws:s3:::}"
+              else
+                aws s3 rb "s3://${arn#arn:aws:s3:::}" --force --region "${REGION}" >/dev/null 2>&1 ||
+                  echo "WARN: could not delete bucket ${arn#arn:aws:s3:::}" >&2
+              fi
+              ;;
+          esac
+        done
+      else
+        echo "WARN: could not list resources tagged cdkd-integ=${STACK}: ${TAGGED}" >&2
+      fi
+      ;;
+    *)
+      echo "WARN: teardown sweep refused: STACK='${STACK}' is not this fixture's" >&2
+      ;;
+  esac
+  if [ "${STATE_LEFT}" = "1" ]; then
+    echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} may remain (the pipeline role is untagged)" >&2
+  fi
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  fi
+  rm -rf "${WORK}"
+  set -eu
+  if [ -n "${LEFT_BEHIND}" ]; then
+    echo "FAIL: ${STACK} resources exist before this run, possibly a peer's live run:${LEFT_BEHIND}" >&2
+    exit 1
+  fi
+}
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
+if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
+
+echo "==> Installing fixture deps"
+[ -d node_modules ] || npm install
+echo "==> Pre-run cleanup"
+PRE_RUN=1
+cleanup
+PRE_RUN=0
+CLEANED_UP=0
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-8078.XXXXXX")"
+
+read_state() { # $1 = python expression over `s` (the state fetched into STATE_JSON)
+  printf '%s' "${STATE_JSON}" | python3 -c "import json, sys; s = json.load(sys.stdin); print($1)"
+}
+variable_default() { # $1 = pipeline name; strict, no fallback
+  aws codepipeline get-pipeline --name "$1" --region "${REGION}" \
+    --query "pipeline.variables[?name=='V1'].defaultValue | [0]" --output text
+}
+push_includes() { # $1 = pipeline name
+  aws codepipeline get-pipeline --name "$1" --region "${REGION}" \
+    --query 'pipeline.triggers[0].gitConfiguration.push[0].branches.includes' --output json |
+    python3 -c "import json, sys; print(json.load(sys.stdin))"
+}
+
+# --- Phase 1: deploy --------------------------------------------------------
+echo "==> Phase 1: deploy (V1 = x)"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+declare -a NAMES=()
+for logical in Trig1 NoTrig; do
+  name="$(read_state "s['resources']['${logical}']['physicalId']")"
+  route="$(read_state "s['resources']['${logical}'].get('provisionedBy', '')")"
+  [ "${route}" = "cc-api" ] ||
+    { echo "FAIL: ${logical} provisionedBy='${route}', expected cc-api (the path #8078 is about)" >&2; exit 1; }
+  # The premise: the read model holds the empty trigger lists. If AWS stops
+  # returning them, this run proves nothing about #8078.
+  model="$(aws cloudcontrol get-resource --type-name AWS::CodePipeline::Pipeline --identifier "${name}" \
+    --region "${REGION}" --query ResourceDescription.Properties --output text)"
+  if ! printf '%s' "${model}" | python3 -c "
+import json, sys
+m = json.load(sys.stdin)
+g = m['Triggers'][0]['GitConfiguration']
+sys.exit(0 if g.get('PullRequest') == [] and g['Push'][0]['Branches'].get('Excludes') == [] else 1)
+"; then
+    echo "FAIL [premise]: ${logical}'s read model no longer holds the empty trigger lists, so this fixture no longer exercises #8078: ${model}" >&2
+    exit 1
+  fi
+  [ "$(variable_default "${name}")" = "x" ] || { echo "FAIL: ${logical} V1 is not x after the create" >&2; exit 1; }
+  NAMES+=("${name}")
+  echo "    ${logical} (${name}) on the Cloud Control route; its read model holds the empty trigger lists"
+done
+
+# --- Phase 2: UPDATE --------------------------------------------------------
+echo "==> Phase 2: update (V1 x -> y)"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+  { echo "FAIL [#8078]: the variable-only update of the V2 pipelines failed" >&2; exit 1; }
+
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+i=0
+for logical in Trig1 NoTrig; do
+  name="${NAMES[$i]}"
+  i=$((i + 1))
+  after="$(read_state "s['resources']['${logical}']['physicalId']")"
+  [ "${after}" = "${name}" ] ||
+    { echo "FAIL: ${logical} was replaced across the update ('${name}' -> '${after}')" >&2; exit 1; }
+  value="$(variable_default "${name}")"
+  [ "${value}" = "y" ] || { echo "FAIL [#8078]: ${logical} V1 is '${value}', expected y" >&2; exit 1; }
+  includes="$(push_includes "${name}")"
+  [ "${includes}" = "['main']" ] ||
+    { echo "FAIL: ${logical} trigger push includes ${includes}, expected ['main']" >&2; exit 1; }
+  echo "    ${logical} updated in place: V1 = y, trigger kept (push to main)"
+done
+
+# --- Phase 3: drift --revert ------------------------------------------------
+echo "==> Phase 3: drift --revert of an out-of-band V1 change on Trig1"
+TRIG1="${NAMES[0]}"
+aws codepipeline get-pipeline --name "${TRIG1}" --region "${REGION}" --query pipeline --output json |
+  python3 -c "
+import json, sys
+p = json.load(sys.stdin)
+for v in p['variables']:
+    if v['name'] == 'V1':
+        v['defaultValue'] = 'z'
+print(json.dumps({'pipeline': p}))
+" > "${WORK}/oob.json"
+aws codepipeline update-pipeline --cli-input-json "file://${WORK}/oob.json" --region "${REGION}" >/dev/null
+[ "$(variable_default "${TRIG1}")" = "z" ] || { echo "FAIL: the out-of-band change did not land" >&2; exit 1; }
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes \
+  > "${WORK}/revert.log" 2>&1 || { echo "FAIL [#8078]: drift --revert failed. Tail:" >&2; tail -20 "${WORK}/revert.log" >&2; exit 1; }
+# cdkd's own summary line (src/cli/commands/drift*), naming the revert.
+if ! grep -qF "1 reverted" "${WORK}/revert.log"; then
+  echo "FAIL: drift --revert did not report the revert. Tail:" >&2
+  tail -20 "${WORK}/revert.log" >&2
+  exit 1
+fi
+value="$(variable_default "${TRIG1}")"
+[ "${value}" = "y" ] || { echo "FAIL [#8078]: after drift --revert Trig1 V1 is '${value}', expected y" >&2; exit 1; }
+echo "    drift --revert restored V1 = y"
+
+# --- Phase 4: destroy -------------------------------------------------------
+echo "==> Phase 4: destroy"
+CONN_ARN="$(read_state "s['resources']['Conn']['physicalId']")"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+
+for name in "${NAMES[@]}"; do
+  assert_gone "pipeline ${name} still exists after destroy" \
+    aws codepipeline get-pipeline --name "${name}" --region "${REGION}"
+done
+assert_gone "connection ${CONN_ARN} still exists after destroy" \
+  aws codestar-connections get-connection --connection-arn "${CONN_ARN}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
+cleanup
+trap - EXIT INT TERM
+echo "[verify] PASS -- V2 CodePipelines with read-back empty trigger lists updated and reverted in place, destroy left nothing"

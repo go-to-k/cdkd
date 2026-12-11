@@ -22,9 +22,11 @@ import { displayIdent } from '../utils/display-safe.js';
  *   update's asynchronous `FAILED` status message (or a synchronous
  *   `ValidationException`), its path in the API's camelCase member names.
  *
- * `CC_READ_BACK_EMPTY_KEYS` (`cc-read-back-empty-keys.ts`) avoids the refused
- * round trip for a MEASURED type; this decides the same `remove` per refusal,
- * so a type nobody measured is not left failing every update. It re-sends
+ * `withUndeclaredEmptyMembersRemoved` (below, go-to-k/cdkd#8078) avoids the
+ * refused round trip for an undeclared empty list or string of ANY type, and
+ * `CC_READ_BACK_EMPTY_KEYS` (`cc-read-back-empty-keys.ts`) for a measured
+ * empty map; this decides the same `remove` per refusal for what those leave
+ * (a failed pre-send read, an empty map nobody measured). It re-sends
  * nothing declared (not go-to-k/cdkd#6684's general rule): the remove touches
  * only a member the request held empty and the desired bag does not set.
  */

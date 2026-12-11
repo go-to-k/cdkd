@@ -33,6 +33,14 @@ import type { JsonPatchOp } from './json-patch-generator.js';
  *
  * A type joins by measurement, never by reading its schema: a key is listed
  * only once its empty read-back was seen refused.
+ *
+ * go-to-k/cdkd#8078: an undeclared empty LIST or STRING the read model holds
+ * is now removed for EVERY type, at any depth, by
+ * `withUndeclaredEmptyMembersRemoved` (`cc-model-validation-empty-key-retry.ts`)
+ * before each Cloud Control update is sent, so no list / string key joins this
+ * table for that reason again. What stays here: an empty MAP (`{}`, which that
+ * pass leaves alone, since its presence can switch a feature on) and an `add` /
+ * `replace` op OF an empty value, which the pass never rewrites.
  */
 export const CC_READ_BACK_EMPTY_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::DataSync::Task': ['Name', 'Schedule'],
