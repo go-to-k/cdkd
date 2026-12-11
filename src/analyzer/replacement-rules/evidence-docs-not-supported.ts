@@ -21,6 +21,18 @@ const ORGANIZATIONS = cannotProbe(
   8058
 );
 
+const VECTOR_INDEX_MEMBERS = [
+  'Dimensions',
+  'DistanceFunction',
+  'IndexName',
+  'Projection',
+  'SearchSchema',
+  'SearchSchema.*.AttributeName',
+  'SearchSchema.*.SearchSchemaElementType',
+  'VectorAttribute',
+  'VectorAttribute.AttributeName',
+].map((m) => `VectorIndexes.*.${m}`);
+
 const rows = (
   type: string,
   props: readonly string[],
@@ -130,4 +142,23 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
       8058
     ),
   ],
+  // DynamoDB indexes (cdkd's SDK providers): every member change of an
+  // existing index rolled CloudFormation's update back under the same table
+  // ("Cannot update VI's properties", "Cannot update a GSI's KeySchema or
+  // Projection"; an IndexName change: "Cannot perform more than one index
+  // creation or deletion in a single update"), while the change set read
+  // Replacement False. Neither replaces the table: cdkd refuses each
+  // definition change with nothing applied, and applies an IndexName change
+  // as a drop and re-create of the index (CloudFormation refuses it).
+  ...rows(
+    'AWS::DynamoDB::Table',
+    [...VECTOR_INDEX_MEMBERS, 'VectorIndexes.*.Projection.NonKeyAttributes'],
+    update('cfn-measured', 8058)
+  ),
+  ...rows('AWS::DynamoDB::GlobalTable', VECTOR_INDEX_MEMBERS, update('cfn-measured', 8058)),
+  ...rows(
+    'AWS::DynamoDB::GlobalTable',
+    ['IndexName', 'KeySchema', 'Projection'].map((m) => `GlobalSecondaryIndexes.*.${m}`),
+    update('cfn-measured', 8058)
+  ),
 ];

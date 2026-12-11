@@ -69,35 +69,14 @@ export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new S
  * The candidates only the CloudFormation reference names (go-to-k/cdkd#8047):
  * documented as "Update requires: Updates are not supported" while the
  * registry schema leaves them mutable and the spec does not call them a
- * replacement. Not yet measured, so each keeps today's in-place update, which
+ * replacement, and not yet measured. Each keeps today's in-place update, which
  * Cloud Control may refuse (NotUpdatable) or, for a removal, apply as a
  * no-op. The reference alone is not evidence: the category covers both
  * properties CloudFormation replaces on (a KeyValueStore's `ImportSource`)
- * and ones it ignores. A measurement moves a line to `REPLACEMENT_EVIDENCE`;
- * the evidence test fails on a line that is no longer such a candidate, so
- * this set only shrinks unless a reference refresh adds one.
+ * and ones it ignores or refuses. Every candidate named when #8047 added this
+ * set was measured on go-to-k/cdkd#8058 (`./evidence-docs-not-supported.ts`),
+ * so it is empty until a reference refresh adds one. A measurement moves a
+ * line to `REPLACEMENT_EVIDENCE`; the evidence test fails on a line that is no
+ * longer such a candidate.
  */
-export const UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES: ReadonlySet<string> = new Set([
-  'AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.IndexName',
-  'AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema',
-  'AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.Dimensions',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.DistanceFunction',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.IndexName',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.AttributeName',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute.AttributeName',
-  'AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute',
-  'AWS::DynamoDB::Table#VectorIndexes.*.Dimensions',
-  'AWS::DynamoDB::Table#VectorIndexes.*.DistanceFunction',
-  'AWS::DynamoDB::Table#VectorIndexes.*.IndexName',
-  'AWS::DynamoDB::Table#VectorIndexes.*.Projection.NonKeyAttributes',
-  'AWS::DynamoDB::Table#VectorIndexes.*.Projection',
-  'AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.AttributeName',
-  'AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType',
-  'AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema',
-  'AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute.AttributeName',
-  'AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute',
-]);
+export const UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES: ReadonlySet<string> = new Set<string>([]);

@@ -16,7 +16,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 487 (replace 34, update 314, baseline 35, hand rule 104).
+Candidates: 487 (replace 34, update 336, baseline 13, hand rule 104).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -103,26 +103,26 @@ Candidates: 487 (replace 34, update 314, baseline 35, hand rule 104).
 | `AWS::DataSync::LocationS3#Subdirectory` | yes | update |
 | `AWS::DataSync::LocationSMB#ServerHostname` | yes | update |
 | `AWS::DocDB::DBCluster#EngineVersion` | yes | update |
-| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.IndexName` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.IndexName` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema` | not-supported | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema.*.AttributeName` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema.*.KeyType` | maybe | update |
-| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection` | not-supported | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection.NonKeyAttributes` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection.ProjectionType` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#KeySchema` | yes | update |
 | `AWS::DynamoDB::GlobalTable#LocalSecondaryIndexes` | yes | hand rule |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Dimensions` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.DistanceFunction` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.IndexName` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Dimensions` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.DistanceFunction` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.IndexName` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection` | not-supported | update |
 | `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection.NonKeyAttributes` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection.ProjectionType` | maybe | update |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.AttributeName` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute` | not-supported | baseline |
-| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute.AttributeName` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.AttributeName` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute` | not-supported | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute.AttributeName` | not-supported | update |
 | `AWS::DynamoDB::Table#GlobalSecondaryIndexes.*.IndexName` | not-supported | hand rule |
 | `AWS::DynamoDB::Table#GlobalSecondaryIndexes.*.KeySchema` | not-supported | hand rule |
 | `AWS::DynamoDB::Table#GlobalSecondaryIndexes.*.Projection` | not-supported | hand rule |
@@ -132,16 +132,16 @@ Candidates: 487 (replace 34, update 314, baseline 35, hand rule 104).
 | `AWS::DynamoDB::Table#LocalSecondaryIndexes.*.KeySchema` | not-supported | hand rule |
 | `AWS::DynamoDB::Table#LocalSecondaryIndexes.*.Projection` | not-supported | hand rule |
 | `AWS::DynamoDB::Table#LocalSecondaryIndexes.*.Projection.NonKeyAttributes` | not-supported | hand rule |
-| `AWS::DynamoDB::Table#VectorIndexes.*.Dimensions` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.DistanceFunction` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.IndexName` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.Projection` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.Projection.NonKeyAttributes` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.AttributeName` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute` | not-supported | baseline |
-| `AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute.AttributeName` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.Dimensions` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.DistanceFunction` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.IndexName` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.Projection` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.Projection.NonKeyAttributes` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.AttributeName` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute` | not-supported | update |
+| `AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute.AttributeName` | not-supported | update |
 | `AWS::EC2::CapacityReservation#InstanceMatchCriteria` | yes | update |
 | `AWS::EC2::CapacityReservation#TagSpecifications` | yes | update |
 | `AWS::EC2::CapacityReservationFleet#TagSpecifications` | yes | update |
