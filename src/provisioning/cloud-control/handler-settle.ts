@@ -118,7 +118,8 @@ export const UNSETTLED_DELETE_WINDOW_MS = 15 * 60_000;
  * it always has. The key carries the region (one stack name can live in two
  * regions of one run) but not the account: one process deleting a
  * name-identified type in several accounts shares a budget, which only
- * leaves fewer re-sends, never fewer than before go-to-k/cdkd#8063 (none). A resource seen gone forgets its budget
+ * leaves fewer re-sends, never fewer than before go-to-k/cdkd#8063 (none).
+ * A resource seen gone forgets its budget
  * ({@link forgetUnsettledDeleteBudget}), so a later copy under the same name
  * starts afresh; a budget left unused for twice the window does too. One
  * `delete()` also stops at {@link UNSETTLED_DELETE_RESENDS} on its own, so a
