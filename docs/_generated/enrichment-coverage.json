@@ -2842,17 +2842,23 @@
       "bucket": "sdk-fallback-gap",
       "sdkBacked": true,
       "readOnlyProperties": [
-        "Arn"
+        "Arn",
+        "LogGroupArn"
       ],
       "enrichedKeys": [],
       "attributes": [
         {
           "name": "Arn",
           "status": "gap"
+        },
+        {
+          "name": "LogGroupArn",
+          "status": "gap"
         }
       ],
       "gaps": [
-        "Arn"
+        "Arn",
+        "LogGroupArn"
       ]
     },
     {

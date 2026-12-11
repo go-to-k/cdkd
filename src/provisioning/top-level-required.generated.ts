@@ -1994,6 +1994,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'DeletionProtectionEnabled',
       'FieldIndexPolicies',
       'KmsKeyId',
+      'LogGroupArn',
       'LogGroupClass',
       'LogGroupName',
       'ResourcePolicyDocument',

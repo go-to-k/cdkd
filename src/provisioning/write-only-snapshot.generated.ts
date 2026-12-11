@@ -350,7 +350,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Backup::RestoreTestingSelection', []],
   ['AWS::Backup::TieringConfiguration', []],
   ['AWS::BackupExternal::Appliance', []],
-  ['AWS::BackupExternal::ApplianceNode', []],
+  ['AWS::BackupExternal::ApplianceNode', [['InstanceId']]],
   ['AWS::BackupExternal::ResourceProvider', []],
   ['AWS::BackupExternal::ResourceTarget', []],
   [
@@ -898,7 +898,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['UserParameters'],
     ],
   ],
-  ['AWS::DataZone::ProjectMembership', [['Designation'], ['Member']]],
+  ['AWS::DataZone::ProjectMembership', [['Designation'], ['Member'], ['UserCreatedDesignationId']]],
   ['AWS::DataZone::ProjectProfile', [['DomainUnitIdentifier'], ['UseDefaultConfigurations']]],
   ['AWS::DataZone::SubscriptionTarget', [['DomainIdentifier'], ['EnvironmentIdentifier']]],
   [
@@ -3145,6 +3145,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['HostedRotationLambda', 'MasterSecretArn'],
       ['HostedRotationLambda', 'MasterSecretKmsKeyArn'],
       ['HostedRotationLambda', 'PermissionsBoundaryArn'],
+      ['HostedRotationLambda', 'RoleArn'],
       ['HostedRotationLambda', 'RotationLambdaName'],
       ['HostedRotationLambda', 'RotationType'],
       ['HostedRotationLambda', 'Runtime'],
@@ -3572,6 +3573,7 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   ['AWS::Backup::BackupAccessPoint', [['AccessPointInTime'], ['AccessPointPolicy']]],
+  ['AWS::BackupExternal::ApplianceNode', [['InstanceId']]],
   ['AWS::BackupGateway::Hypervisor', [['KmsKeyArn']]],
   ['AWS::BcmPricingCalculator::BillEstimate', [['BillScenarioId']]],
   ['AWS::Bedrock::ApplicationInferenceProfile', [['ModelSource']]],

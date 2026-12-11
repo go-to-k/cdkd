@@ -386,6 +386,21 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ],
   ],
   [
+    'AWS::BackupExternal::Appliance',
+    [
+      'NetworkConfiguration.DnsServers[]',
+      'NetworkConfiguration.NtpServers[]',
+      'NetworkConfiguration.SearchDomains[]',
+      'Tags[]',
+    ],
+  ],
+  ['AWS::BackupExternal::ApplianceNode', ['Tags[]']],
+  [
+    'AWS::BackupExternal::ResourceProvider',
+    ['Tags[]', 'TargetTagKeysToSync[]', 'TargetTagsOnCreate[]'],
+  ],
+  ['AWS::BackupExternal::ResourceTarget', ['Tags[]']],
+  [
     'AWS::Batch::ComputeEnvironment',
     [
       'ComputeResources.Ec2Configuration[]',
@@ -2675,6 +2690,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::Lambda::CodeSigningConfig', ['Tags[]']],
   ['AWS::Lambda::EventSourceMapping', ['Tags[]']],
   ['AWS::Lambda::Function', ['Tags[]']],
+  ['AWS::Lambda::Layer', ['Tags[]']],
   ['AWS::Lambda::LayerVersion', ['CompatibleArchitectures[]', 'CompatibleRuntimes[]']],
   [
     'AWS::Lambda::MicrovmImage',
@@ -3482,6 +3498,24 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::Notifications::NotificationConfiguration', ['Tags[]']],
   ['AWS::NotificationsContacts::EmailContact', ['Tags[]']],
   ['AWS::Oam::Link', ['ResourceTypes[]']],
+  [
+    'AWS::ObservabilityAdmin::Connector',
+    [
+      'Tags[]',
+      'TelemetryManifest.Infrastructure.Azure.EventHubs[]',
+      'TelemetryManifest.Infrastructure.Azure.FlowLogs.CustomerManaged.StorageAccounts.StorageAccountIds[]',
+      'TelemetryManifest.Infrastructure.Azure.FlowLogs.CustomerManaged.StorageAccounts[]',
+      'TelemetryManifest.Source.Azure.Scope.Regions[]',
+      'TelemetryManifest.Source.Azure.Scope.ResourceTypes[]',
+      'TelemetryManifest.Source.Azure.Scope.Resources.ResourceIds[]',
+      'TelemetryManifest.Source.Azure.Scope.Resources[]',
+      'TelemetryManifest.Source.Azure.Scope.Subscriptions.Ids[]',
+      'TelemetryManifest.Source.Azure.Scope.TagFilters.Values[]',
+      'TelemetryManifest.Source.Azure.Scope.TagFilters[]',
+      'TelemetryManifest.Source.Azure.TelemetryTypes[]',
+      'TelemetryManifest.Source.Azure[]',
+    ],
+  ],
   ['AWS::ObservabilityAdmin::DatasetIntegration', ['Tags[]']],
   ['AWS::ObservabilityAdmin::OrganizationCentralizationRule', ['Rule.Source.Regions[]', 'Tags[]']],
   [
@@ -4181,6 +4215,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ['LifecycleConfiguration.Transitions[]', 'ReplicationConfiguration.Regions[]', 'Tags[]'],
   ],
   ['AWS::ServiceCatalog::CloudFormationProduct', ['ProvisioningArtifactParameters[]', 'Tags[]']],
+  ['AWS::ServiceCatalog::CloudFormationProvisionedProduct', ['Tags[]']],
   ['AWS::ServiceDiscovery::PrivateDnsNamespace', ['Tags[]']],
   ['AWS::ServiceDiscovery::PublicDnsNamespace', ['Tags[]']],
   ['AWS::ServiceDiscovery::Service', ['Tags[]']],

@@ -693,6 +693,22 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"BackupVaultName":"s","CreationTime":"s","LastUpdatedTime":"s","ResourceSelection":{"[]":{"ResourceType":"s","Resources":{"[]":"s"},"TieringDownSettingsInDays":"i"}},"TieringConfigurationArn":"s","TieringConfigurationName":"s"}',
   ],
   [
+    'AWS::BackupExternal::Appliance',
+    '{"ApplianceArn":"s","ApplianceIamRoleArn":"s","ApplianceId":"s","ApplianceManagementStatus":"s","ApplianceName":"s","ApplianceOperationMode":"s","CreatedAt":"s","EnvironmentType":"s","HealthStatus":"s","NetworkConfiguration":{"DnsServers":{"[]":"s"},"DomainName":"s","NtpServers":{"[]":"s"},"SearchDomains":{"[]":"s"},"SubnetGateway":"s","SubnetMask":"s"},"NodeFaultTolerance":"i","PatchedAt":"s","SoftwareVersion":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+  ],
+  [
+    'AWS::BackupExternal::ApplianceNode',
+    '{"ApplianceArn":"s","CreatedAt":"s","EnvironmentType":"s","HealthStatus":"s","InstanceId":"s","IpAddress":"s","NodeArn":"s","NodeId":"s","NodeManagementStatus":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+  ],
+  [
+    'AWS::BackupExternal::ResourceProvider',
+    '{"AgentComplianceStatus":"s","AgentUpgradeStatus":"s","AgentUpgradeStatusMessage":"s","AgentVersionCurrent":"s","AgentVersionLatest":"s","ApplianceArn":"s","Arn":"s","AutoDeleteNotFoundTargetsAfterDays":"i","CreatedAt":"s","LastSyncCompletedAt":"s","LastSyncStartedAt":"s","Name":"s","ProviderConfiguration":{"MssqlServer":{"Endpoint":"s"},"NasShare":{"Protocol":"s","SharePath":"s"},"OracledbCluster":{"AlternativeEndpoint":"s","Endpoint":"s"},"OracledbServer":{"Endpoint":"s"},"ServerHost":{"Endpoint":"s"},"VmwareEsxi":{"Endpoint":"s","MaxConcurrentStreamsPerDatastore":"i","MinFreeDatastoreSpaceForBackupGB":"n","MinFreeDatastoreSpaceForBackupPercentage":"n"},"VmwareVcenter":{"Endpoint":"s","MaxConcurrentStreamsPerDatastore":"i","MaxConcurrentVmBackups":"i","MinFreeDatastoreSpaceForBackupGB":"n","MinFreeDatastoreSpaceForBackupPercentage":"n"}},"ProviderType":"s","SecretConfigurationArn":"s","Status":"s","StatusMessage":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TargetConfiguration":{"MssqlDatabase":{"BackupStreamCount":"i","FullBackupAfterDays":"i","FullBackupAfterScheduleExpression":"s","IsCopyOnlyFull":"b","LogBackupFrequencyInMinutes":"i"},"NasFilesystem":{"AllowUnencryptedDataTransfer":"b"},"OracledbDatabase":{"BackupChannelCount":"i","BackupNodeHostName":"s","FullBackupAfterDays":"i","FullBackupAfterScheduleExpression":"s","LogBackupFrequencyInMinutes":"i","LogRetentionOnHostInHours":"i"},"ServerFilesystem":{"BackupConsistency":"s","PostBackupScript":{"ScriptParams":"s","ScriptPath":"s","TimeoutInMinutes":"i"},"PreBackupScript":{"ContinueBackupOnScriptFailure":"b","ScriptParams":"s","ScriptPath":"s","TimeoutInMinutes":"i"}},"VmwareVm":{"BackupConsistency":"s"}},"TargetTagKeysToSync":{"[]":"s"},"TargetTagsOnCreate":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
+  ],
+  [
+    'AWS::BackupExternal::ResourceTarget',
+    '{"Arn":"s","CreatedAt":"s","ExternalIdentifier":"s","ExternalName":"s","LastSyncedAt":"s","Name":"s","ProviderArn":"s","ProviderType":"s","Status":"s","StatusMessage":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TargetConfiguration":{"MssqlDatabase":{"BackupStreamCount":"i","FullBackupAfterDays":"i","FullBackupAfterScheduleExpression":"s","IsCopyOnlyFull":"b","LogBackupFrequencyInMinutes":"i"},"NasFilesystem":{"AllowUnencryptedDataTransfer":"b"},"OracledbDatabase":{"BackupChannelCount":"i","BackupNodeHostName":"s","FullBackupAfterDays":"i","FullBackupAfterScheduleExpression":"s","LogBackupFrequencyInMinutes":"i","LogRetentionOnHostInHours":"i"},"ServerFilesystem":{"BackupConsistency":"s","PostBackupScript":{"ScriptParams":"s","ScriptPath":"s","TimeoutInMinutes":"i"},"PreBackupScript":{"ContinueBackupOnScriptFailure":"b","ScriptParams":"s","ScriptPath":"s","TimeoutInMinutes":"i"}},"VmwareVm":{"BackupConsistency":"s"}},"TargetConfigurationSource":"s","TargetType":"s","UpdatedAt":"s"}',
+  ],
+  [
     'AWS::BackupGateway::Hypervisor',
     '{"Host":"s","HypervisorArn":"s","KmsKeyArn":"s","LogGroupArn":"s","Name":"s","Password":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Username":"s"}',
   ],
@@ -1209,6 +1225,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"Arn":"s","AutoUpdate":"b","ExecutionRoleArn":"s","LoggingConfig":{"LogGroupName":"s","LogRoleArn":"s"},"MajorVersion":"s","PublicTypeArn":"s","PublisherId":"s","Type":"s","TypeName":"s","TypeNameAlias":"s","VersionBump":"s"}',
   ],
   [
+    'AWS::CloudFormation::TypePolicy',
+    '{"OrganizationId":"s","OwnerAccountId":"s","TypeArn":"s","UpdatedAt":"s"}',
+  ],
+  [
     'AWS::CloudFront::AnycastIpList',
     '{"AnycastIpList":{"AnycastIps":{"[]":"s"},"Arn":"s","Id":"s","IpAddressType":"s","IpCount":"i","IpamCidrConfigResults":{"[]":{"AnycastIp":"s","Cidr":"s","IpamPoolArn":"s","Status":"s"}},"LastModifiedTime":"s","Name":"s","Status":"s"},"ETag":"s","Id":"s","IpAddressType":"s","IpCount":"i","IpamCidrConfigResults":{"[]":{"AnycastIp":"s","Cidr":"s","IpamPoolArn":"s","Status":"s"}},"IpamCidrConfigs":{"[]":{"Cidr":"s","IpamPoolArn":"s"}},"Name":"s","Tags":{"Items":{"[]":{"Key":"s","Value":"s"}}}}',
   ],
@@ -1379,7 +1399,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::CloudWatch::OTelEnrichment',
-    '{"AccountId":"s","ExcludeFilters":{"[]":{"MetricNames":{"[]":"s"},"Namespace":"s"}},"IncludeFilters":{"[]":{"MetricNames":{"[]":"s"},"Namespace":"s"}},"Status":"s"}',
+    '{"AccountId":"s","EnableTagEnrichment":"b","ExcludeFilters":{"[]":{"MetricNames":{"[]":"s"},"Namespace":"s"}},"IncludeFilters":{"[]":{"MetricNames":{"[]":"s"},"Namespace":"s"}},"Status":"s"}',
   ],
   [
     'AWS::CloudWatch::OmniDashboard',
@@ -1917,7 +1937,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::DRS::LaunchConfigurationTemplate',
-    '{"Arn":"s","CopyPrivateIp":"b","CopyTags":"b","ExportBucketArn":"s","LaunchConfigurationTemplateID":"s","LaunchDisposition":"s","LaunchIntoSourceInstance":"b","Licensing":{"OsByol":"b"},"PostLaunchEnabled":"b","Tags":{"[]":{"Key":"s","Value":"s"}},"TargetInstanceTypeRightSizingMethod":"s"}',
+    '{"Arn":"s","CopyPrivateIp":"b","CopyTags":"b","ExportBucketArn":"s","LaunchConfigurationTemplateID":"s","LaunchDisposition":"s","LaunchIntoSourceInstance":"b","Licensing":{"OsByol":"b"},"PostLaunchEnabled":"b","RecoveryMode":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TargetInstanceTypeRightSizingMethod":"s"}',
   ],
   [
     'AWS::DRS::RecoveryPlan',
@@ -2073,15 +2093,15 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::DataZone::PolicyGrant',
-    '{"CreatedAt":"s","CreatedBy":"s","Detail":{"AddToProjectMemberPool":{"IncludeChildDomainUnits":"b"},"CreateAssetType":{"IncludeChildDomainUnits":"b"},"CreateDomainUnit":{"IncludeChildDomainUnits":"b"},"CreateEnvironmentProfile":{"DomainUnitId":"s"},"CreateFormType":{"IncludeChildDomainUnits":"b"},"CreateGlossary":{"IncludeChildDomainUnits":"b"},"CreateProject":{"IncludeChildDomainUnits":"b"},"CreateProjectFromProjectProfile":{"IncludeChildDomainUnits":"b","ProjectProfiles":{"[]":"s"}},"OverrideDomainUnitOwners":{"IncludeChildDomainUnits":"b"},"OverrideProjectOwners":{"IncludeChildDomainUnits":"b"}},"DomainIdentifier":"s","EntityIdentifier":"s","EntityType":"s","GrantId":"s","PolicyType":"s","Principal":{"DomainUnit":{"DomainUnitDesignation":"s","DomainUnitIdentifier":"s"},"Group":{"GroupIdentifier":"s"},"Project":{"ProjectDesignation":"s","ProjectGrantFilter":{"DomainUnitFilter":{"DomainUnit":"s","IncludeChildDomainUnits":"b"}},"ProjectIdentifier":"s"},"User":{"UserIdentifier":"s"}}}',
+    '{"CreatedAt":"s","CreatedBy":"s","Detail":{"AddToProjectMemberPool":{"IncludeChildDomainUnits":"b"},"CreateAssetType":{"IncludeChildDomainUnits":"b"},"CreateDomainUnit":{"IncludeChildDomainUnits":"b"},"CreateEnvironmentProfile":{"DomainUnitId":"s"},"CreateFormType":{"IncludeChildDomainUnits":"b"},"CreateGlossary":{"IncludeChildDomainUnits":"b"},"CreateProject":{"IncludeChildDomainUnits":"b"},"CreateProjectFromProjectProfile":{"IncludeChildDomainUnits":"b","ProjectProfiles":{"[]":"s"}},"OverrideDomainUnitOwners":{"IncludeChildDomainUnits":"b"},"OverrideProjectOwners":{"IncludeChildDomainUnits":"b"}},"DomainIdentifier":"s","EntityIdentifier":"s","EntityType":"s","GrantId":"s","PolicyType":"s","Principal":{"DomainUnit":{"DomainUnitDesignation":"s","DomainUnitIdentifier":"s"},"Group":{"GroupIdentifier":"s"},"Project":{"ProjectDesignation":"s","ProjectGrantFilter":{"DomainUnitFilter":{"DomainUnit":"s","IncludeChildDomainUnits":"b"}},"ProjectIdentifier":"s","UserCreatedDesignationId":"s"},"User":{"UserIdentifier":"s"}}}',
   ],
   [
     'AWS::DataZone::Project',
-    '{"CreatedAt":"s","CreatedBy":"s","Description":"s","DomainId":"s","DomainIdentifier":"s","DomainUnitId":"s","GlossaryTerms":{"[]":"s"},"Id":"s","LastUpdatedAt":"s","MembershipAssignments":{"[]":{"Designation":"s","Member":{"GroupIdentifier":"s","UserIdentifier":"s"}}},"Name":"s","ProjectCategory":"s","ProjectExecutionRole":"s","ProjectProfileId":"s","ProjectProfileVersion":"s","ProjectStatus":"s","ResourceTags":{"[]":{"Key":"s","Value":"s"}},"UserParameters":{"[]":{"EnvironmentConfigurationName":"s","EnvironmentId":"s","EnvironmentParameters":{"[]":{"Name":"s","Value":"s"}}}}}',
+    '{"CreatedAt":"s","CreatedBy":"s","Description":"s","DomainId":"s","DomainIdentifier":"s","DomainUnitId":"s","GlossaryTerms":{"[]":"s"},"Id":"s","LastUpdatedAt":"s","MembershipAssignments":{"[]":{"Designation":"s","Member":{"GroupIdentifier":"s","UserIdentifier":"s"},"UserCreatedDesignationId":"s"}},"Name":"s","ProjectCategory":"s","ProjectExecutionRole":"s","ProjectProfileId":"s","ProjectProfileVersion":"s","ProjectStatus":"s","ResourceTags":{"[]":{"Key":"s","Value":"s"}},"UserParameters":{"[]":{"EnvironmentConfigurationName":"s","EnvironmentId":"s","EnvironmentParameters":{"[]":{"Name":"s","Value":"s"}}}}}',
   ],
   [
     'AWS::DataZone::ProjectMembership',
-    '{"Designation":"s","DomainIdentifier":"s","Member":{"GroupIdentifier":"s","UserIdentifier":"s"},"MemberIdentifier":"s","MemberIdentifierType":"s","ProjectIdentifier":"s"}',
+    '{"Designation":"s","DomainIdentifier":"s","Member":{"GroupIdentifier":"s","UserIdentifier":"s"},"MemberIdentifier":"s","MemberIdentifierType":"s","ProjectIdentifier":"s","UserCreatedDesignationId":"s"}',
   ],
   [
     'AWS::DataZone::ProjectProfile',
@@ -4164,6 +4184,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"AcceleratorConfig":{"AcceleratorMemorySize":"i"},"Architectures":{"[]":"s"},"Arn":"s","CapacityProviderConfig":{"LambdaManagedInstancesCapacityProviderConfig":{"CapacityProviderArn":"s","ExecutionEnvironmentMemoryGiBPerVCpu":"n","PerExecutionEnvironmentMaxConcurrency":"i"}},"Code":{"ImageUri":"s","S3Bucket":"s","S3Key":"s","S3ObjectStorageMode":"s","S3ObjectVersion":"s","SourceKMSKeyArn":"s","ZipFile":"s"},"CodeSigningConfigArn":"s","DeadLetterConfig":{"TargetArn":"s"},"Description":"s","DurableConfig":{"ExecutionTimeout":"i","KMSKeyArn":"s","RetentionPeriodInDays":"i"},"EphemeralStorage":{"Size":"i"},"FileSystemConfigs":{"[]":{"Arn":"s","LocalMountPath":"s","S3FilesConfig":{"DirectS3Read":"s"}}},"FunctionName":"s","FunctionScalingConfig":{"MaxExecutionEnvironments":"i","MinExecutionEnvironments":"i"},"Handler":"s","ImageConfig":{"Command":{"[]":"s"},"EntryPoint":{"[]":"s"},"WorkingDirectory":"s"},"KmsKeyArn":"s","Layers":{"[]":"s"},"LoggingConfig":{"ApplicationLogLevel":"s","LogFormat":"s","LogGroup":"s","SystemLogLevel":"s"},"MemorySize":"i","PackageType":"s","PublishToLatestPublished":"b","RecursiveLoop":"s","ReservedConcurrentExecutions":"i","Role":"s","Runtime":"s","RuntimeConfig":{"RuntimeAlias":"s","RuntimeArn":"s"},"RuntimeManagementConfig":{"RuntimeVersionArn":"s","UpdateRuntimeOn":"s"},"SnapStart":{"ApplyOn":"s"},"SnapStartResponse":{"ApplyOn":"s","OptimizationStatus":"s"},"Tags":{"[]":{"Key":"s","Value":"s"}},"TenancyConfig":{"TenantIsolationMode":"s"},"Timeout":"i","TracingConfig":{"Mode":"s"},"VpcConfig":{"Ipv6AllowedForDualStack":"b","SecurityGroupIds":{"[]":"s"},"SubnetIds":{"[]":"s"}}}',
   ],
   [
+    'AWS::Lambda::Layer',
+    '{"Arn":"s","Description":"s","LayerName":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+  ],
+  [
     'AWS::Lambda::LayerVersion',
     '{"CompatibleArchitectures":{"[]":"s"},"CompatibleRuntimes":{"[]":"s"},"Content":{"S3Bucket":"s","S3Key":"s","S3ObjectStorageMode":"s","S3ObjectVersion":"s"},"Description":"s","LayerName":"s","LayerVersionArn":"s","LicenseInfo":"s"}',
   ],
@@ -4388,7 +4412,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::Logs::LogGroup',
-    '{"Arn":"s","BearerTokenAuthenticationEnabled":"b","DeletionProtectionEnabled":"b","KmsKeyId":"s","LogGroupClass":"s","LogGroupName":"s","RetentionInDays":"i","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"Arn":"s","BearerTokenAuthenticationEnabled":"b","DeletionProtectionEnabled":"b","KmsKeyId":"s","LogGroupArn":"s","LogGroupClass":"s","LogGroupName":"s","RetentionInDays":"i","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   ['AWS::Logs::LogStream', '{"LogGroupName":"s","LogStreamName":"s"}'],
   [
@@ -4619,7 +4643,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::MediaLive::Input',
-    '{"Arn":"s","AttachedChannels":{"[]":"s"},"DestinationUrls":{"[]":"s"},"Destinations":{"[]":{"Ip":"s","Network":"s","NetworkRoutes":{"[]":{"Cidr":"s","Gateway":"s"}},"Port":"s","StaticIpAddress":"s","StreamName":"s","Url":"s","Vpc":{"AvailabilityZone":"s","NetworkInterfaceId":"s"}}},"Id":"s","InputClass":"s","InputDevices":{"[]":{"Id":"s"}},"InputNetworkLocation":"s","InputPartnerIds":{"[]":"s"},"InputSecurityGroups":{"[]":"s"},"InputSourceType":"s","MediaConnectFlows":{"[]":{"FlowArn":"s"}},"MulticastSettings":{"Sources":{"[]":{"SourceIp":"s","Url":"s"}}},"Name":"s","RoleArn":"s","RouterSettings":{"Destinations":{"[]":{"AvailabilityZoneName":"s","RouterOutputArn":"s"}},"EncryptionType":"s","SecretArn":"s"},"SdiSources":{"[]":"s"},"SecurityGroups":{"[]":"s"},"Smpte2110ReceiverGroupSettings":{"Smpte2110ReceiverGroups":{"[]":{"SdpSettings":{"AncillarySdps":{"[]":{"MediaIndex":"i","SdpUrl":"s"}},"AudioSdps":{"[]":{"MediaIndex":"i","SdpUrl":"s"}},"VideoSdp":{"MediaIndex":"i","SdpUrl":"s"}}}}},"SourceUrls":{"[]":"s"},"Sources":{"[]":{"PasswordParam":"s","Url":"s","Username":"s"}},"SrtSettings":{"SrtCallerSources":{"[]":{"Decryption":{"Algorithm":"s","PassphraseSecretArn":"s"},"MinimumLatency":"i","SrtListenerAddress":"s","SrtListenerPort":"s","StreamId":"s"}},"SrtListenerSettings":{"Decryption":{"Algorithm":"s","PassphraseSecretArn":"s"},"MinimumLatency":"i","StreamId":"s"}},"State":"s","Type":"s","Vpc":{"SecurityGroupIds":{"[]":"s"},"SubnetIds":{"[]":"s"}}}',
+    '{"Arn":"s","AttachedChannels":{"[]":"s"},"DestinationUrls":{"[]":"s"},"Destinations":{"[]":{"Ip":"s","Network":"s","NetworkRoutes":{"[]":{"Cidr":"s","Gateway":"s"}},"Port":"s","StaticIpAddress":"s","StreamName":"s","Url":"s","Vpc":{"AvailabilityZone":"s","NetworkInterfaceId":"s"}}},"Id":"s","InputClass":"s","InputDevices":{"[]":{"Id":"s"}},"InputNetworkLocation":"s","InputPartnerIds":{"[]":"s"},"InputSecurityGroups":{"[]":"s"},"InputSourceType":"s","MediaConnectFlows":{"[]":{"FlowArn":"s"}},"MulticastSettings":{"Sources":{"[]":{"SecondarySourceIp":"s","SecondaryUrl":"s","SourceIp":"s","Url":"s"}}},"Name":"s","RoleArn":"s","RouterSettings":{"Destinations":{"[]":{"AvailabilityZoneName":"s","RouterOutputArn":"s"}},"EncryptionType":"s","SecretArn":"s"},"SdiSources":{"[]":"s"},"SecurityGroups":{"[]":"s"},"Smpte2110ReceiverGroupSettings":{"Smpte2110ReceiverGroups":{"[]":{"SdpSettings":{"AncillarySdps":{"[]":{"MediaIndex":"i","SdpUrl":"s"}},"AudioSdps":{"[]":{"MediaIndex":"i","SdpUrl":"s"}},"VideoSdp":{"MediaIndex":"i","SdpUrl":"s"}}}}},"SourceUrls":{"[]":"s"},"Sources":{"[]":{"PasswordParam":"s","Url":"s","Username":"s"}},"SrtSettings":{"SrtCallerSources":{"[]":{"Decryption":{"Algorithm":"s","PassphraseSecretArn":"s"},"MinimumLatency":"i","SrtListenerAddress":"s","SrtListenerPort":"s","StreamId":"s"}},"SrtListenerSettings":{"Decryption":{"Algorithm":"s","PassphraseSecretArn":"s"},"MinimumLatency":"i","StreamId":"s"}},"State":"s","Type":"s","Vpc":{"SecurityGroupIds":{"[]":"s"},"SubnetIds":{"[]":"s"}}}',
   ],
   [
     'AWS::MediaLive::InputSecurityGroup',
@@ -5006,6 +5030,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"Arn":"s","Label":"s","LabelTemplate":"s","LinkConfiguration":{"LogGroupConfiguration":{"Filter":"s"},"MetricConfiguration":{"Filter":"s"}},"ResourceTypes":{"[]":"s"},"SinkIdentifier":"s"}',
   ],
   ['AWS::Oam::Sink', '{"Arn":"s","Name":"s"}'],
+  [
+    'AWS::ObservabilityAdmin::Connector',
+    '{"Arn":"s","ConnectorConfiguration":{"Azure":{"ClientIdentifier":"s","TenantIdentifier":"s"}},"Name":"s","Provider":"s","RoleArn":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TelemetryManifest":{"Infrastructure":{"Azure":{"EventHubs":{"[]":{"PartitionCount":"i","Tier":"s"}},"FlowLogs":{"AwsManaged":{"RetentionDays":"i"},"CustomerManaged":{"StorageAccounts":{"[]":{"Region":"s","StorageAccountIds":{"[]":"s"}}}}},"SubscriptionId":"s"}},"Source":{"Azure":{"[]":{"Scope":{"Regions":{"[]":"s"},"ResourceTypes":{"[]":"s"},"Resources":{"[]":{"Region":"s","ResourceIds":{"[]":"s"}}},"Subscriptions":{"Ids":{"[]":"s"}},"TagFilters":{"[]":{"Key":"s","Values":{"[]":"s"}}}},"TelemetryTypes":{"[]":"s"}}}}}}',
+  ],
   [
     'AWS::ObservabilityAdmin::DatasetIntegration',
     '{"Arn":"s","CreatedAt":"s","RoleArn":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
@@ -6470,7 +6498,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ['AWS::SecretsManager::ResourcePolicy', '{"BlockPublicPolicy":"b","Id":"s","SecretId":"s"}'],
   [
     'AWS::SecretsManager::RotationSchedule',
-    '{"ExternalSecretRotationMetadata":{"[]":{"Key":"s","Value":"s"}},"ExternalSecretRotationRoleArn":"s","HostedRotationLambda":{"ExcludeCharacters":"s","KmsKeyArn":"s","MasterSecretArn":"s","MasterSecretKmsKeyArn":"s","PermissionsBoundaryArn":"s","RotationLambdaName":"s","RotationType":"s","Runtime":"s","SuperuserSecretArn":"s","SuperuserSecretKmsKeyArn":"s","VpcSecurityGroupIds":"s","VpcSubnetIds":"s"},"Id":"s","RotateImmediatelyOnUpdate":"b","RotationLambdaARN":"s","RotationRules":{"AutomaticallyAfterDays":"i","Duration":"s","ScheduleExpression":"s"},"SecretId":"s"}',
+    '{"ExternalSecretRotationMetadata":{"[]":{"Key":"s","Value":"s"}},"ExternalSecretRotationRoleArn":"s","HostedRotationLambda":{"ExcludeCharacters":"s","KmsKeyArn":"s","MasterSecretArn":"s","MasterSecretKmsKeyArn":"s","PermissionsBoundaryArn":"s","RoleArn":"s","RotationLambdaName":"s","RotationType":"s","Runtime":"s","SuperuserSecretArn":"s","SuperuserSecretKmsKeyArn":"s","VpcSecurityGroupIds":"s","VpcSubnetIds":"s"},"Id":"s","RotateImmediatelyOnUpdate":"b","RotationLambdaARN":"s","RotationRules":{"AutomaticallyAfterDays":"i","Duration":"s","ScheduleExpression":"s"},"SecretId":"s"}',
   ],
   [
     'AWS::SecretsManager::Secret',
@@ -6554,7 +6582,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::SecurityHub::HubV2',
-    '{"HubV2Arn":"s","NetworkScanning":{"Status":"s"},"SubscribedAt":"s"}',
+    '{"HubV2Arn":"s","NetworkScanning":{"Status":"s"},"SecurityHubPlan":"s","SubscribedAt":"s"}',
   ],
   [
     'AWS::SecurityHub::Insight',

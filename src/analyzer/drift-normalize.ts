@@ -119,7 +119,8 @@ const isIdLike = (s: unknown): boolean =>
  *   fields by position the same way.
  * - AppSync `PipelineConfig.Functions`: the order the pipeline runs them.
  * - DNS server lists (ECS `DnsServers` / `DnsSearchDomains`, Directory
- *   Service `DnsIpAddresses`, QuickSight `DnsResolvers`): resolvers are tried
+ *   Service `DnsIpAddresses`, QuickSight `DnsResolvers`, Backup external
+ *   appliance `DnsServers` / `SearchDomains`): resolvers are tried
  *   in order, the reason FSx `DnsIps` is not declared unordered either.
  * - EventBridge Scheduler's ECS `PlacementStrategy`: strategies apply in order.
  * These #7274 entries are LEAF-ONLY (`X[]`): only the list itself is kept
@@ -190,6 +191,10 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
   'AWS::DirectoryService::MicrosoftAD': ['DnsIpAddresses[]'],
   'AWS::DirectoryService::SimpleAD': ['DnsIpAddresses[]'],
   'AWS::QuickSight::VPCConnection': ['DnsResolvers[]'],
+  'AWS::BackupExternal::Appliance': [
+    'NetworkConfiguration.DnsServers[]',
+    'NetworkConfiguration.SearchDomains[]',
+  ],
   'AWS::Scheduler::Schedule': ['Target.EcsParameters.PlacementStrategy[]'],
   'AWS::Lightsail::Container': ['ContainerServiceDeployment.Containers.Command[]'],
   'AWS::SageMaker::ProcessingJob': ['AppSpecification.ContainerArguments[]'],
