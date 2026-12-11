@@ -371,7 +371,12 @@ describe('a parent-slot replacement ends on the value state records (CdkdParentS
             const warned = (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
               String(c[0])
             );
-            expect(warned.some((w) => w.includes('could not read which'))).toBe(true);
+            // The replay's refusal, before any delete (not the delete's own).
+            expect(
+              warned.some(
+                (w) => w.includes('Cannot reverse the replacement') && w.includes('could not read which')
+              )
+            ).toBe(true);
             expect(aws.slot).toBe(newValue);
             expect(saves.every((st) => st.resources['Assoc']?.physicalId === id(newValue))).toBe(
               true

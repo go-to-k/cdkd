@@ -192,8 +192,8 @@ theirs is on the Cloud Control route.
 What a Cloud Control create does on a parent another record of the stack holds a value in
 (go-to-k/cdkd#8076), for every type with no SDK provider whose primary identifier is composite
 and whose name ends in `Association(s)` or `Attachment`. An `overwrites-slot` type replaces the
-parent's one value under a new identifier: cdkd reads the slot before its delete (where the
-handler does not) and in a rollback's survivor probe (`src/provisioning/cloud-control/parent-slot.ts`).
+parent's one value under a new identifier: cdkd reads the slot before its delete and in a
+rollback's survivor probe (`src/provisioning/cloud-control/parent-slot.ts`).
 
 | Type | On an occupied parent | Evidence |
 | --- | --- | --- |

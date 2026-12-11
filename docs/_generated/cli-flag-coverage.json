@@ -769,6 +769,7 @@
         "custom-resource-physid-replace",
         "diff-superseded-old-copy",
         "docdb-fix-forward-orphan",
+        "drift-revert-create-only",
         "dynamodb-fix-forward-orphan",
         "dynamodb-globaltable",
         "dynamodb-globaltable-replica-settings",
