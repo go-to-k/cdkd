@@ -68,6 +68,7 @@ function mockInstance(state: { Code?: number; Name: string }) {
               PrivateDnsName: 'ip-10-0-0-5.ec2.internal',
               Placement: { AvailabilityZone: 'us-east-1a' },
               PublicDnsName: '',
+              VpcId: 'vpc-0abc',
             },
           ],
         },
@@ -126,6 +127,30 @@ describe('EC2 Instance State attribute (go-to-k/cdkd#6242)', () => {
       knownPhysicalId: ID,
     });
     expect(result?.attributes?.['State']).toStrictEqual({ Code: '16', Name: 'running' });
+  });
+
+  // go-to-k/cdkd#8017: `Fn::GetAtt [Instance, VpcId]` was refused — no path
+  // recorded it. Every path records the VPC id DescribeInstances reports.
+  it('create, update and import record the VpcId DescribeInstances reports', async () => {
+    mockInstance({ Code: 16, Name: 'running' });
+    const provider = new EC2Provider();
+    const created = await provider.create('I', 'AWS::EC2::Instance', PROPS);
+    const updated = await provider.update('I', ID, 'AWS::EC2::Instance', PROPS, PROPS);
+    const imported = await provider.import({
+      logicalId: 'I',
+      resourceType: 'AWS::EC2::Instance',
+      stackName: 'S',
+      region: 'us-east-1',
+      properties: PROPS,
+      knownPhysicalId: ID,
+    });
+    for (const result of [created, updated, imported]) {
+      expect(result?.attributes?.['VpcId']).toBe('vpc-0abc');
+    }
+    // An instance the describe reports without one records none.
+    expect(Object.hasOwn(describedInstanceAttributes(ID, { PrivateIpAddress: '10.0.0.5' }), 'VpcId')).toBe(
+      false
+    );
   });
 
   it.each([
