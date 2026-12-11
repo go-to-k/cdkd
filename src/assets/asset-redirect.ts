@@ -10,7 +10,7 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import { AssetModeResolver, type BootstrapMarker } from './asset-storage.js';
 import type { AssetMode } from './asset-storage/marker.js';
-import { isCfnTemplateAssetPath, parseAssetManifestBody } from './asset-manifest-loader.js';
+import { parseAssetManifestBody, publishableFileAssetEntries } from './asset-manifest-loader.js';
 import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
 import { escapeRegExp } from '../utils/regexp.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
@@ -124,10 +124,12 @@ export function isDefaultBootstrapRepoName(
  * never part of the table — keys and tags flow through unchanged so the
  * existence-check/skip logic works as-is per storage.
  *
- * Template assets (`*.template.json` sources) contribute their destinations
- * too even though cdkd never publishes them: the parent's `TemplateURL`
- * property references the same bootstrap bucket and must rewrite with it
- * (harmlessly — `NestedStackProvider` never dereferences the URL).
+ * Template assets contribute their destinations too, published or not. A
+ * nested template is never published, yet the parent's `TemplateURL`
+ * references the same bootstrap bucket and must rewrite with it (harmlessly —
+ * `NestedStackProvider` never dereferences the URL); a Service Catalog product
+ * template IS published, and its `LoadTemplateFromURL` must name the bucket it
+ * went to (go-to-k/cdkd#8027).
  *
  * Cross-region destinations (`dest.region` ≠ deploy region) are skipped
  * entirely — cdkd asset storage and its marker are per-region (§8).
@@ -518,8 +520,8 @@ function destRegionMatches(
 
 /**
  * Load a stack's asset manifest and report whether it has anything cdkd
- * would actually publish (file assets excluding CFn template assets, plus
- * docker images). Returns `null` when the manifest file does not exist or
+ * would actually publish (file assets minus the templates cdkd deploys
+ * itself, `isTemplateCdkdDeploysItself`, plus docker images). Returns `null` when the manifest file does not exist or
  * has nothing publishable — the caller then skips asset-mode resolution
  * entirely so asset-less deploys stay byte-identical to pre-#1002 behavior
  * (no marker read, no legacy-mode notice).
@@ -536,9 +538,7 @@ export function loadPublishableAssetManifest(manifestPath: string): AssetManifes
     throw error;
   }
   const manifest = parseAssetManifestBody(raw, manifestPath);
-  const publishableFiles = Object.values(manifest.files ?? {}).filter(
-    (asset) => !isCfnTemplateAssetPath(asset.source.path)
-  ).length;
+  const publishableFiles = publishableFileAssetEntries(manifest, manifestPath).length;
   const dockerImages = Object.keys(manifest.dockerImages ?? {}).length;
   if (publishableFiles + dockerImages === 0) return null;
   return manifest;

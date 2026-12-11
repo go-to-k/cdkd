@@ -1,5 +1,5 @@
 import { AssetPublisher } from '../../../assets/asset-publisher.js';
-import { isCfnTemplateAssetPath } from '../../../assets/asset-manifest-loader.js';
+import { publishableFileAssetEntries } from '../../../assets/asset-manifest-loader.js';
 import {
   flattenAssetPlaceholders,
   loadPublishableAssetManifest,
@@ -59,16 +59,21 @@ export async function publishAssetsForExport(
   if (!manifest) return 0;
   const logger = getLogger();
   // Unflattened until the account is known: a failed STS call still names them.
-  let assets = describeManifestAssets(manifest, undefined, opts.region);
+  let assets = describeManifestAssets(manifest, stack.assetManifestPath, undefined, opts.region);
   const publisher = opts.publisher ?? new AssetPublisher();
   try {
     const accountId = await (opts.accountId ?? callerAccountId)(opts.region);
-    assets = describeManifestAssets(manifest, accountId, opts.region);
+    assets = describeManifestAssets(manifest, stack.assetManifestPath, accountId, opts.region);
     logger.info(
       safeMsg`Publishing ${assets.length} asset(s) of ${quotedOrNotShown(stack.stackName)} to the ` +
         'locations its template references, which phase 2 reads...'
     );
-    for (const [bucket, region] of fileDestinationBuckets(manifest, accountId, opts.region)) {
+    for (const [bucket, region] of fileDestinationBuckets(
+      manifest,
+      stack.assetManifestPath,
+      accountId,
+      opts.region
+    )) {
       await (opts.assertBucketOwner ?? assertBucketOwnedBy)(bucket, accountId, region);
     }
     const graph = new WorkGraph();
@@ -106,6 +111,8 @@ export async function publishAssetsForExport(
 /** One line per publishable asset: its name and every destination the template references. */
 export function describeManifestAssets(
   manifest: AssetManifest,
+  /** The manifest's own file, which names the stack's template. */
+  manifestPath: string,
   /** `undefined` before the account is known: the placeholder stays as written. */
   accountId: string | undefined,
   region: string
@@ -113,8 +120,7 @@ export function describeManifestAssets(
   const flat = (v: string): string =>
     accountId === undefined ? v : flattenAssetPlaceholders(v, accountId, region);
   const lines: string[] = [];
-  for (const [hash, asset] of Object.entries(manifest.files ?? {})) {
-    if (isCfnTemplateAssetPath(asset.source.path)) continue;
+  for (const [hash, asset] of publishableFileAssetEntries(manifest, manifestPath)) {
     const where = Object.values(asset.destinations).map(
       (d) => 's3://' + flat(d.bucketName) + '/' + flat(d.objectKey)
     );
@@ -136,12 +142,13 @@ export function describeManifestAssets(
 /** Each file destination's bucket and region, flattened, once. */
 export function fileDestinationBuckets(
   manifest: AssetManifest,
+  /** The manifest's own file, which names the stack's template. */
+  manifestPath: string,
   accountId: string,
   region: string
 ): Map<string, string> {
   const out = new Map<string, string>();
-  for (const asset of Object.values(manifest.files ?? {})) {
-    if (isCfnTemplateAssetPath(asset.source.path)) continue;
+  for (const [, asset] of publishableFileAssetEntries(manifest, manifestPath)) {
     for (const d of Object.values(asset.destinations)) {
       // The name as the publisher spells it (placeholders take the STACK
       // region); `r` is only where the bucket is asked.

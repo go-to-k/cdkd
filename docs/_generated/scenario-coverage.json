@@ -3557,6 +3557,11 @@
       "scenarios": []
     },
     {
+      "name": "servicecatalog-product-stack",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "servicediscovery",
       "annotated": false,
       "scenarios": []
@@ -5045,6 +5050,7 @@
     "secretsmanager-replica-rekey",
     "secretsmanager-update-value-source",
     "select-out-of-bounds",
+    "servicecatalog-product-stack",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
     "sg-ingress-secret-source",

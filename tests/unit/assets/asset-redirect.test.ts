@@ -601,3 +601,81 @@ describe('createAssetRedirectResolver (diff / import gating)', () => {
     expect(mockStsSend).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Service Catalog product template under cdkd-assets (go-to-k/cdkd#8027)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cdkd-asset-redirect-8027-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const HASH = 'abcd1234'.repeat(8);
+  const templateAsset = (path: string, objectKey: string) => ({
+    displayName: path,
+    source: { path, packaging: 'file' as const },
+    destinations: {
+      'current_account-current_region': { bucketName: CDK_BUCKET_PLACEHOLDER, objectKey },
+    },
+  });
+  const manifest = (withProduct: boolean): AssetManifest => ({
+    version: '52.0.0',
+    dockerImages: {},
+    files: {
+      stack: templateAsset('My.Stack.template.json', 'stackhash.json'),
+      nested: templateAsset('MyStackNestedABC.nested.template.json', 'nestedhash.json'),
+      ...(withProduct && {
+        [HASH]: templateAsset('MyStackPsA1B2C3D4.product.template.json', `${HASH}.json`),
+      }),
+    },
+  });
+
+  it('counts the product template as publishable; the stack and nested templates are not', () => {
+    const p = join(dir, 'My.Stack.assets.json');
+    writeFileSync(p, JSON.stringify(manifest(false)));
+    expect(loadPublishableAssetManifest(p)).toBeNull();
+    writeFileSync(p, JSON.stringify(manifest(true)));
+    expect(loadPublishableAssetManifest(p)).not.toBeNull();
+  });
+
+  it('rewrites LoadTemplateFromURL to the bucket the product template is published to', () => {
+    const m = manifest(true);
+    const map = buildAssetRedirectMap(m, marker(), ACCOUNT, REGION);
+    // The shape aws-cdk-lib's DefaultStackSynthesizer gives `httpUrl`.
+    const template = {
+      Resources: {
+        Prod: {
+          Type: 'AWS::ServiceCatalog::CloudFormationProduct',
+          Properties: {
+            ProvisioningArtifactParameters: [
+              {
+                Info: {
+                  LoadTemplateFromURL: {
+                    'Fn::Sub': `https://s3.\${AWS::Region}.\${AWS::URLSuffix}/${CDK_BUCKET_PLACEHOLDER}/${HASH}.json`,
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    expect(rewriteTemplateAssetReferences(template, map)).toBe(1);
+    expect(
+      findUnrewrittenAssetReferences(template as unknown as Record<string, unknown>, map)
+    ).toEqual([]);
+
+    const published = redirectFileAsset(m.files[HASH]!, map);
+    const dest = Object.values(published.destinations)[0]!;
+    const url = (
+      (template.Resources['Prod']!.Properties as Record<string, unknown[]>)[
+        'ProvisioningArtifactParameters'
+      ]![0] as { Info: { LoadTemplateFromURL: { 'Fn::Sub': string } } }
+    ).Info.LoadTemplateFromURL['Fn::Sub'];
+    expect(dest.bucketName).toBe(CDKD_BUCKET);
+    expect(url).toBe(
+      `https://s3.\${AWS::Region}.\${AWS::URLSuffix}/${dest.bucketName}/${dest.objectKey}`
+    );
+  });
+});

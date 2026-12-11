@@ -12023,6 +12023,7 @@
         "schema-v11-to-v12-migration",
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
+        "servicecatalog-product-stack",
         "sg-ingress-source-replacement",
         "sns-inline-subscription",
         "sns-sqs-event",
@@ -12459,6 +12460,9 @@
           "literal"
         ],
         "secrets-dynamic-ref": [
+          "l1"
+        ],
+        "servicecatalog-product-stack": [
           "l1"
         ],
         "sg-ingress-source-replacement": [
@@ -13841,6 +13845,9 @@
     "AWS::SecretsManager::ResourcePolicy",
     "AWS::SecretsManager::RotationSchedule",
     "AWS::Serverless::Function",
+    "AWS::ServiceCatalog::CloudFormationProduct",
+    "AWS::ServiceCatalog::Portfolio",
+    "AWS::ServiceCatalog::PortfolioProductAssociation",
     "AWS::Signer::SigningProfile",
     "AWS::StepFunctions::Activity",
     "AWS::VerifiedPermissions::PolicyStore",
