@@ -222,6 +222,17 @@ describe('emptyMemberRetryPatch over a nested member', () => {
     ] as JsonPatchOp[][]) {
       expect(emptyMemberRetryPatch(ops, LIVE_RULE, LIVE_RULE, [HEADER_MATCHES])).toBeUndefined();
     }
+    // The patch itself emptied the list: the template's request, not a read-back.
+    const one = structuredClone(LIVE_RULE);
+    (one.Match.HttpMatch as Record<string, unknown>).HeaderMatches = [{ Name: 'x' }];
+    expect(
+      emptyMemberRetryPatch(
+        [{ op: 'remove', path: '/Match/HttpMatch/HeaderMatches/0' }],
+        TEMPLATE_RULE,
+        one,
+        [HEADER_MATCHES]
+      )
+    ).toBeUndefined();
   });
 
   it('maps a null member under an empty map onto that map', () => {
