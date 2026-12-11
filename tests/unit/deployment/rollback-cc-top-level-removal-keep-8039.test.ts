@@ -91,12 +91,14 @@ async function runArm(
     current,
     attempted,
     live = async () => undefined,
+    failures = 0,
   }: {
     type?: string;
     restored: Record<string, unknown>;
     current: Record<string, unknown>;
     attempted?: Record<string, unknown>;
     live?: () => Promise<unknown>;
+    failures?: number;
   }
 ): Promise<ArmRun> {
   const update = vi.fn().mockResolvedValue({ physicalId: res(type, {}).physicalId });
@@ -126,7 +128,7 @@ async function runArm(
     arm === 'revert'
       ? await replayRollback([op as unknown as CompletedOperation], state, 'S', ctx)
       : await replayFailedOperations([op as unknown as FailedOperation], state, 'S', ctx);
-  expect(outcome.failures).toBe(0);
+  expect(outcome.failures).toBe(failures);
   return { update, readCurrentState, warn, record: state['Assoc'] };
 }
 
@@ -300,18 +302,18 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       expect(warned(run)).not.toContain(SG_LIVE);
     });
 
-    it('the kept warning is logged after the revert is announced', async () => {
+    it('a revert refused after the readback prints no kept warning', async () => {
+      // A masked restored record is refused (#2274) after the readback.
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
+        restored: { VpcIdentifier: 'vpc-1', Other: '***' },
         current: { VpcIdentifier: 'vpc-1' },
         attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
         live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+        failures: 1,
       });
-      const warnOrder = run.warn.mock.invocationCallOrder[0]!;
-      const updateOrder = run.update.mock.invocationCallOrder[0]!;
-      expect(warnOrder).toBeLessThan(updateOrder);
-      expect(run.readCurrentState.mock.invocationCallOrder[0]!).toBeLessThan(warnOrder);
+      expect(run.update).not.toHaveBeenCalled();
+      expect(warned(run)).not.toContain('kept, not removed');
     });
 
     it('AWS does not hold it: the attempted value is never sent', async () => {
