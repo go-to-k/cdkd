@@ -6,6 +6,12 @@
       "attributes": [
         "FailureReason"
       ]
+    },
+    {
+      "resourceType": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "attributes": [
+        "LoadBalancerArns"
+      ]
     }
   ],
   "summary": {
@@ -14,7 +20,7 @@
     "noArnAttr": 73,
     "gap": 0,
     "knownGap": 0,
-    "refused": 1
+    "refused": 2
   },
   "types": [
     {
@@ -168,7 +174,7 @@
       "arnAttributes": [
         {
           "name": "AutoScalingGroupARN",
-          "status": "cached"
+          "status": "construct-attribute"
         }
       ],
       "gaps": []

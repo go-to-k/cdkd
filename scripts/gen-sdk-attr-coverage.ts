@@ -203,14 +203,12 @@ export const SDK_ATTR_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new Map<
   //
   // What that fence does NOT bind is WHICH code path caches the ARN, and the
   // distinction is worth stating where the fence is, because the obvious reading
-  // is wrong. `collectStoredAttributeKeys` pools object-literal keys per FILE
-  // (its own KNOWN false-negative note explains why), so ANY ONE of the create /
-  // update / import literals in each provider is enough to keep its type
-  // classified `cached`. Measured on the real tree: neutralizing BOTH the create
-  // and update spreads leaves the critic green — the `import()` occurrences alone
-  // (`rds/` / `ssm-parameter/`) carry the classification —
-  // and it flips to `gap` only when all three literals go. So PER-PATH binding
-  // comes from the provider suite
+  // is wrong. Since go-to-k/cdkd#8017 the keys are collected per type from the
+  // functions `create` / `update` reach (`collectStoredAttributeKeysByType`), so
+  // an `import()`-only literal no longer keeps a type `cached` — but EITHER the
+  // create or the update literal still does: the critic cannot tell that a key
+  // reaches the record on both. So per-path binding of BOTH paths still comes
+  // from the provider suite
   // (`tests/unit/provisioning/uncached-arn-attributes-issue-1824.test.ts`, which
   // drives each path's real create / update / import result into the resolver),
   // never from this list or its fence.
@@ -272,9 +270,12 @@ export function loadAllFixtures(fixtureDir: string = FIXTURE_DIR): SchemaFixture
  * (`sns-subscription-provider.ts` writes `SubscriptionRoleArn` into a `Subscribe`
  * ATTRIBUTES bag), so a PascalCase name can be collected off an input rather
  * than off a recorded attribute, and it would vouch for a same-spelled CFn
- * read-only name. Inert today — no such collision exists in the tree — and it
- * biases toward `covered`, i.e. a false NEGATIVE, so it is a bound to state
- * rather than a hazard to the critic's blocking verdicts. Issue
+ * read-only name. It biases toward `covered`, i.e. a false NEGATIVE, so it is
+ * a bound to state rather than a hazard to the critic's blocking verdicts. It
+ * did hide one row: the ELBv2 provider's `DescribeLoadBalancersCommand({
+ * LoadBalancerArns })` input vouched for `AWS::ElasticLoadBalancingV2::TargetGroup`
+ * `LoadBalancerArns` in the refused list until go-to-k/cdkd#8017 scoped keys to
+ * each type's create / update. Issue
  * [#3324](https://github.com/go-to-k/cdkd/issues/3324) widened the population
  * this rides on by 20 types, which is why it is written down here.
  *
@@ -283,49 +284,278 @@ export function loadAllFixtures(fixtureDir: string = FIXTURE_DIR): SchemaFixture
  * exactly why a provider that handles the ARN in `getAttribute` but forgets it
  * in create/update is still flagged.
  *
- * KNOWN false-negative (accepted): a provider FILE that serves two types
- * sharing the SAME PascalCase ARN attribute name (e.g. `appsync-provider.ts`
- * serves both `AWS::AppSync::ApiKey.Arn` and `AWS::AppSync::GraphQLApi.Arn`)
- * pools keys at the file level, so caching the ARN for ONE type marks BOTH
- * `cached`. Dropping the ARN caching for one but not the other would stay green.
- * The #1179 deploy-BREAKING shape — a type totally absent from both the file's
- * cached keys AND `constructAttribute` — is still caught, which is the point;
- * per-type key scoping (parsing create/update's `switch (resourceType)` arms)
- * is a future tightening if the same-name-across-types case ever regresses.
+ * This collects a whole SOURCE, pooled across types and paths. The generator
+ * classifies with {@link collectStoredAttributeKeysByType} instead
+ * (go-to-k/cdkd#8017), which applies the same per-node rule to only the
+ * bodies one type's `create` / `update` reach.
  */
 export function collectStoredAttributeKeys(source: string, fileName = 'provider.ts'): Set<string> {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
   const keys = new Set<string>();
 
-  const stringKey = (node: ts.Node | undefined): string | null => {
-    if (!node) return null;
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-    return null;
-  };
-
   const visit = (node: ts.Node): void => {
-    // Object-literal keys: `{ AgentRuntimeArn: x }`, `{ 'Arn': x }`, `{ Arn }`.
-    if (ts.isPropertyAssignment(node)) {
-      if (ts.isIdentifier(node.name)) keys.add(node.name.text);
-      else {
-        const s = stringKey(node.name);
-        if (s !== null) keys.add(s);
-      }
-    } else if (ts.isShorthandPropertyAssignment(node)) {
-      keys.add(node.name.text);
-    } else if (
-      // Element-access assignment LHS: `attributes['AgentRuntimeVersion'] = x`.
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isElementAccessExpression(node.left)
-    ) {
-      const s = stringKey(node.left.argumentExpression);
-      if (s !== null) keys.add(s);
-    }
+    addStoredKeyAt(node, keys);
     ts.forEachChild(node, visit);
   };
   visit(sf);
   return keys;
+}
+
+/** The ONE node's stored-attribute key, if it carries one (see {@link collectStoredAttributeKeys}). */
+function addStoredKeyAt(node: ts.Node, keys: Set<string>): void {
+  const stringKey = (n: ts.Node | undefined): string | null =>
+    n !== undefined && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) ? n.text : null;
+  // Object-literal keys: `{ AgentRuntimeArn: x }`, `{ 'Arn': x }`, `{ Arn }`.
+  if (ts.isPropertyAssignment(node)) {
+    if (ts.isIdentifier(node.name)) keys.add(node.name.text);
+    else {
+      const s = stringKey(node.name);
+      if (s !== null) keys.add(s);
+    }
+  } else if (ts.isShorthandPropertyAssignment(node)) {
+    keys.add(node.name.text);
+  } else if (
+    // Element-access assignment LHS: `attributes['AgentRuntimeVersion'] = x`.
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isElementAccessExpression(node.left)
+  ) {
+    const s = stringKey(node.left.argumentExpression);
+    if (s !== null) keys.add(s);
+  }
+}
+
+/** A provider bundle: its file, its companion files, and the relative-import closure of both. */
+export interface ProviderBundleFile {
+  readonly path: string;
+  readonly source: string;
+  /** The provider file or a companion: its `create` / `update` are entry points. An imported helper's are not. */
+  readonly entry: boolean;
+}
+
+/**
+ * The provider file, its companion files, and the transitive closure of their
+ * relative imports under `src/provisioning/` (shared provider helpers that may
+ * build the attribute map).
+ */
+export function providerBundle(providerPath: string): ProviderBundleFile[] {
+  const provisioningRoot = resolve(PROVIDERS_DIR, '..');
+  const out: ProviderBundleFile[] = [];
+  const seen = new Set<string>();
+  const queue: Array<{ path: string; entry: boolean }> = [
+    { path: providerPath, entry: true },
+    ...companionFiles(providerPath).map((path) => ({ path, entry: true })),
+  ];
+  while (queue.length > 0) {
+    const { path, entry } = queue.shift()!;
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const source = readFileSync(path, 'utf8');
+    out.push({ path, source, entry });
+    for (const m of source.matchAll(/from\s+'(\.{1,2}\/[^']+)'/g)) {
+      const target = resolve(dirname(path), m[1]!.replace(/\.js$/, '.ts'));
+      if (target.startsWith(provisioningRoot + '/') && existsSync(target) && !seen.has(target)) {
+        queue.push({ path: target, entry: false });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The write paths whose keys reach a deploy's state record: `create` and
+ * `update` (and whatever they call). `import()` is deliberately NOT one: it runs
+ * only for `cdkd import` and the #1852 heal, so a key only it writes leaves
+ * every ordinary created resource without the attribute (the
+ * `AutoScalingGroupARN` shape, go-to-k/cdkd#8017).
+ */
+const WRITE_PATH_ENTRIES = new Set(['create', 'update']);
+
+/**
+ * go-to-k/cdkd#8017: per resource type, the keys a provider bundle stores on
+ * its create / update paths, followed through every function those paths
+ * reach.
+ *
+ * - **Per path.** Traversal starts at the class methods / exported functions
+ *   named `create` and `update`, and follows every name the reached bodies
+ *   reference (`this.x`, `x(...)`, `x.call(this, ...)`, a callback passed by
+ *   name) to a function or method of that name in the bundle. A function only
+ *   `import()` / `getAttribute()` / `delete()` reach contributes nothing.
+ * - **Per type.** While walking from type `T`, a `switch` whose case labels are
+ *   `AWS::X::Y` literals follows only `T`'s clause (and `default:` when no
+ *   clause names `T`), and an `if` comparing an identifier to such literals
+ *   follows only the branch `T` can take. A provider serving several types
+ *   therefore credits each only with what its own branch stores.
+ *
+ * Errs toward COVERED wherever it cannot model the code, by design: names are
+ * matched without scoping, so two functions of one name in the bundle both
+ * count; any referenced name counts as a call; a dispatch through a map or a
+ * computed member is followed as a whole; keys are still every object-literal
+ * key in a reached body ({@link collectStoredAttributeKeys}'s over-collection).
+ * Each of those can only add keys, never hide one.
+ */
+export function collectStoredAttributeKeysByType(
+  files: readonly ProviderBundleFile[],
+  handledTypes: readonly string[]
+): Map<string, Set<string>> {
+  // Every function-like body in the bundle, by name.
+  const bodies = new Map<string, ts.Node[]>();
+  const add = (name: string, body: ts.Node | undefined): void => {
+    if (body === undefined) return;
+    const list = bodies.get(name) ?? [];
+    list.push(body);
+    bodies.set(name, list);
+  };
+  const entries: ts.Node[] = [];
+  for (const file of files) {
+    const sf = ts.createSourceFile(file.path, file.source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+    const collect = (node: ts.Node): void => {
+      if (
+        (ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node)) &&
+        node.name !== undefined &&
+        (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name))
+      ) {
+        add(node.name.text, node.body);
+        if (file.entry && WRITE_PATH_ENTRIES.has(node.name.text) && node.body !== undefined) {
+          entries.push(node.body);
+        }
+      } else if (
+        (ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node)) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer !== undefined &&
+        (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+      ) {
+        add(node.name.text, node.initializer.body);
+      }
+      ts.forEachChild(node, collect);
+    };
+    collect(sf);
+  }
+
+  const typeLiterals = (node: ts.Node): string[] => {
+    const out: string[] = [];
+    const visit = (n: ts.Node): void => {
+      const text = literalText(n);
+      if (text !== null && RESOURCE_TYPE_LITERAL.test(text)) out.push(text);
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    return out;
+  };
+
+  const result = new Map<string, Set<string>>();
+  for (const type of handledTypes) {
+    const keys = new Set<string>();
+    const seen = new Set<ts.Node>();
+    const queue: ts.Node[] = [...entries];
+    const walk = (node: ts.Node): void => {
+      if (ts.isSwitchStatement(node)) {
+        const labelled = node.caseBlock.clauses.filter(
+          (c): c is ts.CaseClause => ts.isCaseClause(c) && typeLiterals(c.expression).length > 0
+        );
+        if (labelled.length > 0) {
+          walk(node.expression);
+          const clauses = node.caseBlock.clauses;
+          const mine = clauses.findIndex(
+            (c) => ts.isCaseClause(c) && typeLiterals(c.expression).includes(type)
+          );
+          const start = mine >= 0 ? mine : clauses.findIndex((c) => ts.isDefaultClause(c));
+          // From the matching clause on, through fall-through, to the first
+          // clause whose last statement exits (`return` / `throw` / `break`).
+          if (start >= 0) {
+            for (const c of clauses.slice(start)) {
+              c.statements.forEach(walk);
+              const last = c.statements[c.statements.length - 1];
+              if (
+                last !== undefined &&
+                (ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isBreakStatement(last))
+              ) {
+                break;
+              }
+            }
+          }
+          return;
+        }
+      }
+      if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
+        const cond = ts.isIfStatement(node) ? node.expression : node.condition;
+        const eq = comparedTypeLiterals(cond, ts.SyntaxKind.EqualsEqualsEqualsToken);
+        const ne = comparedTypeLiterals(cond, ts.SyntaxKind.ExclamationEqualsEqualsToken);
+        const thenNode = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue;
+        const elseNode = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
+        // Only a condition that is purely a type test narrows; a mixed one
+        // (`type === X && flag`) is followed on both branches.
+        const pure = isPureTypeTest(cond);
+        // One operator only: `t === A || t === B` (then iff T is listed) or
+        // `t !== A && t !== B` (then iff T is not). The code after an `if`
+        // belongs to the parent block and is walked there.
+        if (pure && (eq.length > 0) !== (ne.length > 0)) {
+          const takesThen = eq.length > 0 ? eq.includes(type) : !ne.includes(type);
+          walk(cond);
+          if (takesThen) walk(thenNode);
+          else if (elseNode !== undefined) walk(elseNode);
+          return;
+        }
+      }
+      addStoredKeyAt(node, keys);
+      // References: `this.name`, a bare identifier, `name.call(...)`.
+      const ref = ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword
+        ? node.name.text
+        : ts.isIdentifier(node)
+          ? node.text
+          : undefined;
+      if (ref !== undefined) {
+        for (const body of bodies.get(ref) ?? []) if (!seen.has(body)) queue.push(body);
+      }
+      ts.forEachChild(node, walk);
+    };
+    while (queue.length > 0) {
+      const body = queue.pop()!;
+      if (seen.has(body)) continue;
+      seen.add(body);
+      walk(body);
+    }
+    result.set(type, keys);
+  }
+  return result;
+}
+
+/** Type literals compared to ANY identifier / property with `operator` in `expr`. */
+function comparedTypeLiterals(
+  expr: ts.Node,
+  operator: ts.SyntaxKind.EqualsEqualsEqualsToken | ts.SyntaxKind.ExclamationEqualsEqualsToken
+): string[] {
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === operator) {
+      for (const side of [node.left, node.right]) {
+        const text = literalText(side);
+        if (text !== null && RESOURCE_TYPE_LITERAL.test(text)) out.push(text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(expr);
+  return out;
+}
+
+/**
+ * Whether `cond` is only type comparisons joined by `||` (for `===`) or `&&`
+ * (for `!==`), so its branches split the types exactly.
+ */
+function isPureTypeTest(cond: ts.Expression): boolean {
+  const e = ts.isParenthesizedExpression(cond) ? cond.expression : cond;
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind;
+    if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken) {
+      const lit = literalText(e.left) ?? literalText(e.right);
+      return lit !== null && RESOURCE_TYPE_LITERAL.test(lit);
+    }
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return isPureTypeTest(e.left) && isPureTypeTest(e.right);
+    }
+  }
+  return false;
 }
 
 /** The `constructAttribute` handler bodies (`constructAttribute` / `constructAttributeFor*`). */
@@ -742,26 +972,81 @@ export function parseResolverAttributeSet(
 }
 
 /**
+ * Per type, the object-valued attributes the resolver assembles from recorded
+ * flat members (`FLAT_OBJECT_MEMBERS` in
+ * `intrinsic-resolver/getatt/flat-object-attributes.ts`, the
+ * `assembleFlatObjectAttribute` path). Read from the source; throws when the
+ * table is not found, so a rename fails loudly instead of refusing every
+ * assembled attribute.
+ */
+export function parseFlatObjectAttributes(source: string): Map<string, Set<string>> {
+  const sf = ts.createSourceFile('flat.ts', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+  let table: ts.ObjectLiteralExpression | undefined;
+  const find = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'FLAT_OBJECT_MEMBERS' &&
+      node.initializer !== undefined &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      table = node.initializer;
+      return;
+    }
+    ts.forEachChild(node, find);
+  };
+  find(sf);
+  if (table === undefined) throw new Error('FLAT_OBJECT_MEMBERS not found in flat-object-attributes.ts');
+  const out = new Map<string, Set<string>>();
+  const nameOf = (n: ts.PropertyName): string | null =>
+    ts.isIdentifier(n) || ts.isStringLiteral(n) ? n.text : null;
+  for (const prop of table.properties) {
+    if (!ts.isPropertyAssignment(prop) || !ts.isObjectLiteralExpression(prop.initializer)) continue;
+    const type = nameOf(prop.name);
+    if (type === null) continue;
+    const attrs = new Set<string>();
+    for (const inner of prop.initializer.properties) {
+      const name = ts.isPropertyAssignment(inner) ? nameOf(inner.name) : null;
+      if (name !== null) attrs.add(name);
+    }
+    out.set(type, attrs);
+  }
+  return out;
+}
+
+/**
  * go-to-k/cdkd#6242: per SDK-backed type, the top-level read-only attributes
- * the resolver refuses: not a key any provider file records, not a literal
- * any resolver construct file names (a coarse, over-crediting test: a name
- * appearing for ANOTHER type counts as handled), not allow-listed.
+ * the resolver refuses: not a key the type's provider stores on create /
+ * update, not an attribute `constructAttribute` has an arm for ON THIS TYPE
+ * (go-to-k/cdkd#8017: it used to be any literal anywhere in the resolver text,
+ * so a name one type's arm spells hid the same name refused on another), not
+ * an object the resolver assembles from members the provider stores
+ * (`flatObjectAttributes`), not allow-listed.
  */
 export function collectRefusedAttributes(
   fixtures: readonly SchemaFixture[],
   sdkBackedTypes: ReadonlySet<string>,
   cachedKeysByType: ReadonlyMap<string, ReadonlySet<string>>,
-  resolverText: string,
-  excludedAttributes: ReadonlySet<string>
+  constructAttributes: ReadonlyMap<string, ReadonlySet<string>>,
+  excludedAttributes: ReadonlySet<string>,
+  flatObjectAttributes: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 ): RefusedAttributes[] {
   const out: RefusedAttributes[] = [];
   for (const f of fixtures) {
     if (!sdkBackedTypes.has(f.resourceType)) continue;
     const cached = cachedKeysByType.get(f.resourceType) ?? new Set<string>();
+    const constructed = constructAttributes.get(f.resourceType) ?? new Set<string>();
     const attributes = f.readOnlyProperties
       .filter((p) => !p.includes('/') && !p.includes('.'))
       .filter((p) => !cached.has(p))
-      .filter((p) => !resolverText.includes(`'${p}'`))
+      .filter((p) => !constructed.has(p))
+      .filter(
+        (p) =>
+          !(
+            flatObjectAttributes.get(f.resourceType)?.has(p) === true &&
+            [...cached].some((k) => k.startsWith(`${p}.`))
+          )
+      )
       .filter((p) => !excludedAttributes.has(`${f.resourceType}.${p}`))
       // The runtime keeps serving a member of the type's identifier (not
       // CodeCommit's, whose physical id is the name) and its own ARN.
@@ -904,15 +1189,12 @@ function loadReport(): SdkAttrCoverageReport {
     const src = readFileSync(join(PROVIDERS_DIR, file), 'utf8');
     const parsed = parseProviderSource(src, file);
     if (parsed.handled.size === 0) continue;
-    const keys = collectStoredAttributeKeys(src, file);
-    // The provider's companion files (scripts/provider-companion-files.ts) hold
-    // the bodies split out of it, so their keys are the provider's keys too.
-    for (const companion of companionFiles(join(PROVIDERS_DIR, file))) {
-      for (const k of collectStoredAttributeKeys(readFileSync(companion, 'utf8'), companion)) {
-        keys.add(k);
-      }
-    }
-    for (const type of parsed.handled.keys()) {
+    // go-to-k/cdkd#8017: per type and per write path, not pooled per file.
+    const byType = collectStoredAttributeKeysByType(
+      providerBundle(join(PROVIDERS_DIR, file)),
+      [...parsed.handled.keys()]
+    );
+    for (const [type, keys] of byType) {
       sdkBackedTypes.add(type);
       const target = cachedKeysByType.get(type) ?? new Set<string>();
       for (const k of keys) target.add(k);
@@ -921,10 +1203,8 @@ function loadReport(): SdkAttrCoverageReport {
   }
 
   const constructAttributes = new Map<string, Set<string>>();
-  let resolverText = '';
   for (const file of constructAttributeFiles()) {
     const source = readFileSync(file, 'utf8');
-    resolverText += source;
     for (const [t, attrs] of collectConstructAttributes(source)) {
       const set = constructAttributes.get(t) ?? new Set<string>();
       for (const a of attrs) set.add(a);
@@ -942,8 +1222,11 @@ function loadReport(): SdkAttrCoverageReport {
     fixtures,
     sdkBackedTypes,
     cachedKeysByType,
-    resolverText,
-    excludedAttributes
+    constructAttributes,
+    excludedAttributes,
+    parseFlatObjectAttributes(
+      readFileSync(join(RESOLVER_DIR, 'getatt/flat-object-attributes.ts'), 'utf8')
+    )
   );
   return buildReport(
     fixtures,
