@@ -309,7 +309,7 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
     expect(total).toBeLessThanOrEqual(120_000);
   });
 
-  // Property twin of specs/tla/remnant-settle/CdkdRemnantSettle.tla:84
+  // Property twin of specs/tla/remnant-settle/CdkdRemnantSettle.tla:94
   // (NoSettlingRemnantLeft): the remnant is left behind only when its delete
   // is refused by something no wait clears, or for longer than the schedule.
   it('property: a remnant still settling within the schedule is always deleted', async () => {
