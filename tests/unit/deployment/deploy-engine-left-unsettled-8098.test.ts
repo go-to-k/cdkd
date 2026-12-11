@@ -1,0 +1,241 @@
+/**
+ * go-to-k/cdkd#8098, through the real `DeployEngine`: an in-place `update()`
+ * that SUCCEEDED but reports names it sent without seeing them applied
+ * (`ResourceUpdateResult.leftUnsettled`, Cloud Control's `[cc-silent-noop]`)
+ * records them as `unsettledProperties` beside the previous values its
+ * `effectiveProperties` kept. The automatic rollback's revert then hands them
+ * to `update()` as `UpdateContext.unsettledProperties`, so the provider sends
+ * them again; under `--no-rollback` the saved record carries them for
+ * `cdkd rollback`, which reads the same record.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const clients = (region: string): Record<string, unknown> => ({
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    credentialConfig: {},
+    config: { region: () => Promise.resolve(region) },
+    withRegion: (target: string) => clients(target),
+  });
+  return { getAwsClients: () => clients('us-east-1') };
+});
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-cloudformation')>();
+  return {
+    ...actual,
+    CloudFormationClient: vi.fn(() => ({
+      send: () => Promise.reject(new Error('DescribeType unavailable in this test')),
+    })),
+  };
+});
+vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import {
+  replayRollback,
+  type CompletedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import type { CloudFormationTemplate, UpdateContext } from '../../../src/types/resource.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+
+const TYPE = 'AWS::SSM::MaintenanceWindow';
+const BEFORE = { Name: 'mw', Schedule: 'cron(0 2 ? * SAT *)', Duration: 2 };
+const FAILED = { Name: 'mw', Schedule: 'cron(0 3 ? * SUN *)', Duration: 3 };
+
+interface Call {
+  id: string;
+  props: Record<string, unknown>;
+  prev: Record<string, unknown>;
+  context: UpdateContext | undefined;
+}
+
+async function deploy(options: Record<string, unknown> = {}): Promise<{
+  thrown: unknown;
+  calls: Call[];
+  saved: StackState | undefined;
+}> {
+  const calls: Call[] = [];
+  const saves: StackState[] = [];
+  const provider = {
+    create: vi.fn(),
+    update: vi.fn(
+      async (
+        id: string,
+        pid: string,
+        _type: string,
+        props: Record<string, unknown>,
+        prev: Record<string, unknown>,
+        context?: UpdateContext
+      ) => {
+        calls.push({ id, props, prev, context });
+        if (id === 'F') throw markNonRetryable(new Error('F refused'));
+        // The forward update of Mw: sent, read back unapplied (#7099).
+        if (calls.filter((c) => c.id === 'Mw').length === 1) {
+          return {
+            physicalId: pid,
+            wasReplaced: false,
+            effectiveProperties: { ...BEFORE },
+            leftUnsettled: ['Duration', 'Schedule'],
+          };
+        }
+        return { physicalId: pid, wasReplaced: false };
+      }
+    ),
+    delete: vi.fn(),
+    getAttribute: vi.fn(),
+  };
+  const record = (properties: Record<string, unknown>): ResourceState =>
+    ({
+      physicalId: 'w',
+      resourceType: TYPE,
+      properties,
+      attributes: {},
+      dependencies: [],
+    }) as ResourceState;
+  const state = {
+    version: 13,
+    stackName: 's',
+    region: 'us-east-1',
+    resources: { Mw: record(BEFORE), F: record({ Name: 'f' }) },
+    outputs: {},
+    lastModified: 0,
+  } as StackState;
+  const template = {
+    Resources: {
+      Mw: { Type: TYPE, Properties: FAILED },
+      F: { Type: TYPE, Properties: { Name: 'f2' } },
+    },
+  } as CloudFormationTemplate;
+  const engine = new DeployEngine(
+    {
+      getState: vi.fn(async () => ({ state, etag: 'e0' })),
+      saveState: vi.fn(async (_s: string, _r: string, saved: StackState) => {
+        saves.push(JSON.parse(JSON.stringify(saved)) as StackState);
+        return 'etag';
+      }),
+      getStateIfExists: vi.fn(async () => ({ state, etag: 'e0' })),
+      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
+      rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
+      warmConnections: vi.fn().mockResolvedValue(undefined),
+      appendRollbackJournalSegment: vi.fn(),
+      popRollbackJournalSegment: vi.fn(),
+      deleteRollbackJournal: vi.fn(),
+    } as never,
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+    {
+      buildGraph: vi.fn().mockReturnValue({}),
+      getExecutionLevels: vi.fn().mockReturnValue([['Mw'], ['F']]),
+      getDirectDependencies: vi.fn(() => []),
+    } as never,
+    new DiffCalculator(),
+    {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'cc-api' }),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+    } as never,
+    { dryRun: false, forceStatefulRecreation: true, ...options },
+    'us-east-1'
+  );
+  let thrown: unknown;
+  await engine.deploy('s', template).catch((e: unknown) => {
+    thrown = e;
+  });
+  return { thrown, calls, saved: saves.at(-1) };
+}
+
+describe('a successful update that left names unsettled (go-to-k/cdkd#8098)', () => {
+  it('--no-rollback: the saved record keeps the previous values and names them unsettled', async () => {
+    const run = await deploy({ noRollback: true });
+    expect(run.thrown).toBeDefined();
+    const mw = run.saved?.resources['Mw'];
+    expect(mw?.properties).toEqual(BEFORE);
+    expect(mw?.unsettledProperties).toEqual(['Duration', 'Schedule']);
+  });
+
+  it('the automatic rollback hands them to the revert, whose two bags agree there', async () => {
+    const run = await deploy();
+    expect(run.thrown).toBeDefined();
+    const reverts = run.calls.filter((c) => c.id === 'Mw').slice(1);
+    expect(reverts).toHaveLength(1);
+    expect(reverts[0]!.props).toEqual(BEFORE);
+    expect(reverts[0]!.prev).toEqual(BEFORE);
+    expect([...(reverts[0]!.context?.unsettledProperties ?? [])].sort()).toEqual([
+      'Duration',
+      'Schedule',
+    ]);
+  });
+});
+
+describe('`cdkd rollback` over the persisted record (go-to-k/cdkd#8098)', () => {
+  const recordOf = (extra: Partial<ResourceState> = {}): ResourceState =>
+    ({
+      physicalId: 'w',
+      resourceType: TYPE,
+      properties: { ...BEFORE },
+      attributes: {},
+      dependencies: [],
+      ...extra,
+    }) as ResourceState;
+  const op = {
+    logicalId: 'Mw',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    physicalId: 'w',
+    previousState: recordOf(),
+    properties: { ...BEFORE },
+  } as unknown as CompletedOperation;
+  const ctxWith = (update: unknown): RollbackExecutorContext => {
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      setLevel: vi.fn(),
+      child: () => logger,
+    } as unknown as RollbackExecutorContext['logger'];
+    return {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { update }, provisionedBy: 'cc-api' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+      recordEvent: vi.fn(),
+    };
+  };
+
+  it('a record equal to the pre-deploy one but naming unsettled properties is reverted, handing them over', async () => {
+    let seen: UpdateContext | undefined;
+    const update = vi.fn(async (...args: unknown[]) => {
+      seen = args[5] as UpdateContext;
+      return { physicalId: 'w', wasReplaced: false };
+    });
+    const state = { Mw: recordOf({ unsettledProperties: ['Duration', 'Schedule'] }) };
+    await replayRollback([op], state, 'stack', ctxWith(update));
+    expect(update).toHaveBeenCalledOnce();
+    expect([...(seen?.unsettledProperties ?? [])].sort()).toEqual(['Duration', 'Schedule']);
+    expect(state.Mw).not.toHaveProperty('unsettledProperties');
+  });
+
+  it('the same record without unsettled names is already reverted: nothing is sent', async () => {
+    const update = vi.fn(async () => ({ physicalId: 'w', wasReplaced: false }));
+    await replayRollback([op], { Mw: recordOf() }, 'stack', ctxWith(update));
+    expect(update).not.toHaveBeenCalled();
+  });
+});

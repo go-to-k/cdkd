@@ -27,7 +27,11 @@ import { runDeleteAttempt } from '../../provisioning/providers/deletion-protecti
 import { replaysAmbiguousCreate } from '../idempotent-create.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { withoutUnsettledProperties } from '../../state/unsettled-properties.js';
+import {
+  withLeftUnsettled,
+  withoutUnsettledProperties,
+  withUnsettledProperties,
+} from '../../state/unsettled-properties.js';
 import {
   addedByFailedUpdateWarning,
   settleUnsettledPrevious,
@@ -541,7 +545,9 @@ export async function deleteWithRollbackRetry<T>(
  *
  * Except `unsettledProperties` (go-to-k/cdkd#5380), which every caller's
  * successful `update()` settles: AWS now holds the bag the record describes,
- * so the record carries none; and `noEchoValueMacs` (go-to-k/cdkd#6146),
+ * so the record carries none -- except the names the result itself reports
+ * sent but not seen applied (`leftUnsettled`, go-to-k/cdkd#8098), which the
+ * next deploy sends again; and `noEchoValueMacs` (go-to-k/cdkd#6146),
  * dropped by {@link withoutNoEchoValueMacs}.
  */
 export function recordAfterRollbackUpdate(
@@ -555,7 +561,12 @@ export function recordAfterRollbackUpdate(
   // attestation: the restored record never vouches for a sent version.
   return withoutVersionAttestation(
     withoutNoEchoValueMacs(
-      withoutUnsettledProperties(recordAfterRollbackUpdateUnsettled(restored, result, onDiffering))
+      withUnsettledProperties(
+        withoutUnsettledProperties(
+          recordAfterRollbackUpdateUnsettled(restored, result, onDiffering)
+        ),
+        withLeftUnsettled([], result)
+      )
     )
   );
 }

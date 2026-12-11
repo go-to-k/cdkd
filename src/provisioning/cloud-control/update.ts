@@ -7,8 +7,10 @@ import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
   CC_SILENT_NOOP_TAG,
+  dropUnsettledForResend,
   failsOnUnappliedUpdate,
   formatUnappliedPath,
+  unappliedTopLevelNames,
   unappliedUpdatePaths,
   withPreviousAtPaths,
 } from './unapplied-update.js';
@@ -204,6 +206,8 @@ export async function updateInIdLogScope(
         cleanPreviousProperties[key] = desired;
       }
     }
+    // go-to-k/cdkd#8098: an unsettled name is sent again; see the helper.
+    dropUnsettledForResend(cleanPreviousProperties, cleanProperties, context?.unsettledProperties);
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -617,10 +621,7 @@ export async function updateInIdLogScope(
 
     this.logger.debug(`Updated resource ${logicalId}`);
 
-    // Parse resource properties to extract attributes
-    // Resource replacement for immutable property changes is detected and handled
-    // by DeployEngine (immutable property detection + CREATE→DELETE flow) before
-    // reaching this update method, so wasReplaced is always false here.
+    // The engine handles a replacement before this method: never replaced here.
     const result: ResourceUpdateResult = {
       physicalId,
       wasReplaced: false,
@@ -705,10 +706,10 @@ export async function updateInIdLogScope(
           );
         }
         idLog.warn(
-          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value, so the next deploy sends the change again (AWS may have applied it after this read; the re-send is then a no-op). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
+          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
-        // Record what AWS holds, so the next diff re-plans the change.
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied);
+        result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
     }
 

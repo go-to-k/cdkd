@@ -161,6 +161,37 @@ export function withPreviousAtPaths(
   return out;
 }
 
+/**
+ * go-to-k/cdkd#8098: the top-level names of the detector's paths, for the
+ * update result's `leftUnsettled`. A member path names its top-level key: the
+ * record holds names only, and a later re-send of the whole key carries the
+ * member.
+ */
+export function unappliedTopLevelNames(paths: readonly UnappliedPath[]): string[] {
+  return [...new Set(paths.map((path) => path[0]!))].sort();
+}
+
+/**
+ * go-to-k/cdkd#8098: drop from `previous` (in place) each unsettled name the
+ * `desired` side declares, so the patch sends it as an `add` of the desired
+ * value whatever the previous side holds. The previous side cannot tell what
+ * AWS will hold: the record kept the value before a send whose read-back
+ * lagged (go-to-k/cdkd#7099), and the engine's live read
+ * (`settleUnsettledPrevious`) can lag the same way, which made a rollback
+ * revert of such a key send nothing while the forward value landed after it.
+ * A name `desired` omits keeps its previous side, so a removal is still a
+ * `remove`. Re-sending a value AWS already holds is a no-op write.
+ */
+export function dropUnsettledForResend(
+  previous: Record<string, unknown>,
+  desired: Readonly<Record<string, unknown>>,
+  names: ReadonlySet<string> | undefined
+): void {
+  for (const name of names ?? []) {
+    if (desired[name] !== undefined) delete previous[name];
+  }
+}
+
 /** A secret reference or a mask: the read model never shows what was sent. */
 function holdsStandIn(value: unknown): boolean {
   return valueMentionsDynamicReference(value) || mentionsMaskedIdSegment(value);

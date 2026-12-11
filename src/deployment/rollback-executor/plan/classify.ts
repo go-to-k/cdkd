@@ -21,6 +21,7 @@ import {
   rollbackCannotAddress,
 } from '../messages.js';
 import { hasAddressablePhysicalId } from '../../../state/malformed-resources-bag.js';
+import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 
 /** The two places a journal can name the old resource's type, each `undefined` when unusable. */
@@ -548,7 +549,14 @@ export function classifyRollbackOp(
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';
   }
-  if (op.previousState && deepEqual(current.properties, op.previousState.properties)) {
+  // go-to-k/cdkd#8098: a record naming unsettled properties is not proof the
+  // op is reverted: AWS may hold another value there (an update read back
+  // unapplied kept the previous values, and may still land), so it reverts.
+  if (
+    op.previousState &&
+    deepEqual(current.properties, op.previousState.properties) &&
+    unsettledPropertiesOf(current).size === 0
+  ) {
     // go-to-k/cdkd#6101: equal properties with different template policies is
     // a metadata-only update (`applyAttributeOnlyUpdate`), which called no
     // provider and so needs none to undo. Only the record moves back.
