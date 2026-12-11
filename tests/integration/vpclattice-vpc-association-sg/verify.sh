@@ -16,7 +16,15 @@
 #   2. CDKD_TEST_REMOVAL=true: `cdkd diff` exits 3 naming the removal, and
 #      `cdkd deploy` is REFUSED with the new message. Assert AWS still holds sg
 #      and the state object is byte-identical.
-#   3. Destroy, assert the association, service network, SG, VPC and state are gone.
+#   3. Rollback arm (#8039). Drop the association, re-add it WITHOUT security
+#      groups, then deploy CDKD_TEST_FAIL=true: the security groups go on and a
+#      queue created after the association fails. The automatic rollback
+#      reverts the association toward the record without SecurityGroupIds.
+#      Assert it warns that the security groups are kept, AWS holds sg, and
+#      the state record holds [sg]; then that a deploy of the template without
+#      security groups is refused (#8037). Repeat with `--no-rollback` and
+#      `cdkd rollback`.
+#   4. Destroy, assert the association, service network, SG, VPC and state are gone.
 #
 # Run via: /run-integ vpclattice-vpc-association-sg
 #         or: bash tests/integration/vpclattice-vpc-association-sg/verify.sh
@@ -110,6 +118,8 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors tolerated)"
+  # A `--no-rollback` phase that died leaves a journal: replay it first.
+  ${CDKD} rollback ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   sweep_leftovers || true
   exit ${rc}
@@ -230,6 +240,125 @@ if [[ "${STATE_AFTER}" != "${STATE_BEFORE}" ]]; then
 fi
 echo "    deploy refused; AWS still holds ${SG_ID}; state unchanged (ok)"
 
+# --- Phase 3: rollback arm (#8039) -------------------------------------------
+# The state record's SecurityGroupIds for SnVpc as JSON ('null' when absent),
+# then whether the failing queue is in state.
+recorded_sgs() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | python3 -c '
+import sys, json
+r = json.load(sys.stdin)["resources"]
+print(json.dumps(r.get("SnVpc", {}).get("properties", {}).get("SecurityGroupIds")))
+print("queue" if "FailingQueue" in r else "no-queue")
+'
+}
+
+# Drop the association, then re-add it without security groups (the v1 record).
+reset_without_sgs() { # usage: reset_without_sgs <label>
+  echo ""
+  echo "==> Phase 3 ($1): drop the association, re-add it without SecurityGroupIds"
+  CDKD_TEST_NO_ASSOC=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+  CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+  STATE_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+  ASSOC_ARN=$(physical_id_of "${STATE_BODY}" "SnVpc" "AWS::VpcLattice::ServiceNetworkVpcAssociation")
+  [[ -n "${ASSOC_ARN}" ]] || { echo "FAIL: Phase 3 ($1): no association in state" >&2; exit 1; }
+  local rec
+  rec=$(recorded_sgs | head -1)
+  if [[ "${rec}" != "null" ]]; then
+    echo "FAIL: Phase 3 ($1): the re-added association records SecurityGroupIds ${rec}" >&2
+    exit 1
+  fi
+  echo "    association re-added without SecurityGroupIds (AWS holds: '$(live_sgs "${ASSOC_ARN}")')"
+}
+
+KEPT_NEEDLE="SecurityGroupIds is kept, not removed"
+# After the rollback: the warning, AWS holding sg, state holding [sg], no queue.
+assert_kept() { # usage: assert_kept <label> <log>
+  if ! grep -qF "${KEPT_NEEDLE}" "$2"; then
+    # Sentinel: the warning's own cause text. Present without the needle
+    # means the wording drifted, not that nothing was kept.
+    if grep -qF "cannot remove every security group" "$2"; then
+      echo "FAIL: Phase 3 ($1): the keep warning fired but its wording drifted from '${KEPT_NEEDLE}'" >&2
+    else
+      echo "FAIL: Phase 3 ($1): the rollback printed no '${KEPT_NEEDLE}' warning:" >&2
+    fi
+    tail -60 "$2" >&2
+    exit 1
+  fi
+  local got rec want
+  got=$(live_sgs "${ASSOC_ARN}")
+  if [[ "${got}" != "${SG_ID}" ]]; then
+    echo "FAIL: Phase 3 ($1): the association holds '${got}' after the rollback, expected '${SG_ID}'" >&2
+    exit 1
+  fi
+  rec=$(recorded_sgs | tr '\n' ' ')
+  want="[\"${SG_ID}\"] no-queue "
+  if [[ "${rec}" != "${want}" ]]; then
+    echo "FAIL: Phase 3 ($1): state after the rollback reads '${rec}', expected '${want}'" >&2
+    exit 1
+  fi
+  echo "    warned; AWS holds ${SG_ID}; state records [${SG_ID}] and no queue (ok)"
+}
+
+reset_without_sgs "automatic rollback"
+echo ""
+echo "==> Phase 3 (automatic rollback): add SecurityGroupIds beside a failing queue"
+RB_LOG="$(mktemp -t lattice-8039-auto.XXXXXX)"
+set +e
+CDKD_TEST_FAIL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" >"${RB_LOG}" 2>&1
+RB_RC=$?
+set -e
+if [[ "${RB_RC}" == "0" ]]; then
+  echo "FAIL: Phase 3 (automatic rollback): the deploy with the failing queue succeeded" >&2
+  tail -40 "${RB_LOG}" >&2
+  exit 1
+fi
+assert_kept "automatic rollback" "${RB_LOG}"
+rm -f "${RB_LOG}"
+
+echo ""
+echo "==> Phase 3: the template without SecurityGroupIds is now refused (#8037)"
+DEPLOY_OUT="$(mktemp -t lattice-8039-refuse.XXXXXX)"
+set +e
+CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" >"${DEPLOY_OUT}" 2>&1
+DEPLOY_RC=$?
+set -e
+if [[ "${DEPLOY_RC}" == "0" ]] || ! grep -qF "${NEEDLE}" "${DEPLOY_OUT}"; then
+  echo "FAIL: Phase 3: the deploy without SecurityGroupIds exited ${DEPLOY_RC} without the #8037 refusal" >&2
+  tail -40 "${DEPLOY_OUT}" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_OUT}"
+echo "    refused (ok)"
+
+reset_without_sgs "cdkd rollback"
+echo ""
+echo "==> Phase 3 (cdkd rollback): --no-rollback deploy with the failing queue, then cdkd rollback"
+RB_LOG="$(mktemp -t lattice-8039-manual.XXXXXX)"
+set +e
+CDKD_TEST_FAIL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --no-rollback >"${RB_LOG}" 2>&1
+RB_RC=$?
+set -e
+if [[ "${RB_RC}" == "0" ]]; then
+  echo "FAIL: Phase 3 (cdkd rollback): the --no-rollback deploy with the failing queue succeeded" >&2
+  tail -40 "${RB_LOG}" >&2
+  exit 1
+fi
+if grep -qF "${KEPT_NEEDLE}" "${RB_LOG}"; then
+  echo "FAIL: Phase 3 (cdkd rollback): the --no-rollback deploy rolled back" >&2
+  exit 1
+fi
+set +e
+${CDKD} rollback ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >"${RB_LOG}" 2>&1
+RB_RC=$?
+set -e
+if [[ "${RB_RC}" != "0" ]]; then
+  echo "FAIL: Phase 3 (cdkd rollback): cdkd rollback exited ${RB_RC}" >&2
+  tail -40 "${RB_LOG}" >&2
+  exit 1
+fi
+assert_kept "cdkd rollback" "${RB_LOG}"
+rm -f "${RB_LOG}"
+
 echo ""
 echo "==> Destroy"
 env -u CDKD_TEST_REMOVAL ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
@@ -251,4 +380,4 @@ echo "    association, service network, SG, VPC and state removed (ok)"
 
 trap - EXIT INT TERM
 echo ""
-echo "[verify] PASS -- vpclattice-vpc-association-sg (#8037: a SecurityGroupIds removal is refused before any AWS call)"
+echo "[verify] PASS -- vpclattice-vpc-association-sg (#8037: a SecurityGroupIds removal is refused before any AWS call; #8039: a rollback keeps and records them)"
