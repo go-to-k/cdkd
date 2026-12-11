@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-10",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -180,6 +180,10 @@
     "AWS::Backup::RestoreTestingPlan": ["RestoreTestingPlanName"],
     "AWS::Backup::RestoreTestingSelection": ["RestoreTestingPlanName","RestoreTestingSelectionName"],
     "AWS::Backup::TieringConfiguration": ["TieringConfigurationName"],
+    "AWS::BackupExternal::Appliance": ["ApplianceArn"],
+    "AWS::BackupExternal::ApplianceNode": ["ApplianceArn","NodeArn"],
+    "AWS::BackupExternal::ResourceProvider": ["Arn"],
+    "AWS::BackupExternal::ResourceTarget": ["Arn"],
     "AWS::BackupGateway::Hypervisor": ["HypervisorArn"],
     "AWS::Batch::ComputeEnvironment": ["ComputeEnvironmentArn"],
     "AWS::Batch::ConsumableResource": ["ConsumableResourceArn"],
@@ -312,6 +316,7 @@
     "AWS::CloudFormation::Stack": ["StackId"],
     "AWS::CloudFormation::StackSet": ["StackSetId"],
     "AWS::CloudFormation::TypeActivation": ["Arn"],
+    "AWS::CloudFormation::TypePolicy": ["TypeArn"],
     "AWS::CloudFormation::WaitCondition": ["Id"],
     "AWS::CloudFormation::WaitConditionHandle": ["Id"],
     "AWS::CloudFront::AnycastIpList": ["Id"],
@@ -1294,6 +1299,7 @@
     "AWS::OSIS::PipelineEndpoint": ["Arn"],
     "AWS::Oam::Link": ["Arn"],
     "AWS::Oam::Sink": ["Arn"],
+    "AWS::ObservabilityAdmin::Connector": ["Arn"],
     "AWS::ObservabilityAdmin::DatasetIntegration": ["Arn"],
     "AWS::ObservabilityAdmin::OrganizationCentralizationRule": ["RuleArn"],
     "AWS::ObservabilityAdmin::OrganizationTelemetryRule": ["RuleArn"],
@@ -1857,5 +1863,5 @@
     "AWS::XRay::SamplingRule": ["RuleARN"],
     "AWS::XRay::TransactionSearchConfig": ["AccountId"]
   },
-  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter"]
+  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter","AWS::Lambda::Layer"]
 }

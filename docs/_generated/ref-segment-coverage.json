@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 353,
+    "types": 354,
     "mapped": 64,
     "compound": 201,
     "no-ref": 41,
     "not-a-segment": 7,
     "physical-id": 6,
-    "unverified": 34,
+    "unverified": 35,
     "gap": 0
   },
   "types": [
@@ -513,6 +513,16 @@
       ],
       "status": "compound",
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20)"
+    },
+    {
+      "resourceType": "AWS::BackupExternal::ApplianceNode",
+      "tier": 2,
+      "primaryIdentifier": [
+        "ApplianceArn",
+        "NodeArn"
+      ],
+      "status": "unverified",
+      "detail": "docs: no page published yet (2026-12-11); not measured (needs an AWS Backup external appliance and a launched EC2 cluster node)"
     },
     {
       "resourceType": "AWS::Batch::JobDefinition",

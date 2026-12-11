@@ -398,6 +398,7 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
 
   // ---- unverified: docs unclear, value not measured ----
   ['AWS::AccountAccess::Entitlement', unverified(docs('"the unique identifier of the entitlement"; not measured (needs IAM Identity Center)'))],
+  ['AWS::BackupExternal::ApplianceNode', unverified('docs: no page published yet (2026-12-11); not measured (needs an AWS Backup external appliance and a launched EC2 cluster node)')],
   ['AWS::CleanRooms::IdMappingTable', unverified(docs('"the resource name"'))],
   ['AWS::CleanRooms::IntermediateTable', unverified(EMPTY_REF)],
   ['AWS::CloudWatch::Alert', unverified(docs('"a unique identifier for this resource"; the #6628 probe was refused (the access-profile trust grant)'))],
