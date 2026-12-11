@@ -141,7 +141,13 @@ ONE member per v2 step (CFn rolls back on one refusal, #7777); a struct whose
 ONLY member is optional is v2 `{}` (#7770); one with NO optional member is
 measured too, by dropping a REQUIRED one: CFn ignores nested `required` on most
 types, and a refusal is verdict CFN-ENFORCES (`CFN_ENFORCED_PATHS`,
-#7950).
+#7950). In a top-level removal batch (#8040, `CC_TOP_LEVEL_REMOVALS`), a
+one-member refusal is a PER-PROPERTY verdict only when no sibling can lift
+it: name the CFn message's sibling, re-measure the COMBINED removal, and
+record it conditioned (`onlyWhileDeclared` / `onlyWhileUndeclared`) or, when
+a sibling's VALUE decides, leave the row unrecorded — refusing per property
+refuses what CFn accepts (batch 1: 19 such rows across 5 lanes). A lifted
+refusal gets an integ arm on the newly allowed shape: #8053's found #8055.
 Record a refusal only from a cdkd log with AWS's error (a dropped required
 member fails `CfnInclude`'s synth — deploy a pre-synthesized assembly via
 `--app <dir>`; the parent greps all lanes' logs for `CfnSynthesisError`, #7810). Pin a CURRENT
