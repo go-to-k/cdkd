@@ -1132,6 +1132,8 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       // Issue #5661 -- see their EXAMINED_NON_FRONT_DOOR entries below.
       "Could not assume the infrastructure role",
       "AWS was not able to validate the provided access credentials (Service: Ecs,",
+      // Issue #8049 -- see its EXAMINED_NON_FRONT_DOOR entry below.
+      "Unable to publish test message to notification target",
     ];
     // Order included: the list is authored, not derived, so a reordering is an
     // edit a reviewer should see.
@@ -1246,12 +1248,19 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       // advice about its own principal, which no CR `Invoke` or SNS `Publish`
       // failure carries.
       'Could not execute the lambda function. Make sure you have given CloudWatch Logs permission',
+      // Issue #8049, argument (a) for both `Invoke` and `Publish`. Auto Scaling
+      // refusing `PutLifecycleHook` / `CreateAutoScalingGroup` because the test
+      // notification it sends as a seconds-old hook role did not go through.
+      // Unreachable here: the substring is Auto Scaling's own sentence about a
+      // lifecycle hook's "notification target", which no CR `Invoke` or SNS
+      // `Publish` failure carries.
+      'Unable to publish test message to notification target',
     ];
     // Cardinality FIRST, and asserted rather than derived: an empty list
     // satisfies both the loop (which then runs no assertion at all) and a
     // `length <` comparison, so either alone lets this case pass while
     // asserting nothing. Raising the number is the deliberate act.
-    expect(EXAMINED_NON_FRONT_DOOR).toHaveLength(15);
+    expect(EXAMINED_NON_FRONT_DOOR).toHaveLength(16);
     // DISTINCT, or the length is satisfied by the same entry twice -- and the
     // name would then credit two examined members where there is one.
     expect(new Set(EXAMINED_NON_FRONT_DOOR).size).toBe(EXAMINED_NON_FRONT_DOOR.length);

@@ -19,6 +19,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { removeMembers } from './absent-removal.js';
 import {
   type AttachmentKind,
   type ListKind,
@@ -282,14 +283,14 @@ export async function applyLoadBalancerNamesDiff(
   const prevSet = new Set(prevNames);
   const toAttach = nextNames.filter((n) => !prevSet.has(n));
   const toDetach = prevNames.filter((n) => !nextSet.has(n));
-  if (toDetach.length > 0) {
-    await this.getClient().send(
+  await removeMembers(toDetach, (batch) =>
+    this.getClient().send(
       new DetachLoadBalancersCommand({
         AutoScalingGroupName: physicalId,
-        LoadBalancerNames: toDetach,
+        LoadBalancerNames: batch,
       })
-    );
-  }
+    )
+  );
   if (toAttach.length > 0) {
     await this.getClient().send(
       new AttachLoadBalancersCommand({
@@ -323,14 +324,14 @@ export async function applyTargetGroupArnsDiff(
   const prevSet = new Set(prevArns);
   const toAttach = nextArns.filter((a) => !prevSet.has(a));
   const toDetach = prevArns.filter((a) => !nextSet.has(a));
-  if (toDetach.length > 0) {
-    await this.getClient().send(
+  await removeMembers(toDetach, (batch) =>
+    this.getClient().send(
       new DetachLoadBalancerTargetGroupsCommand({
         AutoScalingGroupName: physicalId,
-        TargetGroupARNs: toDetach,
+        TargetGroupARNs: batch,
       })
-    );
-  }
+    )
+  );
   if (toAttach.length > 0) {
     await this.getClient().send(
       new AttachLoadBalancerTargetGroupsCommand({
@@ -461,11 +462,13 @@ export async function applyLifecycleHooksDiff(
   // Delete hooks no longer in `next`.
   for (const e of prevEntries) {
     if (e.LifecycleHookName && !nextNames.has(e.LifecycleHookName)) {
-      await this.getClient().send(
-        new DeleteLifecycleHookCommand({
-          AutoScalingGroupName: physicalId,
-          LifecycleHookName: e.LifecycleHookName,
-        })
+      await removeMembers([e.LifecycleHookName], ([name]) =>
+        this.getClient().send(
+          new DeleteLifecycleHookCommand({
+            AutoScalingGroupName: physicalId,
+            LifecycleHookName: name,
+          })
+        )
       );
     }
   }
@@ -519,17 +522,17 @@ export async function applyTrafficSourcesDiff(
   const prevIds = new Set(prevEntries.map((e) => e.Identifier).filter((i): i is string => !!i));
   const toDetach = prevEntries.filter((e) => e.Identifier && !nextIds.has(e.Identifier));
   const toAttach = nextEntries.filter((e) => e.Identifier && !prevIds.has(e.Identifier));
-  if (toDetach.length > 0) {
-    await this.getClient().send(
+  await removeMembers(toDetach, (batch) =>
+    this.getClient().send(
       new DetachTrafficSourcesCommand({
         AutoScalingGroupName: physicalId,
-        TrafficSources: toDetach.map((e) => ({
+        TrafficSources: batch.map((e) => ({
           Identifier: e.Identifier as string,
           ...(e.Type !== undefined && { Type: e.Type }),
         })),
       })
-    );
-  }
+    )
+  );
   if (toAttach.length > 0) {
     await this.getClient().send(
       new AttachTrafficSourcesCommand({
@@ -574,11 +577,13 @@ export async function applyNotificationConfigurationsDiff(
   }
   for (const topic of prevByTopic.keys()) {
     if (!nextByTopic.has(topic)) {
-      await this.getClient().send(
-        new DeleteNotificationConfigurationCommand({
-          AutoScalingGroupName: physicalId,
-          TopicARN: topic,
-        })
+      await removeMembers([topic], ([arn]) =>
+        this.getClient().send(
+          new DeleteNotificationConfigurationCommand({
+            AutoScalingGroupName: physicalId,
+            TopicARN: arn,
+          })
+        )
       );
     }
   }

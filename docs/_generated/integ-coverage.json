@@ -1033,6 +1033,7 @@
           "l2"
         ],
         "asg-update-policy": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -7924,6 +7925,7 @@
     {
       "resourceType": "AWS::IAM::Policy",
       "integs": [
+        "asg-update-policy",
         "asset-migration",
         "cdk-cross-account-lookup-role",
         "codebuild-webhook",
@@ -7947,6 +7949,9 @@
         "ssm-generated-name-grant"
       ],
       "signals": {
+        "asg-update-policy": [
+          "literal"
+        ],
         "asset-migration": [
           "literal"
         ],
@@ -8029,6 +8034,7 @@
         "apigw-cloudwatch-role-redeploy",
         "apigw-stage-props",
         "appsync",
+        "asg-update-policy",
         "batch",
         "batch-jobdefinition-ref",
         "bedrock-agentcore",
@@ -8208,6 +8214,9 @@
         "appsync": [
           "l1",
           "l2"
+        ],
+        "asg-update-policy": [
+          "l1"
         ],
         "batch": [
           "l2"
@@ -13737,6 +13746,7 @@
     "AWS::ApplicationAutoScaling::ScalingPolicy",
     "AWS::Athena::NamedQuery",
     "AWS::Athena::WorkGroup",
+    "AWS::AutoScaling::LifecycleHook",
     "AWS::AutoScaling::ScalingPolicy",
     "AWS::AutoScaling::ScheduledAction",
     "AWS::Backup::BackupPlan",
