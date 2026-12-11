@@ -1,3 +1,10 @@
+import {
+  RESOURCE_POLICY_PRINCIPAL_PATTERNS,
+  TEST_DELIVERY_ROLE_PATTERNS,
+} from './fresh-role-patterns.js';
+
+export { RESOURCE_POLICY_PRINCIPAL_PATTERNS };
+
 /**
  * The **IAM-propagation** subset of {@link RETRYABLE_ERROR_MESSAGE_PATTERNS}:
  * an AWS service rejecting a call because a just-created IAM entity (role,
@@ -18,42 +25,6 @@
  * misfiled entry only changes the retry CADENCE, never whether the error is
  * retryable at all.
  */
-/**
- * A resource-policy write refusing a principal IAM has not propagated yet
- * (issue #7428): the same race as the SNS / SQS (#839), S3 and KMS entries of
- * {@link IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS}, which composes this list in.
- * Measured 2026-12-01 against a role created seconds earlier: each refusal
- * cleared within 12 s, and CloudFormation deploys every one. Each anchor is the
- * service's own sentence, so a typo'd or deleted principal only burns the
- * bounded retries before surfacing.
- *
- * Kept separate because a provider that writes the policy AFTER its main
- * create call retries that one call itself (`isResourcePolicyPrincipalError`):
- * a replayed create() would collide with the resource its attempt made, and
- * retrying only these wordings leaves every other refusal (an access denial)
- * failing as fast as before.
- */
-export const RESOURCE_POLICY_PRINCIPAL_PATTERNS: readonly string[] = [
-  // Secrets Manager `PutResourcePolicy` (`AWS::SecretsManager::ResourcePolicy`).
-  'This resource policy contains an unsupported principal',
-  // ECR `SetRepositoryPolicy` (`RepositoryPolicyText`), retried in the provider.
-  "failed to satisfy constraint: 'Principal not found'",
-  // Backup `PutBackupVaultAccessPolicy` (`AccessPolicy`, via Cloud Control,
-  // which deletes the vault it made before the engine's retry re-creates it).
-  'Provided principal is not valid',
-  // EFS `PutFileSystemPolicy` (`FileSystemPolicy`), retried in the provider's
-  // own control-plane loop (`efs/core.ts`).
-  'Policy contains invalid Principal block',
-  // EventBridge `PutPermission` (`AWS::Events::EventBus` `Policy`), retried in
-  // the provider.
-  'Policy contains an invalid principal',
-  // DynamoDB `PutResourcePolicy`. A table's own policy rides on CreateTable
-  // (S3's `Invalid principal in policy` already matched it); a stream's, or a
-  // global table replica's, is written after the table exists and is retried
-  // in the provider.
-  'Invalid principal in policy document',
-];
-
 export const IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   // IAM propagation
   'cannot be assumed',
@@ -686,6 +657,7 @@ export const IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   // wrong or deleted role still surfaces, after the bounded retries.
   'Could not assume the infrastructure role',
   'AWS was not able to validate the provided access credentials (Service: Ecs,',
+  ...TEST_DELIVERY_ROLE_PATTERNS,
 ];
 
 /**

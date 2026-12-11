@@ -128,6 +128,28 @@ const parsed: any = parseYaml(workflow);
     expect(shellOf('Publish the refresh')).toContain('tests/fixtures/cfn-registry-scalar-types.json');
   });
 
+  // go-to-k/cdkd#8047: the reference's "Updates are not supported" capture,
+  // a spec-replacement candidate source.
+  it('refreshes the reference not-updatable capture and counts it as drift', () => {
+    expect(shellOf("Refresh the reference's not-updatable capture")).toContain('vp run gen:cfn-docs-updates-not-supported');
+    // Its own step, allowed to fail: a docs-site outage must not stop the
+    // registry refresh or the PR that publishes it.
+    expect((byName("Refresh the reference's not-updatable capture") as { 'continue-on-error'?: unknown })['continue-on-error']).toBe(true);
+    expect(shellOf('Refresh fixtures from the public schema bundle')).not.toContain('gen:cfn-docs-updates-not-supported');
+    // ...but never silently: the run goes red on its failure, at the end.
+    expect((byName("Refresh the reference's not-updatable capture") as { id?: unknown }).id).toBe('docs_crawl');
+    // A throttled crawl cannot eat the job's budget before Publish, and the
+    // 13k-request crawl runs weekly (Mondays) or on dispatch, not daily.
+    expect((byName("Refresh the reference's not-updatable capture") as { 'timeout-minutes'?: unknown })['timeout-minutes']).toBe(12);
+    expect(shellOf("Refresh the reference's not-updatable capture")).toContain('if [ "${EVENT_NAME}" = "schedule" ] && [ "$(date -u +%u)" != "1" ]; then');
+    const fail = byName('Fail the run if the reference crawl failed') as { if?: unknown };
+    expect(fail.if).toBe("always() && steps.docs_crawl.outcome == 'failure'");
+    expect(shellOf('Fail the run if the reference crawl failed')).toContain('exit 1');
+    expect(steps[steps.length - 1]!.name).toBe('Fail the run if the reference crawl failed');
+    expect(shellOf('Detect drift')).toContain('tests/fixtures/cfn-docs-updates-not-supported.json');
+    expect(shellOf('Publish the refresh')).toContain('tests/fixtures/cfn-docs-updates-not-supported.json');
+  });
+
 /**
  * The body of the guard arm introduced by `needle`, up to its closing `fi`.
  *
@@ -917,7 +939,7 @@ describe('cfn-schema-refresh workflow (issue #2718)', () => {
       // The same three paths `Publish the refresh` commits, or the probe grades
       // a different tree than the one the PR carries.
       expect(mark).toContain(
-        'regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json)'
+        'regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json)'
       );
       const publish = shellOf('Publish the refresh');
       for (const path of [

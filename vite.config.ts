@@ -696,6 +696,14 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/refresh-registry-scalar-types.ts',
         cache: false,
       },
+      // go-to-k/cdkd#8047: every property the CloudFormation reference marks
+      // "Updates are not supported", a spec-replacement candidate source the
+      // spec drops. Network-only, refreshed by the schema-refresh job on
+      // Mondays and on a manual dispatch.
+      'gen:cfn-docs-updates-not-supported': {
+        command: 'node --experimental-strip-types scripts/refresh-cfn-docs-updates-not-supported.ts',
+        cache: false,
+      },
       // Issue #6676: the measured table of Cloud Control update paths; every type
       // measured as refusing has a registered fix or a recorded exemption.
       'gen:cc-update-measurements': {

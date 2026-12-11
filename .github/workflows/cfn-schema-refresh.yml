@@ -251,6 +251,30 @@ jobs:
           # rendered by `gen:all-matrices` into the scalar conversion table.
           vp run gen:cfn-registry-scalar-types 2>&1 | tee -a /tmp/refresh.log
 
+      # go-to-k/cdkd#8047: the CloudFormation reference's "Updates are not
+      # supported" properties, a spec-replacement candidate source the spec
+      # drops. A crawl of ~13k pages of docs.aws.amazon.com (262 s measured on
+      # 2026-12-11), so it runs on Mondays' scheduled run and on a manual
+      # dispatch only, never on the other daily runs. Its own step: a
+      # docs-site outage fails THIS step and keeps the last successful
+      # capture, never the registry refresh above. Its own timeout, so a
+      # throttled crawl cannot eat the job's 30 minutes before Publish; a
+      # timed-out step also reads `outcome == 'failure'`. `continue-on-error`
+      # keeps the job going, and the job's last step turns the run red.
+      - name: Refresh the reference's not-updatable capture
+        id: docs_crawl
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          if [ "${EVENT_NAME}" = "schedule" ] && [ "$(date -u +%u)" != "1" ]; then
+            echo "Not Monday: the reference crawl runs weekly; keeping the last successful capture."
+            exit 0
+          fi
+          vp run gen:cfn-docs-updates-not-supported 2>&1 | tee -a /tmp/refresh.log
+
       # The change signal. `refresh-cfn-schemas.mjs --from-zip` writes ONLY
       # fixtures that actually drifted (`generatedAt` excluded from the
       # comparison), so a dirty fixtures directory IS the signal and no
@@ -270,14 +294,14 @@ jobs:
           # `set -e` does not fire inside an `if` condition, so the inline form
           # swallows a git failure as "no drift" — fail-OPEN, contradicting the
           # fail-closed guard two steps up. A standalone assignment aborts.
-          changes=$(git status --porcelain -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json)
+          changes=$(git status --porcelain -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json)
           if [ -z "${changes}" ]; then
             echo "drifted=false" >> "$GITHUB_OUTPUT"
             echo "No fixture drift — nothing to do."
           else
             echo "drifted=true" >> "$GITHUB_OUTPUT"
             echo "${changes}"
-            git --no-pager diff --stat -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json
+            git --no-pager diff --stat -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json
           fi
 
       # The mechanical regeneration, and only the mechanical regeneration.
@@ -505,6 +529,7 @@ jobs:
             tests/fixtures/cfn-registry-unordered-paths.json \
             tests/fixtures/cfn-registry-positional-set-paths.json \
             tests/fixtures/cfn-registry-scalar-types.json \
+            tests/fixtures/cfn-docs-updates-not-supported.json \
             src/provisioning/ \
             src/analyzer/replacement-rules/ \
             docs/
@@ -857,7 +882,7 @@ jobs:
             exit 0
           fi
           if [ -z "${PUBLISHED_PR}" ]; then
-            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json)
+            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json)
             if [ -n "${regen}" ]; then
               echo "::warning::PR ${pr} has no outstanding checks, but regenerating changed files this PR has not committed, so its own CI is still red. Leaving the marking. Run 'vp run gen:all-matrices' on the branch and push."
               echo "${regen}"
@@ -960,3 +985,12 @@ jobs:
             exit 1
           fi
           echo "::notice::PR ${pr} needs ${decisions} decision(s) -- assigned, labelled and retitled."
+
+      # go-to-k/cdkd#8047: the reference crawl may fail without stopping the
+      # registry refresh (its step is continue-on-error), but never silently:
+      # the run goes red here, after the PR was published.
+      - name: Fail the run if the reference crawl failed
+        if: always() && steps.docs_crawl.outcome == 'failure'
+        run: |
+          echo "::error::The reference crawl (gen:cfn-docs-updates-not-supported) failed; tests/fixtures/cfn-docs-updates-not-supported.json kept the last successful capture. Read that step's log."
+          exit 1

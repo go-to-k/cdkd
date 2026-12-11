@@ -7,15 +7,16 @@ unlisted: true
 
 # Spec-replacement candidates
 
-Source: `@aws-cdk/aws-service-spec` 0.1.239, against `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.239 and `tests/fixtures/cfn-docs-updates-not-supported.json`, against `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`) while the
-type's registry schema leaves it mutable (go-to-k/cdkd#7070). Only `replace` rows change
+Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`), or the
+CloudFormation reference documents as "Updates are not supported" (`not-supported`,
+go-to-k/cdkd#8047), while the type's registry schema leaves it mutable (go-to-k/cdkd#7070). Only `replace` rows change
 what cdkd does; `update` and `baseline` rows keep the in-place update, and a `hand rule` row
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
+Candidates: 487 (replace 34, update 253, baseline 96, hand rule 104).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -62,7 +63,19 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::CleanRooms::ConfiguredTable#AllowedColumns` | yes | update |
 | `AWS::CleanRooms::ConfiguredTable#AnalysisMethod` | yes | update |
 | `AWS::CleanRooms::ConfiguredTable#TableReference` | yes | update |
+| `AWS::CloudFront::KeyValueStore#ImportSource` | not-supported | replace |
 | `AWS::CodeCommit::Repository#Triggers` | maybe | update |
+| `AWS::CodeStar::GitHubRepository#Code` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#Code.S3` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#Code.S3.Bucket` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#Code.S3.Key` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#Code.S3.ObjectVersion` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#EnableIssues` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#IsPrivate` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#RepositoryAccessToken` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#RepositoryDescription` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#RepositoryName` | not-supported | baseline |
+| `AWS::CodeStar::GitHubRepository#RepositoryOwner` | not-supported | baseline |
 | `AWS::Connect::PhoneNumber#Description` | yes | update |
 | `AWS::Connect::ViewVersion#VersionDescription` | yes | update |
 | `AWS::DataBrew::Dataset#Tags` | yes | update |
@@ -90,15 +103,45 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::DataSync::LocationS3#Subdirectory` | yes | update |
 | `AWS::DataSync::LocationSMB#ServerHostname` | yes | update |
 | `AWS::DocDB::DBCluster#EngineVersion` | yes | update |
+| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.IndexName` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema` | not-supported | baseline |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema.*.AttributeName` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.KeySchema.*.KeyType` | maybe | update |
+| `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection` | not-supported | baseline |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection.NonKeyAttributes` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#GlobalSecondaryIndexes.*.Projection.ProjectionType` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#KeySchema` | yes | update |
 | `AWS::DynamoDB::GlobalTable#LocalSecondaryIndexes` | yes | hand rule |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Dimensions` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.DistanceFunction` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.IndexName` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection` | not-supported | baseline |
 | `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection.NonKeyAttributes` | maybe | update |
 | `AWS::DynamoDB::GlobalTable#VectorIndexes.*.Projection.ProjectionType` | maybe | update |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.AttributeName` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute` | not-supported | baseline |
+| `AWS::DynamoDB::GlobalTable#VectorIndexes.*.VectorAttribute.AttributeName` | not-supported | baseline |
+| `AWS::DynamoDB::Table#GlobalSecondaryIndexes.*.IndexName` | not-supported | hand rule |
+| `AWS::DynamoDB::Table#GlobalSecondaryIndexes.*.KeySchema` | not-supported | hand rule |
+| `AWS::DynamoDB::Table#GlobalSecondaryIndexes.*.Projection` | not-supported | hand rule |
+| `AWS::DynamoDB::Table#GlobalSecondaryIndexes.*.Projection.NonKeyAttributes` | not-supported | hand rule |
 | `AWS::DynamoDB::Table#KeySchema` | yes | hand rule |
+| `AWS::DynamoDB::Table#LocalSecondaryIndexes.*.IndexName` | not-supported | hand rule |
+| `AWS::DynamoDB::Table#LocalSecondaryIndexes.*.KeySchema` | not-supported | hand rule |
+| `AWS::DynamoDB::Table#LocalSecondaryIndexes.*.Projection` | not-supported | hand rule |
+| `AWS::DynamoDB::Table#LocalSecondaryIndexes.*.Projection.NonKeyAttributes` | not-supported | hand rule |
+| `AWS::DynamoDB::Table#VectorIndexes.*.Dimensions` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.DistanceFunction` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.IndexName` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.Projection` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.Projection.NonKeyAttributes` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.AttributeName` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.SearchSchema.*.SearchSchemaElementType` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute` | not-supported | baseline |
+| `AWS::DynamoDB::Table#VectorIndexes.*.VectorAttribute.AttributeName` | not-supported | baseline |
 | `AWS::EC2::CapacityReservation#InstanceMatchCriteria` | yes | update |
 | `AWS::EC2::CapacityReservation#TagSpecifications` | yes | update |
 | `AWS::EC2::CapacityReservationFleet#TagSpecifications` | yes | update |
@@ -130,6 +173,11 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::EC2::VPNConnection#TransitGatewayId` | yes | update |
 | `AWS::EC2::VPNConnection#VpnGatewayId` | yes | update |
 | `AWS::EC2::VPNConnection#VpnTunnelOptionsSpecifications` | yes | update |
+| `AWS::EC2::Volume#AvailabilityZone` | not-supported | hand rule |
+| `AWS::EC2::Volume#AvailabilityZoneId` | not-supported | hand rule |
+| `AWS::EC2::Volume#Encrypted` | not-supported | hand rule |
+| `AWS::EC2::Volume#KmsKeyId` | not-supported | hand rule |
+| `AWS::EC2::Volume#SnapshotId` | not-supported | hand rule |
 | `AWS::ECS::Service#DeploymentController` | yes | update |
 | `AWS::ECS::Service#LaunchType` | yes | hand rule |
 | `AWS::EKS::Cluster#KubernetesNetworkConfig` | yes | baseline |
@@ -191,6 +239,33 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::EMRServerless::Application#WorkerTypeSpecifications` | maybe | update |
 | `AWS::EMRServerless::Application#WorkerTypeSpecifications.*.ImageConfiguration` | maybe | update |
 | `AWS::EMRServerless::Application#WorkerTypeSpecifications.*.ImageConfiguration.ImageUri` | maybe | update |
+| `AWS::EVS::Environment#Hosts` | not-supported | baseline |
+| `AWS::EVS::Environment#Hosts.*.DedicatedHostId` | not-supported | baseline |
+| `AWS::EVS::Environment#Hosts.*.HostName` | not-supported | baseline |
+| `AWS::EVS::Environment#Hosts.*.InstanceType` | not-supported | baseline |
+| `AWS::EVS::Environment#Hosts.*.KeyName` | not-supported | baseline |
+| `AWS::EVS::Environment#Hosts.*.PlacementGroupId` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.EdgeVTep` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.EdgeVTep.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan1` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan1.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan2` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.ExpansionVlan2.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.Hcx` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.Hcx.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.NsxUpLink` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.NsxUpLink.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VMotion` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VMotion.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VSan` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VSan.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VTep` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VTep.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VmManagement` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VmManagement.Cidr` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VmkManagement` | not-supported | baseline |
+| `AWS::EVS::Environment#InitialVlans.VmkManagement.Cidr` | not-supported | baseline |
 | `AWS::ElastiCache::CacheCluster#AZMode` | maybe | hand rule |
 | `AWS::ElastiCache::CacheCluster#NumCacheNodes` | maybe | update |
 | `AWS::ElastiCache::CacheCluster#PreferredAvailabilityZone` | maybe | update |
@@ -271,6 +346,17 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::LakeFormation::Resource#UseServiceLinkedRole` | maybe | update |
 | `AWS::Lambda::EventSourceMapping#AmazonManagedKafkaEventSourceConfig` | yes | update |
 | `AWS::Lambda::EventSourceMapping#SelfManagedKafkaEventSourceConfig` | yes | update |
+| `AWS::Lightsail::Instance#Hardware.CpuCount` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.AttachedTo` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.AttachmentState` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.IOPS` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.IsSystemDisk` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.Path` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.SizeInGb` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.RamSizeInGb` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Location` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Networking.MonthlyTransfer` | not-supported | baseline |
+| `AWS::Lightsail::Instance#State` | not-supported | baseline |
 | `AWS::Location::GeofenceCollection#Description` | yes | update |
 | `AWS::Location::Map#Description` | yes | update |
 | `AWS::Location::Map#PricingPlan` | yes | update |
@@ -281,6 +367,7 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::Location::RouteCalculator#PricingPlan` | yes | update |
 | `AWS::Location::Tracker#Description` | yes | update |
 | `AWS::Location::Tracker#PositionFiltering` | yes | update |
+| `AWS::Logs::LogGroup#LogGroupClass` | not-supported | baseline |
 | `AWS::MediaLive::Channel#InputAttachments.*.InputId` | yes | baseline |
 | `AWS::MediaStore::Container#CorsPolicy.*.AllowedMethods` | yes | update |
 | `AWS::NetworkFirewall::Firewall#NatGatewayMappings` | yes | update |
@@ -290,6 +377,9 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::Omics::SequenceStore#Name` | yes | update |
 | `AWS::Omics::SequenceStore#Tags` | yes | update |
 | `AWS::OpenSearchServerless::Collection#Tags` | yes | update |
+| `AWS::Organizations::Account#AccountName` | not-supported | baseline |
+| `AWS::Organizations::Account#Email` | not-supported | baseline |
+| `AWS::Organizations::Account#RoleName` | not-supported | baseline |
 | `AWS::RDS::DBCluster#AvailabilityZones` | yes | update |
 | `AWS::RDS::DBCluster#Engine` | maybe | hand rule |
 | `AWS::RDS::DBCluster#GlobalClusterIdentifier` | maybe | hand rule |
@@ -396,10 +486,18 @@ Candidates: 390 (replace 33, update 253, baseline 13, hand rule 91).
 | `AWS::SageMaker::UserProfile#Tags` | yes | update |
 | `AWS::SageMaker::Workteam#MemberDefinitions.*.CognitoMemberDefinition.CognitoUserPool` | yes | update |
 | `AWS::ServiceCatalog::PortfolioShare#AcceptLanguage` | yes | update |
+| `AWS::ServiceDiscovery::HttpNamespace#Tags` | not-supported | baseline |
+| `AWS::ServiceDiscovery::PrivateDnsNamespace#Tags` | not-supported | baseline |
+| `AWS::ServiceDiscovery::PublicDnsNamespace#Tags` | not-supported | baseline |
 | `AWS::ServiceDiscovery::Service#DnsConfig.NamespaceId` | yes | update |
+| `AWS::ServiceDiscovery::Service#Tags` | not-supported | baseline |
 | `AWS::Timestream::ScheduledQuery#ClientToken` | yes | update |
 | `AWS::Transfer::Server#EndpointDetails.AddressAllocationIds` | maybe | update |
 | `AWS::Transfer::Server#IdentityProviderType` | yes | update |
+| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.PolicyTemplateId` | not-supported | baseline |
+| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Principal` | not-supported | baseline |
+| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Resource` | not-supported | baseline |
+| `AWS::VpcLattice::ResourceConfiguration#ResourceConfigurationDefinition.ArnResource` | not-supported | baseline |
 | `AWS::Wisdom::AIPrompt#Tags` | yes | update |
 | `AWS::Wisdom::KnowledgeBase#Tags` | yes | update |
 | `AWS::WorkSpaces::Workspace#BundleId` | maybe | update |

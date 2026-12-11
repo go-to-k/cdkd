@@ -30,7 +30,7 @@ appsync	2026-12-03T18:42:01Z	PASS	315	verify.sh	#7659 a4d70ecf0 rc ok, orph clea
 appsync-schema-update-drift	2026-11-29T11:26:37Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-destroy-running-instances	2026-11-29T10:54:43Z	PASS	238	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
-asg-update-policy	2026-11-29T09:56:49Z	PASS	876	verify.sh	rc ok, orph clean; #7208 full sweep
+asg-update-policy	2026-12-11T13:48:50Z	PASS	918	verify.sh	rc ok, orph clean; #8049 lifecycle hooks on fresh role
 asset-auto-create	2026-11-29T13:06:38Z	PASS	192	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-bootstrap	2026-11-29T13:50:51Z	PASS	180	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-migration	2026-11-29T14:02:00Z	PASS	647	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -324,6 +324,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph clean (#7634)
 kinesisvideo-empty-tags-update	2026-12-07T00:24:49Z	PASS	206	verify.sh	rc ok, orph clean, #7799 empty-key retry
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
+kvs-import-source-replace	2026-12-11T13:29:22Z	PASS	85	verify.sh	rc ok, orph clean (#8054)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-11T07:01:12Z	PASS	125	verify.sh	rc ok, orph clean, #8039 PR #8043
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -541,7 +542,7 @@ s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-03T13:10:28Z	PASS	300	verify.sh	rc ok, orph clean (#7640 b3)
 s3-vectors	2026-12-03T13:10:28Z	PASS	90	verify.sh	rc ok, orph clean (#7640 b3)
-sagemaker-domain-vpc	2026-11-29T10:08:56Z	PASS	555	verify.sh	rc ok, orph clean; #7208 full sweep
+sagemaker-domain-vpc	2026-12-11T13:29:22Z	PASS	566	verify.sh	rc ok, orph clean (#8054)
 schedule-group-rename-rollback	2026-12-02T02:44:27Z	PASS	265	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 scheduler-custom-group	2026-11-29T12:37:20Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep

@@ -172,7 +172,7 @@ describe('SageMaker domain VpcId replacement (go-to-k/cdkd#7126)', () => {
     const text = await refusal('AWS::SageMaker::Domain', 'VpcId', 'vpc-a', 'vpc-b');
     expect(text).toContain('Rg (AWS::SageMaker::Domain) requires replacement (immutable property changed: VpcId)');
     expect(text).toContain(
-      'CloudFormation was measured replacing it on a VpcId change, and failing that replacement on the DomainName it keeps (AlreadyExists): it replaces only when the name changes too.'
+      'CloudFormation was measured replacing it on a VpcId change, and failing that replacement on the DomainName it keeps: it replaces only when the name changes too.'
     );
     // CloudFormation keeps the domain's data on this change, so the refusal
     // must not say it is lost there.

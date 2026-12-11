@@ -172,6 +172,43 @@ describe('spec-replacement table (go-to-k/cdkd#7070)', () => {
     expect(await replacesOnChange(TYPE, ['AppNetworkAccessType'])).toBe(false);
   });
 
+  // go-to-k/cdkd#8047: a reference-only candidate ("Updates are not
+  // supported"), measured replacing. Removing it was the reported symptom: an
+  // in-place `remove` Cloud Control applied as a no-op.
+  it('a KeyValueStore replaces on adding, changing or removing ImportSource, and on nothing else', async () => {
+    const TYPE = 'AWS::CloudFront::KeyValueStore';
+    const source = (arn: string): Record<string, unknown> => ({
+      SourceType: 'S3',
+      SourceArn: arn,
+    });
+    const diff = async (
+      before: Record<string, unknown>,
+      after: Record<string, unknown>
+    ): Promise<boolean | undefined> => {
+      const state: StackState = {
+        version: 1,
+        stackName: 'S',
+        resources: {
+          R: { physicalId: 'kvs', resourceType: TYPE, properties: before, attributes: {} },
+        },
+        outputs: {},
+        lastModified: 0,
+      };
+      const template = { Resources: { R: { Type: TYPE, Properties: after } } };
+      const changes = await new DiffCalculator().calculateDiff(state, template);
+      return changes
+        .get('R')
+        ?.propertyChanges?.find((c) => c.path === 'ImportSource')?.requiresReplacement;
+    };
+    const named = { Name: 'kvs' };
+    const a = { ...named, ImportSource: source('arn:aws:s3:::b/a.json') };
+    const b = { ...named, ImportSource: source('arn:aws:s3:::b/b.json') };
+    expect(await diff(a, named)).toBe(true);
+    expect(await diff(named, a)).toBe(true);
+    expect(await diff(a, b)).toBe(true);
+    expect(await replacesOnChange(TYPE, ['Comment'])).toBe(false);
+  });
+
   // go-to-k/cdkd#7130: CloudFormation replaces an Elasticsearch domain on a
   // version change without EnableVersionUpgrade and upgrades it in place under
   // the policy; a KmsKeyId change replaces whatever the policy says.

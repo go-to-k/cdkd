@@ -70,9 +70,10 @@ export interface ReplacementEvidence {
   /** Issues / PRs holding the measurement, quote or decision. */
   readonly refs: readonly number[];
   /**
-   * A `cfn-measured` `replace` whose CloudFormation execution went to the
-   * create path and FAILED there on this name property, which the replacement
-   * keeps (go-to-k/cdkd#7126): CloudFormation replaces on the change only
+   * A `cfn-measured` `replace` whose CloudFormation execution FAILED on this
+   * name property, which the replacement keeps: on the create path
+   * (AlreadyExists, go-to-k/cdkd#7126), or before it ("a custom-named
+   * resource requires replacing", #8047). CloudFormation replaces on the change only
    * when the name changes too, and otherwise loses no data. The refusal says
    * so instead of claiming the data is lost there as well.
    */

@@ -289,7 +289,7 @@ export function refuseStatefulPropertyReplacement(
               ? safeMsg`CloudFormation was measured replacing it on a ${measuredReplaced.join(' / ')} change, so the data is lost there as well. `
               : '') +
             (keptNames.length > 0
-              ? safeMsg`CloudFormation was measured replacing it on a ${keptNames.map((k) => k.path).join(' / ')} change, and failing that replacement on the ${keptNameList} it keeps (AlreadyExists): it replaces only when the name changes too. `
+              ? safeMsg`CloudFormation was measured replacing it on a ${keptNames.map((k) => k.path).join(' / ')} change, and failing that replacement on the ${keptNameList} it keeps: it replaces only when the name changes too. `
               : '') +
             // go-to-k/cdkd#7126: what the replacement's delete leaves behind.
             (leftovers !== undefined ? safeMsg`On a replacement, ${leftovers}. ` : '') +

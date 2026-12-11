@@ -2,7 +2,9 @@
  * Codegen: the spec-replacement candidates (go-to-k/cdkd#7070) cdkd REPLACES.
  *
  * `scripts/spec-replacement-candidates.ts` derives every property the spec
- * calls a replacement while the registry schema leaves it mutable. Each has a
+ * calls a replacement, or the reference documents as "Updates are not
+ * supported" (go-to-k/cdkd#8047), while the registry schema leaves it
+ * mutable. Each has a
  * verdict in `REPLACEMENT_EVIDENCE` (`replace` / `update`), a line in the
  * unmeasured baseline, or a hand rule; `tests/unit/analyzer/replacement-evidence.test.ts`
  * fails on one with none. This script writes:
@@ -14,14 +16,17 @@
  *    its verdict, the `maybe` rows included, for review.
  *
  * `--check` fails on a stale output. Offline: the spec is the pinned dev
- * dependency and the registry side a committed snapshot.
+ * dependency, and the registry and reference sides committed snapshots.
  */
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPLACEMENT_EVIDENCE } from '../src/analyzer/replacement-rules/evidence.ts';
-import { UNMEASURED_SPEC_REPLACEMENT_CANDIDATES } from '../src/analyzer/replacement-rules/evidence-baseline.ts';
+import {
+  UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES,
+  UNMEASURED_SPEC_REPLACEMENT_CANDIDATES,
+} from '../src/analyzer/replacement-rules/evidence-baseline.ts';
 import {
   candidateKey,
   loadSpecReplacementCandidates,
@@ -90,6 +95,11 @@ export function labelOf(candidate: SpecReplacementCandidate): Label {
   const verdict = REPLACEMENT_EVIDENCE.get(key)?.verdict;
   if (verdict === 'replace' || verdict === 'update') return verdict;
   if (UNMEASURED_SPEC_REPLACEMENT_CANDIDATES.has(key)) return 'baseline';
+  // go-to-k/cdkd#8047: a reference-only candidate not yet measured. Only such
+  // a candidate may sit here: a spec candidate is measured (above).
+  if (candidate.spec === 'not-supported' && UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES.has(key)) {
+    return 'baseline';
+  }
   return 'unclassified';
 }
 
@@ -200,10 +210,11 @@ export function renderMarkdown(
     '',
     '# Spec-replacement candidates',
     '',
-    `Source: \`@aws-cdk/aws-service-spec\` ${specVersion}, against \`tests/fixtures/cfn-registry-create-only-paths.json\`.`,
+    `Source: \`@aws-cdk/aws-service-spec\` ${specVersion} and \`tests/fixtures/cfn-docs-updates-not-supported.json\`, against \`tests/fixtures/cfn-registry-create-only-paths.json\`.`,
     '',
-    'Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`) while the',
-    "type's registry schema leaves it mutable (go-to-k/cdkd#7070). Only `replace` rows change",
+    'Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`), or the',
+    'CloudFormation reference documents as "Updates are not supported" (`not-supported`,',
+    "go-to-k/cdkd#8047), while the type's registry schema leaves it mutable (go-to-k/cdkd#7070). Only `replace` rows change",
     'what cdkd does; `update` and `baseline` rows keep the in-place update, and a `hand rule` row',
     'is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.',
     'Evidence: `REPLACEMENT_EVIDENCE`.',

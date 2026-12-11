@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
@@ -10,6 +11,7 @@ import type { Construct } from 'constructs';
  *
  * covers: AWS::AutoScaling::AutoScalingGroup
  * covers: AWS::EC2::LaunchTemplate
+ * covers: AWS::AutoScaling::LifecycleHook
  *
  * Two groups of ONE t3.micro each (MinSize 1, MaxSize 2), every instance in one isolated subnet:
  *
@@ -37,10 +39,28 @@ import type { Construct } from 'constructs';
  * taggable resource carries the `cdkd-integ` tag, so verify.sh's cleanup finds
  * what a failed run leaves.
  *
+ * `HookAsg` (go-to-k/cdkd#8049) is a third group, empty (MinSize / MaxSize
+ * 0), carrying two lifecycle hooks that notify `HookQueue` as `HookRole`:
+ * one through its own `LifecycleHookSpecificationList` (the SDK provider's
+ * `CreateAutoScalingGroup`) and one `AWS::AutoScaling::LifecycleHook`
+ * (Cloud Control). Auto Scaling publishes a test message as the role when a
+ * hook is put, and the role is created in the SAME first deploy, seconds
+ * before: a build that does not retry "Unable to publish test message to
+ * notification target" fails phase 1. The group never launches an
+ * instance, so the hooks never delay the other phases. Every phase declares
+ * the three unchanged.
+ *
  * `FailingQueue` is gated on its own phase on purpose: it never exists in AWS
  * (`MessageRetentionPeriod` 30 is below SQS's minimum of 60), so it is absent
  * from every other phase's template by design.
  */
+const HOOK_QUEUE_NAME = 'cdkd-asg-update-policy-hook';
+// IAM names are global: the region suffix keeps runs in two regions apart.
+const HOOK_ROLE_NAME = `cdkd-asg-update-policy-hook-role-${cdk.Aws.REGION}`;
+const HOOK_LT_NAME = 'cdkd-asg-update-policy-hook';
+const HOOK_SPEC_NAME = 'cdkd-hook-spec';
+const HOOK_CC_NAME = 'cdkd-hook-cc';
+
 export class AsgUpdatePolicyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -99,11 +119,88 @@ export class AsgUpdatePolicyStack extends cdk.Stack {
     });
     policy.overrideLogicalId('ReplacingCpu');
 
+    this.hookGroup(vpc);
+
     if (phase === '3') {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 30 });
       failing.overrideLogicalId('FailingQueue');
       failing.addDependency(rolling);
     }
+  }
+
+  /** The #8049 shape: a fresh role a lifecycle hook publishes through. */
+  private hookGroup(vpc: ec2.IVpc): void {
+    const queue = new sqs.CfnQueue(this, 'HookQueue', { queueName: HOOK_QUEUE_NAME });
+    queue.overrideLogicalId('HookQueue');
+    queue.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    // An inline policy on the role itself (not a separate AWS::IAM::Policy),
+    // so the hooks wait on the role's create and nothing else.
+    const role = new iam.CfnRole(this, 'HookRole', {
+      roleName: HOOK_ROLE_NAME,
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'autoscaling.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      },
+      policies: [
+        {
+          policyName: 'publish',
+          policyDocument: {
+            Version: '2012-10-17',
+            Statement: [
+              {
+                Effect: 'Allow',
+                Action: ['sqs:SendMessage', 'sqs:GetQueueUrl'],
+                Resource: queue.attrArn,
+              },
+            ],
+          },
+        },
+      ],
+    });
+    role.overrideLogicalId('HookRole');
+    role.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    const hook = {
+      lifecycleTransition: 'autoscaling:EC2_INSTANCE_LAUNCHING',
+      notificationTargetArn: queue.attrArn,
+      roleArn: role.attrArn,
+      heartbeatTimeout: 30,
+      defaultResult: 'CONTINUE',
+    };
+    const asg = new autoscaling.CfnAutoScalingGroup(this, 'HookAsg', {
+      minSize: '0',
+      maxSize: '0',
+      vpcZoneIdentifier: vpc.isolatedSubnets.map((s) => s.subnetId),
+      launchTemplate: {
+        launchTemplateId: this.hookLaunchTemplate().ref,
+        version: '$Latest',
+      },
+      lifecycleHookSpecificationList: [{ lifecycleHookName: HOOK_SPEC_NAME, ...hook }],
+    });
+    asg.overrideLogicalId('HookAsg');
+    const ccHook = new autoscaling.CfnLifecycleHook(this, 'HookCc', {
+      autoScalingGroupName: asg.ref,
+      lifecycleHookName: HOOK_CC_NAME,
+      ...hook,
+    });
+    ccHook.overrideLogicalId('HookCc');
+  }
+
+  private hookLaunchTemplate(): ec2.CfnLaunchTemplate {
+    const lt = new ec2.CfnLaunchTemplate(this, 'HookLt', {
+      launchTemplateName: HOOK_LT_NAME,
+      launchTemplateData: {
+        instanceType: 't3.micro',
+        imageId: ec2.MachineImage.latestAmazonLinux2023().getImage(this).imageId,
+      },
+    });
+    lt.overrideLogicalId('HookLt');
+    return lt;
   }
 
   private group(
