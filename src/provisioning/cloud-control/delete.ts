@@ -53,6 +53,7 @@ import { CloudControlOperationFailedError } from './shared.js';
 import {
   UNSETTLED_DELETE_DELAY_MS,
   UNSETTLED_DELETE_RESENDS,
+  UNSETTLED_DELETE_WINDOW_MS,
   isUnsettledDeleteFailure,
   waitUnlessInterrupted,
 } from './handler-settle.js';
@@ -632,6 +633,7 @@ export async function deleteThroughCloudControl(
   let ipamRechecks = 0;
   let stageDetached = false;
   let unsettledResends = 0;
+  let unsettledSince: number | undefined;
   for (let attempt = 1; ; attempt++) {
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
@@ -714,7 +716,10 @@ export async function deleteThroughCloudControl(
       // outage, a throttle) must not erase that an earlier attempt may still
       // be deleting, or a later conflict with that delete would read as a
       // refusal and be compensated.
-      if (flip !== undefined) flip.deleteAccepted = false;
+      // go-to-k/cdkd#8063: never after a re-sent `NotStabilized` delete. That
+      // delete was accepted and may still be running, so a later refusal
+      // (even one naming its DELETE_IN_PROGRESS) must not be compensated.
+      if (flip !== undefined && unsettledResends === 0) flip.deleteAccepted = false;
 
       this.logger.debug(
         `Delete request submitted for ${logicalId}, token: ${deleteResponse.ProgressEvent.RequestToken}`
@@ -841,7 +846,11 @@ export async function deleteThroughCloudControl(
       }
       // go-to-k/cdkd#8063: the handler accepted the delete, then gave up
       // waiting for it (`isUnsettledDeleteFailure`); send it again.
-      if (isUnsettledDeleteFailure(error) && unsettledResends < UNSETTLED_DELETE_RESENDS) {
+      if (
+        isUnsettledDeleteFailure(error) &&
+        unsettledResends < UNSETTLED_DELETE_RESENDS &&
+        Date.now() - (unsettledSince ??= Date.now()) < UNSETTLED_DELETE_WINDOW_MS
+      ) {
         unsettledResends++;
         this.logger.info(
           safeMsg`The delete of ${logicalId} was accepted but not confirmed (${err.message ?? ''}); ` +

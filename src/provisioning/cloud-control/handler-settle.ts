@@ -94,6 +94,15 @@ export function isUnsettledDeleteFailure(error: unknown): boolean {
 /** Re-sends of a `NotStabilized` delete, and the wait before each. */
 export const UNSETTLED_DELETE_RESENDS = 3;
 export const UNSETTLED_DELETE_DELAY_MS = 10_000;
+/**
+ * No re-send is scheduled once this long has passed since the first
+ * `NotStabilized`: each verdict comes after the handler's own wait (about
+ * 5 min on a slow type, `replay-retry.ts`), so the count alone could stretch
+ * one delete far past it; the rollback's revert re-send has the same window.
+ * A remnant delete (`create.ts`) runs this inside its own re-sends: both are
+ * bounded, so the product is too.
+ */
+export const UNSETTLED_DELETE_WINDOW_MS = 15 * 60_000;
 
 /**
  * Sleep `ms` in one-second slices, stopping early on a Ctrl-C (the shared

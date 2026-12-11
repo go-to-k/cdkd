@@ -44,6 +44,7 @@ import {
   SETTLING_HANDLER_ERROR_CODES,
   UNSETTLED_DELETE_DELAY_MS,
   UNSETTLED_DELETE_RESENDS,
+  UNSETTLED_DELETE_WINDOW_MS,
 } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import {
   disarmInterruptWatchForTests,
@@ -129,6 +130,25 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
       expect(slept).toBeGreaterThanOrEqual(2 * UNSETTLED_DELETE_DELAY_MS);
     }
   );
+
+  it('no re-send once the window since the first NotStabilized has passed', async () => {
+    const cc = scriptDeletes([UNSETTLED]);
+    let clock = 1_000_000;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    vi.spyOn(provider, 'sleep').mockImplementation(() => {
+      // Each handler verdict came after its own long wait.
+      clock += UNSETTLED_DELETE_WINDOW_MS;
+      return Promise.resolve();
+    });
+    try {
+      await expect(provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup')).rejects.toThrow(
+        /Exceeded attempts to wait/
+      );
+    } finally {
+      now.mockRestore();
+    }
+    expect(cc.sends()).toBe(2);
+  });
 
   it('a re-sent delete that finds it gone is a success', async () => {
     const cc = scriptDeletes([UNSETTLED, { code: 'NotFound', message: 'not found' }]);
