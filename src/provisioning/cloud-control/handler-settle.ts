@@ -82,9 +82,10 @@ export function isSettlingDeleteRefusal(error: unknown): boolean {
  * deleting. Measured on `AWS::VpcLattice::TargetGroup` (us-east-1,
  * 2026-12-11): 2 of 5 Cloud Control deletes failed this way after 4-10 s,
  * the target group read `DELETE_IN_PROGRESS`, and the same delete sent again
- * succeeded. CloudFormation fails the stack delete the same way
- * (`DELETE_FAILED`, measured) and a second `delete-stack` then succeeds;
- * re-sending turns that manual step into the destroy the user asked for.
+ * succeeded. A CloudFormation stack delete of the same template ended
+ * `DELETE_FAILED` on this verdict too (measured), and a second `delete-stack`
+ * then succeeded; re-sending turns that manual step into the destroy the user
+ * asked for.
  */
 export function isUnsettledDeleteFailure(error: unknown): boolean {
   return handlerVerdict(error, 'DELETE')?.ccErrorCode === 'NotStabilized';

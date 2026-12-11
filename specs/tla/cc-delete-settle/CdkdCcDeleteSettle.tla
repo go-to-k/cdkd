@@ -16,9 +16,9 @@
    Code map:
      Send     delete.ts:697 the DeleteResource of each attempt
      GiveUp   the handler's FAILED NotStabilized verdict
-              (isUnsettledDeleteFailure, handler-settle.ts:89)
+              (isUnsettledDeleteFailure, handler-settle.ts:90)
      Resend   delete.ts:844 re-sent while resends < Budget
-              (UNSETTLED_DELETE_RESENDS, handler-settle.ts:94), after the
+              (UNSETTLED_DELETE_RESENDS, handler-settle.ts:95), after the
               wait at delete.ts:852
      Gone     a SUCCESS, or a re-send answered NotFound (the gone arm)
 
