@@ -34,6 +34,7 @@ import { CloudControlOperationFailedError } from '../../../src/provisioning/clou
 import {
   emptyMemberRetryPatch,
   parseEmptyMemberRefusals,
+  parseModelValidationRefusal,
   parseServiceEmptyValueRefusals,
   sendWithEmptyKeyRetry,
   type EmptyMemberRefusal,
@@ -120,6 +121,23 @@ describe('parseServiceEmptyValueRefusals', () => {
       parseServiceEmptyValueRefusals(Object.assign(new Error(LATTICE_BODY), { name: 'ThrottlingException' }))
     ).toBeUndefined();
     expect(parseServiceEmptyValueRefusals(undefined)).toBeUndefined();
+  });
+
+  it('reads a nested Cloud Control model-validation pointer, exact keys', () => {
+    expect(
+      parseModelValidationRefusal(
+        validation('Model validation failed (#/Config/Name: expected minLength: 1, actual: 0)')
+      )
+    ).toEqual({ path: ['Config', 'Name'], exact: true, empty: 'string' });
+  });
+
+  it.each([
+    // An array index or an RFC 6901 escape cannot be mapped.
+    'Model validation failed (#/NetworkInterfaces/0/Name: expected minLength: 1, actual: 0)',
+    'Model validation failed (#/A~1B/Name: expected minLength: 1, actual: 0)',
+    'Model validation failed (#/Config/Name: expected minLength: 3, actual: 2)',
+  ])('ignores the model-validation pointer %s', (message) => {
+    expect(parseModelValidationRefusal(validation(message))).toBeUndefined();
   });
 
   it('keeps reading the Cloud Control model-validation shape', () => {
@@ -309,6 +327,39 @@ describe('generated: service empty-value refusals across shape x depth x deliver
     ]);
     expect(
       emptyMemberRetryPatch([change], { Other: 2 }, { Other: 1, ...nest(keys, shape.full) }, refusals!)
+    ).toBeUndefined();
+  });
+});
+
+describe('generated: Cloud Control model-validation refusals across constraint x depth', () => {
+  const forms = [
+    { text: 'expected minimum item count: 1, found: 0', empty: [] as unknown, full: ['x'] as unknown },
+    { text: 'expected minLength: 1, actual: 0', empty: '', full: 'x' },
+    { text: 'expected minimum property count: 1, found: 0', empty: {}, full: { k: 'v' } },
+    { text: 'failed validation constraint for keyword [pattern]', empty: '', full: 'x' },
+  ];
+  const paths = [['Tags'], ['Config', 'Name'], ['A', 'B', 'C']];
+  const nest = (keys: string[], leaf: unknown): Record<string, unknown> =>
+    keys.reduceRight<unknown>((acc, k) => ({ [k]: acc }), leaf) as Record<string, unknown>;
+  const cases = forms.flatMap((form) => paths.map((path) => ({ form, path })));
+  expect(cases.length).toBe(12);
+
+  it.each(cases)('$form.text at $path', ({ form, path }) => {
+    const refusals = parseEmptyMemberRefusals(
+      validation(`Model validation failed (#/${path.join('/')}: ${form.text})`)
+    );
+    expect(refusals).toEqual([expect.objectContaining({ path, exact: true })]);
+    const change: JsonPatchOp = { op: 'add', path: '/Other', value: 2 };
+    expect(
+      emptyMemberRetryPatch([change], { Other: 2 }, { Other: 1, ...nest(path, form.empty) }, refusals!)
+    ).toEqual([change, { op: 'remove', path: `/${path.join('/')}` }]);
+    expect(
+      emptyMemberRetryPatch([change], { Other: 2 }, { Other: 1, ...nest(path, form.full) }, refusals!)
+    ).toBeUndefined();
+    // Exact keys: a differently cased model key is not the schema's member.
+    const lower = path.map((k) => k.toLowerCase());
+    expect(
+      emptyMemberRetryPatch([change], { Other: 2 }, { Other: 1, ...nest(lower, form.empty) }, refusals!)
     ).toBeUndefined();
   });
 });

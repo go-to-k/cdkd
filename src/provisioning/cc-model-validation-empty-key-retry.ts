@@ -10,8 +10,8 @@ import type { JsonPatchOp } from './json-patch-generator.js';
  * that never mentions the member still sends the empty value, and either
  * check may refuse it:
  *
- * - Cloud Control's OWN model validation, synchronously, naming a top-level
- *   key by JSON pointer (`Model validation failed (#/Tags: expected minimum
+ * - Cloud Control's OWN model validation, synchronously, naming the member by
+ *   JSON pointer at any depth (`Model validation failed (#/Tags: expected minimum
  *   item count: 1, found: 0)`, #7798; `#/Name: expected minLength`, #6676;
  *   `#/Description: ... [pattern]`, #7262).
  * - The SERVICE API the handler calls, at ANY depth, in the standard
@@ -53,9 +53,10 @@ export interface EmptyMemberRefusal {
   readonly empty: EmptyShape;
 }
 
-// A single top-level pointer: `#/<Key>` with no deeper segment. Schema
-// top-level keys are identifiers, so no RFC 6901 escape can occur in one.
-const REFUSAL = /^Model validation failed \(#\/([A-Za-z0-9_]+): (.+)\)$/;
+// A pointer of identifier segments, `#/<Key>` or `#/<Key>/<Member>/...`.
+// A numeric segment (an array index) or an RFC 6901 escape does not match:
+// such a member is not mapped, so it is never retried.
+const REFUSAL = /^Model validation failed \(#((?:\/[A-Za-z_][A-Za-z0-9_]*)+): (.+)\)$/;
 
 // Every form says the value found was EMPTY (`found: 0` / `actual: 0`); the
 // expected minimum does not matter, only that the live value is empty.
@@ -74,19 +75,39 @@ const CONSTRAINT_SHAPE: Record<EmptyValueConstraint, EmptyShape> = {
   pattern: 'string',
 };
 
-/**
- * The refused key and constraint when `error` is Cloud Control's synchronous
- * model-validation `ValidationException` over ONE top-level key in one of the
- * empty-value forms; `undefined` for every other error (a nested pointer, a
- * multi-violation message, another constraint, another error class).
- */
-export function parseEmptyValueRefusal(error: unknown): EmptyValueRefusal | undefined {
+function matchModelValidation(
+  error: unknown
+): { path: string[]; constraint: EmptyValueConstraint } | undefined {
   const { name, message } = errorFields(error);
   if (name !== 'ValidationException' || message === undefined) return undefined;
   const match = REFUSAL.exec(message.trim());
   if (match === null) return undefined;
   const found = CONSTRAINTS.find(([form]) => form.test(match[2]!));
-  return found === undefined ? undefined : { key: match[1]!, constraint: found[1] };
+  return found === undefined
+    ? undefined
+    : { path: match[1]!.slice(1).split('/'), constraint: found[1] };
+}
+
+/**
+ * The refused member when `error` is Cloud Control's synchronous
+ * model-validation `ValidationException` over ONE member, at any depth, in one
+ * of the empty-value forms; `undefined` for every other error (an indexed
+ * pointer, a multi-violation message, another constraint, another error
+ * class). Schema pointers name the model's keys exactly.
+ */
+export function parseModelValidationRefusal(error: unknown): EmptyMemberRefusal | undefined {
+  const found = matchModelValidation(error);
+  return found === undefined
+    ? undefined
+    : { path: found.path, exact: true, empty: CONSTRAINT_SHAPE[found.constraint] };
+}
+
+/** {@link parseModelValidationRefusal} for a top-level key, as the #7799 key-and-constraint record. */
+export function parseEmptyValueRefusal(error: unknown): EmptyValueRefusal | undefined {
+  const found = matchModelValidation(error);
+  return found === undefined || found.path.length !== 1
+    ? undefined
+    : { key: found.path[0]!, constraint: found.constraint };
 }
 
 // `N validation error(s) detected: ` opens the service shape; it follows the
@@ -150,10 +171,8 @@ export function parseServiceEmptyValueRefusals(
 export function parseEmptyMemberRefusals(
   error: unknown
 ): readonly EmptyMemberRefusal[] | undefined {
-  const model = parseEmptyValueRefusal(error);
-  if (model !== undefined) {
-    return [{ path: [model.key], exact: true, empty: CONSTRAINT_SHAPE[model.constraint] }];
-  }
+  const model = parseModelValidationRefusal(error);
+  if (model !== undefined) return [model];
   return parseServiceEmptyValueRefusals(error);
 }
 
