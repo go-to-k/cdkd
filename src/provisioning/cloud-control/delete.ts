@@ -29,6 +29,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
+import { readParentSlot } from './parent-slot.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
@@ -214,14 +215,9 @@ export async function deleteInIdLogScope(
   }
 
   // go-to-k/cdkd#7372: a Cloud Control create can hand back the object an
-  // existing identifier names (`AWS::EC2::VPCDHCPOptionsAssociation`
-  // answers SUCCESS with the held identifier, measured), so a construct
-  // renamed (its new logical id created before this one is deleted) leaves
-  // two records of one object. The identifier is the type's primary
-  // identifier, so another surviving Cloud Control record carrying it names
-  // the same object: deleting it would remove what that record describes.
-  // An SDK record too where its physical id is that identifier
-  // ({@link SAME_ID_ON_BOTH_ROUTES}, go-to-k/cdkd#7394).
+  // existing identifier names (`AWS::EC2::VPCDHCPOptionsAssociation`, measured):
+  // another surviving Cloud Control record carrying it names the same object.
+  // An SDK record too where its physical id is that identifier (#7394).
   const holder = survivingHolderOfPhysicalId(
     resourceType,
     logicalId,
@@ -232,6 +228,20 @@ export async function deleteInIdLogScope(
     // The logical ids only: the identifier can spell a secret-derived name.
     this.logger.info(
       safeMsg`  ${logicalId}: ${holder[0]} of this stack names the same resource, so it was left in place`
+    );
+    return;
+  }
+  // go-to-k/cdkd#8076: a parent slot holding another value is not this record's.
+  const slot = await readParentSlot(
+    resourceType,
+    logicalId,
+    physicalId,
+    () => this.ccClientRegion(),
+    true
+  );
+  if (slot?.kind === 'moved') {
+    this.logger.info(
+      safeMsg`  ${logicalId}: its ${slot.slot.parent} is on another ${slot.slot.value} now, so it was left as it is`
     );
     return;
   }

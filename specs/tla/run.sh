@@ -53,6 +53,8 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete"
+CI_CONFIGS="$CI_CONFIGS parent-slot/S"
+BUG_CONFIGS="$BUG_CONFIGS parent-slot/S-prefix:StateMatchesSlot"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
@@ -72,6 +74,7 @@ module_for() {
     esm-residue) echo CdkdEsmResidue.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
+    parent-slot) echo CdkdParentSlot.tla ;;
     segments) echo CdkdSegments.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

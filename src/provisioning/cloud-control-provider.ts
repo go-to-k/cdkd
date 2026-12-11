@@ -94,6 +94,7 @@ import {
   type CodeDeployAliasClients,
 } from './cloud-control/codedeploy-alias-update.js';
 import { importImpl, maskUncertifiedModelValues } from './cloud-control/import.js';
+import { readParentSlot } from './cloud-control/parent-slot.js';
 
 export {
   s3RedirectRegion,
@@ -437,6 +438,18 @@ export class CloudControlProvider implements ResourceProvider {
     physicalId: string
   ): Promise<EC2Client> {
     return ec2ClientInCcRegion.call(this, resourceType, logicalId, physicalId);
+  }
+
+  /** go-to-k/cdkd#8076: see `ResourceProvider.parentSlotMoved`. */
+  async parentSlotMoved(
+    physicalId: string,
+    logicalId: string,
+    resourceType: string
+  ): Promise<boolean> {
+    const slot = await readParentSlot(resourceType, logicalId, physicalId, () =>
+      this.ccClientRegion()
+    );
+    return slot !== undefined && slot.kind !== 'holds';
   }
 
   assertRecordedRegionAgainstClient(

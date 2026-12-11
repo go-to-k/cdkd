@@ -315,6 +315,16 @@ async function readExistence(
     if (read === undefined) return 'unreadable';
     if (typeof read !== 'object' || read === null || Array.isArray(read)) return 'unknown';
     if (Object.keys(read).length === 0) return 'unreadable';
+    // go-to-k/cdkd#8076: a parent-slot record AWS still answers a read of,
+    // while the slot holds another value (the replacement's new one): taking
+    // it back would leave the slot on that value, so it is re-created, which
+    // puts its value back. A slot that cannot be read is `'unknown'`.
+    if (
+      typeof provider.parentSlotMoved === 'function' &&
+      (await provider.parentSlotMoved(physicalId, s.op.logicalId, oldType))
+    ) {
+      return 'gone';
+    }
     return 'exists';
   } catch {
     return 'unknown';
