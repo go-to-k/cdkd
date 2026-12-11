@@ -29,9 +29,9 @@
        "inplace"  in-place UPDATE; reverted in place (classify.ts:562)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
-                  reaches (delete-replaced.ts:116 'deferred'); reversed by
+                  reaches (delete-replaced.ts:117 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:224, replay-revert.ts:81;
+                  (replay-reverse-replacement.ts:224, replay-revert.ts:82;
                   every revert here succeeds, so the #7724 guard that keeps
                   the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;

@@ -10,6 +10,7 @@ import { protectionRefusalNote } from '../../../provisioning/protection-refusal.
 import { markRedactedCause } from '../../retryable-errors.js';
 import { refusalResourceType, shownLogicalId } from '../messages.js';
 import type { ReplayOpScope } from '../replay-scope.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 
 /** What {@link deleteMarkedRecreate} needs from the reverse-replacement arm. */
 export interface MarkedRecreateScope {
@@ -124,12 +125,18 @@ export async function deleteMarkedRecreate(
   let failure: string | undefined;
   let protectionNote = '';
   try {
+    // go-to-k/cdkd#8038: every delete bag goes through the one helper, under
+    // the bags the delete prints under; `s.properties` stays as it is.
+    const madeDeleteProps = await convertDeleteBag(s.oldType, s.properties, [
+      s.secrets,
+      s.ctx.logOnlyNeedlesFor?.(s.op.logicalId),
+    ]);
     // go-to-k/cdkd#7532: retried as the deploy's delete is.
     const outcome = await deleteWithRollbackRetry(
       s.provider,
       () =>
         withReplayDeletePrinting(s, () =>
-          s.provider.delete(s.op.logicalId, madeId, s.oldType, s.properties, {
+          s.provider.delete(s.op.logicalId, madeId, s.oldType, madeDeleteProps, {
             expectedRegion: s.region,
             maskStackSecretNames: replayStackMask(s), // #6772: printing only
             // go-to-k/cdkd#6770 / #6808: the failed re-create made it, so the

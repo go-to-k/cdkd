@@ -6,6 +6,7 @@ import { canonicalizeIpProtocolValue } from '../../../utils/ip-protocol.js';
 import type { ResourceState } from '../../../types/state.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { markNonRetryable, THROTTLING_ERROR_NAMES } from '../../../deployment/retryable-errors.js';
+import { scalarText } from '../../comparable-scalars.js';
 import {
   SG_RULE_ID_PATTERN,
   cfnIngressPortValue,
@@ -379,9 +380,11 @@ export function flattenIpPermissions(perms: IpPermission[], direction: SgDirecti
  * AWS reports a duplicate whatever the description says.
  */
 export function ingressRuleIdentity(groupId: unknown, properties: Record<string, unknown>): string {
-  const source = (key: string): unknown => properties[key] ?? null;
+  // go-to-k/cdkd#8038: as text, so a converted bag (`'123456789012'`) and a
+  // record an older cdkd wrote (`123456789012`) key one rule.
+  const source = (key: string): unknown => scalarText(properties[key] ?? null);
   return JSON.stringify({
-    g: groupId ?? null,
+    g: scalarText(groupId ?? null),
     p: sgProtocolKey(properties['IpProtocol']),
     f: cfnIngressPortValue(properties['FromPort']),
     t: cfnIngressPortValue(properties['ToPort']),
@@ -542,9 +545,12 @@ export function sharedIngressRuleDescriptions(
         isPlainRecord(props) &&
         comparableIngressIdentity(props['GroupId'], props) === wanted;
       if (!sameId && !sameIdentity) continue;
-      if (!sameId || !isPlainRecord(props) || props['GroupId'] !== groupId) return undefined;
+      if (!sameId || !isPlainRecord(props) || scalarText(props['GroupId']) !== groupId) {
+        return undefined;
+      }
       if (isRedactedRecordedValue(props['Description'])) return undefined;
-      descriptions.push(props['Description']);
+      // go-to-k/cdkd#8038: as text, as the converted bag it is compared with.
+      descriptions.push(scalarText(props['Description']));
     } else if (
       record.resourceType === 'AWS::EC2::SecurityGroup' &&
       stackIngressRuleHolder([['', record]], 'self', groupId, rule) !== undefined
@@ -804,16 +810,20 @@ export function sgRuleKey(rule: CfnSgRule, direction: SgDirection): string {
     // either; normalizing at the KEY is what heals the existing population
     // with no migration.
     p: sgProtocolKey(rule['IpProtocol']),
-    f: rule['FromPort'] ?? null,
-    t: rule['ToPort'] ?? null,
+    // go-to-k/cdkd#8038: ports as text, so a recorded `'443'` pairs with the
+    // readback's `443` instead of reading as a removed rule plus an added one.
+    f: scalarText(rule['FromPort'] ?? null),
+    t: scalarText(rule['ToPort'] ?? null),
     // go-to-k/cdkd#6854: as EC2 stores it, so two spellings of one rule key
     // alike and two different rules never do.
     c4: sgCidrKey(rule['CidrIp']) ?? null,
     c6: sgCidrKey(rule['CidrIpv6']) ?? null,
-    peer: peerKey ?? null,
-    peerOwner: peerOwner ?? null,
-    pl: prefixKey ?? null,
-    d: rule['Description'] ?? null,
+    // go-to-k/cdkd#8038: a peer or description as text, so a record an older
+    // cdkd wrote (a numeric owner id) keys as the converted bag and AWS do.
+    peer: scalarText(peerKey ?? null),
+    peerOwner: scalarText(peerOwner ?? null),
+    pl: scalarText(prefixKey ?? null),
+    d: scalarText(rule['Description'] ?? null),
   });
 }
 

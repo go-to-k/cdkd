@@ -3,6 +3,7 @@ import { getStackRecords } from '../deployment/stack-records-scope.js';
 import type { ResourceState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { holdsUnresolvedValue, policyContentKey } from './policy-document-content.js';
+import { comparableBag, scalarText } from './comparable-scalars.js';
 
 /**
  * go-to-k/cdkd#7371: the OTHER records of the stack, of `resourceType`, whose
@@ -65,7 +66,13 @@ export function membersHeldBySurvivors(
 ): Map<string, string> {
   const held = new Map<string, string>();
   for (const [holder, record] of otherSurvivingRecordsOfType(resourceType, logicalId)) {
-    for (const key of members(record)) if (!held.has(key)) held.set(key, holder);
+    // go-to-k/cdkd#8038: a member a record holds as a number (`12345`) reads
+    // as the text the converted bag of the deleted record carries.
+    const asText = {
+      ...record,
+      properties: scalarText(record.properties) as ResourceState['properties'],
+    };
+    for (const key of members(asText)) if (!held.has(key)) held.set(key, holder);
   }
   return held;
 }
@@ -119,8 +126,11 @@ export function sharedSlot(
     ([, record]) => record.physicalId === physicalId && sameSlot(record)
   );
   if (holding.length === 0) return { kind: 'delete' };
+  const deleted = comparableBag(deletedProperties ?? {});
   for (const [holder, record] of holding) {
-    if (isDeepStrictEqual(record.properties ?? {}, deletedProperties ?? {})) {
+    // go-to-k/cdkd#8038: one representation on both sides; the deleted bag is
+    // converted, a holder an older cdkd wrote is not.
+    if (isDeepStrictEqual(comparableBag(record.properties ?? {}), deleted)) {
       return { kind: 'leave', holder };
     }
   }
@@ -130,7 +140,11 @@ export function sharedSlot(
   }
   const [holder, record] = holding[0]!;
   const properties = record.properties ?? {};
-  const agree = holding.every(([, other]) => isDeepStrictEqual(other.properties ?? {}, properties));
+  // Records against records: no boolean fold, so holders differing in a
+  // string's case still conflict rather than restore one over the other.
+  const agree = holding.every(([, other]) =>
+    isDeepStrictEqual(scalarText(other.properties ?? {}), scalarText(properties))
+  );
   return !agree || holdsUnresolvedValue(properties)
     ? { kind: 'conflict', holder }
     : { kind: 'restore', holder, properties };

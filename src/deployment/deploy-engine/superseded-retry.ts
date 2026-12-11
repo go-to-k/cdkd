@@ -120,6 +120,7 @@ export function carriedSupersededRetrier(
             provider: route.provider,
             region: engine.stackRegion,
             maskSecrets: createSecretMasker(bag),
+            secretCorpora: [bag],
             // go-to-k/cdkd#6772: a refusal naming a sibling the stack retained.
             maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
             stop: () => engine.interrupted,

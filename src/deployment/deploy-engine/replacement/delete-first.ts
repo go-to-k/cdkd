@@ -38,6 +38,7 @@ import {
   maskSecretsInText,
   unionOfSecretBags,
 } from '../../secret-redaction.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 import { replacementDeleteContext, prepareFinalSnapshotForDelete } from './delete-context.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
 
@@ -171,6 +172,12 @@ export async function replaceDeleteFirstAndRecreate(
     updateReplacePolicy,
     deleteMask
   );
+  // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy under
+  // `deleteMask`'s bags; the record stays as written.
+  const deleteProperties = await convertDeleteBag(oldResourceType, currentResource.properties, [
+    secrets,
+    secretNameBagFor(deps.secretsRun(), logicalId),
+  ]);
   let deleteResult: void | ResourceDeleteResult;
   try {
     deleteResult = await withPrintingSecrets(secrets, () =>
@@ -178,7 +185,7 @@ export async function replaceDeleteFirstAndRecreate(
         logicalId,
         currentResource.physicalId,
         oldResourceType,
-        currentResource.properties,
+        deleteProperties,
         {
           expectedRegion: deps.stackRegion,
           // Replacement delete: `--force-stateful-recreation` is the user's

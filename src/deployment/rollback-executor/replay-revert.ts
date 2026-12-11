@@ -58,6 +58,7 @@ import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { keepRecordedCcRemovals } from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
+import { convertDeleteBag } from '../scalar-coerce.js';
 import { unsettledContextOf } from '../../state/unsettled-properties.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 
@@ -336,6 +337,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       op.logicalId,
       stateResources
     );
+    // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
+    // under the op's masker bags; the record stays as written.
+    const readoptDeleteProps = await convertDeleteBag(op.resourceType, current.properties, [
+      s.secrets,
+      ctx.logOnlyNeedlesFor?.(op.logicalId),
+    ]);
     // go-to-k/cdkd#7532: retried as the deploy's delete is.
     const sendReadoptDelete = () =>
       withReplayDeletePrinting(s, () =>
@@ -343,7 +350,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           op.logicalId,
           current.physicalId,
           op.resourceType,
-          current.properties,
+          readoptDeleteProps,
           {
             expectedRegion: ctx.region,
             maskStackSecretNames: replayStackMask(s), // #6772: printing only

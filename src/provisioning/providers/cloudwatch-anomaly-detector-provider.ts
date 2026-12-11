@@ -16,6 +16,7 @@ import {
 } from '@aws-sdk/client-cloudwatch';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { comparableBag } from '../comparable-scalars.js';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -342,7 +343,9 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     // records of one model. Deleting it would remove what the surviving
     // record describes. The id's separators are unescaped, so a holder must
     // address the same descriptor too.
-    const descriptor = buildDeleteParams(properties);
+    // go-to-k/cdkd#8038: one representation on both sides (this bag is
+    // converted, a holder an older cdkd wrote is not).
+    const descriptor = comparableBag(buildDeleteParams(properties));
     const settled = await settleSharedSlot({
       label: 'CloudWatch anomaly detector',
       logicalId,
@@ -351,7 +354,7 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
       deletedProperties: properties,
       sameSlot: (record) =>
         record.properties !== undefined &&
-        isDeepStrictEqual(buildDeleteParams(record.properties), descriptor),
+        isDeepStrictEqual(comparableBag(buildDeleteParams(record.properties)), descriptor),
       putBack: async (held) => {
         const mask = maskerOrIdentity(context?.maskSecrets);
         assertRegionMatch(

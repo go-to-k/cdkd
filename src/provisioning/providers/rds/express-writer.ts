@@ -44,8 +44,8 @@ export function expressWriterIdentifier(dbClusterIdentifier: string): string {
 }
 
 /**
- * The `WithExpressConfiguration` flag as CloudFormation reads it: `true` /
- * `'true'`, `false` / `'false'`, absent, or `'malformed'`.
+ * The `WithExpressConfiguration` flag as CloudFormation reads it: a boolean or
+ * its string spelling in any case, absent, or `'malformed'`.
  */
 export function expressConfigurationFlag(value: unknown): boolean | undefined | 'malformed' {
   return httpEndpointFlag(value);

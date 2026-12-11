@@ -4,6 +4,7 @@
  * declared rule reads back, compared on a key both spellings share.
  */
 import { cfnIngressPortValue, sgCidrKey, sgProtocolKey } from './sg-rule-identity.js';
+import { scalarText } from './comparable-scalars.js';
 import { mergeDeclaredEntries, type OwnWriteMember } from './settle-own-write-members.js';
 import type { MemberRead } from './settle-after-own-write.js';
 
@@ -28,8 +29,10 @@ export function sgSettleRuleKey(
   rule: Record<string, unknown>,
   direction: SgDirection
 ): string | undefined {
+  // go-to-k/cdkd#8038: a number or boolean member as its text, so a record an
+  // older cdkd wrote keys as the converted bag and the live rule do.
   const present = (value: unknown): unknown =>
-    value === undefined || value === null || value === '' ? null : value;
+    value === undefined || value === null || value === '' ? null : scalarText(value);
   const peer =
     direction === 'egress' ? rule['DestinationSecurityGroupId'] : rule['SourceSecurityGroupId'];
   if (

@@ -185,7 +185,7 @@ describe('RDSProvider AWS::RDS::DBCluster scalars (go-to-k/cdkd#5639)', () => {
     it('refuses a malformed flag before any call', async () => {
       arm();
       await expect(
-        provider.create('L', CLUSTER, { ...BASE, EnableHttpEndpoint: 'TRUE' })
+        provider.create('L', CLUSTER, { ...BASE, EnableHttpEndpoint: 'yes' })
       ).rejects.toThrow(/EnableHttpEndpoint must be true or false/);
       expect(mockSend).not.toHaveBeenCalled();
     });
@@ -196,12 +196,18 @@ describe('RDSProvider AWS::RDS::DBCluster scalars (go-to-k/cdkd#5639)', () => {
       expect(sent('CreateDBClusterCommand')[0]!['EnableHttpEndpoint']).toBe(true);
     });
 
+    it("reads the spelling in any case, as CloudFormation does (go-to-k/cdkd#8038)", async () => {
+      arm();
+      await provider.create('L', CLUSTER, { ...BASE, EnableHttpEndpoint: 'TRUE' });
+      expect(sent('CreateDBClusterCommand')[0]!['EnableHttpEndpoint']).toBe(true);
+    });
+
     it('a rollback re-create leaves a malformed flag out, warns, and records no flag', async () => {
       arm();
       const result = await provider.create(
         'L',
         CLUSTER,
-        { ...BASE, EnableHttpEndpoint: 'TRUE' },
+        { ...BASE, EnableHttpEndpoint: 'yes' },
         { replayingState: true }
       );
       expect(sent('CreateDBClusterCommand')[0]).not.toHaveProperty('EnableHttpEndpoint');

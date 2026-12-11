@@ -979,10 +979,46 @@ describe('review round 1 (#6629)', () => {
       AFTER
     );
     // The name-declared rule cannot be matched, so it is never added.
+    // go-to-k/cdkd#8038: the rule declared with ports `'443'` now pairs with
+    // its readback (`443`) and takes its declared slot; the `-1` rule, declared
+    // with ports `-1` and `Description: ''`, still pairs with nothing and
+    // follows, as it does on every later read of the same rules (below), so
+    // the baseline and those reads agree.
     expect(bag(read)['SecurityGroupIngress']).toEqual([
-      { CidrIp: '10.0.0.0/8', IpProtocol: '-1' },
       { CidrIp: '10.1.0.0/16', IpProtocol: 'tcp', FromPort: 443, ToPort: 443 },
+      { CidrIp: '10.0.0.0/8', IpProtocol: '-1' },
     ]);
+  });
+
+  it('that baseline compares equal to a later read of the same two rules (go-to-k/cdkd#8038)', async () => {
+    const properties = {
+      GroupDescription: 'd',
+      SecurityGroupIngress: [
+        { CidrIp: '10.0.0.0/8', IpProtocol: '-1', FromPort: -1, ToPort: -1, Description: '' },
+        { CidrIp: '10.1.0.0/16', IpProtocol: '6', FromPort: '443', ToPort: '443' },
+      ],
+    };
+    answer('DescribeSecurityGroupsCommand', sgAnswer([], []));
+    const captured = bag(await readSg(properties, AFTER));
+    answer(
+      'DescribeSecurityGroupsCommand',
+      sgAnswer(
+        [
+          { IpProtocol: '-1', IpRanges: [{ CidrIp: '10.0.0.0/8' }] },
+          { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, IpRanges: [{ CidrIp: '10.1.0.0/16' }] },
+        ],
+        []
+      )
+    );
+    const settled = bag(await readSg(properties, undefined));
+    expect(settled['SecurityGroupIngress']).toEqual(captured['SecurityGroupIngress']);
+    // Positional: no unordered path, so an order difference would show.
+    const drifts = calculateResourceDrift(captured, settled, { unorderedPaths: [] }).filter((d) =>
+      String((d as { path?: unknown }).path ?? (d as { propertyPath?: unknown }).propertyPath).startsWith(
+        'SecurityGroupIngress'
+      )
+    );
+    expect(drifts).toEqual([]);
   });
 
   it("a rule declared with IpProtocol '6' reading back as tcp settles on read 1", async () => {

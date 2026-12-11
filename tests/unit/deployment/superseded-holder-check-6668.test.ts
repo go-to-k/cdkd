@@ -78,7 +78,7 @@ describe('a superseded entry carrying identity compares the holder first (go-to-
       warn: (m) => notes.push(m),
       provider: routed as unknown as ResourceProvider,
       region,
-      maskSecrets: (t) => t,
+      maskSecrets: (t) => t, secretCorpora: [],
       stop: () => false,
       once: true,
       ...(withHolder && { holderProvider: () => typed }),
@@ -156,7 +156,7 @@ describe('a superseded entry carrying identity compares the holder first (go-to-
     const outcome = await deleteSupersededEntry(entry(), {
       provider: routed as unknown as ResourceProvider,
       region: 'us-east-1',
-      maskSecrets: (t) => t,
+      maskSecrets: (t) => t, secretCorpora: [],
       stop: () => false,
       once: true,
       holderProvider: () => ({}),

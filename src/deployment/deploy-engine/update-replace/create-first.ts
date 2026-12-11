@@ -39,6 +39,7 @@ import {
   maskSecretsInText,
   unionOfSecretBags,
 } from '../../secret-redaction.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { replacesDeleteFirst } from '../../delete-first-replacement-types.js';
 import type { ReplacementArmInput } from './arm-input.js';
@@ -655,22 +656,22 @@ async function retireCreatedAnother(
     }
   }
   try {
+    // go-to-k/cdkd#8038: every delete bag goes through the one helper (this
+    // one is the deploy's converted bag already), under the masker's bags.
+    const sentProps = await convertDeleteBag(resourceType, input.replaceProps, [
+      input.updateSecrets,
+      secretNameBagFor(engine.secretsRun, logicalId),
+    ]);
     const result = await withPrintingSecrets(input.updateSecrets, () =>
-      input.replaceProvider.delete(
-        logicalId,
-        createResult.physicalId,
-        resourceType,
-        input.replaceProps,
-        {
-          expectedRegion: engine.stackRegion,
-          recordedAttributes: createdAttributes,
-          recordedCustomResourceStackId: input.customResourceStackId,
-          maskSecrets: createUnionSecretMasker([
-            input.updateSecrets,
-            secretNameBagFor(engine.secretsRun, logicalId),
-          ]),
-        }
-      )
+      input.replaceProvider.delete(logicalId, createResult.physicalId, resourceType, sentProps, {
+        expectedRegion: engine.stackRegion,
+        recordedAttributes: createdAttributes,
+        recordedCustomResourceStackId: input.customResourceStackId,
+        maskSecrets: createUnionSecretMasker([
+          input.updateSecrets,
+          secretNameBagFor(engine.secretsRun, logicalId),
+        ]),
+      })
     );
     const skipped = deleteSkipReason(result);
     if (skipped !== undefined)

@@ -25,6 +25,7 @@ import {
 } from '../superseded-resources.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import { replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
+import { convertDeleteBag } from '../scalar-coerce.js';
 import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
@@ -289,6 +290,12 @@ export async function runMovedIdCleanups(
     }
     let deleted = false;
     try {
+      // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
+      // under the bags the delete prints under; the record stays as written.
+      const sentProperties = await convertDeleteBag(sent.resourceType, sent.properties, [
+        entry.secrets,
+        ctx.logOnlyNeedlesFor?.(logicalId),
+      ]);
       // go-to-k/cdkd#7532: retried as the deploy's delete is.
       const sendOutcome = () =>
         withReplayDeletePrinting(
@@ -298,7 +305,7 @@ export async function runMovedIdCleanups(
             secrets: entry.secrets,
           },
           () =>
-            entry.provider.delete(logicalId, sent.physicalId, sent.resourceType, sent.properties, {
+            entry.provider.delete(logicalId, sent.physicalId, sent.resourceType, sentProperties, {
               expectedRegion: ctx.region,
               maskStackSecretNames: replayStackMask({
                 ctx,

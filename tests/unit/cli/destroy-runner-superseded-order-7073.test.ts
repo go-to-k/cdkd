@@ -165,8 +165,12 @@ describe('runDestroyForStack deletes superseded rows in dependency order (#7073)
     );
 
     // After the instance (the current group's dependent), before the subnet
-    // and the current group's level; the VPC last.
-    expect(order).toEqual(['i-1', 'sg-old', 'subnet-1', 'sg-new', 'vpc-1']);
+    // and the current group's level; the VPC last. The subnet and the current
+    // group share a level, so their order between them is the scheduler's.
+    expect(order).toHaveLength(5);
+    expect(order.slice(0, 2)).toEqual(['i-1', 'sg-old']);
+    expect([...order.slice(2, 4)].sort()).toEqual(['sg-new', 'subnet-1']);
+    expect(order[4]).toBe('vpc-1');
   });
 
   it('orders a row recording no dependency by its type, as the levels are', async () => {

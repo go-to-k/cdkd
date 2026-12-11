@@ -4,6 +4,7 @@
  * readers they use. See that module's comment for what a row does.
  */
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
+import { scalarText } from '../comparable-scalars.js';
 
 /** One write a child record makes onto a parent: the parent's physical id, and the member's identity (absent: the whole key). */
 export interface SiblingWrite {
@@ -52,10 +53,16 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A non-empty plain string that is not a redaction mask or a `{{resolve:...}}` reference. */
+/**
+ * A non-empty plain string that is not a redaction mask or a `{{resolve:...}}`
+ * reference. A number or boolean reads as its text (go-to-k/cdkd#8038): a
+ * record an older cdkd wrote holds a string member as the template spelled
+ * it (`123`), while the live element and a converted bag hold `'123'`.
+ */
 export function plainString(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' && !isRedactedRecordedValue(value)
-    ? value
+  const text = scalarText(value);
+  return typeof text === 'string' && text !== '' && !isRedactedRecordedValue(text)
+    ? text
     : undefined;
 }
 

@@ -31,6 +31,7 @@ import {
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { SupersededResourceRecord } from '../../../types/state.js';
 import {
   canRecordSuperseded,
@@ -398,6 +399,12 @@ export async function finishReverseReplacement(
           op.provisionedBy
         );
         const deleteNewAfterRecreateRoute = resolveNewDeleteRoute();
+        // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
+        // under the op's masker bags; the record stays as written.
+        const newDeleteProps = await convertDeleteBag(op.resourceType, current.properties, [
+          secrets,
+          ctx.logOnlyNeedlesFor?.(op.logicalId),
+        ]);
         // go-to-k/cdkd#7532: retried as the deploy's delete is.
         const sendDeleteNewAfterRecreate = () =>
           withReplayDeletePrinting(s, () =>
@@ -405,7 +412,7 @@ export async function finishReverseReplacement(
               op.logicalId,
               current.physicalId,
               op.resourceType,
-              current.properties,
+              newDeleteProps,
               {
                 expectedRegion: ctx.region,
                 maskStackSecretNames: replayStackMask(s), // #6772: printing only

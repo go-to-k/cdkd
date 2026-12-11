@@ -133,12 +133,12 @@
                     marked unsettled (kinesis/update.ts:263,
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
-                    dlRb: the failed op is reverted (replay-failed.ts:590).
-     Revert   (replay-revert.ts:689, replay-failed.ts:775): desired = the
+                    dlRb: the failed op is reverted (replay-failed.ts:596).
+     Revert   (replay-revert.ts:696, replay-failed.ts:781): desired = the
               restored record (journal previousState), previous side = the
-              failed record or the attempted bag (replay-failed.ts:702),
+              failed record or the attempted bag (replay-failed.ts:708),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:742, replay-failed.ts:799):
+              (replay-revert.ts:749, replay-failed.ts:805):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -218,7 +218,7 @@
           level off.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:104-111); P stays
-          unsettled only if declared and not shown (replay-revert.ts:811).
+          unsettled only if declared and not shown (replay-revert.ts:818).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:753 passes the
@@ -476,7 +476,7 @@ Deploy(t, touched, out, applied, lagged) ==
                   /\ preAttempt' = pa
                   /\ seg' = NoSeg                            \* a plain rollback skips it
                   /\ ev' = [base EXCEPT !.mid = L1]
-             ELSE \* replay-failed.ts:590: this run's marks (P), attempted bag t
+             ELSE \* replay-failed.ts:596: this run's marks (P), attempted bag t
                   LET rv == Revert(r, t, TRUE, L1) IN
                   /\ live' = rv[1]
                   /\ rec' = rv[3]

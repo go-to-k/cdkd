@@ -760,7 +760,7 @@ describe('the supersededResources field travels with the record (#5111)', () => 
   it("uses only the recorded run's --skip-final-snapshot consent", async () => {
     const del = vi.fn(async (..._args: unknown[]) => undefined);
     const provider = { delete: del } as unknown as ResourceProvider;
-    const base = { region: 'us-east-1', maskSecrets: (t: string) => t, stop: () => false };
+    const base = { region: 'us-east-1', maskSecrets: (t: string) => t, secretCorpora: [], stop: () => false };
     await deleteSupersededEntry(entry, { provider, ...base });
     expect(del.mock.calls[0]![4]).not.toHaveProperty('skipFinalSnapshot');
     await deleteSupersededEntry({ ...entry, skipFinalSnapshot: true }, { provider, ...base });
@@ -776,7 +776,7 @@ describe('the supersededResources field travels with the record (#5111)', () => 
     await deleteSupersededEntry(entry, {
       provider,
       region: 'us-east-1',
-      maskSecrets: (t: string) => t,
+      maskSecrets: (t: string) => t, secretCorpora: [],
       stop: () => false,
     });
     expect(del.mock.calls[0]![4]).not.toHaveProperty('stackHoldersStillAttached');
@@ -786,7 +786,7 @@ describe('the supersededResources field travels with the record (#5111)', () => 
     const del = vi.fn(async (..._args: unknown[]) => undefined);
     const provider = { delete: del } as unknown as ResourceProvider;
     const maskStackSecretNames = (t: string) => t.split('SECRET').join('***');
-    const input = { provider, region: 'us-east-1', maskSecrets: (t: string) => t, stop: () => false };
+    const input = { provider, region: 'us-east-1', maskSecrets: (t: string) => t, secretCorpora: [], stop: () => false };
     await deleteSupersededEntry(entry, { ...input, maskStackSecretNames });
     expect(del.mock.calls[0]![4]).toHaveProperty('maskStackSecretNames', maskStackSecretNames);
     // Absent, none is sent.

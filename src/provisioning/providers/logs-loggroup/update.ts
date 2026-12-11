@@ -212,14 +212,10 @@ export async function applyUpdate(
     // OUT OF BAND is absent from every bag, so that log group still gets the
     // short advice and still hits the wall — cdkd cannot see what it never
     // recorded, and probing AWS from a refusal path would add a call to the
-    // failure route. And `isTruthyCfnBoolean` matches `true` / `'true'` only,
-    // so `'True'` or `1` falls through to the short advice: widening it is a
-    // repo-wide change to a helper `hasCdkAutoDeleteTag` also uses, and the
-    // fall-through direction is merely the pre-#2579 behaviour. It is the
-    // same defect class issue [#2521] closed one property over, where the
-    // stateful guard's `typeof === 'number'` test on `RetentionInDays` was
-    // replaced by a coercion — so the shape has a fix to copy if this one is
-    // ever taken up, not merely a sibling to point at.
+    // failure route. And `isTruthyCfnBoolean` reads a boolean or its string
+    // spelling in any case (go-to-k/cdkd#8038), but not the number `1`,
+    // which falls through to the short advice: the fall-through direction is
+    // merely the pre-#2579 behaviour.
     // The message deliberately STOPS at what this function can know, and
     // hands the rest to the doc. Three review rounds each proved a different
     // sentence about the downstream mechanism FALSE, because `update()` sees

@@ -43,6 +43,7 @@ import {
   createUnionSecretMasker,
   maskSecretsInText,
 } from '../../secret-redaction.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 import {
   owesPreDeleteSnapshot,
   replacementDeleteContext,
@@ -198,13 +199,19 @@ export async function deleteReplacedAfterCreate(
   const inlinePolicyClaimed = isStandaloneInlinePolicyType(oldResourceType)
     ? deps.inlinePolicyClaimedFor(oldResourceType, logicalId, deps.deployStateResources())
     : undefined;
+  // go-to-k/cdkd#8038: the bag in its schema's scalar types, a copy under the
+  // delete's masker bags (below); `deleteProperties` stays as written.
+  const sentProperties = await convertDeleteBag(oldResourceType, deleteProperties, [
+    secrets,
+    secretNameBagFor(deps.secretsRun(), logicalId),
+  ]);
   try {
     const sendDelete = (): Promise<void | ResourceDeleteResult> =>
       deleteProvider.delete(
         logicalId,
         currentResource.physicalId,
         oldResourceType,
-        deleteProperties,
+        sentProperties,
         {
           expectedRegion: deps.stackRegion,
           forceDataDelete: deps.options.forceStatefulRecreation === true,

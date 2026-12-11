@@ -8,6 +8,7 @@
 import { canonicalizeIpProtocolValue } from '../utils/ip-protocol.js';
 import { canonicalizeIpv4Cidr } from '../utils/ipv4-cidr.js';
 import { canonicalizeIpv6Cidr } from '../utils/ipv6-cidr.js';
+import { scalarText } from './comparable-scalars.js';
 
 /**
  * The `IpProtocol` component of a security-group rule identity key.
@@ -155,7 +156,8 @@ export function ingressRuleSourceKey(
   const present = INGRESS_SOURCE_KEYS.filter((key) => properties[key] !== undefined);
   if (present.length !== 1) return undefined;
   const key = present[0]!;
-  const value = properties[key];
+  // go-to-k/cdkd#8038: a member a record holds as a number reads as its text.
+  const value = scalarText(properties[key]);
   if (typeof value !== 'string' || value === '') return undefined;
   const keyed = key === 'CidrIp' || key === 'CidrIpv6' ? sgCidrKey(value) : value;
   return typeof keyed === 'string' ? `${key}=${keyed}` : undefined;
