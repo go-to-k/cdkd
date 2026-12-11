@@ -148,15 +148,17 @@ export const recordedSecretExpressions = {
 
 /**
  * Cache for EC2 instance attributes that require a live DescribeInstances
- * lookup (PrivateIp / PublicIp / PrivateDnsName / PublicDnsName /
- * AvailabilityZone). Keyed by `${physicalId}#${attributeName}`. The IP /
- * DNS attributes are not derivable from the instance id, so they are read
- * back from AWS once per (instance, attribute) and memoized for the PROCESS
- * lifetime — one `cdkd deploy` per CLI process, so "the deploy" in practice;
- * nothing in `src/` calls `resetAccountInfoCache`, tests do. Only a VALUE is cached — a settled instance's address, or the
- * known-empty `''` a settled instance reports for a public member it has
- * none of — never a refusal: a `pending` instance is re-described on the
- * next resolution, when it may have settled (issue #3096).
+ * lookup and never change after launch (PrivateIp / PrivateDnsName /
+ * AvailabilityZone). Keyed by `${physicalId}#${attributeName}`. They are not
+ * derivable from the instance id, so they are read back from AWS once per
+ * (instance, attribute) and memoized for the PROCESS lifetime — one
+ * `cdkd deploy` per CLI process, so "the deploy" in practice; nothing in
+ * `src/` calls `resetAccountInfoCache`, tests do. Only a VALUE is cached,
+ * never a refusal: a `pending` instance is re-described on the next
+ * resolution, when it may have settled (issue #3096). `PublicIp` /
+ * `PublicDnsName` are NEVER cached here: an Elastic IP can replace them at any
+ * point of the deploy, so they are re-read on every resolution
+ * (go-to-k/cdkd#8028).
  */
 export const cachedEc2InstanceAttributes: Record<string, string> = Object.create(null) as Record<
   string,

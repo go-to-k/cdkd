@@ -122,6 +122,33 @@ describe('Fn::GetAtt PublicIp / PublicDnsName on AWS::EC2::Instance is always li
     expect(mockEc2Send).toHaveBeenCalledTimes(4);
   });
 
+  it.each(['stopped', 'stopping', 'shutting-down', 'terminated'])(
+    'serves the recorded address (never "") while a %s instance reports none',
+    async (state) => {
+      const stopped = described(undefined, '');
+      stopped.Reservations[0]!.Instances[0]!.State = { Name: state, Code: 80 };
+      mockEc2Send.mockResolvedValue(stopped);
+      expect(await resolver.resolve(getAtt('PublicIp'), makeContext())).toBe(LAUNCH_IP);
+      expect(await resolver.resolve(getAtt('PublicDnsName'), makeContext())).toBe(LAUNCH_DNS);
+      // An Elastic IP stays on a stopped instance, and the live value wins.
+      const withEip = described(EIP, EIP_DNS);
+      withEip.Reservations[0]!.Instances[0]!.State = { Name: state, Code: 80 };
+      mockEc2Send.mockResolvedValue(withEip);
+      expect(await resolver.resolve(getAtt('PublicIp'), makeContext())).toBe(EIP);
+      // With no recorded member, the known '' as before.
+      mockEc2Send.mockResolvedValue(stopped);
+      const bare = makeContext();
+      delete bare.resources['Inst']!.attributes!['PublicIp'];
+      expect(await resolver.resolve(getAtt('PublicIp'), bare)).toBe('');
+    }
+  );
+
+  it('answers "" for a RUNNING instance with no public address, over a recorded one', async () => {
+    mockEc2Send.mockResolvedValue(described(undefined, ''));
+    expect(await resolver.resolve(getAtt('PublicIp'), makeContext())).toBe('');
+    expect(await resolver.resolve(getAtt('PublicDnsName'), makeContext())).toBe('');
+  });
+
   it('keeps serving the immutable members from the record, with no read', async () => {
     expect(await resolver.resolve(getAtt('PrivateIp'), makeContext())).toBe('172.31.1.10');
     expect(await resolver.resolve(getAtt('AvailabilityZone'), makeContext())).toBe('us-east-1a');

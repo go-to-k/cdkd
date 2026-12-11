@@ -76,7 +76,8 @@ export { referencesMatchPhysicalId, reresolveRecordedReferences } from './getatt
 
 /**
  * An attribute `resolveGetAtt` never serves from the state record, because it
- * changes on the live resource after the create and nothing re-records it:
+ * changes on the live resource after the create and nothing re-records it
+ * (the EC2 Instance's public pair is listed in its own paragraph below):
  * the VPC's `Ipv6CidrBlocks` and `CidrBlockAssociations` (a later
  * `VPCCidrBlock` association; a Cloud Control record holds the list as it
  * was at create, go-to-k/cdkd#6232) and the

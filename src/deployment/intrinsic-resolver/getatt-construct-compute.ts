@@ -422,7 +422,25 @@ export async function constructAttributeForComputeTypes(
         // by a no-change deploy — would refuse on every later resolution
         // (the residual that provider's doc comment tracked on #3096).
         const settled = isSettledInstanceState(stateName);
-        if (settled && (attributeName === 'PublicIp' || attributeName === 'PublicDnsName')) {
+        const publicMember = attributeName === 'PublicIp' || attributeName === 'PublicDnsName';
+        // go-to-k/cdkd#8028: a stopped (or stopping / shutting-down /
+        // terminated) instance without an Elastic IP reports no public address
+        // until it runs again. That says nothing about the address readers were
+        // given, so the RECORDED value (what CloudFormation resolved them with)
+        // is served, never '': serving '' would rewrite every reader on the next
+        // unrelated deploy. Only a `running` instance's missing address is the
+        // known ''; with no record either, the rule below applies as before.
+        if (publicMember && settled && stateName !== 'running') {
+          const record = Object.hasOwn(context.resources, logicalId)
+            ? context.resources[logicalId]?.attributes
+            : undefined;
+          const recorded =
+            record !== undefined && Object.hasOwn(record, attributeName)
+              ? record[attributeName]
+              : undefined;
+          if (typeof recorded === 'string') return recorded;
+        }
+        if (settled && publicMember) {
           return '';
         }
         // Still `pending` (a `--no-wait` create read moments after launch),
