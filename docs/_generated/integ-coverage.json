@@ -11996,6 +11996,7 @@
         "diff-prefix-migration",
         "diff-superseded-old-copy",
         "drift-revert-arrays",
+        "drift-revert-create-only",
         "drift-sns-sibling-subscription",
         "drift-verbatim-readback",
         "dynamodb-globaltable",
@@ -12216,6 +12217,9 @@
         ],
         "drift-revert-arrays": [
           "l2"
+        ],
+        "drift-revert-create-only": [
+          "l1"
         ],
         "drift-sns-sibling-subscription": [
           "l1"

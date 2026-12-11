@@ -82,7 +82,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { probeReplacedSurvivor } from '../../../src/deployment/rollback-executor/replaced-survivor.js';
 import { PARENT_SLOT_TYPES } from '../../../src/provisioning/cloud-control/parent-slot.js';
-import type { CompletedOperation } from '../../../src/types/state.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 
 /** Per type: how an identifier is built, and the measured delete trait. */
 const SHAPES: Record<
