@@ -74,7 +74,9 @@
  * `/verify-pr` can afford, and it is what the unit fence duplicates. The
  * live half runs daily in `.github/workflows/coverage-refresh.yml`, whose bot
  * PR carries the regenerated report, so a schema revision that makes a type
- * a new candidate reds `--check` on that PR within a day (go-to-k/cdkd#8060).
+ * a new candidate reds `--check` in that PR's CI (go-to-k/cdkd#8060). That
+ * CI starts only once the PR is closed and reopened, and while one refresh PR
+ * is open the next run opens none, so the catch waits on the open PR.
  * Deriving offline from the public schema bundle would be no faster (its
  * snapshot is refreshed by a daily bot PR too) and would miss the types the
  * bundle lacks.
