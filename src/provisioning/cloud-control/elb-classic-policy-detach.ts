@@ -1,0 +1,372 @@
+import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import type { IdLogSink } from './id-log.js';
+
+/**
+ * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
+ * ELB) update that stops attaching a policy is detached through the ELB API
+ * before Cloud Control applies the update.
+ *
+ * Elastic Load Balancing refuses to delete a policy still attached to a
+ * backend port ("You cannot delete policy [pp] since it is enabled or
+ * referred by other enabled policy", HTTP 409). CloudFormation detaches first
+ * (`SetLoadBalancerPoliciesForBackendServer` / `SetLoadBalancerPoliciesOfListener`
+ * without the policy), then deletes it. Cloud Control's handler cannot: its
+ * read model never holds a backend attachment (`Policies[].InstancePorts`
+ * reads back `[]`, measured), so it deletes the policy while it is attached.
+ * A Cloud Control update that sets `InstancePorts` to `[]` is a no-op on that
+ * model (SUCCESS, the policy stays attached; measured), so the detach cannot
+ * be expressed as a patch.
+ *
+ * Measured outcomes before this step (us-east-1, 2026-12-12):
+ * - a backend policy removed, renamed, or with changed `Attributes` (the
+ *   handler deletes and re-creates it): 409, the update fails;
+ * - a policy's `InstancePorts` entry removed: SUCCESS, still attached;
+ * - a listener policy removed (`Policies[].LoadBalancerPorts`): SUCCESS, still
+ *   attached to the listener (cdkd's patch never touches the read model's
+ *   `Listeners[].PolicyNames`, which keeps it).
+ *
+ * With the detach, each applies as CloudFormation does: the handler deletes a
+ * dropped policy and re-creates and re-attaches a changed or renamed one
+ * (measured: it attaches every desired `InstancePorts` port the model lacks,
+ * which is also how a rollback replay re-attaches what this step detached).
+ *
+ * The plan is decided against the LIVE attachments, so `drift --revert`
+ * (whose previous side is the read model) and the rollback replay (whose
+ * sides are swapped) reach it as a forward deploy does. Only policies the
+ * resource declares on either side are touched; a policy attached out of band
+ * and declared nowhere is left alone.
+ */
+export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
+
+/** The live attachments: port -> attached policy names, per kind. */
+export interface ClassicElbAttachments {
+  backend: Map<string, string[]>;
+  listener: Map<string, string[]>;
+}
+
+/** One `Set...` call: the port's new (kept) list and the names it drops. */
+export interface ClassicElbDetach {
+  kind: 'backend' | 'listener';
+  port: string;
+  keep: string[];
+  drop: string[];
+}
+
+type Bag = Record<string, unknown>;
+
+function isObject(value: unknown): value is Bag {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function arrayOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** A port as Elastic Load Balancing reports it: the decimal integer, as a string. */
+export function portKey(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isInteger(value)) return String(value);
+  if (typeof value === 'string' && /^\s*\d+\s*$/.test(value)) return String(Number(value));
+  return undefined;
+}
+
+function policyName(policy: unknown): string | undefined {
+  if (!isObject(policy)) return undefined;
+  const name = policy['PolicyName'];
+  return typeof name === 'string' && name !== '' ? name : undefined;
+}
+
+/** Key order and attribute order do not change a policy; anything else does. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(canonical);
+    return items.every((item) => isObject(item) && typeof item['Name'] === 'string')
+      ? [...items].sort((a, b) =>
+          String((a as Bag)['Name']).localeCompare(String((b as Bag)['Name']))
+        )
+      : items;
+  }
+  if (isObject(value)) {
+    const out: Bag = {};
+    for (const key of Object.keys(value).sort()) out[key] = canonical(value[key]);
+    return out;
+  }
+  return value;
+}
+
+/** What the handler re-creates a policy over: its type and attributes. */
+function definitionOf(policy: Bag): string {
+  return JSON.stringify(canonical({ t: policy['PolicyType'], a: policy['Attributes'] ?? [] }));
+}
+
+function declaredPolicies(properties: Bag): Map<string, Bag> {
+  const out = new Map<string, Bag>();
+  for (const policy of arrayOf(properties['Policies'])) {
+    const name = policyName(policy);
+    if (name !== undefined) out.set(name, policy as Bag);
+  }
+  return out;
+}
+
+/**
+ * Every policy name the resource declares: the `Policies` entries, the two
+ * cookie-stickiness properties (the read model lists a stickiness policy
+ * there), and the names a listener lists.
+ */
+function managedNames(properties: Bag): Set<string> {
+  const names = new Set<string>(declaredPolicies(properties).keys());
+  for (const key of ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy']) {
+    for (const policy of arrayOf(properties[key])) {
+      const name = policyName(policy);
+      if (name !== undefined) names.add(name);
+    }
+  }
+  for (const listener of arrayOf(properties['Listeners'])) {
+    if (!isObject(listener)) continue;
+    for (const name of arrayOf(listener['PolicyNames'])) {
+      if (typeof name === 'string' && name !== '') names.add(name);
+    }
+  }
+  return names;
+}
+
+function addTo(map: Map<string, Set<string>>, port: string, name: string): void {
+  let set = map.get(port);
+  if (set === undefined) map.set(port, (set = new Set()));
+  set.add(name);
+}
+
+/** The attachments the desired side asks for, per kind. */
+function desiredAttachments(desired: Bag): {
+  backend: Map<string, Set<string>>;
+  listener: Map<string, Set<string>>;
+} {
+  const backend = new Map<string, Set<string>>();
+  const listener = new Map<string, Set<string>>();
+  for (const [name, policy] of declaredPolicies(desired)) {
+    for (const port of arrayOf(policy['InstancePorts'])) {
+      const key = portKey(port);
+      if (key !== undefined) addTo(backend, key, name);
+    }
+    for (const port of arrayOf(policy['LoadBalancerPorts'])) {
+      const key = portKey(port);
+      if (key !== undefined) addTo(listener, key, name);
+    }
+  }
+  for (const entry of arrayOf(desired['Listeners'])) {
+    if (!isObject(entry)) continue;
+    const key = portKey(entry['LoadBalancerPort']);
+    if (key === undefined) continue;
+    for (const name of arrayOf(entry['PolicyNames'])) {
+      if (typeof name === 'string' && name !== '') addTo(listener, key, name);
+    }
+  }
+  return { backend, listener };
+}
+
+/**
+ * Whether the update can drop an attachment at all: some policy-bearing key
+ * differs between the two sides. When none does, the live read is skipped.
+ */
+export function touchesPolicies(previous: Bag, desired: Bag): boolean {
+  for (const key of [
+    'Policies',
+    'Listeners',
+    'LBCookieStickinessPolicy',
+    'AppCookieStickinessPolicy',
+  ]) {
+    if (JSON.stringify(canonical(previous[key])) !== JSON.stringify(canonical(desired[key]))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The detaches to make before the update, from the live attachments.
+ *
+ * A live (port, policy) attachment of a policy either side declares is
+ * dropped when the desired side does not attach that policy at that port. A
+ * backend attachment is dropped also when the policy's definition (type or
+ * attributes) changes, since the handler deletes and re-creates it and
+ * re-attaches it from `InstancePorts`. A listener attachment of a changed
+ * policy is kept: a listener's names live in the read model the handler
+ * writes back, so a detach the patch does not repeat would stay.
+ *
+ * `desiredFromAwsReadback` (`cdkd drift --revert`): the desired side is the
+ * read model, whose `InstancePorts` is always `[]`, so it says nothing about
+ * the backend attachments the template wants. A backend attachment is then
+ * dropped only for a policy the desired side no longer declares at all (the
+ * handler is about to delete it); a declared one is never detached, since the
+ * handler would not re-attach it from an empty `InstancePorts`. The listener
+ * rule is unchanged: the read model holds `Listeners[].PolicyNames`.
+ */
+export function planClassicElbDetaches(
+  previous: Bag,
+  desired: Bag,
+  live: ClassicElbAttachments,
+  options: { desiredFromAwsReadback?: boolean } = {}
+): ClassicElbDetach[] {
+  const readback = options.desiredFromAwsReadback === true;
+  const managed = new Set([...managedNames(previous), ...managedNames(desired)]);
+  const wanted = desiredAttachments(desired);
+  const before = declaredPolicies(previous);
+  const after = declaredPolicies(desired);
+  const changed = new Set<string>();
+  for (const [name, policy] of after) {
+    const old = before.get(name);
+    if (old !== undefined && definitionOf(old) !== definitionOf(policy)) changed.add(name);
+  }
+  const plan: ClassicElbDetach[] = [];
+  for (const kind of ['backend', 'listener'] as const) {
+    for (const [port, attached] of live[kind]) {
+      const keep: string[] = [];
+      const drop: string[] = [];
+      for (const name of attached) {
+        const dropped =
+          managed.has(name) &&
+          (kind === 'backend' && readback
+            ? !after.has(name)
+            : !(wanted[kind].get(port)?.has(name) ?? false) ||
+              (kind === 'backend' && changed.has(name)));
+        (dropped ? drop : keep).push(name);
+      }
+      if (drop.length > 0) plan.push({ kind, port, keep, drop });
+    }
+  }
+  return plan;
+}
+
+/** The three ELB calls this step makes, behind a seam the tests replace. */
+export interface ClassicElbPolicyClient {
+  /** The live attachments, or `undefined` when the load balancer is gone. */
+  describe(loadBalancerName: string): Promise<ClassicElbAttachments | undefined>;
+  setBackend(loadBalancerName: string, port: string, policyNames: string[]): Promise<void>;
+  setListener(loadBalancerName: string, port: string, policyNames: string[]): Promise<void>;
+  destroy(): void;
+}
+
+/** Build the Classic ELB client in `region` (the Cloud Control client's). */
+export async function buildClassicElbPolicyClient(
+  regionOf: () => Promise<string | undefined>
+): Promise<ClassicElbPolicyClient> {
+  let region: string | undefined;
+  try {
+    region = canonicalizeRegion((await regionOf())?.trim());
+  } catch {
+    region = undefined;
+  }
+  if (region === undefined || region === '') {
+    throw markNonRetryable(
+      new Error(
+        "cdkd could not resolve the Cloud Control client's region, so it cannot detach the Classic ELB policies the update drops. Re-run with --region set to the stack's region."
+      )
+    );
+  }
+  const {
+    ElasticLoadBalancingClient,
+    DescribeLoadBalancersCommand,
+    SetLoadBalancerPoliciesForBackendServerCommand,
+    SetLoadBalancerPoliciesOfListenerCommand,
+  } = await import('@aws-sdk/client-elastic-load-balancing');
+  const client = new ElasticLoadBalancingClient({ ...ambientClientDefaults(), region });
+  return {
+    async describe(name) {
+      let response;
+      try {
+        response = await client.send(
+          new DescribeLoadBalancersCommand({ LoadBalancerNames: [name] })
+        );
+      } catch (error) {
+        if ((error as { name?: unknown }).name === 'AccessPointNotFoundException') {
+          return undefined;
+        }
+        throw error;
+      }
+      const description = response.LoadBalancerDescriptions?.[0];
+      if (description === undefined) return undefined;
+      const backend = new Map<string, string[]>();
+      for (const entry of description.BackendServerDescriptions ?? []) {
+        const port = portKey(entry.InstancePort);
+        if (port !== undefined) backend.set(port, [...(entry.PolicyNames ?? [])]);
+      }
+      const listener = new Map<string, string[]>();
+      for (const entry of description.ListenerDescriptions ?? []) {
+        const port = portKey(entry.Listener?.LoadBalancerPort);
+        if (port !== undefined) listener.set(port, [...(entry.PolicyNames ?? [])]);
+      }
+      return { backend, listener };
+    },
+    async setBackend(name, port, policyNames) {
+      await client.send(
+        new SetLoadBalancerPoliciesForBackendServerCommand({
+          LoadBalancerName: name,
+          InstancePort: Number(port),
+          PolicyNames: policyNames,
+        })
+      );
+    },
+    async setListener(name, port, policyNames) {
+      await client.send(
+        new SetLoadBalancerPoliciesOfListenerCommand({
+          LoadBalancerName: name,
+          LoadBalancerPort: Number(port),
+          PolicyNames: policyNames,
+        })
+      );
+    },
+    destroy() {
+      client.destroy();
+    },
+  };
+}
+
+export interface ClassicElbDetachInput {
+  logicalId: string;
+  physicalId: string;
+  resourceType: string;
+  /** The desired side, as the patch is generated from. */
+  properties: Bag;
+  previousProperties: Bag;
+  /** `UpdateContext.desiredFromAwsReadback`: the desired side is the read model. */
+  desiredFromAwsReadback?: boolean;
+  log: IdLogSink;
+}
+
+/**
+ * Detach, before the Cloud Control update, every attachment the update drops
+ * (see the module comment). Makes no call for another type, nor when no
+ * policy-bearing key changed. Returns the detaches made.
+ */
+export async function detachDroppedClassicElbPolicies(
+  provider: { cloudControlClient: { config: { region: () => Promise<string | undefined> } } },
+  input: ClassicElbDetachInput,
+  buildClient: (
+    regionOf: () => Promise<string | undefined>
+  ) => Promise<ClassicElbPolicyClient> = buildClassicElbPolicyClient
+): Promise<ClassicElbDetach[]> {
+  const { logicalId, physicalId, resourceType, properties, previousProperties, log } = input;
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return [];
+  if (!touchesPolicies(previousProperties, properties)) return [];
+  const client = await buildClient(() => provider.cloudControlClient.config.region());
+  try {
+    const live = await client.describe(physicalId);
+    // A load balancer already gone: the update reports that itself.
+    if (live === undefined) return [];
+    const plan = planClassicElbDetaches(previousProperties, properties, live, {
+      desiredFromAwsReadback: input.desiredFromAwsReadback,
+    });
+    for (const step of plan) {
+      const where = step.kind === 'backend' ? 'backend port' : 'listener port';
+      log.info(
+        `${logicalId}: detaching Classic ELB ${step.drop.length === 1 ? 'policy' : 'policies'} ${step.drop.join(', ')} from ${where} ${step.port} before the update (go-to-k/cdkd#8080)`
+      );
+      if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
+      else await client.setListener(physicalId, step.port, step.keep);
+    }
+    return plan;
+  } finally {
+    client.destroy();
+  }
+}
