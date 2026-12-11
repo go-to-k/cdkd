@@ -18,6 +18,7 @@ import { CloudWatchLogsClient } from '@aws-sdk/client-cloudwatch-logs';
 import { BedrockAgentCoreControlClient } from '@aws-sdk/client-bedrock-agentcore-control';
 import { RedshiftClient } from '@aws-sdk/client-redshift';
 import { ElastiCacheClient } from '@aws-sdk/client-elasticache';
+import { ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { ACMClient } from '@aws-sdk/client-acm';
 import { Route53Client } from '@aws-sdk/client-route-53';
 import { LambdaMicrovmsClient } from '@aws-sdk/client-lambda-microvms';
@@ -97,6 +98,7 @@ export class AwsClients {
   private bedrockAgentCoreControlClient?: BedrockAgentCoreControlClient;
   private redshiftClient?: RedshiftClient;
   private elastiCacheClient?: ElastiCacheClient;
+  private elbv2Client?: ElasticLoadBalancingV2Client;
   private acmClient?: ACMClient;
   private route53Client?: Route53Client;
   private lambdaMicrovmsClient?: LambdaMicrovmsClient;
@@ -782,6 +784,26 @@ export class AwsClients {
   }
 
   /**
+   * Get Elastic Load Balancing v2 client (go-to-k/cdkd#8021: the resolver's
+   * live `LoadBalancerArns` read for a stack Output).
+   */
+  getElbv2Client(): ElasticLoadBalancingV2Client {
+    if (!this.elbv2Client) {
+      this.elbv2Client = new ElasticLoadBalancingV2Client({
+        ...this.clientOptions,
+      });
+    }
+    return this.elbv2Client;
+  }
+
+  /**
+   * Convenience getter for Elastic Load Balancing v2 client
+   */
+  get elbv2(): ElasticLoadBalancingV2Client {
+    return this.getElbv2Client();
+  }
+
+  /**
    * Destroy all clients
    */
   destroy(): void {
@@ -806,6 +828,7 @@ export class AwsClients {
     this.bedrockAgentCoreControlClient?.destroy();
     this.redshiftClient?.destroy();
     this.elastiCacheClient?.destroy();
+    this.elbv2Client?.destroy();
     this.acmClient?.destroy();
     this.route53Client?.destroy();
     this.lambdaMicrovmsClient?.destroy();
