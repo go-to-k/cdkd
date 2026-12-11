@@ -453,7 +453,7 @@ export function collectStoredAttributeKeysByType(
         const labelled = node.caseBlock.clauses.filter(
           (c): c is ts.CaseClause => ts.isCaseClause(c) && typeLiterals(c.expression).length > 0
         );
-        if (labelled.length > 0) {
+        if (labelled.length > 0 && isOwnTypeOperand(node.expression)) {
           walk(node.expression);
           const clauses = node.caseBlock.clauses;
           const mine = clauses.findIndex(
@@ -520,7 +520,24 @@ export function collectStoredAttributeKeysByType(
   return result;
 }
 
-/** Type literals compared to ANY identifier / property with `operator` in `expr`. */
+/**
+ * Whether `expr` can be the resource's OWN type, the one being created or
+ * updated: a bare identifier (the provider's `resourceType` / `type` parameter,
+ * under whatever name it was passed down) or a `this.` member. A member of
+ * another object (`record.resourceType`, `ref.resourceType`) is ANOTHER
+ * resource's type — a referent guard, not a dispatch — so it must not narrow.
+ * `input.resourceType` (an `import()` input) is not narrowed either; both
+ * branches are then followed, which can only add keys.
+ */
+function isOwnTypeOperand(expr: ts.Expression): boolean {
+  const e = ts.isParenthesizedExpression(expr) ? expr.expression : expr;
+  return (
+    ts.isIdentifier(e) ||
+    (ts.isPropertyAccessExpression(e) && e.expression.kind === ts.SyntaxKind.ThisKeyword)
+  );
+}
+
+/** Type literals compared to the resource's own type ({@link isOwnTypeOperand}) with `operator` in `expr`. */
 function comparedTypeLiterals(
   expr: ts.Node,
   operator: ts.SyntaxKind.EqualsEqualsEqualsToken | ts.SyntaxKind.ExclamationEqualsEqualsToken
@@ -528,9 +545,12 @@ function comparedTypeLiterals(
   const out: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === operator) {
-      for (const side of [node.left, node.right]) {
+      for (const [side, other] of [
+        [node.left, node.right],
+        [node.right, node.left],
+      ] as const) {
         const text = literalText(side);
-        if (text !== null && RESOURCE_TYPE_LITERAL.test(text)) out.push(text);
+        if (text !== null && RESOURCE_TYPE_LITERAL.test(text) && isOwnTypeOperand(other)) out.push(text);
       }
     }
     ts.forEachChild(node, visit);
@@ -548,8 +568,9 @@ function isPureTypeTest(cond: ts.Expression): boolean {
   if (ts.isBinaryExpression(e)) {
     const op = e.operatorToken.kind;
     if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken) {
-      const lit = literalText(e.left) ?? literalText(e.right);
-      return lit !== null && RESOURCE_TYPE_LITERAL.test(lit);
+      const [lit, other] =
+        literalText(e.left) !== null ? [literalText(e.left), e.right] : [literalText(e.right), e.left];
+      return lit !== null && RESOURCE_TYPE_LITERAL.test(lit) && isOwnTypeOperand(other);
     }
     if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.AmpersandAmpersandToken) {
       return isPureTypeTest(e.left) && isPureTypeTest(e.right);
@@ -1115,7 +1136,8 @@ export function renderMarkdown(report: SdkAttrCoverageReport): string {
       'CloudFormation would answer a value (go-to-k/cdkd#6242). Closing a row means recording the ' +
       'value AWS returns, or adding a resolver arm that builds or reads it. Names are top-level: a ' +
       'recorded dotted member of an object-valued one (`Endpoint.Address`) is still served. The list ' +
-      'is coarse (a name a resolver arm spells for any type counts as handled), so it can omit some.'
+      'can still omit some: a key counts when any function the type\'s create / update reaches (by unscoped ' +
+      'name) stores it, and a resolver `if` / comparison arm counts for the whole type block it sits in.'
   );
   lines.push('');
   if (report.refusedAttributes.length > 0) {

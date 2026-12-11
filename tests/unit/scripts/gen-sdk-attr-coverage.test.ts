@@ -80,6 +80,30 @@ describe('collectStoredAttributeKeysByType', () => {
     });
   });
 
+  // Review of #8022: a guard on ANOTHER record's type is a referent check, not
+  // a dispatch on the resource being created, so it must not narrow.
+  it("does not narrow on another record's resourceType", () => {
+    const src = `
+      class P {
+        async create(logicalId, resourceType, props) {
+          for (const record of others) {
+            if (record.resourceType === 'AWS::Other::Thing') continue;
+            if (record.resourceType !== 'AWS::Other::Thing') { detach(record); }
+          }
+          switch (record.resourceType) {
+            case 'AWS::Other::Thing':
+              return { attributes: { SwitchArn: a } };
+          }
+          if (ref.resourceType === 'AWS::Other::Thing') return { attributes: { GuardedArn: a } };
+          return { attributes: { AfterArn: a } };
+        }
+      }
+    `;
+    expect(keysByType(src, ['AWS::A::A'])).toEqual({
+      'AWS::A::A': ['AfterArn', 'GuardedArn', 'SwitchArn'],
+    });
+  });
+
   it("follows a companion file's exported create and a .call(this) helper", () => {
     const files = [
       { path: 'p.ts', source: 'class P { create(...a) { return create.call(this, ...a); } }', entry: true },

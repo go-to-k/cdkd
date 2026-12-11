@@ -20,7 +20,7 @@ For every SDK-backed resource type (whose CFn schema is cached under `tests/fixt
 
 ## Read-only attributes cdkd refuses (CloudFormation parity gaps)
 
-**2** read-only attribute(s) of SDK-backed types that no provider records and no resolver arm builds: `Fn::GetAtt` of one fails the deploy with a clear error, where CloudFormation would answer a value (go-to-k/cdkd#6242). Closing a row means recording the value AWS returns, or adding a resolver arm that builds or reads it. Names are top-level: a recorded dotted member of an object-valued one (`Endpoint.Address`) is still served. The list is coarse (a name a resolver arm spells for any type counts as handled), so it can omit some.
+**2** read-only attribute(s) of SDK-backed types that no provider records and no resolver arm builds: `Fn::GetAtt` of one fails the deploy with a clear error, where CloudFormation would answer a value (go-to-k/cdkd#6242). Closing a row means recording the value AWS returns, or adding a resolver arm that builds or reads it. Names are top-level: a recorded dotted member of an object-valued one (`Endpoint.Address`) is still served. The list can still omit some: a key counts when any function the type's create / update reaches (by unscoped name) stores it, and a resolver `if` / comparison arm counts for the whole type block it sits in.
 
 | Resource type | Refused attributes |
 | --- | --- |
