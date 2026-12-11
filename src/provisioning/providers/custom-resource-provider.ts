@@ -668,9 +668,18 @@ export class CustomResourceProvider implements ResourceProvider {
     logicalId: string,
     operation: string,
     timeoutMs: number = this.SYNC_RESPONSE_TIMEOUT_MS,
-    useBackoff: boolean = false
+    useBackoff: boolean = false,
+    uploadRefused: boolean = false
   ): Promise<CfnCustomResourceResponse> {
-    return pollS3Response.call(this, responseKey, logicalId, operation, timeoutMs, useBackoff);
+    return pollS3Response.call(
+      this,
+      responseKey,
+      logicalId,
+      operation,
+      timeoutMs,
+      useBackoff,
+      uploadRefused
+    );
   }
 
   getResponseKey(requestId: string): string {

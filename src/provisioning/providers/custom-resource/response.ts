@@ -2,7 +2,7 @@ import type { CustomResourceProvider } from '../custom-resource-provider.js';
 import type { InvocationResponse } from '@aws-sdk/client-lambda';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { displaySafe } from '../../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { UNRENDERABLE } from '../../../state/lock-contention-message.js';
 import type { InterruptWatch } from '../../interrupt-watch.js';
 import {
@@ -26,6 +26,12 @@ import {
   parseCfnResponseBody,
   describeCfnResponseBody,
 } from './response-body.js';
+import {
+  carriesResponseUploadRefusal,
+  RESPONSE_UPLOAD_REFUSAL_HINT,
+  RESPONSE_UPLOAD_TIMEOUT_POINTER,
+  tailCarriesResponseUploadRefusal,
+} from './response-upload-refusal.js';
 
 /**
  * Get custom resource response from either Lambda payload or S3
@@ -87,8 +93,16 @@ export async function getCustomResourceResponse(
           )
       );
     }
+    // go-to-k/cdkd#8065: a handler whose response upload was refused with 403
+    // throws only its HTTP client's wording. Decided on the payload AND the
+    // tail (a handler may log the refusal and throw something else; a
+    // Provider framework tail is excluded, its logged user Data being data);
+    // the appended text is the cdkd-authored constant, never the matched output.
+    const uploadRefused =
+      carriesResponseUploadRefusal(errorPayload) || tailCarriesResponseUploadRefusal(logTail);
     throw new Error(
-      `Lambda function error (${lambdaResponse.FunctionError}): ${mask === undefined ? errorPayload : mask(errorPayload)}`
+      `Lambda function error (${lambdaResponse.FunctionError}): ${mask === undefined ? errorPayload : mask(errorPayload)}` +
+        (uploadRefused ? `\n${RESPONSE_UPLOAD_REFUSAL_HINT}` : '')
     );
   }
 
@@ -177,8 +191,34 @@ export async function getCustomResourceResponse(
   // will eventually PUT the cfn-response to the ResponseURL, which may take up to
   // the configured totalTimeout (default: 1 hour in CDK).
   // We use a longer timeout for this case vs the short timeout for synchronous handlers.
-  const isAsyncPattern = !hasDirectPayload;
-  if (isAsyncPattern) {
+  //
+  // go-to-k/cdkd#8065: a handler that LOGGED a refused response upload and
+  // returned (the Python handlers, the inline cfn-response module) has
+  // already finished: the invoke is synchronous, so a later upload of its
+  // own cannot land. Such a handler returns no payload and would otherwise
+  // read as the async pattern and wait out the async timeout (an hour by
+  // default). It still polls the sync window, in case the handler retried
+  // and landed. A Provider framework tail is excluded: its own refused upload
+  // THROWS (the FunctionError arm above), and its async dispatch logs the
+  // user's properties and onEvent result, where the same text is DATA, before
+  // starting the waiter, which must keep its long wait.
+  //
+  // ACCEPTED ASSUMPTION (deliberate): a NON-framework async handler that hands
+  // the response upload to something else (its own Step Functions, a queue)
+  // and happens to log a signature from an UNRELATED call (most plausibly a
+  // bare `Status code: 403` line) is cut to the 30 s window and times out,
+  // where CloudFormation would wait and succeed. The alternative is every
+  // logged-and-returned refusal waiting out the hour; the timeout message
+  // names the cause, so such a handler is diagnosable.
+  const uploadRefused = tailCarriesResponseUploadRefusal(
+    decodeInvokeLogTail(lambdaResponse.LogResult)
+  );
+  const isAsyncPattern = !hasDirectPayload && !uploadRefused;
+  if (uploadRefused) {
+    this.logger.debug(
+      safeMsg`Custom resource ${logicalId}: the handler's log shows its response upload was refused (HTTP 403)`
+    );
+  } else if (isAsyncPattern) {
     this.logger.debug(
       `Custom resource ${logicalId} uses async Provider framework. ` +
         `Waiting up to ${Math.round(this.asyncResponseTimeoutMs / 60_000)} minutes.`
@@ -188,7 +228,14 @@ export async function getCustomResourceResponse(
   }
 
   const timeoutMs = isAsyncPattern ? this.asyncResponseTimeoutMs : this.SYNC_RESPONSE_TIMEOUT_MS;
-  return await this.pollS3Response(responseKey, logicalId, operation, timeoutMs, isAsyncPattern);
+  return await this.pollS3Response(
+    responseKey,
+    logicalId,
+    operation,
+    timeoutMs,
+    isAsyncPattern,
+    uploadRefused
+  );
 }
 
 /**
@@ -235,6 +282,9 @@ export async function prepareInvocation(
  * @param operation Operation type (Create/Update/Delete) for logging
  * @param timeoutMs Maximum time to wait for response
  * @param useBackoff Whether to use exponential backoff (for async/long-running operations)
+ * @param uploadRefused The handler's log showed its response upload refused
+ *   with HTTP 403 (go-to-k/cdkd#8065): the timeout names that cause instead
+ *   of pointing at it as a possibility
  */
 export async function pollS3Response(
   this: CustomResourceProvider,
@@ -242,7 +292,8 @@ export async function pollS3Response(
   logicalId: string,
   operation: string,
   timeoutMs: number = this.SYNC_RESPONSE_TIMEOUT_MS,
-  useBackoff: boolean = false
+  useBackoff: boolean = false,
+  uploadRefused: boolean = false
 ): Promise<CfnCustomResourceResponse> {
   const startTime = Date.now();
   let currentInterval = this.INITIAL_POLL_INTERVAL_MS;
@@ -344,7 +395,12 @@ export async function pollS3Response(
         (useBackoff
           ? `The async custom resource handler (Provider framework with isCompleteHandler) did not complete within the timeout. ` +
             `Check the Step Functions execution and isCompleteHandler Lambda logs for errors.`
-          : `The Lambda handler may not be sending a response to ResponseURL.`)
+          : `The Lambda handler may not be sending a response to ResponseURL.`) +
+        // go-to-k/cdkd#8065: named when the handler's log showed the refusal;
+        // otherwise a pointer, since handlers that ignore the status code, the
+        // async framework's isComplete Lambda and an SNS-backed handler all
+        // leave it invisible to cdkd.
+        `\n${uploadRefused ? RESPONSE_UPLOAD_REFUSAL_HINT : RESPONSE_UPLOAD_TIMEOUT_POINTER}`
     );
   } finally {
     process.removeListener('SIGINT', sigintHandler);
