@@ -71,7 +71,13 @@
  * Deliberately NOT in `vp run gen:all-matrices` and NOT a CI staleness guard,
  * for the same reason `audit:coverage:regenerate` is excluded: it needs AWS
  * credentials and tens of minutes. `--check` is the offline half CI and
- * `/verify-pr` can afford, and it is what the unit fence duplicates.
+ * `/verify-pr` can afford, and it is what the unit fence duplicates. The
+ * live half runs daily in `.github/workflows/coverage-refresh.yml`, whose bot
+ * PR carries the regenerated report, so a schema revision that makes a type
+ * a new candidate reds `--check` on that PR within a day (go-to-k/cdkd#8060).
+ * Deriving offline from the public schema bundle would be no faster (its
+ * snapshot is refreshed by a daily bot PR too) and would miss the types the
+ * bundle lacks.
  */
 
 import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
