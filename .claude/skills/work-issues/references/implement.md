@@ -151,9 +151,8 @@ members it does not model, stale (#7883) or current (false DIVERGE, batch 10).
 `MAX_NESTED_UNMEASURED` is an exact count every row change moves: merge the
 batch ledger PR FIRST; a fix lane records its own row after that merge and
 rebases to the actual count (batches 5, 7, 8 re-conflicted every PR). A brief
-that inserts a source marker (`cfn-verdict:`) puts it inside or above a JSDoc,
-at the END of a comment block (mechanical inserts split JSDoc from its
-declaration and landed mid-sentence, #8006).
+inserting `cfn-verdict:` markers puts each at the END of a comment block (else
+they split a JSDoc from its declaration, mid-sentence, #8006).
 
 ### 5-e. Mutation probes
 

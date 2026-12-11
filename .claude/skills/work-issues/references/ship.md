@@ -113,7 +113,7 @@ first; the lane then rebases and re-runs (#6782).
 
 **FLATTEN BEFORE YOU REBASE — the default step, not a remedy.** Every integ lane adds
 a ledger row at the same place (and a `specs/tla/*.tla` citation list,
-#7538: take `main`'s side, then re-derive each line number by CONTENT, #8042), so a per-commit rebase re-conflicts on each
+#7538; resolve: `main`'s side, lines re-derived by content, #8042), so a per-commit rebase re-conflicts on each
 commit; squash merges mean flattening loses nothing. Both rewrite a PUSHED branch,
 so FIRST push plainly until `git rev-list origin/<branch>..HEAD` is empty (a
 denied plain push is re-authorized, never routed through the arm). Then,

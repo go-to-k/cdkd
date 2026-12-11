@@ -345,7 +345,7 @@ parent retrying a lane's refused call IS that retry);
     # first — `>>` alone creates it headerless and the normalizer preserves
     # whatever header it finds (none).
     TEST="<test-name>"; TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    # DUR: the run's OWN start/stop timestamps, standard flow too; never an estimate (#8038: 600 guessed, 85 measured).
+    # DUR: standard flow = `date +%s` before its synth minus after its destroy; never estimated (#8038: 600 guessed, 85 real).
     RESULT="PASS"; DUR="<step 5's duration_s>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
     # One printf per row from NAMED variables: zsh never word-splits `set -- $row`.
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$TEST" "$TS" "$RESULT" "$DUR" "$FLOW" "$NOTE" >> "$LEDGER"
