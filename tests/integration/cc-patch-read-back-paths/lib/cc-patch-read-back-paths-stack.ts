@@ -18,8 +18,9 @@ import * as s3assets from 'aws-cdk-lib/aws-s3-assets';
  *   as `Statement`, so every update of this form failed with "A Statement
  *   parameter can't be combined with Action, Principal, and Condition
  *   parameters". Phase 2 changes the condition's value. The principal is `*`
- *   (AWS requires it beside a condition), scoped by a placeholder org id no
- *   caller belongs to, so the bus grants nobody.
+ *   (AWS requires it beside a condition), scoped by a placeholder org id
+ *   (well-formed, so not provably unused). The bus has no rules, so an event
+ *   put on it during the run reaches nothing, and destroy removes the grant.
  * - `Fn` (#8046): an `AWS::AppSync::FunctionConfiguration` whose code is an
  *   S3 asset (`CodeS3Location`, CDK's `Code.fromAsset` shape). The read model
  *   holds the inline `Code`, so every update failed with "Cannot set both the

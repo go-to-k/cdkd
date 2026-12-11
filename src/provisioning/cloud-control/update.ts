@@ -242,7 +242,7 @@ export async function updateInIdLogScope(
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
-    // Issue #809:Cloud Control applies the patch read-modify-write, and
+    // Issue #809: Cloud Control applies the patch read-modify-write, and
     // the type's read handler cannot return write-only properties — so any
     // write-only property absent from the patch document silently vanishes
     // from the desired state on every UPDATE (e.g. AWS::ECS::Service loses
