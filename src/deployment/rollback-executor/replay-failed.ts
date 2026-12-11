@@ -660,9 +660,10 @@ export async function replayFailedOperationsUnbound(
             provisionedBy: op.provisionedBy ?? current.provisionedBy,
           });
           // go-to-k/cdkd#8039: a removal AWS cannot apply is not sent (`replay-cc-removal-keep.ts`).
+          const keptWarnings: string[] = []; // logged once nothing below refused
           prev = await keepLiveCcRemovals(provider, op, current.physicalId, prev, {
             removedFrom: attemptedBag ?? current.properties,
-            warn: (message) => logger.warn(mask(message)),
+            warn: (message) => keptWarnings.push(message),
           });
           // Previous side of the diff = the ATTEMPTED properties (what the
           // failed op may have partially applied), so a patch-based provider
@@ -695,6 +696,7 @@ export async function replayFailedOperationsUnbound(
           // Issue #2274: the `--revert-failed` twin of the `revert` arm's
           // refusal. Desired side only, same reason.
           refuseMaskedReplayBaseline(desiredProps, op.logicalId, noEcho.inert);
+          for (const message of keptWarnings) logger.warn(mask(message));
           const resolvedPrevious = noEcho.onPreviousSide(
             await resolveReplayProps(
               attemptedBag ?? current.properties,

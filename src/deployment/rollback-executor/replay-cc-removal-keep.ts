@@ -14,9 +14,15 @@
  * cause and the next step, never a value.
  *
  * Every `refuse-cfn-fails` row is handled, so a row added to the table is
- * covered here with no further change. A row counts when the restored record
- * lacks the property (absent, as the deploy's refusal reads an `undefined`
- * desired side) and the bag the revert would remove it from holds something.
+ * covered here with no further change, for a NON-SECRET value. A row counts
+ * when the restored record lacks the property (absent, as the deploy's refusal
+ * reads an `undefined` desired side) and the bag the revert would remove it
+ * from holds something. A value that is or holds a secret reference or a mask
+ * is never copied: its reference provenance and typed leaves belong to the
+ * other record, and a readback would put its plaintext in state. Such a row
+ * keeps the pre-#8039 revert and warns that AWS may keep the value
+ * (`rollback-cc-top-level-removal-keep-8039.test.ts` pins every shipped row
+ * to a non-secret property).
  *
  * Where the value comes from:
  *
@@ -37,6 +43,11 @@ import {
   type CcRemovalMeasurement,
 } from '../../provisioning/cc-top-level-removals.js';
 import { safe } from './messages.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
 
 type RemovalTable = ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
 
@@ -45,27 +56,65 @@ function holdsNothing(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
+/** A value cdkd must not copy between records: a secret reference or a mask anywhere in it. */
+function secretShaped(value: unknown): boolean {
+  return mentionsMask(value) || valueMentionsDynamicReference(value);
+}
+
 /**
  * The `refuse-cfn-fails` properties of `resourceType` that `restored` lacks
- * while `removedFrom` holds a value, in table order.
+ * while `removedFrom` holds a value, in table order: `keep` when the value is
+ * safe to copy, `secret` when it is {@link secretShaped}.
  */
+export function classifyCcRemovals(
+  resourceType: string,
+  restored: Record<string, unknown> | undefined,
+  removedFrom: Record<string, unknown> | undefined,
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS
+): { keep: string[]; secret: string[] } {
+  const keep: string[] = [];
+  const secret: string[] = [];
+  const measured = table.get(resourceType);
+  if (measured === undefined || removedFrom === undefined) return { keep, secret };
+  for (const [property, measurement] of Object.entries(measured)) {
+    if (measurement.verdict !== 'refuse-cfn-fails') continue;
+    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    (secretShaped(removedFrom[property]) ? secret : keep).push(property);
+  }
+  return { keep, secret };
+}
+
+/** {@link classifyCcRemovals}' copyable properties. */
 export function ccRemovalsAwsKeeps(
   resourceType: string,
   restored: Record<string, unknown> | undefined,
   removedFrom: Record<string, unknown> | undefined,
   table: RemovalTable = CC_TOP_LEVEL_REMOVALS
 ): string[] {
-  const measured = table.get(resourceType);
-  if (measured === undefined || removedFrom === undefined) return [];
-  const kept: string[] = [];
-  for (const [property, measurement] of Object.entries(measured)) {
-    if (measurement.verdict !== 'refuse-cfn-fails') continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
-    if (holdsNothing(removedFrom[property])) continue;
-    kept.push(property);
-  }
-  return kept;
+  return classifyCcRemovals(resourceType, restored, removedFrom, table).keep;
 }
+
+/** The warning for a property AWS may keep that the revert cannot record. Names no value. */
+function mayKeepWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string,
+  why: string,
+  table: RemovalTable
+): string {
+  const m = measurementOf(table, resourceType, property);
+  return (
+    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): AWS may keep the ` +
+    `${safe(property)} the reverted update sent, which the restored record lacks: ` +
+    `${m?.cause ?? 'AWS cannot apply the removal'}. ${why}, ` +
+    `so the revert sends the recorded properties. If AWS still holds ${safe(property)}, ` +
+    `no deploy or drift will show it: ` +
+    `${m?.nextStep ?? `declare ${safe(property)} in the template`}.`
+  );
+}
+
+const SECRET_WHY = 'Its value is a secret reference or masked, which cdkd does not copy';
 
 function measurementOf(table: RemovalTable, resourceType: string, property: string) {
   return table.get(resourceType)?.[property];
@@ -112,12 +161,15 @@ export function keepRecordedCcRemovals(input: {
 }): ResourceState {
   const table = input.table ?? CC_TOP_LEVEL_REMOVALS;
   const currentProps = input.current.properties;
-  const kept = ccRemovalsAwsKeeps(
+  const { keep: kept, secret } = classifyCcRemovals(
     input.resourceType,
     input.restored.properties,
     currentProps,
     table
   );
+  for (const property of secret) {
+    input.warn(mayKeepWarning(input.logicalId, input.resourceType, property, SECRET_WHY, table));
+  }
   if (kept.length === 0) return input.restored;
   for (const property of kept) {
     input.warn(keptRemovalWarning(input.logicalId, input.resourceType, property, table));
@@ -145,20 +197,27 @@ export async function keepLiveCcRemovals(
 ): Promise<ResourceState> {
   const table = options.table ?? CC_TOP_LEVEL_REMOVALS;
   const { logicalId, resourceType } = op;
-  const candidates = ccRemovalsAwsKeeps(
+  const { keep: candidates, secret } = classifyCcRemovals(
     resourceType,
     restored.properties,
     options.removedFrom,
     table
   );
+  // The readback is plaintext: a secret-shaped attempted value is never read
+  // into the record.
+  for (const property of secret) {
+    options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
+  }
   if (candidates.length === 0) return restored;
   let live: Record<string, unknown> | undefined;
   try {
-    const read = await provider.readCurrentState?.(
-      physicalId,
-      logicalId,
-      resourceType,
-      restored.properties ?? {}
+    // A throttle is asked again (go-to-k/cdkd#7269): the answer decides what
+    // the record holds. Silent: no retry line names the resource's values.
+    const read = await withGuardReadRetry(
+      async () =>
+        provider.readCurrentState?.(physicalId, logicalId, resourceType, restored.properties ?? {}),
+      'kept-removal readback',
+      { silent: true }
     );
     live = read === RESOURCE_NOT_FOUND ? undefined : read;
   } catch {
@@ -167,14 +226,14 @@ export async function keepLiveCcRemovals(
   }
   if (live === undefined) {
     for (const property of candidates) {
-      const m = measurementOf(table, resourceType, property);
       options.warn(
-        `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): AWS may keep the ` +
-          `${safe(property)} the failed update sent, which the restored record lacks: ` +
-          `${m?.cause ?? 'AWS cannot apply the removal'}. The resource could not be read back, ` +
-          `so the revert sends the recorded properties. If AWS still holds ${safe(property)}, ` +
-          `no deploy or drift will show it: ` +
-          `${m?.nextStep ?? `declare ${safe(property)} in the template`}.`
+        mayKeepWarning(
+          logicalId,
+          resourceType,
+          property,
+          'The resource could not be read back',
+          table
+        )
       );
     }
     return restored;

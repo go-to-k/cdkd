@@ -19,6 +19,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   ccRemovalsAwsKeeps,
+  classifyCcRemovals,
   keptRemovalWarning,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import {
@@ -26,12 +27,12 @@ import {
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+
+// The readback's throttle retry runs for real, with no backoff sleep.
+guardReadRetryDelays.sleep = async () => undefined;
 import type { ResourceState } from '../../../src/types/state.js';
 
-vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
-  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
-});
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({}),
@@ -158,6 +159,23 @@ describe('ccRemovalsAwsKeeps (#8039)', () => {
     expect(ccRemovalsAwsKeeps('AWS::Test::T', {}, undefined, table)).toEqual([]);
   });
 
+  it('a secret reference or a mask anywhere in the value is never copied', () => {
+    for (const value of [
+      ['{{resolve:secretsmanager:s:SecretString:k}}'],
+      [{ Nested: 'x{{resolve:ssm-secure:p}}' }],
+      ['arn:***'],
+    ]) {
+      expect(classifyCcRemovals('AWS::Test::T', {}, { Refused: value }, table)).toEqual({
+        keep: [],
+        secret: ['Refused'],
+      });
+    }
+    expect(classifyCcRemovals('AWS::Test::T', {}, { Refused: ['sg-1'] }, table)).toEqual({
+      keep: ['Refused'],
+      secret: [],
+    });
+  });
+
   it('the warning names the property, the cause and the next step from the row', () => {
     const text = keptRemovalWarning('Assoc', ASSOC, 'SecurityGroupIds');
     const row = CC_TOP_LEVEL_REMOVALS.get(ASSOC)!['SecurityGroupIds']!;
@@ -170,6 +188,11 @@ describe('ccRemovalsAwsKeeps (#8039)', () => {
 describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) => {
   it('the table has at least one refuse row (the population is not empty)', () => {
     expect(REFUSE_ROWS.length).toBeGreaterThan(0);
+  });
+
+  it('the row is a non-secret property: a readback copies its plaintext into state', () => {
+    // A secret row needs the readback path redesigned (replay-cc-removal-keep.ts).
+    expect(property).not.toMatch(/password|secret|token|credential|key$/i);
   });
 
   describe('completed op (revert)', () => {
@@ -188,6 +211,20 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       expect(warned(run)).not.toContain(SG_FORWARD);
       // The value is the forward record's: no AWS read on this arm.
       expect(run.readCurrentState).not.toHaveBeenCalled();
+    });
+
+    // A reference on the forward record is covered at `classifyCcRemovals`
+    // below: this harness has no secret resolver, so its replay fails earlier.
+    it.each([['a mask', '***']])('a forward value holding %s is not copied, and warned', async (_label, value) => {
+      const run = await runArm('revert', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1', [property]: [value] },
+      });
+      expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
+      expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
+      expect(warned(run)).toContain(`AWS may keep the ${property}`);
+      expect(warned(run)).not.toContain('kept, not removed');
     });
 
     it('a restored record holding the property is reverted as recorded', async () => {
@@ -229,6 +266,54 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       expect(warned(run)).not.toContain(SG_LIVE);
     });
 
+    it('a throttled readback is asked again (#7269)', async () => {
+      let calls = 0;
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1' },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        live: async () => {
+          calls++;
+          if (calls === 1) {
+            throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+          }
+          return { VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] };
+        },
+      });
+      expect(run.readCurrentState).toHaveBeenCalledTimes(2);
+      expect(run.record?.properties?.[property]).toEqual([SG_LIVE]);
+    });
+
+    it('a secret-shaped attempted value is never read into the record', async () => {
+      const ref = 'arn:***';
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1' },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [ref] },
+        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+      });
+      expect(run.readCurrentState).not.toHaveBeenCalled();
+      expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
+      expect(warned(run)).toContain(`AWS may keep the ${property}`);
+      expect(warned(run)).not.toContain(SG_LIVE);
+    });
+
+    it('the kept warning is logged after the revert is announced', async () => {
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1' },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+      });
+      const warnOrder = run.warn.mock.invocationCallOrder[0]!;
+      const updateOrder = run.update.mock.invocationCallOrder[0]!;
+      expect(warnOrder).toBeLessThan(updateOrder);
+      expect(run.readCurrentState.mock.invocationCallOrder[0]!).toBeLessThan(warnOrder);
+    });
+
     it('AWS does not hold it: the attempted value is never sent', async () => {
       const run = await runArm('revert-failed', {
         type,
@@ -244,7 +329,11 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     });
 
     it.each([
-      ['throws', async () => Promise.reject(new Error('Throttling'))],
+      ['throws', async () => Promise.reject(new Error('AccessDenied'))],
+      [
+        'stays throttled',
+        async () => Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })),
+      ],
       ['answers not found', async () => RESOURCE_NOT_FOUND],
       ['answers nothing', async () => undefined],
     ])('a read that %s keeps the recorded revert and warns', async (_label, live) => {
