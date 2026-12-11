@@ -1264,6 +1264,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-firewall-rule-group",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-json-string-content",
       "annotated": false,
       "scenarios": []
@@ -4822,6 +4827,7 @@
     "docdb-restore",
     "drift-cc-read-only-props",
     "drift-ecs-capacity-association",
+    "drift-firewall-rule-group",
     "drift-json-string-content",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
