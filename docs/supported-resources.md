@@ -96,7 +96,7 @@ part of the type name.
 | ServiceDiscovery | `AWS::ServiceDiscovery::HttpNamespace`, `AWS::ServiceDiscovery::PrivateDnsNamespace`, `AWS::ServiceDiscovery::PublicDnsNamespace`, `AWS::ServiceDiscovery::Service` |
 | SNS | `AWS::SNS::Subscription`, `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy` |
 | SQS | `AWS::SQS::Queue`, `AWS::SQS::QueuePolicy` |
-| SSM | `AWS::SSM::Parameter` |
+| SSM | `AWS::SSM::Document`, `AWS::SSM::Parameter` |
 | StepFunctions | `AWS::StepFunctions::StateMachine` |
 | WAFv2 | `AWS::WAFv2::WebACL` |
 

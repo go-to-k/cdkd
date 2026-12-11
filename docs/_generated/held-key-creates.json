@@ -1,6 +1,6 @@
 {
   "counts": {
-    "refuses": 86,
+    "refuses": 87,
     "adopts-same-id": 23,
     "upserts-other-id": 6,
     "unique": 37
@@ -1048,6 +1048,13 @@
       "create": "SetQueueAttributes overwrites the one policy of each queue (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts)",
       "outside": "cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433)"
+    },
+    {
+      "type": "AWS::SSM::Document",
+      "verdict": "refuses",
+      "create": "CreateDocument answers DocumentAlreadyExists on a taken name",
+      "guard": "",
+      "outside": ""
     },
     {
       "type": "AWS::SSM::Parameter",

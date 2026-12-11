@@ -671,7 +671,7 @@ A type that neither route can read is reported as drift unknown.
 | `AWS::ServiceDiscovery` | `HttpNamespace`, `PrivateDnsNamespace`, `PublicDnsNamespace`, `Service` |
 | `AWS::SNS` | `Subscription`, `Topic`, `TopicPolicy` |
 | `AWS::SQS` | `Queue`, `QueuePolicy` |
-| `AWS::SSM` | `Parameter` |
+| `AWS::SSM` | `Document`, `Parameter` |
 | `AWS::StepFunctions` | `StateMachine` |
 | `AWS::WAFv2` | `WebACL` |
 

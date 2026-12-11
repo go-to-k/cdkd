@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "classifiedCount": 152,
+    "classifiedCount": 153,
     "enriched": 52,
-    "noComputedAttr": 18,
+    "noComputedAttr": 19,
     "unenrichedGap": 0,
     "sdkFallbackGap": 82,
     "allowListedTypes": 94
@@ -3692,6 +3692,15 @@
           "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
         }
       ],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::SSM::Document",
+      "bucket": "no-computed-attr",
+      "sdkBacked": true,
+      "readOnlyProperties": [],
+      "enrichedKeys": [],
+      "attributes": [],
       "gaps": []
     },
     {

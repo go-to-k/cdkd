@@ -695,4 +695,9 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
   'ssm:CreateAssociation': byDesign(
     'CloudFormation does not wait for the first execution either: the association read Pending right after UPDATE_COMPLETE and Success 67-81 s later (3 of 3) (#7132)'
   ),
+  // go-to-k/cdkd#8052: CloudFormation's handler polls DescribeDocument until
+  // the version is Active; so does the provider (not deferred by --no-wait:
+  // a version reads Active within a second, measured us-east-1).
+  'ssm:CreateDocument': waits(['waitForActive'], ['Failed']),
+  'ssm:UpdateDocument': waits(['waitForActive'], ['Failed']),
 };

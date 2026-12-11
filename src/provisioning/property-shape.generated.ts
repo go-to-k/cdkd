@@ -421,6 +421,10 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
   ['AWS::SNS::TopicPolicy', '{"Topics":"array"}'],
   ['AWS::SQS::Queue', '{"Tags":"array","Tags[]":"object"}'],
   ['AWS::SQS::QueuePolicy', '{"Queues":"array"}'],
+  [
+    'AWS::SSM::Document',
+    '{"Attachments":"array","Attachments[]":"object","Attachments[].Values":"array","Requires":"array","Requires[]":"object","Tags":"array","Tags[]":"object"}',
+  ],
   ['AWS::SSM::Parameter', '{"Tags":"object"}'],
   [
     'AWS::StepFunctions::StateMachine',

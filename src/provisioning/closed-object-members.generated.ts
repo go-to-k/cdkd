@@ -409,6 +409,10 @@ export const CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = new Map<string
   ],
   ['AWS::SQS::Queue', '{"Tags":["Key","Value"]}'],
   [
+    'AWS::SSM::Document',
+    '{"Attachments":["Key","Name","Values"],"Requires":["Name","Version"],"Tags":["Key","Value"]}',
+  ],
+  [
     'AWS::StepFunctions::StateMachine',
     '{"DefinitionS3Location":["Bucket","Key","Version"],"EncryptionConfiguration":["KmsDataKeyReusePeriodSeconds","KmsKeyId","Type"],"LoggingConfiguration":["Destinations","IncludeExecutionData","Level"],"LoggingConfiguration.Destinations":["CloudWatchLogsLogGroup"],"LoggingConfiguration.Destinations.CloudWatchLogsLogGroup":["LogGroupArn"],"Tags":["Key","Value"],"TracingConfiguration":["Enabled"]}',
   ],

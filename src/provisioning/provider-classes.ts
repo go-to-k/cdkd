@@ -40,6 +40,7 @@ export { LightsailAlarmProvider } from './providers/lightsail-alarm-provider.js'
 export { CloudWatchAnomalyDetectorProvider } from './providers/cloudwatch-anomaly-detector-provider.js';
 export { SecretsManagerSecretProvider } from './providers/secretsmanager-secret-provider.js';
 export { SSMParameterProvider } from './providers/ssm-parameter-provider.js';
+export { SSMDocumentProvider } from './providers/ssm-document-provider.js';
 export { EventBridgeRuleProvider } from './providers/eventbridge-rule-provider.js';
 export { EventBridgeBusProvider } from './providers/eventbridge-bus-provider.js';
 export { EventBridgeArchiveProvider } from './providers/eventbridge-archive-provider.js';

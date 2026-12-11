@@ -129,6 +129,7 @@ const ROWS: ReadonlyArray<readonly [string, AbsenceClass, string]> = [
   ['AWS::SNS::Subscription', 'read', 'GetSubscriptionAttributes NotFoundException; id is the subscription ARN (a pending placeholder is not read)'],
   ['AWS::SNS::Topic', 'read', 'GetTopicAttributes NotFoundException; id is the topic ARN in the stack\'s region'],
   ['AWS::SQS::Queue', 'read', 'GetQueueAttributes QueueDoesNotExist; id is the queue URL naming the stack\'s region'],
+  ['AWS::SSM::Document', 'read', 'DescribeDocument InvalidDocument; id is the document name'],
   ['AWS::SSM::Parameter', 'read', 'GetParameter ParameterNotFound; id is the parameter name'],
   ['AWS::WAFv2::WebACL', 'read', 'GetWebACL WAFNonexistentItemException on the name, id and scope the ARN carries, in the ARN\'s region'],
 ];
@@ -206,6 +207,7 @@ const SAMPLE_IDS: Readonly<Record<string, string>> = {
   'AWS::SNS::Topic': `arn:aws:sns:${R}:${A}:my-topic`,
   'AWS::SNS::Subscription': `arn:aws:sns:${R}:${A}:my-topic:${UUID}`,
   'AWS::SQS::Queue': `https://sqs.${R}.amazonaws.com/${A}/my-queue`,
+  'AWS::SSM::Document': 'my-document',
   'AWS::SSM::Parameter': '/my/parameter',
   'AWS::SecretsManager::Secret': `arn:aws:secretsmanager:${R}:${A}:secret:my-secret-AbCdEf`,
   'AWS::RDS::DBProxy': 'my-proxy',

@@ -645,7 +645,7 @@ with no `--resource`, or with `--auto`.
 | RDS | `AWS::RDS::DBInstance`, `AWS::RDS::DBCluster`, `AWS::RDS::DBProxy`, `AWS::RDS::DBProxyEndpoint`, `AWS::RDS::DBSubnetGroup` |
 | Route 53 | `AWS::Route53::HostedZone`, `AWS::Route53::RecordSet` and `AWS::Route53::RecordSetGroup` (by zone, `Name`, `Type` and `SetIdentifier`, each record verified live; the zone may be imported in the same run) |
 | S3 | `AWS::S3::Bucket`, `AWS::S3Express::DirectoryBucket`, `AWS::S3Tables::TableBucket`, `AWS::S3Vectors::VectorBucket` |
-| Secrets Manager, SSM | `AWS::SecretsManager::Secret`, `AWS::SSM::Parameter` |
+| Secrets Manager, SSM | `AWS::SecretsManager::Secret`, `AWS::SSM::Document` (by `Name`; a document without one needs `--resource <id>=<documentName>`, since CDK puts no `aws:cdk:path` tag on it), `AWS::SSM::Parameter` |
 | Service Discovery | `AWS::ServiceDiscovery::Service`, `AWS::ServiceDiscovery::PrivateDnsNamespace`, `AWS::ServiceDiscovery::HttpNamespace`, `AWS::ServiceDiscovery::PublicDnsNamespace` |
 | SNS, SQS | `AWS::SNS::Topic`, `AWS::SQS::Queue` |
 | Step Functions | `AWS::StepFunctions::StateMachine` |

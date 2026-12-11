@@ -356,6 +356,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
     'SetQueueAttributes overwrites the one policy of each queue (#7371)',
     'sqs-queue-policy-provider.ts'
   ),
+  'AWS::SSM::Document': refuses('CreateDocument answers DocumentAlreadyExists on a taken name'),
   'AWS::SSM::Parameter': refuses('PutParameter with Overwrite false answers ParameterAlreadyExists'),
   'AWS::StepFunctions::StateMachine': named('CreateStateMachine hands back an identical state machine of that name'),
   'AWS::WAFv2::WebACL': refuses(`CreateWebACL: ${NAME_TAKEN} (WAFDuplicateItemException)`),

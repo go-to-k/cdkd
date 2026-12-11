@@ -64,6 +64,7 @@ const MEMBERS: Record<string, { kind: Kind; site: string }> = {
   'AWS::SQS::Queue RedriveAllowPolicy': { kind: 'string', site: 'sqs-queue-provider.ts' },
   'AWS::SQS::Queue RedrivePolicy': { kind: 'string', site: 'sqs-queue-provider.ts serializeRedrivePolicy' },
   'AWS::SQS::QueuePolicy PolicyDocument': { kind: 'string', site: 'emulator-secure-transport.ts serializeResourcePolicy' },
+  'AWS::SSM::Document Content': { kind: 'string', site: 'ssm-document/shape.ts documentContent (JSON or YAML per DocumentFormat)' },
 };
 
 const SCHEMA_DIR = join(import.meta.dirname, '../../fixtures/cfn-schemas');

@@ -143,6 +143,7 @@
     "AWS::SNS::TopicPolicy",
     "AWS::SQS::Queue",
     "AWS::SQS::QueuePolicy",
+    "AWS::SSM::Document",
     "AWS::SSM::Parameter",
     "AWS::Scheduler::Schedule",
     "AWS::SecretsManager::Secret",
@@ -12631,6 +12632,35 @@
       }
     },
     {
+      "resourceType": "AWS::SSM::Document",
+      "integs": [
+        "basic",
+        "bench-ccapi",
+        "migrate-from-cfn",
+        "ssm-document-replace",
+        "wide-independent"
+      ],
+      "signals": {
+        "basic": [
+          "l1"
+        ],
+        "bench-ccapi": [
+          "literal"
+        ],
+        "migrate-from-cfn": [
+          "l1"
+        ],
+        "ssm-document-replace": [
+          "l1",
+          "literal"
+        ],
+        "wide-independent": [
+          "l1",
+          "literal"
+        ]
+      }
+    },
+    {
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
         "appconfig",
@@ -13763,6 +13793,7 @@
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
     "AWS::CloudWatch::CompositeAlarm",
+    "AWS::CloudWatch::Dashboard",
     "AWS::CloudWatch::MetricStream",
     "AWS::CodeBuild::ReportGroup",
     "AWS::CodeDeploy::Application",
@@ -13874,7 +13905,6 @@
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::ProtectConfiguration",
-    "AWS::SSM::Document",
     "AWS::SSM::MaintenanceWindow",
     "AWS::SSM::MaintenanceWindowTarget",
     "AWS::SSM::MaintenanceWindowTask",

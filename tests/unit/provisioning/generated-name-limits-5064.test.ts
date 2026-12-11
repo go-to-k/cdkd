@@ -103,6 +103,8 @@ describe('generated names fit their name property (#5064)', () => {
     'AWS::S3Vectors::VectorBucket',
     'AWS::ServiceDiscovery::Service',
     'AWS::Events::Archive',
+    // go-to-k/cdkd#8052: the same, for an SSM document.
+    'AWS::SSM::Document',
     // go-to-k/cdkd#7366: the SDK provider refused it; the handler named it.
     'AWS::Glue::Workflow',
     'AWS::ApiGateway::Stage',

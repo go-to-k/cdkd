@@ -12,7 +12,7 @@ Every SDK command a provider sends whose operation the SDK model marks as asynch
 (issue [#7132](https://github.com/go-to-k/cdkd/issues/7132)), with its hand classification
 from `src/provisioning/async-operation-waits.ts`.
 
-Total: 176 (no-wait-by-design 54, waits 122).
+Total: 178 (no-wait-by-design 54, waits 124).
 
 | Operation | Signal | Verdict | Detail | Providers |
 | --- | --- | --- | --- | --- |
@@ -192,3 +192,5 @@ Total: 176 (no-wait-by-design 54, waits 122).
 | secrets-manager:RemoveRegionsFromReplication | ReplicationStatus.Status: StatusType (InProgress, Pending) | no-wait-by-design | settled when AWS answers: DescribeSecret reads no ReplicationStatus on the first read, and a force delete of the primary right after succeeds (3 of 3) (#7132) | secretsmanager-secret-provider.ts |
 | secrets-manager:ReplicateSecretToRegions | ReplicationStatus.Status: StatusType (InProgress, Pending) | no-wait-by-design | CloudFormation does not wait for replication either: adding a replica completed in 1.3 s while ReplicationStatus read InProgress (InSync ~2 s later) (#7132) | secretsmanager-secret-provider.ts |
 | ssm:CreateAssociation | AssociationDescription.Status.Name: AssociationStatusName (Pending); AssociationDescription.Overview.Status: string; AssociationDescription.Overview.DetailedStatus: string | no-wait-by-design | CloudFormation does not wait for the first execution either: the association read Pending right after UPDATE_COMPLETE and Success 67-81 s later (3 of 3) (#7132) | ec2-provider.ts |
+| ssm:CreateDocument | DocumentDescription.Status: DocumentStatus (Creating, Deleting, Updating); DocumentDescription.ReviewInformation.Status: ReviewStatus (PENDING); DocumentDescription.ReviewStatus: ReviewStatus (PENDING) | waits | `waitForActive`; fails on Failed | ssm-document-provider.ts |
+| ssm:UpdateDocument | DocumentDescription.Status: DocumentStatus (Creating, Deleting, Updating); DocumentDescription.ReviewInformation.Status: ReviewStatus (PENDING); DocumentDescription.ReviewStatus: ReviewStatus (PENDING) | waits | `waitForActive`; fails on Failed | ssm-document-provider.ts |

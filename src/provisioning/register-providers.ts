@@ -69,6 +69,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     CloudWatchAnomalyDetectorProvider,
     SecretsManagerSecretProvider,
     SSMParameterProvider,
+    SSMDocumentProvider,
     EventBridgeRuleProvider,
     EventBridgeBusProvider,
     EventBridgeArchiveProvider,
@@ -191,6 +192,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   // Secrets / Config
   registry.register('AWS::SecretsManager::Secret', new SecretsManagerSecretProvider());
   registry.register('AWS::SSM::Parameter', new SSMParameterProvider());
+  registry.register('AWS::SSM::Document', new SSMDocumentProvider());
 
   // EventBridge
   registry.register('AWS::Events::Rule', new EventBridgeRuleProvider());

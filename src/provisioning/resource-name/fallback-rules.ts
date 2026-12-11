@@ -23,9 +23,10 @@ export interface GeneratedNameRule {
   /**
    * A prefix the service refuses a name to start with (a security group's
    * `sg-`): a generated name starting with it, case-insensitively, drops the
-   * prefix's last character (`sg-app-...` becomes `sgapp-...`).
+   * prefix's last character (`sg-app-...` becomes `sgapp-...`). Several
+   * prefixes: the first one the name starts with.
    */
-  refusedPrefix?: string;
+  refusedPrefix?: string | readonly string[];
   /**
    * `nameProperty` is a key of this object property, not of the resource's
    * top level (a Glue connection's `ConnectionInput.Name`).
@@ -304,6 +305,19 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
   'AWS::Events::Archive': {
     nameProperty: 'ArchiveName',
     options: { maxLength: 48 },
+    legacy: { cloudControl: 'none' },
+    notAdopted: true,
+  },
+  // The same, for an SSM document (go-to-k/cdkd#8052): CreateDocument takes
+  // 3-128 characters of `[a-zA-Z0-9_\-.]`, which the generator emits, and
+  // refuses a name starting with `aws-`, `amazon` or `amzn`, in any case, while
+  // `aws`, `amazo` and `amz` alone pass (measured us-east-1, 2026-12-11; CloudFormation's
+  // handler drops such a stack name from the names it generates). A legacy
+  // stack's Cloud Control create still leaves the name to the handler.
+  'AWS::SSM::Document': {
+    nameProperty: 'Name',
+    options: { maxLength: 128 },
+    refusedPrefix: ['aws-', 'amazon', 'amzn'],
     legacy: { cloudControl: 'none' },
     notAdopted: true,
   },

@@ -83,6 +83,9 @@ export const REVERSE_REPLACEMENT_NAME_KEYS: Readonly<Record<string, NameKey>> = 
   'AWS::RDS::DBProxyTargetGroup': { name: [['TargetGroupName']], scope: [['DBProxyName']] },
   'AWS::S3Tables::TableBucket': flat('TableBucketName'),
   'AWS::S3Vectors::VectorBucket': flat('VectorBucketName'),
+  // go-to-k/cdkd#8052: as the archive above; a document name is account +
+  // region scoped, and the physical id is the name.
+  'AWS::SSM::Document': flat('Name'),
   'AWS::Scheduler::Schedule': {
     name: [['Name']],
     scope: [['GroupName']],

@@ -150,6 +150,7 @@ export const TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string[]> = new Ma
   ['AWS::SNS::Subscription', ['Protocol', 'TopicArn']],
   ['AWS::SNS::TopicPolicy', ['PolicyDocument', 'Topics']],
   ['AWS::SQS::QueuePolicy', ['PolicyDocument', 'Queues']],
+  ['AWS::SSM::Document', ['Content']],
   ['AWS::SSM::Parameter', ['Type', 'Value']],
   ['AWS::StepFunctions::StateMachine', ['RoleArn']],
   ['AWS::WAFv2::WebACL', ['DefaultAction', 'Scope', 'VisibilityConfig']],
@@ -2563,6 +2564,21 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
     ],
   ],
   ['AWS::SQS::QueuePolicy', ['Id', 'PolicyDocument', 'Queues']],
+  [
+    'AWS::SSM::Document',
+    [
+      'Attachments',
+      'Content',
+      'DocumentFormat',
+      'DocumentType',
+      'Name',
+      'Requires',
+      'Tags',
+      'TargetType',
+      'UpdateMethod',
+      'VersionName',
+    ],
+  ],
   [
     'AWS::SSM::Parameter',
     [

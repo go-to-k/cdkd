@@ -13,6 +13,7 @@ import {
 } from '../sticky-exempt-physical-id.js';
 
 import type { StickyExemptEntry } from './sticky-exempt-entry.js';
+import { SSM_DOCUMENT_ENTRY } from './sticky-exempt-ssm-document.js';
 
 export type { StickyExemptEntry, StickyExemptMode } from './sticky-exempt-entry.js';
 
@@ -988,5 +989,9 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
       issue: 'https://github.com/go-to-k/cdkd/issues/6943',
       integFixture: 'cc-to-sdk-reroute-vpc-endpoint',
     },
+  ],
+  [
+    'AWS::SSM::Document', // the entry is its own module (file-size cap); generators read this key as text
+    SSM_DOCUMENT_ENTRY,
   ],
 ]);

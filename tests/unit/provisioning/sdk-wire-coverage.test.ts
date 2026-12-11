@@ -45,6 +45,7 @@ import { CASES_18_GLOBAL_TABLE } from './sdk-wire-cases-18-globaltable.js';
 import { CASES_19 } from './sdk-wire-cases-19.js';
 import { CASES_CLOUDMAP } from './sdk-wire-cases-cloudmap.js';
 import { CASES_LOGS_DELIVERY } from './sdk-wire-cases-logs-delivery.js';
+import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
 import { CASES_LIGHTSAIL } from './sdk-wire-cases-lightsail.js';
 import { CASES_CONNECT } from './sdk-wire-cases-connect.js';
 import { CASES_GAMELIFT } from './sdk-wire-cases-gamelift.js';
@@ -930,6 +931,11 @@ const CASE_LISTS: { cases: TypeCase[]; name: string; file: string }[] = [
     file: 'sdk-wire-coverage-logs-delivery.test.ts',
   },
   {
+    cases: CASES_SSM_DOCUMENT,
+    name: 'CASES_SSM_DOCUMENT',
+    file: 'sdk-wire-coverage-ssm-document.test.ts',
+  },
+  {
     cases: CASES_LIGHTSAIL,
     name: 'CASES_LIGHTSAIL',
     file: 'sdk-wire-coverage-lightsail.test.ts',
@@ -1001,7 +1007,7 @@ describe('SDK wire coverage ledger', () => {
 describe('the read-back revert check ledger (#7025)', () => {
   // Every cased type runs the check inside `describeWireCases` unless it is
   // exempt or handles no properties; a new exemption lowers this by hand.
-  const CHECKED_TYPES = 137;
+  const CHECKED_TYPES = 138;
   const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
 
   it('exempts only cased types, and checks the rest', () => {
@@ -1038,7 +1044,7 @@ describe('the refuseCreate ledger (#7627)', () => {
   // refuseCreate, or an unwired row deleted unwired, changes the count instead
   // of dropping out silently. Wiring a listed type keeps it; a newly refusing
   // type raises it.
-  const POPULATION = 148;
+  const POPULATION = 149;
   const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
 
   it('lists only cased types', () => {

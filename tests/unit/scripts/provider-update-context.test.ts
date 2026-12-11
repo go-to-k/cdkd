@@ -303,6 +303,7 @@ describe('provider UpdateContext fence — the real tree', () => {
       'SNSTopicProvider',
       'SQSQueuePolicyProvider',
       'SQSQueueProvider',
+      'SSMDocumentProvider',
       'SSMParameterProvider',
       'SchedulerScheduleProvider',
       'SecretsManagerSecretProvider',

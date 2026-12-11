@@ -18,11 +18,11 @@ showed the same result), or `unmeasured` (the provider sends nothing and only a 
 can say what CloudFormation sends).
 `vp run audit:sdk-create-defaults:check` fails on an unmapped one.
 
-- Types: 152 (5 without an SDK create call)
-- Create operations audited: 163
-- Required members CloudFormation also requires: 177
-- Sites: 138 (constant 14, derived 86, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
-- Measured-half candidates: 248
+- Types: 153 (5 without an SDK create call)
+- Create operations audited: 164
+- Required members CloudFormation also requires: 178
+- Sites: 139 (constant 14, derived 87, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
+- Measured-half candidates: 250
 
 ## Sites
 
@@ -162,6 +162,7 @@ can say what CloudFormation sends).
 | AWS::SQS::Queue | `CreateQueue.QueueName` | QueueName | derived | a generated physical name when the template names none |
 | AWS::SQS::QueuePolicy | `SetQueueAttributes.Attributes` | (none) | cfn-required | from the CFn-required PolicyDocument |
 | AWS::SQS::QueuePolicy | `SetQueueAttributes.QueueUrl` | (none) | cfn-required | one call per entry of the CFn-required Queues |
+| AWS::SSM::Document | `CreateDocument.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::SSM::Parameter | `PutParameter.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::StepFunctions::StateMachine | `CreateStateMachine.definition` | Definition | constant | '{}' without Definition / DefinitionString / DefinitionS3Location, which AWS refuses |
 | AWS::StepFunctions::StateMachine | `CreateStateMachine.name` | Name | derived | a generated physical name when the template names none (CFn StateMachineName) |
@@ -422,6 +423,8 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::Route53::HostedZone | `CreateHostedZone.HostedZoneConfig` | HostedZoneConfig | (documented) |  |
 | AWS::SecretsManager::Secret | `CreateSecret.KmsKeyId` | KmsKeyId | (documented) |  |
 | AWS::SecretsManager::Secret | `CreateSecret.SecretString` | SecretString | (documented) |  |
+| AWS::SSM::Document | `CreateDocument.DocumentFormat` | DocumentFormat | JSON |  |
+| AWS::SSM::Document | `CreateDocument.TargetType` | TargetType | (documented) |  |
 | AWS::SSM::Parameter | `PutParameter.DataType` | DataType | (documented) |  |
 | AWS::StepFunctions::StateMachine | `CreateStateMachine.loggingConfiguration` | LoggingConfiguration | (documented) |  |
 | AWS::WAFv2::WebACL | `CreateWebACL.CaptchaConfig` | CaptchaConfig | (documented) |  |
@@ -581,6 +584,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::SNS::TopicPolicy | override | sns:SetTopicAttributes | the policy is a topic attribute |
 | AWS::SQS::Queue | auto | sqs:CreateQueue |  |
 | AWS::SQS::QueuePolicy | override | sqs:SetQueueAttributes | the policy is a queue attribute |
+| AWS::SSM::Document | auto | ssm:CreateDocument |  |
 | AWS::SSM::Parameter | auto | ssm:PutParameter |  |
 | AWS::StepFunctions::StateMachine | auto | sfn:CreateStateMachine |  |
 | AWS::WAFv2::WebACL | auto | wafv2:CreateWebACL |  |

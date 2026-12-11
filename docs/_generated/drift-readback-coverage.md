@@ -12,10 +12,10 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **152** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1614**
-- Named on the readback path: **1464**
-- Declared unreadable by `getDriftUnknownPaths`: **126**
+- SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
+- Handled properties classified: **1624**
+- Named on the readback path: **1472**
+- Declared unreadable by `getDriftUnknownPaths`: **128**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
@@ -207,6 +207,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::SNS::TopicPolicy` | `SNSTopicPolicyProvider` | PolicyDocument, Topics |  |
 | `AWS::SQS::Queue` | `SQSQueueProvider` | ContentBasedDeduplication, DeduplicationScope, DelaySeconds, FifoQueue, FifoThroughputLimit, KmsDataKeyReusePeriodSeconds, KmsMasterKeyId, MaximumMessageSize, MessageRetentionPeriod, QueueName, ReceiveMessageWaitTimeSeconds, RedriveAllowPolicy, RedrivePolicy, SqsManagedSseEnabled, Tags, VisibilityTimeout |  |
 | `AWS::SQS::QueuePolicy` | `SQSQueuePolicyProvider` | PolicyDocument, Queues |  |
+| `AWS::SSM::Document` | `SSMDocumentProvider` | Content, DocumentFormat, DocumentType, Name, Requires, Tags, TargetType, VersionName | Attachments, UpdateMethod |
 | `AWS::SSM::Parameter` | `SSMParameterProvider` | AllowedPattern, DataType, Description, Name, Policies, Tags, Tier, Type, Value |  |
 | `AWS::StepFunctions::StateMachine` | `StepFunctionsProvider` | Definition, EncryptionConfiguration, LoggingConfiguration, RoleArn, StateMachineName, StateMachineType, Tags, TracingConfiguration |  |
 | `AWS::WAFv2::WebACL` | `WAFv2WebACLProvider` | AnalyticsConfig, ApplicationConfig, AssociationConfig, CaptchaConfig, ChallengeConfig, CustomResponseBodies, DataProtectionConfig, DefaultAction, Description, MonetizationConfig, Name, OnSourceDDoSProtectionConfig, Rules, Scope, Tags, TokenDomains, VisibilityConfig |  |
