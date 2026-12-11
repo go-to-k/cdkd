@@ -401,6 +401,69 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
   });
 });
 
+describe('update reads the live model afresh after an accepted write (#8033)', () => {
+  // A type whose update reads the live model BEFORE sending (it is in
+  // CC_READ_BACK_EMPTY_KEYS): that cached read predates the failed attempt.
+  const TYPE = 'AWS::KinesisVideo::Stream';
+  const BODY =
+    "1 validation error detected: Value '[]' at 'extra.items' failed to satisfy constraint: Member must have length greater than or equal to 1";
+  const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
+
+  it('decides the retry on the model read after the FAILED attempt, not the cached one', async () => {
+    vi.clearAllMocks();
+    clearWriteOnlyPropertiesCache();
+    clearReadOnlyPropertiesCache();
+    clearCreateOnlyPropertiesCache();
+    mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
+    // The pre-send read sees a non-empty member; the failed attempt left it empty.
+    const reads = [
+      { Name: 's', DataRetentionInHours: 24, Extra: { Items: ['x'] } },
+      { Name: 's', DataRetentionInHours: 24, Extra: { Items: [] } },
+    ];
+    let updates = 0;
+    mockCloudControlSend.mockImplementation((cmd: unknown) => {
+      switch (commandName(cmd)) {
+        case 'UpdateResourceCommand':
+          updates++;
+          return Promise.resolve({ ProgressEvent: { RequestToken: `tok${updates}` } });
+        case 'GetResourceRequestStatusCommand':
+          return Promise.resolve({
+            ProgressEvent:
+              updates === 1
+                ? { OperationStatus: 'FAILED', TypeName: TYPE, Identifier: 's', ErrorCode: 'InvalidRequest', StatusMessage: BODY }
+                : { OperationStatus: 'SUCCESS', Identifier: 's', ResourceModel: JSON.stringify(reads[1]) },
+          });
+        case 'GetResourceCommand': {
+          const model = reads.length > 1 ? reads.shift()! : reads[0]!;
+          return Promise.resolve({
+            ResourceDescription: { Identifier: 's', Properties: JSON.stringify(model) },
+          });
+        }
+        default:
+          return Promise.resolve({});
+      }
+    });
+    await new CloudControlProvider().update(
+      'Stream',
+      's',
+      TYPE,
+      { Name: 's', DataRetentionInHours: 48 },
+      { Name: 's', DataRetentionInHours: 24 }
+    );
+    const patches = mockCloudControlSend.mock.calls
+      .map(([c]) => c as { input: { PatchDocument?: string } })
+      .filter((c) => commandName(c) === 'UpdateResourceCommand')
+      .map((c) => JSON.parse(c.input.PatchDocument!) as JsonPatchOp[]);
+    expect(patches).toEqual([
+      [{ op: 'add', path: '/DataRetentionInHours', value: 48 }],
+      [
+        { op: 'add', path: '/DataRetentionInHours', value: 48 },
+        { op: 'remove', path: '/Extra/Items' },
+      ],
+    ]);
+  });
+});
+
 describe('--remove-protection flip over an async FAILED refusal (#8033 sibling site)', () => {
   const TYPE = 'AWS::DSQL::Cluster';
   const ENTRY = { property: 'DeletionProtectionEnabled', offValue: false, onValue: true };
