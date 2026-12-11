@@ -730,7 +730,7 @@ export function renderMarkdown(report: SdkAttrCoverageReport): string {
       '`tests/fixtures/cfn-schemas/`), classifies each `Arn` / `Url` `readOnly` ' +
       "attribute by whether `Fn::GetAtt` can resolve it: `cached` (the SDK provider's " +
       'create/update records it under the CFn name), `construct-attribute` (the ' +
-      "resolver's `constructAttribute` handles the type), or a `gap` (neither — the " +
+      "resolver's `constructAttribute` has an arm (a `case`) for the attribute), or a `gap` (neither — the " +
       "resolver's shape guard HARD-FAILS the deploy, the #1179 class)."
   );
   lines.push('');
