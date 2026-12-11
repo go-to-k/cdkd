@@ -131,9 +131,17 @@ echo "==> Phase 1: deploy two domain lists and a rule group with two rules"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 GROUP_ID="$(record_field Rg physicalId)"
 ALERT_LIST="$(record_field Dl2 physicalId)"
+BLOCK_LIST="$(record_field Dl1 physicalId)"
 case "${GROUP_ID}" in rslvr-frg-?*) ;; *) echo "FAIL: Phase 1: state records group id '${GROUP_ID}'" >&2; exit 1 ;; esac
-case "${ALERT_LIST}" in rslvr-fdl-?*) ;; *) echo "FAIL: Phase 1: state records list id '${ALERT_LIST}'" >&2; exit 1 ;; esac
+for lid in "${BLOCK_LIST}" "${ALERT_LIST}"; do
+  case "${lid}" in rslvr-fdl-?*) ;; *) echo "FAIL: Phase 1: state records list id '${lid}'" >&2; exit 1 ;; esac
+done
 [ "$(record_field Rg provisionedBy)" = cc-api ] || { echo "FAIL: Phase 1: Rg is not on the Cloud Control route" >&2; exit 1; }
+# The negative control needs the TEMPLATE as the drift baseline (as in the
+# issue): a captured observed model would hold the AWS-filled members on both
+# sides, and Phase 2 would pass on a binary without #8077 too.
+[ "$(record_field Rg observedProperties)" = undefined ] \
+  || { echo "FAIL: Phase 1: Rg records observedProperties; Phase 2 no longer tells the fix apart, rework the control" >&2; exit 1; }
 RULES="$(aws route53resolver list-firewall-rules --firewall-rule-group-id "${GROUP_ID}" --region "${REGION}" \
   --query 'length(FirewallRules)' --output text)"
 [ "${RULES}" = 2 ] || { echo "FAIL: Phase 1: group ${GROUP_ID} holds ${RULES} rules, expected 2" >&2; exit 1; }
@@ -155,14 +163,24 @@ LIVE_ACTION="$(aws route53resolver list-firewall-rules --firewall-rule-group-id 
 SUMMARY="$(drift_summary)"
 [ "${SUMMARY}" = "Rg:FirewallRules|0" ] \
   || { echo "FAIL: Phase 3: drift should report Rg:FirewallRules only, got: ${SUMMARY}" >&2; exit 1; }
-echo "    OK: the out-of-band Action change is reported as Rg:FirewallRules"
+# ...and the reported live side is the ALLOW rule, so the drift is the Action.
+REPORTED="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
+ALLOWED="$(jq -r --arg stack "${STACK}" --arg dl "${ALERT_LIST}" '
+  [.[] | select(.stack == $stack) | .drifted[] | select(.logicalId == "Rg") | .changes[]
+   | select(.path == "FirewallRules") | .awsValue[] | select(.FirewallDomainListId == $dl) | .Action] | join(",")
+' <<<"${REPORTED}")" || { echo "FAIL: Phase 3: unreadable drift report: ${REPORTED}" >&2; exit 1; }
+[ "${ALLOWED}" = ALLOW ] \
+  || { echo "FAIL: Phase 3: the reported live rule for ${ALERT_LIST} has Action '${ALLOWED}', expected ALLOW" >&2; exit 1; }
+echo "    OK: the out-of-band Action change is reported as Rg:FirewallRules (live Action ALLOW)"
 
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "rule group ${GROUP_ID} remains" \
   aws route53resolver get-firewall-rule-group --firewall-rule-group-id "${GROUP_ID}" --region "${REGION}"
-assert_gone "domain list ${ALERT_LIST} remains" \
-  aws route53resolver get-firewall-domain-list --firewall-domain-list-id "${ALERT_LIST}" --region "${REGION}"
+for lid in "${BLOCK_LIST}" "${ALERT_LIST}"; do
+  assert_gone "domain list ${lid} remains" \
+    aws route53resolver get-firewall-domain-list --firewall-domain-list-id "${lid}" --region "${REGION}"
+done
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 LEFT="$(list_ids)"
 [ -z "${LEFT}" ] || { echo "FAIL: domain lists of this run remain: ${LEFT}" >&2; exit 1; }
