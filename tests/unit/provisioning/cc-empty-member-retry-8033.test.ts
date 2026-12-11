@@ -435,19 +435,36 @@ describe('generated: Cloud Control model-validation refusals across constraint x
 });
 
 describe('sendWithEmptyKeyRetry over an async FAILED refusal', () => {
-  it('reads only after the refusal and re-sends once with the nested remove', async () => {
+  // The pre-send read (go-to-k/cdkd#8078) fails here, so the refusal retry runs.
+  it('re-reads after the refusal and re-sends once with the nested remove', async () => {
     const send = vi
       .fn()
       .mockRejectedValueOnce(failedUpdate(LATTICE_BODY))
       .mockResolvedValueOnce('ok');
-    const readLiveModel = vi.fn().mockResolvedValue(LIVE_RULE);
+    const readLiveModel = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(LIVE_RULE);
     const onRetry = vi.fn();
     await expect(
       sendWithEmptyKeyRetry({ patch: [PRIORITY], desired: TEMPLATE_RULE, send, readLiveModel, onRetry })
     ).resolves.toBe('ok');
     expect(send.mock.calls.map(([p]) => p)).toEqual([[PRIORITY], [PRIORITY, REMOVE_HEADERS]]);
-    expect(readLiveModel).toHaveBeenCalledTimes(1);
+    expect(readLiveModel).toHaveBeenCalledTimes(2);
     expect(onRetry).toHaveBeenCalledWith([HEADER_MATCHES]);
+  });
+
+  it('sends the nested remove up front when the pre-send read succeeds (go-to-k/cdkd#8078)', async () => {
+    const send = vi.fn().mockResolvedValueOnce('ok');
+    const onRetry = vi.fn();
+    await expect(
+      sendWithEmptyKeyRetry({
+        patch: [PRIORITY],
+        desired: TEMPLATE_RULE,
+        send,
+        readLiveModel: vi.fn().mockResolvedValue(LIVE_RULE),
+        onRetry,
+      })
+    ).resolves.toBe('ok');
+    expect(send.mock.calls.map(([p]) => p)).toEqual([[PRIORITY, REMOVE_HEADERS]]);
+    expect(onRetry).not.toHaveBeenCalled();
   });
 });
 
@@ -456,6 +473,8 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
   // What each UpdateResource's request settles as.
   let outcomes: Array<'failed' | 'ok'>;
   let liveReads: number;
+  // The first GetResource (the pre-send read, go-to-k/cdkd#8078) is throttled.
+  let preReadThrottled: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -471,6 +490,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
     clearCreateOnlyPropertiesCache();
     outcomes = [];
     liveReads = 0;
+    preReadThrottled = false;
     let pending: 'failed' | 'ok' = 'ok';
     mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
@@ -497,6 +517,12 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
           });
         case 'GetResourceCommand':
           liveReads++;
+          if (preReadThrottled) {
+            preReadThrottled = false;
+            return Promise.reject(
+              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+            );
+          }
           return Promise.resolve({
             ResourceDescription: { Identifier: 'rule-1', Properties: JSON.stringify(LIVE_RULE) },
           });
@@ -512,14 +538,17 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
       Priority: 20,
     });
 
-  it('sends one UpdateResource and reads no live model before it on the happy path', async () => {
+  it('sends one UpdateResource, already with the nested remove (go-to-k/cdkd#8078)', async () => {
     await run();
-    expect(sentPatches()).toEqual([[PRIORITY]]);
+    expect(sentPatches()).toEqual([[PRIORITY, REMOVE_HEADERS]]);
     const names = mockCloudControlSend.mock.calls.map(([c]) => commandName(c));
-    expect(names.slice(0, names.indexOf('UpdateResourceCommand'))).not.toContain('GetResourceCommand');
+    expect(
+      names.slice(0, names.indexOf('UpdateResourceCommand')).filter((n) => n === 'GetResourceCommand')
+    ).toHaveLength(1);
   });
 
   it('re-sends once with the nested remove after the async FAILED refusal', async () => {
+    preReadThrottled = true;
     outcomes = ['failed'];
     await expect(run()).resolves.toMatchObject({ physicalId: 'rule-1', wasReplaced: false });
     expect(sentPatches()).toEqual([[PRIORITY], [PRIORITY, REMOVE_HEADERS]]);
@@ -527,6 +556,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
   });
 
   it('fails with the retry\'s own refusal, without a third send', async () => {
+    preReadThrottled = true;
     outcomes = ['failed', 'failed'];
     await expect(run()).rejects.toThrow("Value '[]' at 'match.httpMatch.headerMatches'");
     expect(sentPatches()).toHaveLength(2);
@@ -602,6 +632,8 @@ describe('--remove-protection flip over an async FAILED refusal (#8033 sibling s
   const BODY =
     "1 validation error detected: Value '[]' at 'tags' failed to satisfy constraint: Member must have length greater than or equal to 1";
   let failFirst: boolean;
+  // The first GetResource (the pre-send read, go-to-k/cdkd#8078) is throttled.
+  let preReadThrottled: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -613,6 +645,7 @@ describe('--remove-protection flip over an async FAILED refusal (#8033 sibling s
   beforeEach(() => {
     vi.clearAllMocks();
     failFirst = false;
+    preReadThrottled = true;
     let pendingFail = false;
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
@@ -627,6 +660,12 @@ describe('--remove-protection flip over an async FAILED refusal (#8033 sibling s
               : { OperationStatus: 'SUCCESS', Identifier: 'c1' },
           });
         case 'GetResourceCommand':
+          if (preReadThrottled) {
+            preReadThrottled = false;
+            return Promise.reject(
+              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+            );
+          }
           return Promise.resolve({
             ResourceDescription: {
               Identifier: 'c1',

@@ -445,11 +445,102 @@ export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
   );
 }
 
+/** An empty list or string: what a read model spells for "not set". */
+function isUndeclarableEmpty(value: unknown): boolean {
+  return value === '' || (Array.isArray(value) && value.length === 0);
+}
+
 /**
- * Run `send` (the update, through its wait when the caller passes one); on an
- * empty-value refusal {@link emptyMemberRetryPatch} accepts, re-send ONCE with
- * the member removed. `readLiveModel` is called only after such a refusal, so
- * an update that succeeds (or fails any other way) makes no extra call. Every
+ * The value at `tokens` in `root`, through object members AND array indices;
+ * `undefined` when the path does not exist, `null` when an ancestor is a
+ * scalar (something is declared there, just not this shape).
+ */
+function valueAtIndexed(root: unknown, tokens: readonly string[]): unknown {
+  let node = root;
+  for (const token of tokens) {
+    if (node === undefined) return undefined;
+    if (Array.isArray(node)) {
+      node = /^\d+$/.test(token) ? node[Number(token)] : undefined;
+    } else if (isPlainObject(node)) {
+      node = Object.hasOwn(node, token) ? node[token] : undefined;
+    } else {
+      return null;
+    }
+  }
+  return node;
+}
+
+/**
+ * go-to-k/cdkd#8078 (the #6569 / #6676 / #7798 / #8033 class): the request
+ * Cloud Control builds is `patch` applied on top of its read model, and a read
+ * model may spell a member the template never declared as `[]` or `""`, at
+ * any depth (a V2 CodePipeline's `Triggers[].GitConfiguration.PullRequest`
+ * and `Push[].Branches.Excludes`). The service then refuses an update that
+ * never mentioned the member. This returns `patch` plus a `remove` for every
+ * such member, for every resource type, decided from PROVENANCE:
+ *
+ * - The member's value in the request model (`patch` applied to `liveModel`)
+ *   is an empty list or an empty string. An empty map is NOT touched: its
+ *   presence can switch a feature on, so it stays with the measured table
+ *   (`cc-read-back-empty-keys.ts`) and the refusal retry.
+ * - It is an OBJECT member (an array element is a value, never "not set", and
+ *   removing one would shift its siblings' indices).
+ * - No op of `patch` reaches it or lies below it: a value an op writes came
+ *   from the desired bag, so it is declared, and it is sent as written.
+ * - `desired` does not declare it, or declares the same empty value (a
+ *   `drift --revert` bag is the AWS read-back, which carries it). A non-empty
+ *   declared value is go-to-k/cdkd#8062's case and is left for the refusal to
+ *   name. Array members are matched by index.
+ *
+ * CloudFormation sends a handler the template alone, so a member no template
+ * declares is never in its request; removing an empty one moves the request
+ * toward that and drops no content AWS holds. A failed parse of the request
+ * (`appliedModel`) returns `patch` unchanged.
+ */
+export function withUndeclaredEmptyMembersRemoved(
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  liveModel: Record<string, unknown> | undefined
+): JsonPatchOp[] {
+  if (liveModel === undefined || patch.length === 0) return [...patch];
+  const sent = appliedModel(liveModel, patch);
+  if (sent === undefined) return [...patch];
+  // appliedModel parsed every op's path, so each parses here too.
+  const opPaths = patch.map((op) => parsePointer(op.path)!);
+  const removals: JsonPatchOp[] = [];
+  const walk = (node: unknown, tokens: readonly string[]): void => {
+    if (Array.isArray(node)) {
+      node.forEach((element, index) => walk(element, [...tokens, String(index)]));
+      return;
+    }
+    if (!isPlainObject(node)) return;
+    for (const [key, child] of Object.entries(node)) {
+      const at = [...tokens, key];
+      if (opPaths.some((op) => isPrefix(op, at))) continue;
+      if (isUndeclarableEmpty(child)) {
+        if (opPaths.some((op) => isPrefix(at, op))) continue;
+        const declared = valueAtIndexed(desired, at);
+        if (declared === undefined || isDeepStrictEqual(declared, child)) {
+          removals.push({ op: 'remove', path: toPointer(at) });
+        }
+        continue;
+      }
+      walk(child, at);
+    }
+  };
+  walk(sent, []);
+  return [...patch, ...removals];
+}
+
+/**
+ * Run `send` (the update, through its wait when the caller passes one).
+ * BEFORE the first send, `readLiveModel` is read and the patch takes
+ * {@link withUndeclaredEmptyMembersRemoved}'s removals (go-to-k/cdkd#8078), so
+ * every Cloud Control update and protection flip is built without the
+ * undeclared empty members the read model holds; a failed read (`undefined`)
+ * sends the patch as given. On an empty-value refusal
+ * {@link emptyMemberRetryPatch} accepts, re-send ONCE with the member removed;
+ * the caller's `readLiveModel` reads afresh after a send. Every
  * other error, a failed read, and the retry's own refusal propagate as thrown;
  * a refusal declined because the template declares the member non-empty
  * (go-to-k/cdkd#8062) propagates with {@link declaredEmptyReadBackCause}
@@ -473,8 +564,15 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   readLiveModel: () => Promise<Record<string, unknown> | undefined>;
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
 }): Promise<T> {
+  let preRead: Record<string, unknown> | undefined;
   try {
-    return await args.send(args.patch);
+    preRead = await args.readLiveModel();
+  } catch {
+    preRead = undefined;
+  }
+  const patch = withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead);
+  try {
+    return await args.send(patch);
   } catch (error) {
     const refusals = parseEmptyMemberRefusals(error);
     if (refusals === undefined) throw error;
@@ -484,7 +582,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     } catch {
       throw error;
     }
-    const decision = decideEmptyMemberRetry(args.patch, args.desired, liveModel, refusals);
+    const decision = decideEmptyMemberRetry(patch, args.desired, liveModel, refusals);
     if (decision === undefined) throw error;
     if ('declaredEmpty' in decision) {
       // AWS's text stays first and whole; the same error object keeps its

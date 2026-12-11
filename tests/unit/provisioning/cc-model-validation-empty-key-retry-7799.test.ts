@@ -185,14 +185,37 @@ describe('emptyKeyRetryPatch', () => {
 describe('sendWithEmptyKeyRetry', () => {
   const PATCH: JsonPatchOp[] = [{ op: 'replace', path: '/MessageTtlSeconds', value: 120 }];
 
-  it('makes no read on the happy path', async () => {
+  // go-to-k/cdkd#8078: the live model is read once BEFORE the send, and the
+  // undeclared empty members it holds are removed up front. The refusal retry
+  // below is exercised with that read failed (`undefined`), as under a
+  // throttled GetResource, and over values the pre-send pass leaves alone.
+  const afterFailedPreRead = (model: Record<string, unknown>) =>
+    vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(model);
+
+  it('reads once before the send and sends the patch as is when nothing is empty', async () => {
     const send = vi.fn().mockResolvedValue('ok');
-    const readLiveModel = vi.fn();
+    const readLiveModel = vi.fn().mockResolvedValue({ Tags: [{ Key: 'a', Value: 'b' }] });
     await expect(
       sendWithEmptyKeyRetry({ patch: PATCH, desired: {}, send, readLiveModel, onRetry: vi.fn() })
     ).resolves.toBe('ok');
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(readLiveModel).not.toHaveBeenCalled();
+    expect(send.mock.calls.map(([p]) => p)).toEqual([PATCH]);
+    expect(readLiveModel).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the undeclared empty members before the first send (go-to-k/cdkd#8078)', async () => {
+    const send = vi.fn().mockResolvedValue('ok');
+    await expect(
+      sendWithEmptyKeyRetry({
+        patch: PATCH,
+        desired: {},
+        send,
+        readLiveModel: () => Promise.resolve({ Tags: [], Name: '' }),
+        onRetry: vi.fn(),
+      })
+    ).resolves.toBe('ok');
+    expect(send.mock.calls.map(([p]) => p)).toEqual([
+      [...PATCH, { op: 'remove', path: '/Tags' }, { op: 'remove', path: '/Name' }],
+    ]);
   });
 
   it('re-sends once with the remove and reports it', async () => {
@@ -203,7 +226,7 @@ describe('sendWithEmptyKeyRetry', () => {
         patch: PATCH,
         desired: {},
         send,
-        readLiveModel: () => Promise.resolve({ Tags: [] }),
+        readLiveModel: afterFailedPreRead({ Tags: [] }),
         onRetry,
       })
     ).resolves.toBe('ok');
@@ -219,7 +242,7 @@ describe('sendWithEmptyKeyRetry', () => {
         patch: PATCH,
         desired: {},
         send,
-        readLiveModel: () => Promise.resolve({ Tags: [], Name: '' }),
+        readLiveModel: afterFailedPreRead({ Tags: [], Name: '' }),
         onRetry: vi.fn(),
       })
     ).rejects.toBe(second);
@@ -241,9 +264,9 @@ describe('sendWithEmptyKeyRetry', () => {
     }
   });
 
-  it('never reads for any other error', async () => {
+  it('never reads again for any other error', async () => {
     const other = Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
-    const readLiveModel = vi.fn();
+    const readLiveModel = vi.fn().mockResolvedValue(undefined);
     await expect(
       sendWithEmptyKeyRetry({
         patch: PATCH,
@@ -253,7 +276,8 @@ describe('sendWithEmptyKeyRetry', () => {
         onRetry: vi.fn(),
       })
     ).rejects.toBe(other);
-    expect(readLiveModel).not.toHaveBeenCalled();
+    // The pre-send read alone.
+    expect(readLiveModel).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -262,6 +286,9 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
   const TYPE = 'AWS::Logs::LogGroup';
   const LIVE = { LogGroupName: 'grp', RetentionInDays: 1, Tags: [] };
   let updateOutcomes: Array<'refuse' | 'refuse-name' | 'ok'>;
+  // The first GetResource is throttled (the pre-send read fails), so the
+  // refusal retry is what removes the member.
+  let preReadThrottled: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -282,6 +309,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
     clearReadOnlyPropertiesCache();
     clearCreateOnlyPropertiesCache();
     updateOutcomes = [];
+    preReadThrottled = false;
     mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
@@ -300,6 +328,12 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
             },
           });
         case 'GetResourceCommand':
+          if (preReadThrottled) {
+            preReadThrottled = false;
+            return Promise.reject(
+              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+            );
+          }
           return Promise.resolve({
             ResourceDescription: { Identifier: 'grp', Properties: JSON.stringify(LIVE) },
           });
@@ -318,13 +352,19 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
       { LogGroupName: 'grp', RetentionInDays: 1 }
     );
 
-  it('sends one UpdateResource and reads nothing before it on the happy path', async () => {
+  it('sends one UpdateResource, already without the live empty Tags (go-to-k/cdkd#8078)', async () => {
     await run();
-    expect(sentPatches()).toEqual([[{ op: 'add', path: '/RetentionInDays', value: 7 }]]);
-    expect(callsBeforeFirstUpdate()).not.toContain('GetResourceCommand');
+    expect(sentPatches()).toEqual([
+      [
+        { op: 'add', path: '/RetentionInDays', value: 7 },
+        { op: 'remove', path: '/Tags' },
+      ],
+    ]);
+    expect(callsBeforeFirstUpdate().filter((n) => n === 'GetResourceCommand')).toHaveLength(1);
   });
 
   it('re-sends the patch once with remove /Tags after the refusal, then succeeds', async () => {
+    preReadThrottled = true;
     updateOutcomes = ['refuse'];
     await expect(run()).resolves.toMatchObject({ physicalId: 'grp', wasReplaced: false });
     expect(sentPatches()).toEqual([
@@ -337,6 +377,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
   });
 
   it('fails with the retry\'s refusal when Cloud Control refuses it too', async () => {
+    preReadThrottled = true;
     updateOutcomes = ['refuse', 'refuse-name'];
     await expect(run()).rejects.toThrow('#/Name: expected minLength: 1, actual: 0');
     expect(sentPatches()).toHaveLength(2);
@@ -347,6 +388,7 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
   const TYPE = 'AWS::DSQL::Cluster';
   const ENTRY = { property: 'DeletionProtectionEnabled', offValue: false, onValue: true };
   let refuseFirst: boolean;
+  let preReadThrottled: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -358,6 +400,7 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
   beforeEach(() => {
     vi.clearAllMocks();
     refuseFirst = false;
+    preReadThrottled = false;
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
         case 'UpdateResourceCommand':
@@ -369,6 +412,12 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
         case 'GetResourceRequestStatusCommand':
           return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'c1' } });
         case 'GetResourceCommand':
+          if (preReadThrottled) {
+            preReadThrottled = false;
+            return Promise.reject(
+              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+            );
+          }
           return Promise.resolve({
             ResourceDescription: {
               Identifier: 'c1',
@@ -381,17 +430,20 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
     });
   });
 
-  it('flips off with one UpdateResource and no read when Cloud Control accepts it', async () => {
+  it('flips off with one UpdateResource, already without the live empty Tags (go-to-k/cdkd#8078)', async () => {
     await expect(new CloudControlProvider().disableCcProtection('C', 'c1', TYPE, ENTRY)).resolves.toBe(
       true
     );
-    expect(sentPatches()).toEqual([[{ op: 'add', path: '/DeletionProtectionEnabled', value: false }]]);
-    expect(mockCloudControlSend.mock.calls.map(([c]) => commandName(c))).not.toContain(
-      'GetResourceCommand'
-    );
+    expect(sentPatches()).toEqual([
+      [
+        { op: 'add', path: '/DeletionProtectionEnabled', value: false },
+        { op: 'remove', path: '/Tags' },
+      ],
+    ]);
   });
 
   it('re-sends the flip-off once with remove /Tags after the refusal', async () => {
+    preReadThrottled = true;
     refuseFirst = true;
     await expect(new CloudControlProvider().disableCcProtection('C', 'c1', TYPE, ENTRY)).resolves.toBe(
       true
@@ -406,6 +458,7 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
   });
 
   it('re-sends the re-enable once with remove /Tags after the refusal', async () => {
+    preReadThrottled = true;
     refuseFirst = true;
     await new CloudControlProvider().reEnableCcProtection('C', 'c1', TYPE, ENTRY);
     expect(sentPatches()).toEqual([
