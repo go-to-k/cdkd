@@ -135,8 +135,9 @@ instance type; cdkd refuses the update when that matches more or fewer than
 one, or when the `Name` (or that instance type) is a `{{resolve:...}}`
 reference. A fleet capacity the
 template never declared is sent as 0, since `ModifyInstanceFleet` needs both.
-Removing a fleet capacity, or `UnhealthyNodeReplacement`, is refused, because
-CloudFormation fails that update too, and so is removing a group's
+Removing `UnhealthyNodeReplacement` sets it back to EMR's default, `true`
+(CloudFormation fails that update). Removing a fleet capacity is refused,
+because CloudFormation fails that update too, and so is removing a group's
 `InstanceCount`, which CloudFormation requires; so is a count or capacity that is not a
 number. A create
 waits until a cluster is `WAITING` or `RUNNING`, and until a group or fleet is

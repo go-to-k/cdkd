@@ -62,6 +62,10 @@
 #      the replacement's core group 1 -> 2 and `UnhealthyNodeReplacement:
 #      false`. Assert the ClusterId is unchanged, the core group is 2/2
 #      RUNNING (the deploy waited for the resize) and the flag reached AWS.
+#   3e. `UnhealthyNodeReplacement` removed (go-to-k/cdkd#8006): the template
+#      drops it while the core group stays at 2. CloudFormation fails this
+#      removal; cdkd sends EMR's default. Assert the ClusterId is unchanged
+#      and the flag reads True (3d asserted False first).
 #   4. Destroy + assert the cluster is TERMINATED (an EMR cluster bills per
 #      instance-hour, so a leftover is never acceptable) with no ACTIVE
 #      cluster carrying the fixture tag, and the cdkd state file is removed.
@@ -1463,6 +1467,40 @@ fi
 rm -f "${P3D_LOG}"
 echo "    OK: ${CID_P3D} kept; core group 2/2 RUNNING; UnhealthyNodeReplacement False"
 
+# --- Phase 3e: UnhealthyNodeReplacement removed (go-to-k/cdkd#8006) ------
+# The template drops the member 3d set to false; the core group stays at 2
+# (the retained sibling). CloudFormation fails this removal (NotStabilized,
+# measured 2026-12-10); cdkd sends EMR's default, true, through
+# SetUnhealthyNodeReplacement. Before #8006 the deploy was refused.
+echo "==> Phase 3e: remove UnhealthyNodeReplacement (must reset to true in place)"
+P3E_LOG="$(mktemp)"
+set +e
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL CDKD_TEST_INSTANCES_REPLACE=true \
+  CDKD_TEST_INSTANCES_IN_PLACE=true CDKD_TEST_INSTANCES_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P3E_LOG}" 2>&1
+P3E_RC=$?
+set -e
+sed 's/^/  /' "${P3E_LOG}"
+if [ "${P3E_RC}" -ne 0 ]; then
+  echo "FAIL [phase 3e]: the removal deploy exited ${P3E_RC} (output above; before go-to-k/cdkd#8006 the provider refused this removal)" >&2
+  exit 1
+fi
+CID_P3E="$(state_query 'st.resources["Cluster"]?.physicalId')"
+if [ "${CID_P3E}" != "${CID_P3D}" ]; then
+  echo "FAIL [phase 3e]: the cluster was REPLACED (${CID_P3D} -> ${CID_P3E}); the reset is in place" >&2
+  exit 1
+fi
+P3E_UNR="$(aws emr describe-cluster --cluster-id "${CID_P3E}" --region "${REGION}" \
+  --query 'Cluster.UnhealthyNodeReplacement' --output text)" \
+  || { echo "FAIL [phase 3e]: DescribeCluster ${CID_P3E} failed" >&2; exit 1; }
+if [ "${P3E_UNR}" != "True" ]; then
+  echo "FAIL [phase 3e]: UnhealthyNodeReplacement is '${P3E_UNR}', expected True (EMR's default, sent on removal)" >&2
+  exit 1
+fi
+rm -f "${P3E_LOG}"
+echo "    OK: ${CID_P3E} kept; UnhealthyNodeReplacement reset to True"
+
 # --- Phase 4: destroy ----------------------------------------------------
 # Phase 3c's replacement terminated the cluster Phase 3 re-adopted, through its
 # imported record; this destroy terminates the replacement Phase 3c created.
@@ -1551,4 +1589,4 @@ if ! grep -qiE '404|Not Found' <<<"${HEAD_ERR}"; then
 fi
 echo "    cdkd state removed (confirmed via a 404, not an ambiguous error)"
 
-echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + destroy (TERMINATED) all passed"
+echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + UnhealthyNodeReplacement removal resets to true (#8006) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + destroy (TERMINATED) all passed"

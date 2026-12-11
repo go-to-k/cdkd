@@ -1297,22 +1297,44 @@ describe('EMRClusterProvider update', () => {
       });
     });
 
-    // CloudFormation fails this removal (raw CFn A/B, go-to-k/cdkd#5422).
-    it('refuses removing UnhealthyNodeReplacement before any call', async () => {
-      const err = await newProvider()
-        .update(
-          'MyCluster',
-          CLUSTER_ID,
-          RESOURCE_TYPE,
-          withInstances({}),
-          withInstances({ UnhealthyNodeReplacement: false })
-        )
-        .catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(ResourceUpdateNotSupportedError);
-      expect((err as Error).message).toContain(
-        'removing Instances.UnhealthyNodeReplacement fails under CloudFormation too'
+    // go-to-k/cdkd#8006: a removal resets to EMR's default, true (CloudFormation
+    // fails it; SetUnhealthyNodeReplacement sets it on a running cluster).
+    it('sends EMR\'s default, true, when UnhealthyNodeReplacement is removed', async () => {
+      routeSend({
+        SetUnhealthyNodeReplacementCommand: {},
+        DescribeClusterCommand: clusterOf('WAITING'),
+      });
+      const result = await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        withInstances({}),
+        withInstances({ UnhealthyNodeReplacement: false })
       );
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(result.wasReplaced).toBe(false);
+      // The template's bag is recorded as is: nothing narrowed.
+      expect(result.effectiveProperties).toBeUndefined();
+      expect(callsOf(SetUnhealthyNodeReplacementCommand).map((c) => c.input)).toEqual([
+        { JobFlowIds: [CLUSTER_ID], UnhealthyNodeReplacement: true },
+      ]);
+    });
+
+    // The record is not the live value: an out-of-band false is put back too.
+    it('sends true on a removal even when the record held true', async () => {
+      routeSend({
+        SetUnhealthyNodeReplacementCommand: {},
+        DescribeClusterCommand: clusterOf('WAITING'),
+      });
+      await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        withInstances({}),
+        withInstances({ UnhealthyNodeReplacement: true })
+      );
+      expect(callsOf(SetUnhealthyNodeReplacementCommand).map((c) => c.input)).toEqual([
+        { JobFlowIds: [CLUSTER_ID], UnhealthyNodeReplacement: true },
+      ]);
     });
 
     it('names an immutable top-level change before an UnhealthyNodeReplacement removal', async () => {
@@ -1327,10 +1349,16 @@ describe('EMRClusterProvider update', () => {
         .catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ResourceUpdateNotSupportedError);
       expect((err as Error).message).toContain('ReleaseLabel is immutable');
+      expect(mockSend).not.toHaveBeenCalled();
     });
 
-    it('keeps the live UnhealthyNodeReplacement on a rollback replay removing it', async () => {
-      routeSend({ DescribeClusterCommand: clusterOf('WAITING') });
+    // A restored record lacking it: its template omitted it, so the cluster ran
+    // on the default, unless the record's own reading says otherwise.
+    it('puts back the default on a rollback replay whose record lacks it', async () => {
+      routeSend({
+        SetUnhealthyNodeReplacementCommand: {},
+        DescribeClusterCommand: clusterOf('WAITING'),
+      });
       const result = await newProvider().update(
         'MyCluster',
         CLUSTER_ID,
@@ -1340,7 +1368,72 @@ describe('EMRClusterProvider update', () => {
         { replayingState: true }
       );
       expect(result.wasReplaced).toBe(false);
-      expect(callsOf(SetUnhealthyNodeReplacementCommand)).toHaveLength(0);
+      expect(callsOf(SetUnhealthyNodeReplacementCommand).map((c) => c.input)).toEqual([
+        { JobFlowIds: [CLUSTER_ID], UnhealthyNodeReplacement: true },
+      ]);
+    });
+
+    it.each([
+      ['a boolean reading', { Instances: { UnhealthyNodeReplacement: false } }, false],
+      ['a redacted reading', { Instances: { UnhealthyNodeReplacement: '***' } }, true],
+      ['no Instances reading', {}, true],
+    ])(
+      'on a rollback replay removing it, follows the restored record\'s %s',
+      async (_label, restoredObservedProperties, sent) => {
+        routeSend({
+          SetUnhealthyNodeReplacementCommand: {},
+          DescribeClusterCommand: clusterOf('WAITING'),
+        });
+        await newProvider().update(
+          'MyCluster',
+          CLUSTER_ID,
+          RESOURCE_TYPE,
+          withInstances({}),
+          withInstances({ UnhealthyNodeReplacement: true }),
+          { replayingState: true, restoredObservedProperties }
+        );
+        expect(callsOf(SetUnhealthyNodeReplacementCommand).map((c) => c.input)).toEqual([
+          { JobFlowIds: [CLUSTER_ID], UnhealthyNodeReplacement: sent },
+        ]);
+      }
+    );
+
+    // A template-path deploy never reads the restored snapshot.
+    it('ignores restoredObservedProperties outside a rollback replay', async () => {
+      routeSend({
+        SetUnhealthyNodeReplacementCommand: {},
+        DescribeClusterCommand: clusterOf('WAITING'),
+      });
+      await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        withInstances({}),
+        withInstances({ UnhealthyNodeReplacement: false }),
+        { restoredObservedProperties: { Instances: { UnhealthyNodeReplacement: false } } }
+      );
+      expect(callsOf(SetUnhealthyNodeReplacementCommand).map((c) => c.input)).toEqual([
+        { JobFlowIds: [CLUSTER_ID], UnhealthyNodeReplacement: true },
+      ]);
+    });
+
+    // `drift --revert` with a baseline lacking it resets to the default too.
+    it('sends the default on a drift --revert whose baseline lacks it', async () => {
+      routeSend({
+        SetUnhealthyNodeReplacementCommand: {},
+        DescribeClusterCommand: clusterOf('WAITING'),
+      });
+      await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        withInstances({}),
+        withInstances({ UnhealthyNodeReplacement: false }),
+        { desiredFromAwsReadback: true }
+      );
+      expect(callsOf(SetUnhealthyNodeReplacementCommand).map((c) => c.input)).toEqual([
+        { JobFlowIds: [CLUSTER_ID], UnhealthyNodeReplacement: true },
+      ]);
     });
 
     it('resizes a core fleet with ModifyInstanceFleet, sending both capacities', async () => {
