@@ -16,7 +16,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 487 (replace 34, update 294, baseline 55, hand rule 104).
+Candidates: 487 (replace 34, update 314, baseline 35, hand rule 104).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -346,17 +346,17 @@ Candidates: 487 (replace 34, update 294, baseline 55, hand rule 104).
 | `AWS::LakeFormation::Resource#UseServiceLinkedRole` | maybe | update |
 | `AWS::Lambda::EventSourceMapping#AmazonManagedKafkaEventSourceConfig` | yes | update |
 | `AWS::Lambda::EventSourceMapping#SelfManagedKafkaEventSourceConfig` | yes | update |
-| `AWS::Lightsail::Instance#Hardware.CpuCount` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Hardware.Disks.*.AttachedTo` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Hardware.Disks.*.AttachmentState` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Hardware.Disks.*.IOPS` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Hardware.Disks.*.IsSystemDisk` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Hardware.Disks.*.Path` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Hardware.Disks.*.SizeInGb` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Hardware.RamSizeInGb` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Location` | not-supported | baseline |
-| `AWS::Lightsail::Instance#Networking.MonthlyTransfer` | not-supported | baseline |
-| `AWS::Lightsail::Instance#State` | not-supported | baseline |
+| `AWS::Lightsail::Instance#Hardware.CpuCount` | not-supported | update |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.AttachedTo` | not-supported | update |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.AttachmentState` | not-supported | update |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.IOPS` | not-supported | update |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.IsSystemDisk` | not-supported | update |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.Path` | not-supported | update |
+| `AWS::Lightsail::Instance#Hardware.Disks.*.SizeInGb` | not-supported | update |
+| `AWS::Lightsail::Instance#Hardware.RamSizeInGb` | not-supported | update |
+| `AWS::Lightsail::Instance#Location` | not-supported | update |
+| `AWS::Lightsail::Instance#Networking.MonthlyTransfer` | not-supported | update |
+| `AWS::Lightsail::Instance#State` | not-supported | update |
 | `AWS::Location::GeofenceCollection#Description` | yes | update |
 | `AWS::Location::Map#Description` | yes | update |
 | `AWS::Location::Map#PricingPlan` | yes | update |
@@ -367,7 +367,7 @@ Candidates: 487 (replace 34, update 294, baseline 55, hand rule 104).
 | `AWS::Location::RouteCalculator#PricingPlan` | yes | update |
 | `AWS::Location::Tracker#Description` | yes | update |
 | `AWS::Location::Tracker#PositionFiltering` | yes | update |
-| `AWS::Logs::LogGroup#LogGroupClass` | not-supported | baseline |
+| `AWS::Logs::LogGroup#LogGroupClass` | not-supported | update |
 | `AWS::MediaLive::Channel#InputAttachments.*.InputId` | yes | baseline |
 | `AWS::MediaStore::Container#CorsPolicy.*.AllowedMethods` | yes | update |
 | `AWS::NetworkFirewall::Firewall#NatGatewayMappings` | yes | update |
@@ -486,18 +486,18 @@ Candidates: 487 (replace 34, update 294, baseline 55, hand rule 104).
 | `AWS::SageMaker::UserProfile#Tags` | yes | update |
 | `AWS::SageMaker::Workteam#MemberDefinitions.*.CognitoMemberDefinition.CognitoUserPool` | yes | update |
 | `AWS::ServiceCatalog::PortfolioShare#AcceptLanguage` | yes | update |
-| `AWS::ServiceDiscovery::HttpNamespace#Tags` | not-supported | baseline |
-| `AWS::ServiceDiscovery::PrivateDnsNamespace#Tags` | not-supported | baseline |
-| `AWS::ServiceDiscovery::PublicDnsNamespace#Tags` | not-supported | baseline |
+| `AWS::ServiceDiscovery::HttpNamespace#Tags` | not-supported | update |
+| `AWS::ServiceDiscovery::PrivateDnsNamespace#Tags` | not-supported | update |
+| `AWS::ServiceDiscovery::PublicDnsNamespace#Tags` | not-supported | update |
 | `AWS::ServiceDiscovery::Service#DnsConfig.NamespaceId` | yes | update |
-| `AWS::ServiceDiscovery::Service#Tags` | not-supported | baseline |
+| `AWS::ServiceDiscovery::Service#Tags` | not-supported | update |
 | `AWS::Timestream::ScheduledQuery#ClientToken` | yes | update |
 | `AWS::Transfer::Server#EndpointDetails.AddressAllocationIds` | maybe | update |
 | `AWS::Transfer::Server#IdentityProviderType` | yes | update |
-| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.PolicyTemplateId` | not-supported | baseline |
-| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Principal` | not-supported | baseline |
-| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Resource` | not-supported | baseline |
-| `AWS::VpcLattice::ResourceConfiguration#ResourceConfigurationDefinition.ArnResource` | not-supported | baseline |
+| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.PolicyTemplateId` | not-supported | update |
+| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Principal` | not-supported | update |
+| `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Resource` | not-supported | update |
+| `AWS::VpcLattice::ResourceConfiguration#ResourceConfigurationDefinition.ArnResource` | not-supported | update |
 | `AWS::Wisdom::AIPrompt#Tags` | yes | update |
 | `AWS::Wisdom::KnowledgeBase#Tags` | yes | update |
 | `AWS::WorkSpaces::Workspace#BundleId` | maybe | update |

@@ -6,7 +6,7 @@
  * through cdkd, in us-east-1, and read AWS back; a replacement reads as a new
  * physical id. A candidate no probe can reach says why.
  */
-import { type ReplacementEvidence, cannotProbe } from './evidence-rows.ts';
+import { type ReplacementEvidence, cannotProbe, update } from './evidence-rows.ts';
 
 const CODESTAR = cannotProbe(
   'Cloud Control refuses the type (NON_PROVISIONABLE), and a create needs a GitHub personal access token for an external GitHub account, which pushes a repository there',
@@ -72,4 +72,62 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
     EVS
   ),
   ...rows('AWS::Organizations::Account', ['AccountName', 'Email', 'RoleName'], ORGANIZATIONS),
+  // Lightsail Instance (Cloud Control route): each change set read Modify,
+  // Replacement False, and executed UPDATE_COMPLETE under the same ARN with
+  // AWS keeping the old value (read-only CpuCount / RamSizeInGb / Location /
+  // State / MonthlyTransfer, and each member of an attached disk): CloudFormation
+  // ignores them. Only a disk element's presence applies (attach / detach).
+  // cdkd updated in place with the same read-back, except the SizeInGb step
+  // (#8073).
+  ...rows(
+    'AWS::Lightsail::Instance',
+    [
+      'Hardware.CpuCount',
+      'Hardware.Disks.*.AttachedTo',
+      'Hardware.Disks.*.AttachmentState',
+      'Hardware.Disks.*.IOPS',
+      'Hardware.Disks.*.IsSystemDisk',
+      'Hardware.Disks.*.Path',
+      'Hardware.Disks.*.SizeInGb',
+      'Hardware.RamSizeInGb',
+      'Location',
+      'Networking.MonthlyTransfer',
+      'State',
+    ],
+    update('cfn-measured', 8058)
+  ),
+  // CloudFormation replaced the log group (a new generated name) on every
+  // class change, a removal from INFREQUENT_ACCESS included, while the change
+  // set read Replacement False; a removal from STANDARD kept it. cdkd's
+  // update() refuses each class change before any AWS call, naming
+  // `--replace --force-stateful-recreation` (which then replaced it), so the
+  // stored log events are never dropped without the flag.
+  ['AWS::Logs::LogGroup#LogGroupClass', update('refused', 8058)],
+  // Adding, changing and removing a tag: UPDATE_COMPLETE under the same id
+  // with the tags read back as written, and cdkd the same.
+  ...[
+    'AWS::ServiceDiscovery::HttpNamespace',
+    'AWS::ServiceDiscovery::PrivateDnsNamespace',
+    'AWS::ServiceDiscovery::PublicDnsNamespace',
+    'AWS::ServiceDiscovery::Service',
+  ].map((type) => [`${type}#Tags`, update('cfn-measured', 8058)] as const),
+  // Each member change failed CloudFormation's update ("Template linked
+  // policy definition cannot be updated", rolled back, same PolicyId), and
+  // cdkd's update failed with the same message: neither replaces.
+  ...rows(
+    'AWS::VerifiedPermissions::Policy',
+    [
+      'Definition.TemplateLinked.PolicyTemplateId',
+      'Definition.TemplateLinked.Principal',
+      'Definition.TemplateLinked.Resource',
+    ],
+    update('cfn-measured', 8058)
+  ),
+  [
+    'AWS::VpcLattice::ResourceConfiguration#ResourceConfigurationDefinition.ArnResource',
+    cannotProbe(
+      'VPC Lattice verifies the ARN names an existing resource ("Error describing RDS Cluster"), so a probe needs a live RDS cluster',
+      8058
+    ),
+  ],
 ];
