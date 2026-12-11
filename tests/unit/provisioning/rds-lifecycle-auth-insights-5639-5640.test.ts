@@ -2,10 +2,12 @@
 // `MasterUserAuthenticationType` on AWS::RDS::DBCluster and AWS::RDS::DBInstance,
 // plus the DBCluster's `DatabaseInsightsMode`, on the SDK route.
 //
+// - EngineLifecycleSupport (go-to-k/cdkd#8006): ModifyDBCluster /
+//   ModifyDBInstance take it both ways (measured 2026-12-10), so a change or
+//   an addition is sent and a removal resets to AWS's default with a warning,
+//   though CloudFormation refuses all three.
+//
 // Measured against CloudFormation (us-east-1, 2026-11-04):
-// - EngineLifecycleSupport: a change, an addition (even of the value the live
-//   resource holds) and a removal are all refused ("EngineLifecycleSupport
-//   cannot be modified."), on both types.
 // - MasterUserAuthenticationType: a change is sent, a removal sends nothing
 //   (CloudTrail); RDS ties it to the managed-password setting in the same call.
 // - DBCluster DatabaseInsightsMode: a change is sent beside the Performance
@@ -186,6 +188,32 @@ describe('RDSProvider EngineLifecycleSupport / MasterUserAuthenticationType / Da
     expect(provider.handledProperties.get(type)?.has(key)).toBe(true);
   });
 
+  describe.each([
+    ['a template removal', {}, { EngineLifecycleSupport: DISABLED }, undefined],
+    ['a template change', { EngineLifecycleSupport: ENABLED }, { EngineLifecycleSupport: DISABLED }, undefined],
+    ['a rollback replay', { EngineLifecycleSupport: DISABLED }, { EngineLifecycleSupport: ENABLED }, { replayingState: true }],
+    [
+      'a rollback replay of a record lacking it',
+      {},
+      { EngineLifecycleSupport: ENABLED },
+      { replayingState: true, restoredObservedProperties: { EngineLifecycleSupport: DISABLED } },
+    ],
+  ])("a DB cluster member: %s sends nothing, as the cluster's setting governs", (_label, next, prev, context) => {
+    it('sends no EngineLifecycleSupport and warns nothing', async () => {
+      arm();
+      await provider.update(
+        'L',
+        'i-1',
+        INSTANCE,
+        { ...INSTANCE_BASE, DBClusterIdentifier: 'c-1', ...next },
+        { ...INSTANCE_BASE, DBClusterIdentifier: 'c-1', ...prev },
+        context
+      );
+      expect(sent('ModifyDBInstanceCommand')[0]).not.toHaveProperty('EngineLifecycleSupport');
+      expect(logged.some((args) => args.map(String).join(' ').includes('Extended Support'))).toBe(false);
+    });
+  });
+
   describe.each(TYPES)('$type', ({ type, kind, base, id, create, modify }) => {
     const update = (next: Input, prev: Input, context?: Record<string, unknown>) =>
       provider.update('L', id, type, { ...base, ...next }, { ...base, ...prev }, context);
@@ -210,105 +238,123 @@ describe('RDSProvider EngineLifecycleSupport / MasterUserAuthenticationType / Da
       expect(sent(create)[0]).not.toHaveProperty('MasterUserAuthenticationType');
     });
 
-    describe('EngineLifecycleSupport on update', () => {
+    describe('EngineLifecycleSupport on update (go-to-k/cdkd#8006)', () => {
+      const warnings = (): string[] =>
+        logged
+          .map((args) => args.map(String).join(' '))
+          .filter((text) => text.includes('RDS Extended Support'));
+
       it('an unchanged value is not sent and reads nothing extra', async () => {
         arm();
         await update({ EngineLifecycleSupport: DISABLED }, { EngineLifecycleSupport: DISABLED });
         expect(sent(modify)[0]).not.toHaveProperty('EngineLifecycleSupport');
+        expect(warnings()).toEqual([]);
       });
 
       it.each([
         ['changed', { EngineLifecycleSupport: ENABLED }, { EngineLifecycleSupport: DISABLED }],
-        ['added', { EngineLifecycleSupport: ENABLED }, {}],
-      ])(
-        'a %s value the live resource does not hold is refused before any change',
-        async (_label, next, prev) => {
-          arm({ live: { EngineLifecycleSupport: DISABLED } });
-          const err = (await update(next, prev).then(
-            () => undefined,
-            (e: unknown) => e
-          )) as Error;
-          expect(err).toBeInstanceOf(Error);
-          expect(err.message).toContain(
-            `EngineLifecycleSupport cannot change on an existing ${kind}`
-          );
-          expect(err.message).toContain('EngineLifecycleSupport cannot be modified.');
-          expect(err.message).not.toContain('could not read the live setting');
-          // At most the live read; nothing that changes the resource.
-          expect(names().every((name) => name.startsWith('Describe'))).toBe(true);
-        }
-      );
-
-      it('a removal is refused before any call, as CloudFormation refuses it', async () => {
-        arm({ live: { EngineLifecycleSupport: DISABLED } });
-        await expect(update({}, { EngineLifecycleSupport: DISABLED })).rejects.toThrow(
-          `EngineLifecycleSupport cannot change on an existing ${kind}`
-        );
-        expect(mockSend).not.toHaveBeenCalled();
-      });
-
-      it('a declared value the live resource already holds is no change and is not sent', async () => {
+        ['added', { EngineLifecycleSupport: DISABLED }, {}],
+      ])('a %s value is sent as declared, with no warning', async (_label, next, prev) => {
         arm({ live: { EngineLifecycleSupport: ENABLED } });
-        await update({ EngineLifecycleSupport: ENABLED }, {});
+        await update(next, prev);
         expect(sent(modify)).toHaveLength(1);
-        expect(sent(modify)[0]).not.toHaveProperty('EngineLifecycleSupport');
+        expect(sent(modify)[0]).toMatchObject({
+          EngineLifecycleSupport: next.EngineLifecycleSupport,
+          ApplyImmediately: true,
+        });
+        expect(warnings()).toEqual([]);
       });
 
-      it('an unreadable live resource keeps the refusal and says so', async () => {
-        arm({ describeFails: true });
+      it('a removal resets to AWS default and warns that Extended Support is billed', async () => {
+        arm({ live: { EngineLifecycleSupport: DISABLED } });
+        const result = await update({}, { EngineLifecycleSupport: DISABLED });
+        expect(sent(modify)).toHaveLength(1);
+        expect(sent(modify)[0]).toMatchObject({ EngineLifecycleSupport: ENABLED });
+        expect(warnings()).toHaveLength(1);
+        expect(warnings()[0]).toContain(`EngineLifecycleSupport is no longer declared`);
+        expect(warnings()[0]).toContain(`${kind} ${id}`);
+        expect(warnings()[0]).toContain('billed');
+        // The record keeps the template's omission, so the next diff is NO_CHANGE.
+        expect(result.effectiveProperties ?? {}).not.toHaveProperty('EngineLifecycleSupport');
+      });
+
+      it('a removal refused later in the same update warns nothing', async () => {
+        arm({ live: { EngineLifecycleSupport: DISABLED } });
+        // A switch to password with no password companion is refused before any call.
         await expect(
-          update({ EngineLifecycleSupport: ENABLED }, { EngineLifecycleSupport: DISABLED })
-        ).rejects.toThrow(/could not read the live setting/);
+          update(
+            { MasterUserAuthenticationType: 'password' },
+            { EngineLifecycleSupport: DISABLED, MasterUserAuthenticationType: 'iam-db-auth' }
+          )
+        ).rejects.toThrow();
         expect(sent(modify)).toHaveLength(0);
+        expect(warnings()).toEqual([]);
       });
 
-      it('a resource deleted outside cdkd keeps the refusal and says so', async () => {
-        arm({ notFound: true });
-        const err = (await update(
-          { EngineLifecycleSupport: ENABLED },
-          { EngineLifecycleSupport: DISABLED }
-        ).then(
-          () => undefined,
-          (e: unknown) => e
-        )) as Error;
-        expect(err.message).toContain(`RDS reports no such ${kind}`);
-        expect(err.message).not.toContain('could not read the live setting');
-        expect(sent(modify)).toHaveLength(0);
+      it('a removal whose modify call AWS rejects warns nothing', async () => {
+        arm({ live: { EngineLifecycleSupport: DISABLED } });
+        const base = mockSend.getMockImplementation()!;
+        mockSend.mockImplementation((command: { constructor: { name: string } }) =>
+          command.constructor.name === modify
+            ? Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }))
+            : base(command)
+        );
+        await expect(update({}, { EngineLifecycleSupport: DISABLED })).rejects.toThrow();
+        expect(warnings()).toEqual([]);
       });
 
-      it.each([
-        ['the live read answers', {}],
-        ['the live read fails', { describeFails: true }],
-      ])(
-        'a secret-derived identifier is masked in the refusal when %s',
-        async (_label, options) => {
-          arm({ live: { EngineLifecycleSupport: DISABLED }, ...options });
-          const idKey = type === CLUSTER ? 'DBClusterIdentifier' : 'DBInstanceIdentifier';
-          const err = (await update(
-            { EngineLifecycleSupport: ENABLED, [idKey]: 'rotated-secret-name' },
-            {
-              EngineLifecycleSupport: DISABLED,
-              [idKey]: '{{resolve:secretsmanager:db-name}}',
-            }
-          ).then(
-            () => undefined,
-            (e: unknown) => e
-          )) as Error;
-          expect(err.message).toContain('EngineLifecycleSupport cannot change');
-          // The physical id is the pre-rotation, secret-derived name.
-          expect(err.message).not.toMatch(new RegExp(`\\b${id}\\b`));
-        }
-      );
+      it('a removal of the default value still sends it, with no warning', async () => {
+        arm({ live: { EngineLifecycleSupport: ENABLED } });
+        await update({}, { EngineLifecycleSupport: ENABLED });
+        expect(sent(modify)[0]).toMatchObject({ EngineLifecycleSupport: ENABLED });
+        expect(warnings()).toEqual([]);
+      });
 
-      it('a rollback replay sends nothing and refuses nothing', async () => {
+      it('a removal masks a secret-derived identifier in the warning', async () => {
+        arm({ live: { EngineLifecycleSupport: DISABLED } });
+        const idKey = type === CLUSTER ? 'DBClusterIdentifier' : 'DBInstanceIdentifier';
+        await update(
+          { [idKey]: 'rotated-secret-name' },
+          { EngineLifecycleSupport: DISABLED, [idKey]: '{{resolve:secretsmanager:db-name}}' }
+        );
+        expect(warnings()).toHaveLength(1);
+        // The physical id is the pre-rotation, secret-derived name.
+        expect(warnings()[0]).not.toMatch(new RegExp(`\\b${id}\\b`));
+      });
+
+      it('a rollback replay restores the record value the failed deploy changed', async () => {
         arm();
         await update(
           { EngineLifecycleSupport: DISABLED },
           { EngineLifecycleSupport: ENABLED },
           { replayingState: true }
         );
-        expect(sent(modify)[0]).not.toHaveProperty('EngineLifecycleSupport');
+        expect(sent(modify)[0]).toMatchObject({ EngineLifecycleSupport: DISABLED });
       });
+
+      it.each([
+        [ENABLED, ENABLED],
+        [DISABLED, DISABLED],
+        ['***', undefined],
+        [undefined, undefined],
+      ])(
+        'a rollback replay of a record lacking it (the failed deploy added it) sends the observed %s',
+        async (observed, expected) => {
+          arm();
+          await update({}, { EngineLifecycleSupport: DISABLED }, {
+            replayingState: true,
+            ...(observed !== undefined && {
+              restoredObservedProperties: { EngineLifecycleSupport: observed },
+            }),
+          });
+          if (expected === undefined) {
+            expect(sent(modify)[0]).not.toHaveProperty('EngineLifecycleSupport');
+          } else {
+            expect(sent(modify)[0]).toMatchObject({ EngineLifecycleSupport: expected });
+          }
+          expect(warnings()).toEqual([]);
+        }
+      );
 
       it('drift --revert restores the recorded value', async () => {
         arm();
@@ -318,6 +364,13 @@ describe('RDSProvider EngineLifecycleSupport / MasterUserAuthenticationType / Da
           { desiredFromAwsReadback: true }
         );
         expect(sent(modify)[0]).toMatchObject({ EngineLifecycleSupport: DISABLED });
+      });
+
+      it('drift --revert of a readback lacking it sends nothing', async () => {
+        arm();
+        await update({}, { EngineLifecycleSupport: ENABLED }, { desiredFromAwsReadback: true });
+        expect(sent(modify)[0]).not.toHaveProperty('EngineLifecycleSupport');
+        expect(warnings()).toEqual([]);
       });
     });
 

@@ -29,7 +29,7 @@ import {
   maskerOrIdentity,
   withDerivedNameMasks,
 } from '../../masked-retry-logger.js';
-import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
+import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNotGone } from '../../not-gone.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { planTagDiff, tagPlanWarning } from '../../tag-list.js';
@@ -37,9 +37,9 @@ import type { UpdateContext } from '../../../types/resource.js';
 import type { RDSProvider } from '../rds-provider.js';
 import {
   type BackupReplicationPlan,
-  engineLifecycleSupportOf,
+  ENGINE_LIFECYCLE_SUPPORT_DEFAULT,
   engineLifecycleSupportAction,
-  engineLifecycleSupportRefusalText,
+  engineLifecycleSupportResetWarning,
   liveBackupReplicationRegions,
 } from './instance-members.js';
 import { HTTP_ENDPOINT_BUSY_FAULTS, HTTP_ENDPOINT_MAX_ATTEMPTS, awsErrorName } from './shared.js';
@@ -142,13 +142,14 @@ export function wrapDeleteError(
 }
 
 /**
- * go-to-k/cdkd#5639 / #5640: the `EngineLifecycleSupport` an update sends
- * (`engineLifecycleSupportAction`), or `undefined` for none; a change
- * CloudFormation refuses throws before any call. The physical id can be
- * secret-derived, so the refusal is masked against the recorded name too
- * (go-to-k/cdkd#4339).
+ * go-to-k/cdkd#5639 / #5640 / #8006: the `EngineLifecycleSupport` an update
+ * sends (`engineLifecycleSupportAction`), `undefined` for none, and for a reset
+ * to AWS's default a `warn` the caller runs once the ModifyDB* carrying it is
+ * accepted: a refusal later in the same update sends nothing, so it must not
+ * claim Extended Support was enabled. The physical id can be secret-derived,
+ * so the warning is masked against the recorded name too (go-to-k/cdkd#4339).
  */
-export async function engineLifecycleSupportToSend(
+export function engineLifecycleSupportToSend(
   this: RDSProvider,
   kind: 'DB cluster' | 'DB instance',
   logicalId: string,
@@ -157,60 +158,25 @@ export async function engineLifecycleSupportToSend(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   context: UpdateContext | undefined
-): Promise<string | undefined> {
-  const action = engineLifecycleSupportAction(properties, previousProperties, context);
-  if (action === 'unchanged') return undefined;
-  const desired = engineLifecycleSupportOf(properties);
-  if (action === 'send') return desired;
+): { readonly value: string | undefined; readonly warn: () => void } {
+  const action = engineLifecycleSupportAction(properties, previousProperties, context, kind);
+  const none = (): void => {};
+  if (action.kind === 'unchanged') return { value: undefined, warn: none };
+  // A previous value already at the default enables nothing: no warning.
+  if (
+    action.kind === 'send' ||
+    previousProperties['EngineLifecycleSupport'] === ENGINE_LIFECYCLE_SUPPORT_DEFAULT
+  ) {
+    return { value: action.value, warn: none };
+  }
   const idKey = kind === 'DB cluster' ? 'DBClusterIdentifier' : 'DBInstanceIdentifier';
   const { mask } = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
     [[previousProperties[idKey], physicalId]]
   );
-  // `undefined` once the live resource is known to hold the declared value.
-  let liveRead: 'read' | 'not-found' | undefined = 'read';
-  if (action === 'check-live') {
-    try {
-      const resource =
-        kind === 'DB cluster'
-          ? await this.describeDBCluster(physicalId)
-          : await this.describeDBInstance(physicalId);
-      if (resource === undefined) liveRead = 'not-found';
-      else if (resource.EngineLifecycleSupport === desired) liveRead = undefined;
-    } catch (err) {
-      if (err instanceof CdkdError) throw err;
-      // Only the fault NAME proves the resource is gone (go-to-k/cdkd#4283).
-      const faultName = (err as { name?: unknown } | null)?.name;
-      if (faultName === 'DBClusterNotFoundFault' || faultName === 'DBInstanceNotFoundFault') {
-        liveRead = 'not-found';
-      } else {
-        // Left retryable: a later read may succeed. AWS's text reaches the
-        // message as its class only, the rest at debug (go-to-k/cdkd#2319).
-        throw this.wrapCaughtError(
-          mask,
-          err,
-          (text) =>
-            new ProvisioningError(
-              `${mask(engineLifecycleSupportRefusalText(resourceType, logicalId, physicalId, kind, 'unreadable'))} The read failed: ${text}`,
-              resourceType,
-              logicalId,
-              physicalId,
-              err instanceof Error ? err : undefined
-            )
-        );
-      }
-    }
-  }
-  if (liveRead === undefined) return undefined;
-  throw markNonRetryable(
-    new ProvisioningError(
-      mask(engineLifecycleSupportRefusalText(resourceType, logicalId, physicalId, kind, liveRead)),
-      resourceType,
-      logicalId,
-      physicalId
-    )
-  );
+  const text = mask(engineLifecycleSupportResetWarning(resourceType, logicalId, physicalId, kind));
+  return { value: action.value, warn: () => this.logger.warn(text) };
 }
 
 export async function describeDBCluster(this: RDSProvider, dbClusterIdentifier: string) {

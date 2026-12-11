@@ -780,65 +780,70 @@ export function engineLifecycleSupportOf(bag: Record<string, unknown>): string |
   return value == null || value === '' ? undefined : String(value as string);
 }
 
+/** AWS's `EngineLifecycleSupport` when a create omits it (documented, go-to-k/cdkd#8006). */
+export const ENGINE_LIFECYCLE_SUPPORT_DEFAULT = 'open-source-rds-extended-support';
+
+export type EngineLifecycleSupportAction =
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'send' | 'reset'; readonly value: string };
+
 /**
- * go-to-k/cdkd#5639 / #5640: what an update does with `EngineLifecycleSupport`
- * on a DB cluster or DB instance. CloudFormation's update handlers refuse any
- * difference between the previous and desired template values, a change, an
- * addition and a removal alike ("EngineLifecycleSupport cannot be modified.",
- * measured on both types, us-east-1, 2026-11-04), outside a rollback, and
- * their ModifyDBCluster / ModifyDBInstance never carry it. So:
+ * go-to-k/cdkd#5639 / #5640 / #8006: what an update does with
+ * `EngineLifecycleSupport`. ModifyDBCluster / ModifyDBInstance take it both
+ * ways and apply it at once (measured, #8006); cdkd sends it even though
+ * CloudFormation's own update handler does not take it. So:
  *
- * - `'unchanged'`: the two sides agree, or a rollback replay (CloudFormation's
- *   rollback skips the check and sends nothing): nothing is sent.
- * - `'send'`: `cdkd drift --revert` restoring the recorded live value, which
- *   ModifyDB* takes; CloudFormation has no revert to compare with.
- * - `'check-live'`: a declared value differing from the record. It is no
- *   change when the live resource already holds it (a record that lacks or
- *   predates it, or a value set with the AWS CLI), as for a DB instance's
- *   `AvailabilityZone`; otherwise refused, as CloudFormation refuses it.
- * - `'refuse'`: a removal, which CloudFormation refuses too.
+ * - `unchanged`: the two sides agree; nothing is sent.
+ * - `send`: a declared value differing from the record (template path, drift
+ *   revert, or a rollback replay restoring its record). A replay record that
+ *   lacks it (the failed deploy added it) sends the restored record's observed
+ *   value when usable; else nothing, as the pre-deploy value is unknown.
+ * - `reset`: a template removal resets to
+ *   {@link ENGINE_LIFECYCLE_SUPPORT_DEFAULT}; the caller warns that this
+ *   enables RDS Extended Support.
  *
- * cfn-verdict: rds-engine-lifecycle-support-change (dated in scripts/cfn-verdicts.ts, #8006)
+ * A drift revert of a readback lacking it sends nothing. A DB instance in a
+ * DB cluster never sends it on any path: the cluster's setting governs.
  */
 export function engineLifecycleSupportAction(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  context: UpdateContext | undefined
-): 'unchanged' | 'send' | 'check-live' | 'refuse' {
+  context: UpdateContext | undefined,
+  kind: 'DB cluster' | 'DB instance'
+): EngineLifecycleSupportAction {
   const desired = engineLifecycleSupportOf(properties);
-  if (desired === engineLifecycleSupportOf(previousProperties)) return 'unchanged';
-  if (context?.replayingState === true) return 'unchanged';
-  if (context?.desiredFromAwsReadback === true) return desired === undefined ? 'unchanged' : 'send';
-  return desired === undefined ? 'refuse' : 'check-live';
+  if (desired === engineLifecycleSupportOf(previousProperties)) return { kind: 'unchanged' };
+  // The cluster's setting governs its members; whether ModifyDBInstance takes
+  // it on one is unmeasured, so a member never sends it.
+  if (kind === 'DB instance' && properties['DBClusterIdentifier'] != null) {
+    return { kind: 'unchanged' };
+  }
+  if (desired !== undefined) return { kind: 'send', value: desired };
+  if (context?.desiredFromAwsReadback === true) return { kind: 'unchanged' };
+  if (context?.replayingState === true) {
+    // Persisted state: a redacted or malformed leaf is not a value to send.
+    const observed = context.restoredObservedProperties?.['EngineLifecycleSupport'];
+    return typeof observed === 'string' &&
+      /^open-source-rds-extended-support(-disabled)?$/.test(observed)
+      ? { kind: 'send', value: observed }
+      : { kind: 'unchanged' };
+  }
+  return { kind: 'reset', value: ENGINE_LIFECYCLE_SUPPORT_DEFAULT };
 }
 
-/**
- * The refusal text of a changed `EngineLifecycleSupport`
- * (`engineLifecycleSupportAction`), unmasked: the caller masks it.
- */
-export function engineLifecycleSupportRefusalText(
+/** The warning of an `EngineLifecycleSupport` reset, unmasked: the caller masks it. */
+export function engineLifecycleSupportResetWarning(
   resourceType: string,
   logicalId: string,
   physicalId: string,
-  kind: 'DB cluster' | 'DB instance',
-  liveRead: 'read' | 'unreadable' | 'not-found'
+  kind: 'DB cluster' | 'DB instance'
 ): string {
-  const cli = kind === 'DB cluster' ? 'aws rds modify-db-cluster' : 'aws rds modify-db-instance';
-  // cfn-verdict: rds-engine-lifecycle-support-change (dated in scripts/cfn-verdicts.ts, #8006)
   return (
-    `${resourceType} ${logicalId}: EngineLifecycleSupport cannot change on an existing ${kind}. ` +
-    `CloudFormation refuses the same update ("EngineLifecycleSupport cannot be modified."), ` +
-    `whether the value changes, is added or is removed. Nothing was applied to ${kind} ${physicalId}. ` +
-    (liveRead === 'unreadable'
-      ? `cdkd could not read the live setting (an AWS read failed), so it could not tell ` +
-        `whether the ${kind} already holds the declared value; a re-run may succeed. `
-      : liveRead === 'not-found'
-        ? `RDS reports no such ${kind}: it was deleted outside cdkd, so the state record no ` +
-          `longer matches AWS. `
-        : '') +
-    `Declare the value the previous deploy declared (or none, if it declared none). To change ` +
-    `the live setting, run ${cli} with --engine-lifecycle-support and --apply-immediately, then ` +
-    `declare that value: a declared value the ${kind} already holds is no change.`
+    `${resourceType} ${logicalId}: EngineLifecycleSupport is no longer declared, so this update ` +
+    `sets ${kind} ${physicalId} to AWS's default, ${ENGINE_LIFECYCLE_SUPPORT_DEFAULT}. This ` +
+    `enables RDS Extended Support, which is billed once the engine version is past the end of ` +
+    `its standard support. To keep it off, declare EngineLifecycleSupport: ` +
+    `open-source-rds-extended-support-disabled.`
   );
 }
 
