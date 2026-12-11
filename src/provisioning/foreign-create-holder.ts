@@ -2,6 +2,7 @@ import { ProvisioningError } from '../utils/error-handler.js';
 import { markNonRetryable } from '../deployment/retryable-errors.js';
 import { getPriorAttempts, markRefusedBeforeApplying } from '../deployment/prior-attempt-scope.js';
 import { getStackRecords, type JournaledWrite } from '../deployment/stack-records-scope.js';
+import { scalarText } from './comparable-scalars.js';
 import { logicalIdShown } from './composite-id.js';
 
 /**
@@ -35,12 +36,18 @@ export function stackRecordHoldingKey(
 ): string | undefined {
   const view = getStackRecords();
   if (view === undefined) return undefined;
+  // go-to-k/cdkd#8038: a record's members read as text, as the converted bag
+  // the caller compares them with spells a string member.
+  const asText = <W extends JournaledWrite>(write: W): W => ({
+    ...write,
+    properties: scalarText(write.properties) as W['properties'],
+  });
   for (const [lid, record] of view.live()) {
-    if (holds(record)) return logicalIdShown(lid);
+    if (holds(asText(record))) return logicalIdShown(lid);
   }
   if (replayingState) {
     for (const write of view.journaledWrites?.() ?? []) {
-      if (holds(write)) return 'rolled-back write';
+      if (holds(asText(write))) return 'rolled-back write';
     }
   }
   return undefined;

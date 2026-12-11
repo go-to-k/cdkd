@@ -132,9 +132,9 @@ export async function convertReplayedScalars(
  * older cdkd wrote as the template spelled it (`'False'`) reaches the delete
  * readers as the boolean CloudFormation would have sent. Never refused; a
  * copy wherever a leaf changes (the record itself when none does), so the
- * record stays as written, and the caller records and logs nothing from it. `secretCorpora` are the bags the delete's masker reads, so
- * no text a masker finds a secret by is retyped. A bag-less delete stays
- * bag-less.
+ * record stays as written, and the caller records and logs nothing from it.
+ * `secretCorpora` are the bags the delete's masker reads, so no text a
+ * masker finds a secret by is retyped. A bag-less delete stays bag-less.
  */
 export async function convertDeleteBag(
   resourceType: string,

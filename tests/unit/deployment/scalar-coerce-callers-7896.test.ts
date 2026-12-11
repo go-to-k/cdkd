@@ -222,16 +222,31 @@ describe('every bag sent to a provider is converted through the one helper (go-t
   // converted by the ONE helper: its fourth argument is, or is declared from,
   // an awaited `convertDeleteBag(...)` declared in the call's own or an
   // enclosing function, or is a literal `undefined` (no bag). The helper's
-  // corpora are a non-empty list (or a caller's `secretCorpora`): an empty one
-  // would retype text a masker finds a secret by. The population is every
-  // such call on the AST, whatever its receiver; a call shape the walk cannot
-  // follow (`['delete']`, `.delete.call`, a destructured `delete`) is refused.
+  // corpora are a non-empty list with no `undefined` element (or the
+  // superseded sweep's `input.secretCorpora`): an empty one would retype text
+  // a masker finds a secret by. The population is every such call on the
+  // AST, whatever its receiver; any other `.delete` the walk cannot follow
+  // (`['delete']`, an alias, a callback argument, `.delete.call`, a
+  // destructured `delete`) is refused, a `typeof x.delete` type aside.
   it('every provider delete call hands it a converted bag (go-to-k/cdkd#8038)', () => {
+    // Receivers whose `.delete` is a COUNT or a timeout, not a provider method
+    // (a plan summary's delete count, the slow-type delete timeout).
+    const COUNT_FIELDS = new Set([
+      'analyzer/destructive-changes.ts:counts',
+      'analyzer/diff-calculator/calculate-diff.ts:summary',
+      'analyzer/diff-calculator.ts:summary',
+      'deployment/deploy-engine/deploy-flow/change-summary.ts:counts',
+      'deployment/deploy-engine/deploy-flow.ts:planned',
+      'provisioning/slow-cc-operation-timeouts.ts:entry',
+    ]);
     const unconverted: string[] = [];
     let seen = 0;
+    // `const` / `let` are block-scoped: the nearest block, function or file.
     const scopeOf = (node: ts.Node): ts.Node => {
       let x = node.parent;
-      while (x !== undefined && !ts.isFunctionLike(x) && !ts.isSourceFile(x)) x = x.parent;
+      while (x !== undefined && !ts.isBlock(x) && !ts.isFunctionLike(x) && !ts.isSourceFile(x)) {
+        x = x.parent;
+      }
       return x ?? node.getSourceFile();
     };
     for (const { file, text } of files) {
@@ -258,8 +273,14 @@ describe('every bag sent to a provider is converted through the one helper (go-t
       };
       const corporaNamed = (e: ts.Expression | undefined): boolean =>
         e !== undefined &&
-        ((ts.isArrayLiteralExpression(e) && e.elements.length > 0) ||
-          (ts.isPropertyAccessExpression(e) && e.name.text === 'secretCorpora'));
+        ((ts.isArrayLiteralExpression(e) &&
+          e.elements.length > 0 &&
+          e.elements.every((el) => !(ts.isIdentifier(el) && el.text === 'undefined'))) ||
+          (file === 'deployment/superseded-resources.ts' &&
+            ts.isPropertyAccessExpression(e) &&
+            ts.isIdentifier(e.expression) &&
+            e.expression.text === 'input' &&
+            e.name.text === 'secretCorpora'));
       const converted = (e: ts.Expression | undefined, depth = 0): boolean => {
         if (e === undefined || depth > 3) return false;
         let x = e;
@@ -279,6 +300,12 @@ describe('every bag sent to a provider is converted through the one helper (go-t
         (ts.isElementAccessExpression(e) &&
           ts.isStringLiteralLike(e.argumentExpression) &&
           e.argumentExpression.text === 'delete');
+      const insideTypeQuery = (node: ts.Node): boolean => {
+        for (let x: ts.Node | undefined = node.parent; x !== undefined; x = x.parent) {
+          if (ts.isTypeQueryNode(x)) return true;
+        }
+        return false;
+      };
       const refuse = (node: ts.Node): void => {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart());
         unconverted.push(`${file}:${line + 1}`);
@@ -299,10 +326,12 @@ describe('every bag sent to a provider is converted through the one helper (go-t
             (node.arguments.length === 3 || converted(node.arguments[3]));
           if (!ok) refuse(node);
         } else if (
-          ts.isPropertyAccessExpression(node) &&
-          ['call', 'apply', 'bind'].includes(node.name.text) &&
-          isDeleteAccess(node.expression)
+          isDeleteAccess(node) &&
+          !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
+          !insideTypeQuery(node) &&
+          !COUNT_FIELDS.has(`${file}:${(node as ts.PropertyAccessExpression).expression.getText()}`)
         ) {
+          // Not called here: an alias, a callback argument, `.delete.call`.
           seen++;
           refuse(node);
         } else if (

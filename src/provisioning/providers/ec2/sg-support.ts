@@ -6,6 +6,7 @@ import { canonicalizeIpProtocolValue } from '../../../utils/ip-protocol.js';
 import type { ResourceState } from '../../../types/state.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { markNonRetryable, THROTTLING_ERROR_NAMES } from '../../../deployment/retryable-errors.js';
+import { scalarText } from '../../comparable-scalars.js';
 import {
   SG_RULE_ID_PATTERN,
   cfnIngressPortValue,
@@ -379,9 +380,11 @@ export function flattenIpPermissions(perms: IpPermission[], direction: SgDirecti
  * AWS reports a duplicate whatever the description says.
  */
 export function ingressRuleIdentity(groupId: unknown, properties: Record<string, unknown>): string {
-  const source = (key: string): unknown => properties[key] ?? null;
+  // go-to-k/cdkd#8038: as text, so a converted bag (`'123456789012'`) and a
+  // record an older cdkd wrote (`123456789012`) key one rule.
+  const source = (key: string): unknown => scalarText(properties[key] ?? null);
   return JSON.stringify({
-    g: groupId ?? null,
+    g: scalarText(groupId ?? null),
     p: sgProtocolKey(properties['IpProtocol']),
     f: cfnIngressPortValue(properties['FromPort']),
     t: cfnIngressPortValue(properties['ToPort']),
@@ -542,9 +545,12 @@ export function sharedIngressRuleDescriptions(
         isPlainRecord(props) &&
         comparableIngressIdentity(props['GroupId'], props) === wanted;
       if (!sameId && !sameIdentity) continue;
-      if (!sameId || !isPlainRecord(props) || props['GroupId'] !== groupId) return undefined;
+      if (!sameId || !isPlainRecord(props) || scalarText(props['GroupId']) !== groupId) {
+        return undefined;
+      }
       if (isRedactedRecordedValue(props['Description'])) return undefined;
-      descriptions.push(props['Description']);
+      // go-to-k/cdkd#8038: as text, as the converted bag it is compared with.
+      descriptions.push(scalarText(props['Description']));
     } else if (
       record.resourceType === 'AWS::EC2::SecurityGroup' &&
       stackIngressRuleHolder([['', record]], 'self', groupId, rule) !== undefined

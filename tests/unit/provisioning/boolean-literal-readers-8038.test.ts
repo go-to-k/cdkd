@@ -11,13 +11,29 @@
  * `coerceCfnBoolean` or is a value that really is lowercase (an AWS response
  * attribute such as SQS `FifoQueue`, a CDK tag), and the count is raised in
  * the same review. Removing one lowers its count.
+ *
+ * Shapes counted, on one line: `=== 'true'` (either side, `!==` too),
+ * `case 'true':`, `.includes('true')`, a literal list holding one
+ * (`['true', 'false'].includes(...)`, `new Set(['true', ...])`). Not seen:
+ * a comparison split over lines, a literal held in a constant first, or a
+ * regular expression.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = join(process.cwd(), 'src');
-const COMPARE = /(===|!==)\s*'(true|false)'|'(true|false)'\s*(===|!==)/g;
+const COMPARE = new RegExp(
+  [
+    String.raw`(===|!==)\s*'(true|false)'`,
+    String.raw`'(true|false)'\s*(===|!==)`,
+    String.raw`case\s+'(true|false)'\s*:`,
+    String.raw`\.includes\(\s*'(true|false)'`,
+    String.raw`\[[^\]]*'(true|false)'[^\]]*\]\.includes\(`,
+    String.raw`new Set\(\s*\[[^\]]*'(true|false)'`,
+  ].join('|'),
+  'g'
+);
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -72,7 +88,7 @@ const KNOWN: Readonly<Record<string, number>> = Object.fromEntries([
   ['provisioning/providers/rds/cluster-restore.ts', 1],
   ['provisioning/providers/rds/drift.ts', 3],
   ['provisioning/providers/rds/instance-create.ts', 1],
-  ['provisioning/providers/rds/instance-members.ts', 3],
+  ['provisioning/providers/rds/instance-members.ts', 4],
   ['provisioning/providers/rds/instance-moved-attributes.ts', 3],
   ['provisioning/providers/rds/instance-restore.ts', 1],
   ['provisioning/providers/rds/instance-update.ts', 4],
@@ -85,8 +101,10 @@ const KNOWN: Readonly<Record<string, number>> = Object.fromEntries([
   ['provisioning/providers/sns-topic/read-state.ts', 2],
   ['provisioning/providers/sqs-queue-provider.ts', 2],
   ['provisioning/resource-name/fallback-rules.ts', 1],
-  ['provisioning/restore-source-guard.ts', 1],
+  ['provisioning/restore-source-guard.ts', 2],
   ['provisioning/schema-scalar-coerce.ts', 1],
+  // An environment flag read lowercased, not a CFn value.
+  ['utils/docker-cmd/sensitive-env.ts', 1],
 ]);
 
 describe('exact-case boolean string comparisons are a ratchet (go-to-k/cdkd#8038)', () => {
