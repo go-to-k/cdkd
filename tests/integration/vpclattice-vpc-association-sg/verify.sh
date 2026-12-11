@@ -115,15 +115,15 @@ cleanup() {
   exit ${rc}
 }
 
-# Resolve a physical id out of cdkd state by logical-id prefix and type.
-physical_id_of() { # usage: physical_id_of "<state json>" <LogicalIdPrefix> <ResourceType>
+# Resolve a physical id out of cdkd state by the SYNTHESIZED logical id (the
+# stack-root L1s keep their construct ids) and its expected type.
+physical_id_of() { # usage: physical_id_of "<state json>" <LogicalId> <ResourceType>
   echo "$1" | python3 -c '
 import sys, json
-prefix, t = sys.argv[1], sys.argv[2]
-s = json.load(sys.stdin)
-for k, v in s["resources"].items():
-    if k.startswith(prefix) and v["resourceType"] == t:
-        print(v["physicalId"]); break
+lid, t = sys.argv[1], sys.argv[2]
+v = json.load(sys.stdin)["resources"].get(lid)
+if v is not None and v["resourceType"] == t:
+    print(v["physicalId"])
 ' "$2" "$3"
 }
 
@@ -181,6 +181,11 @@ CDKD_TEST_REMOVAL=true ${CDKD} diff ${STACK} --region "${AWS_REGION}" --state-bu
 DIFF_RC=$?
 set -e
 if [[ "${DIFF_RC}" != "3" ]] || ! grep -qF "${NEEDLE}" "${DIFF_OUT}"; then
+  # Sentinel: the blocking line's own tail. Present without the needle means
+  # the wording drifted, not that the diff stopped blocking.
+  if grep -qF "cdkd deploy refuses this removal before any AWS call" "${DIFF_OUT}"; then
+    echo "FAIL: Phase 2: cdkd diff blocks, but its wording drifted from '${NEEDLE}'" >&2
+  fi
   echo "FAIL: Phase 2: cdkd diff exited ${DIFF_RC} (expected 3) or did not name the removal:" >&2
   tail -40 "${DIFF_OUT}" >&2
   exit 1

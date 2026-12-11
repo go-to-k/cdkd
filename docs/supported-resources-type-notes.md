@@ -398,9 +398,10 @@ Removing `SecurityGroupIds` from an
 `AWS::VpcLattice::ServiceNetworkVpcAssociation` that has security groups is
 refused before cdkd sends anything to AWS. The VPC Lattice API cannot remove
 every security group from an association, so the update would leave them
-attached while reporting success, and CloudFormation fails the same update
-("At least one of the following fields are required: SecurityGroupIds,
-PrivateDnsEnabled"). `cdkd diff` reports the refusal as blocking.
+attached while reporting success. CloudFormation fails the same update when
+`PrivateDnsEnabled` is not declared either ("At least one of the following
+fields are required: SecurityGroupIds, PrivateDnsEnabled"). `cdkd diff`
+reports the refusal as blocking.
 
 To drop the security groups, keep at least one in `SecurityGroupIds`, or
 remove the association from the template and deploy, then add it back without

@@ -37,6 +37,7 @@
  * the AWS readback overlaid with the record.
  */
 import type { ResourceChange, ResourceState } from '../types/state.js';
+import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -68,14 +69,20 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
     'AWS::VpcLattice::ServiceNetworkVpcAssociation',
     {
       // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8037)
+      // Measured on a template declaring neither SecurityGroupIds nor
+      // PrivateDnsEnabled. With PrivateDnsEnabled still declared, what
+      // CloudFormation does is unmeasured; cdkd refuses that shape too, since
+      // AWS keeps the groups either way and the record would say they are
+      // gone. A desired `SecurityGroupIds: []` is unmeasured and not refused.
       SecurityGroupIds: {
         verdict: 'refuse-cfn-fails',
         measuredOn: '2026-12-11',
         evidence: '#8037',
         cause:
           'the VPC Lattice API cannot remove every security group from a VPC association, so Cloud ' +
-          'Control would keep them and report success; CloudFormation fails the same update ' +
-          '("At least one of the following fields are required: SecurityGroupIds, PrivateDnsEnabled")',
+          'Control would keep them and report success; CloudFormation fails this update when ' +
+          'PrivateDnsEnabled is not declared either ("At least one of the following fields are ' +
+          'required: SecurityGroupIds, PrivateDnsEnabled")',
         nextStep:
           'keep at least one security group in SecurityGroupIds, or remove the association from ' +
           'the template and deploy, then add it back without SecurityGroupIds',
@@ -103,27 +110,36 @@ function nothingRecorded(value: unknown): boolean {
  * A row is judged from the diff's own property change (its resolved desired
  * side is `undefined`, so a condition-collapsed `AWS::NoValue` counts) and
  * the RECORD's value, which must hold something to remove. Not refused: a
- * resource this deploy replaces (any property change requiring replacement,
- * which is how `--replace-resource` marks its targets), a `--recreate-via-*`
- * target, and a record of another type.
+ * resource this deploy CERTAINLY replaces (a property change requiring
+ * replacement on the template's own word, which is how `--replace-resource`
+ * marks its targets), a `--recreate-via-*` target, and a record of another
+ * type. Every row's type has no SDK provider (the population test pins it to
+ * tier 2), so its update always goes through Cloud Control, whatever
+ * `provisionedBy` a record carries (`cdkd import` writes `sdk`). A
+ * replacement CEILING (a promoted reader whose referent may keep its value)
+ * is still refused: when the value does not move, the engine updates in
+ * place and sends the removal.
  */
 export function findCcTopLevelRemovalRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   stateResources: Record<string, ResourceState>;
   /** This stack's `--recreate-via-*` targets, which are re-created rather than updated. */
   recreateTargetIds?: ReadonlySet<string> | undefined;
+  /** The measured rows; tests pass their own. */
+  table?: ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
 }): CcTopLevelRemovalRefusal[] {
+  const table = input.table ?? CC_TOP_LEVEL_REMOVALS;
   const refused: CcTopLevelRemovalRefusal[] = [];
   for (const [logicalId, change] of input.changes) {
     if (change.changeType !== 'UPDATE') continue;
-    const measured = CC_TOP_LEVEL_REMOVALS.get(change.resourceType);
+    const measured = table.get(change.resourceType);
     if (measured === undefined) continue;
     if (!Object.hasOwn(input.stateResources, logicalId)) continue;
     const record = input.stateResources[logicalId];
     if (record === undefined || record.resourceType !== change.resourceType) continue;
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
-    if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
+    if (propertyChanges.some(isCertainReplacement)) continue;
     for (const pc of propertyChanges) {
       if (!Object.hasOwn(measured, pc.path)) continue;
       const measurement = measured[pc.path]!;

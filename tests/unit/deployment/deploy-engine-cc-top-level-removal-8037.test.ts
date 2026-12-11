@@ -223,6 +223,28 @@ describe('DeployEngine - a SecurityGroupIds removal on a VPC Lattice association
     ).deploy(STACK, template({ PrivateDnsEnabled: false }));
     expect(p['update']).toHaveBeenCalledTimes(1);
   });
+
+  it('does not refuse a --recreate-via-cc-api target, which is re-created rather than updated', async () => {
+    const p = provider();
+    let caught: unknown;
+    try {
+      await makeEngine(p, backend({ SnVpc: association({ SecurityGroupIds: ['sg-1'] }) }), {
+        recreateTargets: {
+          stackName: STACK,
+          viaCcApi: new Set(['SnVpc']),
+          viaSdkProvider: new Set<string>(),
+        },
+      }).deploy(STACK, template({}));
+    } catch (error) {
+      caught = error;
+    }
+    // The recreate path may fail on this test's provider double; it must not
+    // be this refusal.
+    expect((caught as { code?: string } | undefined)?.code).not.toBe(CC_TOP_LEVEL_REMOVAL_REFUSED);
+    expect(String((caught as Error | undefined)?.message ?? '')).not.toContain(
+      'property removal cannot be applied'
+    );
+  });
 });
 
 describe("cdkd diff's preview blocks on the same rows (#8037)", () => {
