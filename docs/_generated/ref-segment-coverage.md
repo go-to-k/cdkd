@@ -18,8 +18,8 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 - No `Ref` documented: **41**
 - `Ref` is no segment of the id: **7**
 - Single identifier, `Ref` measured as the physical id: **6**
-- Unverified (does NOT block CI): **34**
-- **Gaps (blocks CI): 1**
+- Unverified (does NOT block CI): **35**
+- **Gaps (blocks CI): 0**
 
 | Type | Tier | primaryIdentifier | Spec `Ref` | Status | Mechanism / source |
 | --- | --- | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 | `AWS::AutoScaling::ScheduledAction` | 2 | ScheduledActionName, AutoScalingGroupName |  | mapped | REF_FROM_PHYSICAL_ID_HELPERS |
 | `AWS::AutoScalingPlans::ScalingPlan` | 2 | ScalingPlanVersion, ScalingPlanName |  | not-a-segment | docs Return values: Ref returns the scaling plan ARN |
 | `AWS::Backup::RestoreTestingSelection` | 2 | RestoreTestingPlanName, RestoreTestingSelectionName |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |
-| `AWS::BackupExternal::ApplianceNode` | 2 | ApplianceArn, NodeArn |  | gap |  |
+| `AWS::BackupExternal::ApplianceNode` | 2 | ApplianceArn, NodeArn |  | unverified | docs: no page published yet (2026-12-11); not measured (needs an AWS Backup external appliance and a launched EC2 cluster node) |
 | `AWS::Batch::JobDefinition` | 2 | JobDefinitionName | JobDefinitionArn | mapped | REF_RETURNS_ARN_FROM_STATE |
 | `AWS::Bedrock::AgentAlias` | 2 | AgentId, AgentAliasId |  | compound | docs Return values: Ref returns `AGENT12345\|ALIAS12345` |
 | `AWS::Bedrock::AutomatedReasoningPolicyVersion` | 2 | PolicyArn, Version |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |

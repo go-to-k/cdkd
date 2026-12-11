@@ -7,8 +7,8 @@
     "no-ref": 41,
     "not-a-segment": 7,
     "physical-id": 6,
-    "unverified": 34,
-    "gap": 1
+    "unverified": 35,
+    "gap": 0
   },
   "types": [
     {
@@ -521,7 +521,8 @@
         "ApplianceArn",
         "NodeArn"
       ],
-      "status": "gap"
+      "status": "unverified",
+      "detail": "docs: no page published yet (2026-12-11); not measured (needs an AWS Backup external appliance and a launched EC2 cluster node)"
     },
     {
       "resourceType": "AWS::Batch::JobDefinition",
