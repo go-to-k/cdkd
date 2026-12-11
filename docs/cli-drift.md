@@ -120,8 +120,18 @@ For a resource read through Cloud Control, the snapshot does record the
 resource type's read-only fields (an `AWS::Location::Tracker`'s `UpdateTime`,
 for example). Drift ignores every field the type's registry schema marks
 read-only unless your template sets it, so `--revert` never tries to write one
-back. Reading the schema needs `cloudformation:DescribeType`; without it, those
-fields are compared too.
+back. Reading the schema needs `cloudformation:DescribeType`; without it, cdkd
+answers from the schema snapshot it ships, and a type registered after that
+snapshot has those fields compared.
+
+A read-only field inside the elements of a list (each rule's `Status` in an
+`AWS::Route53Resolver::FirewallRuleGroup`'s `FirewallRules`) is ignored the
+same way, on any route and from the shipped snapshot, unless an element of
+your template sets it. So is a list-element field AWS fills with a measured
+default when your template omits it (each rule's
+`FirewallDomainRedirectionAction: INSPECT_REDIRECTION_DOMAIN`); any other value
+there is compared. A changed field you declared in the same element is still
+drift.
 
 Secrets Manager reads a rotation schedule set as `rate(N days)` (CDK's
 `automaticallyAfter`) back with `AutomaticallyAfterDays: N` as well, but

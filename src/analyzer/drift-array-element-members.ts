@@ -1,0 +1,132 @@
+/**
+ * go-to-k/cdkd#8077: members of a LIST ELEMENT that are not configuration, so
+ * the drift comparator leaves them out of every element on BOTH sides.
+ *
+ * The comparator walks objects by the baseline's keys, but it compares a list
+ * element whole (`deepEqual` counts its keys). So a member AWS adds to every
+ * element on read made the whole list drift, on an untouched resource, and hid
+ * a real change to a declared member beside it. Two kinds are removed:
+ *
+ * - A READ-ONLY member, from the registry schema's pointers through `*`
+ *   (`read-only-element-paths.generated.ts`, the subset
+ *   `readOnlyPathsFromSegments` sets aside as `elementPaths`). Not when the
+ *   template declares it in any element of that list: a declared position
+ *   stays compared, as `readOnlyUncomparedDriftPaths` keeps a declared dotted
+ *   one (go-to-k/cdkd#6485).
+ * - A writable member holding a value the service is MEASURED to fill when
+ *   the template omits it ({@link ARRAY_ELEMENT_FILLED_DEFAULTS}). Only that
+ *   value: any other value of the member (set out of band, or declared) stays
+ *   on its side and is compared. Never a value AWS treats differently from the
+ *   omission (go-to-k/cdkd#6852's rule for folds).
+ *
+ * Both are decided by schema or measurement per type and position, never by
+ * the shape of one read, and are removed from both sides through this one
+ * helper, so a baseline that captured them (an observed model) and one that
+ * never held them (the template) compare alike. Synchronous and offline: no
+ * AWS call. A list's ORDER and every other member are left untouched; the
+ * element strip runs before the comparator's unordered sort, so both sides
+ * sort on the same members.
+ */
+import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
+
+/** One measured filled default inside a list element. */
+interface FilledElementDefault {
+  /** Segments after the top-level property, `*` for every element; the last names the member. */
+  readonly path: readonly string[];
+  /** The value(s) the service fills the member with when the template omits it. */
+  readonly values: readonly unknown[];
+}
+
+/**
+ * Writable list-element members a service fills when the template omits them,
+ * by type. Each row is MEASURED (a deploy that omitted the member read it back
+ * with exactly this value); add a row only from such a measurement.
+ */
+export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
+  Record<string, readonly FilledElementDefault[]>
+> = {
+  // go-to-k/cdkd#8077: measured us-east-1 through Cloud Control, every rule
+  // of a group whose template omitted the member.
+  'AWS::Route53Resolver::FirewallRuleGroup': [
+    {
+      path: ['FirewallRules', '*', 'FirewallDomainRedirectionAction'],
+      values: ['INSPECT_REDIRECTION_DOMAIN'],
+    },
+  ],
+};
+
+/**
+ * `bag` with every non-configuration list-element member of `resourceType`
+ * removed (see the module header). `declared` is the template's properties
+ * (the record's `properties`); a read-only member any element of its list
+ * declares is kept. Pure; returns `bag` itself when nothing is removed.
+ */
+export function stripArrayElementMembers(
+  bag: Record<string, unknown>,
+  resourceType: string,
+  declared: unknown
+): Record<string, unknown> {
+  let out = bag;
+  for (const path of READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? []) {
+    if (declaresPath(declared, path)) continue;
+    out = stripAt(out, path, 0, () => true) as Record<string, unknown>;
+  }
+  for (const { path, values } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ?? []) {
+    const forms = values.map((v) => JSON.stringify(v));
+    out = stripAt(out, path, 0, (value) => forms.includes(JSON.stringify(value))) as Record<
+      string,
+      unknown
+    >;
+  }
+  return out;
+}
+
+/**
+ * `node` without the member `path` names, where `strip` accepts its value.
+ * `*` descends into every element of a list; a position whose shape differs
+ * (a list where an object is expected, a missing key) is left as it is.
+ */
+function stripAt(
+  node: unknown,
+  path: readonly string[],
+  index: number,
+  strip: (value: unknown) => boolean
+): unknown {
+  const segment = path[index];
+  if (segment === undefined) return node;
+  if (segment === '*') {
+    if (!Array.isArray(node)) return node;
+    let changed = false;
+    const next = node.map((element: unknown) => {
+      const stripped = stripAt(element, path, index + 1, strip);
+      if (stripped !== element) changed = true;
+      return stripped;
+    });
+    return changed ? next : node;
+  }
+  if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return node;
+  if (index === path.length - 1) {
+    if (!strip(node[segment])) return node;
+    const next = { ...node };
+    delete next[segment];
+    return next;
+  }
+  const child = stripAt(node[segment], path, index + 1, strip);
+  if (child === node[segment]) return node;
+  return { ...node, [segment]: child };
+}
+
+/** Whether `properties` holds a value at `path`, `*` matching any element. */
+function declaresPath(properties: unknown, path: readonly string[], index = 0): boolean {
+  const segment = path[index];
+  if (segment === undefined) return properties !== undefined && properties !== null;
+  if (segment === '*') {
+    return Array.isArray(properties) && properties.some((e) => declaresPath(e, path, index + 1));
+  }
+  if (!isPlainObject(properties) || !Object.hasOwn(properties, segment)) return false;
+  return declaresPath(properties[segment], path, index + 1);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

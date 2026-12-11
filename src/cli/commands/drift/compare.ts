@@ -585,6 +585,9 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     // go-to-k/cdkd#6761: an order-significant ARN list (Lambda `Layers`) is
     // not sorted, so `--accept` also records the live order.
     resourceType: resource.resourceType,
+    // go-to-k/cdkd#8077: a read-only list-element member the template
+    // declares stays compared.
+    declaredProperties: resource.properties ?? {},
   });
   // Issue #1914: redacted BEFORE the outcome exists, so no reader can be
   // added later that sees the plaintext. Every consumer of a drifted
