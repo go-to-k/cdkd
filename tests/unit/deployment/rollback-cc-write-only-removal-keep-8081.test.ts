@@ -1,0 +1,177 @@
+/**
+ * go-to-k/cdkd#8081, the rollback direction: a revert through Cloud Control
+ * toward a record WITHOUT a write-only top-level property the deploy refuses
+ * to remove sends nothing (the update strips write-only keys), so AWS keeps
+ * the value the reverted update sent.
+ *
+ * - The completed op's revert keeps the forward record's value: recorded and
+ *   warned, as #8039 does for its rows. Driven over every refused write-only
+ *   row through the keep's own selection, so a new row is covered.
+ * - The failed op's revert cannot read a write-only value back: it warns that
+ *   AWS may keep the value, and never sends the attempted one.
+ * - An SDK route, a delete parameter, and a row #8040 measured are untouched.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  replayRollback,
+  replayFailedOperations,
+  type CompletedOperation,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import {
+  ccWriteOnlyRemovalLedgerOwns,
+  decideCcWriteOnlyRemoval,
+} from '../../../src/provisioning/cc-write-only-removals.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const TABLE = 'AWS::Cassandra::Table';
+const BASE = { KeyspaceName: 'ks', TableName: 't' };
+const FORWARD = [{ Region: 'us-west-2', ReadCapacityUnits: 6 }];
+
+function res(type: string, properties: Record<string, unknown>): ResourceState {
+  return {
+    physicalId: 'ks|t',
+    resourceType: type,
+    provisionedBy: 'cc-api',
+    properties,
+    attributes: {},
+    dependencies: [],
+  };
+}
+
+async function runArm(
+  arm: 'revert' | 'revert-failed',
+  opts: {
+    type?: string;
+    restored: Record<string, unknown>;
+    current: Record<string, unknown>;
+    attempted?: Record<string, unknown>;
+    route?: 'cc-api' | 'sdk';
+  }
+) {
+  const type = opts.type ?? TABLE;
+  const update = vi.fn().mockResolvedValue({ physicalId: 'ks|t' });
+  const readCurrentState = vi.fn(async () => ({ ...BASE }));
+  const warn = vi.fn();
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn,
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => logger,
+  } as unknown as RollbackExecutorContext['logger'];
+  const ctx: RollbackExecutorContext = {
+    region: 'us-east-1',
+    logger,
+    providerRegistry: {
+      getProviderFor: () => ({
+        provider: { update, readCurrentState },
+        provisionedBy: opts.route ?? 'cc-api',
+      }),
+    } as unknown as RollbackExecutorContext['providerRegistry'],
+  };
+  const op = {
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: type,
+    physicalId: 'ks|t',
+    provisionedBy: opts.route ?? 'cc-api',
+    previousState: res(type, opts.restored),
+    ...(opts.attempted !== undefined && { attemptedProperties: opts.attempted }),
+  };
+  const state: Record<string, ResourceState> = { R: res(type, opts.current) };
+  const outcome =
+    arm === 'revert'
+      ? await replayRollback([op as unknown as CompletedOperation], state, 'S', ctx)
+      : await replayFailedOperations([op as unknown as FailedOperation], state, 'S', ctx);
+  expect(outcome.failures).toBe(0);
+  return {
+    update,
+    readCurrentState,
+    record: state['R'],
+    warned: warn.mock.calls.map((c) => String(c[0])).join('\n'),
+  };
+}
+
+describe('completed op revert through Cloud Control (#8081)', () => {
+  it('keeps the forward value of a refused write-only property: sent, recorded, warned', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, ReplicaSpecifications: FORWARD },
+    });
+    expect(run.update).toHaveBeenCalledTimes(1);
+    expect(run.update.mock.calls[0]![3]['ReplicaSpecifications']).toEqual(FORWARD);
+    expect(run.record?.properties?.['ReplicaSpecifications']).toEqual(FORWARD);
+    expect(run.warned).toContain('ReplicaSpecifications is kept, not removed');
+    expect(run.warned).toContain('CloudFormation resets each replica region');
+    expect(run.warned).not.toContain('us-west-2');
+    expect(run.readCurrentState).not.toHaveBeenCalled();
+  });
+
+  it('an SDK route is handed the previous properties: reverted as recorded', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, ReplicaSpecifications: FORWARD },
+      route: 'sdk',
+    });
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'ReplicaSpecifications')).toBe(false);
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+
+  it('a write-only delete parameter (#7514) is reverted as recorded', async () => {
+    const type = 'AWS::Athena::WorkGroup';
+    const run = await runArm('revert', {
+      type,
+      restored: { Name: 'wg' },
+      current: { Name: 'wg', RecursiveDeleteOption: true },
+    });
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'RecursiveDeleteOption')).toBe(false);
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+});
+
+describe('failed op revert through Cloud Control (#8081)', () => {
+  it('warns that AWS may keep the write-only value, never sends the attempted one, reads nothing', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      attempted: { ...BASE, ReplicaSpecifications: FORWARD },
+    });
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'ReplicaSpecifications')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'ReplicaSpecifications')).toBe(false);
+    expect(run.warned).toContain('AWS may keep the ReplicaSpecifications');
+    expect(run.warned).toContain('Cloud Control never reads a write-only value back');
+    expect(run.readCurrentState).not.toHaveBeenCalled();
+  });
+});
+
+describe("the keep's selection covers every refused write-only row (#8081)", () => {
+  it('counts a row exactly when the deploy refuses its removal, and only via Cloud Control', () => {
+    const wrong: string[] = [];
+    let refused = 0;
+    for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
+      for (const property of new Set(paths.map((p) => p[0]!))) {
+        const expected =
+          ccWriteOnlyRemovalLedgerOwns(type, property) &&
+          decideCcWriteOnlyRemoval(type, property).refused;
+        if (expected) refused++;
+        const viaCc = classifyCcRemovals(type, {}, { [property]: 'v' }, new Map(), [], true);
+        if (viaCc.keep.includes(property) !== expected) wrong.push(`${type}.${property}`);
+        const viaSdk = classifyCcRemovals(type, {}, { [property]: 'v' }, new Map(), [], false);
+        if (viaSdk.keep.length > 0) wrong.push(`${type}.${property} (sdk)`);
+      }
+    }
+    expect(refused).toBeGreaterThanOrEqual(500);
+    expect(wrong).toEqual([]);
+  });
+});

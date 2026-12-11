@@ -27,6 +27,11 @@ import {
   findCcTopLevelRemovalRefusals,
   renderCcTopLevelRemovalRefusal,
 } from '../../../provisioning/cc-top-level-removals.js';
+import {
+  CC_WRITE_ONLY_REMOVAL_REFUSED,
+  findCcWriteOnlyRemovalRefusals,
+  renderCcWriteOnlyRemovalRefusal,
+} from '../../../provisioning/cc-write-only-removals.js';
 import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import {
@@ -239,6 +244,30 @@ export async function refuseUnsafePlan(
       new CdkdError(
         renderCcTopLevelRemovalRefusal(ccRemovalRefusals, stackName),
         CC_TOP_LEVEL_REMOVAL_REFUSED
+      )
+    );
+  }
+
+  // go-to-k/cdkd#8081: a write-only top-level removal Cloud Control cannot
+  // send (the update strips write-only keys), where CloudFormation's handler
+  // acts on it; refused the same way. The route is the in-place update's own.
+  const writeOnlyRemovalRefusals = findCcWriteOnlyRemovalRefusals({
+    changes,
+    stateResources: currentState.resources,
+    recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
+    routesToCloudControl: (_logicalId, change, record) =>
+      engine.providerRegistry.getProviderFor({
+        resourceType: change.resourceType,
+        properties: change.desiredProperties ?? {},
+        provisionedBy: record.provisionedBy,
+        previousProperties: record.properties,
+      }).provisionedBy !== 'sdk',
+  });
+  if (writeOnlyRemovalRefusals.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        renderCcWriteOnlyRemovalRefusal(writeOnlyRemovalRefusals, stackName),
+        CC_WRITE_ONLY_REMOVAL_REFUSED
       )
     );
   }

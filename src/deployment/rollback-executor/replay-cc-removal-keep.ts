@@ -34,6 +34,14 @@
  *   hold is never sent: that would apply the failed deploy's change. An
  *   unanswered read keeps the pre-#8039 revert and warns that AWS may still
  *   hold the value.
+ *
+ * go-to-k/cdkd#8081: a revert through Cloud Control toward a record without a
+ * write-only top-level property the deploy refuses to remove
+ * (`cc-write-only-removals.ts`) is the same silent no-op: the update strips
+ * write-only keys and sends nothing. A completed op's revert keeps the
+ * recorded value, as above; a failed op's revert cannot read a write-only
+ * value back, so it only warns that AWS may keep the value the failed update
+ * sent.
  */
 import type { ResourceProvider } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
@@ -43,6 +51,11 @@ import {
   refusalAppliesBeside,
   type CcRemovalMeasurement,
 } from '../../provisioning/cc-top-level-removals.js';
+import {
+  ccWriteOnlyRemovalLedgerOwns,
+  ccWriteOnlyRemovalText,
+  decideCcWriteOnlyRemoval,
+} from '../../provisioning/cc-write-only-removals.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import {
@@ -84,21 +97,27 @@ function markedSecret(records: MarkerRecords, property: string): boolean {
 
 /**
  * The `refuse-cfn-fails` properties of `resourceType` that `restored` lacks
- * while `removedFrom` holds a value, in table order: `keep` when the value is
- * safe to copy, `secret` when it is {@link secretShaped} or any of `markers`
- * marks it ({@link markedSecret}).
+ * while `removedFrom` holds a value, in table order, then, for a revert
+ * through Cloud Control, the refused write-only ones (go-to-k/cdkd#8081) in
+ * `removedFrom`'s order: `keep` when the value is safe to copy, `secret` when
+ * it is {@link secretShaped} or any of `markers` marks it ({@link markedSecret}).
  */
 export function classifyCcRemovals(
   resourceType: string,
   restored: Record<string, unknown> | undefined,
   removedFrom: Record<string, unknown> | undefined,
   table: RemovalTable = CC_TOP_LEVEL_REMOVALS,
-  markers: MarkerRecords = []
+  markers: MarkerRecords = [],
+  viaCloudControl = false
 ): { keep: string[]; secret: string[] } {
   const keep: string[] = [];
   const secret: string[] = [];
-  const measured = table.get(resourceType);
-  if (measured === undefined || removedFrom === undefined) return { keep, secret };
+  const measured = table.get(resourceType) ?? {};
+  if (removedFrom === undefined) return { keep, secret };
+  const sort = (property: string): void => {
+    const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
+    (isSecret ? secret : keep).push(property);
+  };
   for (const [property, measurement] of Object.entries(measured)) {
     if (measurement.verdict !== 'refuse-cfn-fails') continue;
     if (restored !== undefined && restored[property] !== undefined) continue;
@@ -108,8 +127,15 @@ export function classifyCcRemovals(
     const declared = (sibling: string): boolean =>
       restored?.[sibling] !== undefined && restored[sibling] !== null;
     if (!refusalAppliesBeside(measurement, declared)) continue;
-    const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
-    (isSecret ? secret : keep).push(property);
+    sort(property);
+  }
+  if (!viaCloudControl) return { keep, secret };
+  for (const property of Object.keys(removedFrom)) {
+    if (Object.hasOwn(measured, property)) continue;
+    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    if (!decideCcWriteOnlyRemoval(resourceType, property).refused) continue;
+    sort(property);
   }
   return { keep, secret };
 }
@@ -132,22 +158,38 @@ function mayKeepWarning(
   why: string,
   table: RemovalTable
 ): string {
-  const m = measurementOf(table, resourceType, property);
+  const t = removalText(table, logicalId, resourceType, property, 'declare');
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): AWS may keep the ` +
     `${safe(property)} the reverted update sent, which the restored record lacks: ` +
-    `${m?.cause ?? 'AWS cannot apply the removal'}. ${why}, ` +
+    `${t.cause}. ${why}, ` +
     `so the revert sends the recorded properties. If AWS still holds ${safe(property)}, ` +
-    `no deploy or drift will show it: ` +
-    `${m?.nextStep ?? `declare ${safe(property)} in the template`}.`
+    `no deploy or drift will show it: ${t.nextStep}.`
   );
 }
 
 const SECRET_WHY = 'Its value is a secret reference or masked, which cdkd does not copy';
 
-function measurementOf(table: RemovalTable, resourceType: string, property: string) {
-  return table.get(resourceType)?.[property];
+/** Why the removal cannot be applied and what to do: the #8040 row, else the #8081 ledger's. */
+function removalText(
+  table: RemovalTable,
+  logicalId: string,
+  resourceType: string,
+  property: string,
+  verb: 'keep' | 'declare'
+): { cause: string; nextStep: string } {
+  const m = table.get(resourceType)?.[property];
+  if (m === undefined && ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
+    return ccWriteOnlyRemovalText(logicalId, resourceType, property);
+  }
+  return {
+    cause: m?.cause ?? 'AWS cannot apply the removal',
+    nextStep: m?.nextStep ?? `${verb} ${safe(property)} in the template`,
+  };
 }
+
+/** A write-only value a failed op's revert cannot read back (go-to-k/cdkd#8081). */
+const WRITE_ONLY_WHY = 'Cloud Control never reads a write-only value back';
 
 /** The replay's warning for one kept property. Names no value. */
 export function keptRemovalWarning(
@@ -156,12 +198,12 @@ export function keptRemovalWarning(
   property: string,
   table: RemovalTable = CC_TOP_LEVEL_REMOVALS
 ): string {
-  const m = measurementOf(table, resourceType, property);
+  const t = removalText(table, logicalId, resourceType, property, 'keep');
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
-    `${m?.cause ?? 'AWS cannot apply the removal'}. The restored record holds the value AWS keeps, ` +
+    `${t.cause}. The restored record holds the value AWS keeps, ` +
     `so a deploy of a template without ${safe(property)} is refused. ` +
-    `Instead: ${m?.nextStep ?? `keep ${safe(property)} in the template`}.`
+    `Instead: ${t.nextStep}.`
   );
 }
 
@@ -187,6 +229,8 @@ export function keepRecordedCcRemovals(input: {
   current: ResourceState;
   warn: (message: string) => void;
   table?: RemovalTable;
+  /** The revert goes through Cloud Control: refused write-only removals count (#8081). */
+  viaCloudControl?: boolean;
 }): ResourceState {
   const table = input.table ?? CC_TOP_LEVEL_REMOVALS;
   const currentProps = input.current.properties;
@@ -195,7 +239,8 @@ export function keepRecordedCcRemovals(input: {
     input.restored.properties,
     currentProps,
     table,
-    [input.restored, input.current]
+    [input.restored, input.current],
+    input.viaCloudControl === true
   );
   for (const property of secret) {
     input.warn(mayKeepWarning(input.logicalId, input.resourceType, property, SECRET_WHY, table));
@@ -216,7 +261,8 @@ export function keepRecordedCcRemovals(input: {
  */
 export async function keepLiveCcRemovals(
   provider: ResourceProvider,
-  op: { readonly logicalId: string; readonly resourceType: string },
+  /** `revertVia`: the revert's route; through Cloud Control, write-only removals count (#8081). */
+  op: { readonly logicalId: string; readonly resourceType: string; readonly revertVia?: string },
   physicalId: string,
   restored: ResourceState,
   options: {
@@ -233,18 +279,29 @@ export async function keepLiveCcRemovals(
 ): Promise<ResourceState> {
   const table = options.table ?? CC_TOP_LEVEL_REMOVALS;
   const { logicalId, resourceType } = op;
-  const { keep: candidates, secret } = classifyCcRemovals(
+  const viaCloudControl = op.revertVia !== undefined && op.revertVia !== 'sdk';
+  const classified = classifyCcRemovals(
     resourceType,
     restored.properties,
     options.removedFrom,
     table,
-    [restored, options.current]
+    [restored, options.current],
+    viaCloudControl
   );
   // The readback is plaintext: a secret-shaped attempted value is never read
   // into the record.
-  for (const property of secret) {
+  for (const property of classified.secret) {
     options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
   }
+  // A write-only value is never in the readback, so whether the failed update
+  // applied it is unknown: warned, never sent (#8081).
+  const isWriteOnlyRow = (property: string): boolean =>
+    table.get(resourceType)?.[property] === undefined &&
+    ccWriteOnlyRemovalLedgerOwns(resourceType, property);
+  for (const property of classified.keep.filter(isWriteOnlyRow)) {
+    options.warn(mayKeepWarning(logicalId, resourceType, property, WRITE_ONLY_WHY, table));
+  }
+  const candidates = classified.keep.filter((property) => !isWriteOnlyRow(property));
   if (candidates.length === 0) return restored;
   let live: Record<string, unknown> | undefined;
   try {

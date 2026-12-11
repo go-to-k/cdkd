@@ -1,0 +1,262 @@
+/**
+ * The population of Cloud Control write-only top-level removals
+ * (go-to-k/cdkd#8081): every write-only top-level key of every Cloud Control
+ * type, each decided.
+ *
+ * - The population is derived from committed snapshots, never from the
+ *   ledger: the tier-2 (Cloud Control) types of
+ *   `docs/_generated/provider-coverage.json`, and per type the first segment
+ *   of every write-only path of `WRITE_ONLY_PATHS_SNAPSHOT` (the keys
+ *   `CloudControlProvider.update` strips, a key holding a nested write-only
+ *   member included), minus the top-level create-only and read-only ones.
+ * - Every row is a write-only delete parameter, a measured row of
+ *   `CC_WRITE_ONLY_REMOVALS` or of #8040's `CC_TOP_LEVEL_REMOVALS` (which then
+ *   decides it), or named in {@link BASELINE_FILE} (refused,
+ *   unmeasured), and nothing else is named there. A write-only property a
+ *   snapshot refresh adds fails, naming the exact `<Type>.<Property>`, until
+ *   it is decided.
+ * - Every row is driven through the deploy's finder, which refuses exactly
+ *   the refused ones, and only on a Cloud Control route.
+ * - One ledger per (type, property): no `CC_TOP_LEVEL_REMOVALS` row (#8040)
+ *   is a key this ledger owns.
+ */
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  CC_WRITE_ONLY_REMOVALS,
+  ccWriteOnlyRemovalBlockingReason,
+  ccWriteOnlyRemovalLedgerOwns,
+  decideCcWriteOnlyRemoval,
+  findCcWriteOnlyRemovalRefusals,
+  renderCcWriteOnlyRemovalRefusal,
+} from '../../../src/provisioning/cc-write-only-removals.js';
+import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+
+const ROOT = resolve(__dirname, '../../..');
+const BASELINE_FILE = 'scripts/cc-write-only-removal-refused-baseline.txt';
+
+const readJson = (path: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, unknown>;
+type Paths = Record<string, ReadonlyArray<readonly string[]>>;
+const tier2 = (readJson('docs/_generated/provider-coverage.json')['tier2'] as unknown[]).map((t) =>
+  typeof t === 'string' ? t : (t as { type: string }).type
+);
+const pathSets = (file: string): Paths => readJson(`tests/fixtures/${file}`)['types'] as Paths;
+const createOnly = pathSets('cfn-registry-create-only-paths.json');
+const readOnly = pathSets('cfn-registry-read-only-paths.json');
+const topLevelOnly = (paths: ReadonlyArray<readonly string[]> | undefined): Set<string> =>
+  new Set((paths ?? []).filter((p) => p.length === 1).map((p) => p[0]!));
+
+/** `Type.Property` keys of the population. */
+const population: string[] = [];
+for (const type of tier2) {
+  const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
+  const keys = new Set((WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((p) => p[0]!));
+  for (const key of [...keys].sort()) if (!fixed.has(key)) population.push(`${type}.${key}`);
+}
+const split = (key: string): [string, string] => {
+  const dot = key.lastIndexOf('.');
+  return [key.slice(0, dot), key.slice(dot + 1)];
+};
+
+function parseBaseline(text: string): { keys: Set<string>; body: string[] } {
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const body = lines.filter((line) => !line.startsWith('#'));
+  const keys = new Set<string>();
+  for (const line of body) {
+    const [type, ...props] = line.split(' ');
+    if (!/^[A-Za-z0-9]+(?:::[A-Za-z0-9]+)+$/.test(type ?? '') || props.length === 0) {
+      throw new Error(`${BASELINE_FILE} is malformed: ${line}`);
+    }
+    for (const prop of props) keys.add(`${type}.${prop}`);
+  }
+  return { keys, body };
+}
+const baseline = parseBaseline(readFileSync(join(ROOT, BASELINE_FILE), 'utf8'));
+
+/** The finder's view of one row: an in-place update removing a recorded value. */
+function refusedByFinder(type: string, property: string, viaCloudControl: boolean): boolean {
+  const change: ResourceChange = {
+    logicalId: 'R',
+    resourceType: type,
+    changeType: 'UPDATE',
+    propertyChanges: [
+      { path: property, oldValue: 'v', newValue: undefined, requiresReplacement: false },
+    ],
+  } as ResourceChange;
+  const record = { resourceType: type, physicalId: 'p', properties: { [property]: 'v' } };
+  return (
+    findCcWriteOnlyRemovalRefusals({
+      changes: new Map([['R', change]]),
+      stateResources: { R: record as unknown as ResourceState },
+      routesToCloudControl: () => viaCloudControl,
+    }).length === 1
+  );
+}
+
+describe('Cloud Control write-only removal population (#8081)', () => {
+  it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
+    expect(tier2.length).toBeGreaterThanOrEqual(1500);
+    expect(population.length).toBeGreaterThanOrEqual(550);
+    // The measured instance, and a key holding only a nested write-only member.
+    expect(population).toContain('AWS::Cassandra::Table.ReplicaSpecifications');
+    expect(population).toContain('AWS::Backup::BackupVault.LockConfiguration');
+  });
+
+  it('decides every row: a delete parameter, a measured row, or a refused baseline name', () => {
+    const undecided: string[] = [];
+    const refusedUnmeasured = new Set<string>();
+    for (const key of population) {
+      const [type, property] = split(key);
+      const decision = decideCcWriteOnlyRemoval(type, property);
+      const byTopLevelLedger = CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined;
+      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(!byTopLevelLedger);
+      if (decision.refused && decision.measurement === undefined) refusedUnmeasured.add(key);
+      else if (!decision.refused && decision.why === 'not-owned' && !byTopLevelLedger) {
+        undecided.push(key);
+      }
+    }
+    expect(undecided).toEqual([]);
+    const missing = [...refusedUnmeasured].filter((key) => !baseline.keys.has(key)).sort();
+    const stale = [...baseline.keys].filter((key) => !refusedUnmeasured.has(key)).sort();
+    expect(
+      missing,
+      `Write-only removals cdkd refuses that ${BASELINE_FILE} does not name. Measure each against ` +
+        `CloudFormation and add a row to CC_WRITE_ONLY_REMOVALS ` +
+        `(src/provisioning/cc-write-only-removals.ts), or add it by name to the baseline:`
+    ).toEqual([]);
+    expect(stale, `${BASELINE_FILE} names rows that are decided otherwise or gone:`).toEqual([]);
+    // Most rows are refused; a few are delete parameters or measured.
+    expect(refusedUnmeasured.size).toBeGreaterThanOrEqual(500);
+    expect(population.length - refusedUnmeasured.size).toBeGreaterThanOrEqual(15);
+  });
+
+  it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {
+    const wrong: string[] = [];
+    for (const key of population) {
+      const [type, property] = split(key);
+      const refused = decideCcWriteOnlyRemoval(type, property).refused;
+      if (refusedByFinder(type, property, true) !== refused) wrong.push(`${key} (cc)`);
+      if (refusedByFinder(type, property, false)) wrong.push(`${key} (sdk)`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('holds every measured row inside the population', () => {
+    const rows = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
+      Object.keys(props).map((property) => `${type}.${property}`)
+    );
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    expect(rows.filter((key) => !population.includes(key))).toEqual([]);
+  });
+
+  it('leaves a write-only row #8040 measured to #8040 alone (one ledger per row)', () => {
+    const writeOnlyRows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
+      Object.keys(props)
+        .filter((property) => population.includes(`${type}.${property}`))
+        .map((property) => [type, property] as const)
+    );
+    // #8040 batch 1 measured eight such rows (EC2 LaunchTemplate's three among them).
+    expect(writeOnlyRows.length).toBeGreaterThanOrEqual(8);
+    for (const [type, property] of writeOnlyRows) {
+      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(false);
+      expect(refusedByFinder(type, property, true)).toBe(false);
+    }
+  });
+
+  it('keeps the baseline sorted and one line per type', () => {
+    const byType = new Map<string, string[]>();
+    for (const key of [...baseline.keys].sort()) {
+      const [type, property] = split(key);
+      byType.set(type, [...(byType.get(type) ?? []), property]);
+    }
+    const rendered = [...byType.keys()]
+      .sort()
+      .map((type) => `${type} ${byType.get(type)!.sort().join(' ')}`);
+    expect(baseline.body).toEqual(rendered);
+  });
+});
+
+describe('findCcWriteOnlyRemovalRefusals gates (#8081)', () => {
+  const TYPE = 'AWS::Cassandra::Table';
+  const change = (overrides: Partial<ResourceChange> = {}): ResourceChange =>
+    ({
+      logicalId: 'R',
+      resourceType: TYPE,
+      changeType: 'UPDATE',
+      propertyChanges: [
+        { path: 'ReplicaSpecifications', oldValue: 'v', newValue: undefined, requiresReplacement: false },
+      ],
+      ...overrides,
+    }) as ResourceChange;
+  const record = (overrides: Record<string, unknown> = {}): ResourceState =>
+    ({
+      resourceType: TYPE,
+      physicalId: 'p',
+      properties: { ReplicaSpecifications: [{ Region: 'us-west-2' }] },
+      ...overrides,
+    }) as unknown as ResourceState;
+  const find = (c: ResourceChange, r: ResourceState | undefined, extra = {}) => {
+    const route = vi.fn().mockReturnValue(true);
+    const out = findCcWriteOnlyRemovalRefusals({
+      changes: new Map([['R', c]]),
+      stateResources: r === undefined ? {} : { R: r },
+      routesToCloudControl: route,
+      ...extra,
+    });
+    return { out, route };
+  };
+
+  it('refuses the removal, naming the measured row', () => {
+    const { out, route } = find(change(), record());
+    expect(out).toHaveLength(1);
+    expect(out[0]!.measurement?.evidence).toBe('#8081');
+    expect(route).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a CREATE', change({ changeType: 'CREATE' }), record()],
+    ['no record', change(), undefined],
+    ['a record of another type', change(), record({ resourceType: 'AWS::Other::Type' })],
+    ['an empty recorded value', change(), record({ properties: { ReplicaSpecifications: [] } })],
+    [
+      'a declared value',
+      change({
+        propertyChanges: [
+          { path: 'ReplicaSpecifications', oldValue: 'v', newValue: [], requiresReplacement: false },
+        ],
+      }),
+      record(),
+    ],
+    [
+      'a certain replacement',
+      change({
+        propertyChanges: [
+          ...change().propertyChanges!,
+          { path: 'TableName', oldValue: 'a', newValue: 'b', requiresReplacement: true },
+        ],
+      }),
+      record(),
+    ],
+  ])('does not refuse %s, and asks no route', (_label, c, r) => {
+    const { out, route } = find(c, r);
+    expect(out).toEqual([]);
+    expect(route).not.toHaveBeenCalled();
+  });
+
+  it('does not refuse a --recreate-via-* target', () => {
+    expect(find(change(), record(), { recreateTargetIds: new Set(['R']) }).out).toEqual([]);
+  });
+
+  it('renders names, never values', () => {
+    const { out } = find(change(), record());
+    const text = renderCcWriteOnlyRemovalRefusal(out, 'S');
+    expect(text).toContain('Refusing to deploy S: a write-only property removal cannot be applied.');
+    expect(text).not.toContain('us-west-2');
+    expect(ccWriteOnlyRemovalBlockingReason(out[0]!)).toContain('before any AWS call');
+  });
+});

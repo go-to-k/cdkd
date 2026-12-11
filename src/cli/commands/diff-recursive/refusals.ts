@@ -1,6 +1,7 @@
 import { displayIdent } from '../../../utils/display-safe.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
+import type { CreateRouteOf } from '../../../deployment/deploy-engine/update-policy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import {
   findActionableSdkUnwired,
@@ -22,6 +23,10 @@ import {
   ccTopLevelRemovalBlockingReason,
   findCcTopLevelRemovalRefusals,
 } from '../../../provisioning/cc-top-level-removals.js';
+import {
+  ccWriteOnlyRemovalBlockingReason,
+  findCcWriteOnlyRemovalRefusals,
+} from '../../../provisioning/cc-write-only-removals.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
 import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -310,7 +315,9 @@ export const EMPTY_ALLOW_SET: ReadonlySet<string> = new Set();
 export function previewTypeAndServiceTokenRefusals(
   changes: Map<string, ResourceChange>,
   stateResources: Record<string, ResourceState>,
-  maskForLog: MaskerFn
+  maskForLog: MaskerFn,
+  /** The deploy's route decision; without it no write-only row is previewed. */
+  createRouteOf?: CreateRouteOf
 ): { blocking: string[]; warnings: string[] } {
   const blocking = findNestedStackTypeChanges({ changes, stateResources }).map(
     nestedStackTypeChangeReason
@@ -326,6 +333,30 @@ export function previewTypeAndServiceTokenRefusals(
       ccTopLevelRemovalBlockingReason
     )
   );
+  // go-to-k/cdkd#8081: the deploy's plan-time refusal of a write-only removal
+  // Cloud Control cannot send. No flag lifts it, so it blocks.
+  // The in-place update's route, the record's sticky `provisionedBy` included
+  // (the registry's `getProviderFor` reads it; `CreateRouteOf` does not name it).
+  if (createRouteOf !== undefined) {
+    const routesToCloudControl = (
+      _logicalId: string,
+      change: ResourceChange,
+      record: ResourceState
+    ): boolean => {
+      const input = {
+        resourceType: change.resourceType,
+        properties: change.desiredProperties ?? {},
+        previousProperties: record.properties,
+        provisionedBy: record.provisionedBy,
+      };
+      return createRouteOf(input).provisionedBy !== 'sdk';
+    };
+    blocking.push(
+      ...findCcWriteOnlyRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
+        ccWriteOnlyRemovalBlockingReason
+      )
+    );
+  }
   return { blocking, warnings: serviceTokens.deferred.map(deferredServiceTokenWarning) };
 }
 
