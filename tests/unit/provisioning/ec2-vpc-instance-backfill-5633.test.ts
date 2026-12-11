@@ -61,6 +61,10 @@ import {
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { attributesAfterUpdate } from '../../../src/deployment/recorded-identity-attributes.js';
+import {
+  prepareRemovalForUpdate,
+  withoutInjectedRemovals,
+} from '../../../src/provisioning/update-removal.js';
 
 function sent<T>(ctor: new (...a: never[]) => T): Array<Record<string, unknown>> {
   return mockSend.mock.calls
@@ -294,20 +298,62 @@ describe('AWS::EC2::Instance backfill (#5630)', () => {
     expect(sent(ModifyInstanceAttributeCommand)).toHaveLength(0);
   });
 
-  it('refuses a removed InstanceInitiatedShutdownBehavior before any call, as CloudFormation fails it', async () => {
+  // go-to-k/cdkd#8006: a removal resets to `stop`, EC2's default, on the
+  // running instance (CloudFormation fails it; the reset is well defined).
+  it('resets a removed InstanceInitiatedShutdownBehavior to stop (direct call)', async () => {
     const provider = new EC2Provider();
-    const error = await provider
-      .update('Inst', 'i-new', 'AWS::EC2::Instance', BASE, {
-        ...BASE,
-        InstanceInitiatedShutdownBehavior: 'terminate',
-      })
-      .catch((e: unknown) => e);
-    expect(String(error)).toMatch(/InstanceInitiatedShutdownBehavior was removed from the template/);
-    expect(isRefusedBeforeApplying(error, 'Inst')).toBe(true);
+    await provider.update('Inst', 'i-new', 'AWS::EC2::Instance', BASE, {
+      ...BASE,
+      InstanceInitiatedShutdownBehavior: 'terminate',
+    });
+    expect(sent(ModifyInstanceAttributeCommand)).toEqual([
+      { InstanceId: 'i-new', InstanceInitiatedShutdownBehavior: { Value: 'stop' } },
+    ]);
+  });
+
+  it('resets a removed InstanceInitiatedShutdownBehavior to stop (caller-injected bag) and records no value', async () => {
+    const provider = new EC2Provider();
+    const previous = { ...BASE, InstanceInitiatedShutdownBehavior: 'terminate' };
+    const prep = prepareRemovalForUpdate(provider, 'AWS::EC2::Instance', { ...BASE }, previous);
+    expect(prep.injected).toEqual(['InstanceInitiatedShutdownBehavior']);
+    const result = await provider.update(
+      'Inst',
+      'i-new',
+      'AWS::EC2::Instance',
+      prep.properties,
+      previous,
+      prep.context
+    );
+    expect(sent(ModifyInstanceAttributeCommand)).toEqual([
+      { InstanceId: 'i-new', InstanceInitiatedShutdownBehavior: { Value: 'stop' } },
+    ]);
+    const recorded = withoutInjectedRemovals(result, prep.injected).effectiveProperties;
+    expect(recorded?.['InstanceInitiatedShutdownBehavior']).toBeUndefined();
+  });
+
+  it('sends nothing for a removed InstanceInitiatedShutdownBehavior that was already stop', async () => {
+    const provider = new EC2Provider();
+    await provider.update('Inst', 'i-new', 'AWS::EC2::Instance', BASE, {
+      ...BASE,
+      InstanceInitiatedShutdownBehavior: 'stop',
+    });
     expect(sent(ModifyInstanceAttributeCommand)).toHaveLength(0);
   });
 
-  it('a rollback replay of the removal warns and keeps the live value', async () => {
+  it('a rollback replay of the removal resets it to stop too', async () => {
+    const provider = new EC2Provider();
+    const attempted = { ...BASE, InstanceInitiatedShutdownBehavior: 'terminate' };
+    const prep = prepareRemovalForUpdate(provider, 'AWS::EC2::Instance', { ...BASE }, attempted);
+    await provider.update('Inst', 'i-new', 'AWS::EC2::Instance', prep.properties, attempted, {
+      ...prep.context,
+      replayingState: true,
+    });
+    expect(sent(ModifyInstanceAttributeCommand)).toEqual([
+      { InstanceId: 'i-new', InstanceInitiatedShutdownBehavior: { Value: 'stop' } },
+    ]);
+  });
+
+  it('drift --revert (empty removedProperties) sends nothing for a key the desired bag lacks', async () => {
     const provider = new EC2Provider();
     await provider.update(
       'Inst',
@@ -315,12 +361,9 @@ describe('AWS::EC2::Instance backfill (#5630)', () => {
       'AWS::EC2::Instance',
       BASE,
       { ...BASE, InstanceInitiatedShutdownBehavior: 'terminate' },
-      { removedProperties: new Set(['InstanceInitiatedShutdownBehavior']), replayingState: true }
+      { removedProperties: new Set(), desiredFromAwsReadback: true }
     );
     expect(sent(ModifyInstanceAttributeCommand)).toHaveLength(0);
-    expect(warn.mock.calls.flat().join('\n')).toMatch(
-      /does not declare InstanceInitiatedShutdownBehavior/
-    );
   });
 
   it('reads back CpuOptions / HibernationOptions, and the shutdown behavior only when declared', async () => {

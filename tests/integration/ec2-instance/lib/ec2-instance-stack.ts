@@ -78,10 +78,14 @@ import * as iam from 'aws-cdk-lib/aws-iam';
  * issuecomment-6281778130). CDKD_TEST_REMOVAL=true drops MetadataOptions /
  * Monitoring / CreditSpecification: CloudFormation turns a removed Monitoring
  * off and keeps the other two. CDKD_TEST_DAT selects DisableApiTermination:
- * unset keeps `true`; `remove` drops it (CloudFormation fails that update, so
- * cdkd refuses it) and adds a marker tag that must NOT land; `false` declares
- * it explicitly off, which both apply. EbsOptimized stays declared (a removal
- * fails in CloudFormation); Phase 1h turns it off in place (go-to-k/cdkd#7023).
+ * unset keeps `true`; `remove` drops it, and with it
+ * InstanceInitiatedShutdownBehavior and PrivateDnsNameOptions'
+ * EnableResourceNameDnsARecord (go-to-k/cdkd#8006: cdkd resets each to EC2's
+ * default, `false` / `stop` / `false`, although CloudFormation fails the
+ * update), and adds a marker tag that lands in the same update; `false`
+ * declares it explicitly off, which both apply. EbsOptimized stays declared
+ * (its removal stays refused: the default depends on the instance type and
+ * needs a stop); Phase 1h turns it off in place (go-to-k/cdkd#7023).
  */
 export class Ec2InstanceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -184,9 +188,12 @@ export class Ec2InstanceStack extends cdk.Stack {
       ...(isUpdate5446 ? { userData: cdk.Fn.base64('#!/bin/bash\necho cdkd-5446\n') } : {}),
       // Issue #5630: `terminate` (non-default) rides RunInstances; Phase 1h
       // changes it to `stop` in place (ModifyInstanceAttribute), as
-      // CloudFormation does with no interruption (measured, us-east-1). It
-      // stays declared in every phase: CloudFormation fails a removal.
-      instanceInitiatedShutdownBehavior: isUpdate5446 ? 'stop' : 'terminate',
+      // CloudFormation does with no interruption (measured, us-east-1).
+      // go-to-k/cdkd#8006: CDKD_TEST_DAT=remove drops it, which resets it to
+      // `stop` (Phase 1e).
+      ...(datMode === 'remove'
+        ? {}
+        : { instanceInitiatedShutdownBehavior: isUpdate5446 ? 'stop' : 'terminate' }),
       // Issue #5630 (second slice). SourceDestCheck=false is the non-default
       // value; Phase 1h removes it, which CloudFormation resets to true in
       // place. PrivateIpAddress / PlacementGroupName / Tenancy are replacing
@@ -198,11 +205,14 @@ export class Ec2InstanceStack extends cdk.Stack {
       privateIpAddress: '10.0.0.200',
       placementGroupName: placementGroup.ref,
       tenancy: 'default',
-      // Issue #5630 (third slice): both members stay declared in every phase
-      // (CloudFormation fails an update removing one). No AAAA flag: the
-      // subnet is IPv4-only.
+      // Issue #5630 (third slice). HostnameType stays declared in every phase
+      // (a removal is refused: resetting it needs a stop). go-to-k/cdkd#8006:
+      // CDKD_TEST_DAT=remove drops the A-record flag, which resets it to
+      // false (Phase 1e). No AAAA flag: the subnet is IPv4-only.
       privateDnsNameOptions: !isUpdate5446
-        ? { hostnameType: 'resource-name', enableResourceNameDnsARecord: true }
+        ? datMode === 'remove'
+          ? { hostnameType: 'resource-name' }
+          : { hostnameType: 'resource-name', enableResourceNameDnsARecord: true }
         : dnsMode === 'hostname'
           ? { hostnameType: 'resource-name', enableResourceNameDnsARecord: true }
           : dnsMode === 'flag'
@@ -216,7 +226,7 @@ export class Ec2InstanceStack extends cdk.Stack {
       // The removal phases (issue #1160) drop the properties below that
       // update() modifies in place; see the class doc.
       ...(datMode === 'remove'
-        ? { tags: [{ key: 'Cdkd1160Refused', value: 'must-not-land' }] }
+        ? { tags: [{ key: 'Cdkd8006Reset', value: 'lands' }] }
         : { disableApiTermination: datMode !== 'false' }),
       ...(isRemoval
         ? {}
@@ -250,8 +260,8 @@ export class Ec2InstanceStack extends cdk.Stack {
           }),
       // Dedicated EBS throughput. go-to-k/cdkd#7023: Phase 1h turns it off in
       // place, sharing the InstanceType stop (CloudFormation stops and starts
-      // the instance, measured); it stays declared, as CloudFormation fails a
-      // removal.
+      // the instance, measured); it stays declared, as a removal is refused
+      // (go-to-k/cdkd#8006: type-dependent default, needs a stop).
       ebsOptimized: !isUpdate5446,
     });
 

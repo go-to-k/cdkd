@@ -569,6 +569,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'BlockDeviceMappings.*.Ebs': '#7683',
     'CreditSpecification': '#7683',
     'MetadataOptions': '#7683',
+    'PrivateDnsNameOptions': '#8006',
     'SsmAssociations.*': '#7683',
   },
   'AWS::EC2::NetworkAclEntry': {

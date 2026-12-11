@@ -290,7 +290,9 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::EC2::Instance': {
+    DisableApiTermination: '#8006',
     IamInstanceProfile: '#7538',
+    InstanceInitiatedShutdownBehavior: '#8006',
     Monitoring: '#7538',
     SecurityGroupIds: '#7538',
     SourceDestCheck: '#7538',

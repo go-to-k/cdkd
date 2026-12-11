@@ -52,9 +52,10 @@
 #
 # Phases 1d-1g are the issue #1160 removal arms: Monitoring removed is turned
 # off and MetadataOptions / CreditSpecification removed are kept (1d); a
-# removed DisableApiTermination is REFUSED before any call (1e); an explicit
-# `false` is applied (1f), and `true` again (1g, for the destroy arm). See the
-# phases' comment.
+# removed DisableApiTermination, InstanceInitiatedShutdownBehavior and
+# PrivateDnsNameOptions A-record flag reset to EC2's defaults in place (1e,
+# go-to-k/cdkd#8006); an explicit `false` is applied (1f), and `true` again
+# (1g, for the destroy arm). See the phases' comment.
 #
 # Also the issue #5445 arm: the #1281 instance declares a /dev/sdf gp3 data
 # volume Encrypted with a fixture-owned CMK and 3500 IOPS; DescribeVolumes must
@@ -1621,7 +1622,8 @@ echo "    OK: isSameResource and the settle's delete for VPC / Subnet / Security
 # CloudFormation A/B (go-to-k/cdkd#1160 issuecomment-6281778130): a removed
 # Monitoring is turned OFF; a removed MetadataOptions / CreditSpecification is
 # KEPT; a removed DisableApiTermination FAILS the whole update (from true or
-# false), while an explicit true <-> false change is applied.
+# false), while an explicit true <-> false change is applied. cdkd resets a
+# removed DisableApiTermination to false instead (go-to-k/cdkd#8006, Phase 1e).
 #
 # Reads poll: `describe-instance-attribute disableApiTermination` returns a
 # change only 1.5 to 2 minutes later, so every changed read waits up to 3 min.
@@ -1651,7 +1653,7 @@ removal_deploy() {
     exit 1
   fi
   if [ "${want}" = fail ] && [ "${rc}" -eq 0 ]; then
-    echo "FAIL: issue #1160 -- the deploy with $* succeeded; removing DisableApiTermination must be refused, as CloudFormation fails that update" >&2
+    echo "FAIL: issue #1160 -- the deploy with $* succeeded; it must be refused" >&2
     exit 1
   fi
 }
@@ -1723,36 +1725,66 @@ if [ "${RM_CPU_CREDITS}" != "standard" ]; then
 fi
 echo "    OK: removed MetadataOptions / CreditSpecification kept (hop limit 3 / standard) (issue #1160)"
 
-# Phase 1e: DisableApiTermination removed, plus a marker tag in the SAME
-# update. CloudFormation fails the whole update, so cdkd refuses it before any
-# AWS call: the tag must not land and protection must stay on. Before #1160
-# this deploy succeeded (the removal sent nothing) and the tag landed.
-echo "==> Phase 1e: removing DisableApiTermination is refused (issue #1160)"
-removal_deploy P1E_OUTPUT fail CDKD_TEST_REMOVAL=true CDKD_TEST_DAT=remove
-if ! grep -qF "DisableApiTermination was removed from the template, and CloudFormation fails that update for an existing instance" <<<"${P1E_OUTPUT}"; then
-  echo "FAIL: issue #1160 -- the refused deploy did not print the DisableApiTermination refusal" >&2
+# Phase 1e (go-to-k/cdkd#8006): DisableApiTermination,
+# InstanceInitiatedShutdownBehavior and PrivateDnsNameOptions'
+# EnableResourceNameDnsARecord removed, plus a marker tag in the SAME update.
+# CloudFormation fails this update ("No attributes specified"); cdkd resets
+# each to EC2's default on the running instance (false / stop / false), and
+# the tag lands. Before #8006 the deploy was refused before any call.
+read_shutdown() {
+  aws ec2 describe-instance-attribute --instance-id "${INSTANCE_ID}" --attribute instanceInitiatedShutdownBehavior \
+    --region "${REGION}" --query 'InstanceInitiatedShutdownBehavior.Value' --output text
+}
+read_dns_a() {
+  aws ec2 describe-instances --instance-ids "${INSTANCE_ID}" --region "${REGION}" \
+    --query 'Reservations[0].Instances[0].PrivateDnsNameOptions.EnableResourceNameDnsARecord' --output text
+}
+echo "==> Phase 1e: removing DisableApiTermination / shutdown behavior / DNS A flag resets them (go-to-k/cdkd#8006)"
+P1E_PRE_SHUTDOWN=$(read_shutdown)
+P1E_PRE_DNS_A=$(read_dns_a)
+if [ "${P1E_PRE_SHUTDOWN}" != "terminate" ] || [ "${P1E_PRE_DNS_A}" != "True" ]; then
+  echo "FAIL: go-to-k/cdkd#8006 -- premise: shutdown behavior '${P1E_PRE_SHUTDOWN}' (want terminate), A-record flag '${P1E_PRE_DNS_A}' (want True) before the removal" >&2
   exit 1
 fi
+removal_deploy P1E_OUTPUT ok CDKD_TEST_REMOVAL=true CDKD_TEST_DAT=remove
+P1E_INSTANCE_ID=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -r '.outputs.InstanceId // ""')
+if [ "${P1E_INSTANCE_ID}" != "${INSTANCE_ID}" ]; then
+  echo "FAIL: go-to-k/cdkd#8006 -- the removal replaced the instance ('${INSTANCE_ID}' -> '${P1E_INSTANCE_ID}'); these reset in place" >&2
+  exit 1
+fi
+poll_until "termination protection after a removed DisableApiTermination" "False" read_dat
+poll_until "shutdown behavior after a removed InstanceInitiatedShutdownBehavior" "stop" read_shutdown
+poll_until "A-record flag after a removed EnableResourceNameDnsARecord" "False" read_dns_a
 P1E_TAG=$(aws ec2 describe-tags --region "${REGION}" \
-  --filters "Name=resource-id,Values=${INSTANCE_ID}" "Name=key,Values=Cdkd1160Refused" \
+  --filters "Name=resource-id,Values=${INSTANCE_ID}" "Name=key,Values=Cdkd8006Reset" \
   --query 'length(Tags)' --output text)
-if [ "${P1E_TAG}" != "0" ]; then
-  echo "FAIL: issue #1160 -- the refused update still applied its tag change (Cdkd1160Refused count ${P1E_TAG}); the refusal must come before any call" >&2
+if [ "${P1E_TAG}" != "1" ]; then
+  echo "FAIL: go-to-k/cdkd#8006 -- the marker tag of the same update did not land (Cdkd8006Reset count ${P1E_TAG})" >&2
   exit 1
 fi
-P1E_DAT=$(read_dat)
-if [ "${P1E_DAT}" != "True" ]; then
-  echo "FAIL: issue #1160 -- termination protection is '${P1E_DAT}' after the refused removal; it must stay True" >&2
+# The template no longer declares them, so state must not either (an injected
+# reset value recorded in state would read as removed again on every deploy).
+if [ -n "$(recorded_props)" ]; then
+  echo "FAIL: go-to-k/cdkd#8006 -- state still records '$(recorded_props)' after the removal" >&2
   exit 1
 fi
-if [ "$(recorded_props)" != "DisableApiTermination" ]; then
-  echo "FAIL: issue #1160 -- the refused deploy changed the state record's DisableApiTermination entry" >&2
+P1E_RECORDED_SHUTDOWN=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+  | jq -r --arg id "${INSTANCE_ID}" '[.resources | to_entries[] | select(.value.physicalId == $id) | .value.properties.InstanceInitiatedShutdownBehavior // empty] | join(",")')
+if [ -n "${P1E_RECORDED_SHUTDOWN}" ]; then
+  echo "FAIL: go-to-k/cdkd#8006 -- state records InstanceInitiatedShutdownBehavior '${P1E_RECORDED_SHUTDOWN}' the template no longer declares" >&2
   exit 1
 fi
-echo "    OK: removal refused before any call: no tag, protection still True, state unchanged (issue #1160)"
+# The same template again: nothing recorded the injected defaults, so the
+# diff must be empty (a recorded reset would read as removed again).
+removal_deploy P1E_AGAIN_OUTPUT ok CDKD_TEST_REMOVAL=true CDKD_TEST_DAT=remove
+if ! grep -qF "No changes detected" <<<"${P1E_AGAIN_OUTPUT}"; then
+  echo "FAIL: go-to-k/cdkd#8006 -- redeploying the Phase 1e template was not a no-op (output above)" >&2
+  exit 1
+fi
+echo "    OK: reset in place: protection False, shutdown stop, A-record flag False, tag landed, state declares none, redeploy is a no-op (go-to-k/cdkd#8006)"
 
-# Phase 1f: the remedy the refusal names -- declare it false. Applied, as in
-# CloudFormation; destroy then needs no flip (it still passes the flag).
+# Phase 1f: declare it false explicitly (already false after 1e, so a no-op
+# for it), with the shutdown behavior and the A-record flag declared again.
 echo "==> Phase 1f: DisableApiTermination declared false (issue #1160)"
 removal_deploy P1F_OUTPUT ok CDKD_TEST_REMOVAL=true CDKD_TEST_DAT=false
 poll_until "termination protection after DisableApiTermination: false" "False" read_dat

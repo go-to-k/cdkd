@@ -17,10 +17,13 @@ import type { EC2Provider } from '../ec2-provider.js';
  * start window an InstanceType change takes; `prepareInstanceMemberUpdates`
  * drops it when the instance already has the value.
  *
- * true -> false and false -> true are in place too. A REMOVAL fails the
- * CloudFormation update ("No attributes specified", measured the same day), so
- * a forward update refuses it before any call, as `InstanceType`'s; a rollback
- * revert keeps the live value and warns.
+ * true -> false and false -> true are in place too. A REMOVAL is refused
+ * before any call, as `InstanceType`'s is: EC2's default depends on the
+ * instance type (`true` for an EBS-optimized-by-default type, `false`
+ * otherwise), and resetting it needs a stop and a start the template did not
+ * ask for. CloudFormation fails it too ("No attributes specified", from
+ * `true` and from `false`, go-to-k/cdkd#8006). A rollback revert keeps the
+ * live value and warns.
  *
  * cfn-verdict: ec2-instance-ebs-optimized-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
@@ -54,7 +57,7 @@ export function planInstanceEbsOptimized(
     // cfn-verdict: ec2-instance-ebs-optimized-removal (dated in scripts/cfn-verdicts.ts, #8006)
     throw refusedBeforeApplying(
       new ProvisioningError(
-        safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template, and CloudFormation fails that update for an existing instance. Keep it declared (set it to false to turn EBS optimization off). The instance was not updated.`,
+        safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template; its default depends on the instance type, and changing it needs the instance stopped. Keep it declared (set it to false to turn EBS optimization off). The instance was not updated.`,
         resourceType,
         logicalId,
         physicalId

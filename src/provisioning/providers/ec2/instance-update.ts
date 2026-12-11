@@ -76,15 +76,6 @@ export async function updateInstance(
   this.logger.debug(`Updating EC2 Instance ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // Issue #1160: before any call too, so a refusal applies nothing.
-  this.guardTerminationProtectionRemoval(
-    logicalId,
-    physicalId,
-    resourceType,
-    properties,
-    previousProperties,
-    context
-  );
   // go-to-k/cdkd#7946: a Monitoring / CreditSpecification it cannot read.
   this.guardInPlaceMemberShapes(logicalId, physicalId, resourceType, properties, context);
   // Issue #5446: decided (and every refusal raised) before any mutating
@@ -193,8 +184,9 @@ export async function updateInstance(
  * from `removalDefaults`. It KEEPS a removed `MetadataOptions` and a removed
  * `CreditSpecification` (`HttpTokens: required` / hop limit 3 and
  * `CPUCredits: standard` stayed), so a removed one sends nothing. A removed
- * `DisableApiTermination` never reaches this method: see
- * `guardTerminationProtectionRemoval`. go-to-k/cdkd#7132: the Monitoring and
+ * `DisableApiTermination` arrives as the `false` from `removalDefaults`
+ * (go-to-k/cdkd#8006), sent only when the previous template had `true`.
+ * go-to-k/cdkd#7132: the Monitoring and
  * MetadataOptions calls answer `pending`, so each waits for its settled state.
  */
 export async function updateInstanceSecurityProps(
@@ -280,8 +272,8 @@ export async function updateInstanceSecurityProps(
  *  - `InstanceType`, `UserData`: in place with a stop and a start (same
  *    instance, new launch time). A removed `UserData` clears it, also with
  *    a stop and start. A removed `InstanceType` FAILS the update ("No
- *    attributes specified"), so it is refused here, as
- *    `guardTerminationProtectionRemoval` refuses its sibling.
+ *    attributes specified"), so it is refused here: its default is no
+ *    single value.
  *  - `IamInstanceProfile`: in place, no interruption; removed, the profile
  *    is disassociated.
  *  - `SecurityGroupIds` with a `SubnetId`: in place, no interruption; removed,
@@ -292,8 +284,9 @@ export async function updateInstanceSecurityProps(
  *    `DeleteOnTermination` FAILS the update (go-to-k/cdkd#7905), so it is
  *    refused; see `planDeleteOnTerminationFlips`.
  *  - `InstanceInitiatedShutdownBehavior` (go-to-k/cdkd#5630, measured
- *    2026-11-04): in place, no interruption; a removal FAILS the update, so
- *    it is refused here.
+ *    2026-11-04): in place, no interruption. A removal resets it to `stop`,
+ *    the `removalDefaults` value (go-to-k/cdkd#8006), although
+ *    CloudFormation's own update errors on it.
  *  - `SourceDestCheck` (go-to-k/cdkd#5630, measured 2026-11-04): in place,
  *    no interruption; a removal sets it back to `true`.
  *  - `PlacementGroupName`, `PrivateIpAddress` (go-to-k/cdkd#5630): any
@@ -326,7 +319,8 @@ export async function updateInstanceSecurityProps(
  *    unmeasured): a stop and a start, as CloudFormation documents; see
  *    `planInstanceStoppedMembers`.
  *  - `EbsOptimized` (go-to-k/cdkd#7023, measured 2026-11-26): in place with a
- *    stop and a start; a removal FAILS the update, so it is refused here. See
+ *    stop and a start; a removal is refused here (its default depends on the
+ *    instance type, and resetting it needs a stop). See
  *    `planInstanceEbsOptimized`.
  *
  * A member is CHANGED per the engine's `changedProperties` when it is set
@@ -534,34 +528,20 @@ export function planInstanceMemberUpdates(
     standInSkips
   );
 
-  // InstanceInitiatedShutdownBehavior (go-to-k/cdkd#5630): CloudFormation
-  // changes it in place with no interruption, both ways, and FAILS an update
-  // that removes it ("No attributes specified"; measured us-east-1,
-  // 2026-11-04, a t3.nano), so a removal is refused as InstanceType's is.
-  // cfn-verdict: ec2-instance-shutdown-behavior-removal (dated in scripts/cfn-verdicts.ts, #8006)
-  if (changed('InstanceInitiatedShutdownBehavior', (a, b) => a === b)) {
-    if (properties['InstanceInitiatedShutdownBehavior'] === undefined) {
-      if (context?.replayingState === true) {
-        this.logger.warn(
-          safeMsg`${logicalId} (${resourceType}): the state being restored does not declare InstanceInitiatedShutdownBehavior; the rollback leaves it at its current AWS value.`
-        );
-      } else {
-        throw refusedBeforeApplying(
-          new ProvisioningError(
-            safeMsg`${logicalId} (${resourceType}): InstanceInitiatedShutdownBehavior was removed from the template, and CloudFormation fails that update for an existing instance. Keep it declared (set it to stop, the default, to leave the behavior at AWS's default). The instance was not updated.`,
-            resourceType,
-            logicalId,
-            physicalId
-          )
-        );
-      }
-    } else if (!standInSkips('InstanceInitiatedShutdownBehavior')) {
-      plan.shutdownBehavior = requireConfigString(
-        properties['InstanceInitiatedShutdownBehavior'],
-        '',
-        'AWS::EC2::Instance InstanceInitiatedShutdownBehavior'
-      );
-    }
+  // InstanceInitiatedShutdownBehavior (go-to-k/cdkd#5630): changed in place
+  // with no interruption, both ways. A removal arrives as the `stop` from
+  // `removalDefaults` (go-to-k/cdkd#8006: EC2's default, set on a running
+  // instance, measured 2026-12-10); a removal handed over without it (a
+  // caller-set `removedProperties` with nothing injected) means the same.
+  if (
+    changed('InstanceInitiatedShutdownBehavior', (a, b) => a === b) &&
+    !standInSkips('InstanceInitiatedShutdownBehavior')
+  ) {
+    plan.shutdownBehavior = requireConfigString(
+      properties['InstanceInitiatedShutdownBehavior'] ?? 'stop',
+      '',
+      'AWS::EC2::Instance InstanceInitiatedShutdownBehavior'
+    );
   }
 
   // SourceDestCheck (go-to-k/cdkd#5630): CloudFormation changes it in place

@@ -370,11 +370,24 @@ export class EC2Provider implements ResourceProvider {
     // go-to-k/cdkd#5630: a CloudFormation update that removes `SourceDestCheck`
     // sets it back to `true`, the EC2 default, in place (measured us-east-1,
     // 2026-11-04, a t3.nano: `false` -> removed read back `true`, same instance).
+    //
+    // go-to-k/cdkd#8006: a removed `DisableApiTermination` resets to `false`
+    // and a removed `InstanceInitiatedShutdownBehavior` to `stop`, EC2's
+    // documented defaults. Both change on a running instance through
+    // ModifyInstanceAttribute (measured 2026-12-10). CloudFormation's own
+    // update errors on either removal ("No attributes specified"); the reset
+    // is well defined, so cdkd applies it. Each is diffed against the previous
+    // template, so a removed value that already held its default sends nothing.
+    // A rollback revert gets the same reset: the record it restores lacked
+    // the property, so the instance ran with the default before the failed
+    // deploy set it.
     [
       'AWS::EC2::Instance',
       new Map<string, unknown>([
         ['Monitoring', false],
         ['SourceDestCheck', true],
+        ['DisableApiTermination', false],
+        ['InstanceInitiatedShutdownBehavior', 'stop'],
       ]),
     ],
   ]);
