@@ -220,6 +220,8 @@ export async function keepLiveCcRemovals(
     /** The op's masker: a readback it would change is never copied. */
     mask?: (text: string) => string;
     warn: (message: string) => void;
+    /** Receives each property copied from the readback ({@link refuseKeptPlaintextSecrets}). */
+    held?: string[];
     table?: RemovalTable;
   }
 ): Promise<ResourceState> {
@@ -248,7 +250,8 @@ export async function keepLiveCcRemovals(
       'kept-removal readback',
       { silent: true }
     );
-    live = read === RESOURCE_NOT_FOUND ? undefined : read;
+    // A provider answering `null` is unanswered too.
+    live = read === RESOURCE_NOT_FOUND || read == null ? undefined : read;
   } catch {
     // Unanswered, as an absent reader is: warned below, never sent.
     live = undefined;
@@ -283,6 +286,29 @@ export async function keepLiveCcRemovals(
     held.push(property);
     options.warn(keptRemovalWarning(logicalId, resourceType, property, table));
   }
+  options.held?.push(...held);
   if (held.length === 0) return restored;
   return withProperties(restored, new Map(held.map((p) => [p, live[p]])));
+}
+
+/**
+ * The keep's mask gate runs before the op's resolution fills its masker, so a
+ * readback that is plaintext of a secret only that resolution names passes it.
+ * Asked again once the masker is full: such a kept value fails the op rather
+ * than reaching the provider call or the record.
+ */
+export function refuseKeptPlaintextSecrets(
+  desired: Record<string, unknown> | undefined,
+  held: readonly string[],
+  mask: (text: string) => string,
+  logicalId: string
+): void {
+  for (const property of held) {
+    const text = JSON.stringify(desired?.[property]) ?? '';
+    if (mask(text) === text) continue;
+    throw new Error(
+      `Rollback refused for ${logicalId}: the value AWS holds for ${property} is a secret, ` +
+        `which cdkd does not copy into the record. Set ${property} in the template and deploy again.`
+    );
+  }
 }

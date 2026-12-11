@@ -57,7 +57,7 @@ import {
 } from './messages.js';
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
-import { keepLiveCcRemovals } from './replay-cc-removal-keep.js';
+import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
@@ -661,8 +661,9 @@ export async function replayFailedOperationsUnbound(
           });
           // go-to-k/cdkd#8039: a removal AWS cannot apply is not sent (`replay-cc-removal-keep.ts`).
           const keptWarnings: string[] = []; // logged once nothing below refused
+          const kept: string[] = []; // asked again once the masker is full
           prev = await keepLiveCcRemovals(provider, op, current.physicalId, prev, {
-            ...{ removedFrom: attemptedBag ?? current.properties, current, mask },
+            ...{ removedFrom: attemptedBag ?? current.properties, current, mask, held: kept },
             warn: (message) => keptWarnings.push(message),
           });
           // Previous side of the diff = the ATTEMPTED properties (what the
@@ -696,7 +697,6 @@ export async function replayFailedOperationsUnbound(
           // Issue #2274: the `--revert-failed` twin of the `revert` arm's
           // refusal. Desired side only, same reason.
           refuseMaskedReplayBaseline(desiredProps, op.logicalId, noEcho.inert);
-          for (const message of keptWarnings) logger.warn(mask(message));
           const resolvedPrevious = noEcho.onPreviousSide(
             await resolveReplayProps(
               attemptedBag ?? current.properties,
@@ -749,6 +749,8 @@ export async function replayFailedOperationsUnbound(
             logicalId: op.logicalId,
             physicalIds: [current.physicalId, op.physicalId],
           });
+          refuseKeptPlaintextSecrets(desiredProps, kept, mask, op.logicalId);
+          for (const message of keptWarnings) logger.warn(mask(message));
           // go-to-k/cdkd#4225, the `revert` arm's twin.
           const revertFailedClaimed = inlinePolicyWriters.claimedFor(
             op.resourceType,

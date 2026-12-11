@@ -23,6 +23,7 @@ import {
   keepLiveCcRemovals,
   keepRecordedCcRemovals,
   keptRemovalWarning,
+  refuseKeptPlaintextSecrets,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
@@ -256,6 +257,43 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     expect(out).toBe(restored);
     expect(warns.join('\n')).toContain(`AWS may keep the ${property}`);
     expect(warns.join('\n')).not.toContain(SG_LIVE);
+  });
+
+  it('a provider answering null is unanswered: warned, nothing copied', async () => {
+    const warns: string[] = [];
+    const held: string[] = [];
+    const restored = res(type, { VpcIdentifier: 'vpc-1' });
+    const out = await keepLiveCcRemovals(
+      { readCurrentState: async () => null } as never,
+      { logicalId: 'Assoc', resourceType: type },
+      restored.physicalId,
+      restored,
+      { removedFrom: { [property]: [SG_FORWARD] }, warn: (m) => warns.push(m), held }
+    );
+    expect(out).toBe(restored);
+    expect(held).toEqual([]);
+    expect(warns.join('\n')).toContain('could not be read back');
+  });
+
+  it('a kept value the full masker changes fails the op (masker filled after the keep)', async () => {
+    const held: string[] = [];
+    const restored = res(type, { VpcIdentifier: 'vpc-1' });
+    const out = await keepLiveCcRemovals(
+      { readCurrentState: async () => ({ [property]: [SG_LIVE] }) } as never,
+      { logicalId: 'Assoc', resourceType: type },
+      restored.physicalId,
+      restored,
+      { removedFrom: { [property]: [SG_FORWARD] }, mask: (t) => t, warn: () => undefined, held }
+    );
+    expect(held).toEqual([property]);
+    const full = (text: string) => text.replaceAll(SG_LIVE, '***');
+    expect(() => refuseKeptPlaintextSecrets(out.properties, held, full, 'Assoc')).toThrow(
+      /Rollback refused for Assoc/
+    );
+    expect(() => refuseKeptPlaintextSecrets(out.properties, held, full, 'Assoc')).not.toThrow(
+      new RegExp(SG_LIVE)
+    );
+    expect(() => refuseKeptPlaintextSecrets(out.properties, held, (t) => t, 'Assoc')).not.toThrow();
   });
 
   describe('completed op (revert)', () => {
