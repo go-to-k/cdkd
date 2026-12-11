@@ -33,17 +33,17 @@
 #      The MaximumRetryAttempts / MaximumRecordAgeInSeconds Phase 2 added leave
 #      too: assert AWS keeps 3 / 3600, as CloudFormation does, and cdkd names
 #      them as kept (issue #1160).
-#   2c-. The same DEFAULTS deploy with CDKD_TEST_ESM_BISECT_7727=drop: the
-#      BisectBatchOnFunctionError: true Phase 2 added leaves together with the
-#      poller config. Assert the deploy FAILS naming the declared-false remedy
-#      and AWS keeps provisioned mode and Bisect (go-to-k/cdkd#7727:
-#      CloudFormation fails this update; cdkd warned "kept" and AWS refused).
+#   2c-. The same DEFAULTS deploy with CDKD_TEST_ESM_LEAVE_8006=declared: the
+#      poller config leaves while Bisect true and retry 3 stay DECLARED, values
+#      Lambda takes in provisioned mode only. Assert the deploy FAILS naming both
+#      members to change and AWS keeps provisioned mode and Bisect
+#      (go-to-k/cdkd#8006: a declared value is never overridden).
 #   2c. Re-deploy with CDKD_TEST_ESM_DEFAULTS=true too: batchSize, the poller
-#      config and the LoggingConfig leave the template. Assert AWS reset them
-#      as CloudFormation does: BatchSize 100, no poller config, no LoggingConfig
-#      (issue #1160). It declares MaximumRetryAttempts / MaximumRecordAgeInSeconds
-#      as -1 too, a shape AWS accepts when leaving provisioned mode (issue #7301),
-#      and BisectBatchOnFunctionError: false, the #7727 remedy: assert it reads false.
+#      config, the LoggingConfig and Bisect leave the template, and the retry /
+#      record age AWS kept in Phase 2b stay undeclared. Assert AWS reset them:
+#      BatchSize 100, no poller config, no LoggingConfig (issue #1160), and
+#      Bisect false, retry / age -1 / -1 (go-to-k/cdkd#8006: CloudFormation
+#      fails this update, and cdkd used to refuse it).
 #   2d. Re-deploy with CDKD_TEST_ESM_TOPIC=true too: the topic changes, which
 #      UpdateEventSourceMapping cannot carry and CloudFormation refuses. Assert
 #      the deploy FAILS naming Topics, and AWS keeps the mapping and its topic
@@ -508,50 +508,45 @@ if [ "${MIN_POLLERS_P3}" != "1" ] || [ "${BATCH_P3}" != "20" ] || [ "${LOG_P3}" 
 fi
 echo "    OK: the schema registry was removed; provisioned mode, batchSize 20 and the LoggingConfig stayed"
 
-# --- Phase 2c-: Bisect removed while leaving provisioned mode (go-to-k/cdkd#7727)
-# CloudFormation A/B: it sent `ProvisionedPollerConfig: {}` and no Bisect, and
-# Lambda refused ("BisectBatchOnFunctionError is only available for
-# provisioned mode"), failing the update. cdkd used to warn that the value was
-# kept and then hit the same refusal. It must now refuse before any call,
-# naming the declared-false remedy Phase 2c deploys.
-echo "==> Phase 2c-: re-deploy with CDKD_TEST_ESM_DEFAULTS=true CDKD_TEST_ESM_BISECT_7727=drop (must be refused)"
-BISECT_LOG="$(mktemp)"
-BISECT_RC=0
-env -u CDKD_TEST_ESM_TOPIC -u CDKD_TEST_ESM_MODE CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true CDKD_TEST_ESM_BISECT_7727=drop \
+# --- Phase 2c-: leaving provisioned mode with provisioned-only values declared (go-to-k/cdkd#8006)
+# Lambda takes Bisect true and a finite retry count in provisioned mode only. A
+# removed one resets to its default (Phase 2c); a declared one is the user's
+# value, so cdkd must refuse before any call, naming every member to change.
+echo "==> Phase 2c-: re-deploy with CDKD_TEST_ESM_DEFAULTS=true CDKD_TEST_ESM_LEAVE_8006=declared (must be refused)"
+LEAVE_LOG="$(mktemp)"
+LEAVE_RC=0
+env -u CDKD_TEST_ESM_TOPIC -u CDKD_TEST_ESM_MODE CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true CDKD_TEST_ESM_LEAVE_8006=declared \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
-  >"${BISECT_LOG}" 2>&1 || BISECT_RC=$?
-if [ "${BISECT_RC}" = "0" ]; then
-  echo "FAIL: removing Bisect while leaving provisioned mode deployed (exit 0); CloudFormation fails it (go-to-k/cdkd#7727)" >&2
-  tail -n 40 "${BISECT_LOG}" >&2
-  rm -f "${BISECT_LOG}"
+  >"${LEAVE_LOG}" 2>&1 || LEAVE_RC=$?
+if [ "${LEAVE_RC}" = "0" ]; then
+  echo "FAIL: leaving provisioned mode with Bisect true / retry 3 declared deployed (exit 0) (go-to-k/cdkd#8006)" >&2
+  tail -n 40 "${LEAVE_LOG}" >&2
+  rm -f "${LEAVE_LOG}"
   exit 1
 fi
-if ! grep -qF 'BisectBatchOnFunctionError: true cannot be removed in the same update that leaves provisioned mode' "${BISECT_LOG}" \
-  || ! grep -qF 'Declare BisectBatchOnFunctionError: false in this update instead' "${BISECT_LOG}"; then
-  # The remedy names only Bisect here: this template already declares
-  # MaximumRetryAttempts / MaximumRecordAgeInSeconds -1 (the #7301 shape), and
-  # Phase 2c deploys exactly that remedy.
-  echo "FAIL: the Phase 2c- deploy failed (exit ${BISECT_RC}) without cdkd's refusal naming the remedy (go-to-k/cdkd#7727)" >&2
-  tail -n 40 "${BISECT_LOG}" >&2
-  rm -f "${BISECT_LOG}"
+if ! grep -qF 'declares BisectBatchOnFunctionError: true, a finite MaximumRetryAttempts, which Lambda accepts in provisioned mode only' "${LEAVE_LOG}" \
+  || ! grep -qF 'Declare BisectBatchOnFunctionError: false, MaximumRetryAttempts: -1 (or remove them)' "${LEAVE_LOG}"; then
+  echo "FAIL: the Phase 2c- deploy failed (exit ${LEAVE_RC}) without cdkd's refusal naming both members (go-to-k/cdkd#8006)" >&2
+  tail -n 40 "${LEAVE_LOG}" >&2
+  rm -f "${LEAVE_LOG}"
   exit 1
 fi
-rm -f "${BISECT_LOG}"
+rm -f "${LEAVE_LOG}"
 wait_settled || { echo "FAIL: waiting for ESM ${UUID_P1} to settle failed" >&2; exit 1; }
 BISECT_P3B="$(esm_json | jq -r '"\(.BisectBatchOnFunctionError) \(.ProvisionedPollerConfig.MinimumPollers // "")"')"
 if [ "$(esm_uuid)" != "${UUID_P1}" ] || [ "${BISECT_P3B}" != "true 1" ]; then
-  echo "FAIL: after the refused Bisect removal, AWS holds Bisect / MinimumPollers '${BISECT_P3B}', expected 'true 1' on ESM ${UUID_P1}" >&2
+  echo "FAIL: after the refused leave, AWS holds Bisect / MinimumPollers '${BISECT_P3B}', expected 'true 1' on ESM ${UUID_P1}" >&2
   exit 1
 fi
-echo "    OK: the Bisect removal was refused naming the remedy; AWS kept provisioned mode and Bisect"
+echo "    OK: the leave with declared provisioned-only values was refused naming both; AWS kept provisioned mode and Bisect"
 
-# --- Phase 2c: remove batchSize, the poller config and the LoggingConfig -----
-# The mapping still holds the MaximumRetryAttempts / MaximumRecordAgeInSeconds
-# Phase 2b kept. AWS accepted clearing the poller config with `{}` while they
-# were set when #1160 probed it, but by 2026-11-30 it refused that
-# ("MaximumRetryAttempts is only available for provisioned mode"), for a
-# CloudFormation stack too (#7301). So this phase declares both as -1, the shape
-# both accept, and asserts AWS reads them back as -1.
+# --- Phase 2c: remove batchSize, the poller config, the LoggingConfig and Bisect
+# The mapping still holds Bisect true and the MaximumRetryAttempts /
+# MaximumRecordAgeInSeconds 3 / 3600 Phase 2b kept; the template declares none
+# of them. Lambda refuses to leave provisioned mode while any stays ("... is
+# only available for provisioned mode", #7301 / #7727), and CloudFormation fails
+# this update. cdkd sends their defaults (false, -1, -1) beside
+# `ProvisionedPollerConfig: {}` in one call (go-to-k/cdkd#8006).
 echo "==> Phase 2c: re-deploy with CDKD_TEST_ESM_DEFAULTS=true (batchSize, poller config and LoggingConfig leave the template)"
 env -u CDKD_TEST_ESM_TOPIC -u CDKD_TEST_ESM_MODE CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -570,12 +565,12 @@ if [ "${BATCH_P4}" != "100" ] || [ "${PPC_P4}" != '"ABSENT"' ] || [ "${LOG_P4}" 
 fi
 RETRY_P4="$(printf '%s' "${ESM_P4}" | jq -r '"\(.MaximumRetryAttempts) \(.MaximumRecordAgeInSeconds)"')"
 if [ "${RETRY_P4}" != "-1 -1" ]; then
-  echo "FAIL: after declaring them -1 while leaving provisioned mode, MaximumRetryAttempts / MaximumRecordAgeInSeconds read '${RETRY_P4}', expected '-1 -1' (issue #7301)" >&2
+  echo "FAIL: after leaving provisioned mode with them undeclared, MaximumRetryAttempts / MaximumRecordAgeInSeconds read '${RETRY_P4}', expected the defaults '-1 -1' (go-to-k/cdkd#8006)" >&2
   exit 1
 fi
 BISECT_P4="$(printf '%s' "${ESM_P4}" | jq -r '.BisectBatchOnFunctionError')"
 if [ "${BISECT_P4}" != "false" ]; then
-  echo "FAIL: after declaring BisectBatchOnFunctionError false while leaving provisioned mode, it reads '${BISECT_P4}' (go-to-k/cdkd#7727)" >&2
+  echo "FAIL: after removing BisectBatchOnFunctionError while leaving provisioned mode, it reads '${BISECT_P4}', expected the default 'false' (go-to-k/cdkd#8006)" >&2
   exit 1
 fi
 echo "    OK: BatchSize reset to 100; the poller config and the LoggingConfig were cleared; the retry settings read -1 / -1; Bisect reads false"

@@ -196,16 +196,17 @@ describe('LambdaEventSourceMappingProvider removal audit (issue #1160)', () => {
       ]);
     });
 
-    it('falls back to the unmeasured line when the update also leaves provisioned mode', async () => {
+    // go-to-k/cdkd#8006 (measured): Lambda refuses to leave provisioned mode
+    // while a finite retry count stays, so the removal resets it to -1 in the
+    // same call, silently (the documented default).
+    it('resets a removed retry count when the update also leaves provisioned mode', async () => {
       const { ProvisionedPollerConfig: _ppc, ...leaving } = kafka;
       await provider.update('L', UUID, TYPE, leaving, { ...kafka, MaximumRetryAttempts: 3 });
 
       expect(updateInput()['ProvisionedPollerConfig']).toEqual({});
-      expect(updateInput()).not.toHaveProperty('MaximumRetryAttempts');
+      expect(updateInput()['MaximumRetryAttempts']).toBe(-1);
       expect(cfnKeepsLines()).toEqual([]);
-      expect(keptLines()).toEqual([
-        'L (AWS::Lambda::EventSourceMapping): property MaximumRetryAttempts was removed from the template; cdkd keeps the current AWS value on this Kafka mapping, since what CloudFormation resets there is not measured. Declare the value you want instead.',
-      ]);
+      expect(keptLines()).toEqual([]);
     });
   });
 
@@ -319,6 +320,36 @@ describe('LambdaEventSourceMappingProvider removal audit (issue #1160)', () => {
           .map((c) => String(c[0]))
           .filter((l) => /Bisect|MaximumRetryAttempts|MaximumRecordAgeInSeconds/.test(l))
       ).toEqual([]);
+    }
+  );
+
+  // go-to-k/cdkd#8006: the declared-value refusal is the template path's; a
+  // restore sends what it carries and lets Lambda answer.
+  it.each([
+    ['replayingState', { replayingState: true }],
+    ['desiredFromAwsReadback', { desiredFromAwsReadback: true }],
+  ])(
+    'does not refuse a declared Bisect true leaving provisioned mode on a restore (%s)',
+    async (_case, context) => {
+      const props = { FunctionName: 'fn', EventSourceArn: KAFKA_ARN };
+      await provider.update(
+        'L',
+        UUID,
+        TYPE,
+        { ...props, BisectBatchOnFunctionError: true, MaximumRetryAttempts: 3 },
+        {
+          ...props,
+          ProvisionedPollerConfig: { MinimumPollers: 1 },
+          BisectBatchOnFunctionError: true,
+          MaximumRetryAttempts: 3,
+        },
+        context
+      );
+
+      const input = updateInput();
+      expect(input['ProvisionedPollerConfig']).toEqual({});
+      expect(input['BisectBatchOnFunctionError']).toBe(true);
+      expect(input['MaximumRetryAttempts']).toBe(3);
     }
   );
 

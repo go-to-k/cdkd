@@ -334,7 +334,7 @@ lambda-destinations	2026-11-29T12:44:13Z	PASS	72	verify.sh	rc ok, orph clean; #7
 lambda-durable-replacement	2026-12-08T16:50:10Z	PASS	221	verify.sh	rc ok, orph clean; #7885 KMSKeyArn drift/revert phase 1a
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-documentdb	2026-11-29T09:42:10Z	PASS	1011	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-esm-self-managed-kafka	2026-12-09T01:25:00Z	PASS	296	verify.sh	rc ok, orph clean
+lambda-esm-self-managed-kafka	2026-12-11T01:55:21Z	PASS	300	verify.sh	rc ok, orph clean (#8025 leave-provisioned reset)
 lambda-esm-vpc-destroy	2026-12-09T12:18:19Z	PASS	762	verify.sh	rc ok, orph clean; PR #7939 src at e38efcf9c with the phase-6 assert matching the role logical id (FnRole<hash>, fixed in this PR): all asserts incl. phases 5-6 (outside SG keeps no ENI, role delete waited); probe with iam-role/delete.ts + implicit-delete-deps.ts reverted FAILs at the wait assert (us-east-1)
 lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok, orph clean
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
