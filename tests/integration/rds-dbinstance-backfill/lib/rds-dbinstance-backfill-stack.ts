@@ -297,13 +297,15 @@ export class RdsDbInstanceBackfillStack extends cdk.Stack {
       dbName: 'cdkdbackfill',
       availabilityZone: vpc.isolatedSubnets[process.env.CDKD_TEST_AZ_MOVED === 'true' ? 0 : 1]!
         .availabilityZone,
-      // go-to-k/cdkd#5640, unchanged in every phase: before #5640 either one
-      // routed the instance to Cloud Control (the provisionedBy=sdk guard
-      // catches it). EngineLifecycleSupport is not AWS's default, so verify.sh
-      // asserts it live; a change is refused, as CloudFormation refuses it.
+      // go-to-k/cdkd#5640: before #5640 either one routed the instance to
+      // Cloud Control (the provisionedBy=sdk guard catches it).
+      // EngineLifecycleSupport is not AWS's default, so verify.sh asserts it
+      // live. go-to-k/cdkd#8006: phase 2 (CDKD_TEST_UPDATE=true) DROPS it,
+      // which resets it to AWS's default with a warning (CloudFormation fails
+      // the removal); 17.x is in standard support, so nothing is billed.
       // MasterUserAuthenticationType is write-only (no Describe field);
       // `password` is the one type a managed master password allows.
-      engineLifecycleSupport: 'open-source-rds-extended-support-disabled',
+      ...(isUpdate ? {} : { engineLifecycleSupport: 'open-source-rds-extended-support-disabled' }),
       masterUserAuthenticationType: 'password',
       ...(logsRemoved
         ? {}

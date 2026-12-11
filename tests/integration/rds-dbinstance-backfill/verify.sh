@@ -57,9 +57,9 @@
 # that deploy: RDS refuses it as a downgrade.
 #
 # go-to-k/cdkd#5640 (EngineLifecycleSupport / MasterUserAuthenticationType):
-# declared in every phase; before #5640 either one routed the instance to Cloud
-# Control (the provisionedBy=sdk guard catches it). EngineLifecycleSupport is
-# asserted live.
+# before #5640 either one routed the instance to Cloud Control (the
+# provisionedBy=sdk guard catches it). EngineLifecycleSupport is asserted live;
+# phase 2 drops it, which resets it to AWS's default (go-to-k/cdkd#8006).
 #
 # go-to-k/cdkd#2762 (DBInstance DBParameterGroupName): the instance declares a
 # custom parameter group (A); the provisionedBy=sdk guard is what a pre-fix cdkd
@@ -277,6 +277,8 @@ cleanup() {
   # destroy already handled it on the happy path), and the `s3 rm`
   # calls are expected to NotFound after state destroy succeeds.
   set +eu
+  # go-to-k/cdkd#8006: the phase-2 deploy log, left by a FAIL before its own rm.
+  [ -n "${PHASE2_LOG:-}" ] && rm -f "${PHASE2_LOG}"
   # go-to-k/cdkd#2762: a run aborted before phase 1 resolved the parameter
   # groups still names them in the state record `state destroy` reads; take
   # them from it first, so the best-effort delete below can reach them.
@@ -727,8 +729,7 @@ assert_instance_field '.DatabaseInsightsMode' 'standard' 'DatabaseInsightsMode' 
 # go-to-k/cdkd#5640: EngineLifecycleSupport rode CreateDBInstance (AWS's
 # default is open-source-rds-extended-support, so a dropped value reads back
 # differently). MasterUserAuthenticationType `password` is write-only (no
-# Describe field): only the provisionedBy=sdk guard above sees it. Both are
-# unchanged in every phase.
+# Describe field): only the provisionedBy=sdk guard above sees it.
 assert_instance_field '.EngineLifecycleSupport' 'open-source-rds-extended-support-disabled' 'EngineLifecycleSupport' 'phase 1'
 # go-to-k/cdkd#2762: DBParameterGroupName rode CreateDBInstance. RDS stores the
 # name lower-cased, so both sides are compared lower-cased.
@@ -878,10 +879,11 @@ echo "    OK: the instance runs ${UPGRADE_TARGET}; the template still says ${EXP
 
 # --- Phase 2: UPDATE pass (#5004 removal keeps the value, #5542 resets) -------
 echo "==> Phase 2: redeploy with CDKD_TEST_UPDATE=true (DROP DeletionProtection + EnableIAMDatabaseAuthentication + MonitoringInterval, which must be KEPT, and VPCSecurityGroups, which must move to the VPC default group; move Port 5433 -> 5434)"
+PHASE2_LOG="$(mktemp)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --yes
+  --yes 2>&1 | tee "${PHASE2_LOG}"
 
 # #5004: the removed fields must be KEPT (CloudFormation keeps them on
 # removal), NOT reset. Premise: phase 1 asserted all three live above.
@@ -931,6 +933,16 @@ assert_instance_field '.PreferredMaintenanceWindow' 'mon:05:00-mon:05:30' 'Prefe
 assert_instance_field '.PerformanceInsightsRetentionPeriod' '7' 'PerformanceInsightsRetentionPeriod change' 'phase 2'
 assert_instance_field '.PerformanceInsightsEnabled' 'true' 'EnablePerformanceInsights beside the retention change' 'phase 2'
 assert_instance_field '.AutoMinorVersionUpgrade' 'false' 'a removed AutoMinorVersionUpgrade is KEPT, as CloudFormation keeps it' 'phase 2'
+# go-to-k/cdkd#8006: the removed EngineLifecycleSupport (phase 1 asserted the
+# non-default -disabled) is reset to AWS's default, with a warning that Extended
+# Support is billed past standard support. CloudFormation fails this removal.
+assert_instance_field '.EngineLifecycleSupport' 'open-source-rds-extended-support' 'a removed EngineLifecycleSupport resets to the AWS default (go-to-k/cdkd#8006)' 'phase 2'
+if ! grep -q 'EngineLifecycleSupport is no longer declared' "${PHASE2_LOG}"; then
+  echo "FAIL: phase 2 reset EngineLifecycleSupport without the Extended Support warning (go-to-k/cdkd#8006)" >&2
+  exit 1
+fi
+echo "    OK: phase 2 warned before resetting EngineLifecycleSupport (go-to-k/cdkd#8006)"
+rm -f "${PHASE2_LOG}"
 assert_instance_field '.AllocatedStorage' '400' 'unchanged AllocatedStorage' 'phase 2'
 assert_instance_field '.Iops' '13000' 'unchanged Iops' 'phase 2'
 # Phase 1d moved the version out of band and the template kept the old one: the

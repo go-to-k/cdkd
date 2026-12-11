@@ -522,19 +522,9 @@ const CLUSTER_CASE: TypeCase = {
         EngineLifecycleSupport: 'open-source-rds-extended-support-disabled',
         MasterUserAuthenticationType: 'iam-db-auth',
       },
-      expectedRemovalThrows: Object.fromEntries(
-        ['update-add', 'update-remove'].map((d) => [
-          `${d}:EngineLifecycleSupport`,
-          {
-            why: `CloudFormation refuses any change to EngineLifecycleSupport, an addition and a removal included ("EngineLifecycleSupport cannot be modified.", measured go-to-k/cdkd#5639), so update() refuses it before any call unless the live cluster already holds the declared value (engineLifecycleSupportAction in ${SRC})`,
-            says: /EngineLifecycleSupport cannot change on an existing DB cluster/,
-          },
-        ])
-      ),
       expectedSilent: {
         ...CLUSTER_ENGINE_SILENT,
         ...CLUSTER_MASTER_USERNAME_SILENT,
-        'update-vary:EngineLifecycleSupport': `refused like its add and removal: any changed value throws before a call (engineLifecycleSupportAction in ${SRC}, go-to-k/cdkd#5639)`,
         ...Object.fromEntries(
           ['PerformanceInsightsEnabled', 'PerformanceInsightsRetentionPeriod'].map((key) => [
             `update-remove:${key}`,
@@ -1136,18 +1126,8 @@ const INSTANCE_CASE: TypeCase = {
         EngineLifecycleSupport: 'open-source-rds-extended-support-disabled',
         MasterUserAuthenticationType: 'iam-db-auth',
       },
-      expectedRemovalThrows: Object.fromEntries(
-        ['update-add', 'update-remove'].map((d) => [
-          `${d}:EngineLifecycleSupport`,
-          {
-            why: `CloudFormation refuses any change to EngineLifecycleSupport, an addition and a removal included ("EngineLifecycleSupport cannot be modified.", measured go-to-k/cdkd#5640), so update() refuses it before any call unless the live instance already holds the declared value (engineLifecycleSupportAction in ${SRC})`,
-            says: /EngineLifecycleSupport cannot change on an existing DB instance/,
-          },
-        ])
-      ),
       expectedSilent: {
         ...INSTANCE_ENGINE_SILENT,
-        'update-vary:EngineLifecycleSupport': `refused like its add and removal: any changed value throws before a call (engineLifecycleSupportAction in ${SRC}, go-to-k/cdkd#5640)`,
         'update-remove:DBInstanceClass': INSTANCE_CLASS_REMOVED,
         'update-remove:AllocatedStorage': CFN_DIFF_KEPT('AllocatedStorage'),
         'update-remove:MasterUserAuthenticationType': CFN_DIFF_KEPT('MasterUserAuthenticationType'),

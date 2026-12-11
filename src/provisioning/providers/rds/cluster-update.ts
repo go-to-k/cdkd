@@ -270,11 +270,9 @@ export async function updateDBCluster(
       // Never restored: the previous value names a membership AWS no longer holds.
       skippedKeys.push(['GlobalClusterIdentifier', () => false]);
     }
-    // cfn-verdict: rds-cluster-engine-lifecycle-change (dated in scripts/cfn-verdicts.ts, #8006)
-    // go-to-k/cdkd#5639: a changed EngineLifecycleSupport is refused before
-    // any change, as CloudFormation refuses it; its ProvisioningError passes
-    // through the catch.
-    const engineLifecycleSupport = await this.engineLifecycleSupportToSend(
+    // go-to-k/cdkd#5639 / #8006: a changed EngineLifecycleSupport is sent; a
+    // removed one resets to AWS's default, warned once the call is accepted.
+    const lifecycleSupport = this.engineLifecycleSupportToSend(
       'DB cluster',
       logicalId,
       physicalId,
@@ -518,10 +516,10 @@ export async function updateDBCluster(
       // go-to-k/cdkd#5639: a Multi-AZ DB cluster's instance class, and its
       // storage size and IOPS together; a removal keeps the live value.
       ...multiAzMembers,
-      // go-to-k/cdkd#5639: only a drift revert sends it; only a change
-      // sends the authentication type, beside the credential settings.
-      ...(engineLifecycleSupport !== undefined && {
-        EngineLifecycleSupport: engineLifecycleSupport,
+      // go-to-k/cdkd#5639 / #8006: only a change sends either, the
+      // authentication type beside the credential settings.
+      ...(lifecycleSupport.value !== undefined && {
+        EngineLifecycleSupport: lifecycleSupport.value,
       }),
       ...(authenticationType !== undefined && {
         MasterUserAuthenticationType: authenticationType,
@@ -543,6 +541,8 @@ export async function updateDBCluster(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 
+    // go-to-k/cdkd#8006: only once the call carrying the reset was accepted.
+    lifecycleSupport.warn();
     this.logger.debug(`Successfully updated DBCluster ${logicalId}`);
 
     // A changed Port (declared, or the engine default on removal) applies

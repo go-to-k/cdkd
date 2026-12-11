@@ -717,7 +717,7 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
     context: UpdateContext | undefined
-  ): Promise<string | undefined> {
+  ): { readonly value: string | undefined; readonly warn: () => void } {
     return engineLifecycleSupportToSend.call(
       this,
       kind,

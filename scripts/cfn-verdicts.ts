@@ -699,15 +699,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'a CREATE change set per shape; expect each refused',
   },
   {
-    id: 'rds-cluster-engine-lifecycle-change',
-    file: 'src/provisioning/providers/rds/cluster-update.ts',
-    subject: 'AWS::RDS::DBCluster: EngineLifecycleSupport changed',
-    kind: 'plan-time',
-    measuredOn: '2026-11-02',
-    evidence: '#5639',
-    remeasure: 'an UPDATE changing it; expect "cannot be modified"',
-  },
-  {
     id: 'rds-cluster-global-cluster-id-change',
     file: 'src/provisioning/providers/rds/cluster-update.ts',
     subject: 'AWS::RDS::DBCluster: GlobalClusterIdentifier added or changed',
@@ -778,15 +769,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-12-02',
     evidence: '#7573',
     remeasure: 'a change set with one undeclared top-level key added; expect the template refused',
-  },
-  {
-    id: 'rds-engine-lifecycle-support-change',
-    file: 'src/provisioning/providers/rds/instance-members.ts',
-    subject: 'AWS::RDS::DBInstance: EngineLifecycleSupport changed, added or removed on an existing instance',
-    kind: 'runtime',
-    measuredOn: '2026-12-10',
-    evidence: '#8006',
-    remeasure: 'DB instance with EngineLifecycleSupport open-source-rds-extended-support-disabled; UPDATE removing it (and one changing it)',
   },
   {
     id: 'sns-fifo-throughput-scope-removal',
@@ -985,15 +967,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-11-02',
     evidence: '#5640',
     remeasure: 'a CREATE change set with an unknown SourceRegion; expect the handler refusal',
-  },
-  {
-    id: 'rds-instance-engine-lifecycle-support-update',
-    file: 'src/provisioning/providers/rds/instance-update.ts',
-    subject: 'AWS::RDS::DBInstance: a changed EngineLifecycleSupport, refused before any change',
-    kind: 'plan-time',
-    measuredOn: '2026-12-10',
-    evidence: '#8006',
-    remeasure: 'DB instance with EngineLifecycleSupport open-source-rds-extended-support-disabled; UPDATE changing it',
   },
   {
     id: 's3-bucket-website-redirect-rule-empty',

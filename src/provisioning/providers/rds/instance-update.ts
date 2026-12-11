@@ -153,11 +153,9 @@ export async function updateDBInstance(
     previousProperties,
     context
   );
-  // go-to-k/cdkd#5640: likewise outside the try. A changed
-  // EngineLifecycleSupport is refused before any change, as CloudFormation
-  // refuses it.
-  // cfn-verdict: rds-instance-engine-lifecycle-support-update (dated in scripts/cfn-verdicts.ts, #8006)
-  const engineLifecycleSupport = await this.engineLifecycleSupportToSend(
+  // go-to-k/cdkd#5640 / #8006: a changed EngineLifecycleSupport is sent; a
+  // removed one resets to AWS's default, warned once the call is accepted.
+  const lifecycleSupport = this.engineLifecycleSupportToSend(
     'DB instance',
     logicalId,
     physicalId,
@@ -722,10 +720,10 @@ export async function updateDBInstance(
             // so the instance keeps its features, as under CloudFormation.
             ...processorMembers,
             ...(volumeChanges !== undefined && { AdditionalStorageVolumes: volumeChanges }),
-            // go-to-k/cdkd#5640: only a drift revert sends it; only a change
-            // sends the authentication type, beside the credential settings.
-            ...(engineLifecycleSupport !== undefined && {
-              EngineLifecycleSupport: engineLifecycleSupport,
+            // go-to-k/cdkd#5640 / #8006: only a change sends either, the
+            // authentication type beside the credential settings.
+            ...(lifecycleSupport.value !== undefined && {
+              EngineLifecycleSupport: lifecycleSupport.value,
             }),
             ...(authenticationType !== undefined && {
               MasterUserAuthenticationType: authenticationType,
@@ -743,6 +741,8 @@ export async function updateDBInstance(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 
+    // go-to-k/cdkd#8006: only once the call carrying the reset was accepted.
+    lifecycleSupport.warn();
     this.logger.debug(`Successfully updated DBInstance ${logicalId}`);
 
     // go-to-k/cdkd#5640: CloudFormation reports the update once no change is
