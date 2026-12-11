@@ -20,17 +20,30 @@ import type { IdLogSink } from './id-log.js';
  * be expressed as a patch.
  *
  * Measured outcomes before this step (us-east-1, 2026-12-12):
- * - a backend policy removed, renamed, or with changed `Attributes` (the
- *   handler deletes and re-creates it): 409, the update fails;
+ * - a backend policy removed, renamed, or with changed `Attributes`: 409, the
+ *   update fails;
+ * - ANY `Policies` change while a policy is attached to a backend port, an
+ *   unrelated policy added included: 409. cdkd's patch sends `Policies` whole,
+ *   and the handler deletes and re-creates every entry differing from its
+ *   read model, whose ports are `[]` (`recreatedPolicies`);
  * - a policy's `InstancePorts` entry removed: SUCCESS, still attached;
  * - a listener policy removed (`Policies[].LoadBalancerPorts`): SUCCESS, still
  *   attached to the listener (cdkd's patch never touches the read model's
  *   `Listeners[].PolicyNames`, which keeps it).
  *
  * With the detach, each applies as CloudFormation does: the handler deletes a
- * dropped policy and re-creates and re-attaches a changed or renamed one
- * (measured: it attaches every desired `InstancePorts` port the model lacks,
- * which is also how a rollback replay re-attaches what this step detached).
+ * dropped policy and re-creates and re-attaches the rest (measured: it
+ * attaches every desired `InstancePorts` port the model lacks, which is also
+ * how a rollback replay re-attaches what this step detached).
+ *
+ * A cookie-stickiness policy declared in `Policies` (`LBCookieStickinessPolicyType`,
+ * `AppCookieStickinessPolicyType`) is one the handler never deletes: its read
+ * model lists it under `LBCookieStickinessPolicy` / `AppCookieStickinessPolicy`,
+ * not `Policies` (measured). Removed or renamed, it stayed behind; with changed
+ * `Attributes` the handler's create refused it ("Policy Name [st] already
+ * exists", 400; measured). This step deletes such a policy after detaching it,
+ * so the handler creates the changed one afresh and attaches it from
+ * `LoadBalancerPorts` (measured on a rename).
  *
  * The plan is decided against the LIVE attachments, so `drift --revert`
  * (whose previous side is the read model) and the rollback replay (whose
@@ -44,7 +57,12 @@ export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalance
 export interface ClassicElbAttachments {
   backend: Map<string, string[]>;
   listener: Map<string, string[]>;
+  /** The live cookie-stickiness policy names (absent: none). */
+  stickiness?: Set<string>;
 }
+
+/** The policy types the handler keeps out of its `Policies` read model. */
+const STICKINESS_TYPES = new Set(['LBCookieStickinessPolicyType', 'AppCookieStickinessPolicyType']);
 
 /** One `Set...` call: the port's new (kept) list and the names it drops. */
 export interface ClassicElbDetach {
@@ -170,54 +188,104 @@ function desiredAttachments(desired: Bag): {
  * differs between the two sides. When none does, the live read is skipped.
  */
 export function touchesPolicies(previous: Bag, desired: Bag): boolean {
-  for (const key of [
-    'Policies',
-    'Listeners',
-    'LBCookieStickinessPolicy',
-    'AppCookieStickinessPolicy',
-  ]) {
-    if (JSON.stringify(canonical(previous[key])) !== JSON.stringify(canonical(desired[key]))) {
-      return true;
-    }
+  return ['Policies', 'Listeners', 'LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'].some(
+    (key) => !sameCanonical(previous[key], desired[key])
+  );
+}
+
+function sameCanonical(a: unknown, b: unknown): boolean {
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
+function changedPolicies(before: Map<string, Bag>, after: Map<string, Bag>): Set<string> {
+  const changed = new Set<string>();
+  for (const [name, policy] of after) {
+    const old = before.get(name);
+    if (old !== undefined && definitionOf(old) !== definitionOf(policy)) changed.add(name);
   }
-  return false;
+  return changed;
+}
+
+/**
+ * The cookie-stickiness policies to delete (after their detach): declared in
+ * the previous side's `Policies` and live, and either no longer named by the
+ * desired side at all or declared there with a changed definition. Never on a
+ * `drift --revert`, whose previous side (the read model) declares none there.
+ */
+export function stickinessPoliciesToDelete(
+  previous: Bag,
+  desired: Bag,
+  live: ClassicElbAttachments,
+  options: { desiredFromAwsReadback?: boolean | undefined } = {}
+): string[] {
+  if (options.desiredFromAwsReadback === true) return [];
+  const before = declaredPolicies(previous);
+  const after = declaredPolicies(desired);
+  const changed = changedPolicies(before, after);
+  const stillNamed = managedNames(desired);
+  const out: string[] = [];
+  for (const [name, policy] of before) {
+    if (!STICKINESS_TYPES.has(String(policy['PolicyType']))) continue;
+    if (!(live.stickiness?.has(name) ?? false)) continue;
+    if (changed.has(name) || !stillNamed.has(name)) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * The `Policies` entries the handler deletes and re-creates. cdkd's patch
+ * sends `Policies` whole whenever it changed, and the handler re-creates
+ * every entry differing from its read model, which holds `InstancePorts` and
+ * `LoadBalancerPorts` as `[]` (measured: changing only a stickiness policy's
+ * attribute deleted the unchanged, attached proxy-protocol policy, 409). So
+ * when `Policies` changed: every desired non-stickiness entry with a port, or
+ * with a changed definition. The handler re-attaches each from its ports.
+ */
+export function recreatedPolicies(previous: Bag, desired: Bag): Set<string> {
+  const out = new Set<string>();
+  if (sameCanonical(previous['Policies'], desired['Policies'])) return out;
+  const before = declaredPolicies(previous);
+  const changed = changedPolicies(before, declaredPolicies(desired));
+  for (const [name, policy] of declaredPolicies(desired)) {
+    if (STICKINESS_TYPES.has(String(policy['PolicyType']))) continue;
+    const ported =
+      arrayOf(policy['InstancePorts']).length > 0 ||
+      arrayOf(policy['LoadBalancerPorts']).length > 0;
+    if (ported || changed.has(name)) out.add(name);
+  }
+  return out;
 }
 
 /**
  * The detaches to make before the update, from the live attachments.
  *
  * A live (port, policy) attachment of a policy either side declares is
- * dropped when the desired side does not attach that policy at that port. A
- * backend attachment is dropped also when the policy's definition (type or
- * attributes) changes, since the handler deletes and re-creates it and
- * re-attaches it from `InstancePorts`. A listener attachment of a changed
- * policy is kept: a listener's names live in the read model the handler
- * writes back, so a detach the patch does not repeat would stay.
+ * dropped when the desired side does not attach that policy at that port,
+ * when the handler is about to re-create the policy (`recreatedPolicies`; it
+ * re-attaches it from the desired ports), or when this step deletes it
+ * (`stickinessPoliciesToDelete`).
  *
  * `desiredFromAwsReadback` (`cdkd drift --revert`): the desired side is the
- * read model, whose `InstancePorts` is always `[]`, so it says nothing about
- * the backend attachments the template wants. A backend attachment is then
- * dropped only for a policy the desired side no longer declares at all (the
- * handler is about to delete it); a declared one is never detached, since the
- * handler would not re-attach it from an empty `InstancePorts`. The listener
- * rule is unchanged: the read model holds `Listeners[].PolicyNames`.
+ * read model, whose ports are always `[]`, so it says nothing about the
+ * backend attachments the template wants, and the handler re-creates nothing
+ * (desired and model agree). A backend attachment is then dropped only for a
+ * policy the desired side no longer declares at all (the handler is about to
+ * delete it); a declared one is never detached, since the handler would not
+ * re-attach it. The listener rule is unchanged: the read model holds
+ * `Listeners[].PolicyNames`.
  */
 export function planClassicElbDetaches(
   previous: Bag,
   desired: Bag,
   live: ClassicElbAttachments,
-  options: { desiredFromAwsReadback?: boolean } = {}
+  options: { desiredFromAwsReadback?: boolean | undefined } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
   const managed = new Set([...managedNames(previous), ...managedNames(desired)]);
   const wanted = desiredAttachments(desired);
-  const before = declaredPolicies(previous);
   const after = declaredPolicies(desired);
-  const changed = new Set<string>();
-  for (const [name, policy] of after) {
-    const old = before.get(name);
-    if (old !== undefined && definitionOf(old) !== definitionOf(policy)) changed.add(name);
-  }
+  const recreated = readback ? new Set<string>() : recreatedPolicies(previous, desired);
+  const deleted = new Set(stickinessPoliciesToDelete(previous, desired, live, options));
   const plan: ClassicElbDetach[] = [];
   for (const kind of ['backend', 'listener'] as const) {
     for (const [port, attached] of live[kind]) {
@@ -226,10 +294,11 @@ export function planClassicElbDetaches(
       for (const name of attached) {
         const dropped =
           managed.has(name) &&
-          (kind === 'backend' && readback
-            ? !after.has(name)
-            : !(wanted[kind].get(port)?.has(name) ?? false) ||
-              (kind === 'backend' && changed.has(name)));
+          (deleted.has(name) ||
+            recreated.has(name) ||
+            (kind === 'backend' && readback
+              ? !after.has(name)
+              : !(wanted[kind].get(port)?.has(name) ?? false)));
         (dropped ? drop : keep).push(name);
       }
       if (drop.length > 0) plan.push({ kind, port, keep, drop });
@@ -238,12 +307,13 @@ export function planClassicElbDetaches(
   return plan;
 }
 
-/** The three ELB calls this step makes, behind a seam the tests replace. */
+/** The ELB calls this step makes, behind a seam the tests replace. */
 export interface ClassicElbPolicyClient {
   /** The live attachments, or `undefined` when the load balancer is gone. */
   describe(loadBalancerName: string): Promise<ClassicElbAttachments | undefined>;
   setBackend(loadBalancerName: string, port: string, policyNames: string[]): Promise<void>;
   setListener(loadBalancerName: string, port: string, policyNames: string[]): Promise<void>;
+  deletePolicy(loadBalancerName: string, policyName: string): Promise<void>;
   destroy(): void;
 }
 
@@ -269,6 +339,7 @@ export async function buildClassicElbPolicyClient(
     DescribeLoadBalancersCommand,
     SetLoadBalancerPoliciesForBackendServerCommand,
     SetLoadBalancerPoliciesOfListenerCommand,
+    DeleteLoadBalancerPolicyCommand,
   } = await import('@aws-sdk/client-elastic-load-balancing');
   const client = new ElasticLoadBalancingClient({ ...ambientClientDefaults(), region });
   return {
@@ -296,7 +367,14 @@ export async function buildClassicElbPolicyClient(
         const port = portKey(entry.Listener?.LoadBalancerPort);
         if (port !== undefined) listener.set(port, [...(entry.PolicyNames ?? [])]);
       }
-      return { backend, listener };
+      const stickiness = new Set<string>();
+      for (const entry of [
+        ...(description.Policies?.LBCookieStickinessPolicies ?? []),
+        ...(description.Policies?.AppCookieStickinessPolicies ?? []),
+      ]) {
+        if (entry.PolicyName !== undefined) stickiness.add(entry.PolicyName);
+      }
+      return { backend, listener, stickiness };
     },
     async setBackend(name, port, policyNames) {
       await client.send(
@@ -316,6 +394,11 @@ export async function buildClassicElbPolicyClient(
         })
       );
     },
+    async deletePolicy(name, policyName) {
+      await client.send(
+        new DeleteLoadBalancerPolicyCommand({ LoadBalancerName: name, PolicyName: policyName })
+      );
+    },
     destroy() {
       client.destroy();
     },
@@ -330,7 +413,7 @@ export interface ClassicElbDetachInput {
   properties: Bag;
   previousProperties: Bag;
   /** `UpdateContext.desiredFromAwsReadback`: the desired side is the read model. */
-  desiredFromAwsReadback?: boolean;
+  desiredFromAwsReadback?: boolean | undefined;
   log: IdLogSink;
 }
 
@@ -364,6 +447,14 @@ export async function detachDroppedClassicElbPolicies(
       );
       if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
       else await client.setListener(physicalId, step.port, step.keep);
+    }
+    for (const name of stickinessPoliciesToDelete(previousProperties, properties, live, {
+      desiredFromAwsReadback: input.desiredFromAwsReadback,
+    })) {
+      log.info(
+        `${logicalId}: deleting Classic ELB stickiness policy ${name}, which the update drops or changes, before the update (go-to-k/cdkd#8080)`
+      );
+      await client.deletePolicy(physicalId, name);
     }
     return plan;
   } finally {

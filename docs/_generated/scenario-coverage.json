@@ -1584,6 +1584,11 @@
       "scenarios": []
     },
     {
+      "name": "elb-classic-policy-detach",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "elbv2-same-name-replacement",
       "annotated": false,
       "scenarios": []
@@ -4867,6 +4872,7 @@
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",
     "elasticache-snapshot-arns",
+    "elb-classic-policy-detach",
     "elbv2-same-name-replacement",
     "esm-replacement-rollback",
     "eventbridge-api-destination",
