@@ -18,6 +18,9 @@ DAG builder, template parser. `drift-*` normalizers:
   FSx rows in `evidence-fsx.ts`.
 - **cross-stack-preview.ts** — diff's same-run producer exports (#6796).
 - **replacement-certainty.ts** — a ceiling is never certain (#7851).
+- **diff-calculator/sibling-moved-attrs.ts** — readers of an attribute another
+  resource moves (#8032); a new `isAlwaysLiveAttribute` entry must be listed
+  there (fenced), with its movers or as owner-only.
 - **read-provenance-promotion.ts** — v12 #4852: [state-schema.md](state-schema.md).
 
 ## `outputs-diff.ts`

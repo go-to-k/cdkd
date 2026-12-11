@@ -95,10 +95,12 @@ export async function loadSyntheticCreateOnlyPaths(
   desiredTemplate: CloudFormationTemplate,
   rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
   freshParameters: ReadonlySet<string> | undefined,
-  forcedReplacements: ReadonlySet<string>
+  forcedReplacements: ReadonlySet<string>,
+  // go-to-k/cdkd#8032: owners a sibling create / update / delete may move.
+  siblingMovedOwnerIds: readonly string[] = []
 ): Promise<Map<string, SyntheticCreateOnly>> {
   const loaded = new Map<string, SyntheticCreateOnly>();
-  const queue: string[] = [...(freshParameters ?? [])];
+  const queue: string[] = [...(freshParameters ?? []), ...siblingMovedOwnerIds];
   for (const [logicalId, change] of changes) {
     if (change.changeType === 'UPDATE' || forcedReplacements.has(logicalId)) {
       queue.push(logicalId);

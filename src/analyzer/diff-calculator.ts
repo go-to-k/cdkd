@@ -31,6 +31,7 @@ import {
   promoteInPlaceAttributeDependents,
   extractGetAttRefs,
 } from './diff-calculator/in-place-promotion.js';
+import { promoteSiblingMovedAttributeDependents } from './diff-calculator/sibling-moved-attrs.js';
 import {
   resolveBestEffort,
   compareAttributes,
@@ -147,7 +148,8 @@ export class DiffCalculator {
     desiredTemplate: CloudFormationTemplate,
     rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
     freshParameters: ReadonlySet<string> | undefined,
-    forcedReplacements: ReadonlySet<string>
+    forcedReplacements: ReadonlySet<string>,
+    siblingMovedOwnerIds: readonly string[] = []
   ): Promise<Map<string, SyntheticCreateOnly>> {
     return loadSyntheticCreateOnlyPaths.call(
       this,
@@ -155,7 +157,8 @@ export class DiffCalculator {
       desiredTemplate,
       rawGetAttRefs,
       freshParameters,
-      forcedReplacements
+      forcedReplacements,
+      siblingMovedOwnerIds
     );
   }
 
@@ -207,6 +210,23 @@ export class DiffCalculator {
       syntheticCreateOnlyPaths,
       freshParameters,
       recordedAttributesOf
+    );
+  }
+
+  promoteSiblingMovedAttributeDependents(
+    changes: Map<string, ResourceChange>,
+    desiredTemplate: CloudFormationTemplate,
+    rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
+    syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
+    state: StackState
+  ): boolean {
+    return promoteSiblingMovedAttributeDependents.call(
+      this,
+      changes,
+      desiredTemplate,
+      rawGetAttRefs,
+      syntheticCreateOnlyPaths,
+      state
     );
   }
 

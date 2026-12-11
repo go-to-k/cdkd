@@ -148,8 +148,14 @@ before. They refer to another resource, and that resource is changing.
 - `[replacement propagated]`: the property refers to a resource that is being
   replaced, so the physical ID or ARN it points at will be different.
 - `[attribute propagated]`: the property reads an attribute or the physical ID
-  of a resource that is being updated. The value may or may not move. The
-  deploy sends this update only if it did.
+  of a resource that is being updated, or an attribute that another resource
+  being created, updated or deleted changes (a listener that forwards to a
+  target group changes its `LoadBalancerArns`; an Elastic IP associated with
+  an instance changes its `PublicIp`). The value may or may not move. The
+  deploy sends this update only if it did. It does not wait for that other
+  resource unless the reader `DependsOn` it, so the reader can keep the
+  earlier value in this deploy, as a CloudFormation reader without
+  `DependsOn` can; a later cdkd deploy updates it.
 - `[read value moved upstream]`: the property holds a value read from another
   resource, stack output or nested-stack parameter that came from a secret, and
   the version of the secret it was deployed with is no longer the one the

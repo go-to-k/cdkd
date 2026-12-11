@@ -41,6 +41,7 @@ import { DiffCalculator } from '../diff-calculator.js';
 import { convertScalars, type DiffScalarConversion } from '../../deployment/scalar-coerce.js';
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
+import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
   maskUnmovedRedactionMasks,
@@ -810,7 +811,8 @@ export async function calculateDiff(
     desiredTemplate,
     rawGetAttRefs,
     freshParameters,
-    forcedReplacements
+    forcedReplacements,
+    siblingMovedOwners(changes, desiredTemplate, currentState)
   );
   // The replacement CEILING of a read-derived create-only leaf (#4701's
   // `isPlainReferenceTo` for the write-only exclusion), as a replacement
@@ -845,18 +847,28 @@ export async function calculateDiff(
         forcedReplacements
       );
     } while (
-      this.promoteInPlaceAttributeDependents(
-        changes,
-        desiredTemplate,
-        rawGetAttRefs,
-        syntheticCreateOnlyPaths,
-        freshParameters,
-        // go-to-k/cdkd#7575: a move test may read the upstream's recorded attributes.
-        (logicalId) =>
-          Object.hasOwn(currentState.resources, logicalId)
-            ? currentState.resources[logicalId]?.attributes
-            : undefined
-      )
+      [
+        this.promoteInPlaceAttributeDependents(
+          changes,
+          desiredTemplate,
+          rawGetAttRefs,
+          syntheticCreateOnlyPaths,
+          freshParameters,
+          // go-to-k/cdkd#7575: a move test may read the upstream's recorded attributes.
+          (logicalId) =>
+            Object.hasOwn(currentState.resources, logicalId)
+              ? currentState.resources[logicalId]?.attributes
+              : undefined
+        ),
+        // go-to-k/cdkd#8032: an attribute a sibling create / update / delete moves.
+        this.promoteSiblingMovedAttributeDependents(
+          changes,
+          desiredTemplate,
+          rawGetAttRefs,
+          syntheticCreateOnlyPaths,
+          currentState
+        ),
+      ].includes(true)
     );
     // A promoted reader the run's prefix naming renames is replaced too (go-to-k/cdkd#7316).
   } while (markRenames());
