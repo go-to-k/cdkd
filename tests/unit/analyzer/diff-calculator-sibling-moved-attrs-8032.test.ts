@@ -573,6 +573,47 @@ describe('movers and readers the first cases do not reach (#8032)', () => {
     expect(changes.get('R2')?.propertyChanges?.[0]?.requiresReplacement).toBe(true);
   });
 
+  // A schema read per diff would cost every stack with a mover an AWS call;
+  // each case reads its own type, so no other case's cached answer hides one.
+  const schemaReadsOf = (type: string): number =>
+    mockCloudFormationSend.mock.calls.filter(
+      ([command]) => (command as { input?: { TypeName?: string } }).input?.TypeName === type
+    ).length;
+
+  it('a no-change diff of a stack with an unchanged mover reads no schema', async () => {
+    const { recorded, desired } = tgBase();
+    recorded['R1']!.resourceType = 'AWS::Test::Unseen1';
+    desired['R1']!.Type = 'AWS::Test::Unseen1';
+    recorded['Listener'] = listenerRec(80, [{ Type: 'forward', TargetGroupArn: TG1_ARN }]);
+    desired['Listener'] = listenerRes(80, [{ Type: 'forward', TargetGroupArn: { Ref: 'Tg1' } }]);
+    mockCloudFormationSend.mockClear();
+    const changes = await diff(recorded, desired);
+    expect([...changes.values()].every((c) => c.changeType === 'NO_CHANGE')).toBe(true);
+    expect(mockCloudFormationSend).not.toHaveBeenCalled();
+  });
+
+  it('an unrelated change beside an unchanged mover reads no schema for its owner readers', async () => {
+    const { recorded, desired } = tgBase();
+    recorded['R1']!.resourceType = 'AWS::Test::Unseen2';
+    desired['R1']!.Type = 'AWS::Test::Unseen2';
+    recorded['Listener'] = listenerRec(80, [{ Type: 'forward', TargetGroupArn: TG1_ARN }]);
+    desired['Listener'] = listenerRes(80, [{ Type: 'forward', TargetGroupArn: { Ref: 'Tg1' } }]);
+    recorded['Fn'] = {
+      physicalId: 'fn',
+      resourceType: 'AWS::Lambda::Function',
+      properties: { Environment: { Variables: { A: '1' } } },
+    };
+    desired['Fn'] = {
+      Type: 'AWS::Lambda::Function',
+      Properties: { Environment: { Variables: { A: '2' } } },
+    };
+    const reads = schemaReadsOf('AWS::Test::Unseen2');
+    const changes = await diff(recorded, desired);
+    expect(changes.get('Fn')?.changeType).toBe('UPDATE');
+    expect(changes.get('R1')?.changeType).toBe('NO_CHANGE');
+    expect(schemaReadsOf('AWS::Test::Unseen2') - reads).toBe(0);
+  });
+
   it('a ListenerRule update of Priority / Conditions only moves nothing', async () => {
     const { recorded, desired } = tgBase();
     const actions = [{ Type: 'forward', TargetGroupArn: TG1_ARN }];

@@ -297,28 +297,28 @@ function changeMoves(change: ResourceChange, mover: SiblingMover): boolean {
  * names: the template side for a create or update, the recorded side for an
  * update or delete (an update re-pointing the mover moves both targets).
  *
- * With `changes` `'every'`, every resource of the mover type in the template
- * or the state, whatever its change: the owners a LATER promotion pass may
- * still move (a mover promoted by a replaced resource it reads).
+ * With `changes` a set of ids, those of the mover type whatever their change
+ * (template and recorded sides): the owners a LATER promotion pass may still
+ * move (a mover promoted by a replaced resource it reads).
  */
 function movingMoversOf(
   mover: SiblingMover,
-  changes: ReadonlyMap<string, ResourceChange> | 'every',
+  changes: ReadonlyMap<string, ResourceChange> | ReadonlySet<string>,
   desiredTemplate: CloudFormationTemplate,
   state: StackState
 ): MovingMover[] {
   const candidates: [string, boolean, boolean][] = [];
-  if (changes === 'every') {
-    const ids = new Set<string>();
-    for (const [id, resource] of Object.entries(desiredTemplate.Resources)) {
-      if (resource.Type === mover.moverType) ids.add(id);
+  if (changes instanceof Set) {
+    for (const id of changes) {
+      const type = Object.hasOwn(desiredTemplate.Resources, id)
+        ? desiredTemplate.Resources[id]?.Type
+        : Object.hasOwn(state.resources, id)
+          ? state.resources[id]?.resourceType
+          : undefined;
+      if (type === mover.moverType) candidates.push([id, true, true]);
     }
-    for (const [id, resource] of Object.entries(state.resources)) {
-      if (resource.resourceType === mover.moverType) ids.add(id);
-    }
-    for (const id of ids) candidates.push([id, true, true]);
   } else {
-    for (const [logicalId, change] of changes) {
+    for (const [logicalId, change] of changes as ReadonlyMap<string, ResourceChange>) {
       if (change.resourceType !== mover.moverType || !changeMoves(change, mover)) continue;
       candidates.push([logicalId, change.changeType !== 'DELETE', change.changeType !== 'CREATE']);
     }
@@ -391,7 +391,7 @@ function ownerNames(
  * Memoized per mover row for one pass over `changes`.
  */
 function siblingMoveOracle(
-  changes: ReadonlyMap<string, ResourceChange> | 'every',
+  changes: ReadonlyMap<string, ResourceChange> | ReadonlySet<string>,
   desiredTemplate: CloudFormationTemplate,
   state: StackState
 ): (ownerId: string, movers: readonly SiblingMover[]) => boolean {
@@ -490,17 +490,20 @@ export function promoteSiblingMovedAttributeDependents(
 }
 
 /**
- * The owners whose sibling-moved attributes this plan may move, to seed the
- * create-only load of their readers (`loadSyntheticCreateOnlyPaths`). Every
- * owner a mover in the template or the state names, whatever the mover's
- * change: the load runs once, before the promotion passes, and a pass may
- * promote a mover later (an association reading a replaced Elastic IP).
+ * The owners the given movers name, whatever their change, for the
+ * create-only load of the owners' readers (`loadSyntheticCreateOnlyPaths`).
+ * The load calls it with the changed resources and again with every resource
+ * a change reaches: a pass may promote a reached mover later (an association
+ * reading a replaced Elastic IP), while one no change reaches is never moved
+ * and costs no schema read.
  */
 export function siblingMovedOwners(
   desiredTemplate: CloudFormationTemplate,
-  state: StackState
+  state: StackState,
+  moverIds: ReadonlySet<string>
 ): string[] {
-  const movesOwner = siblingMoveOracle('every', desiredTemplate, state);
+  if (moverIds.size === 0) return [];
+  const movesOwner = siblingMoveOracle(moverIds, desiredTemplate, state);
   return Object.entries(desiredTemplate.Resources)
     .filter(
       ([ownerId, resource]) =>

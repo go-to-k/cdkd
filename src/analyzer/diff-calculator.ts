@@ -149,7 +149,7 @@ export class DiffCalculator {
     rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
     freshParameters: ReadonlySet<string> | undefined,
     forcedReplacements: ReadonlySet<string>,
-    siblingMovedOwnerIds: readonly string[] = []
+    siblingOwnersOf?: (moverIds: ReadonlySet<string>) => readonly string[]
   ): Promise<Map<string, SyntheticCreateOnly>> {
     return loadSyntheticCreateOnlyPaths.call(
       this,
@@ -158,7 +158,7 @@ export class DiffCalculator {
       rawGetAttRefs,
       freshParameters,
       forcedReplacements,
-      siblingMovedOwnerIds
+      siblingOwnersOf
     );
   }
 
