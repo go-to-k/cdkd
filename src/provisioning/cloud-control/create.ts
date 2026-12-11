@@ -2,7 +2,7 @@ import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { CreateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { displaySafe } from '../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { maskDeep, maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { getTopLevelDeployAttributeNames } from '../read-only-properties.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
@@ -465,10 +465,9 @@ async function deleteRemnantOnceSettled(
         throw deleteError;
       }
       this.logger.info(
-        `The remnant ${physicalId} left by the failed CREATE of ${logicalId} refused its delete ` +
-          `(it may still be settling from its create); retrying in ${delay / 1000}s ` +
-          `(${attempt + 1}/${REMNANT_DELETE_RETRY_DELAYS_MS.length}): ` +
-          displaySafe(describeAwsFailure(deleteError).detail)
+        safeMsg`The remnant ${physicalId} left by the failed CREATE of ${logicalId} refused its delete ` +
+          safeMsg`(it may still be settling from its create); retrying in ${delay / 1000}s ` +
+          safeMsg`(${attempt + 1}/${REMNANT_DELETE_RETRY_DELAYS_MS.length}): ${describeAwsFailure(deleteError).detail}`
       );
       await this.sleep(delay);
     }

@@ -17,7 +17,7 @@
      Send     create.ts:455 deleteRemnantOnceSettled: one delete per attempt
      Refused  create.ts:462 a handler refusal (isRemnantDeleteRefusal,
               create.ts:428) other than not-found is re-sent after the next
-              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:473 (Budget =
+              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:472 (Budget =
               its length, 4)
      Warn     create.ts:465 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"

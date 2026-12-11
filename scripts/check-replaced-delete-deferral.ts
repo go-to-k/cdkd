@@ -439,10 +439,11 @@ export const EXCEPTIONS: readonly Exception[] = [
   },
   {
     shape: 'provider-own-delete',
-    key: 'src/provisioning/cloud-control/create.ts:cleanupFailedCreateRemnant',
+    key: 'src/provisioning/cloud-control/create.ts:deleteRemnantOnceSettled',
     count: 1,
     kind: 'not-a-replacement',
-    reason: 'deletes the resource a failed create just made, not a replaced one',
+    reason:
+      'deletes the resource a failed create just made (cleanupFailedCreateRemnant, re-sent while it settles: go-to-k/cdkd#8063), not a replaced one',
   },
   {
     shape: 'provider-own-delete',
