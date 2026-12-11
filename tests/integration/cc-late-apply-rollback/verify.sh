@@ -69,6 +69,23 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
+# assert_gone_within polls gone_probe for a bounded time: SSM's reads lag a
+# successful DeleteMaintenanceWindow the way they lag an update (CloudTrail on
+# the first run: the handler's own read and this probe 6 s after the delete
+# still found the window, gone later). The Cloud Control handler reports the
+# delete SUCCESS without waiting for that, as CloudFormation would.
+assert_gone_within() { # usage: assert_gone_within <seconds> "<leak description>" aws <service> <read-verb> [args...]
+  local secs="$1" desc="$2" waited=0
+  shift 2
+  until gone_probe "$@"; do
+    if [ "${waited}" -ge "${secs}" ]; then
+      echo "FAIL: ${desc} (after ${secs}s)" >&2
+      exit 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+}
 # ---------------------------------------------------------------------------
 
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
@@ -259,7 +276,7 @@ echo "    OK: the deploy re-sent A over the B AWS held"
 echo "==> Arm 5: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-assert_gone "maintenance window ${MW_ID} still exists after destroy" \
+assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
   aws ssm get-maintenance-window --window-id "${MW_ID}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
