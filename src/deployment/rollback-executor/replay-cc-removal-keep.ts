@@ -17,12 +17,12 @@
  * covered here with no further change, for a NON-SECRET value. A row counts
  * when the restored record lacks the property (absent, as the deploy's refusal
  * reads an `undefined` desired side) and the bag the revert would remove it
- * from holds something. A value that is or holds a secret reference or a mask
- * is never copied: its reference provenance and typed leaves belong to the
+ * from holds something. A value that is or holds a secret reference or a mask,
+ * a property either record marks secret (a NoEcho, secret-derived or
+ * masked-observed leaf), and a readback the op's mask changes are never copied: its reference provenance and typed leaves belong to the
  * other record, and a readback would put its plaintext in state. Such a row
  * keeps the pre-#8039 revert and warns that AWS may keep the value
- * (`rollback-cc-top-level-removal-keep-8039.test.ts` pins every shipped row
- * to a non-secret property).
+ * (`rollback-cc-top-level-removal-keep-8039.test.ts` drives each gate).
  *
  * Where the value comes from:
  *
@@ -61,16 +61,38 @@ function secretShaped(value: unknown): boolean {
   return mentionsMask(value) || valueMentionsDynamicReference(value);
 }
 
+/** Records whose secrecy markers mark a property, by a leaf path's first segment. */
+type MarkerRecords = readonly (
+  | Pick<ResourceState, 'noEchoLeaves' | 'derivedSecretLeaves' | 'observedMaskedLeaves'>
+  | undefined
+)[];
+
+/**
+ * Whether any record marks `property` secret: a NoEcho, secret-derived or
+ * masked-observed leaf under it. Secrecy is provenance, not the value's text:
+ * a NoEcho parameter can feed any property, and AWS may hold an older
+ * NoEcho-fed value than the record shows (go-to-k/cdkd#8039 review).
+ */
+function markedSecret(records: MarkerRecords, property: string): boolean {
+  return records.some((record) =>
+    [record?.noEchoLeaves, record?.derivedSecretLeaves, record?.observedMaskedLeaves].some(
+      (leaves) => Array.isArray(leaves) && leaves.some((path) => path?.[0] === property)
+    )
+  );
+}
+
 /**
  * The `refuse-cfn-fails` properties of `resourceType` that `restored` lacks
  * while `removedFrom` holds a value, in table order: `keep` when the value is
- * safe to copy, `secret` when it is {@link secretShaped}.
+ * safe to copy, `secret` when it is {@link secretShaped} or any of `markers`
+ * marks it ({@link markedSecret}).
  */
 export function classifyCcRemovals(
   resourceType: string,
   restored: Record<string, unknown> | undefined,
   removedFrom: Record<string, unknown> | undefined,
-  table: RemovalTable = CC_TOP_LEVEL_REMOVALS
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS,
+  markers: MarkerRecords = []
 ): { keep: string[]; secret: string[] } {
   const keep: string[] = [];
   const secret: string[] = [];
@@ -80,7 +102,8 @@ export function classifyCcRemovals(
     if (measurement.verdict !== 'refuse-cfn-fails') continue;
     if (restored !== undefined && restored[property] !== undefined) continue;
     if (holdsNothing(removedFrom[property])) continue;
-    (secretShaped(removedFrom[property]) ? secret : keep).push(property);
+    const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
+    (isSecret ? secret : keep).push(property);
   }
   return { keep, secret };
 }
@@ -165,7 +188,8 @@ export function keepRecordedCcRemovals(input: {
     input.resourceType,
     input.restored.properties,
     currentProps,
-    table
+    table,
+    [input.restored, input.current]
   );
   for (const property of secret) {
     input.warn(mayKeepWarning(input.logicalId, input.resourceType, property, SECRET_WHY, table));
@@ -191,6 +215,10 @@ export async function keepLiveCcRemovals(
   restored: ResourceState,
   options: {
     removedFrom: Record<string, unknown> | undefined;
+    /** The record the revert addresses, whose secrecy markers count too. */
+    current?: ResourceState | undefined;
+    /** The op's masker: a readback it would change is never copied. */
+    mask?: (text: string) => string;
     warn: (message: string) => void;
     table?: RemovalTable;
   }
@@ -201,7 +229,8 @@ export async function keepLiveCcRemovals(
     resourceType,
     restored.properties,
     options.removedFrom,
-    table
+    table,
+    [restored, options.current]
   );
   // The readback is plaintext: a secret-shaped attempted value is never read
   // into the record.
@@ -238,8 +267,20 @@ export async function keepLiveCcRemovals(
     }
     return restored;
   }
-  const held = candidates.filter((property) => !holdsNothing(live[property]));
-  for (const property of held) {
+  const held: string[] = [];
+  for (const property of candidates) {
+    if (holdsNothing(live[property])) continue;
+    // A readback the op's mask changes is plaintext of a known secret: never
+    // copied into the record.
+    const text = JSON.stringify(live[property]) ?? '';
+    if (
+      secretShaped(live[property]) ||
+      (options.mask !== undefined && options.mask(text) !== text)
+    ) {
+      options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
+      continue;
+    }
+    held.push(property);
     options.warn(keptRemovalWarning(logicalId, resourceType, property, table));
   }
   if (held.length === 0) return restored;

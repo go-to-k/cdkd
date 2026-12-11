@@ -662,7 +662,7 @@ export async function replayFailedOperationsUnbound(
           // go-to-k/cdkd#8039: a removal AWS cannot apply is not sent (`replay-cc-removal-keep.ts`).
           const keptWarnings: string[] = []; // logged once nothing below refused
           prev = await keepLiveCcRemovals(provider, op, current.physicalId, prev, {
-            removedFrom: attemptedBag ?? current.properties,
+            ...{ removedFrom: attemptedBag ?? current.properties, current, mask },
             warn: (message) => keptWarnings.push(message),
           });
           // Previous side of the diff = the ATTEMPTED properties (what the

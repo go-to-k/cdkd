@@ -20,6 +20,8 @@ import {
 import {
   ccRemovalsAwsKeeps,
   classifyCcRemovals,
+  keepLiveCcRemovals,
+  keepRecordedCcRemovals,
   keptRemovalWarning,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import {
@@ -192,9 +194,64 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     expect(REFUSE_ROWS.length).toBeGreaterThan(0);
   });
 
-  it('the row is a non-secret property: a readback copies its plaintext into state', () => {
-    // A secret row needs the readback path redesigned (replay-cc-removal-keep.ts).
+  it('sanity: the row names no secret-looking property', () => {
+    // Not the guarantee: secrecy is provenance, gated by the record markers
+    // and the op mask (see the marker and mask cases below).
     expect(property).not.toMatch(/password|secret|token|credential|key$/i);
+  });
+
+  it.each(['noEchoLeaves', 'derivedSecretLeaves', 'observedMaskedLeaves'] as const)(
+    'a property the record marks in %s is never copied from a readback',
+    async (field) => {
+      const provider = {
+        readCurrentState: vi.fn(async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] })),
+      };
+      const warns: string[] = [];
+      const restored = res(type, { VpcIdentifier: 'vpc-1' });
+      const current = { ...res(type, { VpcIdentifier: 'vpc-1' }), [field]: [[property]] };
+      const out = await keepLiveCcRemovals(
+        provider as never,
+        { logicalId: 'Assoc', resourceType: type },
+        current.physicalId,
+        restored,
+        {
+          removedFrom: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+          current,
+          warn: (m) => warns.push(m),
+        }
+      );
+      expect(provider.readCurrentState).not.toHaveBeenCalled();
+      expect(out).toBe(restored);
+      expect(warns.join('\n')).toContain(`AWS may keep the ${property}`);
+      // The completed arm reads the same markers.
+      const kept = keepRecordedCcRemovals({
+        logicalId: 'Assoc',
+        resourceType: type,
+        restored,
+        current: { ...current, properties: { [property]: [SG_FORWARD] } },
+        warn: () => undefined,
+      });
+      expect(kept).toBe(restored);
+    }
+  );
+
+  it('a readback the op mask changes is never copied', async () => {
+    const warns: string[] = [];
+    const restored = res(type, { VpcIdentifier: 'vpc-1' });
+    const out = await keepLiveCcRemovals(
+      { readCurrentState: async () => ({ [property]: [SG_LIVE] }) } as never,
+      { logicalId: 'Assoc', resourceType: type },
+      restored.physicalId,
+      restored,
+      {
+        removedFrom: { [property]: [SG_FORWARD] },
+        mask: (text) => text.replaceAll(SG_LIVE, '***'),
+        warn: (m) => warns.push(m),
+      }
+    );
+    expect(out).toBe(restored);
+    expect(warns.join('\n')).toContain(`AWS may keep the ${property}`);
+    expect(warns.join('\n')).not.toContain(SG_LIVE);
   });
 
   describe('completed op (revert)', () => {
