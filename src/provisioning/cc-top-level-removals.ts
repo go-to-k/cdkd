@@ -25,9 +25,10 @@
  *
  * Every other (type, property) of the Cloud Control population is
  * UNMEASURED. `tests/unit/provisioning/cc-top-level-removals-population.test.ts`
- * derives that population from the committed registry snapshots and pins the
- * UNMEASURED count, so a measurement lowers it and a type cannot join the
- * population unclassified.
+ * derives that population from the committed registry snapshots and requires
+ * each UNMEASURED row to be named in
+ * `scripts/cc-top-level-removal-unmeasured-baseline.txt`, so a measurement
+ * drops its name and a type cannot join the population unnamed.
  *
  * cfn-verdict: cc-top-level-removal-refusals (dated in scripts/cfn-verdicts.ts, #8006)
  *

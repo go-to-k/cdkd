@@ -1657,8 +1657,9 @@ outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
 (`src/provisioning/cc-top-level-removals.ts`); a `refuse-cfn-fails` row is
 refused at the deploy's plan, before any AWS call, and blocks `cdkd diff`.
 `cc-top-level-removals-population.test.ts` derives the population from the
-committed registry snapshots and pins the unmeasured count, which only a
-measurement lowers.
+committed registry snapshots and requires every unmeasured row to be named
+in `scripts/cc-top-level-removal-unmeasured-baseline.txt`: a measurement
+drops its name, and a row a snapshot refresh adds fails until it is named.
 
 A reset must survive a SIBLING's removal in the same update too (#7677: SNS
 skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed

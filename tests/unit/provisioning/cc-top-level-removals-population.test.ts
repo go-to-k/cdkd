@@ -12,15 +12,15 @@
  *   path (a free-form JSON document such as `AWS::IoT::Policy`
  *   `PolicyDocument`) is missing, and so is a tier-1 type a record routes
  *   through Cloud Control (an SDK-unwired property, a sticky `cc-api` route).
- * - {@link MAX_CC_REMOVAL_UNMEASURED} is the EXACT number of unmeasured rows
- *   and {@link UNMEASURED_DIGEST} the sha256 of their sorted names, so a row
- *   added in the same change as a measurement cannot cancel it out. A
- *   measurement lowers the count; a snapshot refresh that adds a type or
- *   property changes both and fails here until the new rows are measured.
+ * - Every population row is a measured row or a property named in
+ *   {@link BASELINE_FILE}, and every name there is an unmeasured population
+ *   row. A measurement drops its name; a row the snapshots stop yielding fails
+ *   until its name is removed; a row a snapshot refresh adds fails, naming the
+ *   exact `<Type>.<Property>` to add, until it is added (or measured). The
+ *   file is sorted and is re-rendered byte for byte, so it stays deterministic.
  * - Every `refuse-cfn-fails` row is refused through the deploy's finder, on
  *   every row, and only on a removal.
  */
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
@@ -31,12 +31,40 @@ import {
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
-/** The exact count of unmeasured (type, property) rows. Only a measurement may lower it. */
-const MAX_CC_REMOVAL_UNMEASURED = 6487;
-/** sha256 of the sorted `<type> <property>` lines of the unmeasured rows. */
-const UNMEASURED_DIGEST = '7209697c03cfc508f7e2047feff420941dc49f02ffb7835c738047b8db7cd557';
-
 const ROOT = resolve(__dirname, '../../..');
+/** The unmeasured rows by name: `<Type> <Property> <Property> ...` per line. */
+const BASELINE_FILE = 'scripts/cc-top-level-removal-unmeasured-baseline.txt';
+
+/** Parse the baseline into `Type.Property` keys, refusing any shape it would not render. */
+function parseBaseline(text: string): { keys: Set<string>; header: string[]; body: string[] } {
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const header = lines.filter((line) => line.startsWith('#'));
+  const body = lines.filter((line) => !line.startsWith('#'));
+  const keys = new Set<string>();
+  body.forEach((line, i) => {
+    const [type, ...props] = line.split(' ');
+    if (!/^[A-Za-z0-9]+(?:::[A-Za-z0-9]+)+$/.test(type ?? '') || props.length === 0) {
+      throw new Error(`${BASELINE_FILE} body line ${i + 1} is malformed: ${line}`);
+    }
+    for (const prop of props) {
+      if (!/^[A-Za-z0-9_]+$/.test(prop)) throw new Error(`${BASELINE_FILE}: bad property ${type}.${prop}`);
+      keys.add(`${type}.${prop}`);
+    }
+  });
+  return { keys, header, body };
+}
+
+/** Render `Type.Property` keys as baseline body lines: types and properties sorted. */
+function renderBaselineBody(keys: Iterable<string>): string[] {
+  const byType = new Map<string, string[]>();
+  for (const key of [...new Set(keys)].sort()) {
+    const dot = key.lastIndexOf('.');
+    const type = key.slice(0, dot);
+    byType.set(type, [...(byType.get(type) ?? []), key.slice(dot + 1)]);
+  }
+  return [...byType.keys()].sort().map((type) => `${type} ${byType.get(type)!.sort().join(' ')}`);
+}
 const readJson = (path: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, unknown>;
 
@@ -102,27 +130,37 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     ).toEqual([]);
   });
 
-  it('pins the unmeasured rows exactly, by count and by name', () => {
-    const measured = new Set(rows.map(({ type, property }) => `${type} ${property}`));
-    const unmeasuredRows: string[] = [];
+  it('names every unmeasured row in the baseline, and nothing else', () => {
+    const measured = new Set(rows.map(({ type, property }) => `${type}.${property}`));
+    const unmeasured = new Set<string>();
     for (const [type, props] of population) {
       for (const property of props) {
-        if (!measured.has(`${type} ${property}`)) unmeasuredRows.push(`${type} ${property}`);
+        if (!measured.has(`${type}.${property}`)) unmeasured.add(`${type}.${property}`);
       }
     }
-    const digest = createHash('sha256').update(unmeasuredRows.sort().join('\n')).digest('hex');
+    const { keys } = parseBaseline(readFileSync(join(ROOT, BASELINE_FILE), 'utf8'));
+    const missing = [...unmeasured].filter((key) => !keys.has(key)).sort();
+    const stale = [...keys].filter((key) => !unmeasured.has(key)).sort();
     expect(
-      digest,
-      'The set of unmeasured Cloud Control removals changed. Measure the new rows and add them to ' +
-        'CC_TOP_LEVEL_REMOVALS; only then update UNMEASURED_DIGEST and MAX_CC_REMOVAL_UNMEASURED.'
-    ).toBe(UNMEASURED_DIGEST);
-    const unmeasured = unmeasuredRows.length;
+      missing,
+      `Unmeasured Cloud Control removals the baseline does not name. Measure each and add a row to ` +
+        `CC_TOP_LEVEL_REMOVALS (src/provisioning/cc-top-level-removals.ts), or add it by name to ` +
+        `${BASELINE_FILE} (on its type's line):`
+    ).toEqual([]);
     expect(
-      unmeasured,
-      'Measure the new (type, property) removals against CloudFormation and add rows to ' +
-        'CC_TOP_LEVEL_REMOVALS (src/provisioning/cc-top-level-removals.ts); lower ' +
-        'MAX_CC_REMOVAL_UNMEASURED to the new count when a measurement lands.'
-    ).toBe(MAX_CC_REMOVAL_UNMEASURED);
+      stale,
+      `${BASELINE_FILE} names rows that are measured or that the snapshots no longer yield; ` +
+        `remove them:`
+    ).toEqual([]);
+  });
+
+  it('keeps the baseline sorted and rendered byte for byte', () => {
+    const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
+    const { keys, header, body } = parseBaseline(text);
+    expect(header.length).toBeGreaterThan(0);
+    expect(keys.size).toBeGreaterThanOrEqual(5000);
+    expect(body).toEqual(renderBaselineBody(keys));
+    expect(text.endsWith('\n')).toBe(true);
   });
 
   it('dates each row and gives a refused row its cause and next step', () => {
