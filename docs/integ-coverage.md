@@ -354,6 +354,9 @@ These resource types appear in integ fixtures but no SDK Provider is registered 
 - `AWS::Signer::SigningProfile`
 - `AWS::StepFunctions::Activity`
 - `AWS::VerifiedPermissions::PolicyStore`
+- `AWS::VpcLattice::Listener`
+- `AWS::VpcLattice::Rule`
+- `AWS::VpcLattice::Service`
 - `AWS::WAFv2::IPSet`
 - `AWS::WAFv2::RegexPatternSet`
 - `AWS::WAFv2::RuleGroup`

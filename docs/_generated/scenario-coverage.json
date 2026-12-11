@@ -3863,6 +3863,11 @@
       ]
     },
     {
+      "name": "vpclattice-rule-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "wafv2",
       "annotated": true,
       "scenarios": []
@@ -5084,6 +5089,7 @@
     "termination-protection",
     "unrecognized-key-autoroute",
     "update-deleted-outside",
+    "vpclattice-rule-update",
     "wafv2-sets-update",
     "wait-condition-ec2-signal",
     "wide-independent",

@@ -40,7 +40,7 @@ import {
   withCcReadBackEmptyKeyRemovals,
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
-import { sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
+import { describeRefusals, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   apiGatewayV2DefinitionObject,
   isApiGatewayV2Import,
@@ -562,47 +562,49 @@ export async function updateInIdLogScope(
     if (reRegistered !== undefined) {
       progressEvent = reRegistered;
     } else if (!(reimported && patch.length === 0)) {
-      // Start resource update. go-to-k/cdkd#7799: a synchronous model-validation
-      // refusal of a key the read model holds empty is re-sent once with the
-      // key removed; the live read happens only after that refusal.
-      const updateResponse = await sendWithEmptyKeyRetry({
+      // Start the update and wait for it. go-to-k/cdkd#7799, #8033: a refusal
+      // of a member the read model holds empty (Cloud Control's synchronous
+      // model validation, or the service's validation in the FAILED event) is
+      // re-sent once with the member removed; the live read happens only
+      // after that refusal.
+      progressEvent = await sendWithEmptyKeyRetry({
         patch,
         desired: cleanProperties,
         readLiveModel,
-        send: (ops) =>
-          this.cloudControlClient.send(
+        send: async (ops) => {
+          const updateResponse = await this.cloudControlClient.send(
             new UpdateResourceCommand({
               TypeName: resourceType,
               Identifier: physicalId,
               PatchDocument: JSON.stringify(ops),
             })
-          ),
-        onRetry: ({ key, constraint }) =>
+          );
+          // The handler runs from here on and may write before it fails, so
+          // a retry's decision reads the model afresh.
+          liveModelRead = undefined;
+          if (!updateResponse.ProgressEvent?.RequestToken) {
+            throw new ProvisioningError(
+              `Failed to update resource ${logicalId}: No request token received`,
+              resourceType,
+              logicalId,
+              physicalId
+            );
+          }
+          this.logger.debug(
+            `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
+          );
+          return this.waitForOperation(
+            updateResponse.ProgressEvent.RequestToken,
+            logicalId,
+            'UPDATE',
+            resourceType
+          );
+        },
+        onRetry: (refusals) =>
           idLog.debug(
-            `${logicalId}: Cloud Control refused the read-back empty ${key} (${constraint}); re-sending the update with remove /${key} (go-to-k/cdkd#7799)`
+            `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
           ),
       });
-
-      if (!updateResponse.ProgressEvent?.RequestToken) {
-        throw new ProvisioningError(
-          `Failed to update resource ${logicalId}: No request token received`,
-          resourceType,
-          logicalId,
-          physicalId
-        );
-      }
-
-      this.logger.debug(
-        `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
-      );
-
-      // Wait for update to complete
-      progressEvent = await this.waitForOperation(
-        updateResponse.ProgressEvent.RequestToken,
-        logicalId,
-        'UPDATE',
-        resourceType
-      );
     }
 
     this.logger.debug(`Updated resource ${logicalId}`);

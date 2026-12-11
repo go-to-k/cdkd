@@ -208,7 +208,7 @@ describe('sendWithEmptyKeyRetry', () => {
       })
     ).resolves.toBe('ok');
     expect(send.mock.calls.map(([p]) => p)).toEqual([PATCH, [...PATCH, { op: 'remove', path: '/Tags' }]]);
-    expect(onRetry).toHaveBeenCalledWith({ key: 'Tags', constraint: 'minItems' });
+    expect(onRetry).toHaveBeenCalledWith([{ path: ['Tags'], exact: true, empty: 'list' }]);
   });
 
   it('propagates the retry\'s own refusal, without a third send', async () => {
