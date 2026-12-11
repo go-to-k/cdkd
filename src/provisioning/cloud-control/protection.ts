@@ -4,7 +4,7 @@ import {
   GetResourceCommand,
   type UpdateResourceCommandOutput,
 } from '@aws-sdk/client-cloudcontrol';
-import { sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
+import { describeRefusals, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -23,10 +23,13 @@ import { CloudControlOperationFailedError } from './shared.js';
 import { describePollFailure } from './poll-failure.js';
 
 /**
- * Send a protection flip's one-op patch. Cloud Control applies it on top of
- * the read model, so a key that model spells empty is refused by the same
- * model validation an update meets (go-to-k/cdkd#7799): re-sent once without
- * it. The patch declares nothing else, so the desired bag is empty.
+ * Send a protection flip's one-op patch and wait for it (the flip's short
+ * transient grace). Cloud Control applies it on top of the read model, so a
+ * member that model spells empty is refused the way an update is
+ * (go-to-k/cdkd#7799, #8033: Cloud Control's model validation, or the
+ * service's in the FAILED event): re-sent once without it. The patch declares
+ * nothing else, so the desired bag is empty. A response without a request
+ * token is returned unwaited, for the caller to report.
  */
 function sendProtectionPatch(
   provider: CloudControlProvider,
@@ -38,18 +41,31 @@ function sendProtectionPatch(
   return sendWithEmptyKeyRetry({
     patch,
     desired: {},
-    send: (ops) =>
-      provider.cloudControlClient.send(
+    send: async (ops) => {
+      const response = await provider.cloudControlClient.send(
         new UpdateResourceCommand({
           TypeName: resourceType,
           Identifier: physicalId,
           PatchDocument: JSON.stringify(ops),
         })
-      ),
+      );
+      const token = response.ProgressEvent?.RequestToken;
+      if (token) {
+        // See disableCcProtection for why the grace is short.
+        await provider.waitForOperation(
+          token,
+          logicalId,
+          'UPDATE',
+          resourceType,
+          provider.PROTECTION_FLIP_TRANSIENT_GRACE_MS
+        );
+      }
+      return response;
+    },
     readLiveModel: () => provider.readCcResourceModel(resourceType, physicalId),
-    onRetry: ({ key, constraint }) =>
+    onRetry: (refusals) =>
       provider.logger.debug(
-        safeMsg`${logicalId}: Cloud Control refused the read-back empty ${key} (${constraint}); re-sending the protection patch with remove /${key} (go-to-k/cdkd#7799)`
+        safeMsg`${logicalId}: the protection patch was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
       ),
   });
 }
@@ -86,7 +102,7 @@ export async function disableCcProtection(
       );
       return false;
     }
-    // A SHORT transient grace, not the poll's usual two minutes (issue
+    // sendProtectionPatch waited with a SHORT transient grace, not the poll's usual two minutes (issue
     // go-to-k/cdkd#3253 item 1). This flip is best-effort by construction —
     // the catch below swallows every failure and proceeds — so waiting out a
     // network outage here buys nothing: the `DeleteResource` that follows
@@ -113,13 +129,6 @@ export async function disableCcProtection(
     // loss, and the alternative charges every `--remove-protection` destroy
     // two minutes per protected resource to serve that one band. Every
     // UNPROTECTED sibling in the same destroy keeps the full grace.
-    await this.waitForOperation(
-      response.ProgressEvent.RequestToken,
-      logicalId,
-      'UPDATE',
-      resourceType,
-      this.PROTECTION_FLIP_TRANSIENT_GRACE_MS
-    );
     this.logger.debug(`Disabled ${protectionProperty} on ${logicalId}`);
     return true;
   } catch (error) {
@@ -239,17 +248,9 @@ export async function reEnableCcProtection(
 ): Promise<void> {
   const patch = [{ op: 'add' as const, path: `/${entry.property}`, value: entry.onValue }];
   const response = await sendProtectionPatch(this, logicalId, physicalId, resourceType, patch);
-  const token = response.ProgressEvent?.RequestToken;
-  if (!token) {
+  if (!response.ProgressEvent?.RequestToken) {
     throw new Error(`Cloud Control returned no request token for the ${entry.property} patch`);
   }
-  await this.waitForOperation(
-    token,
-    logicalId,
-    'UPDATE',
-    resourceType,
-    this.PROTECTION_FLIP_TRANSIENT_GRACE_MS
-  );
 }
 
 /**

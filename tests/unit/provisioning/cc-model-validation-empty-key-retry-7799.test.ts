@@ -65,7 +65,7 @@ describe('parseEmptyValueRefusal', () => {
   });
 
   it.each([
-    // A nested pointer: not a top-level key the patch can remove.
+    // A nested pointer: not a top-level key (parseModelValidationRefusal reads it, #8033).
     'Model validation failed (#/Config/Name: expected minLength: 1, actual: 0)',
     // A non-empty value too short / too few items: not an empty read-back.
     'Model validation failed (#/Name: expected minLength: 3, actual: 2)',
@@ -208,7 +208,7 @@ describe('sendWithEmptyKeyRetry', () => {
       })
     ).resolves.toBe('ok');
     expect(send.mock.calls.map(([p]) => p)).toEqual([PATCH, [...PATCH, { op: 'remove', path: '/Tags' }]]);
-    expect(onRetry).toHaveBeenCalledWith({ key: 'Tags', constraint: 'minItems' });
+    expect(onRetry).toHaveBeenCalledWith([{ path: ['Tags'], exact: true, empty: 'list' }]);
   });
 
   it('propagates the retry\'s own refusal, without a third send', async () => {
