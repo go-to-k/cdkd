@@ -930,9 +930,11 @@ export const CHECK_GUIDANCE = {
     'reason if it does not.',
   ],
   'audit:sdk-attr-coverage:check': [
-    'A new READ-ONLY `*Arn` or `*Url` attribute on a type that had none. A',
-    'cross-resource `Fn::GetAtt` reads the cached attribute, so an uncached one',
-    'hard-fails the resolver rather than falling back.',
+    'A new READ-ONLY `*Arn` or `*Url` attribute that the provider does not cache',
+    'and no `constructAttribute` arm builds (a handler for the type is not enough:',
+    'its `default:` hard-fails an ARN-shaped name). A cross-resource `Fn::GetAtt`',
+    'reads the cached attribute, so an uncached one hard-fails the resolver rather',
+    'than falling back.',
     '',
     '```bash',
     'vp run audit:sdk-attr-coverage:check',
@@ -947,7 +949,7 @@ export const CHECK_GUIDANCE = {
     // review round 5 measured that the constant could then be INVERTED with
     // every phrase intact. Edit both, or neither.
     'Cache the attribute under its exact CFn name in the provider create/update',
-    '(via the returned `attributes` map), or add a `constructAttribute` handler.',
+    '(via the returned `attributes` map), or add a `constructAttribute` arm (a `case`) for it.',
     'An `SDK_ATTR_ALLOW_LIST` entry (in scripts/gen-sdk-attr-coverage.ts) is the',
     'third option and deliberately the least cheap: it needs a rationale naming',
     'the `create()` line that already mints the value and, for a REAL gap, a',
@@ -1900,9 +1902,10 @@ export function renderDiagnosis(input) {
       '',
       'AWS computes and returns these, so there is nothing for a provider to send',
       'and they can never be a dropped value. One case is not a no-op, and it is',
-      'reachable only this way: a new read-only `*Arn` or `*Url` attribute on a',
-      'type that had none makes `audit:sdk-attr-coverage:check` fail, because a',
-      'cross-resource `Fn::GetAtt` would find no cached attribute to read. If that',
+      'reachable only this way: a new read-only `*Arn` or `*Url` attribute that no',
+      'provider caches and no `constructAttribute` arm builds makes',
+      '`audit:sdk-attr-coverage:check` fail, because a cross-resource',
+      '`Fn::GetAtt` would find no cached attribute to read. If that',
       'check is red on this PR, the cause is in this list.',
       ''
     );

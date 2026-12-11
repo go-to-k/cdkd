@@ -122,6 +122,16 @@ describe('IntrinsicFunctionResolver - constructed-attribute region fold (issue #
       expected: 'arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/my-fn:*',
     },
     {
+      // The read-only attribute AWS added in 2026-12: the same ARN with NO
+      // `:*` suffix, measured against CloudFormation. It used to fall to the
+      // shape guard and hard-fail the deploy.
+      name: 'AWS::Logs::LogGroup LogGroupArn (no trailing :* segment)',
+      resourceType: 'AWS::Logs::LogGroup',
+      physicalId: '/aws/lambda/my-fn',
+      attribute: 'LogGroupArn',
+      expected: 'arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/my-fn',
+    },
+    {
       name: 'AWS::ECR::Repository Arn',
       resourceType: 'AWS::ECR::Repository',
       physicalId: 'my-repo',

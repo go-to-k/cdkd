@@ -1607,7 +1607,7 @@ describe('the changed-identifier decision class (issue 3327)', () => {
 
 describe('the read-only additions section', () => {
   it('does not promise a read-only addition is always a no-op', () => {
-    // A new read-only `*Arn`/`*Url` on a type that had none fails
+    // A new read-only `*Arn`/`*Url` that nothing caches or builds fails
     // `audit:sdk-attr-coverage:check`, and that is reachable ONLY through a
     // read-only addition — so "nothing to do" was a verdict a blocking critic
     // contradicts, and many audited types have no Arn attribute at all.

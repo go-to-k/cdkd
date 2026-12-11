@@ -58,6 +58,12 @@ export async function constructAttributeForComputeTypes(
     switch (attributeName) {
       case 'Arn':
         return `arn:${partition}:logs:${region}:${accountId}:log-group:${physicalId}:*`;
+      case 'LogGroupArn':
+        // The read-only attribute AWS added in 2026-12 (schema refresh #8013):
+        // the same ARN WITHOUT the `:*` suffix, measured against CloudFormation
+        // (`arn:aws:logs:us-east-1:<acct>:log-group:<name>`). Without this arm
+        // it fell to the shape guard below and hard-failed the deploy.
+        return `arn:${partition}:logs:${region}:${accountId}:log-group:${physicalId}`;
       default:
         return guardedPhysicalIdFallback(
           resolver,
