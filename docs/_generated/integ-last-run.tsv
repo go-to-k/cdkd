@@ -415,6 +415,7 @@ multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean;
 multi-resource	2026-12-11T07:01:12Z	PASS	90	standard	rc ok, orph clean, #8039 PR #8043
 multi-stack-deps	2026-12-11T07:01:12Z	PASS	95	standard	rc ok, orph clean, #8039 PR #8043
 multi-resource	2026-12-11T06:16:55Z	PASS	600	standard	rc ok, orph clean (#8042 delete-bag scalars)
+multi-resource	2026-12-11T06:16:55Z	PASS	85	standard	rc ok, orph clean (#8042 delete-bag scalars) (duration from log timestamps)
 multi-stack-deps	2026-12-03T10:18:48Z	PASS	90	standard	rc ok, orph clean, #7635 @0185fb7c8
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
