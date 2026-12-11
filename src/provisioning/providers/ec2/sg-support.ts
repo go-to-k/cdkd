@@ -810,10 +810,10 @@ export function sgRuleKey(rule: CfnSgRule, direction: SgDirection): string {
     // either; normalizing at the KEY is what heals the existing population
     // with no migration.
     p: sgProtocolKey(rule['IpProtocol']),
-    // Ports as written: the drift reorder pins which spellings pair
-    // (`-1` without ports), so they are left to the callers that override them.
-    f: rule['FromPort'] ?? null,
-    t: rule['ToPort'] ?? null,
+    // go-to-k/cdkd#8038: ports as text, so a recorded `'443'` pairs with the
+    // readback's `443` instead of reading as a removed rule plus an added one.
+    f: scalarText(rule['FromPort'] ?? null),
+    t: scalarText(rule['ToPort'] ?? null),
     // go-to-k/cdkd#6854: as EC2 stores it, so two spellings of one rule key
     // alike and two different rules never do.
     c4: sgCidrKey(rule['CidrIp']) ?? null,
