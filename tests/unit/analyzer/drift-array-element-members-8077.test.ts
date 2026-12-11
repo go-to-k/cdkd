@@ -127,6 +127,46 @@ describe('cdkd drift on a Route 53 Resolver firewall rule group (#8077)', () => 
   });
 });
 
+describe('declarations and ordering (#8077)', () => {
+  it('keeps a read-only member compared when only ONE rule declares it', async () => {
+    const partial = template();
+    (partial.FirewallRules as Array<Record<string, unknown>>)[0]!.FirewallThreatProtectionId =
+      'NOT_APPLICABLE';
+    // The declaring rule (BLOCK, priority 100) changed out of band: not hidden.
+    expect(
+      calculateResourceDrift(partial, liveRead({ FirewallThreatProtectionId: 'tp-1' }), {
+        resourceType: TYPE,
+        declaredProperties: partial,
+      }).map((c) => c.path)
+    ).toEqual(['FirewallRules']);
+  });
+
+  it('compares an explicitly declared measured default clean', async () => {
+    const explicit = template();
+    for (const rule of explicit.FirewallRules as Array<Record<string, unknown>>) {
+      rule.FirewallDomainRedirectionAction = 'INSPECT_REDIRECTION_DOMAIN';
+    }
+    expect(await driftPaths(explicit, liveRead())).toEqual([]);
+  });
+
+  it('strips before the unordered sort, so a read-only value cannot reorder the pairing', () => {
+    // Identical rules but Priority; the read-only member sorts BEFORE Priority
+    // and its values run opposite to it, so a sort over unstripped members
+    // pairs priority 1 with priority 2.
+    const rule = { Action: 'BLOCK', BlockResponse: 'NODATA', FirewallDomainListId: 'fdl' };
+    const declared = { FirewallRules: [{ ...rule, Priority: 1 }, { ...rule, Priority: 2 }] };
+    const live = {
+      FirewallRules: [
+        { ...rule, Priority: 1, FirewallThreatProtectionId: 'b' },
+        { ...rule, Priority: 2, FirewallThreatProtectionId: 'a' },
+      ],
+    };
+    expect(
+      calculateResourceDrift(declared, live, { resourceType: TYPE, declaredProperties: declared })
+    ).toEqual([]);
+  });
+});
+
 describe('cdkd drift --revert verification (#8077)', () => {
   it('passes a reverted rule list AWS echoes with its read-only and default members', () => {
     const sent = template();

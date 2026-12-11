@@ -12,7 +12,9 @@
  *   `readOnlyPathsFromSegments` sets aside as `elementPaths`). Not when the
  *   template declares it in any element of that list: a declared position
  *   stays compared, as `readOnlyUncomparedDriftPaths` keeps a declared dotted
- *   one (go-to-k/cdkd#6485).
+ *   one (go-to-k/cdkd#6485). Decided per LIST, not per element (elements of an
+ *   unordered list cannot be paired before the sort): one declaring element
+ *   keeps the member compared in every element.
  * - A writable member holding a value the service is MEASURED to fill when
  *   the template omits it ({@link ARRAY_ELEMENT_FILLED_DEFAULTS}). Only that
  *   value: any other value of the member (set out of band, or declared) stays
@@ -27,6 +29,9 @@
  * element strip runs before the comparator's unordered sort, so both sides
  * sort on the same members.
  */
+// The committed subset only, never the live DescribeType `elementPaths`: the
+// comparator is synchronous and makes no AWS call, so a type registered after
+// the capture gets no element strip until the next refresh.
 import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
 
@@ -40,7 +45,9 @@ interface FilledElementDefault {
 
 /**
  * Writable list-element members a service fills when the template omits them,
- * by type. Each row is MEASURED (a deploy that omitted the member read it back
+ * by type. Applied on every route by value, order-independent; a provider that
+ * projects its own declared shape positionally uses `filledDefaultsFrom`
+ * (`provisioning/drift-declared-projection.ts`, #6854) instead. Each row is MEASURED (a deploy that omitted the member read it back
  * with exactly this value); add a row only from such a measurement.
  */
 export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
