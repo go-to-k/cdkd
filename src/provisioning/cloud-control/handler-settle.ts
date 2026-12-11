@@ -107,11 +107,14 @@ export const UNSETTLED_DELETE_WINDOW_MS = 15 * 60_000;
  * The re-send budget is per RESOURCE, not per `delete()` call: a caller that
  * retries `delete()` itself (the remnant cleanup in `create.ts`, the engine,
  * `cdkd destroy` and rollback delete retries on another transient error in
- * between) shares it, so the window is never nested. One resource's worst case
- * is the first verdict plus {@link UNSETTLED_DELETE_RESENDS} re-sends, each
- * after W: about 4W + 30 s (about 20 min at W = 5 min), inside the 30 min
- * resource timeout. A budget left unused for twice the window is a new
- * operation (a later command in the same process) and starts afresh; one
+ * between) shares it, so the window is never nested. The bound is that one
+ * budget ({@link UNSETTLED_DELETE_RESENDS} re-sends, each after W) plus one
+ * send per outer call of `delete()`, whose count the caller sets: one call is
+ * about 4W + 30 s (about 20 min at W = 5 min), inside the 30 min resource
+ * timeout. The key carries the region (one stack name can live in two
+ * regions of one run). A resource seen gone forgets its budget
+ * ({@link forgetUnsettledDeleteBudget}), so a later copy under the same name
+ * starts afresh; a budget left unused for twice the window does too. One
  * `delete()` also stops at {@link UNSETTLED_DELETE_RESENDS} on its own, so a
  * reset can never extend a call.
  */
@@ -121,8 +124,12 @@ const unsettledBudgets = new Map<string, { resends: number; since: number; last:
  * Take one `NotStabilized` re-send of `resourceType` `physicalId` from its
  * shared budget; false once the count or the window is spent.
  */
-export function takeUnsettledDeleteResend(resourceType: string, physicalId: string): boolean {
-  const key = `${resourceType}\0${physicalId}`;
+export function takeUnsettledDeleteResend(
+  resourceType: string,
+  physicalId: string,
+  region: string
+): boolean {
+  const key = `${resourceType}\0${physicalId}\0${region}`;
   const now = Date.now();
   let budget = unsettledBudgets.get(key);
   if (budget === undefined || now - budget.last >= 2 * UNSETTLED_DELETE_WINDOW_MS) {
@@ -138,6 +145,15 @@ export function takeUnsettledDeleteResend(resourceType: string, physicalId: stri
   }
   budget.resends++;
   return true;
+}
+
+/** Forget the budgets of `resourceType` `physicalId` in every region: it is gone. */
+export function forgetUnsettledDeleteBudget(resourceType: string, physicalId: string): void {
+  if (unsettledBudgets.size === 0) return;
+  const prefix = `${resourceType}\0${physicalId}\0`;
+  for (const key of [...unsettledBudgets.keys()]) {
+    if (key.startsWith(prefix)) unsettledBudgets.delete(key);
+  }
 }
 
 /** Forget every budget (tests: one resource id across cases). */

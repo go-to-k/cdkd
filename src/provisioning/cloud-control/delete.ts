@@ -53,6 +53,7 @@ import { CloudControlOperationFailedError } from './shared.js';
 import {
   UNSETTLED_DELETE_DELAY_MS,
   UNSETTLED_DELETE_RESENDS,
+  forgetUnsettledDeleteBudget,
   isUnsettledDeleteFailure,
   takeUnsettledDeleteResend,
   waitUnlessInterrupted,
@@ -733,6 +734,7 @@ export async function deleteThroughCloudControl(
       );
 
       this.logger.debug(`Deleted resource ${logicalId}`);
+      forgetUnsettledDeleteBudget(resourceType, physicalId);
       return withIndeterminateGuard(undefined, indeterminateGuard);
     } catch (error) {
       // Issue #2204: a delete that may already be running must not have its
@@ -782,6 +784,7 @@ export async function deleteThroughCloudControl(
         // a `NotFound` delete is exactly the sequence a DENIED probe produces
         // when the name really does denote something elsewhere, so this is
         // the LAST place to drop the record.
+        forgetUnsettledDeleteBudget(resourceType, physicalId);
         return withIndeterminateGuard(undefined, indeterminateGuard);
       }
       if (
@@ -849,7 +852,11 @@ export async function deleteThroughCloudControl(
       if (
         isUnsettledDeleteFailure(error) &&
         unsettledResends < UNSETTLED_DELETE_RESENDS &&
-        takeUnsettledDeleteResend(resourceType, physicalId)
+        takeUnsettledDeleteResend(
+          resourceType,
+          physicalId,
+          String(await this.cloudControlClient.config.region())
+        )
       ) {
         unsettledResends++;
         this.logger.info(

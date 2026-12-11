@@ -47,6 +47,7 @@ import {
   UNSETTLED_DELETE_DELAY_MS,
   UNSETTLED_DELETE_RESENDS,
   UNSETTLED_DELETE_WINDOW_MS,
+  takeUnsettledDeleteResend,
 } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import {
   disarmInterruptWatchForTests,
@@ -202,6 +203,27 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
       now.mockRestore();
     }
     expect(cc.sends()).toBe(UNSETTLED_DELETE_RESENDS + 1);
+  });
+
+  // A resource seen gone forgets its budget: a later copy under the same
+  // name (a replacement, a re-created remnant) gets its own re-sends.
+  it('a delete that succeeds clears the budget for a later copy of the same id', async () => {
+    let cc = scriptDeletes([UNSETTLED]);
+    await provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup').catch(() => undefined);
+    expect(cc.sends()).toBe(UNSETTLED_DELETE_RESENDS + 1);
+    cc = scriptDeletes(['SUCCESS']);
+    await provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup');
+    cc = scriptDeletes([UNSETTLED, UNSETTLED, 'SUCCESS']);
+    await provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup');
+    expect(cc.sends()).toBe(3);
+  });
+
+  it('the budget is per region: one name in two regions does not share it', () => {
+    for (let i = 0; i < UNSETTLED_DELETE_RESENDS; i++) {
+      expect(takeUnsettledDeleteResend('AWS::X::Y', 'name', 'us-east-1')).toBe(true);
+    }
+    expect(takeUnsettledDeleteResend('AWS::X::Y', 'name', 'us-east-1')).toBe(false);
+    expect(takeUnsettledDeleteResend('AWS::X::Y', 'name', 'ap-northeast-1')).toBe(true);
   });
 
   it('a re-sent delete that finds it gone is a success', async () => {
