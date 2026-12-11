@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { ElasticLoadBalancingClient } from '@aws-sdk/client-elastic-load-balancing';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import {
+  buildClassicElbPolicyClient,
   CLASSIC_ELB_RESOURCE_TYPE,
   detachDroppedClassicElbPolicies,
   planClassicElbDetaches,
@@ -515,5 +518,84 @@ describe('detachDroppedClassicElbPolicies (go-to-k/cdkd#8080)', () => {
       )
     ).rejects.toBe(throttled);
     expect(calls).toEqual(['describe my-lb', 'destroy']);
+  });
+});
+
+describe('buildClassicElbPolicyClient (go-to-k/cdkd#8080)', () => {
+  it('maps DescribeLoadBalancers to the attachments and sends each call with numeric ports', async () => {
+    const sent: Array<{ name: string; input: unknown }> = [];
+    const spy = vi
+      .spyOn(ElasticLoadBalancingClient.prototype, 'send')
+      .mockImplementation(async (command: { constructor: { name: string }; input: unknown }) => {
+        sent.push({ name: command.constructor.name, input: command.input });
+        if (command.constructor.name === 'DescribeLoadBalancersCommand') {
+          return {
+            LoadBalancerDescriptions: [
+              {
+                BackendServerDescriptions: [{ InstancePort: 80, PolicyNames: ['pp'] }],
+                ListenerDescriptions: [
+                  { Listener: { LoadBalancerPort: 80, InstancePort: 80, Protocol: 'HTTP' }, PolicyNames: ['st'] },
+                ],
+                Policies: {
+                  LBCookieStickinessPolicies: [{ PolicyName: 'st', CookieExpirationPeriod: 60 }],
+                  AppCookieStickinessPolicies: [{ PolicyName: 'app', CookieName: 'c' }],
+                  OtherPolicies: ['pp'],
+                },
+              },
+            ],
+          };
+        }
+        return {};
+      });
+    try {
+      const client = await buildClassicElbPolicyClient(async () => 'us-east-1');
+      expect(await client.describe('my-lb')).toEqual(
+        live({ '80': ['pp'] }, { '80': ['st'] }, ['st', 'app'])
+      );
+      await client.setBackend('my-lb', '80', []);
+      await client.setListener('my-lb', '80', ['x']);
+      await client.deletePolicy('my-lb', 'st');
+      client.destroy();
+      expect(sent.slice(1)).toEqual([
+        {
+          name: 'SetLoadBalancerPoliciesForBackendServerCommand',
+          input: { LoadBalancerName: 'my-lb', InstancePort: 80, PolicyNames: [] },
+        },
+        {
+          name: 'SetLoadBalancerPoliciesOfListenerCommand',
+          input: { LoadBalancerName: 'my-lb', LoadBalancerPort: 80, PolicyNames: ['x'] },
+        },
+        {
+          name: 'DeleteLoadBalancerPolicyCommand',
+          input: { LoadBalancerName: 'my-lb', PolicyName: 'st' },
+        },
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reads a load balancer already gone as undefined, and rethrows anything else', async () => {
+    const gone = Object.assign(new Error('There is no ACTIVE Load Balancer'), {
+      name: 'AccessPointNotFoundException',
+    });
+    const throttled = Object.assign(new Error('Rate exceeded'), { name: 'Throttling' });
+    const spy = vi.spyOn(ElasticLoadBalancingClient.prototype, 'send');
+    try {
+      const client = await buildClassicElbPolicyClient(async () => 'us-east-1');
+      spy.mockRejectedValueOnce(gone);
+      expect(await client.describe('my-lb')).toBeUndefined();
+      spy.mockRejectedValueOnce(throttled);
+      await expect(client.describe('my-lb')).rejects.toBe(throttled);
+      client.destroy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('refuses, non-retryably, when the region cannot be resolved', async () => {
+    await expect(buildClassicElbPolicyClient(async () => undefined)).rejects.toSatisfy(
+      (error: unknown) => isMarkedNonRetryable(error) && /--region/.test(String(error))
+    );
   });
 });
