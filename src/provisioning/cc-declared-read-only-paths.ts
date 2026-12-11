@@ -36,8 +36,8 @@ export function dropDeclaredReadOnlyPaths(
   if (readOnlyPaths === undefined || readOnlyPaths.length === 0) return false;
   let changed = false;
   for (const bag of bags) {
-    for (const path of readOnlyPaths) {
-      const segments = path.split('.');
+    for (const path of readOnlyPaths as readonly string[]) {
+      const segments: string[] = path.split('.');
       const head = segments[0]!;
       if (!Object.hasOwn(bag, head)) continue;
       if (segments.length === 1) {
