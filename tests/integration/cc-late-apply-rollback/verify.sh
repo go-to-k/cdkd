@@ -69,6 +69,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
+# ---------------------------------------------------------------------------
+
 # assert_gone_within polls gone_probe for a bounded time: SSM's reads lag a
 # successful DeleteMaintenanceWindow the way they lag an update (CloudTrail on
 # the first run: the handler's own read and this probe 6 s after the delete
@@ -86,7 +88,6 @@ assert_gone_within() { # usage: assert_gone_within <seconds> "<leak description>
     waited=$((waited + 5))
   done
 }
-# ---------------------------------------------------------------------------
 
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
