@@ -162,6 +162,37 @@ describe('completed op revert: what is not kept (#8081)', () => {
   });
 });
 
+describe("the write-only arm keeps #8039's secret gates (#8081)", () => {
+  const TOKEN = 'AWS::ElastiCache::ReplicationGroup';
+  it.each([
+    ['a dynamic reference', '{{resolve:secretsmanager:s:SecretString:t}}', []],
+    ['a mask', '***', []],
+    ['a NoEcho-marked leaf', 'plain', [{ noEchoLeaves: [['AuthToken']] }]],
+    ['a secret-derived leaf', 'plain', [{ derivedSecretLeaves: [['AuthToken']] }]],
+  ])('%s is never copied', (_label, value, markers) => {
+    const out = classifyCcRemovals(
+      TOKEN,
+      {},
+      { AuthToken: value },
+      new Map(),
+      markers as never,
+      true
+    );
+    expect(out.keep).not.toContain('AuthToken');
+    expect(out.secret).toContain('AuthToken');
+  });
+
+  it('a masked forward value is not copied on the completed arm, and warned', async () => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, ReplicaSpecifications: ['***'] },
+    });
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'ReplicaSpecifications')).toBe(false);
+    expect(run.warned).toContain('AWS may keep the ReplicaSpecifications');
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+});
+
 describe('failed op revert through Cloud Control (#8081)', () => {
   it('an SDK route warns nothing about a write-only removal', async () => {
     const run = await runArm('revert-failed', {
