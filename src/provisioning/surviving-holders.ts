@@ -140,8 +140,10 @@ export function sharedSlot(
   }
   const [holder, record] = holding[0]!;
   const properties = record.properties ?? {};
+  // Records against records: no boolean fold, so holders differing in a
+  // string's case still conflict rather than restore one over the other.
   const agree = holding.every(([, other]) =>
-    isDeepStrictEqual(comparableBag(other.properties ?? {}), comparableBag(properties))
+    isDeepStrictEqual(scalarText(other.properties ?? {}), scalarText(properties))
   );
   return !agree || holdsUnresolvedValue(properties)
     ? { kind: 'conflict', holder }

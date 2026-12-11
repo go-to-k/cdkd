@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { comparableBag } from '../../comparable-scalars.js';
+import { scalarText } from '../../comparable-scalars.js';
 import type { ECSProvider } from '../ecs-provider.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
@@ -54,8 +54,8 @@ export async function deleteService(
     : survivingHolderOfPhysicalId(resourceType, logicalId, physicalId, (record) =>
         // go-to-k/cdkd#8038: one representation on both sides.
         isDeepStrictEqual(
-          comparableBag(record.properties?.['Cluster']),
-          comparableBag(properties?.['Cluster'])
+          scalarText(record.properties?.['Cluster']),
+          scalarText(properties?.['Cluster'])
         )
       );
   if (holder !== undefined) {
