@@ -1656,6 +1656,11 @@ reset, kept, or left unchanged while the deploy reports success. Measured
 outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
 (`src/provisioning/cc-top-level-removals.ts`); a `refuse-cfn-fails` row is
 refused at the deploy's plan, before any AWS call, and blocks `cdkd diff`.
+A row CloudFormation fails only beside a declared sibling carries
+`onlyWhileDeclared` (or `onlyWhileUndeclared` for the inverse), and is
+refused only while that holds on this deploy (#8040); a row whose outcome
+depends on a sibling's VALUE (a policy type, a destination kind) is not
+recorded and stays in the baseline.
 A rollback revert never refuses one (#8039): toward a record lacking the
 property, it keeps the value AWS holds (the forward record's, or a readback
 on `--revert-failed`), records it and warns

@@ -55,6 +55,18 @@ const REFUSE_ROWS: Array<[string, string]> = [...CC_TOP_LEVEL_REMOVALS].flatMap(
       .map(([property]): [string, string] => [type, property])
 );
 
+/**
+ * The bag every per-row case starts from: the siblings a row refused only
+ * beside them (`onlyWhileDeclared`, #8040) needs, held on every side.
+ */
+function baseBag(type: string, property: string): Record<string, unknown> {
+  const siblings = CC_TOP_LEVEL_REMOVALS.get(type)?.[property]?.onlyWhileDeclared ?? [];
+  return { VpcIdentifier: 'vpc-1', ...Object.fromEntries(siblings.map((s) => [s, 's'])) };
+}
+
+/** Refused rows whose name ends in "key" but names no key material. */
+const NOT_KEY_MATERIAL = new Set(['AWS::ApiGatewayV2::RouteResponse RouteResponseKey']);
+
 function makeLogger() {
   const warn = vi.fn();
   const logger = {
@@ -168,6 +180,36 @@ describe('ccRemovalsAwsKeeps (#8039)', () => {
     expect(ccRemovalsAwsKeeps('AWS::Test::T', {}, undefined, table)).toEqual([]);
   });
 
+  it('judges a sibling-conditioned row against the restored record (#8040)', () => {
+    const conditioned: ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>> = new Map([
+      [
+        'AWS::Test::T',
+        {
+          Beside: {
+            verdict: 'refuse-cfn-fails',
+            measuredOn: '2026-12-11',
+            evidence: '#x',
+            onlyWhileDeclared: ['A'],
+          },
+          Without: {
+            verdict: 'refuse-cfn-fails',
+            measuredOn: '2026-12-11',
+            evidence: '#x',
+            onlyWhileUndeclared: ['A'],
+          },
+        },
+      ],
+    ]);
+    const removedFrom = { Beside: ['b'], Without: ['w'], A: 'a' };
+    expect(ccRemovalsAwsKeeps('AWS::Test::T', { A: 'a' }, removedFrom, conditioned)).toEqual([
+      'Beside',
+    ]);
+    expect(ccRemovalsAwsKeeps('AWS::Test::T', {}, removedFrom, conditioned)).toEqual(['Without']);
+    expect(ccRemovalsAwsKeeps('AWS::Test::T', { A: null }, removedFrom, conditioned)).toEqual([
+      'Without',
+    ]);
+  });
+
   it('a secret reference or a mask anywhere in the value is never copied', () => {
     for (const value of [
       ['{{resolve:secretsmanager:s:SecretString:k}}'],
@@ -195,6 +237,7 @@ describe('ccRemovalsAwsKeeps (#8039)', () => {
 });
 
 describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) => {
+  const base = baseBag(type, property);
   it('the table has at least one refuse row (the population is not empty)', () => {
     expect(REFUSE_ROWS.length).toBeGreaterThan(0);
   });
@@ -202,6 +245,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
   it('sanity: the row names no secret-looking property', () => {
     // Not the guarantee: secrecy is provenance, gated by the record markers
     // and the op mask (see the marker and mask cases below).
+    if (NOT_KEY_MATERIAL.has(`${type} ${property}`)) return;
     expect(property).not.toMatch(/password|secret|token|credential|key$/i);
   });
 
@@ -209,18 +253,18 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     'a property the record marks in %s is never copied from a readback',
     async (field) => {
       const provider = {
-        readCurrentState: vi.fn(async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] })),
+        readCurrentState: vi.fn(async () => ({ ...base, [property]: [SG_LIVE] })),
       };
       const warns: string[] = [];
-      const restored = res(type, { VpcIdentifier: 'vpc-1' });
-      const current = { ...res(type, { VpcIdentifier: 'vpc-1' }), [field]: [[property]] };
+      const restored = res(type, { ...base });
+      const current = { ...res(type, { ...base }), [field]: [[property]] };
       const out = await keepLiveCcRemovals(
         provider as never,
         { logicalId: 'Assoc', resourceType: type },
         current.physicalId,
         restored,
         {
-          removedFrom: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+          removedFrom: { ...base, [property]: [SG_FORWARD] },
           current,
           warn: (m) => warns.push(m),
         }
@@ -242,7 +286,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
 
   it('a readback the op mask changes is never copied', async () => {
     const warns: string[] = [];
-    const restored = res(type, { VpcIdentifier: 'vpc-1' });
+    const restored = res(type, { ...base });
     const out = await keepLiveCcRemovals(
       { readCurrentState: async () => ({ [property]: [SG_LIVE] }) } as never,
       { logicalId: 'Assoc', resourceType: type },
@@ -262,7 +306,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
   it('a provider answering null is unanswered: warned, nothing copied', async () => {
     const warns: string[] = [];
     const held: string[] = [];
-    const restored = res(type, { VpcIdentifier: 'vpc-1' });
+    const restored = res(type, { ...base });
     const out = await keepLiveCcRemovals(
       { readCurrentState: async () => null } as never,
       { logicalId: 'Assoc', resourceType: type },
@@ -277,7 +321,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
 
   it('a kept value the full masker changes fails the op (masker filled after the keep)', async () => {
     const held: string[] = [];
-    const restored = res(type, { VpcIdentifier: 'vpc-1' });
+    const restored = res(type, { ...base });
     const out = await keepLiveCcRemovals(
       { readCurrentState: async () => ({ [property]: [SG_LIVE] }) } as never,
       { logicalId: 'Assoc', resourceType: type },
@@ -300,8 +344,8 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it('keeps the value the forward record holds: no removal sent, recorded, warned', async () => {
       const run = await runArm('revert', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        restored: { ...base },
+        current: { ...base, [property]: [SG_FORWARD] },
       });
       expect(run.update).toHaveBeenCalledTimes(1);
       const [, , , desired, previous] = run.update.mock.calls[0]!;
@@ -319,8 +363,8 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it.each([['a mask', '***']])('a forward value holding %s is not copied, and warned', async (_label, value) => {
       const run = await runArm('revert', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1', [property]: [value] },
+        restored: { ...base },
+        current: { ...base, [property]: [value] },
       });
       expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
@@ -331,8 +375,8 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it('a restored record holding the property is reverted as recorded', async () => {
       const run = await runArm('revert', {
         type,
-        restored: { VpcIdentifier: 'vpc-1', [property]: ['sg-0old'] },
-        current: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        restored: { ...base, [property]: ['sg-0old'] },
+        current: { ...base, [property]: [SG_FORWARD] },
       });
       expect(run.update.mock.calls[0]![3][property]).toEqual(['sg-0old']);
       expect(run.record?.properties?.[property]).toEqual(['sg-0old']);
@@ -342,8 +386,8 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it('nothing to remove: nothing kept', async () => {
       const run = await runArm('revert', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1', Tags: [{ Key: 'k', Value: 'v' }] },
+        restored: { ...base },
+        current: { ...base, Tags: [{ Key: 'k', Value: 'v' }] },
       });
       expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
@@ -355,10 +399,10 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it('keeps the value AWS reads back, not the attempted one', async () => {
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1' },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
-        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+        restored: { ...base },
+        current: { ...base },
+        attempted: { ...base, [property]: [SG_FORWARD] },
+        live: async () => ({ ...base, [property]: [SG_LIVE] }),
       });
       expect(run.readCurrentState).toHaveBeenCalledTimes(1);
       expect(run.update.mock.calls[0]![3][property]).toEqual([SG_LIVE]);
@@ -370,11 +414,11 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it('the arm hands the addressed record to the marker gate', async () => {
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1' },
+        restored: { ...base },
+        current: { ...base },
         currentExtra: { observedMaskedLeaves: [[property]] },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
-        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+        attempted: { ...base, [property]: [SG_FORWARD] },
+        live: async () => ({ ...base, [property]: [SG_LIVE] }),
       });
       expect(run.readCurrentState).not.toHaveBeenCalled();
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
@@ -385,15 +429,15 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       let calls = 0;
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1' },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        restored: { ...base },
+        current: { ...base },
+        attempted: { ...base, [property]: [SG_FORWARD] },
         live: async () => {
           calls++;
           if (calls === 1) {
             throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
           }
-          return { VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] };
+          return { ...base, [property]: [SG_LIVE] };
         },
       });
       expect(run.readCurrentState).toHaveBeenCalledTimes(2);
@@ -404,10 +448,10 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       const ref = 'arn:***';
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1' },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [ref] },
-        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+        restored: { ...base },
+        current: { ...base },
+        attempted: { ...base, [property]: [ref] },
+        live: async () => ({ ...base, [property]: [SG_LIVE] }),
       });
       expect(run.readCurrentState).not.toHaveBeenCalled();
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
@@ -419,10 +463,10 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       // A masked restored record is refused (#2274) after the readback.
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1', Other: '***' },
-        current: { VpcIdentifier: 'vpc-1' },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
-        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+        restored: { ...base, Other: '***' },
+        current: { ...base },
+        attempted: { ...base, [property]: [SG_FORWARD] },
+        live: async () => ({ ...base, [property]: [SG_LIVE] }),
         failures: 1,
       });
       expect(run.update).not.toHaveBeenCalled();
@@ -432,10 +476,10 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it('AWS does not hold it: the attempted value is never sent', async () => {
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1' },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
-        live: async () => ({ VpcIdentifier: 'vpc-1' }),
+        restored: { ...base },
+        current: { ...base },
+        attempted: { ...base, [property]: [SG_FORWARD] },
+        live: async () => ({ ...base }),
       });
       expect(run.readCurrentState).toHaveBeenCalledTimes(1);
       expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
@@ -454,9 +498,9 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     ])('a read that %s keeps the recorded revert and warns', async (_label, live) => {
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1' },
-        current: { VpcIdentifier: 'vpc-1' },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        restored: { ...base },
+        current: { ...base },
+        attempted: { ...base, [property]: [SG_FORWARD] },
         live,
       });
       expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
@@ -468,9 +512,9 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     it('no refuse row in play: AWS is not read', async () => {
       const run = await runArm('revert-failed', {
         type,
-        restored: { VpcIdentifier: 'vpc-1', [property]: ['sg-0old'] },
-        current: { VpcIdentifier: 'vpc-1' },
-        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        restored: { ...base, [property]: ['sg-0old'] },
+        current: { ...base },
+        attempted: { ...base, [property]: [SG_FORWARD] },
       });
       expect(run.readCurrentState).not.toHaveBeenCalled();
       expect(run.update.mock.calls[0]![3][property]).toEqual(['sg-0old']);
