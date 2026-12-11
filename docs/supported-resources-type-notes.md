@@ -1,6 +1,6 @@
 ---
 title: Per-Type Behaviour Notes
-description: "Resource types whose behaviour under cdkd differs from CloudFormation or leaves something behind on destroy: EFS, FSx, EMR, Bedrock AgentCore, nested stacks, wait condition handles, Glue and CloudFront."
+description: "Resource types whose behaviour under cdkd differs from CloudFormation or leaves something behind on destroy: EFS, FSx, EMR, Bedrock AgentCore, nested stacks, wait condition handles, Glue, CloudFront and VPC Lattice."
 ---
 
 # Per-Type Behaviour Notes
@@ -391,6 +391,22 @@ cdkd sends CloudFormation's default for it, on create and on every update:
 Removing a Lambda@Edge association's `IncludeBody` keeps the value the
 association has, as CloudFormation does. A rollback that restores a template
 without `IncludeBody` puts back the value recorded before the failed deploy.
+
+## VPC Lattice: removing every security group from a VPC association
+
+Removing `SecurityGroupIds` from an
+`AWS::VpcLattice::ServiceNetworkVpcAssociation` that has security groups is
+refused before cdkd sends anything to AWS. The VPC Lattice API cannot remove
+every security group from an association, so the update would leave them
+attached while reporting success. CloudFormation fails the same update when
+`PrivateDnsEnabled` is not declared either ("At least one of the following
+fields are required: SecurityGroupIds, PrivateDnsEnabled"). `cdkd diff`
+reports the refusal as blocking.
+
+To drop the security groups, keep at least one in `SecurityGroupIds`, or
+remove the association from the template and deploy, then add it back without
+`SecurityGroupIds`. Changing the list to other security groups updates in
+place.
 
 ## Related
 

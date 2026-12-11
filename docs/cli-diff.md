@@ -344,6 +344,7 @@ Running the diff again does not clear exit `3`. One of these has to be fixed:
 | The record of a resource to adopt from a rollback is damaged | Repair the state record. |
 | A resource's `Type` changes to or from `AWS::CloudFormation::Stack` | Give the new resource a different logical ID, or remove it in one deploy and add the replacement in the next. |
 | A custom resource's `ServiceToken` changes | Give the custom resource a new logical ID. |
+| A removed property AWS cannot remove, on a type cdkd has measured (an `AWS::VpcLattice::ServiceNetworkVpcAssociation`'s `SecurityGroupIds`) | Follow the next step the reason names, e.g. keep at least one security group. See [Per-Type Behaviour Notes](supported-resources-type-notes.md#vpc-lattice-removing-every-security-group-from-a-vpc-association). |
 
 In CDK, a new logical ID means a new construct ID or a call to
 `overrideLogicalId`. The second and third rows are described under

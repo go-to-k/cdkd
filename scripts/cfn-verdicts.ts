@@ -140,6 +140,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'per listed path, a change set declaring the block with no alternative satisfied',
   },
   {
+    id: 'cc-top-level-removal-refusals',
+    file: 'src/provisioning/cc-top-level-removals.ts',
+    subject: '`CC_TOP_LEVEL_REMOVALS` `refuse-cfn-fails` rows: a top-level property removed on a Cloud Control-routed type',
+    kind: 'plan-time',
+    measuredOn: '2026-12-11',
+    evidence: '#8037',
+    remeasure: 'per row, deploy the type with the property set, then UPDATE removing it; expect UPDATE_FAILED',
+  },
+  {
     id: 'property-shape',
     file: 'src/provisioning/property-shape.ts',
     subject: 'a list where the schema admits only an object, or the reverse',

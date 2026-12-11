@@ -1649,6 +1649,18 @@ ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
 an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
+**Cloud Control removals have their own table (#8037).** A Cloud
+Control-routed type has no `update()` to probe: a removed top-level property
+goes out as a plain `remove` patch, and the handler decides whether it is
+reset, kept, or left unchanged while the deploy reports success. Measured
+outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
+(`src/provisioning/cc-top-level-removals.ts`); a `refuse-cfn-fails` row is
+refused at the deploy's plan, before any AWS call, and blocks `cdkd diff`.
+`cc-top-level-removals-population.test.ts` derives the population from the
+committed registry snapshots and requires every unmeasured row to be named
+in `scripts/cc-top-level-removal-unmeasured-baseline.txt`: a measurement
+drops its name, and a row a snapshot refresh adds fails until it is named.
+
 A reset must survive a SIBLING's removal in the same update too (#7677: SNS
 skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed
 beside it). The harness removes each such property together with every

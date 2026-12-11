@@ -1,0 +1,386 @@
+/**
+ * The population of Cloud Control top-level removals (go-to-k/cdkd#8037):
+ * every Cloud Control-routed type's updatable top-level property, each either
+ * a measured row of `CC_TOP_LEVEL_REMOVALS` or UNMEASURED.
+ *
+ * - The population is derived from committed snapshots, never from the
+ *   ledger: the tier-2 (Cloud Control) types of
+ *   `docs/_generated/provider-coverage.json`, and per type the top-level keys
+ *   of the registry snapshots under `tests/fixtures/`, minus the top-level
+ *   create-only and read-only ones. Two holes, stated: a top-level property
+ *   whose schema has no single-scalar leaf and no unordered or write-only
+ *   path (a free-form JSON document such as `AWS::IoT::Policy`
+ *   `PolicyDocument`) is missing, and so is a tier-1 type a record routes
+ *   through Cloud Control (an SDK-unwired property, a sticky `cc-api` route).
+ * - Every population row is a measured row or a property named in
+ *   {@link BASELINE_FILE}, and every name there is an unmeasured population
+ *   row. A measurement drops its name; a row the snapshots stop yielding fails
+ *   until its name is removed; a row a snapshot refresh adds fails, naming the
+ *   exact `<Type>.<Property>` to add, until it is added (or measured). The
+ *   file is sorted and is re-rendered byte for byte, so it stays deterministic.
+ * - Every `refuse-cfn-fails` row is refused through the deploy's finder, on
+ *   every row, and only on a removal.
+ */
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, it, expect } from 'vite-plus/test';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  findCcTopLevelRemovalRefusals,
+} from '../../../src/provisioning/cc-top-level-removals.js';
+import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
+import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+
+const ROOT = resolve(__dirname, '../../..');
+/** The unmeasured rows by name: `<Type> <Property> <Property> ...` per line. */
+const BASELINE_FILE = 'scripts/cc-top-level-removal-unmeasured-baseline.txt';
+
+/** The baseline's fixed header: exactly these leading `#` lines. */
+const BASELINE_HEADER = [
+  '# Cloud Control top-level removals no one has measured (go-to-k/cdkd#8037), one line per',
+  '# resource type: `<Type> <Property> <Property> ...`, types and properties sorted.',
+  '# Checked by tests/unit/provisioning/cc-top-level-removals-population.test.ts: every',
+  '# population row is a measured row of CC_TOP_LEVEL_REMOVALS',
+  '# (src/provisioning/cc-top-level-removals.ts) or a property here. A measurement drops its',
+  '# property here; a row the snapshots stop yielding is removed; a row a snapshot refresh',
+  '# adds is added here by name until it is measured.',
+];
+
+/** Parse the baseline into `Type.Property` keys, refusing any shape it would not render. */
+function parseBaseline(text: string): { keys: Set<string>; header: string[]; body: string[] } {
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const headerLength = lines.findIndex((line) => !line.startsWith('#'));
+  const header = lines.slice(0, headerLength === -1 ? lines.length : headerLength);
+  const body = lines.slice(header.length);
+  const keys = new Set<string>();
+  body.forEach((line, i) => {
+    const where = `${BASELINE_FILE}:${header.length + i + 1}`;
+    const [type, ...props] = line.split(' ');
+    if (!/^[A-Za-z0-9]+(?:::[A-Za-z0-9]+)+$/.test(type ?? '') || props.length === 0) {
+      throw new Error(`${where} is malformed: ${line}`);
+    }
+    for (const prop of props) {
+      if (!/^[A-Za-z0-9_]+$/.test(prop)) throw new Error(`${where}: bad property ${type}.${prop}`);
+      keys.add(`${type}.${prop}`);
+    }
+  });
+  return { keys, header, body };
+}
+
+/** Render `Type.Property` keys as baseline body lines: types and properties sorted. */
+function renderBaselineBody(keys: Iterable<string>): string[] {
+  const byType = new Map<string, string[]>();
+  for (const key of [...new Set(keys)].sort()) {
+    const dot = key.lastIndexOf('.');
+    const type = key.slice(0, dot);
+    byType.set(type, [...(byType.get(type) ?? []), key.slice(dot + 1)]);
+  }
+  return [...byType.keys()].sort().map((type) => `${type} ${byType.get(type)!.sort().join(' ')}`);
+}
+const readJson = (path: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, unknown>;
+
+type Paths = Record<string, ReadonlyArray<readonly string[]>>;
+
+const tier2 = (readJson('docs/_generated/provider-coverage.json')['tier2'] as unknown[]).map((t) =>
+  typeof t === 'string' ? t : (t as { type: string }).type
+);
+const scalarTypes = readJson('tests/fixtures/cfn-registry-scalar-types.json')['types'] as Record<
+  string,
+  Record<string, unknown>
+>;
+const pathSets = (file: string): Paths => readJson(`tests/fixtures/${file}`)['types'] as Paths;
+const createOnly = pathSets('cfn-registry-create-only-paths.json');
+const readOnly = pathSets('cfn-registry-read-only-paths.json');
+const unordered = pathSets('cfn-registry-unordered-paths.json');
+const secret = readJson('tests/fixtures/cfn-registry-secret-paths.json')['types'] as Record<
+  string,
+  { writeOnly?: ReadonlyArray<readonly string[]> }
+>;
+
+const topLevelOnly = (paths: ReadonlyArray<readonly string[]> | undefined): Set<string> =>
+  new Set((paths ?? []).filter((p) => p.length === 1).map((p) => p[0]!));
+const firstSegments = (paths: ReadonlyArray<readonly string[]> | undefined): string[] =>
+  (paths ?? []).map((p) => p[0]!);
+
+/** Per Cloud Control type, its updatable top-level properties. */
+const population = new Map<string, Set<string>>();
+for (const type of tier2) {
+  const keys = new Set([
+    ...Object.keys(scalarTypes[type] ?? {}),
+    ...firstSegments(unordered[type]),
+    ...firstSegments(secret[type]?.writeOnly),
+  ]);
+  const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
+  const updatable = new Set([...keys].filter((k) => !fixed.has(k)));
+  if (updatable.size > 0) population.set(type, updatable);
+}
+
+const rows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
+  Object.entries(props).map(([property, measurement]) => ({ type, property, measurement }))
+);
+
+describe('Cloud Control top-level removal population (#8037)', () => {
+  it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
+    expect(tier2.length).toBeGreaterThanOrEqual(1500);
+    expect(population.size).toBeGreaterThanOrEqual(1200);
+    const total = [...population.values()].reduce((n, s) => n + s.size, 0);
+    expect(total).toBeGreaterThanOrEqual(5000);
+    // The #8037 row is in it: an array property with no single-scalar root.
+    expect(population.get('AWS::VpcLattice::ServiceNetworkVpcAssociation')).toContain(
+      'SecurityGroupIds'
+    );
+  });
+
+  it('holds every measured row inside the population', () => {
+    const outside = rows
+      .filter(({ type, property }) => population.get(type)?.has(property) !== true)
+      .map(({ type, property }) => `${type} ${property}`);
+    expect(
+      outside,
+      'a measured row must be a Cloud Control-routed type (provider-coverage tier2) and an updatable top-level property'
+    ).toEqual([]);
+  });
+
+  it('names every unmeasured row in the baseline, and nothing else', () => {
+    const measured = new Set(rows.map(({ type, property }) => `${type}.${property}`));
+    const unmeasured = new Set<string>();
+    for (const [type, props] of population) {
+      for (const property of props) {
+        if (!measured.has(`${type}.${property}`)) unmeasured.add(`${type}.${property}`);
+      }
+    }
+    const { keys } = parseBaseline(readFileSync(join(ROOT, BASELINE_FILE), 'utf8'));
+    const missing = [...unmeasured].filter((key) => !keys.has(key)).sort();
+    const stale = [...keys].filter((key) => !unmeasured.has(key)).sort();
+    expect(
+      missing,
+      `Unmeasured Cloud Control removals the baseline does not name. Measure each and add a row to ` +
+        `CC_TOP_LEVEL_REMOVALS (src/provisioning/cc-top-level-removals.ts), or add it by name to ` +
+        `${BASELINE_FILE} (on its type's line):`
+    ).toEqual([]);
+    expect(
+      stale,
+      `${BASELINE_FILE} names rows that are measured or that the snapshots no longer yield; ` +
+        `remove them:`
+    ).toEqual([]);
+  });
+
+  it('keeps the baseline sorted and rendered byte for byte', () => {
+    const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
+    const { keys, header, body } = parseBaseline(text);
+    expect(header).toEqual(BASELINE_HEADER);
+    expect(keys.size).toBeGreaterThanOrEqual(5000);
+    expect(body).toEqual(renderBaselineBody(keys));
+    expect(text.endsWith('\n')).toBe(true);
+  });
+
+  it('dates each row and gives a refused row its cause and next step', () => {
+    for (const { type, property, measurement } of rows) {
+      const label = `${type} ${property}`;
+      expect(measurement.measuredOn, label).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(measurement.evidence, label).toMatch(/^#\d+$/);
+      if (measurement.verdict === 'refuse-cfn-fails') {
+        expect(measurement.cause, label).toBeTruthy();
+        expect(measurement.nextStep, label).toBeTruthy();
+      }
+    }
+  });
+
+  it('dates the cfn-verdicts row by its oldest refused measurement', () => {
+    const refused = rows.filter((r) => r.measurement.verdict === 'refuse-cfn-fails');
+    const oldest = refused.map((r) => r.measurement.measuredOn).sort()[0];
+    const row = CFN_VERDICTS.find((v) => v.id === 'cc-top-level-removal-refusals');
+    expect(row?.file).toBe('src/provisioning/cc-top-level-removals.ts');
+    expect(row?.measuredOn).toBe(oldest);
+  });
+});
+
+describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)', () => {
+  const refusedRows = rows.filter((r) => r.measurement.verdict === 'refuse-cfn-fails');
+
+  const record = (type: string, property: string, value: unknown): Record<string, ResourceState> => ({
+    R: {
+      physicalId: 'p',
+      resourceType: type,
+      properties: { Kept: 'k', [property]: value },
+      attributes: {},
+      dependencies: [],
+    } as ResourceState,
+  });
+
+  const change = (
+    type: string,
+    property: string,
+    newValue: unknown,
+    extra: Partial<ResourceChange> = {}
+  ): ReadonlyMap<string, ResourceChange> =>
+    new Map([
+      [
+        'R',
+        {
+          logicalId: 'R',
+          changeType: 'UPDATE',
+          resourceType: type,
+          propertyChanges: [{ path: property, oldValue: ['x'], newValue, requiresReplacement: false }],
+          ...extra,
+        },
+      ],
+    ]);
+
+  it('has at least the #8037 row', () => {
+    expect(refusedRows.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('refuses each row on a removal, and not on a change, an empty record, a replacement or a recreate target', () => {
+    const wrong: string[] = [];
+    for (const { type, property } of refusedRows) {
+      const find = (
+        changes: ReadonlyMap<string, ResourceChange>,
+        recorded: { value: unknown } = { value: ['x'] },
+        recreate?: ReadonlySet<string>
+      ) =>
+        findCcTopLevelRemovalRefusals({
+          changes,
+          stateResources: record(type, property, recorded.value),
+          recreateTargetIds: recreate,
+        });
+      const removal = find(change(type, property, undefined));
+      if (removal.length !== 1 || removal[0]!.property !== property) {
+        wrong.push(`${type} ${property}: removal not refused`);
+      }
+      if (find(change(type, property, ['y'])).length !== 0) wrong.push(`${type} ${property}: change refused`);
+      for (const empty of [[], null, undefined]) {
+        if (find(change(type, property, undefined), { value: empty }).length !== 0) {
+          wrong.push(`${type} ${property}: empty record ${JSON.stringify(empty)} refused`);
+        }
+      }
+      const replaced = change(type, property, undefined, {
+        propertyChanges: [
+          { path: property, oldValue: ['x'], newValue: undefined, requiresReplacement: false },
+          { path: 'Other', oldValue: 'a', newValue: 'b', requiresReplacement: true },
+        ],
+      });
+      if (find(replaced).length !== 0) wrong.push(`${type} ${property}: replacement refused`);
+      if (find(change(type, property, undefined), { value: ['x'] }, new Set(['R'])).length !== 0) {
+        wrong.push(`${type} ${property}: recreate target refused`);
+      }
+      if (find(change(type, property, undefined, { changeType: 'CREATE' })).length !== 0) {
+        wrong.push(`${type} ${property}: CREATE refused`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('never refuses a type with no row, nor a record of another type', () => {
+    const removal = (type: string, recordType: string) =>
+      findCcTopLevelRemovalRefusals({
+        changes: change(type, 'SecurityGroupIds', undefined),
+        stateResources: {
+          R: {
+            physicalId: 'p',
+            resourceType: recordType,
+            properties: { SecurityGroupIds: ['x'] },
+            attributes: {},
+            dependencies: [],
+          } as ResourceState,
+        },
+      });
+    expect(removal('AWS::EC2::Instance', 'AWS::EC2::Instance')).toEqual([]);
+    expect(
+      removal('AWS::VpcLattice::ServiceNetworkVpcAssociation', 'AWS::EC2::Instance')
+    ).toEqual([]);
+    expect(
+      removal('AWS::VpcLattice::ServiceNetworkVpcAssociation', 'AWS::VpcLattice::ServiceNetworkVpcAssociation')
+    ).toHaveLength(1);
+  });
+
+  it('refuses under a replacement CEILING, which may still update in place', () => {
+    for (const flag of ['inPlacePropagated', 'replacementPropagated', 'noEchoPromoted'] as const) {
+      const refused = findCcTopLevelRemovalRefusals({
+        changes: change('AWS::VpcLattice::ServiceNetworkVpcAssociation', 'SecurityGroupIds', undefined, {
+          propertyChanges: [
+            { path: 'SecurityGroupIds', oldValue: ['x'], newValue: undefined, requiresReplacement: false },
+            { path: 'VpcIdentifier', oldValue: 'a', newValue: 'a', requiresReplacement: true, [flag]: true },
+          ],
+        }),
+        stateResources: {
+          R: {
+            physicalId: 'p',
+            resourceType: 'AWS::VpcLattice::ServiceNetworkVpcAssociation',
+            properties: { SecurityGroupIds: ['x'] },
+            attributes: {},
+            dependencies: [],
+          } as ResourceState,
+        },
+      });
+      expect(refused, flag).toHaveLength(1);
+    }
+  });
+
+  it('refuses only refuse-cfn-fails rows of a table', () => {
+    const table = new Map([
+      [
+        'AWS::Test::Type',
+        {
+          Kept: { verdict: 'kept-cfn-parity' as const, measuredOn: '2026-12-11', evidence: '#1' },
+          Reset: { verdict: 'reset' as const, measuredOn: '2026-12-11', evidence: '#1' },
+          Refused: {
+            verdict: 'refuse-cfn-fails' as const,
+            measuredOn: '2026-12-11',
+            evidence: '#1',
+            cause: 'c',
+            nextStep: 'n',
+          },
+        },
+      ],
+    ]);
+    const found = findCcTopLevelRemovalRefusals({
+      table,
+      changes: new Map([
+        [
+          'R',
+          {
+            logicalId: 'R',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::Test::Type',
+            propertyChanges: ['Kept', 'Reset', 'Refused'].map((path) => ({
+              path,
+              oldValue: 'x',
+              newValue: undefined,
+              requiresReplacement: false,
+            })),
+          },
+        ],
+      ]),
+      stateResources: {
+        R: {
+          physicalId: 'p',
+          resourceType: 'AWS::Test::Type',
+          properties: { Kept: 'x', Reset: 'x', Refused: 'x' },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+      },
+    });
+    expect(found.map((f) => f.property)).toEqual(['Refused']);
+  });
+
+  it('never refuses a property with no refused row', () => {
+    expect(
+      findCcTopLevelRemovalRefusals({
+        changes: change('AWS::VpcLattice::ServiceNetworkVpcAssociation', 'PrivateDnsEnabled', undefined),
+        stateResources: {
+          R: {
+            physicalId: 'p',
+            resourceType: 'AWS::VpcLattice::ServiceNetworkVpcAssociation',
+            properties: { PrivateDnsEnabled: true },
+            attributes: {},
+            dependencies: [],
+          } as ResourceState,
+        },
+      })
+    ).toEqual([]);
+  });
+});

@@ -18,6 +18,10 @@ import {
   findServiceTokenRefusals,
   serviceTokenBlockingReason,
 } from '../../../deployment/custom-resource-service-token.js';
+import {
+  ccTopLevelRemovalBlockingReason,
+  findCcTopLevelRemovalRefusals,
+} from '../../../provisioning/cc-top-level-removals.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
 import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -288,8 +292,9 @@ export function deployRefusesDroppedOrphanRowsReason(
 export const EMPTY_ALLOW_SET: ReadonlySet<string> = new Set();
 
 /**
- * The deploy's nested-stack Type-change refusal (go-to-k/cdkd#3453) and its
- * ServiceToken refusal (go-to-k/cdkd#4749), through the SAME finders over the
+ * The deploy's nested-stack Type-change refusal (go-to-k/cdkd#3453), its
+ * ServiceToken refusal (go-to-k/cdkd#4749) and its Cloud Control removal
+ * refusal (go-to-k/cdkd#8037), through the SAME finders over the
  * same two inputs the engine hands them (this diff's `changes` and the state
  * after the orphan splice), so the preview cannot disagree with the deploy
  * about which rows it refuses (moved from `compute-stack-diff.ts`).
@@ -313,6 +318,13 @@ export function previewTypeAndServiceTokenRefusals(
   const serviceTokens = findServiceTokenRefusals({ changes, stateResources });
   blocking.push(
     ...serviceTokens.refused.map((refusal) => serviceTokenBlockingReason(refusal, maskForLog))
+  );
+  // go-to-k/cdkd#8037: the deploy's plan-time refusal of a Cloud Control
+  // removal AWS cannot apply. No flag lifts it, so it blocks.
+  blocking.push(
+    ...findCcTopLevelRemovalRefusals({ changes, stateResources }).map(
+      ccTopLevelRemovalBlockingReason
+    )
   );
   return { blocking, warnings: serviceTokens.deferred.map(deferredServiceTokenWarning) };
 }
