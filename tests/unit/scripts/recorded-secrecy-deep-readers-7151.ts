@@ -20,6 +20,14 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/deployment/rollback-executor/replay-cc-removal-keep.ts#secretShaped#mentionsMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#8039: a hit REFUSES to copy a kept Cloud Control value between records (or read it back), leaving the pre-#8039 revert with a warning naming no value; it never unmasks or prints anything",
+  },
+  "src/deployment/rollback-executor/replay-cc-removal-keep.ts#secretShaped#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#8039: a hit REFUSES to copy a kept value whose reference provenance belongs to another record, or to read its plaintext back; refusing more is the safe side",
+  },
   "src/deployment/rollback-executor/revision-readers.ts#movableToken#mentionsMask(value)": {
     count: 1,
     why: "go-to-k/cdkd#7723: a hit REFUSES a recorded physical id or ARN as a token to substitute in readers (the move is `unmatchable` and its readers are only named); it never unmasks or prints anything",

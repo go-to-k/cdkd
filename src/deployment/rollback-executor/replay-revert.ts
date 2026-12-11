@@ -56,6 +56,7 @@ import {
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
+import { keepRecordedCcRemovals } from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { unsettledContextOf } from '../../state/unsettled-properties.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
@@ -527,6 +528,17 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     resourceType: op.resourceType,
     provisionedBy: op.provisionedBy,
   });
+  // go-to-k/cdkd#8039: a removal AWS cannot apply is not sent; the record
+  // restored below keeps the value the forward op recorded. Warned after the
+  // `Restoring ...` line, once nothing below has refused.
+  const keptWarnings: string[] = [];
+  const restored = keepRecordedCcRemovals({
+    logicalId: op.logicalId,
+    resourceType: op.resourceType,
+    restored: previousState,
+    current,
+    warn: (message) => keptWarnings.push(message),
+  });
   // Re-resolve the redacted secret expressions in BOTH sides of the diff
   // to the concrete secret for the provider call (GHSA fix): a patch-based
   // provider diffs previous-vs-desired, so an unresolved expression on
@@ -539,14 +551,14 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // an unreadable one refuses here, before anything is sent.
   const noEcho = await substituteMarkedNoEchoLeaves({
     desired: await resolveReplayProps(
-      previousState.properties,
+      restored.properties,
       resolver,
       secrets,
       ctx,
       op.logicalId,
-      previousState
+      restored
     ),
-    baseline: previousState,
+    baseline: restored,
     live: current,
     logicalId: op.logicalId,
     ctx,
@@ -564,6 +576,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   logger.info(
     `  Rollback: Restoring ${safe(op.logicalId)} (${safe(op.resourceType)}) to previous state`
   );
+  for (const message of keptWarnings) logger.warn(mask(message));
   const currentProps = noEcho.onPreviousSide(
     await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
   );
@@ -624,7 +637,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     secrets,
     op.resourceType,
     desiredProps,
-    previousState.properties,
+    restored.properties,
     'state-derived'
   );
   // Issue #4037: both sides are PLAINTEXT now; each name derives its own
@@ -633,7 +646,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     resourceType: op.resourceType,
     properties: desiredProps,
     logicalId: op.logicalId,
-    physicalIds: [previousState.physicalId],
+    physicalIds: [restored.physicalId],
   });
   opMasker.addNamed({
     resourceType: op.resourceType,
@@ -726,15 +739,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           expectedRegion: ctx.region,
           replayingState: true,
           // go-to-k/cdkd#6519: the snapshot of the record being restored.
-          restoredObservedProperties: previousState.observedProperties,
+          restoredObservedProperties: restored.observedProperties,
           recordedAttributes: current.attributes,
           recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
           ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
           // go-to-k/cdkd#5380: what either record names unsettled is
           // converged against AWS, since the record built below clears it.
-          ...unsettledContextOf(current, previousState),
+          ...unsettledContextOf(current, restored),
           // go-to-k/cdkd#6309: each side typed by the record that wrote it.
-          typedPayloadLeaves: previousState.typedPayloadLeaves,
+          typedPayloadLeaves: restored.typedPayloadLeaves,
           previousTypedPayloadLeaves: current.typedPayloadLeaves,
           // go-to-k/cdkd#7400: the StackId the live resource was created with.
           recordedCustomResourceStackId: current.customResourceStackId,
@@ -760,8 +773,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // the old one live, so the update above went to the NEW id; an answer that
   // keeps that id records it, rather than the old one the record restores.
   const restoreBase = movedIdLeftForCleanup(op)
-    ? { ...previousState, physicalId: current.physicalId }
-    : previousState;
+    ? { ...restored, physicalId: current.physicalId }
+    : restored;
   // go-to-k/cdkd#6655: a recorded identity id is kept; another one answered is warned.
   const revertedRecord = recordAfterRollbackUpdate(
     restoreBase,
@@ -787,8 +800,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       }),
       secrets,
       new Set([ctx.region, stackName]),
-      previousState.properties,
-      previousState.attributes
+      restored.properties,
+      restored.attributes
     ),
     restoreBase,
     noEcho.substituted
@@ -803,10 +816,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       physicalId: current.physicalId,
       resourceType: op.resourceType,
       recordedProperties: current.properties ?? {},
-      names: unsettledContextOf(current, previousState).unsettledProperties ?? new Set(),
+      names: unsettledContextOf(current, restored).unsettledProperties ?? new Set(),
       desired: desiredProps ?? {},
-      ...(unsettledContextOf(current, previousState).unsettledItems !== undefined && {
-        attemptedItems: unsettledContextOf(current, previousState).unsettledItems,
+      ...(unsettledContextOf(current, restored).unsettledItems !== undefined && {
+        attemptedItems: unsettledContextOf(current, restored).unsettledItems,
       }),
     },
     (message) => logger.warn(mask(message))
@@ -826,7 +839,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       op.logicalId,
       'update',
       stateResources[op.logicalId]!,
-      !deepEqual(previousState.properties?.['Policies'], current.properties?.['Policies']),
+      !deepEqual(restored.properties?.['Policies'], current.properties?.['Policies']),
       revertVia
     );
   }

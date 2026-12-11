@@ -1656,6 +1656,10 @@ reset, kept, or left unchanged while the deploy reports success. Measured
 outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
 (`src/provisioning/cc-top-level-removals.ts`); a `refuse-cfn-fails` row is
 refused at the deploy's plan, before any AWS call, and blocks `cdkd diff`.
+A rollback revert never refuses one (#8039): toward a record lacking the
+property, it keeps the value AWS holds (the forward record's, or a readback
+on `--revert-failed`), records it and warns
+(`src/deployment/rollback-executor/replay-cc-removal-keep.ts`).
 `cc-top-level-removals-population.test.ts` derives the population from the
 committed registry snapshots and requires every unmeasured row to be named
 in `scripts/cc-top-level-removal-unmeasured-baseline.txt`: a measurement

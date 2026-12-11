@@ -823,7 +823,8 @@
         "sns-subscription-filter",
         "stream-delete-redeploy",
         "type-change-replacement",
-        "vpc-nat-gateway"
+        "vpc-nat-gateway",
+        "vpclattice-vpc-association-sg"
       ]
     },
     {

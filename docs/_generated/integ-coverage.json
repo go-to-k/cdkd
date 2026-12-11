@@ -12046,6 +12046,7 @@
         "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
+        "vpclattice-vpc-association-sg",
         "wide-independent"
       ],
       "signals": {
@@ -12523,6 +12524,9 @@
         ],
         "update-deleted-outside": [
           "l2"
+        ],
+        "vpclattice-vpc-association-sg": [
+          "l1"
         ],
         "wide-independent": [
           "l2",

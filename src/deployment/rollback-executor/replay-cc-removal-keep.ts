@@ -1,0 +1,314 @@
+/**
+ * go-to-k/cdkd#8039: a rollback revert toward a record WITHOUT a
+ * `refuse-cfn-fails` property of {@link CC_TOP_LEVEL_REMOVALS}.
+ *
+ * A deploy refuses such a removal at plan time (#8037), but a rollback
+ * replay never passes the plan checks, and a refusal there would strand the
+ * rollback (`.claude/rules/provider-replay-and-refusals.md`). Sending the
+ * revert as the record asks is no better: Cloud Control applies the `remove`
+ * patch, AWS keeps the value, and the record restored afterwards says the
+ * property is gone. So the revert keeps the value AWS holds: it is put on the
+ * restored record's `properties` BEFORE the replay resolves and sends them,
+ * so no removal is sent and the record matches AWS, and the next deploy of a
+ * template without the property meets #8037's refusal. A warning names the
+ * cause and the next step, never a value.
+ *
+ * Every `refuse-cfn-fails` row is handled, so a row added to the table is
+ * covered here with no further change, for a NON-SECRET value. A row counts
+ * when the restored record lacks the property (absent, as the deploy's refusal
+ * reads an `undefined` desired side) and the bag the revert would remove it
+ * from holds something. A value that is or holds a secret reference or a mask,
+ * a property either record marks secret (a NoEcho, secret-derived or
+ * masked-observed leaf), and a readback the op's mask changes are never copied: its reference provenance and typed leaves belong to the
+ * other record, and a readback would put its plaintext in state. Such a row
+ * keeps the pre-#8039 revert and warns that AWS may keep the value
+ * (`rollback-cc-top-level-removal-keep-8039.test.ts` drives each gate).
+ *
+ * Where the value comes from:
+ *
+ * - a COMPLETED op's revert ({@link keepRecordedCcRemovals}) takes the value
+ *   from the record the forward op wrote, which AWS accepted: no AWS call;
+ * - a FAILED op's revert ({@link keepLiveCcRemovals}) cannot trust its
+ *   previous side, the ATTEMPTED bag the failed op may never have applied, so
+ *   it reads the resource back, only when a row counts. A value AWS does not
+ *   hold is never sent: that would apply the failed deploy's change. An
+ *   unanswered read keeps the pre-#8039 revert and warns that AWS may still
+ *   hold the value.
+ */
+import type { ResourceProvider } from '../../types/resource.js';
+import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import type { ResourceState } from '../../types/state.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  type CcRemovalMeasurement,
+} from '../../provisioning/cc-top-level-removals.js';
+import { safe } from './messages.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
+
+type RemovalTable = ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
+
+/** A value whose removal changes nothing: absent, null, or an empty array. */
+function holdsNothing(value: unknown): boolean {
+  return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+}
+
+/** A value cdkd must not copy between records: a secret reference or a mask anywhere in it. */
+function secretShaped(value: unknown): boolean {
+  return mentionsMask(value) || valueMentionsDynamicReference(value);
+}
+
+/** Records whose secrecy markers mark a property, by a leaf path's first segment. */
+type MarkerRecords = readonly (
+  | Pick<ResourceState, 'noEchoLeaves' | 'derivedSecretLeaves' | 'observedMaskedLeaves'>
+  | undefined
+)[];
+
+/**
+ * Whether any record marks `property` secret: a NoEcho, secret-derived or
+ * masked-observed leaf under it. Secrecy is provenance, not the value's text:
+ * a NoEcho parameter can feed any property, and AWS may hold an older
+ * NoEcho-fed value than the record shows (go-to-k/cdkd#8039 review).
+ */
+function markedSecret(records: MarkerRecords, property: string): boolean {
+  return records.some((record) =>
+    [record?.noEchoLeaves, record?.derivedSecretLeaves, record?.observedMaskedLeaves].some(
+      (leaves) => Array.isArray(leaves) && leaves.some((path) => path?.[0] === property)
+    )
+  );
+}
+
+/**
+ * The `refuse-cfn-fails` properties of `resourceType` that `restored` lacks
+ * while `removedFrom` holds a value, in table order: `keep` when the value is
+ * safe to copy, `secret` when it is {@link secretShaped} or any of `markers`
+ * marks it ({@link markedSecret}).
+ */
+export function classifyCcRemovals(
+  resourceType: string,
+  restored: Record<string, unknown> | undefined,
+  removedFrom: Record<string, unknown> | undefined,
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS,
+  markers: MarkerRecords = []
+): { keep: string[]; secret: string[] } {
+  const keep: string[] = [];
+  const secret: string[] = [];
+  const measured = table.get(resourceType);
+  if (measured === undefined || removedFrom === undefined) return { keep, secret };
+  for (const [property, measurement] of Object.entries(measured)) {
+    if (measurement.verdict !== 'refuse-cfn-fails') continue;
+    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
+    (isSecret ? secret : keep).push(property);
+  }
+  return { keep, secret };
+}
+
+/** {@link classifyCcRemovals}' copyable properties. */
+export function ccRemovalsAwsKeeps(
+  resourceType: string,
+  restored: Record<string, unknown> | undefined,
+  removedFrom: Record<string, unknown> | undefined,
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS
+): string[] {
+  return classifyCcRemovals(resourceType, restored, removedFrom, table).keep;
+}
+
+/** The warning for a property AWS may keep that the revert cannot record. Names no value. */
+function mayKeepWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string,
+  why: string,
+  table: RemovalTable
+): string {
+  const m = measurementOf(table, resourceType, property);
+  return (
+    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): AWS may keep the ` +
+    `${safe(property)} the reverted update sent, which the restored record lacks: ` +
+    `${m?.cause ?? 'AWS cannot apply the removal'}. ${why}, ` +
+    `so the revert sends the recorded properties. If AWS still holds ${safe(property)}, ` +
+    `no deploy or drift will show it: ` +
+    `${m?.nextStep ?? `declare ${safe(property)} in the template`}.`
+  );
+}
+
+const SECRET_WHY = 'Its value is a secret reference or masked, which cdkd does not copy';
+
+function measurementOf(table: RemovalTable, resourceType: string, property: string) {
+  return table.get(resourceType)?.[property];
+}
+
+/** The replay's warning for one kept property. Names no value. */
+export function keptRemovalWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string,
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS
+): string {
+  const m = measurementOf(table, resourceType, property);
+  return (
+    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
+    `${m?.cause ?? 'AWS cannot apply the removal'}. The restored record holds the value AWS keeps, ` +
+    `so a deploy of a template without ${safe(property)} is refused. ` +
+    `Instead: ${m?.nextStep ?? `keep ${safe(property)} in the template`}.`
+  );
+}
+
+function withProperties(
+  restored: ResourceState,
+  values: ReadonlyMap<string, unknown>
+): ResourceState {
+  return {
+    ...restored,
+    properties: { ...restored.properties, ...Object.fromEntries(values) },
+  };
+}
+
+/**
+ * A COMPLETED op's revert: `restored` with each kept property set to the
+ * value `current` (the record the forward op wrote) holds, warned once per
+ * property. `restored` itself when nothing is kept.
+ */
+export function keepRecordedCcRemovals(input: {
+  logicalId: string;
+  resourceType: string;
+  restored: ResourceState;
+  current: ResourceState;
+  warn: (message: string) => void;
+  table?: RemovalTable;
+}): ResourceState {
+  const table = input.table ?? CC_TOP_LEVEL_REMOVALS;
+  const currentProps = input.current.properties;
+  const { keep: kept, secret } = classifyCcRemovals(
+    input.resourceType,
+    input.restored.properties,
+    currentProps,
+    table,
+    [input.restored, input.current]
+  );
+  for (const property of secret) {
+    input.warn(mayKeepWarning(input.logicalId, input.resourceType, property, SECRET_WHY, table));
+  }
+  if (kept.length === 0) return input.restored;
+  for (const property of kept) {
+    input.warn(keptRemovalWarning(input.logicalId, input.resourceType, property, table));
+  }
+  return withProperties(input.restored, new Map(kept.map((p) => [p, currentProps![p]])));
+}
+
+/**
+ * A FAILED op's revert: `removedFrom` is its previous side (the attempted
+ * bag, or the record). When a row counts, AWS is read once: each kept
+ * property AWS holds is set on `restored` from the readback and warned; one
+ * AWS does not hold is left to the revert, which removes nothing live. An
+ * unanswered read warns per property and returns `restored` unchanged.
+ */
+export async function keepLiveCcRemovals(
+  provider: ResourceProvider,
+  op: { readonly logicalId: string; readonly resourceType: string },
+  physicalId: string,
+  restored: ResourceState,
+  options: {
+    removedFrom: Record<string, unknown> | undefined;
+    /** The record the revert addresses, whose secrecy markers count too. */
+    current?: ResourceState | undefined;
+    /** The op's masker: a readback it would change is never copied. */
+    mask?: (text: string) => string;
+    warn: (message: string) => void;
+    /** Receives each property copied from the readback ({@link refuseKeptPlaintextSecrets}). */
+    held?: string[];
+    table?: RemovalTable;
+  }
+): Promise<ResourceState> {
+  const table = options.table ?? CC_TOP_LEVEL_REMOVALS;
+  const { logicalId, resourceType } = op;
+  const { keep: candidates, secret } = classifyCcRemovals(
+    resourceType,
+    restored.properties,
+    options.removedFrom,
+    table,
+    [restored, options.current]
+  );
+  // The readback is plaintext: a secret-shaped attempted value is never read
+  // into the record.
+  for (const property of secret) {
+    options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
+  }
+  if (candidates.length === 0) return restored;
+  let live: Record<string, unknown> | undefined;
+  try {
+    // A throttle is asked again (go-to-k/cdkd#7269): the answer decides what
+    // the record holds. Silent: no retry line names the resource's values.
+    const read = await withGuardReadRetry(
+      async () =>
+        provider.readCurrentState?.(physicalId, logicalId, resourceType, restored.properties ?? {}),
+      'kept-removal readback',
+      { silent: true }
+    );
+    // A provider answering `null` is unanswered too.
+    live = read === RESOURCE_NOT_FOUND || read == null ? undefined : read;
+  } catch {
+    // Unanswered, as an absent reader is: warned below, never sent.
+    live = undefined;
+  }
+  if (live === undefined) {
+    for (const property of candidates) {
+      options.warn(
+        mayKeepWarning(
+          logicalId,
+          resourceType,
+          property,
+          'The resource could not be read back',
+          table
+        )
+      );
+    }
+    return restored;
+  }
+  const held: string[] = [];
+  for (const property of candidates) {
+    if (holdsNothing(live[property])) continue;
+    // A readback the op's mask changes is plaintext of a known secret: never
+    // copied into the record.
+    const text = JSON.stringify(live[property]) ?? '';
+    if (
+      secretShaped(live[property]) ||
+      (options.mask !== undefined && options.mask(text) !== text)
+    ) {
+      options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
+      continue;
+    }
+    held.push(property);
+    options.warn(keptRemovalWarning(logicalId, resourceType, property, table));
+  }
+  options.held?.push(...held);
+  if (held.length === 0) return restored;
+  return withProperties(restored, new Map(held.map((p) => [p, live[p]])));
+}
+
+/**
+ * The keep's mask gate runs before the op's resolution fills its masker, so a
+ * readback that is plaintext of a secret only that resolution names passes it.
+ * Asked again once the masker is full: such a kept value fails the op rather
+ * than reaching the provider call or the record.
+ */
+export function refuseKeptPlaintextSecrets(
+  desired: Record<string, unknown> | undefined,
+  held: readonly string[],
+  mask: (text: string) => string,
+  logicalId: string
+): void {
+  for (const property of held) {
+    const text = JSON.stringify(desired?.[property]) ?? '';
+    if (mask(text) === text) continue;
+    throw new Error(
+      `Rollback refused for ${logicalId}: the value AWS holds for ${property} is a secret, ` +
+        `which cdkd does not copy into the record. Set ${property} in the template and deploy again.`
+    );
+  }
+}

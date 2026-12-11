@@ -33,7 +33,10 @@
  * cfn-verdict: cc-top-level-removal-refusals (dated in scripts/cfn-verdicts.ts, #8006)
  *
  * The refusal is plan-time only, so it never fires on a rollback replay, whose
- * diff runs backward (`.claude/rules/provider-replay-and-refusals.md`).
+ * diff runs backward (`.claude/rules/provider-replay-and-refusals.md`): a
+ * revert toward a record lacking a `refuse-cfn-fails` property keeps the
+ * value AWS holds and records it instead (go-to-k/cdkd#8039,
+ * `deployment/rollback-executor/replay-cc-removal-keep.ts`).
  * `cdkd drift --revert` never removes a top-level key: its desired side is
  * the AWS readback overlaid with the record.
  */
