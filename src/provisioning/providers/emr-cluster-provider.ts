@@ -217,8 +217,9 @@ export class EMRClusterProvider implements ResourceProvider {
         // Create-only (a removal replaces), or `Instances`: required; a removed
         // sub-field replaces, except the in-place ones update() handles:
         // `TerminationProtected` is sent as false, `AutoScalingPolicy` is
-        // removed, and a fleet capacity or `UnhealthyNodeReplacement` is
-        // refused (CloudFormation fails both removals).
+        // removed, `UnhealthyNodeReplacement` is sent as EMR's default, true
+        // (#8006), and a removed fleet capacity is refused (its verdict is
+        // dated at update()'s refusal).
         ...[...(this.handledProperties.get('AWS::EMR::Cluster') ?? [])].filter(
           (key) => !MUTABLE_TOP_LEVEL_PROPS.has(key)
         ),

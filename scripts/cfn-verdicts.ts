@@ -816,15 +816,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'instance with EbsOptimized true; UPDATE removing it; expect "No attributes specified."',
   },
   {
-    id: 'emr-unhealthy-node-replacement-removal',
-    file: 'src/provisioning/providers/emr-cluster/update.ts',
-    subject: 'AWS::EMR::Cluster: Instances.UnhealthyNodeReplacement removed',
-    kind: 'plan-time',
-    measuredOn: '2026-12-10',
-    evidence: '#8006',
-    remeasure: 'cluster with UnhealthyNodeReplacement false; UPDATE removing it; expect NotStabilized',
-  },
-  {
     id: 'lambda-capacity-provider-config-removal',
     file: 'src/provisioning/providers/lambda-function/update.ts',
     subject: 'AWS::Lambda::Function: CapacityProviderConfig removed from a function created with it',

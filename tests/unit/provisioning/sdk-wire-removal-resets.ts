@@ -395,6 +395,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::EMR::Cluster': {
     AutoTerminationPolicy: '#7538',
+    // Also `UnhealthyNodeReplacement` removed: EMR's default, true, is sent (#8006).
     Instances: '#7538',
     ManagedScalingPolicy: '#7538',
     Tags: '#7538',

@@ -54,6 +54,11 @@ const SESSION_LOG_GROUP_NAME = '/cdkd-integ/emr-cluster/session';
  * `InstanceCount` 1 -> 2 and `UnhealthyNodeReplacement: false` added. Both are
  * changes CloudFormation applies in place, so the ClusterId must not change.
  *
+ * INSTANCES-REMOVAL phase (the two above plus
+ * CDKD_TEST_INSTANCES_REMOVAL=true, go-to-k/cdkd#8006): the template drops
+ * `UnhealthyNodeReplacement` again while the core group stays at 2. cdkd
+ * resets it to EMR's default, true (CloudFormation fails this removal).
+ *
  * NOTE: `VisibleToAllUsers` is intentionally NOT toggled/asserted here — AWS
  * deprecated it, so `SetVisibleToAllUsers(false)` is a no-op and the value
  * stays `true` (the provider still issues the call; its unit tests cover the
@@ -77,6 +82,10 @@ export class EmrClusterStack extends cdk.Stack {
     // sets UnhealthyNodeReplacement, both applied in place.
     const isInstancesInPlace =
       isInstancesReplace && process.env.CDKD_TEST_INSTANCES_IN_PLACE === 'true';
+    // go-to-k/cdkd#8006: Phase 3e removes UnhealthyNodeReplacement, which
+    // must reset to EMR's default, true.
+    const isInstancesRemoval =
+      isInstancesInPlace && process.env.CDKD_TEST_INSTANCES_REMOVAL === 'true';
 
     // VPC with 1 AZ, public subnet only, no NAT (cheapest legal shape).
     const vpc = new ec2.Vpc(this, 'Vpc', {
@@ -196,7 +205,7 @@ export class EmrClusterStack extends cdk.Stack {
         // Phase 3c replacement adds a core group, see below).
         keepJobFlowAliveWhenNoSteps: true,
         terminationProtected: false,
-        ...(isInstancesInPlace && { unhealthyNodeReplacement: false }),
+        ...(isInstancesInPlace && !isInstancesRemoval && { unhealthyNodeReplacement: false }),
         ...(isInstancesReplace && {
           coreInstanceGroup: {
             instanceCount: isInstancesInPlace ? 2 : 1,

@@ -39,6 +39,7 @@ import {
   keptVisibleToAllUsersWarning,
   toNumber,
   toBoolean,
+  isPlainObject,
   jsonEqual,
   withRecordedReferences,
   type InstancesResize,
@@ -416,21 +417,30 @@ export async function update(
     }
   }
 
-  // REMOVING `UnhealthyNodeReplacement` has no value to send: CloudFormation
-  // fails that update ("Internal Failure", then a rollback; raw CFn A/B on
-  // go-to-k/cdkd#5422), so cdkd refuses it before any call. A rollback
-  // replay cannot edit the template, so it keeps the live value and warns.
-  // cfn-verdict: emr-unhealthy-node-replacement-removal (dated in scripts/cfn-verdicts.ts, #8006)
+  // go-to-k/cdkd#8006: a REMOVED `UnhealthyNodeReplacement` resets to EMR's
+  // documented default, true, through the same SetUnhealthyNodeReplacement a
+  // declared change uses (measured 2026-12-10: the call sets it on a running
+  // cluster). A declared value is sent as declared.
+  //  - A rollback replay whose restored record lacks it puts back that
+  //    record's own reading (`restoredObservedProperties`, the #7507
+  //    pattern), else the default: the restored template omitted it, so the
+  //    cluster ran on the default.
+  //  - `drift --revert` with a baseline lacking it resets to the default the
+  //    same way.
+  // Sent even when the record already holds true: the record is not the live
+  // value (an out-of-band false is put back), and the call is idempotent.
+  let unhealthyToSend = toBoolean(nextInstances['UnhealthyNodeReplacement']);
   if (
     instancesPlan.unhealthyNodeReplacement &&
     nextInstances['UnhealthyNodeReplacement'] === undefined
   ) {
-    const removal = safeMsg`${logicalId} (AWS::EMR::Cluster): removing Instances.UnhealthyNodeReplacement fails under CloudFormation too (its update ends in Internal Failure and rolls back). Declare it explicitly instead (true is EMR's default).`;
-    if (!context?.replayingState) {
-      throw new ResourceUpdateNotSupportedError(resourceType, logicalId, removal);
-    }
-    this.logger.warn(safeMsg`${removal} The rollback leaves the live value in place.`);
-    instancesPlan = { ...instancesPlan, unhealthyNodeReplacement: false };
+    const observedInstances = context?.replayingState
+      ? context.restoredObservedProperties?.['Instances']
+      : undefined;
+    const observed = isPlainObject(observedInstances)
+      ? observedInstances['UnhealthyNodeReplacement']
+      : undefined;
+    unhealthyToSend = typeof observed === 'boolean' ? observed : true;
   }
 
   // cfn-verdict: emr-managed-scaling-unbuildable (dated in scripts/cfn-verdicts.ts, #8006)
@@ -653,7 +663,7 @@ export async function update(
       await this.getClient().send(
         new SetUnhealthyNodeReplacementCommand({
           JobFlowIds: [physicalId],
-          UnhealthyNodeReplacement: toBoolean(nextInstances['UnhealthyNodeReplacement']),
+          UnhealthyNodeReplacement: unhealthyToSend,
         })
       );
     }

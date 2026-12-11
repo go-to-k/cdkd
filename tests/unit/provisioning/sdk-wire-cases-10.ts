@@ -288,15 +288,6 @@ const INSTANCES_FIXED = [
 ].map((member) => `Instances.${member}`);
 
 /**
- * Removing `UnhealthyNodeReplacement` is refused before any call: CloudFormation
- * fails that update too (go-to-k/cdkd#5422).
- */
-const UNHEALTHY_REMOVAL_REFUSED: Throw = {
-  why: 'removing UnhealthyNodeReplacement fails under CloudFormation too, so update() refuses it (go-to-k/cdkd#5422)',
-  says: /removing Instances\.UnhealthyNodeReplacement fails under CloudFormation/,
-};
-
-/**
  * go-to-k/cdkd#7912: an instance group's `AutoScalingPolicy.Rules[].Action.Market`
  * is dropped before every send (`toSdkInstanceGroupAutoScalingPolicy`): EMR keeps
  * no such member on a group and `AddInstanceGroups` refuses it, while
@@ -350,7 +341,6 @@ const CLUSTER_CASE: TypeCase = {
       },
       expectedRemovalThrows: {
         ...TAG_THROWS(ALL_DIRECTIONS, 2),
-        'update-remove:Instances.UnhealthyNodeReplacement': UNHEALTHY_REMOVAL_REFUSED,
         'update-remove:ManagedScalingPolicy.ComputeLimits': {
           why: 'a ManagedScalingPolicy with no ComputeLimits has nothing to put, and CloudFormation fails that update (measured, go-to-k/cdkd#7946), so update() refuses it',
           says: /ManagedScalingPolicy declares no ComputeLimits/,
@@ -377,13 +367,10 @@ const CLUSTER_CASE: TypeCase = {
       bag: { Name: 'cluster', Instances: { TerminationProtected: true } },
     },
     {
-      // Alone in `Instances` for the same reason (go-to-k/cdkd#5422).
+      // Alone in `Instances` for the same reason (go-to-k/cdkd#5422). Its
+      // removal sends EMR's default, true (go-to-k/cdkd#8006).
       name: 'unhealthy node replacement',
       bag: { Name: 'cluster', Instances: { UnhealthyNodeReplacement: false } },
-      expectedRemovalThrows: {
-        'update-remove:Instances': UNHEALTHY_REMOVAL_REFUSED,
-        'update-remove:Instances.UnhealthyNodeReplacement': UNHEALTHY_REMOVAL_REFUSED,
-      },
     },
   ],
 };
