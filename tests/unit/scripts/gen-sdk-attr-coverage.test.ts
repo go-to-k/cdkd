@@ -162,7 +162,7 @@ describe('collectConstructAttributes', () => {
               return 'arn';
             case 'DbiResourceId':
               if (resourceType !== 'AWS::RDS::DBInstance') break;
-              refuse();
+              return readDbi();
           }
           return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
         }
@@ -172,6 +172,80 @@ describe('collectConstructAttributes', () => {
       'AWS::RDS::DBInstance': ['Arn', 'DBInstanceArn', 'DbiResourceId'],
       'AWS::DocDB::DBInstance': ['Arn', 'DBInstanceArn'],
     });
+  });
+
+  // Review of #8018: in a block shared by several types, an `===` type check
+  // in a case body narrows the arm too (the ServiceDiscovery `HostedZoneId`
+  // shape: HttpNamespace refuses, the DNS namespaces read it).
+  it('narrows a shared-block case by an === type check, crediting or dropping that type', () => {
+    const src = `
+      export async function constructAttributeForAppTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::B::B' || resourceType === 'AWS::C::C' || resourceType === 'AWS::D::D') {
+          switch (attributeName) {
+            case 'OnlyBArn':
+              if (resourceType === 'AWS::B::B') return 'arn';
+              return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+            case 'NotCArn': {
+              if (resourceType === 'AWS::C::C') {
+                refuseUndefinedAttribute(resolver, { logicalId });
+              }
+              return readLive();
+            }
+          }
+        }
+      }
+    `;
+    expect(attrsOf(src)).toEqual({
+      'AWS::B::B': ['NotCArn', 'OnlyBArn'],
+      'AWS::D::D': ['NotCArn'],
+    });
+  });
+
+  it('does not credit a case that only refuses, heals, throws or falls back, block-wrapped or not', () => {
+    const src = `
+      export async function constructAttributeForCoreTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::E::E') {
+          switch (attributeName) {
+            case 'BlockFallbackArn': {
+              return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+            }
+            case 'RefuseArn':
+              healBeforeConstructing(resolver, context);
+              refuseUnconstructibleAttribute(resolver, { logicalId });
+              break;
+            case 'UndefinedArn':
+              return refuseUndefinedAttribute(resolver, { logicalId });
+            case 'ThrowArn': {
+              throw new Error('no');
+            }
+            case 'BuiltArn': {
+              return 'arn:built';
+            }
+          }
+        }
+      }
+    `;
+    expect(attrsOf(src)).toEqual({ 'AWS::E::E': ['BuiltArn'] });
+  });
+
+  // A label grouped with `default:` shares the default's body with every
+  // OTHER attribute, so even a value-producing body there is not an arm for
+  // the label (the type-wide credit in another spelling).
+  it('does not credit a label grouped with default:, even over a value-producing body', () => {
+    const src = `
+      export async function constructAttributeForCoreTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::F::F') {
+          switch (attributeName) {
+            case 'Arn':
+              return 'arn';
+            case 'GroupedArn':
+            default:
+              return physicalId;
+          }
+        }
+      }
+    `;
+    expect(attrsOf(src)).toEqual({ 'AWS::F::F': ['Arn'] });
   });
 
   it('credits attributeName === comparisons in the type condition or inside its block', () => {

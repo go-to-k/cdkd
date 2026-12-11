@@ -40,7 +40,8 @@ import { healBeforeConstructing, staleRecordRemedy } from './getatt-heal.js';
  * `constructAttribute`'s per-type handlers for AWS::Logs::LogGroup through AWS::RDS::DBProxy, moved
  * verbatim and in order (issue #4337). Returns {@link NOT_CONSTRUCTED} when none
  * matched. Keep the `constructAttributeFor*` name and the `getatt-construct-*.ts`
- * file name: `scripts/gen-sdk-attr-coverage.ts` finds handled types by both.
+ * file name: `scripts/gen-sdk-attr-coverage.ts` finds the handlers by both and
+ * credits an attribute only for an explicit arm (a `case` that answers a value).
  */
 export async function constructAttributeForComputeTypes(
   resolver: IntrinsicFunctionResolver,

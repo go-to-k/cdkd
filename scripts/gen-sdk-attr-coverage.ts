@@ -380,24 +380,47 @@ function comparedLiterals(
 }
 
 /**
- * Whether a `case` body only defers to the shared physical-id fallback (or does
- * nothing): such an arm names the attribute but builds nothing, so it is the
- * same refusal a `default:` reaches.
+ * Calls that answer no value for the attribute: the shared physical-id fallback
+ * (which hard-fails an ARN-shaped name on a name physical id), every
+ * `refuse*` helper, and the heal (which serves only what a provider records,
+ * and a recorded attribute already classifies `cached`).
  */
-function isFallbackOnlyBody(statements: readonly ts.Statement[]): boolean {
-  if (statements.length === 0) return true;
-  return statements.every((s) => {
-    if (ts.isBreakStatement(s)) return true;
-    if (ts.isReturnStatement(s) && s.expression !== undefined) {
-      const e = s.expression;
-      return (
-        ts.isCallExpression(e) &&
-        ts.isIdentifier(e.expression) &&
-        e.expression.text === 'guardedPhysicalIdFallback'
-      );
-    }
-    return false;
-  });
+const isNonProducingCall = (e: ts.Expression): boolean =>
+  ts.isCallExpression(e) &&
+  ts.isIdentifier(e.expression) &&
+  (e.expression.text === 'guardedPhysicalIdFallback' ||
+    e.expression.text === 'healBeforeConstructing' ||
+    /^refuse[A-Z]\w*$/.test(e.expression.text));
+
+const unwrapAwait = (e: ts.Expression): ts.Expression =>
+  ts.isAwaitExpression(e) ? unwrapAwait(e.expression) : ts.isParenthesizedExpression(e) ? unwrapAwait(e.expression) : e;
+
+/**
+ * Whether `stmt` can answer a value for the attribute: some `return` in it
+ * returns something other than a non-producing call. `break`, `throw`, a bare
+ * `return;`, refusal / fallback / heal calls, declarations and other
+ * expression statements answer nothing. A statement this does not model
+ * (a loop, a nested switch) counts as producing, so the rule errs toward the
+ * old credit rather than toward a false gap.
+ */
+function isProducing(stmt: ts.Statement): boolean {
+  if (ts.isBlock(stmt)) return stmt.statements.some(isProducing);
+  if (ts.isBreakStatement(stmt) || ts.isThrowStatement(stmt) || ts.isEmptyStatement(stmt)) return false;
+  if (ts.isReturnStatement(stmt)) {
+    return stmt.expression !== undefined && !isNonProducingCall(unwrapAwait(stmt.expression));
+  }
+  if (ts.isExpressionStatement(stmt) || ts.isVariableStatement(stmt)) return false;
+  if (ts.isIfStatement(stmt)) {
+    return isProducing(stmt.thenStatement) || (stmt.elseStatement !== undefined && isProducing(stmt.elseStatement));
+  }
+  if (ts.isTryStatement(stmt)) {
+    return (
+      isProducing(stmt.tryBlock) ||
+      (stmt.catchClause !== undefined && isProducing(stmt.catchClause.block)) ||
+      (stmt.finallyBlock !== undefined && isProducing(stmt.finallyBlock))
+    );
+  }
+  return true;
 }
 
 /**
@@ -407,16 +430,20 @@ function isFallbackOnlyBody(statements: readonly ts.Statement[]): boolean {
  * block, or an `attributeName === '<Attr>'` comparison there (or in the same
  * condition as the type). A `default:` that falls to `guardedPhysicalIdFallback`
  * is not an arm: that path HARD-FAILS an ARN-shaped attribute on a type whose
- * physical id is a name. So is a `case` whose body only returns that fallback,
- * or a `case` label grouped with `default:`.
+ * physical id is a name. Neither is a `case` label grouped with `default:`,
+ * nor a `case` (or `if` arm) whose body answers no value: one that only
+ * returns that fallback, refuses (`refuse*`), heals, throws or breaks, block
+ * wrapped or not ({@link isProducing}).
  *
  * Why per attribute (go-to-k/cdkd#8013's `LogGroupArn`): the type-level
  * collector this replaced credited EVERY Arn/Url attribute of a
  * type with any handler, so an attribute AWS added later to a handled type
  * classified `construct-attribute` while no arm resolved it.
  *
- * A `case` body that narrows with `if (resourceType !== 'AWS::X::Y') break;`
- * credits only the narrowed type(s), not the whole enclosing type group.
+ * Inside a block shared by several types, a `case` body narrows the types it
+ * credits ({@link creditedTypes}): `if (resourceType !== 'X') break;` keeps
+ * only `X`, `if (resourceType === 'X') return <value>;` credits `X` alone for
+ * that arm, and `if (resourceType === 'X') refuse...(...)` drops `X`.
  */
 export function collectConstructAttributes(
   source: string,
@@ -425,6 +452,7 @@ export function collectConstructAttributes(
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
   const out = new Map<string, Set<string>>();
   const record = (types: readonly string[], attrs: readonly string[]): void => {
+    if (attrs.length === 0) return;
     for (const t of types) {
       const set = out.get(t) ?? new Set<string>();
       for (const a of attrs) set.add(a);
@@ -434,11 +462,64 @@ export function collectConstructAttributes(
   const typesIn = (expr: ts.Node, op: Parameters<typeof comparedLiterals>[2]): string[] =>
     comparedLiterals(expr, 'resourceType', op).filter((t) => RESOURCE_TYPE_LITERAL.test(t));
 
+  const EQ = ts.SyntaxKind.EqualsEqualsEqualsToken;
+  const NE = ts.SyntaxKind.ExclamationEqualsEqualsToken;
+
+  /**
+   * The types a `case` body answers a value for, starting from the enclosing
+   * block's types and walking the body's statements in order.
+   */
+  const creditedTypes = (statements: readonly ts.Statement[], ctx: readonly string[]): Set<string> => {
+    let live = [...ctx];
+    const credited = new Set<string>();
+    const walk = (stmts: readonly ts.Statement[]): void => {
+      for (const stmt of stmts) {
+        if (ts.isBlock(stmt)) {
+          walk(stmt.statements);
+          continue;
+        }
+        if (ts.isIfStatement(stmt)) {
+          const neg = typesIn(stmt.expression, NE);
+          const pos = typesIn(stmt.expression, EQ);
+          const thenProduces = isProducing(stmt.thenStatement);
+          const elseProduces = stmt.elseStatement !== undefined && isProducing(stmt.elseStatement);
+          const credit = (types: readonly string[]): void => {
+            for (const t of types) credited.add(t);
+          };
+          if (neg.length > 0) {
+            // `if (resourceType !== 'X') <exit>`: only X continues.
+            if (thenProduces) {
+              credit(live);
+            } else {
+              live = live.filter((t) => neg.includes(t));
+            }
+            if (elseProduces) credit(live);
+          } else if (pos.length > 0) {
+            // `if (resourceType === 'X') <then>`: the arm answers for X, or
+            // (a refusal / exit) X goes no further.
+            if (thenProduces) {
+              credit(live.filter((t) => pos.includes(t)));
+            } else {
+              live = live.filter((t) => !pos.includes(t));
+            }
+            if (elseProduces) credit(live.filter((t) => !pos.includes(t)));
+          } else if (thenProduces || elseProduces) {
+            credit(live);
+          }
+          continue;
+        }
+        if (isProducing(stmt)) for (const t of live) credited.add(t);
+      }
+    };
+    walk(statements);
+    return credited;
+  };
+
   const visit = (node: ts.Node, ctx: readonly string[]): void => {
     if (ts.isIfStatement(node)) {
-      const condTypes = typesIn(node.expression, ts.SyntaxKind.EqualsEqualsEqualsToken);
+      const condTypes = typesIn(node.expression, EQ);
       const inner = condTypes.length > 0 ? condTypes : ctx;
-      record(inner, comparedLiterals(node.expression, 'attributeName', ts.SyntaxKind.EqualsEqualsEqualsToken));
+      if (isProducing(node.thenStatement)) record(inner, comparedLiterals(node.expression, 'attributeName', EQ));
       visit(node.thenStatement, inner);
       if (node.elseStatement !== undefined) visit(node.elseStatement, ctx);
       return;
@@ -457,12 +538,7 @@ export function collectConstructAttributes(
           if (text !== null) labels.push(text);
         }
         if (clause.statements.length === 0) continue; // falls through to the next clause
-        if (!hasDefault && !isFallbackOnlyBody(clause.statements)) {
-          const narrowed = clause.statements.flatMap((s) =>
-            ts.isIfStatement(s) ? typesIn(s.expression, ts.SyntaxKind.ExclamationEqualsEqualsToken) : []
-          );
-          record(narrowed.length > 0 ? narrowed : ctx, labels);
-        }
+        if (!hasDefault) record([...creditedTypes(clause.statements, ctx)], labels);
         for (const s of clause.statements) visit(s, ctx);
         labels = [];
         hasDefault = false;
@@ -470,7 +546,7 @@ export function collectConstructAttributes(
       return;
     }
     if (ctx.length > 0 && ts.isBinaryExpression(node)) {
-      record(ctx, comparedLiterals(node, 'attributeName', ts.SyntaxKind.EqualsEqualsEqualsToken));
+      record(ctx, comparedLiterals(node, 'attributeName', EQ));
     }
     ts.forEachChild(node, (child) => visit(child, ctx));
   };
