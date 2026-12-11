@@ -16,9 +16,9 @@ A **candidate** is a tier-2 CloudFormation resource type — no cdkd SDK provide
 
 | Measure | Count |
 |---------|-------|
-| Tier-2 types considered | 1711 |
-| Registry schemas read | 1711 |
-| ...of which declare a createOnly property | 1499 |
+| Tier-2 types considered | 1710 |
+| Registry schemas read | 1710 |
+| ...of which declare a createOnly property | 1498 |
 | Schemas declaring no top-level properties | 0 |
 | ...and fire a data-bearing signal (**candidates**) | 124 |
 | Candidates already guarded | 93 |
