@@ -1150,6 +1150,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::CustomerProfiles::EventStream', [['DomainName'], ['EventStreamName'], ['Uri']]],
   ['AWS::CustomerProfiles::EventTrigger', [['DomainName'], ['EventTriggerName']]],
   ['AWS::CustomerProfiles::Integration', [['DomainName'], ['Uri']]],
+  ['AWS::CustomerProfiles::IntentDefinition', [['DomainName'], ['IntentDomain']]],
   ['AWS::CustomerProfiles::ObjectType', [['DomainName'], ['ObjectTypeName']]],
   [
     'AWS::CustomerProfiles::Recommender',
@@ -1470,7 +1471,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::DRS::RecoveryPlan', []],
   ['AWS::DRS::ReplicationConfigurationTemplate', []],
   ['AWS::DRS::SourceNetwork', [['OriginAccountID'], ['OriginRegion'], ['VpcID']]],
-  ['AWS::DSQL::Cluster', []],
+  ['AWS::DSQL::Cluster', [['Source']]],
   ['AWS::DSQL::Stream', [['ClusterIdentifier'], ['Format'], ['Ordering'], ['TargetDefinition']]],
   ['AWS::DynamoDB::GlobalTable', [['TableName']]],
   ['AWS::DynamoDB::Table', [['ImportSourceSpecification'], ['TableName']]],

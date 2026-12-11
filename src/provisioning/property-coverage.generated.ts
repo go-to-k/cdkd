@@ -986,7 +986,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'WebAuthnRelyingPartyID',
         'WebAuthnUserVerification',
       ]),
-      sdkUnwired: new Map<string, string>(),
+      sdkUnwired: new Map<string, string>([['AcrConfiguration', 'not yet implemented by cdkd']]),
       createOnlyDrops: new Set<string>(),
       readOnly: new Set<string>(['Arn', 'ProviderName', 'ProviderURL', 'UserPoolId']),
       primaryIdentifier: new Set<string>(['UserPoolId']),

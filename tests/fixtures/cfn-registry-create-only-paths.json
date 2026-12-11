@@ -1,7 +1,7 @@
 {
   "_comment": ["Every resource type in the public CloudFormation registry schema bundle (us-east-1, then","us-west-2, eu-west-1, eu-central-1, ap-northeast-1 for a type it lacks) with its createOnlyProperties paths.","Read OFFLINE by scripts/spec-replacement-candidates.ts (go-to-k/cdkd#7070), and as the","type list of scripts/gen-property-coverage.ts's write-only snapshot (go-to-k/cdkd#7253)","and the source of its create-only snapshot (go-to-k/cdkd#8007).","Refresh: `vp run gen:cfn-registry-create-only-paths` (network)."],
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "homeRegions": {"AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1"},
+  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"eu-central-1","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1"},
   "types": {
     "AWS::ACMPCA::Certificate": [["ApiPassthrough"],["CertificateAuthorityArn"],["CertificateSigningRequest"],["SigningAlgorithm"],["TemplateArn"],["Validity"],["ValidityNotBefore"]],
     "AWS::ACMPCA::CertificateAuthority": [["CsrExtensions"],["KeyAlgorithm"],["KeyStorageSecurityStandard"],["ServiceAffiliation"],["SigningAlgorithm"],["Subject"],["Type"],["UsageMode"]],
@@ -495,6 +495,7 @@
     "AWS::CustomerProfiles::EventStream": [["DomainName"],["EventStreamName"],["Uri"]],
     "AWS::CustomerProfiles::EventTrigger": [["DomainName"],["EventTriggerName"]],
     "AWS::CustomerProfiles::Integration": [["DomainName"],["Uri"]],
+    "AWS::CustomerProfiles::IntentDefinition": [["DomainName"],["IntentDomain"]],
     "AWS::CustomerProfiles::ObjectType": [["DomainName"],["ObjectTypeName"]],
     "AWS::CustomerProfiles::Recommender": [["DomainName"],["RecommenderName"],["RecommenderRecipeName"]],
     "AWS::CustomerProfiles::RecommenderFilter": [["Description"],["DomainName"],["RecommenderFilterExpression"],["RecommenderFilterName"],["RecommenderSchemaName"]],
@@ -519,7 +520,7 @@
     "AWS::DRS::RecoveryPlan": [],
     "AWS::DRS::ReplicationConfigurationTemplate": [],
     "AWS::DRS::SourceNetwork": [["OriginAccountID"],["OriginRegion"],["VpcID"]],
-    "AWS::DSQL::Cluster": [],
+    "AWS::DSQL::Cluster": [["Source"]],
     "AWS::DSQL::Stream": [["ClusterIdentifier"],["Format"],["Ordering"],["TargetDefinition"]],
     "AWS::DataBrew::Dataset": [["Name"]],
     "AWS::DataBrew::Job": [["Name"],["Type"]],

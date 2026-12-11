@@ -1362,6 +1362,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ],
   ],
   ['AWS::CustomerProfiles::Integration', ['EventTriggerNames[]']],
+  ['AWS::CustomerProfiles::IntentDefinition', ['Intents[]', 'Tags[]']],
   ['AWS::CustomerProfiles::ObjectType', ['Fields[]', 'Keys.ObjectTypeKeyList[]', 'Keys[]']],
   ['AWS::CustomerProfiles::RecommenderSchema', ['Fields.<key>[]', 'Tags[]']],
   [
@@ -2282,10 +2283,13 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::IAM::Group', ['ManagedPolicyArns[]', 'Policies[]']],
   ['AWS::IAM::InstanceProfile', ['Roles[]']],
   ['AWS::IAM::ManagedPolicy', ['Groups[]', 'Roles[]', 'Users[]']],
-  ['AWS::IAM::OIDCProvider', ['ClientIdList[]', 'Tags[]', 'ThumbprintList[]']],
+  [
+    'AWS::IAM::OIDCProvider',
+    ['ClientIdList[]', 'ContextProvider.KeyDefinitionList[]', 'Tags[]', 'ThumbprintList[]'],
+  ],
   ['AWS::IAM::Policy', ['Groups[]', 'Roles[]', 'Users[]']],
   ['AWS::IAM::Role', ['ManagedPolicyArns[]', 'Policies[]', 'Tags[]']],
-  ['AWS::IAM::SAMLProvider', ['PrivateKeyList[]', 'Tags[]']],
+  ['AWS::IAM::SAMLProvider', ['ContextProvider.KeyDefinitionList[]', 'PrivateKeyList[]', 'Tags[]']],
   ['AWS::IAM::ServerCertificate', ['Tags[]']],
   ['AWS::IAM::User', ['Groups[]', 'ManagedPolicyArns[]', 'Policies[]', 'Tags[]']],
   ['AWS::ImageBuilder::Component', ['SupportedOsVersions[]']],
