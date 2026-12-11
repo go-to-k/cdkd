@@ -111,8 +111,9 @@ export function parseEmptyValueRefusal(error: unknown): EmptyValueRefusal | unde
 }
 
 // `N validation error(s) detected: ` opens the service shape; it follows the
-// start of the text or cdkd's `UPDATE failed for <id>: ` prefix.
-const SERVICE_HEAD = /(?:^|: )([1-9]\d*) validation errors? detected: /;
+// start of the text, cdkd's `UPDATE failed for <id>: ` prefix, or a handler's
+// `Resource handler returned message: "` quote (closed before the trailers).
+const SERVICE_HEAD = /(?:^|: )("?)([1-9]\d*) validation errors? detected: /;
 // One violation. The value token is only an EMPTY one: any other value is not
 // this class, and an unrecognized entry refuses the whole message.
 const SERVICE_ENTRY =
@@ -149,8 +150,14 @@ export function parseServiceEmptyValueRefusals(
   if (head === null) return undefined;
   let body = message.slice(head.index + head[0].length).trim();
   while (TRAILER.test(body)) body = body.replace(TRAILER, '');
+  if (head[1] === '"') {
+    // The quoted message ends at its closing quote; the SDK's own trailers sit inside it.
+    if (!body.endsWith('"')) return undefined;
+    body = body.slice(0, -1);
+    while (TRAILER.test(body)) body = body.replace(TRAILER, '');
+  }
   const entries = body.split(/; (?=Value )/);
-  if (entries.length !== Number(head[1])) return undefined;
+  if (entries.length !== Number(head[2])) return undefined;
   const refusals: EmptyMemberRefusal[] = [];
   for (const entry of entries) {
     const match = SERVICE_ENTRY.exec(entry.trim());
@@ -333,6 +340,7 @@ export function emptyMemberRetryPatch(
     const target = resolveRefusal(sent, refusal);
     if (target === undefined) return undefined;
     // Two refusals on one member, or one inside the other: not decided here.
+    // Defensive: the second would also meet the first's op and be refused.
     if (
       targets.some((t) => isPrefix(t.tokens, target.tokens) || isPrefix(target.tokens, t.tokens))
     ) {
@@ -354,6 +362,9 @@ export function emptyMemberRetryPatch(
     }
     if (reaching.length > 1) return undefined;
     const { op, index, at } = reaching[0]!;
+    // Defensive: an op below the member cannot leave it empty and pass
+    // resolveRefusal (a `remove` is refused here by kind, an `add` / `replace`
+    // makes it non-empty), but the patch is never rewritten under one.
     if (at.length > tokens.length || (op.op !== 'add' && op.op !== 'replace')) return undefined;
     if (at.length === tokens.length) {
       // A `remove` of a member the read model lacks fails the whole patch
@@ -367,6 +378,7 @@ export function emptyMemberRetryPatch(
     const pruned = structuredClone(op.value);
     const container = valueAt(pruned, tokens.slice(at.length, -1));
     const last = tokens[tokens.length - 1]!;
+    // Defensive: `sent` was built from this op's value, so it holds `value` here.
     if (!isPlainObject(container) || !isDeepStrictEqual(container[last], value)) return undefined;
     delete container[last];
     out = out.map((o, i) => (i === index ? { ...o, value: pruned } : o));

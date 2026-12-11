@@ -106,6 +106,11 @@ describe('parseServiceEmptyValueRefusals', () => {
     "1 validation error detected: Value '' at 'rules[0].name' failed to satisfy constraint: Member must have length greater than or equal to 1",
     // A pattern quoting the entry separator splits into a miscount: refused, not guessed.
     "1 validation error detected: Value '' at 'name' failed to satisfy constraint: Member must satisfy regular expression pattern: ^(a; Value b)$",
+    // A zero minimum admits the empty value: not a refusal of it.
+    "1 validation error detected: Value '[]' at 'tags' failed to satisfy constraint: Member must have length greater than or equal to 0",
+    // A handler quote left unclosed, or text after the closing quote.
+    `Resource handler returned message: "${LATTICE_BODY}`,
+    `Resource handler returned message: "${LATTICE_BODY}" and more`,
     // Unknown trailing text.
     `${LATTICE_BODY} and something else`,
     'Resource handler returned message: "Invalid request"',
@@ -253,6 +258,63 @@ describe('emptyMemberRetryPatch over a nested member', () => {
     ).toBeUndefined();
   });
 
+  it('does not turn an op adding the empty value into a remove of a member the read model lacks', () => {
+    const missing = structuredClone(LIVE_RULE);
+    delete (missing.Match.HttpMatch as Record<string, unknown>).HeaderMatches;
+    expect(
+      emptyMemberRetryPatch(
+        [PRIORITY, { op: 'add', path: '/Match/HttpMatch/HeaderMatches', value: [] }],
+        TEMPLATE_RULE,
+        missing,
+        [HEADER_MATCHES]
+      )
+    ).toBeUndefined();
+  });
+
+  it('does not retry two refusals of one member, or one inside the other', () => {
+    const { Match: _omit, ...NO_MATCH } = TEMPLATE_RULE;
+    const match: EmptyMemberRefusal = { path: ['match'], exact: false, empty: 'map' };
+    const live = { ...LIVE_RULE, Match: {} };
+    expect(emptyMemberRetryPatch([PRIORITY], NO_MATCH, live, [match])).toEqual([
+      PRIORITY,
+      { op: 'remove', path: '/Match' },
+    ]);
+    expect(emptyMemberRetryPatch([PRIORITY], NO_MATCH, live, [match, match])).toBeUndefined();
+    const nested = { ...LIVE_RULE, Match: { HttpMatch: {} } };
+    const httpMatch: EmptyMemberRefusal = { path: ['match', 'httpMatch'], exact: false, empty: 'map' };
+    const matchAsNull: EmptyMemberRefusal = { path: ['match', 'httpMatch', 'x'], exact: false, empty: 'null' };
+    expect(emptyMemberRetryPatch([PRIORITY], NO_MATCH, nested, [httpMatch])).toBeDefined();
+    expect(
+      emptyMemberRetryPatch([PRIORITY], NO_MATCH, nested, [httpMatch, matchAsNull])
+    ).toBeUndefined();
+  });
+
+  it('does not retry a patch it cannot apply to the read model', () => {
+    // Each op sits AWAY from the refused member, so only the applier can refuse it.
+    const live = { ...LIVE_RULE, Other: [1, 2] };
+    for (const op of [
+      { op: 'add', path: '', value: LIVE_RULE },
+      { op: 'test', path: '/Priority', value: 20 },
+      { op: 'add', path: '/Other/x', value: 1 },
+      { op: 'replace', path: '/Other/5', value: 1 },
+      { op: 'add', path: '/Other/3', value: 1 },
+      { op: 'add', path: '/Missing/Child', value: 1 },
+    ] as JsonPatchOp[]) {
+      expect(emptyMemberRetryPatch([op], TEMPLATE_RULE, live, [HEADER_MATCHES])).toBeUndefined();
+    }
+    // An in-range index op elsewhere applies: the refusal is still decided.
+    const indexOp: JsonPatchOp = { op: 'replace', path: '/Other/1', value: 3 };
+    expect(emptyMemberRetryPatch([indexOp], TEMPLATE_RULE, live, [HEADER_MATCHES])).toEqual([
+      indexOp,
+      REMOVE_HEADERS,
+    ]);
+  });
+
+  it('never maps a null member onto the whole model', () => {
+    const refusal: EmptyMemberRefusal = { path: ['schedule'], exact: false, empty: 'null' };
+    expect(emptyMemberRetryPatch([], {}, {}, [refusal])).toBeUndefined();
+  });
+
   it('maps a null member under an empty map onto that map', () => {
     const live = { Name: 't', Schedule: {} };
     const refusal: EmptyMemberRefusal = {
@@ -308,14 +370,22 @@ describe('generated: service empty-value refusals across shape x depth x deliver
 
   const cases = shapes.flatMap((shape) =>
     paths.flatMap((path) =>
-      (['sync', 'async'] as const).map((delivery) => ({ shape, path, delivery }))
+      (['sync', 'async', 'async-handler-quoted'] as const).map((delivery) => ({ shape, path, delivery }))
     )
   );
-  expect(cases.length).toBe(24);
+  expect(cases.length).toBe(36);
 
   it.each(cases)('$shape.token $shape.constraint at $path ($delivery)', ({ shape, path, delivery }) => {
     const body = `1 validation error detected: Value ${shape.token} at '${path.join('.')}' failed to satisfy constraint: ${constraintText(shape.constraint)} (Service: X, Status Code: 400, Request ID: r)`;
-    const error = delivery === 'sync' ? validation(body) : failedUpdate(body);
+    // A handler may quote the service text and append Cloud Control's own trailer.
+    const error =
+      delivery === 'sync'
+        ? validation(body)
+        : delivery === 'async'
+          ? failedUpdate(body)
+          : failedUpdate(
+              `Resource handler returned message: "${body}" (RequestToken: t-1, HandlerErrorCode: InvalidRequest)`
+            );
     const refusals = parseEmptyMemberRefusals(error);
     expect(refusals).toBeDefined();
     const keys = path.map(pascal);
