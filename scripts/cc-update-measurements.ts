@@ -1715,6 +1715,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::VpcLattice::ServiceNetworkVpcAssociation',
+    probe: 'SecurityGroupIds (UpdateServiceNetworkVpcAssociation)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8055,
+    measured: '2026-12-11',
+    note: 'An association with PrivateDnsEnabled reads back DnsOptions.PrivateDnsSpecifiedDomains ["*"] beside VERIFIED_DOMAINS_ONLY, which the update refuses; PrivateDnsEnabled false is refused beside any DnsOptions member; Tags alone update fine',
+  },
+  {
     type: 'AWS::WAFv2::IPSet',
     probe: 'Addresses (UpdateIPSet)',
     result: 'refuses',

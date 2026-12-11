@@ -102,6 +102,19 @@ export interface CcReadBackDefault {
  *   found", go-to-k/cdkd#7212). A deploy's patch replaces the config with the
  *   template's, which has none; `cdkd drift --revert`'s replace carries the
  *   read-back placeholders, so they are pruned from inside that op too.
+ * - `AWS::VpcLattice::ServiceNetworkVpcAssociation`: AWS fills `DnsOptions`
+ *   from `PrivateDnsEnabled` (`true` reads back `PrivateDnsPreference:
+ *   "VERIFIED_DOMAINS_ONLY"` with `PrivateDnsSpecifiedDomains: ["*"]`,
+ *   `false` reads back `{}`). `UpdateServiceNetworkVpcAssociation` refuses
+ *   any domains beside `VERIFIED_DOMAINS_ONLY` or `ALL_DOMAINS`
+ *   ("privateDnsSpecifiedDomains cannot be specified if privateDnsPreference
+ *   is VERIFIED_DOMAINS_ONLY/ALL_DOMAINS") and any `DnsOptions` member beside
+ *   `PrivateDnsEnabled: false`, so every update of a private-DNS association
+ *   but a tag change failed (a `SecurityGroupIds` change or removal, turning
+ *   private DNS off), go-to-k/cdkd#8055. With `DnsOptions` removed, or only
+ *   its domains, each succeeds and AWS keeps what it holds (all measured;
+ *   domains are accepted beside `SPECIFIED_DOMAINS_ONLY` and
+ *   `VERIFIED_DOMAINS_AND_SPECIFIED_DOMAINS`).
  *
  * A path joins by measurement, never by reading its schema, with the exact
  * value seen refused: a different value is something the user or AWS chose,
@@ -174,6 +187,18 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
       },
     },
   ],
+  'AWS::VpcLattice::ServiceNetworkVpcAssociation': [
+    { path: ['DnsOptions'], anyValueWhenUndeclared: true },
+    {
+      path: ['DnsOptions', 'PrivateDnsSpecifiedDomains'],
+      anyValueWhenUndeclared: true,
+      revertRefusedUnless: {
+        path: ['DnsOptions', 'PrivateDnsPreference'],
+        supporting: ['SPECIFIED_DOMAINS_ONLY', 'VERIFIED_DOMAINS_AND_SPECIFIED_DOMAINS'],
+        absent: 'VERIFIED_DOMAINS_ONLY',
+      },
+    },
+  ],
 };
 
 /** Whether `resourceType` has paths in {@link CC_READ_BACK_DEFAULT_PATHS}. */
@@ -200,6 +225,8 @@ function valueAt(bag: unknown, path: readonly string[]): unknown {
  * - no op of the patch is on the path, an ancestor or a descendant: the
  *   generator's op already decides what is sent there, and a `remove` under a
  *   replaced or removed ancestor would fail the whole patch (RFC 6902);
+ * - no earlier entry of the type removes the path or an ancestor, for the
+ *   same reason;
  * - `liveModel` (the Cloud Control read model the patch is applied to) holds
  *   exactly the listed value there (any value, for an `anyValueWhenUndeclared`
  *   path);
@@ -240,6 +267,10 @@ export function withCcReadBackDefaultRemovals(
   for (const entry of defaults) {
     const { path } = entry;
     const pointer = `/${path.map(escapeJsonPointer).join('/')}`;
+    // An earlier entry already removes this path or an ancestor of it (an
+    // undeclared `DnsOptions` and its domains, go-to-k/cdkd#8055): a second
+    // `remove` under it would fail the whole patch (RFC 6902).
+    if (extra.some((op) => op.path === pointer || pointer.startsWith(`${op.path}/`))) continue;
     const ancestor = out.findIndex((op) => pointer.startsWith(`${op.path}/`));
     if (ancestor === -1 && desiredFromAwsReadback && refusedBeside(entry, desired)) {
       const kept = out.filter((op) => op.path !== pointer && !op.path.startsWith(`${pointer}/`));
