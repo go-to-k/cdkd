@@ -157,7 +157,9 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
     interruptWatchTestSeam.commandOwnsInterrupts = () => true;
     const cc = scriptDeletes([UNSETTLED]);
     let pressed = false;
+    let afterPress = 0;
     vi.spyOn(provider, 'sleep').mockImplementation(() => {
+      if (pressed) afterPress++;
       if (!pressed && resendLines() === 1) {
         pressed = true;
         process.emit('SIGINT');
@@ -168,6 +170,8 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
       /Exceeded attempts to wait/
     );
     expect(cc.sends()).toBe(1);
+    // The wait ends at the next one-second slice, not after the whole delay.
+    expect(afterPress).toBe(0);
   });
 
   // Property twin of specs/tla/cc-delete-settle/CdkdCcDeleteSettle.tla:91
