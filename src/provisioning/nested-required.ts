@@ -14,6 +14,8 @@
  * {@link ./mutually-exclusive-properties}: pre-flight runs on every deploy, not
  * only when the provider is called.
  *
+ * cfn-verdict: nested-required-types (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * ## Refuse only what CloudFormation refuses
  *
  * - An ABSENT block is never a violation — only a present one missing a member.
@@ -34,6 +36,7 @@
  * ## No override flag, by design
  *
  * The violation is in the TEMPLATE, CloudFormation rejects it too, and the
+ * cfn-verdict: nested-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  * remedy (declare the missing member) is always available.
  */
 import { hasOwnKey } from '../utils/own-keys.js';
@@ -80,6 +83,8 @@ import {
  * EMR Cluster, InstanceFleetConfig (InstanceGroupConfig's paths were measured
  * later, at early validation, and are listed by path). A type in none of
  * these lists (added later) is not checked until it is measured.
+ *
+ * cfn-verdict: nested-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Deployment',
@@ -204,6 +209,8 @@ export const CFN_ENFORCED_TYPES: ReadonlySet<string> = new Set([
  *   service call (ExtendedS3 on UPDATE, the others on CREATE). The
  *   HttpEndpoint, Snowflake and Splunk copies of these structs are not
  *   measured.
+ *
+ * cfn-verdict: nested-required-paths (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [

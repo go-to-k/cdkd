@@ -331,6 +331,7 @@ export function epochMillisTimestamp(value: unknown): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+// cfn-verdict: firehose-msk-read-from-timestamp (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * Map CFn `MSKSourceConfiguration` to the SDK create shape
  * (go-to-k/cdkd#5636). The members share their names; `ReadFromTimestamp` is

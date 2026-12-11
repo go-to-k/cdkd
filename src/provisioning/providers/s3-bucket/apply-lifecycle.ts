@@ -880,6 +880,7 @@ export function parseWebsiteConfiguration(
       // `Redirect` element from cdkd, while CloudFormation refuses the
       // template ("At least one of [HostName, ...] needs to be specified")
       // and the live rule stays.
+      // cfn-verdict: s3-bucket-website-redirect-rule-empty (dated in scripts/cfn-verdicts.ts, #8006)
       refuseEmptyStruct(
         'WebsiteConfiguration.RoutingRules[].RedirectRule',
         redirect,

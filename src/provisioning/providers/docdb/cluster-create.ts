@@ -325,6 +325,7 @@ export async function createDBCluster(
   }
 }
 
+// cfn-verdict: docdb-restore-encryption-no-key (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#5628: CloudFormation refuses `StorageEncrypted: true` with no
  * `KmsKeyId` when the snapshot or source cluster is not encrypted (measured

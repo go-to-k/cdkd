@@ -100,6 +100,7 @@ export function createPreflight(
 
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // cfn-verdict: emr-policy-block-not-object-create (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#7946: so is a policy block that is not an object; a state
   // replay cannot edit its record, so it warns and launches without it.
   const nonObject = nonObjectPolicyBlock(properties);
@@ -168,6 +169,7 @@ export function createPreflight(
           // A template key, so it goes through `safeMsg`. A state record
           // cannot be fixed through the template: warn and drop it
           // (provider-replay-and-refusals.md).
+          // cfn-verdict: emr-monitoring-unknown-key-create (dated in scripts/cfn-verdicts.ts, #8006)
           const text = safeMsg`${path} is not a CloudFormation property of AWS::EMR::Cluster, so CloudFormation rejects this template; remove it.`;
           if (context?.replayingState) {
             this.logger.warn(
@@ -468,6 +470,8 @@ export function toInstanceFleetConfig(
  * too (NotStabilized), but #7683 batch 8 recorded cdkd's Remove as a deliberate
  * DECISION row (`sdk-wire-nested-removals.ts`), and a create with it is parity
  * (the cluster starts with no policy, measured).
+ *
+ * cfn-verdict: emr-policy-block-not-object-create (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function managedScalingPolicyUnbuildable(properties: Record<string, unknown>): boolean {
   const block = properties['ManagedScalingPolicy'];

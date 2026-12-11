@@ -29,9 +29,9 @@ Every area: [code-layout.md](code-layout.md).
 
 - **scripts/audit-stateful-candidates.ts** + **docs/_generated/stateful-candidates.{json,md}** - Tier-2 stateful-candidate derivation, a THIRD lower bound on `STATEFUL_TYPES` (issue [#2553](https://github.com/go-to-k/cdkd/issues/2553)); `:regenerate` calls AWS, `:check` is the offline critic. The other two derive from `providers/**`, blind to tier 2. It PROPOSES a type with a `createOnlyProperties` entry AND a data-bearing signal; one in NEITHER the candidate list nor the `NOT_GUARDED` map FAILS `--check`.
 
-- **scripts/check-integ-capture-shape.ts** - Abort-shaped capture fence for `tests/integration/*/verify.sh` (issue [#3126](https://github.com/go-to-k/cdkd/issues/3126)); the unit test `integ-verify-capture-shape.test.ts` IS the enforcement. The rule and the `capture` form: [abort-capture.md](abort-capture.md). It also BLOCKS a `verify.sh` without pipefail, where the shape is undefined.
+- **scripts/check-integ-capture-shape.ts** - Abort-shaped capture fence for `tests/integration/*/verify.sh` (issue [#3126](https://github.com/go-to-k/cdkd/issues/3126)); the unit test `integ-verify-capture-shape.test.ts` IS the enforcement. The rule and the `capture` form: [abort-capture.md](abort-capture.md).
 
-- **scripts/check-source-control-bytes.ts** - Stray-control-byte working-tree sweep; `source-control-bytes.test.ts` IS the enforcement. A raw NUL passes every gate, but `grep` / `rg` then skip the whole FILE as BINARY at exit 0 (`git grep` does not). It rejects every C0 byte plus DEL except TAB / LF.
+- **scripts/check-source-control-bytes.ts** - Stray-control-byte working-tree sweep; `source-control-bytes.test.ts` IS the enforcement. A raw NUL makes `grep` / `rg` skip the FILE as BINARY at exit 0. It rejects every C0 byte plus DEL except TAB / LF.
 
 - **scripts/check-docs-error-strings.ts** - Quoted-error fence for `docs/**` (#2757), enforced by `docs-error-strings.test.ts`. A fenced `SomeError: some text` line must satisfy two decidable halves: `SomeError` is a name cdkd assigns, and the message instantiates a real TEMPLATE. **A truncated quotation (`...`) is REFUSED** before the match, since a trailing hole absorbs the dots.
 
@@ -63,3 +63,5 @@ Every area: [code-layout.md](code-layout.md).
 - **scripts/refresh-cfn-schemas.mjs** and its refresh chain. It PRODUCES `tests/fixtures/cfn-schemas/*.json`, the offline oracle every coverage critic and the deploy-time SDK-vs-Cloud-Control routing table are derived from. Full entries: [layout-schema-refresh.md](layout-schema-refresh.md).
 
 - **The CI checks on GitHub artifacts** — `scripts/check-pr-title-prefix-scope.ts`, `check-pr-non-english-text.ts` (+ `scripts/non-english-allowlist.txt`), `check-gh-body-english.ts`, `check-issue-classification-labels.ts` and the shared `scripts/gh-subject.ts`, run from `.github/workflows/{pr-title-check,pr-content-checks,issue-conventions}.yml`. Their subject is a GitHub artifact, not `src/`: no `audit:*` task, no `docs/_generated` output. Full entries: [layout-ci-checks.md](layout-ci-checks.md).
+
+- **scripts/cfn-verdicts.ts** - Dated CloudFormation-verdict ledger (#8006); its test ties rows to `cfn-verdict:` markers.

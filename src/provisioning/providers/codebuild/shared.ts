@@ -156,6 +156,7 @@ export function readTriggers(properties: Record<string, unknown>, mask: MaskerFn
   const buildType = triggers['BuildType'];
 
   if (webhook !== true) {
+    // cfn-verdict: codebuild-webhook-triggers (dated in scripts/cfn-verdicts.ts, #8006)
     // CloudFormation's own handler refuses both, an empty `FilterGroups` too,
     // before any webhook call. `PullRequestBuildPolicy` beside no enabled webhook
     // is accepted and sent nowhere (measured); so is `ScopeConfiguration`, by the

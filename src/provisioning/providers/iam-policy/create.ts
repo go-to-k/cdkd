@@ -61,6 +61,7 @@ export function createPreflight(
   const policyDocument = properties['PolicyDocument'];
   const targets = readPolicyTargetLists(properties);
   if ('malformed' in targets) {
+    // cfn-verdict: iam-policy-targets-not-list (dated in scripts/cfn-verdicts.ts, #8006)
     // CloudFormation rejects a non-list here too; refused before any call.
     throw new ProvisioningError(
       `${targets.malformed.join(' / ')} of IAM policy ${logicalId} is not a list of IAM ` +

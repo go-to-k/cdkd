@@ -21,6 +21,8 @@
  *
  * `cdkd diff` takes the same flag (the CDK CLI's diff has none) so its
  * preview shows the tags `cdkd deploy --tags` would apply.
+ *
+ * cfn-verdict: cli-stack-tags-empty (dated in scripts/cfn-verdicts.ts, #8006)
  */
 import { Option } from 'commander';
 import { CdkdError } from '../../utils/error-handler.js';
@@ -41,6 +43,7 @@ function invalid(message: string): CdkdError {
 }
 
 function checkPair(key: string, value: string, source: string): void {
+  // cfn-verdict: cli-stack-tags-empty (dated in scripts/cfn-verdicts.ts, #8006)
   if (key === '' || value === '') {
     throw invalid(
       `${source}: a tag needs a non-empty key and value (CloudFormation refuses an empty one), got ${displayIdent(`${key}=${value}`)}`

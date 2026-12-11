@@ -355,6 +355,7 @@ export function instanceIdMemberRefusal(
   );
 }
 
+// cfn-verdict: ec2-instance-placement-az-and-id (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7768: RunInstances refuses `Placement.AvailabilityZone` beside
  * `Placement.AvailabilityZoneId` (`InvalidParameterCombination`, whatever the
@@ -629,6 +630,7 @@ export function staleSsmAssociationRemedy(
   return `List its associations with: ${list.render()} and delete a stale one with: ${del.render()}`;
 }
 
+// cfn-verdict: ec2-instance-ssm-associations (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#5630: an `SsmAssociations` EC2 and Systems Manager refuse
  * every time, so CloudFormation fails the create before RunInstances
@@ -654,6 +656,7 @@ export function ssmAssociationsAwsRefusal(
   // reveals: the association's bounded retry then surfaces Systems
   // Manager's own answer instead.
   const fromLaunchTemplate = properties['LaunchTemplate'] != null;
+  // cfn-verdict: ec2-instance-ssm-associations (dated in scripts/cfn-verdicts.ts, #8006)
   if (entries.length === 1 && !hasProfile && !fromLaunchTemplate) {
     return `${resourceType}.SsmAssociations needs an IamInstanceProfile: Systems Manager associates a document only with an instance that has an IAM role ("Before you can associate a document with the instance, you must associate an IAM role", which CloudFormation refuses too). Declare an IamInstanceProfile`;
   }

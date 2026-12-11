@@ -186,6 +186,7 @@ export class LambdaUrlProvider implements ResourceProvider {
     // Deliberately NOT a refusal: refusing would make the URL unrestorable,
     // which is the whole reason this site downgrades at all.
     if (context?.replayingState !== true && properties['AuthType'] === undefined) {
+      // cfn-verdict: lambda-url-auth-type (dated in scripts/cfn-verdicts.ts, #8006)
       throw new ProvisioningError(
         `Lambda URL ${logicalId} declares no AuthType, which AWS::Lambda::Url requires; ` +
           `CloudFormation refuses the same template. Nothing was created; declare ` +
@@ -378,6 +379,7 @@ export class LambdaUrlProvider implements ResourceProvider {
     // where the `'NONE'` default silently made the URL public.
     if (properties['AuthType'] === undefined) {
       if (!stateBorneDesired) {
+        // cfn-verdict: lambda-url-auth-type (dated in scripts/cfn-verdicts.ts, #8006)
         throw new ProvisioningError(
           `Lambda URL ${logicalId} declares no AuthType, which AWS::Lambda::Url requires; ` +
             `CloudFormation refuses the same template. Nothing was applied; declare ` +

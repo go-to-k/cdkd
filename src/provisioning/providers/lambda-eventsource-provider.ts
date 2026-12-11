@@ -92,6 +92,7 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
         // the diff layer replaces the mapping on a change. Queues / Topics
         // are NOT create-only in the schema, yet CFn refuses a change
         // (issue #5356), so update() refuses it too.
+        // cfn-verdict: lambda-esm-queues-topics-change-keys (dated in scripts/cfn-verdicts.ts, #8006)
         'KmsKeyArn',
         'LoggingConfig',
         'MetricsConfig',

@@ -27,6 +27,8 @@ import {
  * side, a switch to `PAY_PER_REQUEST` is not a PROVISIONED table (the
  * CloudFormation messages are conditional on it), and a state-borne bag (a
  * rollback revert, `drift --revert`) has no template to fix.
+ *
+ * cfn-verdict: ddb-gt-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CAPACITY_REMOVAL_STRUCTS = {
   /** go-to-k/cdkd#2762 (block removed, no replica declaring its own) + #7872 (`{}`, measured 2026-12-08). */
@@ -55,6 +57,8 @@ const READ_TAIL =
  * capacity: `ReadCapacityUnits` or `ReadCapacityAutoScalingSettings`. An empty
  * block declares none, and CloudFormation fails it like a removed one
  * (measured 2026-12-05, go-to-k/cdkd#7749; 2026-12-08, go-to-k/cdkd#7872).
+ *
+ * cfn-verdict: ddb-gt-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function declaresReadCapacity(block: unknown): boolean {
   const record = asRecord(block);
@@ -103,6 +107,7 @@ function tableReadRefusal(
     desired == null &&
     !listOf(properties['Replicas']).some((replica) => replica[READ] != null)
   ) {
+    // cfn-verdict: ddb-gt-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
     return (
       `${READ} cannot be removed from a PROVISIONED table with no replica ` +
       `declaring its own, as CloudFormation refuses it; keep it, declare it on the replica, or ` +
@@ -136,6 +141,7 @@ function indexWriteRefusal(
     )
     .map(([name]) => name);
   if (dropped.length === 0) return undefined;
+  // cfn-verdict: ddb-gt-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
   return (
     `GlobalSecondaryIndexes ${dropped.join(', ')}: ${WRITE} cannot be removed from an index of a ` +
     `table that stays PROVISIONED, as CloudFormation refuses it ("You must specify write ` +
@@ -229,6 +235,8 @@ function replicaIndexReadRefusal(
  * old capacity and record the removal. A replica the top-level read block
  * still covers (the legacy fallback, deploy region only) has lost nothing.
  * Needs the deploy region, so the region-free pre-flight skips it.
+ *
+ * cfn-verdict: ddb-gt-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 function replicaReadRefusal(
   properties: Record<string, unknown>,

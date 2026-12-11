@@ -21,6 +21,8 @@ import type { EC2Provider } from '../ec2-provider.js';
  * CloudFormation update ("No attributes specified", measured the same day), so
  * a forward update refuses it before any call, as `InstanceType`'s; a rollback
  * revert keeps the live value and warns.
+ *
+ * cfn-verdict: ec2-instance-ebs-optimized-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function planInstanceEbsOptimized(
   this: EC2Provider,
@@ -49,6 +51,7 @@ export function planInstanceEbsOptimized(
       );
       return;
     }
+    // cfn-verdict: ec2-instance-ebs-optimized-removal (dated in scripts/cfn-verdicts.ts, #8006)
     throw refusedBeforeApplying(
       new ProvisioningError(
         safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template, and CloudFormation fails that update for an existing instance. Keep it declared (set it to false to turn EBS optimization off). The instance was not updated.`,

@@ -4,6 +4,7 @@ import {
   KAFKA_DEFAULT_CONSUMPTION_MODE,
 } from './shared.js';
 
+// cfn-verdict: lambda-esm-kafka-consumption-mode (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * What update() does about `SelfManagedKafkaEventSourceConfig.ConsumptionMode`,
  * which `UpdateEventSourceMapping` refuses to change (issue #3850):

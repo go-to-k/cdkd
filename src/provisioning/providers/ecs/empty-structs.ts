@@ -117,6 +117,7 @@ const VERDICT_ROWS = [
 /** A struct of {@link ECS_SERVICE_EMPTY_STRUCT_VERDICTS}. */
 export type EcsServiceEmptyStruct = (typeof VERDICT_ROWS)[number][0];
 
+// cfn-verdict: empty-struct-ecs (dated in scripts/cfn-verdicts.ts, #8006)
 /** Each struct's verdict. */
 export const ECS_SERVICE_EMPTY_STRUCT_VERDICTS: ReadonlyMap<
   EcsServiceEmptyStruct,

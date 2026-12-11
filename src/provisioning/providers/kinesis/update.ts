@@ -120,6 +120,7 @@ export async function update(
     const remedy = switchesFromOnDemand
       ? 'declare ShardCount, or keep StreamModeDetails.StreamMode ON_DEMAND'
       : 'declare ShardCount, or set StreamModeDetails.StreamMode to ON_DEMAND';
+    // cfn-verdict: kinesis-update-provisioned-without-shardcount (dated in scripts/cfn-verdicts.ts, #8006)
     throw markNonRetryable(
       new ProvisioningError(
         `Kinesis stream ${logicalId}: the template ${change}, which CloudFormation refuses ` +

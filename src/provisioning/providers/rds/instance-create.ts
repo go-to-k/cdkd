@@ -106,6 +106,7 @@ export function instanceCreatePreflight(
   refuseMalformedReplicaSource(properties, resourceType, logicalId);
   // go-to-k/cdkd#5640: an unknown SourceRegion is refused as CloudFormation
   // refuses it; nothing else is sent for it (`./read-replica.ts`).
+  // cfn-verdict: rds-instance-unknown-source-region (dated in scripts/cfn-verdicts.ts, #8006)
   refuseUnknownSourceRegion(properties, resourceType, logicalId, replaying, (message) =>
     this.logger.warn(message)
   );

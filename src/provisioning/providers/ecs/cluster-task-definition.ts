@@ -449,6 +449,7 @@ export async function getClusterAttribute(
 
 // ─── AWS::ECS::TaskDefinition ───────────────────────────────────
 
+// cfn-verdict: ecs-trusted-execution-non-object (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * CFn `TrustedExecutionConfiguration` -> the RegisterTaskDefinition member
  * (go-to-k/cdkd#6301). Both members map explicitly: the SDK serializer drops

@@ -75,6 +75,7 @@ export async function update(
     DBPROXY_TAGS_WHAT,
     DBPROXY_TAG_OPTIONS
   );
+  // cfn-verdict: lambda-esm-queues-topics-change (dated in scripts/cfn-verdicts.ts, #8006)
   // Issue #5356: UpdateEventSourceMapping takes no Queues / Topics, and
   // CloudFormation refuses a change to either ("Parameter 'Topics' can not
   // be updated", measured on a self-managed Kafka mapping) rather than
@@ -114,6 +115,7 @@ export async function update(
     log.warn(
       safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode, or deploy with --replace to recreate the mapping in the default mode.`
     );
+  // cfn-verdict: lambda-esm-kafka-queues-removal (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#7538: removing a Kafka config block that names a
   // ConsumerGroupId fails in CloudFormation: its handler re-creates the
   // mapping for that change, and the create is refused while this mapping
@@ -150,6 +152,7 @@ export async function update(
   // `false` beside `{}` in one call is accepted. Refused before any call on the
   // template path; a restore sends that `false` (applyUpdate). Gated on a
   // recorded ProvisionedPollerConfig, the shape CloudFormation was measured on.
+  // cfn-verdict: lambda-esm-bisect-leave-provisioned (dated in scripts/cfn-verdicts.ts, #8006)
   if (
     classifyEventSourceFromProperties(previousProperties) === 'kafka' &&
     coerceCfnBoolean(previousProperties['BisectBatchOnFunctionError']) === true &&
@@ -532,6 +535,7 @@ export async function applyUpdate(
     // update() first (CloudFormation fails it); what reaches here is a
     // recorded `false`, or a restore, where `false` is what lets the call
     // leave provisioned mode at all.
+    // cfn-verdict: lambda-esm-bisect-leave-provisioned (dated in scripts/cfn-verdicts.ts, #8006)
     if (KINDS_WITH_BISECT.has(prevKind)) updateParams.BisectBatchOnFunctionError = false;
     // A source cdkd cannot classify gets no reset (`false` may be refused
     // there), so name the kept value rather than drop the removal silently.

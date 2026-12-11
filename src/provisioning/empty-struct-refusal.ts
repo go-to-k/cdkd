@@ -30,6 +30,8 @@
  * - `omitted`: the provider leaves the empty struct out of the request, and
  *   the live result was measured (or follows from the API) to be the one
  *   CloudFormation's request leaves.
+ *
+ * cfn-verdict: empty-struct-refusal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 
 import { NESTED_REQUIRED } from './nested-required.generated.js';
@@ -120,6 +122,8 @@ function missingRequiredMember(
  * A present value that is not a plain object (`[]`, `'x'`, `true`, `0`).
  * A builder indexes it to `undefined` on every member, so it reaches the API
  * as the empty struct, or is left out; CloudFormation refuses it by schema.
+ *
+ * cfn-verdict: empty-struct-refusal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function isNonObjectStruct(value: unknown): boolean {
   return value != null && (typeof value !== 'object' || Array.isArray(value));
@@ -171,6 +175,7 @@ export function emptyStructRefusal(
           ? [location, `is empty: it declares none of ${verdict.members.join(', ')}`]
           : [location, undefined];
   if (problem === undefined) return undefined;
+  // cfn-verdict: empty-struct-refusal (dated in scripts/cfn-verdicts.ts, #8006)
   return (
     `${where} ${problem}. ` +
     `CloudFormation refuses this template (${verdict.cfnRefusal}), and sending it would ` +

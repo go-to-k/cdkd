@@ -114,8 +114,10 @@ export async function applyUpdate(
   // forward removal and on a rollback alike (go-to-k/cdkd#8000, measured
   // us-east-1 2026-12-10). `FifoThroughputScope` refuses `''` as well, but
   // CloudFormation's own removal still fails the same way (`Invalid
-  // FifoThroughputScope: null`, re-measured the same day), so it keeps the
-  // default arm.
+  // FifoThroughputScope: null`, re-measured the same day and again on
+  // 2026-12-10, go-to-k/cdkd#8006), so it keeps the default arm: SNS has no
+  // way to unset it, and refuses `MessageGroup` -> `Topic`.
+  // cfn-verdict: sns-fifo-throughput-scope-removal (dated in scripts/cfn-verdicts.ts, #8006)
   //
   // A DESIRED `''` takes the reset too: `drift --revert` replays a readback
   // baseline, and `readCurrentState` reports an unset `TracingConfig` as `''`.

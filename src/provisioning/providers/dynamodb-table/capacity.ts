@@ -115,6 +115,8 @@ export function narrowOnDemandCeilings(declared: unknown): {
  * disagreement at its source, and it is CloudFormation parity: CloudFormation
  * refuses the same template, so no template it deploys stops deploying here.
  *
+ * cfn-verdict: ddb-table-ondemand-ceiling (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * Refused only where that rejection is EVIDENCED. The DynamoDB Integer grammar
  * was measured on `ProvisionedThroughput.ReadCapacityUnits` of this type
  * (issue #3135, table on `toCfnInteger` in `../dynamodb-warm-throughput.ts`):
@@ -149,6 +151,7 @@ export function refusedOnDemandCeilingShape(value: unknown): string | undefined 
   return 'an object';
 }
 
+// cfn-verdict: ddb-table-ondemand-ceiling (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The template-path pre-flight refusal for an `OnDemandThroughput` ceiling
  * member CloudFormation rejects (issue
@@ -178,6 +181,7 @@ export function onDemandCeilingRefusal(
       if (!Object.hasOwn(block, member)) continue;
       const shape = refusedOnDemandCeilingShape(block[member]);
       if (shape === undefined) continue;
+      // cfn-verdict: ddb-table-ondemand-ceiling (dated in scripts/cfn-verdicts.ts, #8006)
       return (
         `AWS::DynamoDB::Table ${logicalId}: ${path}.${member} must be an Integer ` +
         `CloudFormation accepts — an optional sign and decimal digits, with no surrounding ` +

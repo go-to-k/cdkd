@@ -328,6 +328,7 @@ export function createPreflight(
     }
     onReplay(`${sseEnabledRefusal}. Encryption is enabled, the block's default.`);
   }
+  // cfn-verdict: ddb-gt-ttl-enable-without-name (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#7743: `Enabled: true` with no `AttributeName` created the
   // table without TTL and reported success, where CloudFormation fails the
   // create. A replay of a state record warns: nothing is sendable for it.

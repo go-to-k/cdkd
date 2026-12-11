@@ -69,6 +69,7 @@ export function mapSSESpecification(
   return out;
 }
 
+// cfn-verdict: ddb-table-sse-specification-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * The refusal sentence for an unusable CFn `SSESpecification` (go-to-k/cdkd#5412):
  * an `SSEEnabled` that is no boolean, a block that is no object, or a declared
@@ -191,6 +192,8 @@ export function sseSpecificationToSend(
  * capacity CloudFormation would not have accepted. `NaN` / `Infinity` / a
  * non-integer number / objects / unresolved intrinsics were never usable and
  * still are not.
+ *
+ * cfn-verdict: ddb-table-integer-grammar-helpers (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function readCapacityNumber(block: unknown, member: string): number | undefined {
   if (!isPlainCapacityBlock(block)) return undefined;

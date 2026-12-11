@@ -251,6 +251,7 @@ export async function updateDBCluster(
   // Set once this update detached the cluster, so a later failure says so.
   let detachedFrom: string | undefined;
   try {
+    // cfn-verdict: rds-cluster-global-cluster-id-change (dated in scripts/cfn-verdicts.ts, #8006)
     // go-to-k/cdkd#5639: an add or change CloudFormation fails is refused
     // before any write; its ProvisioningError passes through the catch.
     const globalClusterPlan = await planGlobalClusterUpdate.call(
@@ -269,6 +270,7 @@ export async function updateDBCluster(
       // Never restored: the previous value names a membership AWS no longer holds.
       skippedKeys.push(['GlobalClusterIdentifier', () => false]);
     }
+    // cfn-verdict: rds-cluster-engine-lifecycle-change (dated in scripts/cfn-verdicts.ts, #8006)
     // go-to-k/cdkd#5639: a changed EngineLifecycleSupport is refused before
     // any change, as CloudFormation refuses it; its ProvisioningError passes
     // through the catch.

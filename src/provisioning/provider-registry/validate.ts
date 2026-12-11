@@ -152,6 +152,7 @@ export function validateMutuallyExclusiveProperties(
   }
   if (lines.length === 0) return;
 
+  // cfn-verdict: validate-mutually-exclusive (dated in scripts/cfn-verdicts.ts, #8006)
   throw new Error(
     `The following resources declare mutually exclusive properties:\n` +
       lines.join('\n') +
@@ -188,6 +189,7 @@ export function validateTopLevelRequiredProperties(
   }
   if (lines.length === 0) return;
 
+  // cfn-verdict: validate-required-top-level (dated in scripts/cfn-verdicts.ts, #8006)
   throw new Error(
     `The following resources do not declare a property their type requires:\n` +
       lines.join('\n') +
@@ -223,6 +225,7 @@ export function validateNestedRequiredProperties(
   }
   if (lines.length === 0) return;
 
+  // cfn-verdict: validate-nested-required (dated in scripts/cfn-verdicts.ts, #8006)
   throw new Error(
     `The following resources declare a nested property block without a member it requires:\n` +
       lines.join('\n') +
@@ -256,6 +259,7 @@ export function validateRequiredAlternatives(
   }
   if (lines.length === 0) return;
 
+  // cfn-verdict: validate-required-alternatives (dated in scripts/cfn-verdicts.ts, #8006)
   throw new Error(
     `The following resources declare a property block that matches none, or more than one, ` +
       `of its alternatives:\n` +

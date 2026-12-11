@@ -368,6 +368,7 @@ export async function applyUpdate(
   // other falsy value — `false`, `null`, a template `0` / `'0'` — is refused
   // by `assertUsableRetention` like `'abc'`, because CloudFormation rejects
   // the template and cdkd must not delete a live retention on its behalf.
+  // cfn-verdict: logs-retention-in-days-shape-update (dated in scripts/cfn-verdicts.ts, #8006)
   //
   // Decided per site, as `.claude/rules/provider-replay-and-refusals.md`
   // asks of an update-path refusal. Issue [#2699] left an ACCEPTED RESIDUAL

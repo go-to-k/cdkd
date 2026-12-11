@@ -31,6 +31,7 @@ import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.
  * - UPDATE: a removed source promotes the replica (`PromoteReadReplica`); an
  *   added or changed one fails as CloudFormation fails it, "Resource is
  *   immutable" (`ImmutabilityHelper.isSourceDBInstanceIdentifierMutable`).
+ * cfn-verdict: rds-read-replica-source-change (dated in scripts/cfn-verdicts.ts, #8006)
  * - DELETE: a replica is deleted without a final snapshot whatever its
  *   `DeletionPolicy`, as the delete handler skips it for a replica (RDS
  *   refuses `FinalDBSnapshotIdentifier` on one). A replica on the Cloud

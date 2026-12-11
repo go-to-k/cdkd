@@ -136,6 +136,7 @@ export function planPrivateDnsNameOptions(
       request[member] = want[member];
     }
   }
+  // cfn-verdict: ec2-instance-private-dns-removal (dated in scripts/cfn-verdicts.ts, #8006)
   // A removed member. Every one CloudFormation was MEASURED on fails the
   // update ("No valid attributes specified"), alone or next to a changed
   // member, and leaves the instance as it was, so it is refused before any

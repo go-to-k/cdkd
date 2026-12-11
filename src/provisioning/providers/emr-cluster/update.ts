@@ -420,6 +420,7 @@ export async function update(
   // fails that update ("Internal Failure", then a rollback; raw CFn A/B on
   // go-to-k/cdkd#5422), so cdkd refuses it before any call. A rollback
   // replay cannot edit the template, so it keeps the live value and warns.
+  // cfn-verdict: emr-unhealthy-node-replacement-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (
     instancesPlan.unhealthyNodeReplacement &&
     nextInstances['UnhealthyNodeReplacement'] === undefined
@@ -432,6 +433,7 @@ export async function update(
     instancesPlan = { ...instancesPlan, unhealthyNodeReplacement: false };
   }
 
+  // cfn-verdict: emr-managed-scaling-unbuildable (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#7946: a DECLARED ManagedScalingPolicy with nothing to put
   // (`managedScalingPolicyUnbuildable`) used to route to
   // RemoveManagedScalingPolicy, deleting the live policy while the deploy
@@ -444,6 +446,7 @@ export async function update(
   //  - a rollback replay: every path that recorded such a block left the
   //    cluster with no policy (the create above, or a pre-fix update's Remove);
   //  - `drift --revert`: `readCurrentState` spells no policy as `{}`.
+  // cfn-verdict: emr-policy-block-not-object-update (dated in scripts/cfn-verdicts.ts, #8006)
   if (!context?.replayingState && !context?.desiredFromAwsReadback) {
     const nonObject = nonObjectPolicyBlock(properties);
     if (nonObject !== undefined && changed(nonObject)) {
@@ -467,6 +470,7 @@ export async function update(
       previousPolicy != null &&
       !managedScalingPolicyUnbuildable(previousProperties)
     ) {
+      // cfn-verdict: emr-managed-scaling-no-compute-limits (dated in scripts/cfn-verdicts.ts, #8006)
       // A template error, not an immutable property: never the `--replace`
       // route (a new cluster would start with no policy at all).
       throw markRefusedBeforeApplying(
@@ -491,6 +495,7 @@ export async function update(
   // CloudFormation fails that update ("should have both targetOnDemandCapacity
   // and targetSpotCapacity specified"; raw CFn A/B on go-to-k/cdkd#5422), so
   // it is refused the same way rather than sent as 0.
+  // cfn-verdict: emr-fleet-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
   const unusable = (
     resize: InstancesResize,
     keys: readonly string[],

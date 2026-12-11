@@ -201,6 +201,7 @@ export function createPreflight(
     // go-to-k/cdkd#7743: an enable with no name created the table without
     // TTL and reported success, where CloudFormation fails the create. A
     // state replay cannot edit its record: `applyTimeToLive` sends nothing.
+    // cfn-verdict: ddb-table-ttl-enable-without-name-create (dated in scripts/cfn-verdicts.ts, #8006)
     const ttlCreateRefusal = ttlEnableWithoutNameRefusal(
       properties['TimeToLiveSpecification'],
       `AWS::DynamoDB::Table ${logicalId} TimeToLiveSpecification`
@@ -335,6 +336,7 @@ export async function create(
     // and OMITTED rather than forwarded as `Number()`'s reading — that
     // reading deployed a table at a capacity CloudFormation refuses the
     // template for.
+    // cfn-verdict: ddb-table-integer-grammar-create (dated in scripts/cfn-verdicts.ts, #8006)
     if (billingMode === 'PROVISIONED') {
       const pt = properties['ProvisionedThroughput'] as Record<string, unknown> | undefined;
       const onUnusable = (member: string, raw: unknown): void =>
@@ -358,6 +360,7 @@ export async function create(
     // in the SDK model, so a CFn-legal `MaxReadRequestUnits: '100'` used to
     // reach AWS as a STRING and fail the create, while a `' 100 '` / `'0x64'`
     // CloudFormation refuses the template for was forwarded unchanged.
+    // cfn-verdict: ddb-table-integer-grammar-create (dated in scripts/cfn-verdicts.ts, #8006)
     if (properties['OnDemandThroughput']) {
       createParams.OnDemandThroughput = this.coerceOnDemandCeilingsForSend(
         `AWS::DynamoDB::Table ${logicalId}`,
@@ -421,6 +424,7 @@ export async function create(
     //    `number` field and a `' 7 '` CloudFormation refuses the template for
     //    went out too. Neither #3147's enumeration nor its sweep could see
     //    this site, because it is a CAST rather than a call.
+    // cfn-verdict: ddb-table-integer-grammar-create (dated in scripts/cfn-verdicts.ts, #8006)
     //
     // Only `GlobalSecondaryIndexes` is mapped, and that is now a statement
     // about BOTH blocks: CFn's `LocalSecondaryIndex` (like the SDK's)
@@ -483,6 +487,7 @@ export async function create(
     // that key with `KMS`, the one type a key has; DynamoDB refuses the key
     // alone. A template-path create keeps AWS's refusal, as CloudFormation
     // fails that create.
+    // cfn-verdict: ddb-table-sse-key-without-type-create (dated in scripts/cfn-verdicts.ts, #8006)
     const sse =
       context?.replayingState === true &&
       mappedSse?.Enabled === true &&

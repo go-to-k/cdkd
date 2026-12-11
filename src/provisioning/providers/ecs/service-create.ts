@@ -82,6 +82,7 @@ export function serviceCreatePreflight(
 ): { desiredTags: CfnTagEntry[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // cfn-verdict: ecs-service-empty-struct (dated in scripts/cfn-verdicts.ts, #8006)
   // go-to-k/cdkd#7880: an empty struct CloudFormation refuses. A state
   // replay warns and sends what the record was deployed with.
   const refusal = emptyServiceStructRefusal(

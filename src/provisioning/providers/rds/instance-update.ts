@@ -156,6 +156,7 @@ export async function updateDBInstance(
   // go-to-k/cdkd#5640: likewise outside the try. A changed
   // EngineLifecycleSupport is refused before any change, as CloudFormation
   // refuses it.
+  // cfn-verdict: rds-instance-engine-lifecycle-support-update (dated in scripts/cfn-verdicts.ts, #8006)
   const engineLifecycleSupport = await this.engineLifecycleSupportToSend(
     'DB instance',
     logicalId,
@@ -415,6 +416,7 @@ export async function updateDBInstance(
       );
     }
 
+    // cfn-verdict: rds-instance-az-change (dated in scripts/cfn-verdicts.ts, #8006)
     // go-to-k/cdkd#5640: a zone ModifyDBInstance cannot apply is refused
     // before any change, as CloudFormation refuses the update. A rollback
     // replay hands over a STATE record the template cannot fix: it warns,

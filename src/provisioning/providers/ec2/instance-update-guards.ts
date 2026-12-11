@@ -28,6 +28,8 @@ import { refusedBeforeApplying } from './instance-support.js';
  * property (`removedProperties` is empty; its previous side is an AWS
  * readback), so neither arm fires there. A direct call with no context falls
  * back to comparing the two bags.
+ *
+ * cfn-verdict: ec2-instance-disable-api-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function guardTerminationProtectionRemoval(
   this: EC2Provider,
@@ -64,6 +66,7 @@ export function guardTerminationProtectionRemoval(
   );
 }
 
+// cfn-verdict: ec2-instance-update-shape-guards (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7946: a `CreditSpecification` that is not an object, or whose
  * `CPUCredits` is not a string, has no credit option `readCpuCredits` can

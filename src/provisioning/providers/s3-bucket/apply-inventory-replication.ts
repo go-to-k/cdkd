@@ -831,6 +831,7 @@ export function parseObjectLockConfiguration(
   config: Record<string, unknown>,
   onUnusable?: (message: string) => void
 ): ParsedObjectLockConfiguration | undefined {
+  // cfn-verdict: s3-bucket-empty-object-lock (dated in scripts/cfn-verdicts.ts, #8006)
   // An EMPTY `ObjectLockConfiguration` (go-to-k/cdkd#7868) builds a Put with
   // `ObjectLockEnabled` alone, which REMOVES the default retention.
   // CloudFormation's request is refused (MalformedXML), so refuse it.

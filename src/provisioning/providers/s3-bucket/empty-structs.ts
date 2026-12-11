@@ -239,6 +239,7 @@ export type RefusedEmptyStruct = Extract<
   readonly [string, { readonly kind: 'refuse' }]
 >[0];
 
+// cfn-verdict: empty-struct-s3-bucket (dated in scripts/cfn-verdicts.ts, #8006)
 /** Each struct's verdict. */
 export const S3_EMPTY_STRUCT_VERDICTS: ReadonlyMap<EmptyStruct, EmptyStructVerdict> = new Map(
   VERDICT_ROWS.map(([struct, verdict]): [EmptyStruct, EmptyStructVerdict] => [struct, verdict])

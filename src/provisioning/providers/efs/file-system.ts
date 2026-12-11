@@ -111,6 +111,7 @@ export async function updateFileSystem(
     newThroughputMode === 'provisioned' &&
     newProvisioned === undefined &&
     (oldProvisioned !== undefined || oldThroughputMode !== 'provisioned');
+  // cfn-verdict: efs-provisioned-throughput-missing (dated in scripts/cfn-verdicts.ts, #8006)
   if (throughputValueMissing) {
     if (!stateBorneDesired) {
       throw new ProvisioningError(

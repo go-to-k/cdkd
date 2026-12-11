@@ -44,6 +44,8 @@
  * refusal carries its `reason`, so the message never claims CloudFormation
  * refuses a value it accepts.
  *
+ * cfn-verdict: schema-scalar-coerce (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * A `Ref` to a `Number` parameter resolves to the parsed number (its other
  * readers want one), while CloudFormation's `Ref` is the parameter's TEXT: on
  * a string member the text is sent (`CoerceOptions.numberParameters`), also
@@ -98,6 +100,7 @@ export interface ScalarCoercionRefusal {
   readonly path: string;
   readonly expected: ScalarTypeName;
   readonly found: ScalarTypeName;
+  // cfn-verdict: schema-scalar-coerce (dated in scripts/cfn-verdicts.ts, #8006)
   /** Why it is refused; only `cfn-refuses` is a value CloudFormation refuses too. */
   readonly reason: RefusalReason;
 }
@@ -197,6 +200,7 @@ type LeafOutcome =
 
 const SAME: LeafOutcome = { kind: 'same' };
 
+// cfn-verdict: schema-scalar-coerce (dated in scripts/cfn-verdicts.ts, #8006)
 /** One scalar against its schema kind. Exported for the generated invariant test. */
 export function coerceScalar(value: string | number | boolean, kind: KindCode): LeafOutcome {
   const found = typeNameOf(value);
@@ -460,6 +464,7 @@ export async function coerceSchemaScalars(
   return { properties: result, coerced, refusals };
 }
 
+// cfn-verdict: schema-scalar-coerce (dated in scripts/cfn-verdicts.ts, #8006)
 /** One refusal as a per-resource error line, in CloudFormation's words. Values are never printed. */
 const REASON_TEXT: Readonly<Record<RefusalReason, string>> = {
   'cfn-refuses': ' (CloudFormation refuses it too)',

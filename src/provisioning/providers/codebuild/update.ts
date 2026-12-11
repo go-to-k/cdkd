@@ -107,6 +107,7 @@ export async function update(
 
   // go-to-k/cdkd#5627: refused before `UpdateProject`, as CloudFormation
   // refuses the whole update. A rollback's replay leaves the webhook alone.
+  // cfn-verdict: codebuild-webhook-triggers-update (dated in scripts/cfn-verdicts.ts, #8006)
   const triggersRead = readTriggers(properties, mask);
   if (triggersRead.kind === 'unusable') {
     if (context?.replayingState !== true) {

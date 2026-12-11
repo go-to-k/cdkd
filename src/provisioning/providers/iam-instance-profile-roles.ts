@@ -73,6 +73,8 @@ export async function compareProfileRoleWrites(params: {
  * it warns and changes no role, as #7571 keeps a function URL's auth type.
  * Recorded without `Roles`, the next deploy's diff re-adds the template's
  * roles, idempotent for one already held (go-to-k/cdkd#4461).
+ *
+ * cfn-verdict: iam-instance-profile-roles (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export async function planProfileRoleChanges(params: {
   client: IAMClient;
@@ -89,6 +91,7 @@ export async function planProfileRoleChanges(params: {
   // `null` template value outright.
   if (properties['Roles'] === undefined || properties['Roles'] === null) {
     if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
+      // cfn-verdict: iam-instance-profile-roles (dated in scripts/cfn-verdicts.ts, #8006)
       throw new ProvisioningError(
         `IAM instance profile ${logicalId} declares no Roles, which ` +
           `AWS::IAM::InstanceProfile requires; CloudFormation refuses the same template. ` +
