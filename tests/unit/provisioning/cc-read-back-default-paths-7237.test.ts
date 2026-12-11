@@ -50,6 +50,8 @@ const GP2_TEMPLATE = { AvailabilityZone: 'us-east-1a', Size: 2 };
 const RESIZE: JsonPatchOp[] = [{ op: 'add', path: '/Size', value: 2 }];
 const REMOVE_IOPS: JsonPatchOp = { op: 'remove', path: '/Iops' };
 const REMOVE_THROUGHPUT: JsonPatchOp = { op: 'remove', path: '/Throughput' };
+// go-to-k/cdkd#8078: the read-back `Tags: []` the template never declares.
+const REMOVE_TAGS: JsonPatchOp = { op: 'remove', path: '/Tags' };
 
 describe('withCcReadBackDefaultRemovals: AWS::EC2::Volume (go-to-k/cdkd#7237)', () => {
   it('removes the computed gp2 Iops the template omits from a resize', () => {
@@ -193,7 +195,7 @@ describe('CloudControlProvider.update wiring: AWS::EC2::Volume (go-to-k/cdkd#723
       .catch(() => undefined);
 
     expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(1);
-    expect(sentPatch).toEqual([...RESIZE, REMOVE_IOPS]);
+    expect(sentPatch).toEqual([...RESIZE, REMOVE_IOPS, REMOVE_TAGS]);
   });
 
   it("sends drift --revert's gp2 restore without the baseline's Iops", async () => {
@@ -218,6 +220,7 @@ describe('CloudControlProvider.update wiring: AWS::EC2::Volume (go-to-k/cdkd#723
       { op: 'add', path: '/VolumeType', value: 'gp2' },
       REMOVE_IOPS,
       REMOVE_THROUGHPUT,
+      REMOVE_TAGS,
     ]);
   });
 });
