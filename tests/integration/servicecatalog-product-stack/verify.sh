@@ -184,7 +184,12 @@ assert_artifact_retention() { # usage: assert_artifact_retention <productId> <ar
     echo "FAIL: artifact $2 has no Info.TemplateUrl" >&2
     exit 1
   fi
-  body="$(curl -fsS "${url}")" || return 1
+  # The asset bucket is private: a bare curl of the https URL is 403. Resolve the
+  # URL (path-style or virtual-hosted) to bucket/key and read it with the CLI.
+  local s3path bucket key
+  s3path="$(sed -E -e 's#^https?://s3[.-]([a-z0-9-]+\.)?amazonaws\.com/##' -e 's#^https?://([^.]+)\.s3[.-]([a-z0-9-]+\.)?amazonaws\.com/#\1/#' <<<"${url%%\?*}")"
+  bucket="${s3path%%/*}"; key="${s3path#*/}"
+  body="$(aws s3 cp "s3://${bucket}/${key}" - --region "${REGION}")" || { echo "FAIL: cannot read s3://${bucket}/${key} (from ${url})" >&2; return 1; }
   got="$(jq -r '[.Resources[] | select(.Type == "AWS::SQS::Queue") | .Properties.MessageRetentionPeriod] | map(tostring) | join(",")' <<<"${body}")" || return 1
   if [ "${got}" != "$3" ]; then
     echo "FAIL: artifact $2's template has MessageRetentionPeriod '${got}', expected '$3'" >&2
