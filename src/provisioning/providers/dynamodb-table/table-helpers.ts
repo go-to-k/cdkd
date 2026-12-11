@@ -192,6 +192,8 @@ export function sseSpecificationToSend(
  * capacity CloudFormation would not have accepted. `NaN` / `Infinity` / a
  * non-integer number / objects / unresolved intrinsics were never usable and
  * still are not.
+ *
+ * cfn-verdict: ddb-table-integer-grammar-helpers (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function readCapacityNumber(block: unknown, member: string): number | undefined {
   if (!isPlainCapacityBlock(block)) return undefined;

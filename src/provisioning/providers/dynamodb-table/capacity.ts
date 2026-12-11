@@ -115,6 +115,8 @@ export function narrowOnDemandCeilings(declared: unknown): {
  * disagreement at its source, and it is CloudFormation parity: CloudFormation
  * refuses the same template, so no template it deploys stops deploying here.
  *
+ * cfn-verdict: ddb-table-ondemand-ceiling (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * Refused only where that rejection is EVIDENCED. The DynamoDB Integer grammar
  * was measured on `ProvisionedThroughput.ReadCapacityUnits` of this type
  * (issue #3135, table on `toCfnInteger` in `../dynamodb-warm-throughput.ts`):

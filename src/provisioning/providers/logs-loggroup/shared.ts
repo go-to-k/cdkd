@@ -87,6 +87,7 @@ export function isAbsentRetention(raw: unknown, desiredFromAwsReadback: boolean)
  *    `resolveValue`'s object arm), so `null` arriving here is a literal the
  *    template wrote, not cdkd's spelling of absent. Issue #2521 left it in the
  *    delete arm on the guess that it was; the measurement settled it.
+ *    cfn-verdict: logs-retention-in-days-shape (dated in scripts/cfn-verdicts.ts, #8006)
  *  - **not a CloudFormation Integer at all** (`'abc'`, `'0x1e'`, `'1e3'`,
  *    `'30.5'`, `[]`, `{}`, `true`, `false`). The pre-coercion code handed the
  *    raw value to `PutRetentionPolicyCommand` and CloudWatch Logs rejected it;
@@ -119,6 +120,8 @@ export function isAbsentRetention(raw: unknown, desiredFromAwsReadback: boolean)
  * and never calls this for one: an absent value is not an error, and the
  * readback-only reading of `0` lives in that predicate rather than here, so
  * the zero arm below can stay unconditional.
+ *
+ * cfn-verdict: logs-retention-in-days-shape (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function assertUsableRetention(
   raw: unknown,

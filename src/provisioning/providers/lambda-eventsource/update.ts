@@ -535,6 +535,7 @@ export async function applyUpdate(
     // update() first (CloudFormation fails it); what reaches here is a
     // recorded `false`, or a restore, where `false` is what lets the call
     // leave provisioned mode at all.
+    // cfn-verdict: lambda-esm-bisect-leave-provisioned (dated in scripts/cfn-verdicts.ts, #8006)
     if (KINDS_WITH_BISECT.has(prevKind)) updateParams.BisectBatchOnFunctionError = false;
     // A source cdkd cannot classify gets no reset (`false` may be refused
     // there), so name the kept value rather than drop the removal silently.

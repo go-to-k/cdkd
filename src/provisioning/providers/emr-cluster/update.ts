@@ -495,6 +495,7 @@ export async function update(
   // CloudFormation fails that update ("should have both targetOnDemandCapacity
   // and targetSpotCapacity specified"; raw CFn A/B on go-to-k/cdkd#5422), so
   // it is refused the same way rather than sent as 0.
+  // cfn-verdict: emr-fleet-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
   const unusable = (
     resize: InstancesResize,
     keys: readonly string[],

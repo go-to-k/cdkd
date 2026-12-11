@@ -12,6 +12,8 @@
  * writes had landed. Same layer as {@link ./nested-required} and for the same
  * reason: pre-flight runs on every deploy, not only when the provider is called.
  *
+ * cfn-verdict: required-alternatives (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * ## Refuse only what CloudFormation refuses
  *
  * Every rule in {@link REQUIRED_ALTERNATIVES} was MEASURED. A schema `oneOf` is
@@ -34,6 +36,8 @@
  *
  * The violation is in the TEMPLATE, CloudFormation rejects it too, and the
  * remedy (declare one alternative) is always available.
+ *
+ * cfn-verdict: required-alternatives (dated in scripts/cfn-verdicts.ts, #8006)
  */
 import { hasOwnKey } from '../utils/own-keys.js';
 

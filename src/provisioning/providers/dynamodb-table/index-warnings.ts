@@ -29,6 +29,8 @@ import {
  * field and the request failed, while a `' 100 '` / `'0x64'` / `'1e2'`
  * CloudFormation refuses the template for was forwarded unchanged. The sites:
  *
+ * cfn-verdict: ddb-table-throughput-non-integer (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  *  1. `create()`'s TABLE-level `CreateTable.OnDemandThroughput`;
  *  2. `create()`'s PER-INDEX `CreateTable.GlobalSecondaryIndexes[]` forward,
  *     through {@link coerceIndexThroughputForCreate} — a CAST of the whole

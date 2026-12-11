@@ -448,6 +448,8 @@ export function indexCeilingForSend(
  * field, and a `' 7 '` CloudFormation refuses the template for was forwarded
  * unchanged.
  *
+ * cfn-verdict: ddb-table-integer-grammar-index-throughput (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * Entries are rebuilt rather than mutated: the input bag belongs to the
  * caller (the resolved template, which the engine also records into state),
  * and a provider that edits it in place would change what state reports cdkd
@@ -547,6 +549,8 @@ export function coerceIndexThroughputForCreate(
  *    PROVISIONED index), so this is a choice of error TEXT, never of
  *    outcome — what matters is that neither silently succeeds at a capacity
  *    CloudFormation refuses the template for.
+ *
+ * cfn-verdict: ddb-table-integer-grammar-index-throughput (dated in scripts/cfn-verdicts.ts, #8006)
  *
  *    **That is also why this drop needs NO `effectiveProperties`**, which
  *    `.claude/rules/provider-property-fidelity.md` otherwise requires of any

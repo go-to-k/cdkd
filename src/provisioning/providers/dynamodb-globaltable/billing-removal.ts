@@ -133,6 +133,7 @@ export function writeSettingsRemovalRefusal(
     return undefined;
   }
   if (!staysProvisioned(properties, previousProperties, live)) return undefined;
+  // cfn-verdict: ddb-gt-write-settings-removal (dated in scripts/cfn-verdicts.ts, #8006)
   return (
     `${TABLE_WRITE_KEY} cannot be removed from a table that stays PROVISIONED, as ` +
     `CloudFormation refuses it ("You must specify write AutoScale settings for the global ` +

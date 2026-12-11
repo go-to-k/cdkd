@@ -656,6 +656,7 @@ export function ssmAssociationsAwsRefusal(
   // reveals: the association's bounded retry then surfaces Systems
   // Manager's own answer instead.
   const fromLaunchTemplate = properties['LaunchTemplate'] != null;
+  // cfn-verdict: ec2-instance-ssm-associations (dated in scripts/cfn-verdicts.ts, #8006)
   if (entries.length === 1 && !hasProfile && !fromLaunchTemplate) {
     return `${resourceType}.SsmAssociations needs an IamInstanceProfile: Systems Manager associates a document only with an instance that has an IAM role ("Before you can associate a document with the instance, you must associate an IAM role", which CloudFormation refuses too). Declare an IamInstanceProfile`;
   }

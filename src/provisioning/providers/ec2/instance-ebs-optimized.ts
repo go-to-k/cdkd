@@ -51,6 +51,7 @@ export function planInstanceEbsOptimized(
       );
       return;
     }
+    // cfn-verdict: ec2-instance-ebs-optimized-removal (dated in scripts/cfn-verdicts.ts, #8006)
     throw refusedBeforeApplying(
       new ProvisioningError(
         safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template, and CloudFormation fails that update for an existing instance. Keep it declared (set it to false to turn EBS optimization off). The instance was not updated.`,

@@ -156,6 +156,7 @@ export async function updateDBInstance(
   // go-to-k/cdkd#5640: likewise outside the try. A changed
   // EngineLifecycleSupport is refused before any change, as CloudFormation
   // refuses it.
+  // cfn-verdict: rds-instance-engine-lifecycle-support-update (dated in scripts/cfn-verdicts.ts, #8006)
   const engineLifecycleSupport = await this.engineLifecycleSupportToSend(
     'DB instance',
     logicalId,

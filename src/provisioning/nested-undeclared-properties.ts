@@ -13,6 +13,8 @@
  * with it live. Checked beside the top-level rule in
  * `validateUndeclaredProperties`, so both refusals arrive in one error.
  *
+ * cfn-verdict: nested-undeclared-properties (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * ## Refuse only what CloudFormation refuses
  *
  * - Only an object at a path whose schema object is CLOSED

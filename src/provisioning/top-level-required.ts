@@ -12,6 +12,8 @@
  * {@link ./nested-required}, at the same layer for the same reasons: it runs
  * on every deploy, NO_CHANGE resources included, before anything is written.
  *
+ * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * ## Refuse only what CloudFormation refuses
  *
  * - A property is ABSENT when its key is missing, or when its value is

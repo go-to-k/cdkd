@@ -56,6 +56,7 @@ export function refuseIngressWithoutProtocol(
   ) {
     return;
   }
+  // cfn-verdict: ec2-sg-ingress-ip-protocol (dated in scripts/cfn-verdicts.ts, #8006)
   throw markNonRetryable(
     markRefusedBeforeApplying(
       new ProvisioningError(

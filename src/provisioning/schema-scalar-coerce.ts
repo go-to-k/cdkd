@@ -44,6 +44,8 @@
  * refusal carries its `reason`, so the message never claims CloudFormation
  * refuses a value it accepts.
  *
+ * cfn-verdict: schema-scalar-coerce (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * A `Ref` to a `Number` parameter resolves to the parsed number (its other
  * readers want one), while CloudFormation's `Ref` is the parameter's TEXT: on
  * a string member the text is sent (`CoerceOptions.numberParameters`), also

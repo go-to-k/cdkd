@@ -129,6 +129,7 @@ export function planDeleteOnTerminationFlips(
       )
     );
   }
+  // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (removed.length > 0) {
     throw refusedBeforeApplying(
       new ProvisioningError(

@@ -360,6 +360,8 @@ export type ReplicationModeRead =
  * 2026-10-28, on a create with two replicas and on an update adding one). With
  * one replica it rides `CreateTable`, and a change goes out in its own
  * `UpdateTable`.
+ *
+ * cfn-verdict: ddb-gt-replication-mode-replicas (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function readReplicationMode(properties: Record<string, unknown>): ReplicationModeRead {
   const replicas = Array.isArray(properties['Replicas'])

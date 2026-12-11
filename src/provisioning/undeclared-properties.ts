@@ -13,6 +13,8 @@
  * runs on every deploy, NO_CHANGE resources included, before the stack
  * writes anything.
  *
+ * cfn-verdict: undeclared-property-refusal (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * ## Refuse only what CloudFormation refuses
  *
  * - A key is DECLARED when the type's schema snapshot lists it

@@ -14,6 +14,8 @@
  * {@link ./mutually-exclusive-properties}: pre-flight runs on every deploy, not
  * only when the provider is called.
  *
+ * cfn-verdict: nested-required-types (dated in scripts/cfn-verdicts.ts, #8006)
+ *
  * ## Refuse only what CloudFormation refuses
  *
  * - An ABSENT block is never a violation — only a present one missing a member.

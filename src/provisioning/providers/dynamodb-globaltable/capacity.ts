@@ -63,6 +63,7 @@ export function derivePerCallProvisionedThroughput(
   // go-to-k/cdkd#2762: the table-level block takes its place on a table with
   // settings replication ENABLED (CloudFormation refuses it otherwise, and
   // refuses both at once).
+  // cfn-verdict: ddb-gt-table-level-read-capacity-needs-enabled (dated in scripts/cfn-verdicts.ts, #8006)
   const rawRead =
     localReplica?.['ReadProvisionedThroughputSettings'] ?? properties[TABLE_READ_PROVISIONED_KEY];
   const rawWrite = properties['WriteProvisionedThroughputSettings'];

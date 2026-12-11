@@ -824,6 +824,7 @@ export function engineLifecycleSupportRefusalText(
   liveRead: 'read' | 'unreadable' | 'not-found'
 ): string {
   const cli = kind === 'DB cluster' ? 'aws rds modify-db-cluster' : 'aws rds modify-db-instance';
+  // cfn-verdict: rds-engine-lifecycle-support-change (dated in scripts/cfn-verdicts.ts, #8006)
   return (
     `${resourceType} ${logicalId}: EngineLifecycleSupport cannot change on an existing ${kind}. ` +
     `CloudFormation refuses the same update ("EngineLifecycleSupport cannot be modified."), ` +

@@ -401,6 +401,7 @@ export function planInstanceMemberUpdates(
   };
 
   // InstanceType: a removal fails in CloudFormation.
+  // cfn-verdict: ec2-instance-type-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (changed('InstanceType', (a, b) => a === b)) {
     if (properties['InstanceType'] === undefined) {
       if (context?.replayingState === true) {
