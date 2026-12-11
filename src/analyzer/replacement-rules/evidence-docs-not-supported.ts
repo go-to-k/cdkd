@@ -88,9 +88,10 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
   // Replacement False, and executed UPDATE_COMPLETE under the same ARN with
   // AWS keeping the old value (read-only CpuCount / RamSizeInGb / Location /
   // State / MonthlyTransfer, and each member of an attached disk): CloudFormation
-  // ignores them. Only a disk element's presence applies (attach / detach).
-  // cdkd updated in place with the same read-back, except the SizeInGb step
-  // (#8073).
+  // ignores them. Adding a disk element attached the disk and emptying
+  // `Disks` detached it, under CloudFormation and cdkd alike. cdkd updated in
+  // place with the same read-back, except the SizeInGb step, whose patch
+  // carried read-only members (#8073).
   ...rows(
     'AWS::Lightsail::Instance',
     [
@@ -100,7 +101,6 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
       'Hardware.Disks.*.IOPS',
       'Hardware.Disks.*.IsSystemDisk',
       'Hardware.Disks.*.Path',
-      'Hardware.Disks.*.SizeInGb',
       'Hardware.RamSizeInGb',
       'Location',
       'Networking.MonthlyTransfer',
@@ -108,6 +108,7 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
     ],
     update('cfn-measured', 8058)
   ),
+  ['AWS::Lightsail::Instance#Hardware.Disks.*.SizeInGb', update('cfn-measured', 8058, 8073)],
   // CloudFormation replaced the log group (a new generated name) on every
   // class change, a removal from INFREQUENT_ACCESS included, while the change
   // set read Replacement False; a removal from STANDARD kept it. cdkd's
