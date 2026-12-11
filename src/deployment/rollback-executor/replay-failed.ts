@@ -57,6 +57,7 @@ import {
 } from './messages.js';
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
+import { keepLiveCcRemovals } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
@@ -588,7 +589,7 @@ export async function replayFailedOperationsUnbound(
 
         case 'revert-failed-update': {
           const current = stateResources[op.logicalId]!;
-          const prev = op.previousState!;
+          let prev = op.previousState!;
           // Issue #3203, as on the `revert` arm (a record with no `properties`
           // bag; `break`, not `return`: one op must not end the pass), and
           // ABOVE the `force-reverting ...` line: announcing a restore and then
@@ -657,6 +658,11 @@ export async function replayFailedOperationsUnbound(
           const { provider, provisionedBy: revertVia } = ctx.providerRegistry.getProviderFor({
             resourceType: op.resourceType,
             provisionedBy: op.provisionedBy ?? current.provisionedBy,
+          });
+          // go-to-k/cdkd#8039: a removal AWS cannot apply is not sent (`replay-cc-removal-keep.ts`).
+          prev = await keepLiveCcRemovals(provider, op, current.physicalId, prev, {
+            removedFrom: attemptedBag ?? current.properties,
+            warn: (message) => logger.warn(mask(message)),
           });
           // Previous side of the diff = the ATTEMPTED properties (what the
           // failed op may have partially applied), so a patch-based provider

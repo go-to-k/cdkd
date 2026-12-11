@@ -1,0 +1,275 @@
+/**
+ * go-to-k/cdkd#8039: a rollback revert toward a record WITHOUT a
+ * `refuse-cfn-fails` property of `CC_TOP_LEVEL_REMOVALS` keeps the value AWS
+ * holds instead of sending a removal AWS ignores, and records it.
+ *
+ * Both in-place revert arms: the completed op's `revert` (automatic rollback
+ * and `cdkd rollback`) takes the value its forward record holds with no AWS
+ * call; `--revert-failed`'s `revert-failed-update` reads the resource back,
+ * since its attempted bag may never have reached AWS. The class is driven
+ * over every `refuse-cfn-fails` row of the table, so a new row is covered.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  replayRollback,
+  replayFailedOperations,
+  type CompletedOperation,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import {
+  ccRemovalsAwsKeeps,
+  keptRemovalWarning,
+} from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  type CcRemovalMeasurement,
+} from '../../../src/provisioning/cc-top-level-removals.js';
+import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+});
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const ASSOC = 'AWS::VpcLattice::ServiceNetworkVpcAssociation';
+const SG_FORWARD = 'sg-0forward00000000';
+const SG_LIVE = 'sg-0live0000000000';
+
+/** Every `refuse-cfn-fails` (type, property) of the shipped table. */
+const REFUSE_ROWS: Array<[string, string]> = [...CC_TOP_LEVEL_REMOVALS].flatMap(
+  ([type, rows]) =>
+    Object.entries(rows)
+      .filter(([, m]) => m.verdict === 'refuse-cfn-fails')
+      .map(([property]): [string, string] => [type, property])
+);
+
+function makeLogger() {
+  const warn = vi.fn();
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn,
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => logger,
+  } as unknown as RollbackExecutorContext['logger'];
+  return { logger, warn };
+}
+
+function res(type: string, properties: Record<string, unknown>): ResourceState {
+  return {
+    physicalId: 'arn:aws:vpc-lattice:us-east-1:123456789012:servicenetworkvpcassociation/snva-1',
+    resourceType: type,
+    provisionedBy: 'cc-api',
+    properties,
+    attributes: {},
+    dependencies: [],
+  };
+}
+
+interface ArmRun {
+  update: ReturnType<typeof vi.fn>;
+  readCurrentState: ReturnType<typeof vi.fn>;
+  warn: ReturnType<typeof vi.fn>;
+  record: ResourceState | undefined;
+}
+
+async function runArm(
+  arm: 'revert' | 'revert-failed',
+  {
+    type = ASSOC,
+    restored,
+    current,
+    attempted,
+    live = async () => undefined,
+  }: {
+    type?: string;
+    restored: Record<string, unknown>;
+    current: Record<string, unknown>;
+    attempted?: Record<string, unknown>;
+    live?: () => Promise<unknown>;
+  }
+): Promise<ArmRun> {
+  const update = vi.fn().mockResolvedValue({ physicalId: res(type, {}).physicalId });
+  const readCurrentState = vi.fn(live);
+  const { logger, warn } = makeLogger();
+  const ctx: RollbackExecutorContext = {
+    region: 'us-east-1',
+    logger,
+    providerRegistry: {
+      getProviderFor: () => ({
+        provider: { update, readCurrentState },
+        provisionedBy: 'cc-api',
+      }),
+    } as unknown as RollbackExecutorContext['providerRegistry'],
+  };
+  const op = {
+    logicalId: 'Assoc',
+    changeType: 'UPDATE',
+    resourceType: type,
+    physicalId: res(type, {}).physicalId,
+    provisionedBy: 'cc-api',
+    previousState: res(type, restored),
+    ...(attempted !== undefined && { attemptedProperties: attempted }),
+  };
+  const state: Record<string, ResourceState> = { Assoc: res(type, current) };
+  const outcome =
+    arm === 'revert'
+      ? await replayRollback([op as unknown as CompletedOperation], state, 'S', ctx)
+      : await replayFailedOperations([op as unknown as FailedOperation], state, 'S', ctx);
+  expect(outcome.failures).toBe(0);
+  return { update, readCurrentState, warn, record: state['Assoc'] };
+}
+
+function warned(run: ArmRun): string {
+  return run.warn.mock.calls.map((c) => String(c[0])).join('\n');
+}
+
+describe('ccRemovalsAwsKeeps (#8039)', () => {
+  const table: ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>> = new Map([
+    [
+      'AWS::Test::T',
+      {
+        Refused: { verdict: 'refuse-cfn-fails', measuredOn: '2026-12-11', evidence: '#x' },
+        Kept: { verdict: 'kept-cfn-parity', measuredOn: '2026-12-11', evidence: '#x' },
+        Reset: { verdict: 'reset', measuredOn: '2026-12-11', evidence: '#x' },
+      },
+    ],
+  ]);
+
+  it('counts only a refuse row the restored bag lacks while the other side holds a value', () => {
+    const removedFrom = { Refused: ['a'], Kept: ['b'], Reset: ['c'] };
+    expect(ccRemovalsAwsKeeps('AWS::Test::T', {}, removedFrom, table)).toEqual(['Refused']);
+    expect(ccRemovalsAwsKeeps('AWS::Test::T', { Refused: ['z'] }, removedFrom, table)).toEqual([]);
+    // A declared empty list is not a removal (the deploy does not refuse it either).
+    expect(ccRemovalsAwsKeeps('AWS::Test::T', { Refused: [] }, removedFrom, table)).toEqual([]);
+    for (const nothing of [undefined, null, []]) {
+      expect(ccRemovalsAwsKeeps('AWS::Test::T', {}, { Refused: nothing }, table)).toEqual([]);
+    }
+    expect(ccRemovalsAwsKeeps('AWS::Other::T', {}, removedFrom, table)).toEqual([]);
+    expect(ccRemovalsAwsKeeps('AWS::Test::T', {}, undefined, table)).toEqual([]);
+  });
+
+  it('the warning names the property, the cause and the next step from the row', () => {
+    const text = keptRemovalWarning('Assoc', ASSOC, 'SecurityGroupIds');
+    const row = CC_TOP_LEVEL_REMOVALS.get(ASSOC)!['SecurityGroupIds']!;
+    expect(text).toContain('SecurityGroupIds is kept, not removed');
+    expect(text).toContain(row.cause!);
+    expect(text).toContain(row.nextStep!);
+  });
+});
+
+describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) => {
+  it('the table has at least one refuse row (the population is not empty)', () => {
+    expect(REFUSE_ROWS.length).toBeGreaterThan(0);
+  });
+
+  describe('completed op (revert)', () => {
+    it('keeps the value the forward record holds: no removal sent, recorded, warned', async () => {
+      const run = await runArm('revert', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+      });
+      expect(run.update).toHaveBeenCalledTimes(1);
+      const [, , , desired, previous] = run.update.mock.calls[0]!;
+      expect(desired[property]).toEqual([SG_FORWARD]);
+      expect(previous[property]).toEqual([SG_FORWARD]);
+      expect(run.record?.properties?.[property]).toEqual([SG_FORWARD]);
+      expect(warned(run)).toContain(`${property} is kept, not removed`);
+      expect(warned(run)).not.toContain(SG_FORWARD);
+      // The value is the forward record's: no AWS read on this arm.
+      expect(run.readCurrentState).not.toHaveBeenCalled();
+    });
+
+    it('a restored record holding the property is reverted as recorded', async () => {
+      const run = await runArm('revert', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1', [property]: ['sg-0old'] },
+        current: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+      });
+      expect(run.update.mock.calls[0]![3][property]).toEqual(['sg-0old']);
+      expect(run.record?.properties?.[property]).toEqual(['sg-0old']);
+      expect(warned(run)).not.toContain('kept, not removed');
+    });
+
+    it('nothing to remove: nothing kept', async () => {
+      const run = await runArm('revert', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1', Tags: [{ Key: 'k', Value: 'v' }] },
+      });
+      expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
+      expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
+      expect(warned(run)).not.toContain('kept, not removed');
+    });
+  });
+
+  describe('failed op (revert-failed)', () => {
+    it('keeps the value AWS reads back, not the attempted one', async () => {
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1' },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+      });
+      expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+      expect(run.update.mock.calls[0]![3][property]).toEqual([SG_LIVE]);
+      expect(run.record?.properties?.[property]).toEqual([SG_LIVE]);
+      expect(warned(run)).toContain(`${property} is kept, not removed`);
+      expect(warned(run)).not.toContain(SG_LIVE);
+    });
+
+    it('AWS does not hold it: the attempted value is never sent', async () => {
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1' },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        live: async () => ({ VpcIdentifier: 'vpc-1' }),
+      });
+      expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+      expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
+      expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
+      expect(warned(run)).not.toContain(property);
+    });
+
+    it.each([
+      ['throws', async () => Promise.reject(new Error('Throttling'))],
+      ['answers not found', async () => RESOURCE_NOT_FOUND],
+      ['answers nothing', async () => undefined],
+    ])('a read that %s keeps the recorded revert and warns', async (_label, live) => {
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1' },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        live,
+      });
+      expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
+      expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
+      expect(warned(run)).toContain(`AWS may keep the ${property}`);
+      expect(warned(run)).not.toContain(SG_FORWARD);
+    });
+
+    it('no refuse row in play: AWS is not read', async () => {
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1', [property]: ['sg-0old'] },
+        current: { VpcIdentifier: 'vpc-1' },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+      });
+      expect(run.readCurrentState).not.toHaveBeenCalled();
+      expect(run.update.mock.calls[0]![3][property]).toEqual(['sg-0old']);
+    });
+  });
+});

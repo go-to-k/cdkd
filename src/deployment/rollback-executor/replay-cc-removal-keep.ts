@@ -1,0 +1,188 @@
+/**
+ * go-to-k/cdkd#8039: a rollback revert toward a record WITHOUT a
+ * `refuse-cfn-fails` property of {@link CC_TOP_LEVEL_REMOVALS}.
+ *
+ * A deploy refuses such a removal at plan time (#8037), but a rollback
+ * replay never passes the plan checks, and a refusal there would strand the
+ * rollback (`.claude/rules/provider-replay-and-refusals.md`). Sending the
+ * revert as the record asks is no better: Cloud Control applies the `remove`
+ * patch, AWS keeps the value, and the record restored afterwards says the
+ * property is gone. So the revert keeps the value AWS holds: it is put on the
+ * restored record's `properties` BEFORE the replay resolves and sends them,
+ * so no removal is sent and the record matches AWS, and the next deploy of a
+ * template without the property meets #8037's refusal. A warning names the
+ * cause and the next step, never a value.
+ *
+ * Every `refuse-cfn-fails` row is handled, so a row added to the table is
+ * covered here with no further change. A row counts when the restored record
+ * lacks the property (absent, as the deploy's refusal reads an `undefined`
+ * desired side) and the bag the revert would remove it from holds something.
+ *
+ * Where the value comes from:
+ *
+ * - a COMPLETED op's revert ({@link keepRecordedCcRemovals}) takes the value
+ *   from the record the forward op wrote, which AWS accepted: no AWS call;
+ * - a FAILED op's revert ({@link keepLiveCcRemovals}) cannot trust its
+ *   previous side, the ATTEMPTED bag the failed op may never have applied, so
+ *   it reads the resource back, only when a row counts. A value AWS does not
+ *   hold is never sent: that would apply the failed deploy's change. An
+ *   unanswered read keeps the pre-#8039 revert and warns that AWS may still
+ *   hold the value.
+ */
+import type { ResourceProvider } from '../../types/resource.js';
+import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import type { ResourceState } from '../../types/state.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  type CcRemovalMeasurement,
+} from '../../provisioning/cc-top-level-removals.js';
+import { safe } from './messages.js';
+
+type RemovalTable = ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
+
+/** A value whose removal changes nothing: absent, null, or an empty array. */
+function holdsNothing(value: unknown): boolean {
+  return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+}
+
+/**
+ * The `refuse-cfn-fails` properties of `resourceType` that `restored` lacks
+ * while `removedFrom` holds a value, in table order.
+ */
+export function ccRemovalsAwsKeeps(
+  resourceType: string,
+  restored: Record<string, unknown> | undefined,
+  removedFrom: Record<string, unknown> | undefined,
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS
+): string[] {
+  const measured = table.get(resourceType);
+  if (measured === undefined || removedFrom === undefined) return [];
+  const kept: string[] = [];
+  for (const [property, measurement] of Object.entries(measured)) {
+    if (measurement.verdict !== 'refuse-cfn-fails') continue;
+    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    kept.push(property);
+  }
+  return kept;
+}
+
+function measurementOf(table: RemovalTable, resourceType: string, property: string) {
+  return table.get(resourceType)?.[property];
+}
+
+/** The replay's warning for one kept property. Names no value. */
+export function keptRemovalWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string,
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS
+): string {
+  const m = measurementOf(table, resourceType, property);
+  return (
+    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
+    `${m?.cause ?? 'AWS cannot apply the removal'}. The restored record holds the value AWS keeps, ` +
+    `so a deploy of a template without ${safe(property)} is refused. ` +
+    `Instead: ${m?.nextStep ?? `keep ${safe(property)} in the template`}.`
+  );
+}
+
+function withProperties(
+  restored: ResourceState,
+  values: ReadonlyMap<string, unknown>
+): ResourceState {
+  return {
+    ...restored,
+    properties: { ...restored.properties, ...Object.fromEntries(values) },
+  };
+}
+
+/**
+ * A COMPLETED op's revert: `restored` with each kept property set to the
+ * value `current` (the record the forward op wrote) holds, warned once per
+ * property. `restored` itself when nothing is kept.
+ */
+export function keepRecordedCcRemovals(input: {
+  logicalId: string;
+  resourceType: string;
+  restored: ResourceState;
+  current: ResourceState;
+  warn: (message: string) => void;
+  table?: RemovalTable;
+}): ResourceState {
+  const table = input.table ?? CC_TOP_LEVEL_REMOVALS;
+  const currentProps = input.current.properties;
+  const kept = ccRemovalsAwsKeeps(
+    input.resourceType,
+    input.restored.properties,
+    currentProps,
+    table
+  );
+  if (kept.length === 0) return input.restored;
+  for (const property of kept) {
+    input.warn(keptRemovalWarning(input.logicalId, input.resourceType, property, table));
+  }
+  return withProperties(input.restored, new Map(kept.map((p) => [p, currentProps![p]])));
+}
+
+/**
+ * A FAILED op's revert: `removedFrom` is its previous side (the attempted
+ * bag, or the record). When a row counts, AWS is read once: each kept
+ * property AWS holds is set on `restored` from the readback and warned; one
+ * AWS does not hold is left to the revert, which removes nothing live. An
+ * unanswered read warns per property and returns `restored` unchanged.
+ */
+export async function keepLiveCcRemovals(
+  provider: ResourceProvider,
+  op: { readonly logicalId: string; readonly resourceType: string },
+  physicalId: string,
+  restored: ResourceState,
+  options: {
+    removedFrom: Record<string, unknown> | undefined;
+    warn: (message: string) => void;
+    table?: RemovalTable;
+  }
+): Promise<ResourceState> {
+  const table = options.table ?? CC_TOP_LEVEL_REMOVALS;
+  const { logicalId, resourceType } = op;
+  const candidates = ccRemovalsAwsKeeps(
+    resourceType,
+    restored.properties,
+    options.removedFrom,
+    table
+  );
+  if (candidates.length === 0) return restored;
+  let live: Record<string, unknown> | undefined;
+  try {
+    const read = await provider.readCurrentState?.(
+      physicalId,
+      logicalId,
+      resourceType,
+      restored.properties ?? {}
+    );
+    live = read === RESOURCE_NOT_FOUND ? undefined : read;
+  } catch {
+    // Unanswered, as an absent reader is: warned below, never sent.
+    live = undefined;
+  }
+  if (live === undefined) {
+    for (const property of candidates) {
+      const m = measurementOf(table, resourceType, property);
+      options.warn(
+        `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): AWS may keep the ` +
+          `${safe(property)} the failed update sent, which the restored record lacks: ` +
+          `${m?.cause ?? 'AWS cannot apply the removal'}. The resource could not be read back, ` +
+          `so the revert sends the recorded properties. If AWS still holds ${safe(property)}, ` +
+          `no deploy or drift will show it: ` +
+          `${m?.nextStep ?? `declare ${safe(property)} in the template`}.`
+      );
+    }
+    return restored;
+  }
+  const held = candidates.filter((property) => !holdsNothing(live[property]));
+  for (const property of held) {
+    options.warn(keptRemovalWarning(logicalId, resourceType, property, table));
+  }
+  if (held.length === 0) return restored;
+  return withProperties(restored, new Map(held.map((p) => [p, live[p]])));
+}
