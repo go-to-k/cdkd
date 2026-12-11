@@ -176,9 +176,12 @@ DOPT_ID="${DOPT_B}"
 # Options sets the stack made for a domain, which a rollback must have deleted.
 assert_no_options_for() { # usage: assert_no_options_for <step> <domain>
   local left
-  left="$(aws ec2 describe-dhcp-options --region "${REGION}" \
+  if ! left="$(aws ec2 describe-dhcp-options --region "${REGION}" \
     --filters "Name=key,Values=domain-name" "Name=value,Values=$2" \
-    --query 'DhcpOptions[].DhcpOptionsId' --output text)"
+    --query 'DhcpOptions[].DhcpOptionsId' --output text)"; then
+    echo "[verify] FAIL: $1: the options probe for $2 failed"
+    exit 1
+  fi
   [ -z "${left}" ] || { echo "[verify] FAIL: $1: options for $2 leaked: ${left}"; exit 1; }
 }
 # The rollback re-created the old association (#8076), not re-adopted it.

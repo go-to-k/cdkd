@@ -273,6 +273,55 @@ function installFailedDeploy(input: {
   });
 }
 
+describe('a deferred parent-slot replacement whose old record cannot be read', () => {
+  it('refuses the op rather than re-adopting it, which would leave the slot on the new value', async () => {
+    const shape = SHAPES['AWS::EC2::VPCDHCPOptionsAssociation']!;
+    const [oldValue, newValue] = [shape.value(1), shape.value(2)];
+    const id = (v: string) => `${v}|${shape.parent}`;
+    Object.assign(aws, {
+      slot: newValue,
+      // Cloud Control answers neither identifier: its read fails, so the
+      // probe answers 'unknown' (as when its 30 s race expires).
+      answered: new Set<string>(),
+      resetsWhatever: true,
+      slotReadFails: false,
+      valueOf: (identifier: string) => identifier.split('|')[0]!,
+    });
+    const cc = new CloudControlProvider();
+    const create = vi.fn();
+    holder.provider = {
+      create,
+      update: vi.fn(),
+      delete: cc.delete.bind(cc),
+      readCurrentState: vi.fn().mockRejectedValue(new Error('read timed out')),
+      parentSlotMoved: cc.parentSlotMoved.bind(cc),
+    };
+    installFailedDeploy({
+      type: 'AWS::EC2::VPCDHCPOptionsAssociation',
+      oldId: id(oldValue),
+      newId: id(newValue),
+      oldProps: shape.props(shape.parent, oldValue),
+      newProps: shape.props(shape.parent, newValue),
+      op: { oldResourceMaySurvive: 'deferred' },
+      supersededOld: true,
+    });
+    (logger['warn'] as ReturnType<typeof vi.fn>).mockClear();
+    await expect(
+      rollbackCommand(STACK, {
+        force: true,
+        yes: true,
+        stateBucket: 'b',
+        region: REGION,
+      } as unknown as Parameters<typeof rollbackCommand>[1])
+    ).rejects.toThrow(/failed operation/);
+    const warned = (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+    expect(warned.some((w) => w.includes('Cannot reverse the replacement'))).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+    expect(aws.slot).toBe(newValue);
+    expect(saves.every((st) => st.resources['Assoc']?.physicalId === id(newValue))).toBe(true);
+  });
+});
+
 describe('a parent-slot replacement ends on the value state records (CdkdParentSlot.tla)', () => {
   it('every model path, every type, the rollback through the real command', async () => {
     await fc.assert(
@@ -363,8 +412,19 @@ describe('a parent-slot replacement ends on the value state records (CdkdParentS
             stateBucket: 'b',
             region: REGION,
           } as unknown as Parameters<typeof rollbackCommand>[1]);
-          // Only the probe reads the slot, and only on the deferred arm.
+          // The deferred arm's probe reads the slot; every delete reads it too.
           const refused = unread && order === 'cf' && !sent;
+          if (unread && !refused) {
+            // A delete whose slot read fails refuses before sending anything:
+            // the op fails with its journal kept, and the slot is never reset.
+            await expect(run).rejects.toThrow(/^Rollback completed with 1 (failed|skipped)/);
+            const warned = (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+              String(c[0])
+            );
+            expect(warned.some((w) => w.includes('could not read which'))).toBe(true);
+            expect([oldValue, newValue]).toContain(aws.slot);
+            return;
+          }
           if (refused) {
             await expect(run).rejects.toThrow(/failed operation/);
             // The op's own refusal: nothing sent, the journal kept.
@@ -383,7 +443,6 @@ describe('a parent-slot replacement ends on the value state records (CdkdParentS
             );
             return;
           }
-          aws.slotReadFails = false;
           await run;
           expect(saves.at(-1)!.resources['Assoc']!.physicalId).toBe(id(oldValue));
           expect(aws.slot).toBe(oldValue);

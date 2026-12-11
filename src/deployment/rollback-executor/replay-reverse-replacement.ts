@@ -223,6 +223,15 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     if (survivor === 'exists' && op.oldResourceMaySurvive === 'unconfirmed') {
       throw survivorUnprovenRefusal(s, oldType, 'maybe-deleting');
     }
+    // go-to-k/cdkd#8076: a deferred parent-slot replacement always overwrote the
+    // slot, so an unanswered read (a timeout, a failed read) never re-adopts.
+    if (
+      op.oldResourceMaySurvive === 'deferred' &&
+      Object.hasOwn(PARENT_SLOT_TYPES, oldType) &&
+      (survivor === 'unknown' || survivor === 'unreadable')
+    ) {
+      throw survivorUnprovenRefusal(s, oldType, survivor);
+    }
     if (
       op.oldResourceMaySurvive === 'deferred' &&
       survivor !== 'gone' &&
@@ -753,6 +762,9 @@ function survivorUnprovenRefusal(
     ? refusalPhysicalId(mask(String(oldId)))
     : 'no recorded id';
   const rerun = rerunRollbackPhrase(ctx, cdkdRemedy('cdkd rollback'));
+  const slotType = Object.hasOwn(PARENT_SLOT_TYPES, oldType)
+    ? PARENT_SLOT_TYPES[oldType]
+    : undefined;
   // go-to-k/cdkd#6655: AWS reports it; only the identity compare is missing.
   const identity = verdict === 'identity-uncompared' || verdict === 'identity-unread';
   const why =
@@ -774,11 +786,11 @@ function survivorUnprovenRefusal(
               `nothing; re-running ${rerun} reads it again`
             : verdict === 'slot-unread'
               ? // go-to-k/cdkd#8076: re-adopting leaves the slot on the new value.
-                `AWS reports it, but cdkd could not read which ${PARENT_SLOT_TYPES[oldType]?.value ?? 'value'} ` +
-                `its ${PARENT_SLOT_TYPES[oldType]?.parent ?? 'parent'} is on ` +
-                `(${PARENT_SLOT_TYPES[oldType]?.permission ?? 'its read permission'}; --verbose shows AWS's ` +
-                `message). Re-adopting it may leave the replacement's value there, which the new ` +
-                `resource's delete then removes; re-running ${rerun} reads it again`
+                `AWS reports it, but cdkd could not read which ${slotType?.value ?? 'value'} ` +
+                `its ${slotType?.parent ?? 'parent'} is on ` +
+                `(${slotType?.permission ?? 'its read permission'}). Re-adopting it ` +
+                `may leave the replacement's value there, which the new resource's delete then ` +
+                `removes; re-running ${rerun} reads it again`
               : verdict === 'owner-unverified'
                 ? // go-to-k/cdkd#6621: re-adopting another owner's bucket deletes the new one.
                   `cdkd could not read whether it does, nor whether it belongs to this account (this ` +

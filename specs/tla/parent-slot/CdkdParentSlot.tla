@@ -24,7 +24,10 @@
                 the fix the answered read was 'exists'.  A slot read that
                 fails (`unread`, chosen per run) is 'slot-unread', which
                 replay-reverse-replacement.ts refuses: nothing is sent and
-                the journal is kept (RbRefuse)
+                the journal is kept (RbRefuse); so is an unanswered read
+                of the old record on a deferred op.  Not modelled: a delete
+                whose own slot read fails refuses before sending anything
+                (pinned by parent-slot-pbt-8076.test.ts)
      RbReadopt  replay-reverse-replacement.ts: an old record that exists is
                 re-adopted, and the new one deleted
      RbRecreate replay-reverse-replacement.ts: an old record that is gone (or
