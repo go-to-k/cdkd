@@ -151,6 +151,7 @@ import {
   isRetryableTransientError,
 } from '../../../src/deployment/retryable-errors.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { REMNANT_DELETE_RETRY_DELAYS_MS } from '../../../src/provisioning/cloud-control/create.js';
 
 describe('CloudControlProvider delete region verification', () => {
   let provider: CloudControlProvider;
@@ -2142,12 +2143,17 @@ describe('CloudControlProvider create: failed-create remnant cleanup', () => {
 
   it('warns but still rethrows the original error when the remnant delete itself fails', async () => {
     wireFailedCreate({ identifier: 'cdkd-bh-syn', deleteStatus: 'FAILED' });
+    // The refused delete is re-sent on a schedule before the warning
+    // (go-to-k/cdkd#8063): stub the waits, count the sends.
+    vi.spyOn(provider as unknown as { sleep: () => Promise<void> }, 'sleep').mockResolvedValue();
 
     await expect(
       provider.create('Canary', 'AWS::Synthetics::Canary', { Name: 'cdkd-bh-syn' })
     ).rejects.toThrow(/CREATE failed for Canary: The role defined for the function/);
 
-    expect(deleteCallIdentifiers()).toEqual(['cdkd-bh-syn']);
+    expect(deleteCallIdentifiers()).toEqual(
+      Array(REMNANT_DELETE_RETRY_DELAYS_MS.length + 1).fill('cdkd-bh-syn')
+    );
     expect(mockLoggerWarn).toHaveBeenCalledWith(
       expect.stringContaining('Failed to delete the remnant cdkd-bh-syn')
     );
