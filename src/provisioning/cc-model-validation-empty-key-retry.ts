@@ -152,6 +152,7 @@ export function parseServiceEmptyValueRefusals(
   while (TRAILER.test(body)) body = body.replace(TRAILER, '');
   if (head[1] === '"') {
     // The quoted message ends at its closing quote; the SDK's own trailers sit inside it.
+    // Defensive: an unclosed quote also fails the entry parse once its last character is cut.
     if (!body.endsWith('"')) return undefined;
     body = body.slice(0, -1);
     while (TRAILER.test(body)) body = body.replace(TRAILER, '');

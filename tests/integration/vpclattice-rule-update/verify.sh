@@ -202,9 +202,9 @@ assert_empty_header_matches_premise() { # $1 = phase label
 
 # The retry must have fired: a pass without it means AWS no longer refuses the
 # read-back `[]` (or another guard pre-empted it), and this fixture no longer
-# exercises go-to-k/cdkd#8033.
+# exercises go-to-k/cdkd#8033. The line names the SERVICE's camelCase path.
 assert_retry_fired() { # $1 = phase label, $2 = the --verbose log
-  grep -qF 'Match.HttpMatch.HeaderMatches (list); re-sending it with those members removed' "$2" ||
+  grep -qF 'match.httpMatch.headerMatches (list); re-sending it with those members removed' "$2" ||
     { echo "FAIL: premise gone $1: cdkd's empty-member retry did not fire for the rule, so this fixture no longer exercises go-to-k/cdkd#8033" >&2; exit 1; }
   echo "    the empty-member retry fired $1"
 }
