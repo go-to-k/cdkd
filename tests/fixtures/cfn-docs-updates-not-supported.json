@@ -1,0 +1,291 @@
+{
+  "_comment": [
+    "Every property the CloudFormation template reference marks \"Update requires: Updates are",
+    "not supported.\", by page slug (go-to-k/cdkd#8047). Read OFFLINE by",
+    "scripts/spec-replacement-candidates.ts, beside the spec's causesReplacement.",
+    "Refresh: `vp run gen:cfn-docs-updates-not-supported` (network)."
+  ],
+  "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/",
+  "pages": {
+    "aws-properties-cleanrooms-analysistemplate-analysisschema": [
+      "ReferencedTables"
+    ],
+    "aws-properties-codestar-githubrepository-code": [
+      "S3"
+    ],
+    "aws-properties-codestar-githubrepository-s3": [
+      "Bucket",
+      "Key",
+      "ObjectVersion"
+    ],
+    "aws-properties-dynamodb-globaltable-globalsecondaryindex": [
+      "IndexName",
+      "KeySchema",
+      "Projection"
+    ],
+    "aws-properties-dynamodb-globaltable-localsecondaryindex": [
+      "IndexName",
+      "KeySchema",
+      "Projection"
+    ],
+    "aws-properties-dynamodb-globaltable-projection": [
+      "NonKeyAttributes"
+    ],
+    "aws-properties-dynamodb-globaltable-searchschemaelement": [
+      "AttributeName",
+      "SearchSchemaElementType"
+    ],
+    "aws-properties-dynamodb-globaltable-vectorattribute": [
+      "AttributeName"
+    ],
+    "aws-properties-dynamodb-globaltable-vectorindex": [
+      "Dimensions",
+      "DistanceFunction",
+      "IndexName",
+      "Projection",
+      "SearchSchema",
+      "VectorAttribute"
+    ],
+    "aws-properties-dynamodb-table-globalsecondaryindex": [
+      "IndexName",
+      "KeySchema",
+      "Projection"
+    ],
+    "aws-properties-dynamodb-table-localsecondaryindex": [
+      "IndexName",
+      "KeySchema",
+      "Projection"
+    ],
+    "aws-properties-dynamodb-table-projection": [
+      "NonKeyAttributes"
+    ],
+    "aws-properties-dynamodb-table-searchschemaelement": [
+      "AttributeName",
+      "SearchSchemaElementType"
+    ],
+    "aws-properties-dynamodb-table-vectorattribute": [
+      "AttributeName"
+    ],
+    "aws-properties-dynamodb-table-vectorindex": [
+      "Dimensions",
+      "DistanceFunction",
+      "IndexName",
+      "Projection",
+      "SearchSchema",
+      "VectorAttribute"
+    ],
+    "aws-properties-evs-environment-check": [
+      "ImpairedSince",
+      "Result",
+      "Type"
+    ],
+    "aws-properties-evs-environment-connectivityinfo": [
+      "PrivateRouteServerPeerings"
+    ],
+    "aws-properties-evs-environment-hostinfoforcreate": [
+      "DedicatedHostId",
+      "HostName",
+      "InstanceType",
+      "KeyName",
+      "PlacementGroupId"
+    ],
+    "aws-properties-evs-environment-initialvlaninfo": [
+      "Cidr"
+    ],
+    "aws-properties-evs-environment-initialvlans": [
+      "EdgeVTep",
+      "ExpansionVlan1",
+      "ExpansionVlan2",
+      "Hcx",
+      "NsxUpLink",
+      "VMotion",
+      "VSan",
+      "VTep",
+      "VmManagement",
+      "VmkManagement"
+    ],
+    "aws-properties-evs-environment-licenseinfo": [
+      "SolutionKey",
+      "VsanKey"
+    ],
+    "aws-properties-evs-environment-secret": [
+      "SecretArn"
+    ],
+    "aws-properties-evs-environment-serviceaccesssecuritygroups": [
+      "SecurityGroups"
+    ],
+    "aws-properties-evs-environment-vcfhostnames": [
+      "CloudBuilder",
+      "Nsx",
+      "NsxEdge1",
+      "NsxEdge2",
+      "NsxManager1",
+      "NsxManager2",
+      "NsxManager3",
+      "SddcManager",
+      "VCenter"
+    ],
+    "aws-properties-lightsail-instance-disk": [
+      "AttachedTo",
+      "AttachmentState",
+      "IOPS",
+      "IsSystemDisk",
+      "Path",
+      "SizeInGb"
+    ],
+    "aws-properties-lightsail-instance-hardware": [
+      "CpuCount",
+      "RamSizeInGb"
+    ],
+    "aws-properties-lightsail-instance-networking": [
+      "MonthlyTransfer"
+    ],
+    "aws-properties-verifiedpermissions-policy-templatelinkedpolicydefinition": [
+      "PolicyTemplateId",
+      "Principal",
+      "Resource"
+    ],
+    "aws-properties-vpclattice-resourceconfiguration-resourceconfigurationdefinition": [
+      "ArnResource"
+    ],
+    "aws-resource-cases-caserule": [
+      "DomainId"
+    ],
+    "aws-resource-cases-domain": [
+      "Name"
+    ],
+    "aws-resource-cases-field": [
+      "DomainId",
+      "Type"
+    ],
+    "aws-resource-cases-layout": [
+      "DomainId"
+    ],
+    "aws-resource-cases-template": [
+      "DomainId"
+    ],
+    "aws-resource-cloudfront-keyvaluestore": [
+      "ImportSource"
+    ],
+    "aws-resource-codestar-githubrepository": [
+      "Code",
+      "EnableIssues",
+      "IsPrivate",
+      "RepositoryAccessToken",
+      "RepositoryDescription",
+      "RepositoryName",
+      "RepositoryOwner"
+    ],
+    "aws-resource-dax-cluster": [
+      "ClusterName",
+      "IAMRoleARN",
+      "SubnetGroupName"
+    ],
+    "aws-resource-devopsagent-agentspace": [
+      "KmsKeyArn"
+    ],
+    "aws-resource-devopsagent-asset": [
+      "AgentSpaceId",
+      "AssetType"
+    ],
+    "aws-resource-devopsagent-association": [
+      "AgentSpaceId"
+    ],
+    "aws-resource-devopsagent-privateconnection": [
+      "ConnectionConfiguration",
+      "Name"
+    ],
+    "aws-resource-devopsagent-service": [
+      "ExchangeUrlPrivateConnectionName",
+      "KmsKeyArn",
+      "PrivateConnectionName",
+      "ServiceType",
+      "TargetUrlPrivateConnectionName"
+    ],
+    "aws-resource-ec2-volume": [
+      "AvailabilityZone",
+      "AvailabilityZoneId",
+      "Encrypted",
+      "KmsKeyId",
+      "SnapshotId"
+    ],
+    "aws-resource-evs-environment": [
+      "ConnectivityInfo",
+      "EnvironmentName",
+      "Hosts",
+      "InitialVlans",
+      "KmsKeyId",
+      "LicenseInfo",
+      "ServiceAccessSecurityGroups",
+      "ServiceAccessSubnetId",
+      "SiteId",
+      "TermsAccepted",
+      "VcfVersion",
+      "VpcId"
+    ],
+    "aws-resource-lightsail-alarm": [
+      "MetricName",
+      "MonitoredResourceName"
+    ],
+    "aws-resource-lightsail-certificate": [
+      "DomainName",
+      "SubjectAlternativeNames"
+    ],
+    "aws-resource-lightsail-database": [
+      "AvailabilityZone",
+      "MasterDatabaseName",
+      "MasterUsername",
+      "RelationalDatabaseBlueprintId",
+      "RelationalDatabaseBundleId"
+    ],
+    "aws-resource-lightsail-disk": [
+      "AvailabilityZone",
+      "SizeInGb"
+    ],
+    "aws-resource-lightsail-distribution": [
+      "IpAddressType"
+    ],
+    "aws-resource-lightsail-instance": [
+      "AvailabilityZone",
+      "BlueprintId",
+      "BundleId",
+      "Location",
+      "State"
+    ],
+    "aws-resource-lightsail-loadbalancer": [
+      "InstancePort",
+      "IpAddressType",
+      "LoadBalancerName"
+    ],
+    "aws-resource-lightsail-loadbalancertlscertificate": [
+      "CertificateAlternativeNames",
+      "CertificateDomainName"
+    ],
+    "aws-resource-logs-loggroup": [
+      "LogGroupClass"
+    ],
+    "aws-resource-organizations-account": [
+      "AccountName",
+      "Email",
+      "RoleName"
+    ],
+    "aws-resource-servicediscovery-httpnamespace": [
+      "Tags"
+    ],
+    "aws-resource-servicediscovery-privatednsnamespace": [
+      "Tags"
+    ],
+    "aws-resource-servicediscovery-publicdnsnamespace": [
+      "Tags"
+    ],
+    "aws-resource-servicediscovery-service": [
+      "Tags"
+    ],
+    "aws-resource-workspaces-workspace": [
+      "BundleId",
+      "RootVolumeEncryptionEnabled",
+      "UserVolumeEncryptionEnabled",
+      "VolumeEncryptionKey"
+    ]
+  }
+}

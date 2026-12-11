@@ -23,7 +23,10 @@ vi.mock('../../../src/utils/logger.js', () => ({
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { PROVIDER_REPLACEMENT_PLANNERS } from '../../../src/analyzer/diff-calculator/provider-replacement.js';
 import { REPLACEMENT_EVIDENCE } from '../../../src/analyzer/replacement-rules/evidence.js';
-import { UNMEASURED_SPEC_REPLACEMENT_CANDIDATES } from '../../../src/analyzer/replacement-rules/evidence-baseline.js';
+import {
+  UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES,
+  UNMEASURED_SPEC_REPLACEMENT_CANDIDATES,
+} from '../../../src/analyzer/replacement-rules/evidence-baseline.js';
 import { withSpecReplacementPaths } from '../../../src/provisioning/create-only-properties.js';
 import {
   candidateKey,
@@ -35,7 +38,7 @@ import { labelOf, renderRow } from '../../../scripts/gen-spec-replacement-proper
 
 const FIXTURES = join(__dirname, '../../fixtures/cfn-schemas');
 
-type Spec = 'yes' | 'no' | 'maybe';
+type Spec = 'yes' | 'no' | 'maybe' | 'not-supported';
 type Verdict = 'replace' | 'update' | 'conditional' | 'nested';
 
 interface Fixture {
@@ -124,6 +127,9 @@ function collectEntries(): Entry[] {
     const existing = entries.get(key);
     if (existing) {
       existing.candidate = true;
+      // The spec says nothing of a reference-only candidate (#8047): record
+      // where it came from, which decides the baseline it may sit in.
+      if (c.spec === 'not-supported') existing.spec = c.spec;
       continue;
     }
     const schemaPaths =
@@ -154,8 +160,14 @@ function isHandDecided(registry: ReplacementRulesRegistry, type: string, prop: s
 /** Whether the entry's verdict needs a row: hand logic, a disagreement, or no oracle. */
 function needsEvidence(e: Entry): boolean {
   if (e.verdict === 'conditional') return true;
-  // A spec-replacement candidate needs a measured verdict, or a baseline line.
-  if (e.candidate) return !UNMEASURED_SPEC_REPLACEMENT_CANDIDATES.has(e.key);
+  // A spec-replacement candidate needs a measured verdict, or a baseline line;
+  // a reference-only one (#8047) may sit in its own unmeasured baseline.
+  if (e.candidate) {
+    return !(
+      UNMEASURED_SPEC_REPLACEMENT_CANDIDATES.has(e.key) ||
+      (e.spec === 'not-supported' && UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES.has(e.key))
+    );
+  }
   const prop = e.key.split('#')[1];
   // The registry schema says CloudFormation may replace on some changes of
   // it, so a verdict that never depends on the change needs its reason.
@@ -217,6 +229,31 @@ describe('replacement verdict evidence (go-to-k/cdkd#7024, #7038)', () => {
       (key) => !candidates.has(key) || REPLACEMENT_EVIDENCE.has(key)
     );
     expect(stale.sort()).toEqual([]);
+  });
+
+  // go-to-k/cdkd#8047: the reference's "Updates are not supported" category,
+  // which the spec drops, is a candidate source too. Each such candidate is
+  // measured or named in its own baseline, and only such a candidate may be
+  // named there (a spec candidate is never parked unmeasured).
+  it('every reference-only candidate is measured or in its baseline, and only those', () => {
+    const docsOnly = entries.filter((e) => e.candidate && e.spec === 'not-supported');
+    expect(docsOnly.length).toBeGreaterThanOrEqual(20);
+    expect(
+      docsOnly.filter(
+        (e) => !REPLACEMENT_EVIDENCE.has(e.key) && !UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES.has(e.key)
+      )
+    ).toEqual([]);
+    const docsKeys = new Set(docsOnly.map((e) => e.key));
+    expect(
+      [...UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES]
+        .filter((key) => !docsKeys.has(key) || REPLACEMENT_EVIDENCE.has(key))
+        .sort()
+    ).toEqual([]);
+    // The row this source was added for: CloudFormation replaces on it.
+    expect(docsKeys.has('AWS::CloudFront::KeyValueStore#ImportSource')).toBe(true);
+    expect(REPLACEMENT_EVIDENCE.get('AWS::CloudFront::KeyValueStore#ImportSource')?.verdict).toBe(
+      'replace'
+    );
   });
 
   // The generator cannot load the hand rules, so its `hand rule` label is

@@ -343,6 +343,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`kinesis-esm-filter`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesis-esm-filter/)
 - [`kinesis-stream-mode-switch`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesis-stream-mode-switch/)
 - [`kinesisvideo-empty-tags-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesisvideo-empty-tags-update/)
+- [`kvs-import-source-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kvs-import-source-replace/)
 - [`lakeformation-role-switch`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lakeformation-role-switch/)
 - [`lambda-accelerator-config`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-accelerator-config/)
 - [`lambda-alias-provisioned-concurrency`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-alias-provisioned-concurrency/)

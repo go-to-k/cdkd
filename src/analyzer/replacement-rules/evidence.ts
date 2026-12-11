@@ -876,6 +876,17 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   // create-only members (EksClusterArn, KubernetesNamespace) already planned
   // both changes as replacements; the row adds adding or dropping the block.
   ['AWS::Batch::ComputeEnvironment#EksConfiguration', replace('cfn-measured', 7083)],
+  // --- candidates only the reference names: "Updates are not supported"
+  // (go-to-k/cdkd#8047). CloudFormation A/B (us-east-1): removing ImportSource
+  // from a store created with it failed UPDATE_FAILED "CloudFormation cannot
+  // update a stack when a custom-named resource requires replacing", so it
+  // plans a replacement; the required Name is kept, so it replaces only when
+  // Name changes too. Cloud Control applied the removal as a no-op (same Id),
+  // and refused re-adding it (NotUpdatable).
+  [
+    'AWS::CloudFront::KeyValueStore#ImportSource',
+    { ...replace('cfn-measured', 8047), cfnKeepsName: 'Name' },
+  ],
   // --- updateableProperties beyond the fixture or the spec
   ['AWS::Budgets::Budget#NotificationsWithSubscribers', update('deviation', 7038)],
   ['AWS::EC2::Subnet#Ipv6CidrBlock', update('cfn-measured', 5632)],
