@@ -60,6 +60,9 @@ observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy"
+# late-apply/CdkdLateApply.tla (#8098).
+CI_CONFIGS="$CI_CONFIGS late-apply/LA"
+BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores"
 
 module_for() {
   case "$1" in
@@ -76,6 +79,7 @@ module_for() {
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
     parent-slot) echo CdkdParentSlot.tla ;;
     segments) echo CdkdSegments.tla ;;
+    late-apply) echo CdkdLateApply.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

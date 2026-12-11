@@ -166,6 +166,17 @@ interface ResourceUpdateResultBase extends EffectivePropertiesResult, NoEchoAttr
    * `provider-delete-first-replacement.test.ts` classifies every site.
    */
   oldDeletedBeforeCreate?: true;
+  /**
+   * go-to-k/cdkd#8098: top-level property names this update SENT whose
+   * read-back still showed the previous value (Cloud Control's
+   * `[cc-silent-noop]`, go-to-k/cdkd#7099). The record keeps the previous
+   * value there, and AWS may still apply the sent one after the read, so
+   * every caller recording this result adds the names to the record's
+   * `unsettledProperties`: a rollback revert, and the next deploy, then send
+   * them again instead of diffing them against a record (or a read) that
+   * cannot tell. Names only, never a value.
+   */
+  leftUnsettled?: readonly string[];
 }
 
 /**

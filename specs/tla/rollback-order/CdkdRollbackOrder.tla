@@ -26,7 +26,7 @@
    may depend only on lower-numbered ones, so every graph is acyclic.
      kind[r]   what the deploy does to r:
        "none"     unchanged
-       "inplace"  in-place UPDATE; reverted in place (classify.ts:562)
+       "inplace"  in-place UPDATE; reverted in place (classify.ts:573)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:117 'deferred'); reversed by
@@ -164,7 +164,7 @@
          nested stack, no interrupt: their reorders are identities here.
      A3  A failed deploy journals no DELETE op: template removals run only in
          the post-success cleanup pass (execute.ts:286), and a journaled one
-         classifies 'unrecoverable-delete' (classify.ts:372).
+         classifies 'unrecoverable-delete' (classify.ts:373).
      A4  `revertReferences` is walked in ascending id order (the code walks
          the old record's dependency list order).
      A5  A delete-first reversal's delete of the new resource is never refused

@@ -689,6 +689,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-late-apply-rollback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-nested-create-only-update",
       "annotated": false,
       "scenarios": []
@@ -4760,6 +4765,7 @@
     "cc-ec2-volume-iops",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
+    "cc-late-apply-rollback",
     "cc-nested-create-only-update",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
