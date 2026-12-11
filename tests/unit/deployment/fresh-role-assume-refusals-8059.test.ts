@@ -69,6 +69,9 @@ describe('fresh-role refusal shapes (#8059)', () => {
     'has insufficient permissions to',
   ];
   const ROLE_PHRASES = [
+    'invoke role',
+    'use the passed role',
+    'pass the execution role',
     'assume role',
     'assume the role',
     'assume the given role',
@@ -84,14 +87,35 @@ describe('fresh-role refusal shapes (#8059)', () => {
     'Parameter: X.IamFleetRole',
     'ServiceRoleArn',
   ];
-  const VERDICTS = ['is invalid', "isn't valid", 'is not valid', 'is not configured properly'];
+  const VERDICTS = [
+    'is invalid',
+    "isn't valid",
+    'is not valid',
+    'is not configured properly',
+    'is unable to be assumed',
+    "can't be assumed",
+    'should be given assume role permissions',
+    'does not have the correct trust policies',
+    'does not have proper access to the input data',
+  ];
+  // Shape 3: reaching something through the role, or the role itself.
+  const THROUGH = ['could not be accessed using the given role', 'Unable to access provided IAM Role', 'cannot be read with the specified role'];
+  const MISCONFIGURED = ['PodExecutionRole', 'ExecutionRole', 'Role'];
 
   const assumeCases = NEGATIONS.flatMap((neg) => ROLE_PHRASES.map((phrase) => `Service ${neg} ${phrase} ${ARN}.`));
-  const invalidCases = INVALID_ROLES.flatMap((role) => VERDICTS.map((verdict) => `${role} '${ARN}' ${verdict}.`));
+  const invalidCases = INVALID_ROLES.flatMap((role) => [
+    ...VERDICTS.map((verdict) => `${role} '${ARN}' ${verdict}.`),
+    ...VERDICTS.map((verdict) => `${role} ${ARN} ${verdict}.`),
+    ...VERDICTS.map((verdict) => `${role} ${verdict}.`),
+  ]);
+  const throughCases = THROUGH.map((t) => `The secret ${t}. (Service: X)`);
+  const misconfiguredCases = MISCONFIGURED.map((r) => `Misconfigured ${r} Trust Policy; add the principal`);
 
   it('matches every negation x role phrase, and every role x invalid verdict', () => {
-    expect(assumeCases.length + invalidCases.length).toBeGreaterThan(120);
-    const missed = [...assumeCases, ...invalidCases].filter((m) => !isFreshRoleRefusalError(m));
+    expect(assumeCases.length + invalidCases.length).toBeGreaterThan(250);
+    const missed = [...assumeCases, ...invalidCases, ...throughCases, ...misconfiguredCases].filter(
+      (m) => !isFreshRoleRefusalError(m)
+    );
     expect(missed).toEqual([]);
   });
 
@@ -102,14 +126,23 @@ describe('fresh-role refusal shapes (#8059)', () => {
       // `role` and the verdict in different sentences.
       ...VERDICTS.map((verdict) => `Updated the role. The subnet ${verdict}.`),
       ...NEGATIONS.map((neg) => `Service ${neg} start. Assume role X next time.`),
+      // A verb that merely STARTS like assume / use / pass (#8059 review).
+      'Unable to update user role mapping',
+      'Cannot delete the user role while it is attached',
+      'Unable to reset password for role foo',
+      // A verdict on another noun of the same sentence (#8059 review).
+      ...VERDICTS.map((verdict) => `The task definition role ${ARN} is set, but the subnet subnet-123 ${verdict}.`),
+      ...VERDICTS.map((verdict) => `RoleArn and SubnetIds provided; SecurityGroupIds sg-1 ${verdict}.`),
     ];
     expect(roleless.filter((m) => hasFreshRoleRefusalShape(m))).toEqual([]);
   });
 
-  it('an explicit Deny on the role is never retried, whatever the shape', () => {
-    const denied = [...assumeCases, ...invalidCases].flatMap((m) => [
+  it('an explicit Deny or an ExternalId mismatch is never retried, whatever the shape', () => {
+    const denied = [...assumeCases, ...invalidCases, ...throughCases].flatMap((m) => [
       `${m} with an explicit deny in an identity-based policy`,
       `${m} because of an explicit deny`,
+      `${m}: the role is explicitly denied`,
+      `${m}: ExternalId does not match`,
     ]);
     expect(denied.filter((m) => isFreshRoleRefusalError(m))).toEqual([]);
     // The whole classifier on AWS's own spelling. (The table's older `execution

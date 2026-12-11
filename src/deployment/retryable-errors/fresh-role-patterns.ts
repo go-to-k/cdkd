@@ -90,8 +90,9 @@ export const TEST_DELIVERY_ROLE_PATTERNS: readonly string[] = [
  *    shape with `invoke` / `use` / `pass` for `assume` (Chime SDK "does not
  *    have permission to invoke role").
  * 2. The service calls the ROLE ITSELF invalid or misconfigured: the word
- *    `role` (or a `...Role` parameter), then "is invalid" / "isn't valid" /
- *    "is not configured properly" in the same sentence. Spot Fleet
+ *    `role` (or a `...Role` parameter), then, with nothing between but the
+ *    role's ARN or a quoted name, "is invalid" / "isn't valid" / "is not
+ *    configured properly" / "is unable to be assumed". Spot Fleet
  *    "SpotFleetRequestConfig.IamFleetRole is invalid", Elastic Beanstalk
  *    "Operations role ARN '<arn>' isn't valid", DMS "The IAM Role <arn> is
  *    not configured properly", Comprehend "The provided data access role
@@ -110,9 +111,10 @@ export const TEST_DELIVERY_ROLE_PATTERNS: readonly string[] = [
  */
 export const FRESH_ROLE_REFUSAL_SHAPES: readonly RegExp[] = [
   // 1. A negation, then assume / invoke / use / pass, then `role`.
-  /\b(?:unable|cannot|can ?not|can't|could ?not|couldn't|failed|no permission|not able|error trying|exception in|permission denied|must be allowed|insufficient \w+|(?:doesn't|does not|don't|do not) have (?:the |sufficient |enough )?(?:privileges|permissions?))\b[^.\n]{0,20}?\b(?:to )?(?:sts:)?(?:assum(?:e|ing)|invoke|use|pass)\s?(?:(?:the|an?|this|that)\s+)?(?:[\w-]+\s+){0,4}?role\b/i,
-  // 2. The role, then a verdict on it, in one sentence.
-  /role(?:\s*arn)?\b[^.\n]{0,160}?\b(?:is invalid|isn't valid|is not valid|is not configured properly|(?:is )?(?:unable to|could not|can ?not|can't) be assumed|should be given (?:sts:)?assume\s?role permissions|(?:does not|doesn't) have (?:the )?(?:proper |sufficient |required )?(?:access|permissions?) to (?:it\b|(?:the )?(?:input|output|data)))/i,
+  /\b(?:unable|cannot|can ?not|can't|could ?not|couldn't|failed|no permission|not able|error trying|exception in|permission denied|must be allowed|insufficient \w+|(?:doesn't|does not|don't|do not) have (?:the |sufficient |enough )?(?:privileges|permissions?))\b[^.\n]{0,20}?\b(?:to )?(?:sts:)?(?:assum(?:e|ing)|invoke|use|pass)(?=role|\b)\s?(?:(?:the|an?|this|that)\s+)?(?:[\w-]+\s+){0,4}?role\b/i,
+  // 2. The role, then a verdict on it: nothing between them but the role's
+  //    ARN or a quoted name, so a verdict on another noun never matches.
+  /role(?:\s*arn)?\b:?\s*(?:'[^'\n]{1,200}'\s*|arn:[^\s'"]{1,200}\s*)?(?:is invalid|isn't valid|is not valid|is not configured properly|(?:is )?(?:unable to|could not|can ?not|can't) be assumed|should be given (?:sts:)?assume\s?role permissions|(?:does not|doesn't) have the correct trust polic(?:y|ies)|(?:does not|doesn't) have (?:the )?(?:proper |sufficient |required )?(?:access|permissions?) to (?:it\b|(?:the )?(?:input|output|data)))/i,
   /\bmisconfigured \w*role trust policy\b/i,
   // 3. A negation, then reaching something through, or reaching, the role.
   /\b(?:could not|cannot|can't|unable to)\b[^.\n]{0,80}?\b(?:(?:using|with|through) the|access(?: the)?) (?:given|provided|specified|configured|passed) (?:IAM )?role\b/i,
@@ -158,12 +160,16 @@ export const FRESH_ROLE_UNNAMED_REFUSALS: readonly string[] = [
 
 /**
  * Whether a message is a fresh-role refusal ({@link FRESH_ROLE_REFUSAL_SHAPES}
- * or {@link FRESH_ROLE_UNNAMED_REFUSALS}). A refusal naming an explicit deny,
- * in any spelling ("with an explicit deny", "because of an explicit deny"),
- * never is: a `Deny` statement does not lift with time.
+ * or {@link FRESH_ROLE_UNNAMED_REFUSALS}). A refusal naming an explicit deny
+ * ("with an explicit deny", "because of an explicit deny", "is explicitly
+ * denied") never is: a `Deny` statement does not lift with time. Nor is an
+ * `ExternalId` mismatch.
  */
 export function hasFreshRoleRefusalShape(message: string): boolean {
-  if (/\bexplicit deny\b/i.test(message)) return false;
+  if (/\bexplicit(?:ly)?\s+den(?:y|ied)\b/i.test(message)) return false;
+  // An external id the trust policy requires and the caller did not send is
+  // refused in the same "unable to assume" words, and never clears.
+  if (/\bExternalId\b/i.test(message)) return false;
   return (
     FRESH_ROLE_REFUSAL_SHAPES.some((shape) => shape.test(message)) ||
     FRESH_ROLE_UNNAMED_REFUSALS.some((anchor) => message.includes(anchor))
