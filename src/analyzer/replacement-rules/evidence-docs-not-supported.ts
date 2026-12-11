@@ -150,7 +150,7 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
   // creation or deletion in a single update"), while the change set read
   // Replacement False. Neither replaces the table: cdkd refuses each
   // definition change with nothing applied, and applies an IndexName change
-  // as a drop and re-create of the index (CloudFormation refuses it).
+  // as a drop and re-create of the index, which CloudFormation rolls back.
   ...rows(
     'AWS::DynamoDB::Table',
     [...VECTOR_INDEX_MEMBERS, 'VectorIndexes.*.Projection.NonKeyAttributes'],
