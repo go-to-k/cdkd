@@ -143,6 +143,17 @@ describe('Fn::GetAtt PublicIp / PublicDnsName on AWS::EC2::Instance is always li
     }
   );
 
+  it('refuses a PENDING instance with no address, never serving the recorded one', async () => {
+    const pending = described(undefined, '');
+    pending.Reservations[0]!.Instances[0]!.State = { Name: 'pending', Code: 0 };
+    mockEc2Send.mockResolvedValue(pending);
+    for (const attr of ['PublicIp', 'PublicDnsName']) {
+      await expect(resolver.resolve(getAtt(attr), makeContext())).rejects.toBeInstanceOf(
+        IntrinsicResolutionRefusalError
+      );
+    }
+  });
+
   it('answers "" for a RUNNING instance with no public address, over a recorded one', async () => {
     mockEc2Send.mockResolvedValue(described(undefined, ''));
     expect(await resolver.resolve(getAtt('PublicIp'), makeContext())).toBe('');

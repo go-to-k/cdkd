@@ -16,7 +16,10 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { isSettledInstanceState } from '../../../src/provisioning/ec2-instance-state.js';
+import {
+  isSettledButNotRunningInstanceState,
+  isSettledInstanceState,
+} from '../../../src/provisioning/ec2-instance-state.js';
 import { readResolverFamily } from '../_resolver-family.js';
 import { companionFiles } from '../../../scripts/provider-companion-files.ts';
 
@@ -62,6 +65,24 @@ function codeOnly(source: string): string {
   }
   return out.join('');
 }
+
+// go-to-k/cdkd#8028: the states in which the resolver serves the RECORDED
+// public pair instead of ''. `pending` and no state are NOT among them (the
+// arm refuses / waits there), and neither is `running` (its missing address
+// is the known '').
+describe('isSettledButNotRunningInstanceState', () => {
+  it.each<[string | undefined, boolean]>([
+    [undefined, false],
+    ['pending', false],
+    ['running', false],
+    ['stopping', true],
+    ['stopped', true],
+    ['shutting-down', true],
+    ['terminated', true],
+  ])('%s -> %s', (state, expected) => {
+    expect(isSettledButNotRunningInstanceState(state)).toBe(expected);
+  });
+});
 
 describe('isSettledInstanceState', () => {
   it('pins the table: no state and `pending` are unsettled, every other reported state is settled', () => {
