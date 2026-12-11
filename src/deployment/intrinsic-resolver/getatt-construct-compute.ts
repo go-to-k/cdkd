@@ -4,7 +4,10 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand, maskValueLeaves } from './masking-display.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { isSettledInstanceState } from '../../provisioning/ec2-instance-state.js';
+import {
+  isSettledButNotRunningInstanceState,
+  isSettledInstanceState,
+} from '../../provisioning/ec2-instance-state.js';
 import type { ResourceState } from '../../types/state.js';
 import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
@@ -430,7 +433,7 @@ export async function constructAttributeForComputeTypes(
         // is served, never '': serving '' would rewrite every reader on the next
         // unrelated deploy. Only a `running` instance's missing address is the
         // known ''; with no record either, the rule below applies as before.
-        if (publicMember && settled && stateName !== 'running') {
+        if (publicMember && isSettledButNotRunningInstanceState(stateName)) {
           const record = Object.hasOwn(context.resources, logicalId)
             ? context.resources[logicalId]?.attributes
             : undefined;
