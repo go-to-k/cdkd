@@ -113,7 +113,8 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     for (const key of population) {
       const [type, property] = split(key);
       const decision = decideCcWriteOnlyRemoval(type, property);
-      const byTopLevelLedger = CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined;
+      const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
+      const byTopLevelLedger = row !== undefined && row.verdict !== 'reset';
       expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(!byTopLevelLedger);
       if (decision.refused && decision.measurement === undefined) refusedUnmeasured.add(key);
       else if (!decision.refused && decision.why === 'not-owned' && !byTopLevelLedger) {
@@ -154,18 +155,21 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     expect(rows.filter((key) => !population.includes(key))).toEqual([]);
   });
 
-  it('leaves a write-only row #8040 measured to #8040 alone (one ledger per row)', () => {
+  it('leaves a write-only row #8040 measured as kept or refused to #8040 (one ledger per row)', () => {
     const writeOnlyRows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
-      Object.keys(props)
-        .filter((property) => population.includes(`${type}.${property}`))
-        .map((property) => [type, property] as const)
+      Object.entries(props)
+        .filter(([property]) => population.includes(`${type}.${property}`))
+        .map(([property, m]) => [type, property, m.verdict] as const)
     );
     // #8040 batch 1 measured eight such rows (EC2 LaunchTemplate's three among them).
     expect(writeOnlyRows.length).toBeGreaterThanOrEqual(8);
-    for (const [type, property] of writeOnlyRows) {
-      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(false);
-      expect(refusedByFinder(type, property, true)).toBe(false);
+    for (const [type, property, verdict] of writeOnlyRows) {
+      // A `reset` row rests on a `remove` cdkd never sends for a write-only key.
+      const owned = verdict === 'reset';
+      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(owned);
+      expect(refusedByFinder(type, property, true)).toBe(owned);
     }
+    expect(writeOnlyRows.filter(([, , v]) => v === 'reset').length).toBeGreaterThanOrEqual(1);
   });
 
   it('keeps the baseline sorted and one line per type', () => {

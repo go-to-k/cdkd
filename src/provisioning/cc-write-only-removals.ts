@@ -117,13 +117,16 @@ export function snapshotWriteOnlyTopLevelKeys(resourceType: string): ReadonlySet
  * Whether this ledger, not `CC_TOP_LEVEL_REMOVALS` (go-to-k/cdkd#8040),
  * decides the removal of `property` of `resourceType`: a top-level key the
  * update strips as write-only, for which no Cloud Control `remove` is ever
- * sent, that #8040 has not measured. One (type, property) is decided by one
- * ledger only: a row #8040 measured live keeps its verdict there.
+ * sent. A row #8040 measured live as kept or refused keeps its verdict
+ * there. A `reset` row on such a key does not: its premise, that the plain
+ * `remove` is right, cannot hold where no `remove` is sent (a lone removal
+ * skips the update), so this ledger decides it and #8040's row is to go.
  */
 export function ccWriteOnlyRemovalLedgerOwns(resourceType: string, property: string): boolean {
+  const row = CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property];
   return (
     snapshotWriteOnlyTopLevelKeys(resourceType).has(property) &&
-    CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] === undefined
+    (row === undefined || row.verdict === 'reset')
   );
 }
 

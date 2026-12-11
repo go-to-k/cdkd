@@ -118,6 +118,7 @@ AWS::DocDBElastic::Cluster AdminUserPassword
 AWS::EC2::CapacityReservation UnusedReservationBillingOwnerId
 AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
 AWS::EC2::ClientVpnEndpoint DevicePostureOptions
+AWS::EC2::LaunchTemplate VersionDescription
 AWS::EC2::NetworkInterface PublicIpDnsHostnameTypeSpecification
 AWS::EC2::RouteServer PersistRoutesDuration
 AWS::EC2::SpotFleet SpotFleetRequestConfigData
