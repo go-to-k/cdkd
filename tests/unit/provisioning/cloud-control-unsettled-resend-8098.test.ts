@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 // go-to-k/cdkd#8098: a Cloud Control update whose read-back still shows the
 // previous value keeps that value in the record (go-to-k/cdkd#7099), but AWS
@@ -53,6 +53,8 @@ import {
   withLeftUnsettled,
 } from '../../../src/state/unsettled-properties.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { LATE_APPLY_STABLE_MS } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
 
 type Bag = Record<string, unknown>;
 const TYPE = 'AWS::Demo::Window';
@@ -77,23 +79,34 @@ function applyPatch(model: Bag, ops: Array<{ op: string; path: string; value?: u
 }
 
 /**
- * A Cloud Control whose accepted writes become visible only on `land()`:
- * `GetResource` reads `visible`, while every `UpdateResource` patches
- * `pending` (in order, as SSM applied the measured case).
+ * A Cloud Control over a service that applies writes late, as measured on SSM
+ * (go-to-k/cdkd#8098): `GetResource` reads `visible`. The handler applies the
+ * patch to its OWN read of `visible` (which may lag), writes nothing when that
+ * changes nothing (CloudTrail showed no `UpdateMaintenanceWindow` for such a
+ * revert), and otherwise replaces the whole model (`replace: true`) as
+ * `pending`. A lagged write becomes visible `LAND_MS` later on the fake clock,
+ * or on `land()`.
  */
+const LAND_MS = 30_000;
 class EventualAws {
   visible: Bag;
-  pending: Bag;
+  pending: Bag | undefined;
+  pendingAt = 0;
   readonly patches: Array<Array<{ op: string; path: string }>> = [];
+  readonly writes: Bag[] = [];
   lag = true;
 
   constructor(initial: Bag) {
     this.visible = clone(initial);
-    this.pending = clone(initial);
   }
 
   land(): void {
-    this.visible = clone(this.pending);
+    if (this.pending !== undefined) this.visible = clone(this.pending);
+    this.pending = undefined;
+  }
+
+  private landIfDue(): void {
+    if (this.pending !== undefined && Date.now() >= this.pendingAt + LAND_MS) this.land();
   }
 
   serve(): void {
@@ -106,13 +119,20 @@ class EventualAws {
             value?: unknown;
           }>;
           this.patches.push(ops.map(({ op, path }) => ({ op, path })));
-          this.pending = applyPatch(this.pending, ops);
-          if (!this.lag) this.land();
+          this.landIfDue();
+          const next = applyPatch(this.visible, ops);
+          if (JSON.stringify(next) !== JSON.stringify(this.visible)) {
+            this.writes.push(clone(next));
+            this.pending = next;
+            this.pendingAt = Date.now();
+            if (!this.lag) this.land();
+          }
           return { ProgressEvent: { RequestToken: 'tok', OperationStatus: 'IN_PROGRESS' } };
         }
         case 'GetResourceRequestStatusCommand':
           return { ProgressEvent: { OperationStatus: 'SUCCESS' } };
         case 'GetResourceCommand':
+          this.landIfDue();
           return { ResourceDescription: { Properties: JSON.stringify({ Id: 'w', ...this.visible }) } };
         default:
           return {};
@@ -171,7 +191,21 @@ const recordOf = (properties: Bag, extra: Partial<ResourceState> = {}): Resource
     ...extra,
   }) as ResourceState;
 
+/** A provider whose waits advance the fake clock instead of sleeping. */
+function newProvider(): CloudControlProvider {
+  const provider = new CloudControlProvider();
+  provider.sleep = async (ms: number) => {
+    vi.setSystemTime(Date.now() + ms);
+  };
+  return provider;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   mockCcSend.mockReset();
   mockCfnSend.mockReset();
   mockWarn.mockReset();
@@ -186,7 +220,7 @@ describe('a lagging read-back leaves the sent names unsettled (go-to-k/cdkd#8098
   it('the update reports the flagged top-level names and keeps the previous values', async () => {
     const aws = new EventualAws(BEFORE);
     aws.serve();
-    const result = await new CloudControlProvider().update('Mw', 'w', TYPE, FAILED, BEFORE);
+    const result = await newProvider().update('Mw', 'w', TYPE, FAILED, BEFORE);
     expect(result.leftUnsettled).toEqual(['Description', 'Duration', 'Schedule']);
     expect(result.effectiveProperties).toEqual(BEFORE);
   });
@@ -199,14 +233,14 @@ describe('a lagging read-back leaves the sent names unsettled (go-to-k/cdkd#8098
     const aws = new EventualAws(BEFORE);
     aws.lag = false;
     aws.serve();
-    const result = await new CloudControlProvider().update('Mw', 'w', TYPE, FAILED, BEFORE);
+    const result = await newProvider().update('Mw', 'w', TYPE, FAILED, BEFORE);
     expect(result.leftUnsettled).toBeUndefined();
   });
 
   it('the issue: the revert re-sends every flagged member, and the window ends on the previous values', async () => {
     const aws = new EventualAws(BEFORE);
     aws.serve();
-    const provider = new CloudControlProvider();
+    const provider = newProvider();
     const forward = await provider.update('Mw', 'w', TYPE, FAILED, BEFORE);
     const record = recordAfterRollbackUpdate(recordOf(FAILED), forward);
     expect(unsettledPropertiesOf(record)).toEqual(
@@ -226,13 +260,13 @@ describe('a lagging read-back leaves the sent names unsettled (go-to-k/cdkd#8098
   });
 });
 
-describe('the detector still sees a re-sent name (go-to-k/cdkd#8098)', () => {
-  it('a re-send whose read-back lags again is flagged and named again', async () => {
+describe('a re-sent name over a value that already landed (go-to-k/cdkd#8098)', () => {
+  it('a re-send whose read-back lags again is confirmed once it lands, and leaves nothing unsettled', async () => {
     const aws = new EventualAws(FAILED);
     aws.serve();
     // The record kept BEFORE (unsettled) while AWS shows FAILED; the template
     // is BEFORE again, and AWS shows the re-send late too.
-    const result = await new CloudControlProvider().update('Mw', 'w', TYPE, BEFORE, FAILED, {
+    const result = await newProvider().update('Mw', 'w', TYPE, BEFORE, FAILED, {
       unsettledProperties: new Set(['Description', 'Duration', 'Schedule']),
     });
     expect(aws.patches.at(-1)).toEqual(
@@ -242,8 +276,8 @@ describe('the detector still sees a re-sent name (go-to-k/cdkd#8098)', () => {
         { op: 'add', path: '/Schedule' },
       ])
     );
-    expect(result.leftUnsettled).toEqual(['Description', 'Duration', 'Schedule']);
-    aws.land();
+    expect(aws.writes).toEqual([BEFORE]);
+    expect(result.leftUnsettled).toBeUndefined();
     expect(aws.visible).toEqual(BEFORE);
   });
 
@@ -252,10 +286,11 @@ describe('the detector still sees a re-sent name (go-to-k/cdkd#8098)', () => {
     const failed = { Name: 'n', O: { a: 'a1', b: 'b1' } };
     const aws = new EventualAws(before);
     aws.serve();
-    const provider = new CloudControlProvider();
+    const provider = newProvider();
     // AWS shows the new `a` but not yet the new `b`.
     mockCcSend.mockImplementationOnce(async () => {
       aws.pending = clone(failed);
+      aws.pendingAt = Date.now();
       aws.visible = { Name: 'n', O: { a: 'a1', b: 'b0' } };
       return { ProgressEvent: { RequestToken: 'tok', OperationStatus: 'IN_PROGRESS' } };
     });
@@ -265,6 +300,81 @@ describe('the detector still sees a re-sent name (go-to-k/cdkd#8098)', () => {
     await revert(provider, before, record, recordOf(before));
     aws.land();
     expect(aws.visible).toEqual(before);
+  });
+});
+
+describe('an update re-sending an unsettled property is confirmed against AWS (go-to-k/cdkd#8098)', () => {
+  const names = new Set(['Description', 'Duration', 'Schedule']);
+  const reads = (): number =>
+    mockCcSend.mock.calls.filter(
+      (c) => (c[0] as { constructor: { name: string } }).constructor.name === 'GetResourceCommand'
+    ).length;
+
+  it('the revert sent while the forward write is pending is a handler no-op; the confirmation re-sends once it lands', async () => {
+    const aws = new EventualAws(BEFORE);
+    aws.serve();
+    const provider = newProvider();
+    const forward = await provider.update('Mw', 'w', TYPE, FAILED, BEFORE);
+    expect(aws.writes).toEqual([FAILED]);
+    const record = recordAfterRollbackUpdate(recordOf(FAILED), forward);
+    const started = Date.now();
+    const result = await revert(provider, BEFORE, record, recordOf(BEFORE));
+    // The first revert wrote nothing (its read showed BEFORE); the re-send
+    // after FAILED landed wrote BEFORE.
+    expect(aws.writes).toEqual([FAILED, BEFORE]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(LATE_APPLY_STABLE_MS);
+    aws.land();
+    expect(aws.visible).toEqual(BEFORE);
+    expect(result?.leftUnsettled).toBeUndefined();
+    expect(result?.effectiveProperties).toBeUndefined();
+  });
+
+  it('AWS that never holds the restored value fails the revert, naming the properties, not retried', async () => {
+    const aws = new EventualAws(FAILED);
+    aws.serve();
+    const send = mockCcSend.getMockImplementation()!;
+    // A handler that always reads the failed values and writes nothing.
+    mockCcSend.mockImplementation(async (command: { constructor: { name: string } }) =>
+      command.constructor.name === 'UpdateResourceCommand'
+        ? { ProgressEvent: { RequestToken: 'tok', OperationStatus: 'IN_PROGRESS' } }
+        : send(command)
+    );
+    const provider = newProvider();
+    const failure = await provider
+      .update('Mw', 'w', TYPE, BEFORE, FAILED, { replayingState: true, unsettledProperties: names })
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      );
+    expect(String(failure)).toMatch(
+      /Failed to update Mw: Cloud Control accepted the update, but AWS did not hold the sent Description, Duration, Schedule for 60s within 300s.*cdkd rollback/
+    );
+    expect(isMarkedNonRetryable(failure)).toBe(true);
+  });
+
+  it('the next deploy re-sending while the earlier write is pending is confirmed too: it re-sends once that lands', async () => {
+    const aws = new EventualAws(BEFORE);
+    aws.serve();
+    const provider = newProvider();
+    const first = await provider.update('Mw', 'w', TYPE, FAILED, BEFORE);
+    expect(first.leftUnsettled).toEqual(['Description', 'Duration', 'Schedule']);
+    // The template goes back to BEFORE at once: the record (BEFORE) agrees,
+    // only the names make the deploy send.
+    const result = await provider.update('Mw', 'w', TYPE, BEFORE, BEFORE, {
+      unsettledProperties: names,
+    });
+    expect(aws.writes).toEqual([FAILED, BEFORE]);
+    aws.land();
+    expect(aws.visible).toEqual(BEFORE);
+    expect(result.leftUnsettled).toBeUndefined();
+  });
+
+  it('a revert with no unsettled names takes no confirmation read', async () => {
+    const aws = new EventualAws(FAILED);
+    aws.lag = false;
+    aws.serve();
+    await newProvider().update('Mw', 'w', TYPE, BEFORE, FAILED, { replayingState: true });
+    expect(reads()).toBe(1);
   });
 });
 
@@ -303,7 +413,7 @@ describe('resender', () => {
     const aws = new EventualAws(BEFORE);
     aws.lag = false;
     aws.serve();
-    await new CloudControlProvider().update('Mw', 'w', TYPE, { ...BEFORE, Duration: 4 }, BEFORE);
+    await newProvider().update('Mw', 'w', TYPE, { ...BEFORE, Duration: 4 }, BEFORE);
     expect(aws.patches).toEqual([[{ op: 'add', path: '/Duration' }]]);
     const names = mockCcSend.mock.calls.map((c) => (c[0] as { constructor: { name: string } }).constructor.name);
     expect(names.filter((n) => n === 'GetResourceCommand')).toHaveLength(1);
@@ -313,7 +423,7 @@ describe('resender', () => {
     const aws = new EventualAws({ ...BEFORE, Extra: 'x' });
     aws.lag = false;
     aws.serve();
-    await new CloudControlProvider().update(
+    await newProvider().update(
       'Mw',
       'w',
       TYPE,
@@ -407,7 +517,7 @@ describe('generated: a rolled-back Cloud Control update ends on the pre-deploy v
     const aws = new EventualAws(base);
     aws.lag = forwardLags;
     aws.serve();
-    const provider = new CloudControlProvider();
+    const provider = newProvider();
     const forward = await provider.update('Mw', 'w', TYPE, failed, base);
     // The forward record, as the engine writes it (`update-in-place.ts`).
     const recorded = recordOf((forward.effectiveProperties as Bag | undefined) ?? failed, {

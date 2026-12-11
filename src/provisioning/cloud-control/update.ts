@@ -81,6 +81,7 @@ import { stringifyJsonProperties, stripNullValues, s3RedirectRegion } from './sh
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { switchLakeFormationOffServiceLinkedRole } from './lakeformation-role-switch.js';
+import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
@@ -110,15 +111,21 @@ export async function update(
     holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(previousProperties, mask)
   );
   idLog.addId(physicalId);
+  // go-to-k/cdkd#8098: an update re-sending an unsettled property is confirmed (see the helper).
   return inIdLogScope(idLog, () =>
-    this.updateInIdLogScope(
-      logicalId,
-      physicalId,
-      resourceType,
-      properties,
-      previousProperties,
-      context,
-      idLog
+    confirmedUpdate(
+      this,
+      { logicalId, resourceType, physicalId, desired: properties, context, log: idLog },
+      () =>
+        this.updateInIdLogScope(
+          logicalId,
+          physicalId,
+          resourceType,
+          properties,
+          previousProperties,
+          context,
+          idLog
+        )
     )
   );
 }
@@ -138,13 +145,6 @@ export async function updateInIdLogScope(
   // Issue #2301 item 1. Ahead of EVERY call this method makes -- including
   // the `DescribeType` behind `getTopLevelWriteOnlyProperties` -- because a
   // refusal here should cost nothing and reach AWS with nothing.
-  //
-  // `context` is new on this method: `ResourceProvider.update` has taken an
-  // `UpdateContext` since issue #1732, but this provider never declared the
-  // parameter and the interface carried no region field until now. The
-  // consequence of the gap is a misapplied configuration rather than the
-  // delete path's unrecoverable destruction, which is why issue #2283 took
-  // delete first -- not because this path was safe.
   await this.assertRecordedRegionAgainstClient(
     'pre-update',
     context?.expectedRegion,

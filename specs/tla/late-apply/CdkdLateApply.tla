@@ -14,6 +14,7 @@
    tla-sync gate in .markgate.yml covers every one):
      src/provisioning/cloud-control/update.ts
      src/provisioning/cloud-control/unapplied-update.ts
+     src/provisioning/cloud-control/late-apply-settle.ts
      src/deployment/deploy-engine/update-in-place.ts
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/replay-revert.ts
@@ -79,6 +80,10 @@
        and the plan skips it before any send.
      LA-nomark-prefix.cfg (no MarkUnsettled): nothing names P, so neither the
        re-send nor the gate is reached.
+     LA-confirm-prefix.cfg (no Confirm; found by the integ on the first fix):
+       the forward write is pending, the revert's handler reads the old value,
+       writes nothing, and the rollback reports the resource restored; the
+       forward value lands after it.
 
    Assumptions:
      A1  One property: a member path stands for its top-level key (the
@@ -86,11 +91,14 @@
      A2  AWS applies accepted writes in order and eventually; a later write
          supersedes a pending one.  No out-of-band change.
      A3  The revert never fails; a failed rollback is out of scope.
+     A5  Every accepted write lands within the confirmation's stable window
+         (60 s; measured 13-43 s), and within its bound once no new write
+         follows.  A write that lands later still is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
          unapplied member (update.ts:694) instead of keeping it. *)
 EXTENDS Naturals
 
-CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate
+CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u]
@@ -101,23 +109,39 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal>>
 \* ------------------------------------------------- one Cloud Control update
 \* <<visible', pending', record'>> of an update of desired d from record r
 \* (unsettled names u) over AWS state <<vis, pend>>, the read-back lagging or
-\* not.
+\* not.  cdkd sends when its previous side differs from d or P is unsettled;
+\* the handler then applies the patch to ITS OWN read (vis, which lags a
+\* pending write too) and writes only when that changes something.
 Update(d, r, u, lagged, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
       sends == (Resend /\ u) \/ settled # d
-      vis1 == IF sends /\ ~lagged THEN d ELSE vis
-      pend1 == IF sends /\ lagged THEN d ELSE IF sends THEN None ELSE pend
+      writes == sends /\ vis # d                          \* the handler's no-op
+      vis1 == IF writes /\ ~lagged THEN d ELSE vis
+      pend1 == IF writes /\ lagged THEN d ELSE IF writes THEN None ELSE pend
       read == vis1                                       \* the read-back
       flagged == sends /\ read = settled /\ read # d
       val1 == IF flagged THEN settled ELSE d
       uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d)
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
-\* The plan's verdict on the completed op, then the revert.
-Revert(prev, cur, lagged, vis, pend) ==
+\* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:69;
+\* update.ts:116): reads until P has shown d for a window longer than any
+\* landing (A5), re-sending after a landing.  It either ends with d held and
+\* nothing pending, or fails at its bound: the update throws and the record
+\* keeps P unsettled.  <<visible', pending', record', succeeded>>.
+CUpdate(d, r, u, lagged, ok, vis, pend) ==
+  LET up == Update(d, r, u, lagged, vis, pend) IN
+  IF ~(Confirm /\ Resend /\ u) THEN <<up[1], up[2], up[3], TRUE>>
+  ELSE IF ok THEN <<d, None, Rec(d, FALSE), TRUE>>
+  ELSE <<up[1], up[2], [r EXCEPT !.uns = TRUE], FALSE>>
+
+\* The plan's verdict on the completed op, then the revert:
+\* <<visible', pending', record', restored>>.
+Revert(prev, cur, lagged, ok, vis, pend) ==
   IF cur.val = prev.val /\ (~ClassifyGate \/ ~cur.uns)
-  THEN <<vis, pend, prev>>                                \* skip-already-done
-  ELSE Update(prev.val, cur, cur.uns \/ prev.uns, lagged, vis, pend)
+  THEN <<vis, pend, prev, TRUE>>                          \* skip-already-done
+  ELSE CUpdate(prev.val, cur, cur.uns \/ prev.uns, lagged, ok, vis, pend)
 
 \* ------------------------------------------------- spec
 Init ==
@@ -129,23 +153,29 @@ Init ==
   /\ rbGoal = None
 
 \* Also after `--no-rollback`: a redeploy supersedes that journal segment.
-Deploy(t, out, lag1, lag2) ==
+\* R's own confirmed update failing fails the deploy with R's record kept
+\* (its failed op is `--revert-failed`'s, outside the model).  A failed
+\* automatic rollback keeps its journal: `cdkd rollback` may follow.
+Deploy(t, out, lag1, lag2, ok1, ok2) ==
   /\ n < MaxDeploys
   /\ n' = n + 1
   /\ (t # rec.val \/ rec.uns)
-  /\ LET fwd == Update(t, rec, rec.uns, lag1, visible, pending)
-         after == IF out = "failRb" THEN Revert(rec, fwd[3], lag2, fwd[1], fwd[2]) ELSE fwd
+  /\ LET fwd == CUpdate(t, rec, rec.uns, lag1, ok1, visible, pending)
+         rv == Revert(rec, fwd[3], lag2, ok2, fwd[1], fwd[2])
+         rb == fwd[4] /\ out = "failRb"
+         after == IF rb THEN rv ELSE <<fwd[1], fwd[2], fwd[3], FALSE>>
+         restored == rb /\ rv[4]
      IN /\ visible' = after[1] /\ pending' = after[2] /\ rec' = after[3]
-        /\ phase' = IF out = "failNoRb" THEN "noRb" ELSE "idle"
-        /\ seg' = IF out = "failNoRb" THEN rec ELSE seg
-        /\ rbGoal' = IF out = "failRb" THEN rec.val ELSE None
+        /\ phase' = IF fwd[4] /\ (out = "failNoRb" \/ (rb /\ ~restored)) THEN "noRb" ELSE "idle"
+        /\ seg' = IF fwd[4] /\ out # "ok" THEN rec ELSE seg
+        /\ rbGoal' = IF restored THEN rec.val ELSE None
 
-ManualRollback(lagged) ==
+ManualRollback(lagged, ok) ==
   /\ phase = "noRb"
-  /\ LET rv == Revert(seg, rec, lagged, visible, pending) IN
+  /\ LET rv == Revert(seg, rec, lagged, ok, visible, pending) IN
      /\ visible' = rv[1] /\ pending' = rv[2] /\ rec' = rv[3]
-  /\ phase' = "idle"
-  /\ rbGoal' = seg.val
+     /\ phase' = IF rv[4] THEN "idle" ELSE "noRb"
+     /\ rbGoal' = IF rv[4] THEN seg.val ELSE None
   /\ UNCHANGED <<seg, n>>
 
 Land ==
@@ -155,9 +185,9 @@ Land ==
   /\ UNCHANGED <<rec, phase, seg, n, rbGoal>>
 
 Next ==
-  \/ \E t \in Vals, out \in {"ok", "failRb", "failNoRb"}, l1, l2 \in BOOLEAN :
-       Deploy(t, out, l1, l2)
-  \/ \E l \in BOOLEAN : ManualRollback(l)
+  \/ \E t \in Vals, out \in {"ok", "failRb", "failNoRb"}, l1, l2, k1, k2 \in BOOLEAN :
+       Deploy(t, out, l1, l2, k1, k2)
+  \/ \E l, ok \in BOOLEAN : ManualRollback(l, ok)
   \/ Land
 
 Spec == Init /\ [][Next]_vars

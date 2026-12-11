@@ -203,6 +203,18 @@ export function resender(
   };
 }
 
+/**
+ * go-to-k/cdkd#8098: does the read model's `live` value show `desired`, under
+ * the detector's normalization and cut to the members both declare? A value
+ * the read model omits, or a stand-in on either side, cannot be judged and
+ * counts as shown.
+ */
+export function showsDesired(desired: unknown, live: unknown): boolean {
+  if (desired === undefined || live === undefined) return true;
+  if (holdsStandIn(desired) || holdsStandIn(live)) return true;
+  return normalized(cut(desired, desired, live)) === normalized(cut(live, desired, live));
+}
+
 /** A secret reference or a mask: the read model never shows what was sent. */
 function holdsStandIn(value: unknown): boolean {
   return valueMentionsDynamicReference(value) || mentionsMaskedIdSegment(value);
