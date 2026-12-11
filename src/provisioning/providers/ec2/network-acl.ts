@@ -1,3 +1,4 @@
+import { coerceCfnBoolean, configBooleanRefusal } from '../../config-shape.js';
 import {
   CreateNetworkAclCommand,
   DeleteNetworkAclCommand,
@@ -197,7 +198,17 @@ export function createNetworkAclEntryPreflight(
   const ruleNumber = properties['RuleNumber'] as number;
   const protocol = properties['Protocol'] as number;
   const ruleAction = properties['RuleAction'] as string;
-  const egress = (properties['Egress'] as boolean) ?? false;
+  // go-to-k/cdkd#8016: read as CloudFormation reads it (`'True'` is `true`);
+  // a value that is no boolean is refused, never defaulted to an ingress rule.
+  const egressRefusal = configBooleanRefusal(properties, 'Egress', resourceType);
+  if (egressRefusal !== undefined) {
+    throw new ProvisioningError(
+      `${egressRefusal}. The entry ${logicalId} was not created.`,
+      resourceType,
+      logicalId
+    );
+  }
+  const egress = coerceCfnBoolean(properties['Egress']) ?? false;
 
   if (!networkAclId || ruleNumber === undefined || protocol === undefined || !ruleAction) {
     throw new ProvisioningError(
@@ -369,7 +380,9 @@ export async function updateNetworkAclEntry(
   // rather than rewriting some other rule number in place.
   const networkAclId = properties['NetworkAclId'];
   const ruleNumber = properties['RuleNumber'];
-  const egress = properties['Egress'] ?? false;
+  // go-to-k/cdkd#8016: `'True'` names the same entry as `true`; an unreadable
+  // value names no entry, so it is refused below.
+  const egress = coerceCfnBoolean(properties['Egress'] ?? false);
   const parts = physicalId.split('|');
   if (parts.length !== 3) {
     throw new ProvisioningError(
@@ -384,6 +397,7 @@ export async function updateNetworkAclEntry(
     ruleNumber === undefined ||
     parts[0] !== networkAclId ||
     parts[1] !== String(ruleNumber) ||
+    egress === undefined ||
     parts[2] !== String(egress)
   ) {
     throw new ResourceUpdateNotSupportedError(

@@ -254,6 +254,16 @@ export interface CoerceOptions {
    * value whose type changed under it.
    */
   readonly skipKeys?: ReadonlySet<string>;
+  /**
+   * go-to-k/cdkd#8016: within a {@link skipKeys} key, a BOOLEAN leaf this
+   * predicate does not claim as secret text is still converted (`'True'` ->
+   * `true`), as CloudFormation converts it. Only the leaves that may hold a
+   * secret are left as resolved: retyping a leaf that holds no secret hides
+   * nothing from a redaction or an echo matcher keyed on the secret's text,
+   * and leaving it a string sends it to a provider that may not read it.
+   * Absent: a skipped key is left whole, as before.
+   */
+  readonly secretLeaf?: (value: unknown) => boolean;
   /** The type's tree; defaults to the generated table's. Tests pass their own. */
   readonly tree?: ScalarTypeTree;
   /**
@@ -367,12 +377,14 @@ export async function coerceSchemaScalars(
     node: ScalarTypeTree | KindCode,
     path: string,
     schemaPath: string,
-    source: unknown
+    source: unknown,
+    booleansOnly = false
   ): unknown => {
     if (typeof node === 'string') {
       if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
         return value;
       }
+      if (booleansOnly && (node !== 'b' || options.secretLeaf?.(value) !== false)) return value;
       if (typeof value === 'string' && value.includes('{{resolve:')) return value;
       if (exempt?.has(schemaPath)) return value;
       const text = numberParameterTextAt(source, parameterText);
@@ -405,7 +417,8 @@ export async function coerceSchemaScalars(
           items,
           `${path}[${i}]`,
           `${schemaPath}[]`,
-          sourceAt(source, i, conditions, value.length)
+          sourceAt(source, i, conditions, value.length),
+          booleansOnly
         );
         if (next !== element) (out ??= [...value])[i] = next;
       });
@@ -420,7 +433,7 @@ export async function coerceSchemaScalars(
     }
     const record = value as Record<string, unknown>;
     if (isIntrinsic(record)) return value;
-    return walkMembers(record, node, path, schemaPath, source);
+    return walkMembers(record, node, path, schemaPath, source, undefined, booleansOnly);
   };
 
   const walkMembers = (
@@ -429,7 +442,8 @@ export async function coerceSchemaScalars(
     path: string,
     schemaPath: string,
     source: unknown,
-    skip?: ReadonlySet<string>
+    skip?: ReadonlySet<string>,
+    booleansOnly = false
   ): Record<string, unknown> => {
     let out: Record<string, unknown> | undefined;
     for (const key of Object.keys(record)) {
@@ -437,8 +451,11 @@ export async function coerceSchemaScalars(
       // A key a secret may have served is left EXACTLY as resolved, even a
       // `Number` parameter's text: the `NoEcho` echo matchers (import's
       // positional pass, the deploy's attribute readback) compare the resolved
-      // value itself, and a re-typed one would stop matching its echo.
-      if (skip?.has(key)) continue;
+      // value itself, and a re-typed one would stop matching its echo. Only
+      // its boolean leaves that hold no secret are converted
+      // (`secretLeaf`, go-to-k/cdkd#8016).
+      const skipped = skip?.has(key) === true;
+      if (skipped && options.secretLeaf === undefined) continue;
       const before = record[key];
       const child = node[key]!;
       const next = visit(
@@ -446,7 +463,8 @@ export async function coerceSchemaScalars(
         child,
         path ? `${path}.${key}` : key,
         schemaPath ? `${schemaPath}.${key}` : key,
-        sourceAt(source, key, conditions)
+        sourceAt(source, key, conditions),
+        booleansOnly || skipped
       );
       if (next !== before) (out ??= { ...record })[key] = next;
     }

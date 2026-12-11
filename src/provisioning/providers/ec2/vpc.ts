@@ -20,7 +20,13 @@ import {
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
-import { coerceCfnInteger, configIntegerRefusal, configStringRefusal } from '../../config-shape.js';
+import {
+  coerceCfnBoolean,
+  coerceCfnInteger,
+  configBooleanRefusal,
+  configIntegerRefusal,
+  configStringRefusal,
+} from '../../config-shape.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { replayedSendWindow } from '../ambiguous-create.js';
@@ -146,6 +152,23 @@ export function buildVpcEncryptionControl(
 // ─── AWS::EC2::VPC ────────────────────────────────────────────────
 
 /**
+ * go-to-k/cdkd#8016: why `EnableDnsHostnames` / `EnableDnsSupport` cannot be
+ * read, or `undefined`. Both are read through `coerceCfnBoolean` (CloudFormation
+ * reads `'True'` as `true`); the old exact-case reader turned `'True'` into
+ * "leave the default" and `'yes'` into `false`, so a value it cannot read is
+ * refused rather than guessed.
+ */
+function vpcDnsBooleanRefusal(
+  properties: Record<string, unknown>,
+  resourceType: string
+): string | undefined {
+  return (
+    configBooleanRefusal(properties, 'EnableDnsHostnames', resourceType) ??
+    configBooleanRefusal(properties, 'EnableDnsSupport', resourceType)
+  );
+}
+
+/**
  * `createVpc`'s pre-flight: every check it makes on the bag before any AWS
  * call, and the reads the create then uses. It makes no call, so a
  * destroy-then-create replacement runs it before deleting the old VPC
@@ -165,6 +188,16 @@ export function createVpcPreflight(
 } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const dnsRefusal = vpcDnsBooleanRefusal(properties, resourceType);
+  if (dnsRefusal !== undefined) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `${dnsRefusal}. The VPC ${logicalId} was not created.`,
+        resourceType,
+        logicalId
+      )
+    );
+  }
 
   // go-to-k/cdkd#5633: the primary CIDR is either declared or allocated from
   // an IPAM pool (`Ipv4IpamPoolId`, with an optional `Ipv4NetmaskLength`);
@@ -285,10 +318,8 @@ export async function createVpc(
     let defaultNetworkAclId: string | undefined;
     try {
       // Apply DNS settings
-      if (
-        properties['EnableDnsHostnames'] === true ||
-        properties['EnableDnsHostnames'] === 'true'
-      ) {
+      // `coerceCfnBoolean`: the reading `createVpcPreflight` accepts (#8016).
+      if (coerceCfnBoolean(properties['EnableDnsHostnames']) === true) {
         await this.ec2Client.send(
           new ModifyVpcAttributeCommand({
             VpcId: vpcId,
@@ -297,7 +328,7 @@ export async function createVpc(
         );
       }
 
-      if (properties['EnableDnsSupport'] === false || properties['EnableDnsSupport'] === 'false') {
+      if (coerceCfnBoolean(properties['EnableDnsSupport']) === false) {
         await this.ec2Client.send(
           new ModifyVpcAttributeCommand({
             VpcId: vpcId,
@@ -414,6 +445,24 @@ export async function updateVpc(
   this.logger.debug(`Updating VPC ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+  // go-to-k/cdkd#8016: a DNS attribute it cannot read is refused before any
+  // call; a state replay, whose record the user cannot edit, warns and leaves
+  // that attribute as it is (`asBool` below reads it as unset).
+  const dnsRefusal = vpcDnsBooleanRefusal(properties, resourceType);
+  if (dnsRefusal !== undefined) {
+    if (context?.replayingState === true || context?.desiredFromAwsReadback === true) {
+      this.logger.warn(safeMsg`${dnsRefusal}. The rollback leaves the live value as it is.`);
+    } else {
+      throw markNonRetryable(
+        new ProvisioningError(
+          `${dnsRefusal}. The VPC ${logicalId} was not updated.`,
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      );
+    }
+  }
 
   try {
     // InstanceTenancy (go-to-k/cdkd#5449; CloudFormation measured on a
@@ -455,12 +504,11 @@ export async function updateVpc(
       );
     }
 
-    // Coerce CFn-string-or-bool ("true" | true) into a real boolean so the
-    // diff below treats `"true"` and `true` as the same value.
-    const asBool = (v: unknown): boolean | undefined => {
-      if (v === undefined) return undefined;
-      return v === true || v === 'true';
-    };
+    // Coerce CFn-string-or-bool (`"True"` | true) into a real boolean so the
+    // diff below treats every spelling CloudFormation accepts as the same
+    // value (`coerceCfnBoolean`, go-to-k/cdkd#8016); an unreadable value was
+    // refused or warned about above and reads as unset.
+    const asBool = coerceCfnBoolean;
 
     // Update DNS settings — diff-based so a no-op round-trip
     // (`update(state, state)` from `cdkd drift --revert`) produces zero

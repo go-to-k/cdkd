@@ -8,7 +8,7 @@ import {
   buildScalarRefusalLine,
   scalarRefusalError,
 } from '../../provisioning/schema-scalar-coerce.js';
-import { convertScalars, numberParameterText } from '../scalar-coerce.js';
+import { convertReplayedScalars, convertScalars, numberParameterText } from '../scalar-coerce.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 
 /**
@@ -84,4 +84,24 @@ export async function coerceResolvedProperties(
     );
   }
   return properties;
+}
+
+/**
+ * go-to-k/cdkd#8016: the deploy update's PREVIOUS bag as the provider is
+ * handed it, in its schema's scalar types like the desired side (a record an
+ * older cdkd wrote as the template spelled it, `'True'`, otherwise reaches a
+ * provider reading only `true`). Never refused: the record is what AWS was
+ * sent. Only the provider's copy; every other reader keeps the record.
+ */
+export async function previousAsSent(
+  engine: DeployEngine,
+  resourceType: string,
+  previous: Record<string, unknown>,
+  recordedSecretValues: RecordedSecretValues | undefined
+): Promise<Record<string, unknown>> {
+  return convertReplayedScalars(
+    resourceType,
+    previous,
+    deploySecretCorpora(engine, recordedSecretValues)
+  );
 }

@@ -46,6 +46,7 @@ import type { EC2Provider } from '../ec2-provider.js';
 import {
   creditSpecificationRefusal,
   enaSrdSpecificationRefusal,
+  networkInterfaceBooleansRefusal,
 } from './instance-update-guards.js';
 
 /**
@@ -150,23 +151,6 @@ export function buildBlockDeviceMappings(
     }
     return result;
   });
-}
-
-/**
- * Coerce a CFn boolean-ish value (`true` | `false` | `"true"` | `"false"`)
- * into a real boolean, or `undefined` when the property is absent. CFn
- * templates can carry either the JSON boolean or its string form depending
- * on how the value was produced (a literal vs an intrinsic-resolved value),
- * so the wire boundary must normalize both. Returns `undefined` for absent
- * props so the field is omitted from the SDK input (AWS keeps its default)
- * rather than being forced to `false`.
- */
-export function coerceBool(this: EC2Provider, value: unknown): boolean | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === 'boolean') return value;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  return undefined;
 }
 
 /**
@@ -281,9 +265,9 @@ export function buildNetworkInterfaces(
       DeviceIndex: this.coerceNumber(ni['DeviceIndex']),
       SubnetId: (ni['SubnetId'] as string) ?? undefined,
       Groups: (ni['GroupSet'] as string[]) ?? undefined,
-      AssociatePublicIpAddress: this.coerceBool(ni['AssociatePublicIpAddress']),
-      AssociateCarrierIpAddress: this.coerceBool(ni['AssociateCarrierIpAddress']),
-      DeleteOnTermination: this.coerceBool(ni['DeleteOnTermination']),
+      AssociatePublicIpAddress: coerceCfnBoolean(ni['AssociatePublicIpAddress']),
+      AssociateCarrierIpAddress: coerceCfnBoolean(ni['AssociateCarrierIpAddress']),
+      DeleteOnTermination: coerceCfnBoolean(ni['DeleteOnTermination']),
       Description: (ni['Description'] as string) ?? undefined,
       NetworkInterfaceId: (ni['NetworkInterfaceId'] as string) ?? undefined,
       PrivateIpAddress: (ni['PrivateIpAddress'] as string) ?? undefined,
@@ -295,7 +279,7 @@ export function buildNetworkInterfaces(
         : undefined,
       PrivateIpAddresses: Array.isArray(ni['PrivateIpAddresses'])
         ? (ni['PrivateIpAddresses'] as Array<Record<string, unknown>>).map((a) => ({
-            Primary: this.coerceBool(a?.['Primary']),
+            Primary: coerceCfnBoolean(a?.['Primary']),
             PrivateIpAddress: (a?.['PrivateIpAddress'] as string) ?? undefined,
           }))
         : undefined,
@@ -466,7 +450,12 @@ export function buildLaunchOnlyInstanceOptions(
     // go-to-k/cdkd#7946: monitoring and ENA Express values the launch would
     // otherwise drop (CloudFormation fails both, measured).
     configBooleanRefusal(properties, 'Monitoring', resourceType) ??
-    enaSrdSpecificationRefusal(properties['NetworkInterfaces'], resourceType);
+    enaSrdSpecificationRefusal(properties['NetworkInterfaces'], resourceType) ??
+    // go-to-k/cdkd#8016: termination protection, EBS optimization and the
+    // network-interface flags the launch would otherwise drop.
+    configBooleanRefusal(properties, 'DisableApiTermination', resourceType) ??
+    configBooleanRefusal(properties, 'EbsOptimized', resourceType) ??
+    networkInterfaceBooleansRefusal(properties['NetworkInterfaces'], resourceType);
   if (refusal !== undefined) {
     throw markNonRetryable(
       new ProvisioningError(
@@ -526,7 +515,6 @@ export function buildLaunchOnlyInstanceOptions(
 /** The {@link EC2Provider} methods this module defines. */
 export const instanceBuildMethods = {
   buildBlockDeviceMappings,
-  coerceBool,
   buildRunInstancesMonitoring,
   buildMetadataOptions,
   buildPlacement,

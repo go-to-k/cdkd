@@ -99,7 +99,8 @@ export async function updateWithRollbackRetry(
     args[1],
     resourceType,
     removal.properties,
-    previous,
+    // go-to-k/cdkd#8016: the previous side converted as the desired side is.
+    await convertReplayedScalars(resourceType, previous, [secrets, logOnlyNeedles]),
     { ...context, ...removal.context },
   ];
   // An injected reset is sent, never recorded: the record keeps the template.

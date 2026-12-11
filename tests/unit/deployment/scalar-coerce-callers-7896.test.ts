@@ -138,6 +138,71 @@ describe('every bag sent to a provider is converted through the one helper (go-t
     );
   });
 
+  // go-to-k/cdkd#8016: the PREVIOUS bag too. A record an older cdkd wrote as
+  // the template spelled it (`'True'`) reached providers reading only `true`.
+  // Every `update(...)` call's fifth argument is, or is declared from, an
+  // awaited conversion; a spread is followed to its array literal.
+  it('every provider update call hands it a converted previous bag (go-to-k/cdkd#8016)', () => {
+    const CONVERTERS = new Set(['convertReplayedScalars', 'previousAsSent']);
+    const unconverted: string[] = [];
+    let seen = 0;
+    for (const { file, text } of files) {
+      if (file.startsWith('provisioning/providers/') || file.startsWith('provisioning/cloud-control/')) {
+        continue;
+      }
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+      const declared = new Map<string, ts.Expression>();
+      const collect = (node: ts.Node): void => {
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+          declared.set(node.name.text, node.initializer);
+        }
+        ts.forEachChild(node, collect);
+      };
+      collect(source);
+      const unwrap = (e: ts.Expression): ts.Expression => {
+        let x = e;
+        while (ts.isAwaitExpression(x) || ts.isParenthesizedExpression(x)) x = x.expression;
+        return x;
+      };
+      const converted = (e: ts.Expression | undefined, depth = 0): boolean => {
+        if (e === undefined || depth > 3) return false;
+        const x = unwrap(e);
+        if (ts.isIdentifier(x)) return converted(declared.get(x.text), depth + 1);
+        return (
+          ts.isCallExpression(x) && ts.isIdentifier(x.expression) && CONVERTERS.has(x.expression.text)
+        );
+      };
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'update'
+        ) {
+          let previous: ts.Expression | undefined;
+          const [first] = node.arguments;
+          if (node.arguments.length >= 5) previous = node.arguments[4];
+          else if (first !== undefined && ts.isSpreadElement(first) && ts.isIdentifier(first.expression)) {
+            const array = declared.get(first.expression.text);
+            if (array !== undefined && ts.isArrayLiteralExpression(array)) previous = array.elements[4];
+          } else {
+            ts.forEachChild(node, visit);
+            return;
+          }
+          seen++;
+          if (!converted(previous)) {
+            const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+            unconverted.push(`${file}:${line + 1}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+    // Floor: the deploy's update, the rollback retry's two, drift --revert's.
+    expect(seen).toBe(4);
+    expect(unconverted).toEqual([]);
+  });
+
   it('each site classified as converting calls the helper in the file it names', () => {
     for (const [site, { route }] of Object.entries(PROVIDER_CALL_SITES)) {
       if (typeof route !== 'object' || !('converts' in route)) continue;

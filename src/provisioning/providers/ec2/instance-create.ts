@@ -241,8 +241,8 @@ export async function createInstance(
             //  - Monitoring.Enabled: detailed CloudWatch monitoring.
             //  - EbsOptimized: dedicated EBS throughput.
             //  - CreditSpecification.CpuCredits: T-family burstable mode.
-            DisableApiTermination: this.coerceBool(properties['DisableApiTermination']),
-            EbsOptimized: this.coerceBool(properties['EbsOptimized']),
+            DisableApiTermination: coerceCfnBoolean(properties['DisableApiTermination']),
+            EbsOptimized: coerceCfnBoolean(properties['EbsOptimized']),
             Monitoring: this.buildRunInstancesMonitoring(properties),
             MetadataOptions: this.buildMetadataOptions(properties),
             CreditSpecification: this.buildCreditSpecification(properties),
