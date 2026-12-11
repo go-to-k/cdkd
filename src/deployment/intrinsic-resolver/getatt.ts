@@ -97,24 +97,29 @@ export { referencesMatchPhysicalId, reresolveRecordedReferences } from './getatt
  * launch-time address after the instance's create (go-to-k/cdkd#8028).
  */
 export function isAlwaysLiveAttribute(resourceType: string, attributeName: string): boolean {
-  if (resourceType === 'AWS::ElasticLoadBalancingV2::TargetGroup')
-    return attributeName === 'LoadBalancerArns';
-  if (resourceType === 'AWS::EC2::VPC')
-    return attributeName === 'Ipv6CidrBlocks' || attributeName === 'CidrBlockAssociations';
-  if (resourceType === 'AWS::Route53::HostedZone')
-    return attributeName === HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE;
-  // go-to-k/cdkd#8028: an EIPAssociation, or an EIP with `InstanceId`,
-  // replaces the instance's public address after its create.
-  if (resourceType === 'AWS::EC2::Instance')
-    return attributeName === 'PublicIp' || attributeName === 'PublicDnsName';
-  if (resourceType !== 'AWS::EC2::Subnet') return false;
-  return (
-    attributeName === 'Ipv6CidrBlocks' ||
-    attributeName === 'NetworkAclAssociationId' ||
-    attributeName === 'BlockPublicAccessStates' ||
-    attributeName.startsWith('BlockPublicAccessStates.')
+  if (!Object.hasOwn(ALWAYS_LIVE_ATTRIBUTES, resourceType)) return false;
+  return ALWAYS_LIVE_ATTRIBUTES[resourceType]!.some((entry) =>
+    entry.endsWith('.*')
+      ? attributeName === entry.slice(0, -2) || attributeName.startsWith(entry.slice(0, -1))
+      : attributeName === entry
   );
 }
+
+/**
+ * The {@link isAlwaysLiveAttribute} population, per type; `Name.*` is `Name`
+ * and every dotted member of it. Declared so a fence can walk it: every entry
+ * decides which other resources move it (go-to-k/cdkd#8032,
+ * `analyzer/diff-calculator/sibling-moved-attrs.ts`).
+ */
+export const ALWAYS_LIVE_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'AWS::ElasticLoadBalancingV2::TargetGroup': ['LoadBalancerArns'],
+  'AWS::EC2::VPC': ['Ipv6CidrBlocks', 'CidrBlockAssociations'],
+  'AWS::Route53::HostedZone': [HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE],
+  // go-to-k/cdkd#8028: an EIPAssociation, or an EIP with `InstanceId`,
+  // replaces the instance's public address after its create.
+  'AWS::EC2::Instance': ['PublicIp', 'PublicDnsName'],
+  'AWS::EC2::Subnet': ['Ipv6CidrBlocks', 'NetworkAclAssociationId', 'BlockPublicAccessStates.*'],
+});
 
 /**
  * Resolve Fn::GetAtt intrinsic function

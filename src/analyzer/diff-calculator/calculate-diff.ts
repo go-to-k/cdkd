@@ -812,7 +812,7 @@ export async function calculateDiff(
     rawGetAttRefs,
     freshParameters,
     forcedReplacements,
-    siblingMovedOwners(changes, desiredTemplate, currentState)
+    siblingMovedOwners(desiredTemplate, currentState)
   );
   // The replacement CEILING of a read-derived create-only leaf (#4701's
   // `isPlainReferenceTo` for the write-only exclusion), as a replacement

@@ -1,7 +1,7 @@
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { PropertyChange, ResourceChange, StackState } from '../../types/state.js';
-import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
 import type { DiffCalculator } from '../diff-calculator.js';
+import { TemplateParser } from '../template-parser.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type SyntheticCreateOnly, markNewValueKnownAfterDeploy, siblingsOf } from './shared.js';
 
@@ -18,22 +18,16 @@ export interface SiblingMover {
    */
   readonly paths: readonly string[];
   /**
-   * How a template value at a path names its target: a `Ref` of it, or a
-   * `Fn::GetAtt` of one of these attributes (the target's identifier). A
-   * recorded value names it by the target's physical id.
-   */
-  readonly namedByGetAtt: readonly string[];
-  /**
    * The mover names a resource the OWNER names at this path, not the owner
    * itself: an Elastic IP associated with the network interface an instance
    * attaches, an exclusion of the subnet's VPC.
    */
   readonly viaOwnerPath?: string;
   /**
-   * Top-level mover properties whose in-place change moves the attribute, or
-   * `'any'`. A create, a delete and a replacement always do.
+   * Top-level mover properties whose in-place change moves the attribute. A
+   * create, a delete and a replacement always do; a `Tags` edit never does.
    */
-  readonly movingProperties: ReadonlySet<string> | 'any';
+  readonly movingProperties: ReadonlySet<string>;
   /** The mover moves the attribute only when its properties satisfy this. */
   readonly applies?: (properties: Readonly<Record<string, unknown>>) => boolean;
 }
@@ -51,31 +45,48 @@ const TARGET_GROUP_PATHS = (actions: string): readonly string[] => [
   `${actions}.*.ForwardConfig.TargetGroups.*.TargetGroupArn`,
 ];
 
+const EIP_ASSOCIATION_KEYS = new Set([
+  'AllocationId',
+  'EIP',
+  'InstanceId',
+  'NetworkInterfaceId',
+  'PrivateIpAddress',
+]);
 const EIP_ASSOCIATION: SiblingMover = {
   moverType: 'AWS::EC2::EIPAssociation',
   paths: ['InstanceId'],
-  namedByGetAtt: ['InstanceId'],
-  movingProperties: 'any',
+  movingProperties: EIP_ASSOCIATION_KEYS,
 };
+/**
+ * By a network interface the instance launches with. An interface attached by
+ * an `AWS::EC2::NetworkInterfaceAttachment` is deliberately not followed: it
+ * is always a secondary one (the primary is fixed at launch), and the
+ * instance's `PublicIp` / `PublicDnsName` are its primary interface's.
+ */
 const EIP_ASSOCIATION_BY_ENI: SiblingMover = {
   moverType: 'AWS::EC2::EIPAssociation',
   paths: ['NetworkInterfaceId'],
-  namedByGetAtt: ['Id'],
   viaOwnerPath: 'NetworkInterfaces.*.NetworkInterfaceId',
-  movingProperties: 'any',
+  movingProperties: EIP_ASSOCIATION_KEYS,
 };
 const EIP_WITH_INSTANCE: SiblingMover = {
   moverType: 'AWS::EC2::EIP',
   paths: ['InstanceId'],
-  namedByGetAtt: ['InstanceId'],
   movingProperties: new Set(['InstanceId']),
 };
 const VPC_CIDR_BLOCK: SiblingMover = {
   moverType: 'AWS::EC2::VPCCidrBlock',
   paths: ['VpcId'],
-  namedByGetAtt: ['VpcId'],
-  movingProperties: 'any',
+  movingProperties: new Set([
+    'VpcId',
+    'CidrBlock',
+    'Ipv4IpamPoolId',
+    'Ipv4NetmaskLength',
+    ...IPV6_VPC_CIDR_KEYS,
+    'Ipv6CidrBlockNetworkBorderGroup',
+  ]),
 };
+const BPA_EXCLUSION_KEYS = new Set(['InternetGatewayExclusionMode', 'SubnetId', 'VpcId']);
 
 const rows = (
   byAttr: Record<string, readonly SiblingMover[]>
@@ -108,13 +119,11 @@ export const SIBLING_MOVED_ATTRS: Readonly<
       {
         moverType: 'AWS::ElasticLoadBalancingV2::Listener',
         paths: TARGET_GROUP_PATHS('DefaultActions'),
-        namedByGetAtt: ['TargetGroupArn'],
         movingProperties: new Set(['DefaultActions']),
       },
       {
         moverType: 'AWS::ElasticLoadBalancingV2::ListenerRule',
         paths: TARGET_GROUP_PATHS('Actions'),
-        namedByGetAtt: ['TargetGroupArn'],
         movingProperties: new Set(['Actions']),
       },
     ],
@@ -142,8 +151,12 @@ export const SIBLING_MOVED_ATTRS: Readonly<
       {
         moverType: 'AWS::EC2::SubnetCidrBlock',
         paths: ['SubnetId'],
-        namedByGetAtt: ['SubnetId'],
-        movingProperties: 'any',
+        movingProperties: new Set([
+          'SubnetId',
+          'Ipv6CidrBlock',
+          'Ipv6IpamPoolId',
+          'Ipv6NetmaskLength',
+        ]),
       },
     ],
     // Replacing the association answers a new id; deleting it falls back to
@@ -152,8 +165,7 @@ export const SIBLING_MOVED_ATTRS: Readonly<
       {
         moverType: 'AWS::EC2::SubnetNetworkAclAssociation',
         paths: ['SubnetId'],
-        namedByGetAtt: ['SubnetId'],
-        movingProperties: 'any',
+        movingProperties: new Set(['SubnetId', 'NetworkAclId']),
       },
     ],
     // An exclusion of the subnet or its VPC, and the region's block mode.
@@ -161,21 +173,18 @@ export const SIBLING_MOVED_ATTRS: Readonly<
       {
         moverType: 'AWS::EC2::VPCBlockPublicAccessExclusion',
         paths: ['SubnetId'],
-        namedByGetAtt: ['SubnetId'],
-        movingProperties: 'any',
+        movingProperties: BPA_EXCLUSION_KEYS,
       },
       {
         moverType: 'AWS::EC2::VPCBlockPublicAccessExclusion',
         paths: ['VpcId'],
-        namedByGetAtt: ['VpcId'],
         viaOwnerPath: 'VpcId',
-        movingProperties: 'any',
+        movingProperties: BPA_EXCLUSION_KEYS,
       },
       {
         moverType: 'AWS::EC2::VPCBlockPublicAccessOptions',
         paths: [],
-        namedByGetAtt: [],
-        movingProperties: 'any',
+        movingProperties: new Set(['InternetGatewayBlockMode']),
       },
     ],
   }),
@@ -240,35 +249,29 @@ function valuesAt(root: unknown, path: string): unknown[] {
   return current;
 }
 
+const referenceParser = new TemplateParser();
+
 /**
- * The names a value gives its target: `L:<logicalId>` for a template `Ref` /
- * identifier `Fn::GetAtt`, plus that resource's recorded physical id, and
- * `P:<id>` for a literal or recorded string.
+ * The names a value gives its target, over-matching on purpose (the promotion
+ * is speculative): `L:<id>` for every resource it references by any intrinsic
+ * (`Ref`, `Fn::GetAtt`, inside `Fn::If` / `Fn::Select` / `Fn::Join` /
+ * `Fn::Sub`, ...) plus that resource's recorded physical id, and `P:<s>` for
+ * every string leaf (a literal, or a recorded physical id).
  */
-function namesOf(value: unknown, namedByGetAtt: readonly string[], state: StackState): string[] {
-  if (typeof value === 'string') return [`P:${value}`];
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
-  const obj = value as Record<string, unknown>;
-  if (Object.keys(obj).length !== 1) return [];
-  let id: string | undefined;
-  if (typeof obj['Ref'] === 'string') {
-    id = obj['Ref'];
-  } else if ('Fn::GetAtt' in obj) {
-    const ga = obj['Fn::GetAtt'];
-    let target: { logicalId: string; attributeName: string } | undefined;
-    if (Array.isArray(ga) && typeof ga[0] === 'string' && typeof ga[1] === 'string') {
-      target = { logicalId: ga[0], attributeName: ga[1] };
-    } else if (typeof ga === 'string') {
-      target = splitGetAttStringForm(ga);
-    }
-    if (target && namedByGetAtt.includes(target.attributeName)) id = target.logicalId;
+function namesOf(value: unknown, state: StackState): string[] {
+  const names: string[] = [];
+  const strings = (v: unknown): void => {
+    if (typeof v === 'string') names.push(`P:${v}`);
+    else if (v !== null && typeof v === 'object') Object.values(v).forEach(strings);
+  };
+  strings(value);
+  for (const id of referenceParser.extractReferences(value)) {
+    names.push(`L:${id}`);
+    const physicalId = Object.hasOwn(state.resources, id)
+      ? state.resources[id]?.physicalId
+      : undefined;
+    if (typeof physicalId === 'string' && physicalId !== '') names.push(`P:${physicalId}`);
   }
-  if (id === undefined) return [];
-  const names = [`L:${id}`];
-  const physicalId = Object.hasOwn(state.resources, id)
-    ? state.resources[id]?.physicalId
-    : undefined;
-  if (typeof physicalId === 'string' && physicalId !== '') names.push(`P:${physicalId}`);
   return names;
 }
 
@@ -284,33 +287,50 @@ function changeMoves(change: ResourceChange, mover: SiblingMover): boolean {
   if (change.changeType !== 'UPDATE') return false;
   const pcs = change.propertyChanges ?? [];
   if (pcs.some((pc) => pc.requiresReplacement === true)) return true;
-  if (mover.movingProperties === 'any') return pcs.length > 0;
-  const moving = mover.movingProperties;
-  return pcs.some((pc) => typeof pc.path === 'string' && moving.has(pc.path));
+  return pcs.some((pc) => typeof pc.path === 'string' && mover.movingProperties.has(pc.path));
 }
 
 /**
  * The movers of one {@link SiblingMover} row this plan moves, with what each
  * names: the template side for a create or update, the recorded side for an
  * update or delete (an update re-pointing the mover moves both targets).
+ *
+ * With `changes` `'every'`, every resource of the mover type in the template
+ * or the state, whatever its change: the owners a LATER promotion pass may
+ * still move (a mover promoted by a replaced resource it reads).
  */
 function movingMoversOf(
   mover: SiblingMover,
-  changes: ReadonlyMap<string, ResourceChange>,
+  changes: ReadonlyMap<string, ResourceChange> | 'every',
   desiredTemplate: CloudFormationTemplate,
   state: StackState
 ): MovingMover[] {
+  const candidates: [string, boolean, boolean][] = [];
+  if (changes === 'every') {
+    const ids = new Set<string>();
+    for (const [id, resource] of Object.entries(desiredTemplate.Resources)) {
+      if (resource.Type === mover.moverType) ids.add(id);
+    }
+    for (const [id, resource] of Object.entries(state.resources)) {
+      if (resource.resourceType === mover.moverType) ids.add(id);
+    }
+    for (const id of ids) candidates.push([id, true, true]);
+  } else {
+    for (const [logicalId, change] of changes) {
+      if (change.resourceType !== mover.moverType || !changeMoves(change, mover)) continue;
+      candidates.push([logicalId, change.changeType !== 'DELETE', change.changeType !== 'CREATE']);
+    }
+  }
   const out: MovingMover[] = [];
-  for (const [logicalId, change] of changes) {
-    if (change.resourceType !== mover.moverType || !changeMoves(change, mover)) continue;
+  for (const [logicalId, desiredSide, recordedSide] of candidates) {
     const sides: Readonly<Record<string, unknown>>[] = [];
-    if (change.changeType !== 'DELETE') {
+    if (desiredSide) {
       const props = Object.hasOwn(desiredTemplate.Resources, logicalId)
         ? desiredTemplate.Resources[logicalId]?.Properties
         : undefined;
       if (props) sides.push(props);
     }
-    if (change.changeType !== 'CREATE') {
+    if (recordedSide) {
       const props = Object.hasOwn(state.resources, logicalId)
         ? state.resources[logicalId]?.properties
         : undefined;
@@ -326,7 +346,7 @@ function movingMoversOf(
     for (const props of applying) {
       for (const path of mover.paths) {
         for (const value of valuesAt(props, path)) {
-          for (const name of namesOf(value, mover.namedByGetAtt, state)) names.add(name);
+          for (const name of namesOf(value, state)) names.add(name);
         }
       }
     }
@@ -358,7 +378,7 @@ function ownerNames(
   for (const props of sides) {
     if (!props) continue;
     for (const value of valuesAt(props, mover.viaOwnerPath)) {
-      for (const name of namesOf(value, mover.namedByGetAtt, state)) names.add(name);
+      for (const name of namesOf(value, state)) names.add(name);
     }
   }
   return names;
@@ -369,7 +389,7 @@ function ownerNames(
  * Memoized per mover row for one pass over `changes`.
  */
 function siblingMoveOracle(
-  changes: ReadonlyMap<string, ResourceChange>,
+  changes: ReadonlyMap<string, ResourceChange> | 'every',
   desiredTemplate: CloudFormationTemplate,
   state: StackState
 ): (ownerId: string, movers: readonly SiblingMover[]) => boolean {
@@ -469,14 +489,16 @@ export function promoteSiblingMovedAttributeDependents(
 
 /**
  * The owners whose sibling-moved attributes this plan may move, to seed the
- * create-only load of their readers (`loadSyntheticCreateOnlyPaths`).
+ * create-only load of their readers (`loadSyntheticCreateOnlyPaths`). Every
+ * owner a mover in the template or the state names, whatever the mover's
+ * change: the load runs once, before the promotion passes, and a pass may
+ * promote a mover later (an association reading a replaced Elastic IP).
  */
 export function siblingMovedOwners(
-  changes: ReadonlyMap<string, ResourceChange>,
   desiredTemplate: CloudFormationTemplate,
   state: StackState
 ): string[] {
-  const movesOwner = siblingMoveOracle(changes, desiredTemplate, state);
+  const movesOwner = siblingMoveOracle('every', desiredTemplate, state);
   return Object.entries(desiredTemplate.Resources)
     .filter(
       ([ownerId, resource]) =>
