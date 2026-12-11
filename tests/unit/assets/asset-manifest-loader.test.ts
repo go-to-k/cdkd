@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import {
   AssetManifestLoader,
   getDockerImageBySourceHash,
-  isCfnTemplateAssetPath,
+  isTemplateCdkdDeploysItself,
+  stackTemplateFileBeside,
 } from '../../../src/assets/asset-manifest-loader.js';
 import type { AssetManifest, DockerImageAsset, FileAsset } from '../../../src/types/assets.js';
 
@@ -93,13 +94,39 @@ describe('getDockerImageBySourceHash', () => {
   });
 });
 
-describe('isCfnTemplateAssetPath', () => {
-  it('matches top-level and nested CloudFormation template asset paths only', () => {
-    expect(isCfnTemplateAssetPath('MyStack.template.json')).toBe(true);
-    expect(isCfnTemplateAssetPath('MyStack.MyNested.nested.template.json')).toBe(true);
-    // A legitimate user `.json` file asset is NOT a template.
-    expect(isCfnTemplateAssetPath('asset.57e7c7fe.json')).toBe(false);
-    expect(isCfnTemplateAssetPath('asset.handler/index.js')).toBe(false);
+describe('isTemplateCdkdDeploysItself (go-to-k/cdkd#8027)', () => {
+  const M = '/out/MyStack.assets.json';
+  it('excludes the stack template beside its manifest and nested templates', () => {
+    expect(isTemplateCdkdDeploysItself('MyStack.template.json', M)).toBe(true);
+    expect(isTemplateCdkdDeploysItself('./MyStack.template.json', M)).toBe(true);
+    expect(isTemplateCdkdDeploysItself('MyStack.MyNested.nested.template.json', M)).toBe(true);
+  });
+
+  it('publishes a product template, another stack template, and plain files', () => {
+    expect(isTemplateCdkdDeploysItself('MyStackPsA1B2C3D4.product.template.json', M)).toBe(false);
+    expect(isTemplateCdkdDeploysItself('MyStack.MyStack.v1.product.template.json', M)).toBe(false);
+    expect(isTemplateCdkdDeploysItself('Other.template.json', M)).toBe(false);
+    expect(isTemplateCdkdDeploysItself('asset.57e7c7fe.json', M)).toBe(false);
+    expect(isTemplateCdkdDeploysItself('asset.handler/index.js', M)).toBe(false);
+  });
+
+  it('derives a dotted artifact id from the manifest, not from a name shape', () => {
+    expect(stackTemplateFileBeside('/out/assembly-S/My.Stack.assets.json')).toBe(
+      'My.Stack.template.json'
+    );
+    expect(isTemplateCdkdDeploysItself('My.Stack.template.json', '/out/My.Stack.assets.json')).toBe(
+      true
+    );
+    expect(isTemplateCdkdDeploysItself('Stack.template.json', '/out/My.Stack.assets.json')).toBe(
+      false
+    );
+  });
+
+  it('excludes only nested templates without a manifest path or a non-CDK manifest name', () => {
+    expect(isTemplateCdkdDeploysItself('MyStack.template.json', undefined)).toBe(false);
+    expect(isTemplateCdkdDeploysItself('X.nested.template.json', undefined)).toBe(true);
+    expect(stackTemplateFileBeside('/out/manifest.json')).toBeUndefined();
+    expect(stackTemplateFileBeside('/out/.assets.json')).toBeUndefined();
   });
 });
 
@@ -118,15 +145,18 @@ describe('getFileAssets', () => {
       files: {
         tmpl: fileAsset('MyStack.template.json'),
         nested: fileAsset('MyStack.MyNested.nested.template.json'),
+        // A Service Catalog ProductStack template — Service Catalog reads it
+        // from the bucket, so it MUST be published (go-to-k/cdkd#8027).
+        product: fileAsset('MyStackPsA1B2C3D4.product.template.json'),
         // A Step Functions DefinitionS3Location ASL document — MUST be published.
         asl: fileAsset('asset.aslhash.json'),
         lambda: fileAsset('asset.lambda/index.js'),
       },
     };
 
-    const result = loader.getFileAssets(manifest);
+    const result = loader.getFileAssets(manifest, '/out/MyStack.assets.json');
 
-    expect(new Set(result.keys())).toEqual(new Set(['asl', 'lambda']));
+    expect(new Set(result.keys())).toEqual(new Set(['asl', 'lambda', 'product']));
     expect(result.has('tmpl')).toBe(false);
     expect(result.has('nested')).toBe(false);
   });

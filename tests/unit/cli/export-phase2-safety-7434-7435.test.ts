@@ -546,6 +546,31 @@ describe('publishAssetsForExport (go-to-k/cdkd#7435)', () => {
     ).rejects.toThrow(/Refusing to export 'Serverless'[\s\S]*ExpiredToken[\s\S]*'Site\/Asset1'/);
   });
 
+  it('publishes a Service Catalog product template but not the stack template (go-to-k/cdkd#8027)', async () => {
+    const tmpl = (path: string, objectKey: string) => ({
+      displayName: path,
+      source: { path, packaging: 'file' },
+      destinations: {
+        d: { bucketName: 'cdk-hnb659fds-assets-${AWS::AccountId}-${AWS::Region}', objectKey },
+      },
+    });
+    const { path } = manifest({
+      t: tmpl('Serverless.template.json', 't.json'),
+      p: tmpl('ServerlessPsA1B2C3D4.product.template.json', 'p.json'),
+    });
+    const publisher = fakePublisher();
+    const assertBucketOwner = vi.fn(async () => {});
+    const n = await publishAssetsForExport(stackWith(path), {
+      region: 'us-east-1',
+      accountId: async () => '123456789012',
+      publisher,
+      assertBucketOwner,
+    });
+    expect(n).toBe(1);
+    expect(assertBucketOwner).toHaveBeenCalledTimes(1);
+    expect(publisher.addAssetsToGraph).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['no stack (--template)', () => undefined],
     ['no asset manifest', () => stackWith(undefined)],

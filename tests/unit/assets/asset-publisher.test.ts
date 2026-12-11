@@ -184,6 +184,18 @@ describe('AssetPublisher', () => {
             },
           },
         },
+        // A Service Catalog ProductStack template: Service Catalog reads it
+        // from the bucket, so it MUST be published (go-to-k/cdkd#8027).
+        'product-template-hash': {
+          displayName: 'ProductTemplate',
+          source: { path: 'MyStackPsA1B2C3D4.product.template.json', packaging: 'file' },
+          destinations: {
+            current: {
+              bucketName: 'cdk-assets-bucket',
+              objectKey: 'product.json',
+            },
+          },
+        },
         // A legitimate user `.json` file asset (e.g. a Step Functions
         // DefinitionS3Location ASL document). It is NOT a template, so it MUST
         // be published — a plain `.json` exclusion would wrongly drop it.
@@ -212,17 +224,20 @@ describe('AssetPublisher', () => {
 
     vi.mocked(readFileSync).mockReturnValue(JSON.stringify(manifest));
 
-    await publisher.publishFromManifest('/tmp/cdk.out/manifest.json', {
+    await publisher.publishFromManifest('/tmp/cdk.out/MyStack.assets.json', {
       accountId: '123456789012',
       region: 'us-east-1',
     });
 
-    // The two `.template.json` assets are skipped; the ASL `.json` asset AND
-    // the lambda zip are published.
-    expect(mockFilePublish).toHaveBeenCalledTimes(2);
+    // The stack's own template (beside `MyStack.assets.json`) and the nested
+    // one are skipped; the product template, the ASL `.json` asset AND the
+    // lambda zip are published.
+    expect(mockFilePublish).toHaveBeenCalledTimes(3);
+    
     const publishedHashes = mockFilePublish.mock.calls.map((c) => c[0]);
     expect(publishedHashes).toContain('lambda-hash');
     expect(publishedHashes).toContain('asl-hash');
+    expect(publishedHashes).toContain('product-template-hash');
     expect(publishedHashes).not.toContain('template-hash');
     expect(publishedHashes).not.toContain('nested-template-hash');
   });

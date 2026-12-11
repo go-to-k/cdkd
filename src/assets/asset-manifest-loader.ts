@@ -1,5 +1,5 @@
 import { readFile } from 'fs/promises';
-import { basename, dirname, isAbsolute, resolve } from 'path';
+import { basename, dirname, isAbsolute, normalize, resolve } from 'path';
 import type { AssetManifest, DockerImageAsset, FileAsset } from '../types/assets.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 import {
@@ -206,22 +206,55 @@ export function resolveFileAssetSourcePath(
   return resolved.path;
 }
 
+const ASSET_MANIFEST_SUFFIX = '.assets.json';
+
 /**
- * Whether a file asset's `source.path` is a CloudFormation template asset
- * (the stack template `<Stack>.template.json` or a nested-stack template
- * `<Stack>.<Nested>.nested.template.json`). cdkd deploys templates itself and
- * never needs them in the bootstrap bucket, so they are the ONLY file assets
- * excluded from publishing.
- *
- * `.template.json` is the reliable discriminator: a plain `.json` exclusion is
- * WRONG because a legitimate user file asset can be a `.json` file (e.g. a Step
- * Functions `DefinitionS3Location` ASL document, or an app config) whose source
- * path is `asset.<hash>.json` — those MUST be published. Shared by both file-
- * asset-selection sites ({@link AssetManifestLoader.getFileAssets} and
- * `AssetPublisher.addAssetsToGraph`) so they cannot drift.
+ * The stack's own template file a stack asset manifest implies: `aws-cdk-lib`
+ * names both after the stack's artifact id (`<id>.assets.json` beside
+ * `<id>.template.json`). `undefined` for a manifest not named that way. The
+ * id may itself contain `.` (CDK keeps `.` when it sanitizes), so the name is
+ * DERIVED from the manifest, never recognized by a dot-free shape.
  */
-export function isCfnTemplateAssetPath(sourcePath: string): boolean {
-  return sourcePath.endsWith('.template.json');
+export function stackTemplateFileBeside(manifestPath: string): string | undefined {
+  const name = basename(manifestPath);
+  if (!name.endsWith(ASSET_MANIFEST_SUFFIX) || name === ASSET_MANIFEST_SUFFIX) return undefined;
+  return `${name.slice(0, -ASSET_MANIFEST_SUFFIX.length)}.template.json`;
+}
+
+/**
+ * Whether a file asset is a template cdkd deploys ITSELF, so it is never
+ * published: the stack's own template ({@link stackTemplateFileBeside} of the
+ * manifest holding it) and a `NestedStack` template (`*.nested.template.json`,
+ * which `NestedStackProvider` reads from the assembly). EVERY other file asset
+ * is published — a Service Catalog `ProductStack` template
+ * (`*.product.template.json`) is read by Service Catalog from the bucket
+ * (go-to-k/cdkd#8027), a Step Functions ASL document is a plain `.json`
+ * (PR #884). An unknown kind therefore costs one extra upload, never a dropped
+ * asset and a failed deploy.
+ *
+ * `manifestPath` is the manifest's own path; `undefined` (an in-memory
+ * `LegacyStackSynthesizer` manifest, which lists no stack template) excludes
+ * only nested templates. Shared by every file-asset-selection site through
+ * {@link publishableFileAssetEntries}, so they cannot drift.
+ */
+export function isTemplateCdkdDeploysItself(
+  sourcePath: string,
+  manifestPath: string | undefined
+): boolean {
+  if (sourcePath.endsWith('.nested.template.json')) return true;
+  if (manifestPath === undefined) return false;
+  const own = stackTemplateFileBeside(manifestPath);
+  return own !== undefined && normalize(sourcePath) === own;
+}
+
+/** The manifest's file assets minus {@link isTemplateCdkdDeploysItself}, as `[hash, asset]`. */
+export function publishableFileAssetEntries(
+  manifest: AssetManifest,
+  manifestPath: string | undefined
+): Array<[string, FileAsset]> {
+  return Object.entries(manifest.files ?? {}).filter(
+    ([, asset]) => !isTemplateCdkdDeploysItself(asset.source.path, manifestPath)
+  );
 }
 
 /**
@@ -347,27 +380,15 @@ export class AssetManifestLoader {
   }
 
   /**
-   * Get file assets from manifest (excludes CloudFormation templates)
+   * Get file assets from manifest, minus the templates cdkd deploys itself
+   * ({@link isTemplateCdkdDeploysItself}).
    *
    * @param manifest Asset manifest
+   * @param manifestPath The manifest's own path, which names the stack's template
    * @returns Map of asset hash to file asset
    */
-  getFileAssets(manifest: AssetManifest): Map<string, FileAsset> {
-    const fileAssets = new Map<string, FileAsset>();
-
-    for (const [assetHash, asset] of Object.entries(manifest.files)) {
-      // Skip ONLY CloudFormation template assets (cdkd deploys templates
-      // itself). A plain `.json` exclusion would wrongly drop legitimate user
-      // `.json` file assets (e.g. a Step Functions DefinitionS3Location ASL
-      // document) — see isCfnTemplateAssetPath.
-      if (isCfnTemplateAssetPath(asset.source.path)) {
-        this.logger.debug(`Skipping CloudFormation template asset: ${asset.displayName}`);
-        continue;
-      }
-
-      fileAssets.set(assetHash, asset);
-    }
-
+  getFileAssets(manifest: AssetManifest, manifestPath: string | undefined): Map<string, FileAsset> {
+    const fileAssets = new Map(publishableFileAssetEntries(manifest, manifestPath));
     this.logger.debug(`Found ${fileAssets.size} file assets (excluding templates)`);
     return fileAssets;
   }

@@ -444,7 +444,7 @@ export async function loadAgentCoreAssetContext(args: {
       manifestDir
     );
     if (!manifest) return undefined;
-    const fileAssets = assetLoader.getFileAssets(manifest);
+    const fileAssets = assetLoader.getFileAssets(manifest, cdkdRecord?.assetManifestPath);
     const asset = fileAssets.get(resolved.codeArtifact.codeAssetHash);
     if (!asset) return undefined;
     // Bound by the app outdir, not the manifest directory: a Stage's assets

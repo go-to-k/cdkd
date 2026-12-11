@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { isCfnTemplateAssetPath, parseAssetManifestBody } from './asset-manifest-loader.js';
+import { parseAssetManifestBody, publishableFileAssetEntries } from './asset-manifest-loader.js';
 import { FileAssetPublisher } from './file-asset-publisher.js';
 import { DockerAssetPublisher } from './docker-asset-publisher.js';
 import { refuseDockerAssetUnderAwsEmulator } from './docker-asset-emulator-refusal.js';
@@ -134,7 +134,7 @@ export class AssetPublisher {
     const content = readFileSync(manifestPath, 'utf-8');
     const manifest = parseAssetManifestBody(content, manifestPath);
     const cdkOutputDir = manifestPath.replace(/\/[^/]+$/, '');
-    return this.addManifestToGraph(graph, manifest, { ...options, cdkOutputDir });
+    return this.addManifestToGraph(graph, manifest, { ...options, cdkOutputDir, manifestPath });
   }
 
   /**
@@ -154,6 +154,11 @@ export class AssetPublisher {
       redirect?: AssetRedirectMap;
       /** The directory `source.path` / `source.directory` resolve against. */
       cdkOutputDir: string;
+      /**
+       * The manifest's own file, which names the stack's template
+       * (`isTemplateCdkdDeploysItself`); absent for an in-memory manifest.
+       */
+      manifestPath?: string;
       /** See {@link addAssetsToGraph}; defaults to `cdkOutputDir`. */
       assetOutdir?: string;
       /**
@@ -182,18 +187,16 @@ export class AssetPublisher {
     const nodeIds: string[] = [];
 
     // File assets: single publish node
-    // Exclude ONLY the CloudFormation template asset(s) — cdkd deploys
-    // templates itself. Shared predicate with AssetManifestLoader.getFileAssets
-    // so the two file-asset-selection sites cannot drift (see
-    // isCfnTemplateAssetPath for why `.template.json`, not a plain `.json`).
+    // Exclude ONLY the templates cdkd deploys itself (the stack's own and
+    // nested ones); every other file asset, a Service Catalog product template
+    // included, is published (go-to-k/cdkd#8027). Shared with every other
+    // file-asset-selection site through `publishableFileAssetEntries`.
     // In cdkd-assets mode (issue #1002 PR 2), each asset's destinations are
     // redirected through the §6 mapping table before the node is built — the
     // same table the template rewrite consumes, so the two cannot diverge.
-    const fileAssets = Object.entries(manifest.files || {})
-      .filter(([, asset]) => !isCfnTemplateAssetPath(asset.source.path))
-      .map(
-        ([hash, asset]) => [hash, redirect ? redirectFileAsset(asset, redirect) : asset] as const
-      );
+    const fileAssets = publishableFileAssetEntries(manifest, options.manifestPath).map(
+      ([hash, asset]) => [hash, redirect ? redirectFileAsset(asset, redirect) : asset] as const
+    );
     for (const [hash, asset] of fileAssets) {
       // The DESTINATION half of go-to-k/cdkd#3497, judged AFTER the redirect so
       // a cdkd-managed target is silent. Warn, never refuse: a custom
