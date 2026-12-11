@@ -60,6 +60,7 @@ cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-nested-create-only-update	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7799 empty-key retry
 cc-patch-absent-key	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7799 empty-key retry
+cc-patch-read-back-paths	2026-12-11T13:24:05Z	PASS	70	verify.sh	rc ok, orph clean; #8046/#8048 PR #8051 1639cde4f
 cc-protection-flip	2026-12-11T03:03:40Z	PASS	556	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -235,7 +236,7 @@ eventbridge-archive	2026-12-03T15:38:23Z	PASS	205	verify.sh	PR #7650 sha 0a50908
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-12-09T03:23:13Z	PASS	321	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbus-policy	2026-12-11T01:01:50Z	PASS	195	verify.sh	rc ok, orph clean; #8019 07f4601d5
+eventbus-policy	2026-12-11T13:24:05Z	PASS	200	verify.sh	rc ok, orph clean; PR #8051 1639cde4f
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
 export	2026-12-11T07:01:12Z	PASS	897	verify.sh	rc ok, orph clean, #8039 PR #8043
 export-common-shapes	2026-12-01T03:32:21Z	PASS	331	verify.sh	rc ok, orph clean; #7467

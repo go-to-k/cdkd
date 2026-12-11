@@ -22,7 +22,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: region unset or empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal. Physical ids are mostly region-shared NAMES.
 
-- **config-shape.ts** - Shape guards for CFn config blocks, which otherwise substitute a default (often the OPPOSITE of the intent) for a malformed container (#1471). **A guard behind a TRUTHINESS gate is skipped by a FALSY malformed container: the gate must be `!= null`.** `onUnusable` (warn + default) is for UPDATE-path sites ONLY, since a rollback replays `update()` with a STATE record as the desired bag.
+- **config-shape.ts** - Shape guards for CFn config blocks, which otherwise substitute a default for a malformed container (#1471). **A guard behind a TRUTHINESS gate is skipped by a FALSY malformed container: the gate must be `!= null`.** `onUnusable` (warn + default) is for UPDATE-path sites ONLY, since a rollback replays `update()` with a STATE record as the desired bag.
 
 - **attribute-map.ts** - `definedAttributes(entries)` DROPS every `undefined` / `null`, as **an attribute cdkd could not read back must be ABSENT**: a recorded `''` shadows the live-read arms forever. An empty string AWS ITSELF reported is KEPT. A LEAF (#3077).
 
@@ -99,9 +99,9 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **cloud-control/write-only-delete-parameters.ts** - A write-only property that is a parameter of the service's DELETE never reaches the CC handler (#7514, #5875): one verdict per snapshot candidate (a derived test fails on a missing one); a `forwarded` row's direct delete runs only when the record declares it, waits until gone, and answers `use-cloud-control` when a live read shows it does not apply (the RDS replica row must never skip a snapshot the handler would take, #7515).
 - **ipam-pool-cidr-release.ts** - CC `IPAMPoolCidr` delete refused (allocations): waits out own-account same-region DELETED VPCs/subnets, re-sends (#5975).
 
-- **guardduty-detector-patch.ts** (#4910), **apigwv2-body-import-patch.ts** (#5260), **elbv2-listener-rule-patch.ts** (#6663), **rds-option-group-patch.ts** (#7238), **cc-read-back-{empty-keys,default-paths,exclusive-keys}.ts** (#6569, #6676, #6818) - CC patch fixes; the last three read only a listed type live. Unlisted: **cc-model-validation-empty-key-retry.ts** (#7799), on refusal.
+- **guardduty-detector-patch.ts** (#4910), **apigwv2-body-import-patch.ts** (#5260), **elbv2-listener-rule-patch.ts** (#6663), **rds-option-group-patch.ts** (#7238), **cc-read-back-{empty-keys,default-paths,exclusive-keys}.ts**, **cc-declared-read-only-paths.ts** (#6569, #6676, #6818, #8048) - CC patch fixes; the cc-read-back ones read only a listed type live. Unlisted: **cc-model-validation-empty-key-retry.ts** (#7799), on refusal.
 
-- **lambda-late-log-delivery.ts** - An invoked function's late log delivery re-creates its log group (#7272): `invokeLambda` opens a 15 s window for `/aws/lambda/<name>`, a deleted function carries it to its `LoggingConfig.LogGroup`, and that group's delete re-deletes a Lambda-shaped re-creation (no retention, no KMS) inside it. No window, no wait and no account lookup. Process-wide, keyed by account + region + name. A LEAF.
+- **lambda-late-log-delivery.ts** - An invoked function's late log delivery re-creates its log group (#7272): `invokeLambda` opens a 15 s window for `/aws/lambda/<name>`, a deleted function carries it to its `LoggingConfig.LogGroup`, and that group's delete re-deletes a Lambda-shaped re-creation inside it. No window, no wait and no account lookup. Process-wide, keyed by account + region + name. A LEAF.
 
 - **delete-gone-wait.ts** - The wait after an accepted delete whose resource holds its NAME while deleting (Kinesis, Firehose, DynamoDB, RDS proxy, Step Functions; #3872, #7420). A cap, Ctrl-C or unreadable status warns and RETURNS; only a caller-named TERMINAL status (Firehose `DELETING_FAILED`) throws (marked abandoned, record kept).
 

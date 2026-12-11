@@ -226,10 +226,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::AppSync::FunctionConfiguration',
-    probe: 'Description (UpdateFunction)',
-    result: 'clean',
-    issue: 7213,
-    measured: '2026-11-29',
+    probe: 'Description beside CodeS3Location / Request|ResponseMappingTemplateS3Location (UpdateFunction)',
+    result: 'refuses',
+    fix: 'cc-read-back-exclusive-keys',
+    issue: 8046,
+    measured: '2026-12-11',
+    note: 'read-back Code / mapping template sent beside the declared *S3Location',
   },
   {
     type: 'AWS::AppSync::SourceApiAssociation',
@@ -1077,10 +1079,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::Events::EventBusPolicy',
-    probe: 'Statement.Action (PutPermission)',
-    result: 'clean',
-    issue: 7213,
-    measured: '2026-11-29',
+    probe: 'Condition removal in the Action/Principal/Condition form (PutPermission)',
+    result: 'refuses',
+    fix: 'cc-read-back-exclusive-keys',
+    issue: 8046,
+    measured: '2026-12-11',
+    note: 'read-back Statement sent beside the declared Action / Principal / Condition',
   },
   {
     type: 'AWS::GlobalAccelerator::Accelerator',

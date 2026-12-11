@@ -81,6 +81,7 @@ import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { switchLakeFormationOffServiceLinkedRole } from './lakeformation-role-switch.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
+import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 
 /**
  * Update a resource using Cloud Control API
@@ -232,6 +233,13 @@ export async function updateInIdLogScope(
         wasReplaced: false,
         ...sentNothing,
       };
+    }
+    // go-to-k/cdkd#8048: a declared read-only value leaves both sides, as
+    // CloudFormation ignores it; see the helper. One cached DescribeType per type.
+    const declaredReadOnly = await getReadOnlyPropertyPaths(resourceType);
+    if (dropDeclaredReadOnlyPaths([cleanPreviousProperties, cleanProperties], declaredReadOnly)) {
+      patch = this.patchGenerator.generatePatch(cleanPreviousProperties, cleanProperties);
+      if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
     // Issue #809: Cloud Control applies the patch read-modify-write, and
