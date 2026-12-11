@@ -23,7 +23,7 @@
               its length, 4); a Ctrl-C during that wait ends it
      Not re-sent here: a NotStabilized refusal (create.ts:458's next line):
               delete() spends the resource's shared re-send budget on it, so
-              the two schedules never nest (handler-settle.ts:127).
+              the two schedules never nest (handler-settle.ts:133).
      Warn     create.ts:464 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"
 
