@@ -11971,6 +11971,7 @@
         "bench-sdk",
         "budgets",
         "cc-getatt-readback",
+        "cc-late-apply-rollback",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -12131,6 +12132,10 @@
         ],
         "cc-getatt-readback": [
           "l2"
+        ],
+        "cc-late-apply-rollback": [
+          "l1",
+          "literal"
         ],
         "cc-to-sdk-reroute-cloudfront-distribution": [
           "l1"

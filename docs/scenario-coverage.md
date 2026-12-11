@@ -176,6 +176,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-ec2-volume-iops`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-ec2-volume-iops/)
 - [`cc-final-snapshot-handlers`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-final-snapshot-handlers/)
 - [`cc-glue-catalog-encryption`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-glue-catalog-encryption/)
+- [`cc-late-apply-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-late-apply-rollback/)
 - [`cc-nested-create-only-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-nested-create-only-update/)
 - [`cc-patch-absent-key`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-patch-absent-key/)
 - [`cc-patch-read-back-paths`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-patch-read-back-paths/)
