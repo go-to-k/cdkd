@@ -28,6 +28,7 @@
  * sort on the same members.
  */
 import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
+import { hasPlainPrototype } from '../utils/own-keys.js';
 
 /** One measured filled default inside a list element. */
 interface FilledElementDefault {
@@ -127,6 +128,9 @@ function declaresPath(properties: unknown, path: readonly string[], index = 0): 
   return declaresPath(properties[segment], path, index + 1);
 }
 
+/** A plain object (a non-plain one, a `Date`, is left by identity, #3121). */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return (
+    typeof value === 'object' && value !== null && !Array.isArray(value) && hasPlainPrototype(value)
+  );
 }
