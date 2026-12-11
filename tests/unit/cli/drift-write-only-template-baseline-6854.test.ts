@@ -87,6 +87,10 @@ const writeOnly = vi.hoisted(() => ({
 vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   tryGetTopLevelWriteOnlyProperties: writeOnly.top,
+  // Detect takes the snapshot-backed variant; the live one is drift --revert's (#8015).
+  tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async () => {
+    throw new Error('drift detect called the live-only write-only lookup');
+  }),
   getSettledWriteOnlyPropertyPaths: writeOnly.paths,
 }));
 

@@ -52,7 +52,7 @@ import {
 import {
   getSnapshotTopLevelWriteOnlyProperties,
   isWriteOnlyEmulatorRegistryMissType,
-  tryGetTopLevelWriteOnlyProperties,
+  tryGetLiveTopLevelWriteOnlyProperties,
 } from '../../../provisioning/write-only-properties.js';
 import { reportAwsEmulatorRegistryMiss } from '../../../provisioning/describe-type.js';
 import { REVERT_RECREATE_REMEDY } from '../../../provisioning/revert-no-replace.js';
@@ -156,10 +156,11 @@ export async function runRevert(
         let lookup = byType.get(o.resourceType);
         if (!lookup) {
           // go-to-k/cdkd#7240: a failed lookup is asked once more (a fresh
-          // throttle-retry budget), then answered from the snapshot.
+          // throttle-retry budget), then answered from the snapshot. The live
+          // variant, so the retry and the warning below see the failure.
           lookup = runWithStackAwsClients(scope.clients, async () => {
-            const first = await tryGetTopLevelWriteOnlyProperties(o.resourceType);
-            const names = first ?? (await tryGetTopLevelWriteOnlyProperties(o.resourceType));
+            const first = await tryGetLiveTopLevelWriteOnlyProperties(o.resourceType);
+            const names = first ?? (await tryGetLiveTopLevelWriteOnlyProperties(o.resourceType));
             // An emulator registry miss is no failure: the update reads it as
             // "none" too, and no permission would help (#6249).
             if (names === undefined && isWriteOnlyEmulatorRegistryMissType(o.resourceType)) {

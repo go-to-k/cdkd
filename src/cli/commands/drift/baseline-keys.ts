@@ -697,7 +697,8 @@ export function readOnlyUncomparedDriftPaths(
 /**
  * The schema write-only paths of `resourceType` as dotted drift paths
  * (`MasterUserPassword`, `Config.Secret`), or `undefined` when the schema
- * could not be read (go-to-k/cdkd#6854). A Cloud Control read never returns
+ * could not be read and the committed snapshot lacks the type
+ * (go-to-k/cdkd#6854, go-to-k/cdkd#8015). A Cloud Control read never returns
  * a write-only property, so on a record with no observed baseline (the
  * template's `properties` are the baseline) every declared one read as
  * removed. CloudFormation drift does not compare write-only properties
@@ -726,7 +727,7 @@ export function clearWriteOnlyDriftPathsCache(): void {
 
 async function lookUpWriteOnlyDriftPaths(resourceType: string): Promise<string[] | undefined> {
   try {
-    // Only says whether the schema was read. Its names are the CONTAINING
+    // Only says whether the schema (or the snapshot) answered. Its names are the CONTAINING
     // top-level property of every write-only pointer (`Config` for
     // `/properties/Config/Secret`), and skipping one would hide the
     // writable members beside the write-only one; the paths come from the

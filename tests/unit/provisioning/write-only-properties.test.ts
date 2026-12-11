@@ -26,6 +26,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 import {
   getTopLevelWriteOnlyProperties,
   tryGetTopLevelWriteOnlyProperties,
+  tryGetLiveTopLevelWriteOnlyProperties,
   clearWriteOnlyPropertiesCache,
   getSnapshotTopLevelWriteOnlyProperties,
   WriteOnlyLookupUnresolvedError,
@@ -127,11 +128,13 @@ describe('tryGetTopLevelWriteOnlyProperties (go-to-k/cdkd#3803)', () => {
     delete describeTypeRetryDelays.sleep;
   });
 
-  it('answers undefined (unknown) on a failed lookup, warns nothing, and caches nothing', async () => {
+  it('answers a failed lookup from the snapshot (#8015), warns nothing, and caches nothing', async () => {
     const denied = Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' });
     mockCloudFormationSend.mockRejectedValueOnce(denied).mockResolvedValueOnce({ Schema: ECS_SCHEMA });
 
-    expect(await tryGetTopLevelWriteOnlyProperties('AWS::ECS::Service')).toBeUndefined();
+    const snapshot = getSnapshotTopLevelWriteOnlyProperties('AWS::ECS::Service');
+    expect(snapshot).toBeDefined();
+    expect(await tryGetTopLevelWriteOnlyProperties('AWS::ECS::Service')).toEqual(snapshot);
     expect(mockLoggerWarn).not.toHaveBeenCalled();
     const retried = await tryGetTopLevelWriteOnlyProperties('AWS::ECS::Service');
     expect([...(retried ?? [])].sort()).toEqual(['ForceNewDeployment', 'VolumeConfigurations']);
@@ -334,9 +337,18 @@ describe('getTopLevelWriteOnlyProperties on a failed lookup (#7253)', () => {
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(2);
   });
 
-  it('tryGetTopLevelWriteOnlyProperties still answers undefined on a failure (no snapshot)', async () => {
+  it('tryGetTopLevelWriteOnlyProperties answers a failure from the snapshot too (#8015)', async () => {
+    mockCloudFormationSend.mockRejectedValue(throttlingError());
+    expect([...((await tryGetTopLevelWriteOnlyProperties('AWS::Events::Connection')) ?? [])]).toEqual([
+      'AuthParameters',
+    ]);
+    // Only a type the snapshot lacks stays unknown.
+    expect(await tryGetTopLevelWriteOnlyProperties('AWS::NoSnapshot::Type')).toBeUndefined();
+  });
+
+  it('the live-only variant answers undefined on a failure, for drift --revert to re-ask (#7240)', async () => {
     mockCloudFormationSend.mockRejectedValue(denied());
-    expect(await tryGetTopLevelWriteOnlyProperties('AWS::Events::Connection')).toBeUndefined();
+    expect(await tryGetLiveTopLevelWriteOnlyProperties('AWS::Events::Connection')).toBeUndefined();
   });
 
   it('getSettledWriteOnlyPropertyPaths and the unreadable create-only keys read the snapshot until a lookup settles', async () => {

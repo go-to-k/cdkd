@@ -382,8 +382,58 @@ describe('a write-only create-only property holding a plain reference (go-to-k/c
   });
 
   it('lists a plain Ref when the write-only list is unknown, and nothing else', async () => {
-    // DescribeType denied for every type: the create-only paths come from the
-    // committed snapshot, and the write-only list is unknown.
+    // A type no snapshot carries, whose create-only lookup succeeds and whose
+    // write-only lookup then fails: the write-only list is unknown.
+    const READER = 'AWS::Cdkd8015::Reader';
+    let readerAsked = 0;
+    clearCreateOnlyPropertiesCache();
+    clearWriteOnlyPropertiesCache();
+    const fallback = mockCloudFormationSend.getMockImplementation()!;
+    mockCloudFormationSend.mockImplementation((command: { input?: { TypeName?: string } }) => {
+      if (command.input?.TypeName === READER && ++readerAsked === 1) {
+        return Promise.resolve({
+          Schema: JSON.stringify({ createOnlyProperties: ['/properties/RestApiId'] }),
+        }) as never;
+      }
+      return Promise.reject(
+        Object.assign(new Error('not authorized to perform: cloudformation:DescribeType'), {
+          name: 'AccessDeniedException',
+          $metadata: { httpStatusCode: 403 },
+        })
+      );
+    });
+    try {
+      const readers = await findReplacedReadersOfRecreateTargets({
+        template: {
+          Resources: {
+            Api: { Type: 'AWS::ApiGateway::RestApi', Properties: { Name: 'api' } },
+            Plain: { Type: READER, Properties: { RestApiId: { Ref: 'Api' } } },
+            Built: {
+              Type: READER,
+              Properties: { RestApiId: { 'Fn::Join': ['', [{ Ref: 'Api' }]] } },
+            },
+          },
+        },
+        state: stateOf({
+          Api: record('AWS::ApiGateway::RestApi'),
+          Plain: record(READER),
+          Built: record(READER),
+        }),
+        targetIds: ['Api'],
+      });
+      expect(readerAsked).toBeGreaterThanOrEqual(2);
+      expect(readers.map((r) => [r.logicalId, r.properties])).toEqual([['Plain', ['RestApiId']]]);
+    } finally {
+      mockCloudFormationSend.mockImplementation(fallback);
+      clearCreateOnlyPropertiesCache();
+      clearWriteOnlyPropertiesCache();
+    }
+  });
+
+  it('lists a reader BUILT from the reference when DescribeType is denied: the snapshot knows it is not write-only (#8015)', async () => {
+    // DescribeType denied for every type: the create-only AND write-only
+    // answers come from the committed snapshots. On main the write-only list
+    // was unknown, so `Built` was not listed.
     clearCreateOnlyPropertiesCache();
     clearWriteOnlyPropertiesCache();
     const fallback = mockCloudFormationSend.getMockImplementation()!;
@@ -417,7 +467,10 @@ describe('a write-only create-only property holding a plain reference (go-to-k/c
         }),
         targetIds: ['Api'],
       });
-      expect(readers.map((r) => [r.logicalId, r.properties])).toEqual([['Plain', ['RestApiId']]]);
+      expect(readers.map((r) => [r.logicalId, r.properties])).toEqual([
+        ['Plain', ['RestApiId']],
+        ['Built', ['RestApiId']],
+      ]);
     } finally {
       mockCloudFormationSend.mockImplementation(fallback);
       clearCreateOnlyPropertiesCache();

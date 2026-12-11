@@ -162,10 +162,11 @@ moving would then replace the resource. The schema is read only for resource
 types a changed resource, a recreate target or a fresh parameter can reach
 through references, so an unchanged stack makes no `DescribeType` call for it.
 
-A type whose write-only list cannot be read (`DescribeType` denied; this reader
-does not take the committed write-only snapshot the Cloud Control update falls
-back to) raises a schema ceiling only for a property that is a plain reference to
-the replaced resource. Promotion is safe even when speculative: the
+When `DescribeType` fails (denied, or throttled past its retries), the
+write-only list comes from the committed write-only snapshot the Cloud Control
+update also falls back to (issue #8015). Only a type that snapshot lacks has an
+unknown list, and it raises a schema ceiling only for a property that is a
+plain reference to the replaced resource. Promotion is safe even when speculative: the
 deploy engine re-resolves the promoted resource's properties against the
 in-flight state map (which by DAG order already carries the dependency's new
 physical ID) and skips the provider call when nothing actually changed.

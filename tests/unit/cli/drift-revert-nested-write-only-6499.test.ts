@@ -100,7 +100,11 @@ vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
   getReadOnlyPropertyPaths: vi.fn(async () => ['Arn', 'SecretArn']),
 }));
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
-  tryGetTopLevelWriteOnlyProperties: vi.fn(async () => new Set(['AuthParameters'])),
+  // drift --revert must take the live variant (#7240, #8015).
+  tryGetTopLevelWriteOnlyProperties: vi.fn(async () => {
+    throw new Error('drift --revert called the snapshot-backed write-only lookup');
+  }),
+  tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async () => new Set(['AuthParameters'])),
   getTopLevelKeysHoldingUnreadableCreateOnly: vi.fn(() => new Set()),
   // An Events connection has no kept-when-omitted key (go-to-k/cdkd#7239).
   getWriteOnlyKeysKeptWhenOmittedOnRevert: vi.fn(() => new Set()),
