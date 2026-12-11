@@ -57,7 +57,13 @@ jobs:
           set -euo pipefail
           gh label create "${LABEL}" --force --color FBCA04 \
             --description "Generated: CloudFormation verdicts due for re-measurement (scripts/cfn-verdicts.ts)"
-          open="$(gh issue list --label "${LABEL}" --state open --json number --jq '.[0].number // empty')"
+          # Oldest first: the first is kept, any other labelled issue is a
+          # duplicate (one opened by hand) and is closed.
+          numbers="$(gh issue list --label "${LABEL}" --state open --limit 100 --json number --jq 'sort_by(.number) | .[].number')"
+          open="$(printf '%s\n' "${numbers}" | head -n 1)"
+          for extra in $(printf '%s\n' "${numbers}" | tail -n +2); do
+            gh issue close "${extra}" --comment "Duplicate of #${open}, which this workflow keeps up to date."
+          done
           if [ -s /tmp/body.md ]; then
             if [ -n "${open}" ]; then
               gh issue edit "${open}" --body-file /tmp/body.md

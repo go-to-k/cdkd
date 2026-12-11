@@ -21,6 +21,8 @@ import type { EC2Provider } from '../ec2-provider.js';
  * CloudFormation update ("No attributes specified", measured the same day), so
  * a forward update refuses it before any call, as `InstanceType`'s; a rollback
  * revert keeps the live value and warns.
+ *
+ * cfn-verdict: ec2-instance-ebs-optimized-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function planInstanceEbsOptimized(
   this: EC2Provider,

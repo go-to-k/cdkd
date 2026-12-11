@@ -51,7 +51,6 @@ export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new S
   // fixture can carry a `replace` row. An element member cannot be compared
   // per element either.
   'AWS::MediaLive::Channel#InputAttachments.*.InputId',
-  // cfn-verdict: replacement-evidence-safety-rule (dated in scripts/cfn-verdicts.ts, #8006)
   // Measured on #7083 (CloudFormation A/B): the handler refuses either change
   // unless the rule's Name changes too ("requires changing the safety rule
   // name"). A RuleConfig change with a new Name applied under a NEW rule ARN

@@ -195,6 +195,7 @@ export async function update(
     // removal would otherwise report success and change nothing. CloudFormation
     // fails it the same way (go-to-k/cdkd#5637). Unconditional on a replay
     // too: the block is live, and AWS has no call that removes it.
+    // cfn-verdict: lambda-capacity-provider-config-removal (dated in scripts/cfn-verdicts.ts, #8006)
     if (liveManaged && desiredCapacity === undefined) {
       throw markNonRetryable(
         new ProvisioningError(

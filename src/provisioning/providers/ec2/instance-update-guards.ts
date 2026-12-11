@@ -28,6 +28,8 @@ import { refusedBeforeApplying } from './instance-support.js';
  * property (`removedProperties` is empty; its previous side is an AWS
  * readback), so neither arm fires there. A direct call with no context falls
  * back to comparing the two bags.
+ *
+ * cfn-verdict: ec2-instance-disable-api-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function guardTerminationProtectionRemoval(
   this: EC2Provider,

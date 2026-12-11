@@ -537,6 +537,7 @@ export function planInstanceMemberUpdates(
   // changes it in place with no interruption, both ways, and FAILS an update
   // that removes it ("No attributes specified"; measured us-east-1,
   // 2026-11-04, a t3.nano), so a removal is refused as InstanceType's is.
+  // cfn-verdict: ec2-instance-shutdown-behavior-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (changed('InstanceInitiatedShutdownBehavior', (a, b) => a === b)) {
     if (properties['InstanceInitiatedShutdownBehavior'] === undefined) {
       if (context?.replayingState === true) {

@@ -11,9 +11,9 @@ Every area: [code-layout.md](code-layout.md).
 
 ## Important Files
 
-- **scripts/gen-enrichment-coverage.ts** + **docs/_generated/enrichment-coverage.{json,md}** - CC-API enrichment-coverage matrix + critic (`gen:enrichment-coverage` / `:check`). BLOCKS only on `unenriched-computed`, a gap on a pure-CC type; a readOnly `primaryIdentifier` prop is not one.
+- **scripts/gen-enrichment-coverage.ts** + **docs/_generated/enrichment-coverage.{json,md}** - CC-API enrichment-coverage matrix + critic (`gen:enrichment-coverage` / `audit:enrichment-coverage:check`). BLOCKS only on `unenriched-computed`, a gap on a pure-CC type; a readOnly `primaryIdentifier` prop is not one.
 
-- **scripts/gen-sdk-attr-coverage.ts** + **docs/_generated/sdk-attr-coverage.{json,md}** - SDK-provider ARN/URL attribute-coverage matrix + critic (`gen:sdk-attr-coverage` / `:check`) for the GetAtt-key class, an ARN recorded under a non-CFn key. Detail: [sdk-attr-coverage-critic.md](sdk-attr-coverage-critic.md).
+- **scripts/gen-sdk-attr-coverage.ts** + **docs/_generated/sdk-attr-coverage.{json,md}** - SDK-provider ARN/URL attribute-coverage matrix + critic (`gen:sdk-attr-coverage` / `audit:sdk-attr-coverage:check`) for the GetAtt-key class, an ARN recorded under a non-CFn key. Detail: [sdk-attr-coverage-critic.md](sdk-attr-coverage-critic.md).
 
 - **scripts/gen-update-wrap-coverage.ts** + **docs/_generated/update-wrap-coverage.{json,md}** - SDK-provider `update()` error-wrapping matrix + critic (`gen:update-wrap-coverage` / `audit:update-wrap-coverage:check`), BLOCKING on `gap`, `unguarded-wrap`, `unresolved-callee`. A wrapping `catch` that can capture a control-flow typed error MUST re-throw the CAUGHT BINDING, nothing else.
 
@@ -64,4 +64,4 @@ Every area: [code-layout.md](code-layout.md).
 
 - **The CI checks on GitHub artifacts** — `scripts/check-pr-title-prefix-scope.ts`, `check-pr-non-english-text.ts` (+ `scripts/non-english-allowlist.txt`), `check-gh-body-english.ts`, `check-issue-classification-labels.ts` and the shared `scripts/gh-subject.ts`, run from `.github/workflows/{pr-title-check,pr-content-checks,issue-conventions}.yml`. Their subject is a GitHub artifact, not `src/`: no `audit:*` task, no `docs/_generated` output. Full entries: [layout-ci-checks.md](layout-ci-checks.md).
 
-- **scripts/cfn-verdicts.ts** - Dated CloudFormation-verdict ledger (#8006), tied to `cfn-verdict:` markers by its test; a weekly workflow files stale rows.
+- **scripts/cfn-verdicts.ts** - Dated CloudFormation-verdict ledger (#8006); its test ties rows to `cfn-verdict:` markers.

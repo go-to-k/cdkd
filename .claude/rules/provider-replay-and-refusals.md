@@ -12,27 +12,27 @@ Also: [provider-property-fidelity.md](provider-property-fidelity.md).
 
 `CreateContext.replayingState` = the properties came from a cdkd STATE record, not the template; set ONLY by the replay's reverse-replacement arm, and `UpdateContext.replayingState` by its two revert arms. `drift --revert` sets `desiredFromAwsReadback` instead. Absent / `false` = a template-path create.
 
-A pre-flight refusal ([docs/provider-rules.md](../../docs/provider-rules.md)) MUST downgrade to a warning when it is set: the user cannot edit a state record via the template. It licenses nothing else: no dry-run, no relaxed data-safety guards or input validation. Two exceptions, stated at the refusal: AWS rejects the combination 100% of the time (issue #1975), so the replay could not succeed; or every downgrade would report SUCCESS over an unreadable resource.
+A pre-flight refusal ([docs/provider-rules.md](../../docs/provider-rules.md)) MUST downgrade to a warning when it is set (a state record cannot be edited via the template). It licenses nothing else: no dry-run, no relaxed data-safety guards or input validation. Two exceptions, stated at the refusal: AWS always rejects the combination (#1975); or every downgrade would report SUCCESS over an unreadable resource.
 
-Prefer `replayWarn(logger, context)` (`config-shape.ts`) over a hand-written refusal, and `configStringRefusal(...)` for a per-ITEM read, which SKIPs instead of defaulting onto a LIVE resource. A malformed OBJECT block reads as EMPTY, which is not always inert (S3 replication `Filter: {}` means "replicate EVERY object").
+Prefer `replayWarn(logger, context)` (`config-shape.ts`) over a hand-written refusal, and `configStringRefusal(...)` for a per-ITEM read, which SKIPs rather than default onto a LIVE resource. A provider declaring no `context` parameter still refuses on a replay. A malformed OBJECT block reads as EMPTY, which is not always inert (S3 replication `Filter: {}` means "replicate EVERY object").
 
-## "CloudFormation fails too" is no reason to fail (#8006)
+## CloudFormation failing is no reason to fail (#8006)
 
-A REMOVED property with a documented AWS default resets to it, even where CloudFormation fails the removal (#8000); a DECLARED value is never overridden. A refusal resting on a CloudFormation A/B gets a `scripts/cfn-verdicts.ts` row.
+A REMOVED property resets to its documented AWS default even where CloudFormation fails the removal, if the API sets it live without a stop, replacement or data loss; a DECLARED value is never overridden. Other failures resting on a CloudFormation A/B get a dated `scripts/cfn-verdicts.ts` row.
 
 ## Update-path downgrades
 
-The create downgrade does not apply: a CREATE DEFAULT would land on a LIVE resource. Choose per site — keep the PREVIOUS value, SKIP the block, SUPPRESS the diff, or WARN and keep pre-refusal behavior where a throw would strand a half-applied change. Record whatever is kept or narrowed via `effectiveProperties`, or it becomes the next deploy's previous side and permanent phantom drift. Split on ABSENCE, not usability: an ABSENT recorded previous DROPS the key, a present-but-unusable one records the LIVE reading. A state-borne PREVIOUS side downgrades UNCONDITIONALLY.
+No create downgrade: a CREATE DEFAULT would land on a LIVE resource. Per site: keep the PREVIOUS value, SKIP the block, SUPPRESS the diff, or WARN and keep pre-refusal behavior where a throw would strand a half-applied change. Record what is kept or narrowed via `effectiveProperties`, or it becomes the next previous side: permanent phantom drift. Split on ABSENCE, not usability: an ABSENT recorded previous DROPS the key, a present-but-unusable one records the LIVE reading. A state-borne PREVIOUS side downgrades UNCONDITIONALLY.
 
 ## Baselines from the live read
 
-Junk state from a warn-and-continue update becomes the next update's previous side, so seed the baseline from the provider's live read whenever the recorded previous is present-but-unusable. Do not seed an ABSENT previous blindly — gate on the DESIRED side DECLARING the property: omitted, both sides normalize to the type default and consulting AWS manufactures a change; declared, comparing against the type default suppresses a real flip. Where a live read has a documented ABSENCE semantic, encode it instead of a create default.
+A warn-and-continue update's junk state becomes the next previous side: seed the baseline from the live read when the recorded previous is present-but-unusable. Do not seed an ABSENT previous blindly — gate on the DESIRED side DECLARING the property: omitted, both sides normalize to the type default and consulting AWS manufactures a change; declared, comparing against the type default suppresses a real flip. Where a live read has a documented ABSENCE semantic, encode it instead of a create default.
 
 Take IDENTITY from the live read unconditionally; take VALUES only when:
 
 - it is not an AWS default for a mode the resource is not in (`ProvisionedThroughput: {0,0}` under PAY_PER_REQUEST) — gate on the live MODE; existence is mode-independent where values are not;
 - nothing else OWNS the number (an autoscaled capacity) — detect the owner from the TEMPLATE;
-- the comparator can tell them apart — a `JSON.stringify` compare is key-order sensitive and readback order is not guaranteed, so SPREAD the desired entry and override only the members you vouch for.
+- the comparator can tell them apart — `JSON.stringify` is key-order sensitive and readback order is not guaranteed: SPREAD the desired entry and override only the members you vouch for.
 
 Fail OPEN on any unresolvable shape. The absent-field RESET derives from the PREVIOUS side, so an identity-only baseline disables every removal.
 

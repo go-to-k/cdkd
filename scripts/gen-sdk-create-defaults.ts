@@ -48,6 +48,7 @@
  *                      new one is a reviewed decision, not a way to pass the check.
  * A `cfn-refuses` / `cfn-same` row's note dates its measurement as
  * `CloudFormation A/B YYYY-MM-DD`; `--check` fails on one that does not.
+ * cfn-verdict: sdk-create-defaults-cfn-refuses (dated in scripts/cfn-verdicts.ts, #8006)
  * Each row names an `evidence` literal that must appear (whitespace-collapsed)
  * in the provider unit's files that SEND the site's operation, so a row whose
  * code is deleted goes stale loudly. A site with no row is UNMAPPED.

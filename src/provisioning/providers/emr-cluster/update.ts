@@ -420,6 +420,7 @@ export async function update(
   // fails that update ("Internal Failure", then a rollback; raw CFn A/B on
   // go-to-k/cdkd#5422), so cdkd refuses it before any call. A rollback
   // replay cannot edit the template, so it keeps the live value and warns.
+  // cfn-verdict: emr-unhealthy-node-replacement-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (
     instancesPlan.unhealthyNodeReplacement &&
     nextInstances['UnhealthyNodeReplacement'] === undefined

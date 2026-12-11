@@ -215,6 +215,8 @@ export function metadataAttributesFromSdk(
  * The bucket-naming combinations CloudFormation refuses (measured 2026-11-01).
  * `BucketNamespace: account-regional` with neither name stays S3's to refuse:
  * its message names the `-<account>-<region>-an` suffix a name must carry.
+ *
+ * cfn-verdict: s3-bucket-name-prefix-combinations (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function bucketNameRefusal(properties: Record<string, unknown>): string | undefined {
   const prefix = properties['BucketNamePrefix'];

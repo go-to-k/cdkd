@@ -6,6 +6,8 @@
  * Prints nothing when no row is due, which the workflow reads as "close the
  * issue". `--today YYYY-MM-DD` replaces the clock, for tests.
  */
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { CFN_VERDICTS, MAX_AGE_DAYS, ageInDays, staleVerdicts, type CfnVerdict } from './cfn-verdicts.ts';
 
 function cell(text: string): string {
@@ -41,10 +43,33 @@ export function renderStaleVerdictIssue(rows: readonly CfnVerdict[], today: stri
   return `${lines.join('\n')}\n`;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/** A real calendar day as `YYYY-MM-DD`: `2025-13-40` matches the shape but is no date. */
+export function isCalendarDay(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const time = Date.parse(`${text}T00:00:00Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === text;
+}
+
+/**
+ * `import.meta.url === \`file://${argv[1]}\`` misses a symlinked or
+ * space-containing path and prints nothing, which the workflow reads as
+ * "nothing due" and closes the issue (`check-withretry-interrupt.ts` has the
+ * same helper).
+ */
+function isMainModule(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return fileURLToPath(import.meta.url) === realpathSync(entry);
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
   const flag = process.argv.indexOf('--today');
   const today = flag === -1 ? new Date().toISOString().slice(0, 10) : process.argv[flag + 1];
-  if (today === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+  if (today === undefined || !isCalendarDay(today)) {
     process.stderr.write('usage: node scripts/cfn-verdict-staleness.ts [--today YYYY-MM-DD]\n');
     process.exit(2);
   }

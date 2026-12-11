@@ -26,10 +26,10 @@ function sourceFiles(dir: string): string[] {
 
 const SRC = sourceFiles('src');
 
-/** Every `cfn-verdict:` marker in `src/`, as `file -> ids`. */
+/** Every `cfn-verdict:` marker in `src/` and `scripts/`, as `file -> ids`. */
 function markersByFile(): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const file of SRC) {
+  for (const file of [...SRC, ...sourceFiles('scripts').filter((f) => f !== 'scripts/cfn-verdicts.ts')]) {
     const ids = [...readFileSync(join(ROOT, file), 'utf8').matchAll(VERDICT_MARKER)].map((m) => m[1]!);
     if (ids.length > 0) out.set(file, ids);
   }
@@ -40,69 +40,155 @@ function markersByFile(): Map<string, string[]> {
  * The spellings of "CloudFormation refuses / fails the same input" in a
  * comment or message. Calibrated on the tree when the ledger was introduced
  * (#8006): every hit was read, and each is a marked verdict or listed in
- * {@link NOT_A_VERDICT}. It reads one line at a time, so a sentence wrapped
- * across lines escapes it; the marker fences above hold either way.
+ * {@link NOT_A_VERDICT}. A phrase is matched over each line joined with the
+ * next (comment markers and string quotes stripped), so a sentence wrapped
+ * once is seen; one wrapped further, or spelled otherwise, escapes it, and
+ * the marker fences above hold either way.
  */
-const VERDICT_PHRASE =
-  /(?:CloudFormation|CFn)(?:'s)?(?: own)?[^.;]{0,80}\b(?:refuses|rejects|fails|refused|rejected|failed)\b[^.;]{0,40}\b(?:too|the same|likewise|as well|either)\b|as CloudFormation (?:also )?(?:refuses|rejects|does not accept)|CloudFormation refuses the same/i;
+const VERDICT_PHRASE = new RegExp(
+  [
+    String.raw`(?:CloudFormation|CFn)(?:'s)?(?: own)?[^.;]{0,80}\b(?:refuses|rejects|fails|refused|rejected|failed)\b[^.;]{0,40}\b(?:too|the same|likewise|as well|either)\b`,
+    String.raw`\b(?:fails|refused|rejected|failed) (?:under|in) (?:CloudFormation|CFn) too\b`,
+    String.raw`\b(?:CloudFormation|CFn)(?:'s)?(?: own)?(?: \w+)? (?:also )?(?:fails|refuses|rejects) (?:that|this|it|such|the|a|an|these|those|them|any)\b`,
+    String.raw`\b(?:CloudFormation|CFn) (?:also )?(?:does not|doesn't) accept\b`,
+    String.raw`\bas CloudFormation (?:also )?(?:refuses|rejects|fails)\b`,
+  ].join('|'),
+  'i'
+);
 
-/** How far (lines) a phrase may sit from its verdict's marker. */
-const MARKER_REACH = 40;
+/** Each line of `text` with its comment markers and string quotes stripped. */
+function strippedLines(text: string): string[] {
+  return text.split('\n').map((line) =>
+    line
+      .replace(/^\s*(?:\/\/|\/?\*+\/?)\s?/, '')
+      .replace(/^\s*[`'"]/, '')
+      .replace(/[`'"]\s*\+?,?\s*$/, '')
+      .trim()
+  );
+}
 
 /**
- * Phrase hits that are not a CloudFormation verdict cdkd could go stale on,
- * as `file -> reason`. Every hit in a listed file is exempt, so list a file
- * only when none of its hits is a verdict.
+ * The 0-based lines where a verdict phrase starts: line i joined with line
+ * i+1 matches, and line i+1 does not match on its own (it is then reported
+ * itself).
  */
-const NOT_A_VERDICT: Readonly<Record<string, string>> = {
-  'src/provisioning/async-operation-waits.ts':
-    'Describes what CloudFormation also does (it does not wait either), not a refusal.',
-  'src/state/export-index-store.ts':
-    'A second producer of one export is CloudFormation template-language semantics.',
-  'src/analyzer/replacement-rules/rules.ts':
-    'A custom-named replacement collision is template semantics, not a handler verdict.',
-  'src/deployment/deploy-engine/create.ts':
-    'A taken log group name is a safety check against taking over a resource cdkd does not own.',
-  'src/deployment/deploy-engine/update-policy.ts':
-    'UpdatePolicy and custom-named replacement semantics, not a handler verdict.',
-  'src/deployment/intrinsic-resolver/string-functions.ts':
-    'Fn::Select and Fn::Split are template-language semantics.',
-  'src/deployment/intrinsic-resolver/sub.ts':
-    'Fn::Sub variable typing is template-language semantics.',
-  'src/provisioning/providers/lambda-event-invoke-config-provider.ts':
-    'The Lambda API itself needs at least one setting; no default exists.',
-  'src/provisioning/providers/logs-delivery-source-provider.ts':
-    'Safety guard: the only success is taking over a source another stack owns.',
-  'src/provisioning/providers/s3-bucket-policy-provider.ts':
-    'Safety guard: creating over an existing policy would overwrite statements cdkd does not own.',
-  'src/utils/error-handler/deploy-errors.ts':
-    'An export still imported by another stack is template semantics.',
-  'src/cli/commands/retire-cfn-stack/failure-text.ts':
-    'Describes retire-cfn-stack failures, not a cdkd refusal.',
-  'src/deployment/deploy-engine/rollback/perform.ts':
-    'Describes what CloudFormation rollback does, not a refusal.',
-  'src/provisioning/providers/appsync/api-config.ts':
-    'AppSync itself refuses UpdateGraphqlApi without the config block.',
-  'src/provisioning/providers/appsync/update-children.ts':
-    'AppSync cannot move a schema to another API; a service limit.',
-  'src/provisioning/providers/cognito/update.ts':
-    'UpdateUserPool has no member for a create-only property; a service limit.',
-  'src/provisioning/providers/dynamodb-globaltable/update.ts':
-    'DynamoDB cannot modify an existing index KeySchema or Projection; a service limit.',
-  'src/provisioning/providers/dynamodb-table/update.ts':
-    'DynamoDB cannot change a local secondary index on an existing table; a service limit.',
-  'src/provisioning/providers/ec2/instance-create.ts':
-    'A volume held by another instance fails the attach in EC2 itself.',
-  'src/provisioning/providers/ec2/nat-gateway.ts':
-    'EC2 refuses to release the last address of a regional NAT gateway; a service limit.',
-  'src/provisioning/providers/kms/key-update.ts':
-    'KMS fixes these properties at creation and refuses a rotation change on a disabled key; service limits.',
-  'src/provisioning/providers/rds-dbproxy/update.ts':
-    'RDS requires Auth while DefaultAuthScheme is NONE or unset; a service requirement with no default.',
-  'src/provisioning/providers/s3-bucket/adopt.ts':
-    'Safety guard: an explicit bucket name already taken must not be adopted.',
-  'src/provisioning/providers/s3-bucket/apply-core.ts':
-    'S3 Tables cannot change the encryption of an existing table; a service limit.',
+function phraseLines(text: string): number[] {
+  const lines = strippedLines(text);
+  return lines.flatMap((line, i) => {
+    const next = lines[i + 1] ?? '';
+    return VERDICT_PHRASE.test(`${line} ${next}`) && !VERDICT_PHRASE.test(next) ? [i] : [];
+  });
+}
+
+/** How far (lines) a phrase may sit from its verdict's marker. */
+const MARKER_REACH = 20;
+
+/**
+ * Files whose phrase hits are not a CloudFormation verdict cdkd could go
+ * stale on, with the exact number of hits each holds: a new hit in a listed
+ * file fails until it is marked or the count is raised on purpose.
+ */
+const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly reason: string }>> = {
+  'src/provisioning/async-operation-waits.ts': {
+    hits: 1,
+    reason: 'Describes what CloudFormation also does (it does not wait either), not a refusal.',
+  },
+  'src/state/export-index-store.ts': {
+    hits: 2,
+    reason: 'A second producer of one export is CloudFormation template-language semantics.',
+  },
+  'src/analyzer/replacement-rules/rules.ts': {
+    hits: 2,
+    reason: 'A custom-named replacement collision is template semantics, not a handler verdict.',
+  },
+  'src/deployment/deploy-engine/create.ts': {
+    hits: 6,
+    reason: 'A taken log group name is a safety check against taking over a resource cdkd does not own.',
+  },
+  'src/deployment/deploy-engine/update-policy.ts': {
+    hits: 4,
+    reason: 'UpdatePolicy and custom-named replacement semantics, not a handler verdict.',
+  },
+  'src/deployment/intrinsic-resolver/string-functions.ts': {
+    hits: 4,
+    reason: 'Fn::Select and Fn::Split are template-language semantics.',
+  },
+  'src/deployment/intrinsic-resolver/sub.ts': {
+    hits: 3,
+    reason: 'Fn::Sub variable typing is template-language semantics.',
+  },
+  'src/provisioning/providers/lambda-event-invoke-config-provider.ts': {
+    hits: 2,
+    reason: 'The Lambda API itself needs at least one setting; no default exists.',
+  },
+  'src/provisioning/providers/logs-delivery-source-provider.ts': {
+    hits: 1,
+    reason: 'Safety guard: the only success is taking over a source another stack owns.',
+  },
+  'src/provisioning/providers/s3-bucket-policy-provider.ts': {
+    hits: 2,
+    reason: 'Safety guard: creating over an existing policy would overwrite statements cdkd does not own.',
+  },
+  'src/utils/error-handler/deploy-errors.ts': {
+    hits: 1,
+    reason: 'An export still imported by another stack is template semantics.',
+  },
+  'src/cli/commands/retire-cfn-stack/failure-text.ts': {
+    hits: 1,
+    reason: 'Describes retire-cfn-stack failures, not a cdkd refusal.',
+  },
+  'src/deployment/deploy-engine/rollback/perform.ts': {
+    hits: 1,
+    reason: 'Describes what CloudFormation rollback does, not a refusal.',
+  },
+  'src/provisioning/providers/appsync/api-config.ts': {
+    hits: 1,
+    reason: 'AppSync itself refuses UpdateGraphqlApi without the config block.',
+  },
+  'src/provisioning/providers/appsync/update-children.ts': {
+    hits: 2,
+    reason: 'AppSync cannot move a schema to another API; a service limit.',
+  },
+  'src/provisioning/providers/cognito/update.ts': {
+    hits: 2,
+    reason: 'UpdateUserPool has no member for a create-only property; a service limit.',
+  },
+  'src/provisioning/providers/dynamodb-globaltable/update.ts': {
+    hits: 2,
+    reason: 'DynamoDB cannot modify an existing index KeySchema or Projection; a service limit.',
+  },
+  'src/provisioning/providers/dynamodb-table/update.ts': {
+    hits: 1,
+    reason: 'DynamoDB cannot change a local secondary index on an existing table; a service limit.',
+  },
+  'src/provisioning/providers/ec2/instance-create.ts': {
+    hits: 1,
+    reason: 'A volume held by another instance fails the attach in EC2 itself.',
+  },
+  'src/provisioning/providers/ec2/nat-gateway.ts': {
+    hits: 2,
+    reason: 'EC2 refuses to release the last address of a regional NAT gateway; a service limit.',
+  },
+  'src/provisioning/providers/kms/key-update.ts': {
+    hits: 4,
+    reason: 'KMS fixes these properties at creation and refuses a rotation change on a disabled key; service limits.',
+  },
+  'src/provisioning/providers/rds-dbproxy/update.ts': {
+    hits: 1,
+    reason: 'RDS requires Auth while DefaultAuthScheme is NONE or unset; a service requirement with no default.',
+  },
+  'src/provisioning/providers/s3-bucket/adopt.ts': {
+    hits: 2,
+    reason: 'Safety guard: an explicit bucket name already taken must not be adopted.',
+  },
+  'src/provisioning/providers/s3-bucket/apply-core.ts': {
+    hits: 1,
+    reason: 'S3 Tables cannot change the encryption of an existing table; a service limit.',
+  },
+  'src/analyzer/replacement-rules/evidence-baseline.ts': {
+    hits: 1,
+    reason: 'A measured replacement rule cdkd applies to a diff; cdkd neither refuses nor fails on it.',
+  },
 };
 
 describe('cfn-verdicts ledger (#8006)', () => {
@@ -142,25 +228,37 @@ describe('cfn-verdicts ledger (#8006)', () => {
     const unmarked: string[] = [];
     for (const file of SRC) {
       if (file in NOT_A_VERDICT) continue;
-      const lines = readFileSync(join(ROOT, file), 'utf8').split('\n');
-      const markerLines = lines.flatMap((line, i) => (line.includes('cfn-verdict: ') ? [i] : []));
-      lines.forEach((line, i) => {
-        if (!VERDICT_PHRASE.test(line)) return;
-        if (markerLines.some((m) => Math.abs(m - i) <= MARKER_REACH)) return;
-        unmarked.push(`${file}:${i + 1}: ${line.trim()}`);
-      });
+      const text = readFileSync(join(ROOT, file), 'utf8');
+      const lines = text.split('\n');
+      const markerLines = lines.flatMap((line, i) => (line.match(VERDICT_MARKER) ? [i] : []));
+      for (const i of phraseLines(text)) {
+        if (markerLines.some((m) => Math.abs(m - i) <= MARKER_REACH)) continue;
+        unmarked.push(`${file}:${i + 1}: ${lines[i]!.trim()}`);
+      }
     }
     expect(
       unmarked,
-      'Each line states a CloudFormation verdict cdkd refuses or fails on. Date it: add a row to scripts/cfn-verdicts.ts and a "cfn-verdict: <id>" comment beside it. If it is not such a verdict, list the file in NOT_A_VERDICT with the reason.'
+      'Each line states a CloudFormation verdict cdkd refuses or fails on. Date it: add a row to scripts/cfn-verdicts.ts and a "cfn-verdict: <id>" comment beside it. If it is not such a verdict, list the file in NOT_A_VERDICT with the reason and its hit count.'
     ).toEqual([]);
   });
 
-  it('keeps NOT_A_VERDICT to existing files whose hits it still covers', () => {
-    const stale = Object.keys(NOT_A_VERDICT).filter(
-      (file) => !SRC.includes(file) || !readFileSync(join(ROOT, file), 'utf8').split('\n').some((line) => VERDICT_PHRASE.test(line))
+  it('pins each NOT_A_VERDICT file to its exact hit count', () => {
+    const counts = Object.fromEntries(
+      Object.keys(NOT_A_VERDICT).map((file) => [
+        file,
+        SRC.includes(file) ? phraseLines(readFileSync(join(ROOT, file), 'utf8')).length : -1,
+      ])
     );
-    expect(stale).toEqual([]);
+    const pinned = Object.fromEntries(Object.entries(NOT_A_VERDICT).map(([file, entry]) => [file, entry.hits]));
+    expect(counts).toEqual(pinned);
+    expect(Object.values(NOT_A_VERDICT).every((entry) => entry.hits > 0)).toBe(true);
+  });
+
+  it('matches a verdict phrase wrapped onto the next line, once', () => {
+    expect(phraseLines('// cdkd refuses it, as\n// CloudFormation refuses the same template.')).toEqual([1]);
+    expect(phraseLines('// removing it fails under\n// CloudFormation too.')).toEqual([0]);
+    expect(phraseLines('// CloudFormation fails that update for an existing instance.')).toEqual([0]);
+    expect(phraseLines('// CloudFormation accepts it.')).toEqual([]);
   });
 });
 
