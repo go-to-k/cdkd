@@ -14,6 +14,7 @@ On this page:
 - [an ACM certificate deploy fails with "did not reach ISSUED status"](#an-acm-certificate-deploy-fails-with-did-not-reach-issued-status)
 - ["Custom resource X: Y resolved to the value of a secret"](#custom-resource-x-y-resolved-to-the-value-of-a-secret)
 - [A changed custom-resource ServiceToken is refused](#a-changed-custom-resource-servicetoken-is-refused)
+- [Custom resource response upload refused with HTTP 403](#custom-resource-response-upload-refused-with-http-403)
 
 ## Replacing a resource, and the refusal that guards it
 
@@ -239,6 +240,46 @@ The state record holds no token cdkd can compare, so cdkd cannot tell whether
 the handler changed. If the handler did not change, set `ServiceToken` in
 `state.json` to the ARN of the handler that created this resource (the one it
 was last deployed with) and re-deploy.
+
+## Custom resource response upload refused with HTTP 403
+
+```
+Lambda function error (Unhandled): {"errorType":"Error","errorMessage":"Unsuccessful HTTP response: 403", ...}
+cdkd: the handler could not upload its response to the pre-signed response URL (HTTP 403). ...
+```
+
+A custom resource handler ran, but S3 refused the response it uploaded to
+cdkd. CloudFormation gives a handler a response URL signed by
+CloudFormation's own bucket. cdkd's response URL is a pre-signed S3 URL
+signed with your deploy credentials. cdkd uploads a placeholder to that
+object from your host, and the handler sends its response from the Lambda
+function's network. A deploy can therefore succeed with CloudFormation and
+fail with cdkd.
+
+Common causes:
+
+| Cause | What to do |
+| --- | --- |
+| A policy on your deploy credentials denies requests by source: `aws:SourceIp`, `aws:SourceVpce` or `aws:VpcSourceIp` (see below). | Deploy from a host the condition allows, such as AWS CloudShell if the policy exempts it, or with credentials without that condition. |
+| Your deploy credentials are temporary and their session ended before the handler responded. | Deploy with a session that outlasts the deploy. |
+
+The source condition can sit in an identity policy, a permissions boundary,
+a session policy, an SCP or an RCP.
+
+How the refusal reaches you depends on the handler:
+
+| Handler | What cdkd shows |
+| --- | --- |
+| CDK's Node.js handlers (`Custom::VpcRestrictDefaultSG`, auto-delete handlers, the `custom-resources` Provider framework) | `Unsuccessful HTTP response: 403` in the Lambda error, followed by cdkd's explanation |
+| `DnsValidatedCertificate` | `Server returned error 403: Forbidden`, followed by cdkd's explanation |
+| `BucketDeployment`, S3 bucket notifications, and inline handlers using the `cfn-response` module | A timeout waiting for the response after about 30 seconds, followed by cdkd's explanation |
+| `LogRetention`, `AwsCustomResource`, an SNS-backed handler, and the Provider framework with `isCompleteHandler` | A timeout waiting for the response that points here, because these leave no trace cdkd can read |
+
+For the last row, look in the handler's CloudWatch Logs for the refused
+upload. To confirm the cause, look up the refused `PutObject` on the state
+bucket's `custom-resource-responses/` prefix in CloudTrail, if S3 data events
+are on. An `AccessDenied` error with an explicit deny points to a policy
+condition. An expired-token error points to the session.
 
 ## Related
 
