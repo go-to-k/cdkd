@@ -897,11 +897,16 @@
       "resourceType": "AWS::AppSync::DataSource",
       "integs": [
         "appsync",
+        "cc-patch-read-back-paths",
         "import-migrate-appsync",
         "secret-derived-immutable-names"
       ],
       "signals": {
         "appsync": [
+          "l1",
+          "literal"
+        ],
+        "cc-patch-read-back-paths": [
           "l1",
           "literal"
         ],
@@ -919,6 +924,7 @@
       "integs": [
         "appsync",
         "appsync-schema-update-drift",
+        "cc-patch-read-back-paths",
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert-readback-placeholders",
         "getatt-appsync-s3express-s3tables",
@@ -934,6 +940,10 @@
         "appsync-schema-update-drift": [
           "l1",
           "l2"
+        ],
+        "cc-patch-read-back-paths": [
+          "l1",
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
@@ -7327,6 +7337,7 @@
       "resourceType": "AWS::Events::EventBus",
       "integs": [
         "appsync",
+        "cc-patch-read-back-paths",
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "eventbridge",
@@ -7341,6 +7352,10 @@
       "signals": {
         "appsync": [
           "l1"
+        ],
+        "cc-patch-read-back-paths": [
+          "l1",
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types-12": [
           "l2"
@@ -13717,6 +13732,7 @@
     "AWS::AppConfig::Deployment",
     "AWS::AppConfig::DeploymentStrategy",
     "AWS::AppConfig::HostedConfigurationVersion",
+    "AWS::AppSync::FunctionConfiguration",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
     "AWS::Athena::NamedQuery",
@@ -13734,6 +13750,7 @@
     "AWS::Budgets::BudgetsAction",
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::Init",
+    "AWS::CloudFront::Function",
     "AWS::CloudWatch::CompositeAlarm",
     "AWS::CloudWatch::MetricStream",
     "AWS::CodeBuild::ReportGroup",
