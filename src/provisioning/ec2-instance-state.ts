@@ -25,3 +25,14 @@
 export function isSettledInstanceState(stateName: string | undefined): boolean {
   return stateName !== undefined && stateName !== 'pending';
 }
+
+/**
+ * go-to-k/cdkd#8028: a settled instance that is NOT `running` (stopping,
+ * stopped, shutting-down, terminated) reports no auto-assigned public address
+ * until it runs again, which says nothing about the address its readers were
+ * resolved with. The resolver's live arm serves the recorded public pair for
+ * it rather than `''`.
+ */
+export function isSettledButNotRunningInstanceState(stateName: string | undefined): boolean {
+  return isSettledInstanceState(stateName) && stateName !== 'running';
+}

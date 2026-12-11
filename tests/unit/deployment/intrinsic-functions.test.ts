@@ -3438,7 +3438,7 @@ describe('IntrinsicFunctionResolver - AWS::EC2::Instance Fn::GetAtt (live Descri
             {
               InstanceId: 'i-0123456789abcdef0',
               State: { Name: 'running' },
-              PublicIpAddress: '54.1.2.3',
+              PrivateIpAddress: '10.0.3.42',
             },
           ],
         },
@@ -3456,11 +3456,12 @@ describe('IntrinsicFunctionResolver - AWS::EC2::Instance Fn::GetAtt (live Descri
         },
       },
     });
-    expect(await resolver.resolve({ 'Fn::GetAtt': ['MyInstance', 'PublicIp'] }, makeContext())).toBe(
-      '54.1.2.3'
+    // `PrivateIp` (not the public pair, which is never cached: go-to-k/cdkd#8028).
+    expect(await resolver.resolve({ 'Fn::GetAtt': ['MyInstance', 'PrivateIp'] }, makeContext())).toBe(
+      '10.0.3.42'
     );
-    expect(await resolver.resolve({ 'Fn::GetAtt': ['MyInstance', 'PublicIp'] }, makeContext())).toBe(
-      '54.1.2.3'
+    expect(await resolver.resolve({ 'Fn::GetAtt': ['MyInstance', 'PrivateIp'] }, makeContext())).toBe(
+      '10.0.3.42'
     );
     expect(mockEc2Send).toHaveBeenCalledTimes(1);
   });
@@ -3471,7 +3472,7 @@ describe('IntrinsicFunctionResolver - AWS::EC2::Instance Fn::GetAtt (live Descri
   // A `--no-wait` create in a private subnet omits the pair while pending and
   // nothing later rewrites the record, so without this arm every later
   // resolution would refuse.
-  it('resolves a settled instance with no public address to the known empty string (CloudFormation parity), cached', async () => {
+  it('resolves a settled instance with no public address to the known empty string (CloudFormation parity), never cached (go-to-k/cdkd#8028)', async () => {
     mockEc2Send.mockResolvedValue({
       Reservations: [
         {
@@ -3504,11 +3505,12 @@ describe('IntrinsicFunctionResolver - AWS::EC2::Instance Fn::GetAtt (live Descri
     expect(
       await resolver.resolve({ 'Fn::GetAtt': ['MyInstance', 'PublicDnsName'] }, makeContext())
     ).toBe('');
-    // Both cached as known values: a third read of either issues no describe.
+    // go-to-k/cdkd#8028: an Elastic IP can still attach, so a third read of
+    // either describes again rather than serving a memoized ''.
     expect(await resolver.resolve({ 'Fn::GetAtt': ['MyInstance', 'PublicIp'] }, makeContext())).toBe(
       ''
     );
-    expect(mockEc2Send).toHaveBeenCalledTimes(2);
+    expect(mockEc2Send).toHaveBeenCalledTimes(3);
   });
 
   it('refuses a public member a PENDING instance reports as the empty string (what EC2 really returns while pending)', async () => {
@@ -3947,10 +3949,11 @@ describe('IntrinsicFunctionResolver - AWS::EC2::SecurityGroup VpcId (live Descri
     expect(ctx.resources['Sg']!.attributes!['VpcId']).toBe('');
   });
 
-  it("does NOT widen the '' carve-out: an EC2 Instance's known-empty PublicIp is still served from state (the #3077 control)", async () => {
-    // #3077 records a settled instance's missing public address as the KNOWN
-    // empty `''` (CloudFormation's answer); a general "'' means absent" rule
-    // would send it back to DescribeInstances on every resolution.
+  it("does NOT widen the '' carve-out: an EC2 Instance's recorded '' member is still served from state (the #3077 control)", async () => {
+    // A general "'' means absent" rule would send a recorded `''` back to
+    // DescribeInstances on every resolution. (The public pair itself is
+    // always live since go-to-k/cdkd#8028, so the control uses a member that
+    // is served from the record.)
     mockEc2Send.mockRejectedValue(new Error('must not be called'));
     const context: ResolverContext = {
       template: { Resources: { Box: { Type: 'AWS::EC2::Instance', Properties: {} } } },
@@ -3959,12 +3962,12 @@ describe('IntrinsicFunctionResolver - AWS::EC2::SecurityGroup VpcId (live Descri
           physicalId: 'i-0123456789abcdef0',
           resourceType: 'AWS::EC2::Instance',
           properties: {},
-          attributes: { PublicIp: '', PrivateIp: '10.0.0.5' },
+          attributes: { PrivateDnsName: '', PrivateIp: '10.0.0.5' },
           dependencies: [],
         },
       },
     };
-    expect(await resolver.resolve({ 'Fn::GetAtt': ['Box', 'PublicIp'] }, context)).toBe('');
+    expect(await resolver.resolve({ 'Fn::GetAtt': ['Box', 'PrivateDnsName'] }, context)).toBe('');
     expect(mockEc2Send).not.toHaveBeenCalled();
   });
 

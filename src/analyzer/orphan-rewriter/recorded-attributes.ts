@@ -73,7 +73,7 @@ function carriesSensitiveNamedLeaf(value: unknown): boolean {
  * this chooses the same value the resolver would — not necessarily the value
  * a rewritten sibling was deployed with (a row still holding its intrinsic
  * never went through the resolver), and not necessarily the value AWS holds
- * today for an attribute AWS changes later (an instance's `PublicIp`). The
+ * today for an attribute AWS changes later (one not listed always-live below). The
  * live `provider.getAttribute(...)` read is addressed by the recorded NAME for
  * most SDK providers, so after the resource was deleted out of band and a
  * DIFFERENT one took its name — the situation `cdkd orphan` is the documented
@@ -89,7 +89,10 @@ function carriesSensitiveNamedLeaf(value: unknown): boolean {
  * - an attribute the resolver never serves stored (`isAlwaysLiveAttribute`:
  *   the VPC's `Ipv6CidrBlocks`, the Subnet's `Ipv6CidrBlocks`,
  *   `NetworkAclAssociationId` and `BlockPublicAccessStates` or a dotted member
- *   of it, the HostedZone's `HostedZoneFeatures.ChangeHistory`), since a change after the create leaves the recorded value stale;
+ *   of it, the HostedZone's `HostedZoneFeatures.ChangeHistory`, the EC2
+ *   Instance's `PublicIp` / `PublicDnsName` (go-to-k/cdkd#8028; read by
+ *   instance id, never by a reusable name)), since a change after the create
+ *   leaves the recorded value stale;
  * - a pre-#1681 placeholder ARN (`isStalePlaceholderArnAttribute`), which the
  *   resolver heals by a re-read;
  * - a value carrying the redaction mask (`SECRET_MASK`): it is all cdkd kept of
