@@ -144,7 +144,7 @@ Per `{{resolve:` token: region, version ids (never a value), READ-route `readVer
 
 ## `unsettledProperties` (v14+, #5380)
 
-Top-level property NAMES only, read via `unsettledPropertiesOf` (malformed = none). Written only by the deploy's failure path from `UpdateContext.markUnsettled` marks (`execute.ts`), unioned. The next deploy forces each name changed (diff, both no-change skips, `changedProperties`) and hands it as `UpdateContext.unsettledProperties`; the update's rebuilt record clears it, as do `recordAfterRollbackUpdate` (whose two rollback callers pass the names as `unsettledProperties`) and `drift --accept` / `--revert`, which keep a name `ResourceProvider.unsettledInTransition` reports still changing. Spreading writers carry it.
+Top-level property NAMES only, read via `unsettledPropertiesOf` (malformed = none). Written by the deploy's failure path from `UpdateContext.markUnsettled` marks (`execute.ts`), unioned, and by every writer of a successful update's result from its `leftUnsettled` (`withLeftUnsettled`: Cloud Control names sent but read back unapplied, which may still land, #8098); a Cloud Control update re-sends each name, and the rollback plan never skips a record naming one as already reverted. The next deploy forces each name changed (diff, both no-change skips, `changedProperties`) and hands it as `UpdateContext.unsettledProperties`; the update's rebuilt record clears it (keeping its own `leftUnsettled`), as do `recordAfterRollbackUpdate` (whose two rollback callers pass the names as `unsettledProperties`) and `drift --accept` / `--revert`, which keep a name `ResourceProvider.unsettledInTransition` reports still changing. Spreading writers carry it.
 
 ## `unsettledItems` (v15+, #5498)
 

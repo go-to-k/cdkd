@@ -48,6 +48,10 @@ or keep the old setting. `cdkd drift` lists such properties. The next
 provider reads AWS and changes only what differs. A successful
 `cdkd drift --accept` or `--revert` of the resource clears the mark too,
 unless AWS is still making the change (run it again once the change ends).
+A Cloud Control update that reported success while AWS still showed the old
+value marks the property the same way, on success too: the automatic
+rollback and `cdkd rollback` then send the previous value again rather than
+assuming nothing changed.
 
 A failed deploy can also leave an orphaned resource, which is one that exists
 in AWS but is in no cdkd state file. cdkd saves state after every completed

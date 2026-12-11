@@ -299,7 +299,8 @@ describe('every record writer carries leftUnsettled', () => {
  * scalar, a number, each member of an object, a list), whether the forward
  * read-back lagged, and whether AWS had applied the forward write before the
  * rollback read it. Whatever the shape, once every accepted write lands the
- * resource holds the pre-deploy values.
+ * resource holds the pre-deploy values: the property twin of
+ * `RollbackRestores` (specs/tla/late-apply/CdkdLateApply.tla:171).
  */
 describe('generated: a rolled-back Cloud Control update ends on the pre-deploy values', () => {
   const base: Bag = {
