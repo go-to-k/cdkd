@@ -129,7 +129,10 @@ describe('Cloud Control delete of a parent-slot record', () => {
 
   it('refuses, naming the permission, when the VPC cannot be read, and sends no delete', async () => {
     slotSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
-    await expect(new CloudControlProvider().delete('DhcpAssoc', OLD_ID, DHCP, {})).rejects.toThrow(
+    const refused = new CloudControlProvider().delete('DhcpAssoc', OLD_ID, DHCP, {});
+    // The AWS failure rides as `cause`, which the retry classifiers walk.
+    await expect(refused).rejects.toMatchObject({ cause: { name: 'AccessDenied' } });
+    await expect(refused).rejects.toThrow(
       /DhcpAssoc \(AWS::EC2::VPCDHCPOptionsAssociation\): cdkd could not read which DHCP options set its VPC is on \(ec2:DescribeVpcs\), so it was left as it is: .*Grant ec2:DescribeVpcs/
     );
     expect(names(ccSend)).toEqual([]);

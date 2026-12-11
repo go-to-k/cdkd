@@ -141,6 +141,7 @@ export async function readParentSlot(
     if (at === undefined || at === '') throw new Error('the Cloud Control client names no region');
     current = await slot.read(at, key.parent);
   } catch (error) {
+    const cause = error instanceof Error ? error : undefined;
     // The logical id only: the identifier is not needed to name the cause.
     throw new ProvisioningError(
       safeMsg`${logicalId} (${resourceType}): cdkd could not read which ${slot.value} its ${slot.parent} is on ` +
@@ -148,7 +149,8 @@ export async function readParentSlot(
         `Grant ${slot.permission} and run the command again.`,
       resourceType,
       logicalId,
-      physicalId
+      physicalId,
+      cause
     );
   }
   if (current === PARENT_GONE) return { kind: 'parent-gone' };
