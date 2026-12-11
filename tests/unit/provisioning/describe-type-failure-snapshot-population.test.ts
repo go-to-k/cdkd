@@ -195,7 +195,85 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Exported top-level functions/consts that reach a seed within their own file. */
+/**
+ * The exported names of one source file that reach a seed within the file:
+ * directly, through a same-file helper, or as a default argument. A seed
+ * imported under an alias counts (`import { describeTypeWithThrottleRetry as
+ * dt }`), as does a namespace import's member. Exports are top-level
+ * functions, consts and CLASSES (a class reaching a seed is reported under its
+ * own name, so a resolver method cannot slip past), each under the name an
+ * `export { local as name }` list gives it.
+ */
+function resolversIn(fileName: string, text: string): string[] {
+  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+  const seeds = new Set(SEEDS);
+  const bodies = new Map<string, ts.Node>();
+  /** local name -> the names it is exported under. */
+  const exportedAs = new Map<string, Set<string>>();
+  const exportUnder = (local: string, name: string): void => {
+    if (!exportedAs.has(local)) exportedAs.set(local, new Set());
+    exportedAs.get(local)!.add(name);
+  };
+  for (const statement of source.statements) {
+    if (ts.isImportDeclaration(statement)) {
+      const bindings = statement.importClause?.namedBindings;
+      if (bindings !== undefined && ts.isNamedImports(bindings)) {
+        for (const element of bindings.elements) {
+          const imported = (element.propertyName ?? element.name).text;
+          if (SEEDS.has(imported)) seeds.add(element.name.text);
+        }
+      }
+      continue;
+    }
+    if (ts.isExportDeclaration(statement)) {
+      const clause = statement.exportClause;
+      if (statement.moduleSpecifier === undefined && clause !== undefined && ts.isNamedExports(clause)) {
+        for (const element of clause.elements) {
+          exportUnder((element.propertyName ?? element.name).text, element.name.text);
+        }
+      }
+      continue;
+    }
+    const isExported =
+      ts.canHaveModifiers(statement) &&
+      ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
+    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) {
+      bodies.set(statement.name.text, statement);
+      if (isExported) exportUnder(statement.name.text, statement.name.text);
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined) continue;
+        bodies.set(declaration.name.text, declaration.initializer);
+        if (isExported) exportUnder(declaration.name.text, declaration.name.text);
+      }
+    }
+  }
+  const mentions = new Map<string, Set<string>>();
+  for (const [name, node] of bodies) {
+    const names = new Set<string>();
+    const visit = (n: ts.Node): void => {
+      if (ts.isIdentifier(n)) names.add(n.text);
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    mentions.set(name, names);
+  }
+  const reaches = new Set(
+    [...mentions].filter(([, names]) => [...names].some((n) => seeds.has(n))).map(([n]) => n)
+  );
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [name, names] of mentions) {
+      if (!reaches.has(name) && [...names].some((n) => reaches.has(n))) {
+        reaches.add(name);
+        grew = true;
+      }
+    }
+  }
+  return [...reaches].flatMap((local) => [...(exportedAs.get(local) ?? [])]).sort();
+}
+
+/** Every `<file under src>#<export>` {@link resolversIn} finds. */
 function discoverResolvers(): string[] {
   const found: string[] = [];
   for (const file of sourceFiles(SRC_ROOT)) {
@@ -203,47 +281,7 @@ function discoverResolvers(): string[] {
     if (rel === 'provisioning/describe-type.ts') continue;
     const text = readFileSync(file, 'utf8');
     if (![...SEEDS].some((seed) => text.includes(seed))) continue;
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-    const bodies = new Map<string, ts.Node>();
-    const exported = new Set<string>();
-    for (const statement of source.statements) {
-      const isExported =
-        ts.canHaveModifiers(statement) &&
-        ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
-      if (ts.isFunctionDeclaration(statement) && statement.name) {
-        bodies.set(statement.name.text, statement);
-        if (isExported) exported.add(statement.name.text);
-      } else if (ts.isVariableStatement(statement)) {
-        for (const declaration of statement.declarationList.declarations) {
-          if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined) continue;
-          bodies.set(declaration.name.text, declaration.initializer);
-          if (isExported) exported.add(declaration.name.text);
-        }
-      }
-    }
-    const mentions = new Map<string, Set<string>>();
-    for (const [name, node] of bodies) {
-      const names = new Set<string>();
-      const visit = (n: ts.Node): void => {
-        if (ts.isIdentifier(n)) names.add(n.text);
-        ts.forEachChild(n, visit);
-      };
-      visit(node);
-      mentions.set(name, names);
-    }
-    const reaches = new Set(
-      [...mentions].filter(([, names]) => [...names].some((n) => SEEDS.has(n))).map(([n]) => n)
-    );
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const [name, names] of mentions) {
-        if (!reaches.has(name) && [...names].some((n) => reaches.has(n))) {
-          reaches.add(name);
-          grew = true;
-        }
-      }
-    }
-    for (const name of reaches) if (exported.has(name)) found.push(`${rel}#${name}`);
+    for (const name of resolversIn(file, text)) found.push(`${rel}#${name}`);
   }
   return found.sort();
 }
@@ -268,6 +306,38 @@ function denied(): Promise<never> {
 describe('DescribeType-backed resolvers answer a failed lookup from the committed snapshot (go-to-k/cdkd#8015)', () => {
   it('every exported resolver reaching DescribeType is classified', () => {
     expect(discoverResolvers()).toEqual(Object.keys(RESOLVERS).sort());
+  });
+
+  it.each<[string, string, string[]]>([
+    [
+      'an aliased seed import',
+      `import { describeTypeWithThrottleRetry as dt } from './describe-type.js';
+       export async function viaAlias(t: string) { return dt(t); }`,
+      ['viaAlias'],
+    ],
+    [
+      'a namespace import member',
+      `import * as d from './describe-type.js';
+       export async function viaNamespace(t: string) { return d.scheduleDescribeType(t).promise; }`,
+      ['viaNamespace'],
+    ],
+    [
+      'an exported class whose method reaches a seed',
+      `import { describeTypeWithThrottleRetry } from './describe-type.js';
+       export class Resolver { async get(t: string) { return describeTypeWithThrottleRetry(t); } }`,
+      ['Resolver'],
+    ],
+    [
+      'an export list, renamed, through a same-file helper',
+      `import { scheduleDescribeType } from './describe-type.js';
+       async function fetch(t: string) { return scheduleDescribeType(t).promise; }
+       async function local(t: string) { return (await fetch(t)) ?? undefined; }
+       const unrelated = 1;
+       export { local as exportedName, unrelated };`,
+      ['exportedName'],
+    ],
+  ])('the scan finds a resolver behind %s', (_label, text, expected) => {
+    expect(resolversIn('provisioning/fake.ts', text)).toEqual(expected);
   });
 
   describe.each([

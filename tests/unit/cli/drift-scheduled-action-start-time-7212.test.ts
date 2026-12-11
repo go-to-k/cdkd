@@ -95,7 +95,10 @@ const mockUnreadableCreateOnly = vi.hoisted(() =>
   vi.fn<(type: string, properties: Record<string, unknown>) => ReadonlySet<string>>()
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
-  tryGetTopLevelWriteOnlyProperties: mockWriteOnly,
+  // drift --revert must take the live variant (#7240, #8015).
+  tryGetTopLevelWriteOnlyProperties: vi.fn(async () => {
+    throw new Error('drift --revert called the snapshot-backed write-only lookup');
+  }),
   tryGetLiveTopLevelWriteOnlyProperties: mockWriteOnly,
   getTopLevelKeysHoldingUnreadableCreateOnly: mockUnreadableCreateOnly,
   getSettledWriteOnlyPropertyPaths: () => [],

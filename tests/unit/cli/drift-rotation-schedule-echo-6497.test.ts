@@ -95,7 +95,12 @@ const mockUnreadableCreateOnly = vi.hoisted(() =>
   vi.fn<(type: string, properties: Record<string, unknown>) => ReadonlySet<string>>()
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
-  tryGetTopLevelWriteOnlyProperties: mockWriteOnly,
+  // Detect's write-only skip paths (a record with no observed baseline) take
+  // the snapshot-backed variant; drift --revert takes the live one, which
+  // `mockWriteOnly` stands for (#7240, #8015).
+  tryGetTopLevelWriteOnlyProperties: vi.fn(
+    async () => new Set(['RotateImmediatelyOnUpdate', 'HostedRotationLambda'])
+  ),
   tryGetLiveTopLevelWriteOnlyProperties: mockWriteOnly,
   getTopLevelKeysHoldingUnreadableCreateOnly: mockUnreadableCreateOnly,
   // A rotation schedule has no kept-when-omitted key (go-to-k/cdkd#7239).

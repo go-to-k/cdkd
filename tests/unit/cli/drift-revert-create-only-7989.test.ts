@@ -104,7 +104,11 @@ const mockTryWriteOnly = vi.hoisted(() =>
   vi.fn<(type: string) => Promise<ReadonlySet<string> | undefined>>()
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
-  tryGetTopLevelWriteOnlyProperties: mockTryWriteOnly,
+  // drift --revert must take the live variant: it re-asks, then answers from
+  // the snapshot itself (#7240, #8015).
+  tryGetTopLevelWriteOnlyProperties: vi.fn(async () => {
+    throw new Error('drift --revert called the snapshot-backed write-only lookup');
+  }),
   tryGetLiveTopLevelWriteOnlyProperties: mockTryWriteOnly,
   isWriteOnlyEmulatorRegistryMissType: mockEmulatorMiss,
   getSnapshotTopLevelWriteOnlyProperties: mockSnapshot,

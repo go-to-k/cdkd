@@ -101,7 +101,10 @@ vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
 }));
 
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
-  tryGetTopLevelWriteOnlyProperties: vi.fn(async () => new Set()),
+  // drift --revert must take the live variant (#7240, #8015).
+  tryGetTopLevelWriteOnlyProperties: vi.fn(async () => {
+    throw new Error('drift --revert called the snapshot-backed write-only lookup');
+  }),
   tryGetLiveTopLevelWriteOnlyProperties: vi.fn(async () => new Set()),
   getTopLevelKeysHoldingUnreadableCreateOnly: vi.fn(() => new Set()),
   getSettledWriteOnlyPropertyPaths: () => [],
