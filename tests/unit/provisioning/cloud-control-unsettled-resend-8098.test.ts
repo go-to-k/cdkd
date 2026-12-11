@@ -40,7 +40,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import {
-  dropUnsettledForResend,
+  resender,
   unappliedTopLevelNames,
 } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import {
@@ -226,18 +226,77 @@ describe('a lagging read-back leaves the sent names unsettled (go-to-k/cdkd#8098
   });
 });
 
-describe('dropUnsettledForResend', () => {
-  it('drops a declared unsettled name; keeps an undeclared one (a removal) and every other key', () => {
-    const previous: Bag = { A: 1, B: 2, C: 3 };
-    dropUnsettledForResend(previous, { A: 1, C: 3 }, new Set(['A', 'B']));
-    expect(previous).toEqual({ B: 2, C: 3 });
+describe('the detector still sees a re-sent name (go-to-k/cdkd#8098)', () => {
+  it('a re-send whose read-back lags again is flagged and named again', async () => {
+    const aws = new EventualAws(FAILED);
+    aws.serve();
+    // The record kept BEFORE (unsettled) while AWS shows FAILED; the template
+    // is BEFORE again, and AWS shows the re-send late too.
+    const result = await new CloudControlProvider().update('Mw', 'w', TYPE, BEFORE, FAILED, {
+      unsettledProperties: new Set(['Description', 'Duration', 'Schedule']),
+    });
+    expect(aws.patches.at(-1)).toEqual(
+      expect.arrayContaining([
+        { op: 'add', path: '/Description' },
+        { op: 'add', path: '/Duration' },
+        { op: 'add', path: '/Schedule' },
+      ])
+    );
+    expect(result.leftUnsettled).toEqual(['Description', 'Duration', 'Schedule']);
+    aws.land();
+    expect(aws.visible).toEqual(BEFORE);
   });
 
-  it('no names: the previous side is untouched (an ordinary update sends what it sent before)', () => {
-    const previous: Bag = { A: 1 };
-    dropUnsettledForResend(previous, { A: 1 }, undefined);
-    dropUnsettledForResend(previous, { A: 1 }, new Set());
-    expect(previous).toEqual({ A: 1 });
+  it('one object member lagging while its sibling applied names the top-level key (go-to-k/cdkd#7504)', async () => {
+    const before = { Name: 'n', O: { a: 'a0', b: 'b0' } };
+    const failed = { Name: 'n', O: { a: 'a1', b: 'b1' } };
+    const aws = new EventualAws(before);
+    aws.serve();
+    const provider = new CloudControlProvider();
+    // AWS shows the new `a` but not yet the new `b`.
+    mockCcSend.mockImplementationOnce(async () => {
+      aws.pending = clone(failed);
+      aws.visible = { Name: 'n', O: { a: 'a1', b: 'b0' } };
+      return { ProgressEvent: { RequestToken: 'tok', OperationStatus: 'IN_PROGRESS' } };
+    });
+    const forward = await provider.update('R', 'w', TYPE, failed, before);
+    expect(forward.leftUnsettled).toEqual(['O']);
+    const record = recordAfterRollbackUpdate(recordOf(failed), forward);
+    await revert(provider, before, record, recordOf(before));
+    aws.land();
+    expect(aws.visible).toEqual(before);
+  });
+});
+
+describe('resender', () => {
+  const generator = {
+    generatePatch: (previous: Bag, desired: Bag) =>
+      Object.keys(desired)
+        .filter((k) => JSON.stringify(previous[k]) !== JSON.stringify(desired[k]))
+        .map((k) => ({ op: 'add' as const, path: `/${k}`, value: desired[k] })),
+  };
+
+  it('appends an add of each declared unsettled name; skips an undeclared one and leaves the previous bag', () => {
+    const previous: Bag = { A: 1, B: 2, C: 3 };
+    const patch = resender(generator, { A: 1, C: 3 }, new Set(['A', 'B']))(previous);
+    expect(patch).toEqual([{ op: 'add', path: '/A', value: 1 }]);
+    expect(previous).toEqual({ A: 1, B: 2, C: 3 });
+  });
+
+  it('adds nothing for a name an op already writes, or under it; escapes a pointer segment', () => {
+    const patch = resender(generator, { A: { x: 2 }, 'a/b~c': 1 }, new Set(['A', 'a/b~c']))({
+      A: { x: 1 },
+      'a/b~c': 1,
+    });
+    expect(patch).toEqual([
+      { op: 'add', path: '/A', value: { x: 2 } },
+      { op: 'add', path: '/a~1b~0c', value: 1 },
+    ]);
+  });
+
+  it('no names: the generator\'s patch as it is', () => {
+    expect(resender(generator, { A: 1 }, undefined)({ A: 1 })).toEqual([]);
+    expect(resender(generator, { A: 1 }, new Set())({ A: 1 })).toEqual([]);
   });
 
   it('an ordinary update (no unsettled names) sends the same patch and no extra call', async () => {
@@ -300,7 +359,7 @@ describe('every record writer carries leftUnsettled', () => {
  * read-back lagged, and whether AWS had applied the forward write before the
  * rollback read it. Whatever the shape, once every accepted write lands the
  * resource holds the pre-deploy values: the property twin of
- * `RollbackRestores` (specs/tla/late-apply/CdkdLateApply.tla:171).
+ * `RollbackRestores` and `RecordTruthful` (specs/tla/late-apply/CdkdLateApply.tla).
  */
 describe('generated: a rolled-back Cloud Control update ends on the pre-deploy values', () => {
   const base: Bag = {
@@ -359,8 +418,15 @@ describe('generated: a rolled-back Cloud Control update ends on the pre-deploy v
     if (forwardLags) expect(unsettledPropertiesOf(recorded).size).toBeGreaterThan(0);
     if (landedFirst) aws.land();
     aws.lag = true;
-    await revert(provider, base, recorded, recordOf(base));
+    const reverted = await revert(provider, base, recorded, recordOf(base));
     aws.land();
     expect(aws.visible).toEqual(base);
+    // RecordTruthful's twin: the restored record holds what AWS holds, or
+    // names what it cannot vouch for unsettled.
+    const restored = recordAfterRollbackUpdate(recordOf(base), reverted);
+    const named = unsettledPropertiesOf(restored);
+    for (const key of Object.keys(base)) {
+      if (!named.has(key)) expect(restored.properties?.[key]).toEqual(aws.visible[key]);
+    }
   });
 });

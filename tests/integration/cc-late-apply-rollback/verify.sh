@@ -12,6 +12,12 @@
 #
 # The AWS read lag cannot be forced, so every arm SEEDS the record the fixed
 # binary writes after a lagged read: the old (A) values plus unsettledProperties.
+# What fails on a pre-#8098 binary: arm 2 only (its record equals the
+# pre-deploy record, so the rollback plan skipped it). Arms 3 and 4 are
+# convergence smoke tests on real AWS: by the time they run AWS already shows
+# B, so the existing unsettled convergence (#5380) reads B and sends A without
+# the fix too. The re-send under a lagging read, and the names a lagged update
+# records, are pinned by the unit tests and specs/tla/late-apply/.
 #
 # Arms:
 #   1. base deploy (values A) — AWS shows A.
@@ -19,10 +25,10 @@
 #      refused queue fails; the forward update lands (AWS shows B); the record
 #      is seeded (A + unsettled); `cdkd rollback --force` must restore A, A must
 #      still hold 60 s later, and the record must hold A with nothing unsettled.
-#   3. automatic-rollback: AWS is set to B out of band, the record is seeded
+#   3. automatic-rollback (smoke): AWS is set to B out of band, the record is seeded
 #      (A + unsettled); a failing deploy of values C rolls back automatically to A,
 #      still A 60 s later, record A with nothing unsettled.
-#   4. forward-resend: same seed (AWS B, record A + unsettled); a deploy of the
+#   4. forward-resend (smoke): same seed (AWS B, record A + unsettled); a deploy of the
 #      base values must send A again (exit 0), A after the deploy and 60 s later,
 #      nothing unsettled.
 #   5. destroy — the window, and the state file, are gone.

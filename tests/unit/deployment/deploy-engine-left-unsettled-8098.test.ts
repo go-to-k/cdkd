@@ -233,6 +233,21 @@ describe('`cdkd rollback` over the persisted record (go-to-k/cdkd#8098)', () => 
     expect(state.Mw).not.toHaveProperty('unsettledProperties');
   });
 
+  it('a name the pre-deploy record carried too is reverted: the forward update re-sent it', async () => {
+    const update = vi.fn(async () => ({ physicalId: 'w', wasReplaced: false }));
+    const carried = {
+      ...op,
+      previousState: recordOf({ unsettledProperties: ['Schedule'] }),
+    } as unknown as CompletedOperation;
+    await replayRollback(
+      [carried],
+      { Mw: recordOf({ unsettledProperties: ['Schedule'] }) },
+      'stack',
+      ctxWith(update)
+    );
+    expect(update).toHaveBeenCalledOnce();
+  });
+
   it('the same record without unsettled names is already reverted: nothing is sent', async () => {
     const update = vi.fn(async () => ({ physicalId: 'w', wasReplaced: false }));
     await replayRollback([op], { Mw: recordOf() }, 'stack', ctxWith(update));

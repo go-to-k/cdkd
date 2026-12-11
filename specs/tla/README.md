@@ -123,6 +123,7 @@ the model changed so that an invariant that held on main no longer does.
 | `late-apply/LA-prefix` | as LA with the three switches FALSE (main before #8098) | RollbackRestores | **violated: #8098**, pre-fix witness |
 | `late-apply/LA-mark-prefix` | as LA with `Resend = FALSE`: the record names the property, but the revert's convergence read lags too and sends nothing | RollbackRestores | **violated: #8098**, a partial fix's witness |
 | `late-apply/LA-gate-prefix` | as LA with `ClassifyGate = FALSE`: a record equal to the restored one is skipped as already done | RollbackRestores | **violated: #8098**, a partial fix's witness |
+| `late-apply/LA-nomark-prefix` | as LA with `MarkUnsettled = FALSE`: nothing names the property, so neither the re-send nor the gate is reached | RollbackRestores | **violated: #8098**, a partial fix's witness |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

@@ -549,9 +549,12 @@ export function classifyRollbackOp(
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';
   }
-  // go-to-k/cdkd#8098: a record naming unsettled properties is not proof the
-  // op is reverted: AWS may hold another value there (an update read back
-  // unapplied kept the previous values, and may still land), so it reverts.
+  // go-to-k/cdkd#8098: a record naming unsettled properties is no proof the
+  // op is reverted: the update kept the previous value after a read-back that
+  // lagged, and its value may still land, so it reverts. A name the
+  // pre-deploy record carried too counts: the diff forces an unsettled name
+  // changed, so this completed update sent it as well (never a metadata-only
+  // one); the failed-op revert's #5505 rule is not this arm's.
   if (
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&

@@ -7,9 +7,9 @@ import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
   CC_SILENT_NOOP_TAG,
-  dropUnsettledForResend,
   failsOnUnappliedUpdate,
   formatUnappliedPath,
+  resender,
   unappliedTopLevelNames,
   unappliedUpdatePaths,
   withPreviousAtPaths,
@@ -206,8 +206,8 @@ export async function updateInIdLogScope(
         cleanPreviousProperties[key] = desired;
       }
     }
-    // go-to-k/cdkd#8098: an unsettled name is sent again; see the helper.
-    dropUnsettledForResend(cleanPreviousProperties, cleanProperties, context?.unsettledProperties);
+    // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
+    const gen = resender(this.patchGenerator, cleanProperties, context?.unsettledProperties);
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -227,7 +227,7 @@ export async function updateInIdLogScope(
     const sentNothing = shifted ? {} : { sentNothing: true as const };
 
     // Generate JSON Patch document
-    let patch = this.patchGenerator.generatePatch(cleanPreviousProperties, cleanProperties);
+    let patch = gen(cleanPreviousProperties);
 
     if (patch.length === 0) {
       // No changes detected
@@ -242,7 +242,7 @@ export async function updateInIdLogScope(
     // CloudFormation ignores it; see the helper. One cached DescribeType per type.
     const declaredReadOnly = await getReadOnlyPropertyPaths(resourceType);
     if (dropDeclaredReadOnlyPaths([cleanPreviousProperties, cleanProperties], declaredReadOnly)) {
-      patch = this.patchGenerator.generatePatch(cleanPreviousProperties, cleanProperties);
+      patch = gen(cleanPreviousProperties);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
@@ -339,7 +339,7 @@ export async function updateInIdLogScope(
         }
         delete previousWithoutWriteOnly[propertyName];
       }
-      patch = this.patchGenerator.generatePatch(previousWithoutWriteOnly, cleanProperties);
+      patch = gen(previousWithoutWriteOnly);
       if (patch.length === 0) {
         // The only "changes" were write-only properties REMOVED from the
         // desired properties — Cloud Control cannot remove what its read

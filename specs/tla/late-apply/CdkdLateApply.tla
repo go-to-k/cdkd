@@ -32,15 +32,15 @@
          unsettled-convergence.ts:121; update-in-place.ts:324,
          replay-retry.ts:89): an unsettled P's previous side becomes what a
          read of AWS returns (unsettled-convergence.ts:183).
-       - Resend = TRUE (main): an unsettled P the desired side declares leaves
-         the previous side (dropUnsettledForResend, unapplied-update.ts:185,
-         update.ts:210), so it is sent whatever that side holds.
-       - P is sent when the previous side differs from d.
+       - P is sent when the previous side differs from d, or, Resend = TRUE
+         (main), when P is unsettled and the desired side declares it: every
+         patch gets an add of it (resender, unapplied-update.ts:189,
+         update.ts:210).  The previous side itself is left as it is.
        - the read-back right after the call (update.ts:650) may lag
-         (`lagged`).  Detector: P was sent, the previous side declares it,
-         the read shows the previous side's value and not d: the record
+         (`lagged`).  Detector: P was sent, the read shows the previous
+         side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
-         unapplied-update.ts:139).  MarkUnsettled = TRUE (main): the result
+         unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
          names P (`leftUnsettled`, update.ts:712), and the record marks it
          (update-in-place.ts:700, :903; replay-retry.ts:568).
        - an already-unsettled P stays unsettled unless a read after the
@@ -53,8 +53,9 @@
      Revert  (replay-revert.ts:755, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
-       (classify.ts:565); ClassifyGate = TRUE (main) keeps a record naming
-       unsettled properties in the revert (classify.ts:558).
+       (classify.ts:568); ClassifyGate = TRUE (main) keeps a record naming
+       unsettled properties in the revert (classify.ts:561), whether or not
+       the restored record named them too: the forward update re-sent them.
      ManualRollback  `cdkd rollback` after failNoRb: the same Revert over the
        saved record.
      Land    AWS makes the pending write visible, at any point.
@@ -76,6 +77,8 @@
        nothing -- the read cannot be trusted either; the name must be sent.
      LA-gate-prefix.cfg (no ClassifyGate): the record equals the restored one
        and the plan skips it before any send.
+     LA-nomark-prefix.cfg (no MarkUnsettled): nothing names P, so neither the
+       re-send nor the gate is reached.
 
    Assumptions:
      A1  One property: a member path stands for its top-level key (the
@@ -90,7 +93,6 @@ EXTENDS Naturals
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate
 
 None == "none"
-Absent == "absent"
 Rec(v, u) == [val |-> v, uns |-> u]
 
 VARIABLES visible, pending, rec, phase, seg, n, rbGoal
@@ -102,13 +104,12 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal>>
 \* not.
 Update(d, r, u, lagged, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
-      prevSide == IF Resend /\ u THEN Absent ELSE settled
-      sends == prevSide # d
+      sends == (Resend /\ u) \/ settled # d
       vis1 == IF sends /\ ~lagged THEN d ELSE vis
       pend1 == IF sends /\ lagged THEN d ELSE IF sends THEN None ELSE pend
       read == vis1                                       \* the read-back
-      flagged == sends /\ prevSide # Absent /\ read = prevSide /\ read # d
-      val1 == IF flagged THEN prevSide ELSE d
+      flagged == sends /\ read = settled /\ read # d
+      val1 == IF flagged THEN settled ELSE d
       uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d)
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
