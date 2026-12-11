@@ -15,6 +15,7 @@ export const SPEC_REPLACEMENT_PATHS: ReadonlyMap<
 > = new Map<string, ReadonlyArray<readonly string[]>>([
   ['AWS::AppConfig::ConfigurationProfile', [['Type']]],
   ['AWS::Batch::ComputeEnvironment', [['EksConfiguration']]],
+  ['AWS::CloudFront::KeyValueStore', [['ImportSource']]],
   ['AWS::ElastiCache::ReplicationGroup', [['NodeGroupConfiguration'], ['NumNodeGroups']]],
   [
     'AWS::Elasticsearch::Domain',
@@ -102,5 +103,6 @@ export const SPEC_REPLACEMENT_CFN_MEASURED: ReadonlySet<string> = new Set([
  * replacement failed on that name, which it keeps (#7126).
  */
 export const SPEC_REPLACEMENT_CFN_KEEPS_NAME: ReadonlyMap<string, string> = new Map([
+  ['AWS::CloudFront::KeyValueStore#ImportSource', 'Name'],
   ['AWS::SageMaker::Domain#VpcId', 'DomainName'],
 ]);

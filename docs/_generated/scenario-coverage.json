@@ -2151,6 +2151,11 @@
       "scenarios": []
     },
     {
+      "name": "kvs-import-source-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "lakeformation-role-switch",
       "annotated": false,
       "scenarios": []
@@ -4912,6 +4917,7 @@
     "kinesis-esm-filter",
     "kinesis-stream-mode-switch",
     "kinesisvideo-empty-tags-update",
+    "kvs-import-source-replace",
     "lakeformation-role-switch",
     "lambda-accelerator-config",
     "lambda-alias-provisioned-concurrency",

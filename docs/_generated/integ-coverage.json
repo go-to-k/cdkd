@@ -13751,6 +13751,7 @@
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::Init",
     "AWS::CloudFront::Function",
+    "AWS::CloudFront::KeyValueStore",
     "AWS::CloudWatch::CompositeAlarm",
     "AWS::CloudWatch::MetricStream",
     "AWS::CodeBuild::ReportGroup",
