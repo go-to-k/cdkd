@@ -96,15 +96,11 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
  * The top-level write-only delete parameters (go-to-k/cdkd#7514) a removal
  * may drop: every row but a `not-on-delete` one, which the update reads.
  */
-const DELETE_PARAMETER_KEYS: ReadonlySet<string> = new Set(
-  WRITE_ONLY_DELETE_PARAMETERS.filter(
-    (row) => !row.path.includes('/') && row.verdict.kind !== 'not-on-delete'
-  ).map((row) => `${row.type}.${row.path}`)
-);
-
-/** Whether `property` of `resourceType` is a write-only delete parameter a removal may drop. */
 function isRemovableDeleteParameter(resourceType: string, property: string): boolean {
-  return DELETE_PARAMETER_KEYS.has(`${resourceType}.${property}`);
+  return WRITE_ONLY_DELETE_PARAMETERS.some(
+    (row) =>
+      row.type === resourceType && row.path === property && row.verdict.kind !== 'not-on-delete'
+  );
 }
 
 /**
