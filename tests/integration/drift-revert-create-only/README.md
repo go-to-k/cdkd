@@ -1,6 +1,6 @@
 # Drift revert of a create-only property E2E Test
 
-Real-AWS test for go-to-k/cdkd#7989: `cdkd drift --revert` must not send an
+Real-AWS test for go-to-k/cdkd#7989 and go-to-k/cdkd#8076: `cdkd drift --revert` must not send an
 update for a drifted create-only property, which only a replacement can put
 back.
 
@@ -17,7 +17,13 @@ back.
    exit 2. AWS still holds `default` (nothing was sent) and
    `EnableDnsHostnames` is `true` again.
 5. The association is put back by hand; `cdkd drift` is clean (exit 0).
-6. `cdkd destroy --force`, then the VPC and the DHCP options are gone.
+6. go-to-k/cdkd#8076: `cdkd deploy -c domain=...` replaces the DHCP options
+   set and the association (a new identifier on the VPC's one DHCP options
+   slot); the VPC is on the new options set, not `default`. Then a deploy
+   replacing it again beside a queue AWS refuses (`-c fail=1`) fails and rolls
+   back: state names the previous options set and the VPC is on it, and
+   `cdkd drift` is clean.
+7. `cdkd destroy --force`, then the VPC and the DHCP options are gone.
 
 ## Run
 

@@ -147,6 +147,45 @@ echo "[verify] step 7: put the association back by hand; drift is clean"
 aws ec2 associate-dhcp-options --dhcp-options-id "${DOPT_ID}" --vpc-id "${VPC_ID}" --region "${REGION}" </dev/null
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
+# go-to-k/cdkd#8076: a replacement of the association writes the VPC's one
+# DHCP options slot under a new identifier. The deploy's delete of the old
+# identifier used to put the VPC on `default`; a rollback of the replacement
+# deleted the new one (default again) and re-adopted the old record.
+state_dopt() { # the options set state records for the association
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
+import json, sys
+r = json.load(sys.stdin)['resources']
+print(r['Dhcp']['physicalId'], r['DhcpAssoc']['physicalId'])"
+}
+live_dopt() {
+  aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}" --query 'Vpcs[0].DhcpOptionsId' --output text
+}
+
+echo "[verify] step 7b: replace the options set (new DomainName); the VPC is on the new one"
+${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never \
+  -c domain=cdkd-integ-b.internal </dev/null
+read -r DOPT_B ASSOC_B <<<"$(state_dopt)"
+[ "${DOPT_B}" != "${DOPT_ID}" ] || { echo "[verify] FAIL: step 7b: the options set was not replaced"; exit 1; }
+[ "${ASSOC_B%%|*}" = "${DOPT_B}" ] || [ "${ASSOC_B##*|}" = "${DOPT_B}" ] \
+  || { echo "[verify] FAIL: step 7b: the association records ${ASSOC_B}, not ${DOPT_B}"; exit 1; }
+LIVE_DOPT="$(live_dopt)"
+[ "${LIVE_DOPT}" = "${DOPT_B}" ] || { echo "[verify] FAIL: step 7b: the VPC is on ${LIVE_DOPT}, expected ${DOPT_B} (#8076)"; exit 1; }
+DOPT_ID="${DOPT_B}"
+
+echo "[verify] step 7c: replace it again beside a failing queue; the rollback puts the VPC back on ${DOPT_B}"
+rc=0
+${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never \
+  -c domain=cdkd-integ-c.internal -c fail=1 >"${LOG}" 2>&1 </dev/null || rc=$?
+cat "${LOG}"
+[ "${rc}" -ne 0 ] || { echo "[verify] FAIL: step 7c: the deploy with the failing queue succeeded"; exit 1; }
+grep -q "FailingQueue" "${LOG}" || { echo "[verify] FAIL: step 7c: the failing queue was not reached"; exit 1; }
+read -r DOPT_C ASSOC_C <<<"$(state_dopt)"
+[ "${DOPT_C}" = "${DOPT_B}" ] || { echo "[verify] FAIL: step 7c: state records options ${DOPT_C} after the rollback, expected ${DOPT_B}"; exit 1; }
+[ "${ASSOC_C}" = "${ASSOC_B}" ] || { echo "[verify] FAIL: step 7c: state records association ${ASSOC_C}, expected ${ASSOC_B}"; exit 1; }
+LIVE_DOPT="$(live_dopt)"
+[ "${LIVE_DOPT}" = "${DOPT_B}" ] || { echo "[verify] FAIL: step 7c: the VPC is on ${LIVE_DOPT} after the rollback, expected ${DOPT_B} (#8076)"; exit 1; }
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+
 echo "[verify] step 8: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
 assert_gone "DHCP options ${DOPT_ID} leaked" aws ec2 describe-dhcp-options --dhcp-options-ids "${DOPT_ID}" --region "${REGION}"
