@@ -328,17 +328,8 @@ export function collectStoredAttributeKeys(source: string, fileName = 'provider.
   return keys;
 }
 
-/**
- * Collect the set of `AWS::X::Y` resource types referenced anywhere inside the
- * `constructAttribute` function (`intrinsic-resolver/getatt.ts`)
- * or a `constructAttributeFor*` helper it delegates to (#4337). A type with a
- * per-type handler there can build its own ARN, so it is not a gap even when
- * the provider does not cache it.
- */
-export function collectConstructAttributeTypes(source: string, fileName = 'resolver.ts'): Set<string> {
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
-  const types = new Set<string>();
-
+/** The `constructAttribute` handler bodies (`constructAttribute` / `constructAttributeFor*`). */
+function constructAttributeBodies(sf: ts.SourceFile): ts.Node[] {
   const bodies: ts.Node[] = [];
   const findMethod = (node: ts.Node): void => {
     if (
@@ -354,19 +345,213 @@ export function collectConstructAttributeTypes(source: string, fileName = 'resol
     ts.forEachChild(node, findMethod);
   };
   findMethod(sf);
-  if (bodies.length === 0) return types;
+  return bodies;
+}
 
-  const collect = (node: ts.Node): void => {
-    if (
-      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
-      /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/.test(node.text)
-    ) {
-      types.add(node.text);
+const RESOURCE_TYPE_LITERAL = /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/;
+
+const literalText = (node: ts.Node): string | null =>
+  ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : null;
+
+/**
+ * The string literals `expr` compares against the identifier `name` with the
+ * given operator, at any depth of its `&&` / `||` / parenthesised structure.
+ */
+function comparedLiterals(
+  expr: ts.Node,
+  name: string,
+  operator: ts.SyntaxKind.EqualsEqualsEqualsToken | ts.SyntaxKind.ExclamationEqualsEqualsToken
+): string[] {
+  const out: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === operator) {
+      const [id, lit] = ts.isIdentifier(node.left)
+        ? [node.left, node.right]
+        : ts.isIdentifier(node.right)
+          ? [node.right, node.left]
+          : [undefined, undefined];
+      const text = lit === undefined ? null : literalText(lit);
+      if (id !== undefined && id.text === name && text !== null) out.push(text);
     }
-    ts.forEachChild(node, collect);
+    ts.forEachChild(node, visit);
   };
-  for (const body of bodies) collect(body);
-  return types;
+  visit(expr);
+  return out;
+}
+
+/**
+ * Calls that answer no value for the attribute: the shared physical-id fallback
+ * (which hard-fails an ARN-shaped name on a name physical id), every
+ * `refuse*` helper, and the heal (which serves only what a provider records,
+ * and a recorded attribute already classifies `cached`).
+ */
+const isNonProducingCall = (e: ts.Expression): boolean =>
+  ts.isCallExpression(e) &&
+  ts.isIdentifier(e.expression) &&
+  (e.expression.text === 'guardedPhysicalIdFallback' ||
+    e.expression.text === 'healBeforeConstructing' ||
+    /^refuse[A-Z]\w*$/.test(e.expression.text));
+
+const unwrapAwait = (e: ts.Expression): ts.Expression =>
+  ts.isAwaitExpression(e) ? unwrapAwait(e.expression) : ts.isParenthesizedExpression(e) ? unwrapAwait(e.expression) : e;
+
+/**
+ * Whether `stmt` can answer a value for the attribute: some `return` in it
+ * returns something other than a non-producing call. `break`, `throw`, a bare
+ * `return;`, refusal / fallback / heal calls, declarations and other
+ * expression statements answer nothing. A statement this does not model
+ * (a loop, a nested switch) counts as producing, so the rule errs toward the
+ * old credit rather than toward a false gap.
+ */
+function isProducing(stmt: ts.Statement): boolean {
+  if (ts.isBlock(stmt)) return stmt.statements.some(isProducing);
+  if (ts.isBreakStatement(stmt) || ts.isThrowStatement(stmt) || ts.isEmptyStatement(stmt)) return false;
+  if (ts.isReturnStatement(stmt)) {
+    return stmt.expression !== undefined && !isNonProducingCall(unwrapAwait(stmt.expression));
+  }
+  if (ts.isExpressionStatement(stmt) || ts.isVariableStatement(stmt)) return false;
+  if (ts.isIfStatement(stmt)) {
+    return isProducing(stmt.thenStatement) || (stmt.elseStatement !== undefined && isProducing(stmt.elseStatement));
+  }
+  if (ts.isTryStatement(stmt)) {
+    return (
+      isProducing(stmt.tryBlock) ||
+      (stmt.catchClause !== undefined && isProducing(stmt.catchClause.block)) ||
+      (stmt.finallyBlock !== undefined && isProducing(stmt.finallyBlock))
+    );
+  }
+  return true;
+}
+
+/**
+ * Per resource type, the attribute names `constructAttribute` (and its
+ * `constructAttributeFor*` helpers) has an EXPLICIT arm for: a `case '<Attr>':`
+ * of a `switch (attributeName)` inside the type's `if (resourceType === ...)`
+ * block, or an `attributeName === '<Attr>'` comparison there (or in the same
+ * condition as the type). A `default:` that falls to `guardedPhysicalIdFallback`
+ * is not an arm: that path HARD-FAILS an ARN-shaped attribute on a type whose
+ * physical id is a name. Neither is a `case` label grouped with `default:`,
+ * nor a `case` (or `if` arm) whose body answers no value: one that only
+ * returns that fallback, refuses (`refuse*`), heals, throws or breaks, block
+ * wrapped or not ({@link isProducing}).
+ *
+ * Why per attribute (go-to-k/cdkd#8013's `LogGroupArn`): the type-level
+ * collector this replaced credited EVERY Arn/Url attribute of a
+ * type with any handler, so an attribute AWS added later to a handled type
+ * classified `construct-attribute` while no arm resolved it.
+ *
+ * Inside a block shared by several types, a `case` body narrows the types it
+ * credits ({@link creditedTypes}): `if (resourceType !== 'X') break;` keeps
+ * only `X`, `if (resourceType === 'X') return <value>;` credits `X` alone for
+ * that arm, and `if (resourceType === 'X') refuse...(...)` drops `X`.
+ */
+export function collectConstructAttributes(
+  source: string,
+  fileName = 'resolver.ts'
+): Map<string, Set<string>> {
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+  const out = new Map<string, Set<string>>();
+  const record = (types: readonly string[], attrs: readonly string[]): void => {
+    if (attrs.length === 0) return;
+    for (const t of types) {
+      const set = out.get(t) ?? new Set<string>();
+      for (const a of attrs) set.add(a);
+      out.set(t, set);
+    }
+  };
+  const typesIn = (expr: ts.Node, op: Parameters<typeof comparedLiterals>[2]): string[] =>
+    comparedLiterals(expr, 'resourceType', op).filter((t) => RESOURCE_TYPE_LITERAL.test(t));
+
+  const EQ = ts.SyntaxKind.EqualsEqualsEqualsToken;
+  const NE = ts.SyntaxKind.ExclamationEqualsEqualsToken;
+
+  /**
+   * The types a `case` body answers a value for, starting from the enclosing
+   * block's types and walking the body's statements in order.
+   */
+  const creditedTypes = (statements: readonly ts.Statement[], ctx: readonly string[]): Set<string> => {
+    let live = [...ctx];
+    const credited = new Set<string>();
+    const walk = (stmts: readonly ts.Statement[]): void => {
+      for (const stmt of stmts) {
+        if (ts.isBlock(stmt)) {
+          walk(stmt.statements);
+          continue;
+        }
+        if (ts.isIfStatement(stmt)) {
+          const neg = typesIn(stmt.expression, NE);
+          const pos = typesIn(stmt.expression, EQ);
+          const thenProduces = isProducing(stmt.thenStatement);
+          const elseProduces = stmt.elseStatement !== undefined && isProducing(stmt.elseStatement);
+          const credit = (types: readonly string[]): void => {
+            for (const t of types) credited.add(t);
+          };
+          if (neg.length > 0) {
+            // `if (resourceType !== 'X') <exit>`: only X continues.
+            if (thenProduces) {
+              credit(live);
+            } else {
+              live = live.filter((t) => neg.includes(t));
+            }
+            if (elseProduces) credit(live);
+          } else if (pos.length > 0) {
+            // `if (resourceType === 'X') <then>`: the arm answers for X, or
+            // (a refusal / exit) X goes no further.
+            if (thenProduces) {
+              credit(live.filter((t) => pos.includes(t)));
+            } else {
+              live = live.filter((t) => !pos.includes(t));
+            }
+            if (elseProduces) credit(live.filter((t) => !pos.includes(t)));
+          } else if (thenProduces || elseProduces) {
+            credit(live);
+          }
+          continue;
+        }
+        if (isProducing(stmt)) for (const t of live) credited.add(t);
+      }
+    };
+    walk(statements);
+    return credited;
+  };
+
+  const visit = (node: ts.Node, ctx: readonly string[]): void => {
+    if (ts.isIfStatement(node)) {
+      const condTypes = typesIn(node.expression, EQ);
+      const inner = condTypes.length > 0 ? condTypes : ctx;
+      if (isProducing(node.thenStatement)) record(inner, comparedLiterals(node.expression, 'attributeName', EQ));
+      visit(node.thenStatement, inner);
+      if (node.elseStatement !== undefined) visit(node.elseStatement, ctx);
+      return;
+    }
+    if (
+      ts.isSwitchStatement(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'attributeName'
+    ) {
+      let labels: string[] = [];
+      let hasDefault = false;
+      for (const clause of node.caseBlock.clauses) {
+        if (ts.isDefaultClause(clause)) hasDefault = true;
+        else {
+          const text = literalText(clause.expression);
+          if (text !== null) labels.push(text);
+        }
+        if (clause.statements.length === 0) continue; // falls through to the next clause
+        if (!hasDefault) record([...creditedTypes(clause.statements, ctx)], labels);
+        for (const s of clause.statements) visit(s, ctx);
+        labels = [];
+        hasDefault = false;
+      }
+      return;
+    }
+    if (ctx.length > 0 && ts.isBinaryExpression(node)) {
+      record(ctx, comparedLiterals(node, 'attributeName', EQ));
+    }
+    ts.forEachChild(node, (child) => visit(child, ctx));
+  };
+  for (const body of constructAttributeBodies(sf)) visit(body, []);
+  return out;
 }
 
 /**
@@ -388,7 +573,7 @@ export function collectConstructAttributeTypes(source: string, fileName = 'resol
  */
 export const GAP_REMEDY =
   'Cache the attribute under its exact CFn name in the provider create/update\n' +
-  '(via the returned `attributes` map), or add a `constructAttribute` handler.\n' +
+  '(via the returned `attributes` map), or add a `constructAttribute` arm (a `case`) for it.\n' +
   'An `SDK_ATTR_ALLOW_LIST` entry (in scripts/gen-sdk-attr-coverage.ts) is the\n' +
   'third option and deliberately the least cheap: it needs a rationale naming\n' +
   'the `create()` line that already mints the value and, for a REAL gap, a\n' +
@@ -428,12 +613,15 @@ export function classifyType(
   resourceType: string,
   readOnlyProperties: readonly string[],
   cachedKeys: ReadonlySet<string>,
-  constructAttributeTypes: ReadonlySet<string>,
+  constructAttributes: ReadonlyMap<string, ReadonlySet<string>>,
   allowList: ReadonlyMap<string, AllowListEntry> = SDK_ATTR_ALLOW_LIST
 ): TypeClassification {
   const allow = allowList.get(resourceType);
   const allowedAttrs = new Set(allow?.attributes ?? []);
-  const constructCovered = constructAttributeTypes.has(resourceType);
+  // Per ATTRIBUTE, not per type: a handler for the type that has no arm for
+  // this attribute sends it to `guardedPhysicalIdFallback`, which hard-fails
+  // an ARN-shaped name (see `collectConstructAttributes`).
+  const constructed = constructAttributes.get(resourceType) ?? new Set<string>();
 
   const arnProps = [...readOnlyProperties]
     .filter(isArnOrUrlAttr)
@@ -444,7 +632,7 @@ export function classifyType(
   for (const prop of arnProps) {
     if (cachedKeys.has(prop)) {
       arnAttributes.push({ name: prop, status: 'cached' });
-    } else if (constructCovered) {
+    } else if (constructed.has(prop)) {
       arnAttributes.push({ name: prop, status: 'construct-attribute' });
     } else if (allowedAttrs.has(prop)) {
       arnAttributes.push({ name: prop, status: 'allow-listed', rationale: allow?.rationale });
@@ -498,7 +686,7 @@ export function buildReport(
   fixtures: readonly SchemaFixture[],
   sdkBackedTypes: ReadonlySet<string>,
   cachedKeysByType: ReadonlyMap<string, ReadonlySet<string>>,
-  constructAttributeTypes: ReadonlySet<string>,
+  constructAttributes: ReadonlyMap<string, ReadonlySet<string>>,
   allowList: ReadonlyMap<string, AllowListEntry> = SDK_ATTR_ALLOW_LIST,
   refusedAttributes: readonly RefusedAttributes[] = []
 ): SdkAttrCoverageReport {
@@ -509,7 +697,7 @@ export function buildReport(
         f.resourceType,
         f.readOnlyProperties,
         cachedKeysByType.get(f.resourceType) ?? new Set<string>(),
-        constructAttributeTypes,
+        constructAttributes,
         allowList
       )
     );
@@ -618,7 +806,7 @@ export function renderMarkdown(report: SdkAttrCoverageReport): string {
       '`tests/fixtures/cfn-schemas/`), classifies each `Arn` / `Url` `readOnly` ' +
       "attribute by whether `Fn::GetAtt` can resolve it: `cached` (the SDK provider's " +
       'create/update records it under the CFn name), `construct-attribute` (the ' +
-      "resolver's `constructAttribute` handles the type), or a `gap` (neither — the " +
+      "resolver's `constructAttribute` has an arm (a `case`) for the attribute), or a `gap` (neither — the " +
       "resolver's shape guard HARD-FAILS the deploy, the #1179 class)."
   );
   lines.push('');
@@ -732,12 +920,16 @@ function loadReport(): SdkAttrCoverageReport {
     }
   }
 
-  const constructAttributeTypes = new Set<string>();
+  const constructAttributes = new Map<string, Set<string>>();
   let resolverText = '';
   for (const file of constructAttributeFiles()) {
     const source = readFileSync(file, 'utf8');
     resolverText += source;
-    for (const t of collectConstructAttributeTypes(source)) constructAttributeTypes.add(t);
+    for (const [t, attrs] of collectConstructAttributes(source)) {
+      const set = constructAttributes.get(t) ?? new Set<string>();
+      for (const a of attrs) set.add(a);
+      constructAttributes.set(t, set);
+    }
   }
   // A CloudFormation-rejected attribute is excluded too: refusing it IS the
   // parity, so it is no gap to close.
@@ -757,7 +949,7 @@ function loadReport(): SdkAttrCoverageReport {
     fixtures,
     sdkBackedTypes,
     cachedKeysByType,
-    constructAttributeTypes,
+    constructAttributes,
     SDK_ATTR_ALLOW_LIST,
     refused
   );

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
   collectStoredAttributeKeys,
-  collectConstructAttributeTypes,
+  collectConstructAttributes,
   constructAttributeFiles,
   classifyType,
   buildReport,
@@ -99,52 +99,176 @@ describe('collectStoredAttributeKeys', () => {
   });
 });
 
-describe('collectConstructAttributeTypes', () => {
-  it('extracts AWS::X::Y literals from the constructAttribute method body only', () => {
+const attrsOf = (src: string): Record<string, string[]> =>
+  Object.fromEntries(
+    [...collectConstructAttributes(src)].map(([t, a]) => [t, [...a].sort((x, y) => x.localeCompare(y))])
+  );
+
+describe('collectConstructAttributes', () => {
+  it('credits the case labels of the type block, not the other methods', () => {
     const src = `
       class R {
-        private async constructAttribute(resource, name) {
-          if (resource.resourceType === 'AWS::EC2::Instance') return this.ip();
-          if (resource.resourceType === 'AWS::EC2::LaunchTemplate') return this.ver();
+        private async constructAttribute(resource, attributeName) {
+          if (resourceType === 'AWS::EC2::Instance') {
+            switch (attributeName) {
+              case 'PublicIp':
+                return this.ip();
+              default:
+                return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+            }
+          }
         }
-        private other() { const t = 'AWS::S3::Bucket'; return t; }
+        private other(attributeName) {
+          if (resourceType === 'AWS::S3::Bucket') {
+            switch (attributeName) { case 'Arn': return 'x'; }
+          }
+        }
       }
     `;
-    const types = collectConstructAttributeTypes(src);
-    expect(types.has('AWS::EC2::Instance')).toBe(true);
-    expect(types.has('AWS::EC2::LaunchTemplate')).toBe(true);
-    // A literal in a DIFFERENT method must not count.
-    expect(types.has('AWS::S3::Bucket')).toBe(false);
+    expect(attrsOf(src)).toEqual({ 'AWS::EC2::Instance': ['PublicIp'] });
   });
 
-  it('reads the constructAttributeFor* helpers the handlers moved into (#4337)', () => {
+  // go-to-k/cdkd#8013: AWS added `LogGroupArn` to AWS::Logs::LogGroup, whose
+  // handler had only `case 'Arn'`. The type-level collector credited the new
+  // attribute anyway, so the critic stayed green while the resolver's
+  // `default:` hard-failed it.
+  it('does not credit an attribute that only reaches the default: fallback', () => {
     const src = `
-      export async function constructAttributeForCoreTypes(this: R, resource) {
-        if (resource.resourceType === 'AWS::KMS::Key') return 'arn';
+      export async function constructAttributeForComputeTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::Logs::LogGroup') {
+          switch (attributeName) {
+            case 'Arn':
+              return 'arn:...:*';
+            case 'Alias':
+            default:
+              return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+            case 'Other':
+              return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+          }
+        }
         return NOT_CONSTRUCTED;
       }
-      export async function constructAttributeForAppTypes(this: R, resource) {
-        if (resource.resourceType === 'AWS::SNS::Topic') return 'arn';
-        return NOT_CONSTRUCTED;
-      }
-      export function constructSomethingElse() { return 'AWS::S3::Bucket'; }
     `;
-    expect([...collectConstructAttributeTypes(src)]).toEqual(['AWS::KMS::Key', 'AWS::SNS::Topic']);
+    expect(attrsOf(src)).toEqual({ 'AWS::Logs::LogGroup': ['Arn'] });
   });
 
-  it('reads the mixin FUNCTION the resolver split it into (#4337)', () => {
+  it('credits fall-through labels sharing a body, and every type of a type group', () => {
     const src = `
-      export async function constructAttribute(this: R, resource, name) {
-        if (resource.resourceType === 'AWS::EC2::Instance') return this.ip();
+      export async function constructAttributeForAppTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::RDS::DBInstance' || resourceType === 'AWS::DocDB::DBInstance') {
+          switch (attributeName) {
+            case 'DBInstanceArn':
+            case 'Arn':
+              return 'arn';
+            case 'DbiResourceId':
+              if (resourceType !== 'AWS::RDS::DBInstance') break;
+              return readDbi();
+          }
+          return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+        }
       }
-      export function other() { return 'AWS::S3::Bucket'; }
     `;
-    const types = collectConstructAttributeTypes(src);
-    expect([...types]).toEqual(['AWS::EC2::Instance']);
+    expect(attrsOf(src)).toEqual({
+      'AWS::RDS::DBInstance': ['Arn', 'DBInstanceArn', 'DbiResourceId'],
+      'AWS::DocDB::DBInstance': ['Arn', 'DBInstanceArn'],
+    });
   });
 
-  it('returns an empty set when there is no constructAttribute method', () => {
-    expect(collectConstructAttributeTypes('class X { foo() {} }').size).toBe(0);
+  // Review of #8018: in a block shared by several types, an `===` type check
+  // in a case body narrows the arm too (the ServiceDiscovery `HostedZoneId`
+  // shape: HttpNamespace refuses, the DNS namespaces read it).
+  it('narrows a shared-block case by an === type check, crediting or dropping that type', () => {
+    const src = `
+      export async function constructAttributeForAppTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::B::B' || resourceType === 'AWS::C::C' || resourceType === 'AWS::D::D') {
+          switch (attributeName) {
+            case 'OnlyBArn':
+              if (resourceType === 'AWS::B::B') return 'arn';
+              return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+            case 'NotCArn': {
+              if (resourceType === 'AWS::C::C') {
+                refuseUndefinedAttribute(resolver, { logicalId });
+              }
+              return readLive();
+            }
+          }
+        }
+      }
+    `;
+    expect(attrsOf(src)).toEqual({
+      'AWS::B::B': ['NotCArn', 'OnlyBArn'],
+      'AWS::D::D': ['NotCArn'],
+    });
+  });
+
+  it('does not credit a case that only refuses, heals, throws or falls back, block-wrapped or not', () => {
+    const src = `
+      export async function constructAttributeForCoreTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::E::E') {
+          switch (attributeName) {
+            case 'BlockFallbackArn': {
+              return guardedPhysicalIdFallback(resolver, logicalId, attributeName);
+            }
+            case 'RefuseArn':
+              healBeforeConstructing(resolver, context);
+              refuseUnconstructibleAttribute(resolver, { logicalId });
+              break;
+            case 'UndefinedArn':
+              return refuseUndefinedAttribute(resolver, { logicalId });
+            case 'ThrowArn': {
+              throw new Error('no');
+            }
+            case 'BuiltArn': {
+              return 'arn:built';
+            }
+          }
+        }
+      }
+    `;
+    expect(attrsOf(src)).toEqual({ 'AWS::E::E': ['BuiltArn'] });
+  });
+
+  // A label grouped with `default:` shares the default's body with every
+  // OTHER attribute, so even a value-producing body there is not an arm for
+  // the label (the type-wide credit in another spelling).
+  it('does not credit a label grouped with default:, even over a value-producing body', () => {
+    const src = `
+      export async function constructAttributeForCoreTypes(resolver, attributeName) {
+        if (resourceType === 'AWS::F::F') {
+          switch (attributeName) {
+            case 'Arn':
+              return 'arn';
+            case 'GroupedArn':
+            default:
+              return physicalId;
+          }
+        }
+      }
+    `;
+    expect(attrsOf(src)).toEqual({ 'AWS::F::F': ['Arn'] });
+  });
+
+  it('credits attributeName === comparisons in the type condition or inside its block', () => {
+    const src = `
+      export async function constructAttribute(resolver, attributeName) {
+        if (resourceType === 'AWS::AutoScaling::AutoScalingGroup' && attributeName === 'AutoScalingGroupARN') {
+          return recorded;
+        }
+        if (resourceType === 'AWS::Connect::Instance') {
+          if (attributeName === 'Arn') return physicalId;
+          return attributeName === 'Id' ? a : b;
+        }
+        if (attributeName === 'Loose') return 'no type in context';
+      }
+    `;
+    expect(attrsOf(src)).toEqual({
+      'AWS::AutoScaling::AutoScalingGroup': ['AutoScalingGroupARN'],
+      'AWS::Connect::Instance': ['Arn', 'Id'],
+    });
+  });
+
+  it('returns an empty map when there is no constructAttribute method', () => {
+    expect(collectConstructAttributes('class X { foo() {} }').size).toBe(0);
   });
 });
 
@@ -156,7 +280,7 @@ describe('classifyType', () => {
       'AWS::BedrockAgentCore::Runtime',
       ['AgentRuntimeArn', 'Status'],
       new Set(['Arn', 'AgentRuntimeId']), // wrong key cached, ARN missing
-      new Set(), // not in constructAttribute
+      new Map(), // not in constructAttribute
       EMPTY
     );
     expect(c.bucket).toBe('gap');
@@ -168,35 +292,56 @@ describe('classifyType', () => {
       'AWS::BedrockAgentCore::Runtime',
       ['AgentRuntimeArn'],
       new Set(['AgentRuntimeArn']),
-      new Set(),
+      new Map(),
       EMPTY
     );
     expect(c.bucket).toBe('covered');
     expect(c.arnAttributes[0].status).toBe('cached');
   });
 
-  it('marks construct-attribute when the resolver handles the type', () => {
-    const c = classifyType('AWS::Foo::Bar', ['FooArn'], new Set(), new Set(['AWS::Foo::Bar']), EMPTY);
+  it('marks construct-attribute when the resolver has an arm for the attribute', () => {
+    const c = classifyType(
+      'AWS::Foo::Bar',
+      ['FooArn'],
+      new Set(),
+      new Map([['AWS::Foo::Bar', new Set(['FooArn'])]]),
+      EMPTY
+    );
     expect(c.bucket).toBe('covered');
     expect(c.arnAttributes[0].status).toBe('construct-attribute');
+  });
+
+  // go-to-k/cdkd#8013: a handler for the TYPE is not an arm for every Arn of
+  // it. `LogGroupArn` on a log group whose handler builds only `Arn` is a gap.
+  it('flags an Arn the type handler has no arm for, although it handles the type', () => {
+    const c = classifyType(
+      'AWS::Logs::LogGroup',
+      ['Arn', 'LogGroupArn'],
+      new Set(),
+      new Map([['AWS::Logs::LogGroup', new Set(['Arn'])]]),
+      EMPTY
+    );
+    expect(c.bucket).toBe('gap');
+    expect(c.gaps).toEqual(['LogGroupArn']);
+    expect(c.arnAttributes.find((a) => a.name === 'Arn')?.status).toBe('construct-attribute');
   });
 
   it('respects the allow-list', () => {
     const allow = new Map<string, AllowListEntry>([
       ['AWS::SNS::Subscription', { attributes: ['Arn'], rationale: 'Arn == physicalId' }],
     ]);
-    const c = classifyType('AWS::SNS::Subscription', ['Arn'], new Set(), new Set(), allow);
+    const c = classifyType('AWS::SNS::Subscription', ['Arn'], new Set(), new Map(), allow);
     expect(c.bucket).toBe('covered');
     expect(c.arnAttributes[0].status).toBe('allow-listed');
   });
 
   it('classifies a type with only non-ARN/URL readOnly attributes as no-arn-attr', () => {
-    const c = classifyType('AWS::Foo::Bar', ['Id', 'Status'], new Set(), new Set(), EMPTY);
+    const c = classifyType('AWS::Foo::Bar', ['Id', 'Status'], new Set(), new Map(), EMPTY);
     expect(c.bucket).toBe('no-arn-attr');
   });
 
   it('treats a *Url attribute the same as *Arn', () => {
-    const c = classifyType('AWS::Foo::Bar', ['ServiceUrl'], new Set(), new Set(), EMPTY);
+    const c = classifyType('AWS::Foo::Bar', ['ServiceUrl'], new Set(), new Map(), EMPTY);
     expect(c.bucket).toBe('gap');
     expect(c.gaps).toEqual(['ServiceUrl']);
   });
@@ -207,7 +352,7 @@ describe('classifyType', () => {
       'AWS::AutoScaling::AutoScalingGroup',
       ['AutoScalingGroupARN'],
       new Set(),
-      new Set(),
+      new Map(),
       EMPTY
     );
     expect(c.bucket).toBe('gap');
@@ -215,7 +360,7 @@ describe('classifyType', () => {
   });
 
   it('flags an upper-case *URL readOnly that is not cached', () => {
-    const c = classifyType('AWS::Foo::Bar', ['QueueURL'], new Set(), new Set(), EMPTY);
+    const c = classifyType('AWS::Foo::Bar', ['QueueURL'], new Set(), new Map(), EMPTY);
     expect(c.bucket).toBe('gap');
     expect(c.gaps).toEqual(['QueueURL']);
   });
@@ -225,7 +370,7 @@ describe('classifyType', () => {
       'AWS::AutoScaling::AutoScalingGroup',
       ['AutoScalingGroupARN'],
       new Set(['AutoScalingGroupARN']),
-      new Set(),
+      new Map(),
       EMPTY
     );
     expect(c.bucket).toBe('covered');
@@ -244,7 +389,7 @@ describe('buildReport / findGaps', () => {
       fixtures,
       new Set(['AWS::Sdk::Ok', 'AWS::Sdk::Gap']),
       new Map([['AWS::Sdk::Ok', new Set(['ThingArn'])]]),
-      new Set()
+      new Map()
     );
     expect(report.summary.classifiedCount).toBe(2); // pure-CC type excluded
     const gaps = findGaps(report);
@@ -281,7 +426,7 @@ describe('buildReport / findGaps', () => {
         loadAllFixtures(dir),
         new Set(['AWS::Sdk::IdIsArn']),
         new Map(), // nothing cached
-        new Set() // no constructAttribute handler
+        new Map() // no constructAttribute handler
       );
       const classified = report.types.find((t) => t.resourceType === 'AWS::Sdk::IdIsArn');
       expect(classified?.arnAttributes.map((a) => a.name)).toEqual(['ThingArn']);
@@ -303,7 +448,7 @@ describe('renderMarkdown', () => {
       [{ resourceType: 'AWS::Sdk::Gap', readOnlyProperties: ['ThingArn'] }],
       new Set(['AWS::Sdk::Gap']),
       new Map(),
-      new Set()
+      new Map()
     );
     const md = renderMarkdown(report);
     // SCOPED to the gap section. Round 6 measured that asserting the type name
@@ -367,16 +512,22 @@ describe('real repo coverage (regression floor)', () => {
         cached.set(type, t);
       }
     }
-    const ctorTypes = new Set<string>();
+    const ctorAttrs = new Map<string, Set<string>>();
     const ctorFiles = constructAttributeFiles(join(repoRoot, 'src/deployment/intrinsic-resolver'));
     // getatt.ts plus the three getatt-construct-*.ts handler modules (#4337).
     expect(ctorFiles.length).toBeGreaterThanOrEqual(4);
     for (const file of ctorFiles) {
-      for (const type of collectConstructAttributeTypes(readFileSync(file, 'utf8'))) ctorTypes.add(type);
+      for (const [type, attrs] of collectConstructAttributes(readFileSync(file, 'utf8'))) {
+        const set = ctorAttrs.get(type) ?? new Set<string>();
+        for (const a of attrs) set.add(a);
+        ctorAttrs.set(type, set);
+      }
     }
     // Floor: the handlers name dozens of types; a reader that lost the helpers would see a handful.
-    expect(ctorTypes.size).toBeGreaterThan(40);
-    const report = buildReport(fixtures, sdkBacked, cached, ctorTypes);
+    expect(ctorAttrs.size).toBeGreaterThan(40);
+    // And it reads ARMS, not just types: the log group's two ARN arms (#8013).
+    expect([...(ctorAttrs.get('AWS::Logs::LogGroup') ?? [])].sort()).toEqual(['Arn', 'LogGroupArn']);
+    const report = buildReport(fixtures, sdkBacked, cached, ctorAttrs);
 
     // Floors: the generator must actually see providers + fixtures.
     expect(report.summary.classifiedCount).toBeGreaterThan(100);

@@ -701,7 +701,9 @@ export function rejectPlaceholderArnAttribute(
  *
  * Reached only through `constructGuardedAttribute`, which vets the
  * result. Keep this method's NAME — `scripts/gen-sdk-attr-coverage.ts` reads
- * the resource types it and its `constructAttributeFor*` helpers reference.
+ * it and its `constructAttributeFor*` helpers, crediting an attribute of a type
+ * only for an explicit arm that answers a value (a `default:` falling to
+ * `guardedPhysicalIdFallback` is not one).
  */
 export async function constructAttribute(
   resolver: IntrinsicFunctionResolver,
