@@ -86,7 +86,9 @@ verify, clean up.
    (unless `--purge-events`) and its `retained.json` tombstone. **Except a
    `lock.json` whose `expiresAt` is in the future: a LIVE peer on the same
    fixture** — wait, re-scan. Expired: a killed run's orphan. The LAST call
-   before step 5 re-runs the S3 listing (earlier scans go stale, #4080) and,
+   before step 5 — its OWN call, read before step 5's launch is sent (chained
+   into the launch, it missed a peer's live `lambda` run, #8042) — re-runs the
+   S3 listing (earlier scans go stale, #4080) and,
    as a peer between commands or not yet deployed holds no lock, checks this host: a
    `pgrep -f verify.sh` PID whose cwd (`lsof -a -p <pid> -d cwd`) ends
    in `tests/integration/<test-name>` is a live peer — wait for it to exit.
@@ -343,6 +345,7 @@ parent retrying a lane's refused call IS that retry);
     # first — `>>` alone creates it headerless and the normalizer preserves
     # whatever header it finds (none).
     TEST="<test-name>"; TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    # DUR: the run's OWN start/stop timestamps, standard flow too; never an estimate (#8038: 600 guessed, 85 measured).
     RESULT="PASS"; DUR="<step 5's duration_s>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
     # One printf per row from NAMED variables: zsh never word-splits `set -- $row`.
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$TEST" "$TS" "$RESULT" "$DUR" "$FLOW" "$NOTE" >> "$LEDGER"
