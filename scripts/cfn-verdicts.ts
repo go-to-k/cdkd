@@ -780,15 +780,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'a change set with one undeclared top-level key added; expect the template refused',
   },
   {
-    id: 'lambda-esm-bisect-leave-provisioned',
-    file: 'src/provisioning/providers/lambda-eventsource/update.ts',
-    subject: 'AWS::Lambda::EventSourceMapping (Kafka): removing BisectBatchOnFunctionError: true in the update that removes ProvisionedPollerConfig',
-    kind: 'runtime',
-    measuredOn: '2026-12-10',
-    evidence: '#8006',
-    remeasure: 'Kafka ESM with BisectBatchOnFunctionError true, MaximumRetryAttempts 3 and ProvisionedPollerConfig; UPDATE removing all three (CloudFormation failed: "MaximumRetryAttempts is only available for provisioned mode")',
-  },
-  {
     id: 'rds-engine-lifecycle-support-change',
     file: 'src/provisioning/providers/rds/instance-members.ts',
     subject: 'AWS::RDS::DBInstance: EngineLifecycleSupport changed, added or removed on an existing instance',

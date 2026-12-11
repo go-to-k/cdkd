@@ -54,12 +54,15 @@ import {
  * DEFAULTS phase (the above plus CDKD_TEST_ESM_DEFAULTS=true, issue #1160)
  * drops `batchSize`, the poller config and the `LoggingConfig` the UPDATE phase
  * added. CloudFormation resets them (BatchSize 100, `LoggingConfig: {}`,
- * `ProvisionedPollerConfig: {}`); cdkd used to leave all three live. It also
- * declares `MaximumRetryAttempts` / `MaximumRecordAgeInSeconds` as -1, which AWS
- * accepts on leaving provisioned mode; with the kept 3 / 3600 it refuses (#7301).
- * The UPDATE / REMOVAL phases turn `BisectBatchOnFunctionError` on; DEFAULTS
- * declares it `false`, and CDKD_TEST_ESM_BISECT_7727=drop omits it instead,
- * which CloudFormation fails and cdkd must refuse (go-to-k/cdkd#7727).
+ * `ProvisionedPollerConfig: {}`); cdkd used to leave all three live. The
+ * UPDATE / REMOVAL phases turn `BisectBatchOnFunctionError` on; DEFAULTS
+ * omits it, and leaves the 3 / 3600 the REMOVAL phase kept live undeclared.
+ * Lambda refuses to leave provisioned mode while any of them stays (#7301,
+ * #7727) and CloudFormation fails this update, but each has a documented
+ * default, which cdkd sends in the same call (go-to-k/cdkd#8006).
+ * CDKD_TEST_ESM_LEAVE_8006=declared (on the DEFAULTS env) declares Bisect true
+ * and retry 3 instead: values Lambda takes in provisioned mode only, which
+ * cdkd must refuse before any call rather than override.
  * CDKD_TEST_ESM_ROLLBACK_7727 (on the Phase 1 env) enters provisioned mode with
  * Bisect, retry 3 and record age 3600 beside an always-failing queue, so the
  * automatic rollback must leave provisioned mode again (go-to-k/cdkd#7727).
@@ -160,26 +163,17 @@ export class LambdaEsmSelfManagedKafkaStack extends cdk.Stack {
       cfnEsm.addPropertyOverride('MaximumRetryAttempts', 3);
       cfnEsm.addPropertyOverride('MaximumRecordAgeInSeconds', 3600);
     }
-    // Issue #7301: the DEFAULTS phase leaves provisioned mode, and AWS now
-    // refuses that while the mapping holds the 3 / 3600 the REMOVAL phase kept
-    // ("MaximumRetryAttempts is only available for provisioned mode"; a
-    // CloudFormation stack fails the same update the same way, measured
-    // 2026-11-30). Declaring -1 / -1 in the same deploy, what the REMOVAL
-    // phase's kept line advises, is the shape both CloudFormation and AWS accept.
-    if (isDefaults) {
-      cfnEsm.addPropertyOverride('MaximumRetryAttempts', -1);
-      cfnEsm.addPropertyOverride('MaximumRecordAgeInSeconds', -1);
-    }
-    // go-to-k/cdkd#7727 (CloudFormation A/B): Bisect is on while provisioned
-    // mode is (UPDATE / REMOVAL; Lambda needs a finite retry count beside it,
-    // which those phases hold). Leaving provisioned mode with Bisect removed
-    // fails in CloudFormation, which sends no Bisect, and Lambda refuses to
-    // leave provisioned mode while it is on; cdkd refuses it before any call
-    // (CDKD_TEST_ESM_BISECT_7727=drop). The DEFAULTS phase declares `false`, the
-    // remedy both accept.
+    // go-to-k/cdkd#8006: the DEFAULTS phase leaves provisioned mode declaring
+    // none of Bisect / retry / record age, while AWS still holds the Bisect true
+    // and 3 / 3600 the earlier phases set (the REMOVAL phase kept the numerics,
+    // as CloudFormation keeps them). Lambda refuses the leave while any stays,
+    // and CloudFormation fails it; cdkd sends their defaults in the same call.
+    // CDKD_TEST_ESM_LEAVE_8006=declared declares Bisect true and retry 3 instead,
+    // which cdkd must refuse before any call.
     if (isUpdate && !isDefaults) cfnEsm.addPropertyOverride('BisectBatchOnFunctionError', true);
-    if (isDefaults && process.env.CDKD_TEST_ESM_BISECT_7727 !== 'drop') {
-      cfnEsm.addPropertyOverride('BisectBatchOnFunctionError', false);
+    if (isDefaults && process.env.CDKD_TEST_ESM_LEAVE_8006 === 'declared') {
+      cfnEsm.addPropertyOverride('BisectBatchOnFunctionError', true);
+      cfnEsm.addPropertyOverride('MaximumRetryAttempts', 3);
     }
     // go-to-k/cdkd#7727, the restore direction (CDKD_TEST_ESM_ROLLBACK_7727 on
     // the Phase 1 env): the mapping enters provisioned mode with Bisect on and a

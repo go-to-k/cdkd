@@ -129,6 +129,19 @@ const SELF_MANAGED_KAFKA_ON_DEMAND_BAG: Bag = {
   BisectBatchOnFunctionError: true,
 };
 
+/**
+ * Provisioned mode with no provisioned-only error handling declared: removing
+ * ProvisionedPollerConfig sends `{}` (the full bag above declares Bisect true
+ * and a finite retry count, whose leave is refused; go-to-k/cdkd#8006).
+ */
+const SELF_MANAGED_KAFKA_PROVISIONED_PLAIN_BAG: Bag = {
+  FunctionName: 'fn',
+  SelfManagedEventSource: { Endpoints: { KafkaBootstrapServers: ['b1:9092'] } },
+  Topics: ['topic'],
+  StartingPosition: 'LATEST',
+  ProvisionedPollerConfig: { MinimumPollers: 1, MaximumPollers: 3 },
+};
+
 const MSK_BAG: Bag = {
   FunctionName: 'fn',
   EventSourceArn: MSK_ARN,
@@ -303,7 +316,20 @@ const ESM_CASE: TypeCase = {
       expectedRemovalThrows: {
         ...NO_FUNCTION_NAME,
         'update-remove:SelfManagedKafkaEventSourceConfig': KAFKA_BLOCK_REFUSED('SelfManagedKafkaEventSourceConfig'),
+        'update-remove:ProvisionedPollerConfig': {
+          why: `leaving provisioned mode while BisectBatchOnFunctionError: true and a finite MaximumRetryAttempts stay declared: Lambda takes both in provisioned mode only and refuses ProvisionedPollerConfig {} beside them (measured, go-to-k/cdkd#8006), and a declared value is never overridden, so update() refuses it before any call (lambda-eventsource/update.ts, leaveProvisionedDeclaredBlockers)`,
+          says: /declares BisectBatchOnFunctionError: true, a finite MaximumRetryAttempts, which Lambda accepts in provisioned mode only/,
+        },
       },
+    },
+    {
+      name: 'self-managed Kafka, provisioned mode, no error handling declared',
+      bag: fresh(SELF_MANAGED_KAFKA_PROVISIONED_PLAIN_BAG),
+      expectedSilent: {
+        'update-remove:FunctionName': FUNCTION_NAME_REQUIRED,
+        ...underWhole(SELF_MANAGED_KAFKA_PROVISIONED_PLAIN_BAG, 'ProvisionedPollerConfig'),
+      },
+      expectedRemovalThrows: NO_FUNCTION_NAME,
     },
     {
       name: 'self-managed Kafka, on-demand mode',
