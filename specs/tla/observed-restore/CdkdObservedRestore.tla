@@ -118,6 +118,9 @@
           unsettled only when it was, the template declares it and AWS does
           not show it yet (update-in-place.ts:687, unsettled-convergence.ts:272;
           an undeclared name is proven, unsettled-convergence.ts:314).
+          (A Cloud Control update also marks a name its read-back showed
+          unapplied, update-in-place.ts:700; no provider here routes through
+          Cloud Control, so that write is modelled in late-apply/.)
        outcomes
           ok        success: the capture is drained into the record
                     (deploy-flow.ts:790).
