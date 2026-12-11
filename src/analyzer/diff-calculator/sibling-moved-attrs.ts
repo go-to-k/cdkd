@@ -249,7 +249,9 @@ function valuesAt(root: unknown, path: string): unknown[] {
   return current;
 }
 
-const referenceParser = new TemplateParser();
+// Built on first use: the parser takes a logger, and a module-level one would
+// call `getLogger` at import time, before a test's logger mock exists.
+let referenceParser: TemplateParser | undefined;
 
 /**
  * The names a value gives its target, over-matching on purpose (the promotion
@@ -265,7 +267,7 @@ function namesOf(value: unknown, state: StackState): string[] {
     else if (v !== null && typeof v === 'object') Object.values(v).forEach(strings);
   };
   strings(value);
-  for (const id of referenceParser.extractReferences(value)) {
+  for (const id of (referenceParser ??= new TemplateParser()).extractReferences(value)) {
     names.push(`L:${id}`);
     const physicalId = Object.hasOwn(state.resources, id)
       ? state.resources[id]?.physicalId
