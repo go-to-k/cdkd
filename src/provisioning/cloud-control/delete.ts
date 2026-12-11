@@ -50,6 +50,12 @@ import {
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { CloudControlOperationFailedError } from './shared.js';
+import {
+  UNSETTLED_DELETE_DELAY_MS,
+  UNSETTLED_DELETE_RESENDS,
+  isUnsettledDeleteFailure,
+  waitUnlessInterrupted,
+} from './handler-settle.js';
 import { clientCertificateRefusal } from './apigw-stage-referent.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { getAccountInfo } from '../../deployment/intrinsic-function-resolver.js';
@@ -625,6 +631,7 @@ export async function deleteThroughCloudControl(
   let ipamReleased = false;
   let ipamRechecks = 0;
   let stageDetached = false;
+  let unsettledResends = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
@@ -831,6 +838,18 @@ export async function deleteThroughCloudControl(
       if (stageRefusal === 'retry') {
         stageDetached = true;
         continue;
+      }
+      // go-to-k/cdkd#8063: the handler accepted the delete, then gave up
+      // waiting for it (`isUnsettledDeleteFailure`); send it again.
+      if (isUnsettledDeleteFailure(error) && unsettledResends < UNSETTLED_DELETE_RESENDS) {
+        unsettledResends++;
+        this.logger.info(
+          safeMsg`The delete of ${logicalId} was accepted but not confirmed (${err.message ?? ''}); ` +
+            safeMsg`sending it again in ${UNSETTLED_DELETE_DELAY_MS / 1000}s (${unsettledResends}/${UNSETTLED_DELETE_RESENDS})`
+        );
+        const sleep = (ms: number): Promise<void> => this.sleep(ms);
+        const what = `The re-sent delete of ${logicalId}`;
+        if (await waitUnlessInterrupted(sleep, UNSETTLED_DELETE_DELAY_MS, what)) continue;
       }
       // Issue #5225: what this arm kept must not be dropped one level up by
       // the engine's or the destroy runner's substring classifiers.

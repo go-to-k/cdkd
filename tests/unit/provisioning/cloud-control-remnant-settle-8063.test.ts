@@ -42,6 +42,12 @@ vi.mock('../../../src/utils/logger.js', () => ({
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { REMNANT_DELETE_RETRY_DELAYS_MS } from '../../../src/provisioning/cloud-control/create.js';
+import { FINAL_HANDLER_ERROR_CODES } from '../../../src/provisioning/cloud-control/handler-settle.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  resetInterruptWatchLatch,
+} from '../../../src/provisioning/interrupt-watch.js';
 
 const TYPE = 'AWS::VpcLattice::TargetGroup';
 const REMNANT = 'arn:aws:vpc-lattice:ap-northeast-1:123456789012:targetgroup/tg-0a3eac54f25124307';
@@ -126,13 +132,19 @@ async function failedCreate(provider: CloudControlProvider): Promise<Error> {
 }
 
 const warnings = (): string[] => mockLoggerWarn.mock.calls.map((c) => String(c[0]));
+const retryLines = (): number =>
+  mockLoggerInfo.mock.calls.filter((c) => String(c[0]).includes('refused its delete')).length;
 
 describe('a failed CREATE whose remnant is still being created (#8063)', () => {
   let provider: CloudControlProvider;
   let sleeps: number[];
 
+  const sleptMs = (): number => sleeps.reduce((a, b) => a + b, 0);
+
   beforeEach(() => {
     vi.clearAllMocks();
+    disarmInterruptWatchForTests();
+    resetInterruptWatchLatch();
     provider = new CloudControlProvider();
     sleeps = [];
     vi.spyOn(provider, 'sleep').mockImplementation((ms: number) => {
@@ -148,8 +160,9 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
       const error = await failedCreate(provider);
       expect(error.message).toContain('same client token');
       expect(cc.deleteCalls()).toBe(refusals + 1);
-      expect(sleeps.filter((ms) => REMNANT_DELETE_RETRY_DELAYS_MS.includes(ms))).toEqual(
-        REMNANT_DELETE_RETRY_DELAYS_MS.slice(0, refusals)
+      expect(retryLines()).toBe(refusals);
+      expect(sleptMs()).toBeGreaterThanOrEqual(
+        REMNANT_DELETE_RETRY_DELAYS_MS.slice(0, refusals).reduce((a, b) => a + b, 0)
       );
       expect(warnings().filter((w) => w.includes('remnant'))).toEqual([]);
     }
@@ -195,7 +208,42 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
     });
     await failedCreate(provider);
     expect(sends).toBe(1);
-    expect(sleeps.filter((ms) => REMNANT_DELETE_RETRY_DELAYS_MS.includes(ms))).toEqual([]);
+    expect(retryLines()).toBe(0);
+  });
+
+  it.each([...FINAL_HANDLER_ERROR_CODES].filter((c) => c !== 'NotFound'))(
+    'a final handler code (%s) is not re-sent',
+    async (code) => {
+      const cc = scriptCloudControl([refused('refused for good', code)]);
+      await failedCreate(provider);
+      expect(cc.deleteCalls()).toBe(1);
+      expect(retryLines()).toBe(0);
+    }
+  );
+
+  it('a Ctrl-C during a wait stops the re-sends and warns as before', async () => {
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    try {
+      const cc = scriptCloudControl([refused()]);
+      let interrupted = false;
+      vi.spyOn(provider, 'sleep').mockImplementation((ms: number) => {
+        sleeps.push(ms);
+        // The first re-send wait: the user presses Ctrl-C.
+        if (!interrupted && retryLines() === 1) {
+          interrupted = true;
+          process.emit('SIGINT');
+        }
+        return Promise.resolve();
+      });
+      const error = await failedCreate(provider);
+      expect(error.message).toContain('same client token');
+      expect(cc.deleteCalls()).toBe(1);
+      expect(warnings().filter((w) => w.includes('Failed to delete the remnant'))).toHaveLength(1);
+    } finally {
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+      disarmInterruptWatchForTests();
+      resetInterruptWatchLatch();
+    }
   });
 
   it('an access denial is not re-sent: no wait clears it', async () => {

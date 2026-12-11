@@ -27,6 +27,8 @@ import {
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
+import { isSettlingDeleteRefusal, sleepUnlessInterrupted } from './handler-settle.js';
+import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 
 /**
@@ -424,27 +426,12 @@ export async function cleanupFailedCreateRemnant(
 export const REMNANT_DELETE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
 
 /**
- * The handler's own verdict on the remnant's delete, other than an access
- * denial, which no wait clears (go-to-k/cdkd#8063). A throw before AWS was
- * asked (a region refusal, an SDK error) and an abandoned wait are not one.
- */
-function isRemnantDeleteRefusal(error: unknown): boolean {
-  if (isWaitAbandonedError(error)) return false;
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
-    if (current instanceof CloudControlOperationFailedError) {
-      return current.ccOperation === 'DELETE' && current.ccErrorCode !== 'AccessDenied';
-    }
-    current = current.cause;
-  }
-  return false;
-}
-
-/**
  * Delete a failed create's remnant, re-sending the delete on the
  * {@link REMNANT_DELETE_RETRY_DELAYS_MS} schedule while the handler refuses
- * it (go-to-k/cdkd#8063). A not-found refusal is not re-sent: the remnant is
- * gone, and the caller reports it so. The last refusal is thrown.
+ * it with a code that can mean "not settled yet" ({@link isSettlingDeleteRefusal},
+ * go-to-k/cdkd#8063). A not-found refusal is not re-sent: the remnant is
+ * gone, and the caller reports it so. A Ctrl-C ends the waits. The last
+ * refusal is thrown.
  */
 async function deleteRemnantOnceSettled(
   this: CloudControlProvider,
@@ -453,26 +440,34 @@ async function deleteRemnantOnceSettled(
   resourceType: string,
   mask: MaskerFn
 ): Promise<void | ResourceDeleteResult> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await this.delete(logicalId, physicalId, resourceType, undefined, {
-        maskSecrets: mask,
-      });
-    } catch (deleteError) {
-      const delay = REMNANT_DELETE_RETRY_DELAYS_MS[attempt];
-      if (
-        delay === undefined ||
-        !isRemnantDeleteRefusal(deleteError) ||
-        isNotFoundMessage(describeAwsFailure(deleteError).detail)
-      ) {
-        throw deleteError;
+  const watch = startInterruptWatch(`The remnant delete of ${logicalId}`);
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.delete(logicalId, physicalId, resourceType, undefined, {
+          maskSecrets: mask,
+        });
+      } catch (deleteError) {
+        const delay = REMNANT_DELETE_RETRY_DELAYS_MS[attempt];
+        if (
+          delay === undefined ||
+          !isSettlingDeleteRefusal(deleteError) ||
+          isNotFoundMessage(describeAwsFailure(deleteError).detail)
+        ) {
+          throw deleteError;
+        }
+        this.logger.info(
+          safeMsg`The remnant ${physicalId} left by the failed CREATE of ${logicalId} refused its delete ` +
+            safeMsg`(it may still be settling from its create); retrying in ${delay / 1000}s ` +
+            safeMsg`(${attempt + 1}/${REMNANT_DELETE_RETRY_DELAYS_MS.length}): ${describeAwsFailure(deleteError).detail}`
+        );
+        // A Ctrl-C ends the waits: the last refusal takes the caller's warning.
+        if (!(await sleepUnlessInterrupted((ms) => this.sleep(ms), delay, watch))) {
+          throw deleteError;
+        }
       }
-      this.logger.info(
-        safeMsg`The remnant ${physicalId} left by the failed CREATE of ${logicalId} refused its delete ` +
-          safeMsg`(it may still be settling from its create); retrying in ${delay / 1000}s ` +
-          safeMsg`(${attempt + 1}/${REMNANT_DELETE_RETRY_DELAYS_MS.length}): ${describeAwsFailure(deleteError).detail}`
-      );
-      await this.sleep(delay);
     }
+  } finally {
+    watch.dispose();
   }
 }

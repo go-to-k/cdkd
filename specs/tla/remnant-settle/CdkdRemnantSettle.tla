@@ -11,15 +11,17 @@
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/create.ts
+     src/provisioning/cloud-control/handler-settle.ts
 
    Code map:
-     Fail     create.ts:190 the create's catch: cleanupFailedCreateRemnant
-     Send     create.ts:458 deleteRemnantOnceSettled: one delete per attempt
-     Refused  create.ts:465 a handler refusal (isRemnantDeleteRefusal,
-              create.ts:431) other than not-found is re-sent after the next
-              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:475 (Budget =
-              its length, 4)
-     Warn     create.ts:468 the schedule spent: the last refusal is thrown
+     Fail     create.ts:192 the create's catch: cleanupFailedCreateRemnant
+     Send     create.ts:447 deleteRemnantOnceSettled: one delete per attempt
+     Refused  create.ts:454 a handler refusal with a settling code
+              (isSettlingDeleteRefusal, handler-settle.ts:72) other than
+              not-found is re-sent after the next
+              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:465 (Budget =
+              its length, 4); a Ctrl-C during that wait ends it
+     Warn     create.ts:457 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"
 
    AWS traits (per run):
@@ -27,6 +29,11 @@
               sent while pc > 0 is refused
      genuine  a refusal no wait clears (the remnant is in use): the same
               handler verdict, so cdkd cannot tell the two apart
+
+   ASSUMPTION (unmeasured): NoSettlingRemnantLeft holds BY Bound <= Budget,
+   i.e. it assumes a remnant leaves its own create within the 60 s schedule.
+   Only "still CREATE_IN_PROGRESS 15 s after the create" was measured; a
+   remnant that settles later is warned about exactly as before the fix.
 
    Time: one re-send delay is at least one tick (the shortest delay, 5 s, is
    a third of the measured 15 s; Bound = 3 bounds the 60 s schedule).  A Tick
