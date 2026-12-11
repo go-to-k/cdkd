@@ -94,6 +94,7 @@ async function runArm(
     attempted,
     live = async () => undefined,
     failures = 0,
+    currentExtra = {},
   }: {
     type?: string;
     restored: Record<string, unknown>;
@@ -101,6 +102,7 @@ async function runArm(
     attempted?: Record<string, unknown>;
     live?: () => Promise<unknown>;
     failures?: number;
+    currentExtra?: Partial<ResourceState>;
   }
 ): Promise<ArmRun> {
   const update = vi.fn().mockResolvedValue({ physicalId: res(type, {}).physicalId });
@@ -125,7 +127,9 @@ async function runArm(
     previousState: res(type, restored),
     ...(attempted !== undefined && { attemptedProperties: attempted }),
   };
-  const state: Record<string, ResourceState> = { Assoc: res(type, current) };
+  const state: Record<string, ResourceState> = {
+    Assoc: { ...res(type, current), ...currentExtra },
+  };
   const outcome =
     arm === 'revert'
       ? await replayRollback([op as unknown as CompletedOperation], state, 'S', ctx)
@@ -323,6 +327,20 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       expect(run.record?.properties?.[property]).toEqual([SG_LIVE]);
       expect(warned(run)).toContain(`${property} is kept, not removed`);
       expect(warned(run)).not.toContain(SG_LIVE);
+    });
+
+    it('the arm hands the addressed record to the marker gate', async () => {
+      const run = await runArm('revert-failed', {
+        type,
+        restored: { VpcIdentifier: 'vpc-1' },
+        current: { VpcIdentifier: 'vpc-1' },
+        currentExtra: { observedMaskedLeaves: [[property]] },
+        attempted: { VpcIdentifier: 'vpc-1', [property]: [SG_FORWARD] },
+        live: async () => ({ VpcIdentifier: 'vpc-1', [property]: [SG_LIVE] }),
+      });
+      expect(run.readCurrentState).not.toHaveBeenCalled();
+      expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
+      expect(warned(run)).toContain(`AWS may keep the ${property}`);
     });
 
     it('a throttled readback is asked again (#7269)', async () => {
