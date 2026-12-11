@@ -42,6 +42,7 @@ import {
   preflightWithRollbackRetry,
 } from '../replay-retry.js';
 import type { ReplayOpScope } from '../replay-scope.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
@@ -93,6 +94,12 @@ export async function recreateOldResource(
       op.provisionedBy
     );
     const deleteNewFirstRoute = resolveNewDeleteRoute();
+    // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
+    // under the op's masker bags; the record stays as written.
+    const newFirstDeleteProps = await convertDeleteBag(op.resourceType, current.properties, [
+      secrets,
+      ctx.logOnlyNeedlesFor?.(op.logicalId),
+    ]);
     // go-to-k/cdkd#7532: retried as the deploy's delete is.
     const sendDeleteNewFirst = () =>
       withReplayDeletePrinting(s, () =>
@@ -100,7 +107,7 @@ export async function recreateOldResource(
           op.logicalId,
           current.physicalId,
           op.resourceType,
-          current.properties,
+          newFirstDeleteProps,
           {
             expectedRegion: ctx.region,
             maskStackSecretNames: replayStackMask(s), // #6772: printing only

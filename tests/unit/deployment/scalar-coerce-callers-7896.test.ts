@@ -216,6 +216,67 @@ describe('every bag sent to a provider is converted through the one helper (go-t
     expect(unconverted).toEqual([]);
   });
 
+  // go-to-k/cdkd#8038: the DELETE bag too. A delete reads the record as an
+  // older cdkd wrote it (`'False'`), so every `delete(logicalId, physicalId,
+  // type, properties, ...)` call outside the providers hands it the record
+  // converted by the ONE helper: its fourth argument is, or is declared from,
+  // an awaited `convertDeleteBag(...)`, or is a literal `undefined` (no bag).
+  // The population is every such call on the AST, whatever its receiver.
+  it('every provider delete call hands it a converted bag (go-to-k/cdkd#8038)', () => {
+    const unconverted: string[] = [];
+    let seen = 0;
+    for (const { file, text } of files) {
+      if (file.startsWith('provisioning/providers/') || file.startsWith('provisioning/cloud-control/')) {
+        continue;
+      }
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+      const declared = new Map<string, ts.Expression>();
+      const collect = (node: ts.Node): void => {
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+          declared.set(node.name.text, node.initializer);
+        }
+        ts.forEachChild(node, collect);
+      };
+      collect(source);
+      const converted = (e: ts.Expression | undefined, depth = 0): boolean => {
+        if (e === undefined || depth > 3) return false;
+        let x = e;
+        while (ts.isParenthesizedExpression(x)) x = x.expression;
+        if (ts.isIdentifier(x) && x.text === 'undefined') return true;
+        if (ts.isIdentifier(x)) return converted(declared.get(x.text), depth + 1);
+        return (
+          ts.isAwaitExpression(x) &&
+          ts.isCallExpression(x.expression) &&
+          ts.isIdentifier(x.expression.expression) &&
+          x.expression.expression.text === 'convertDeleteBag'
+        );
+      };
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'delete' &&
+          (node.arguments.length >= 3 || node.arguments.some((arg) => ts.isSpreadElement(arg)))
+        ) {
+          seen++;
+          const spread = node.arguments.some((arg) => ts.isSpreadElement(arg));
+          // A three-argument call sends no bag; a spread is never accepted.
+          const ok = spread ? false : node.arguments.length === 3 || converted(node.arguments[3]);
+          if (!ok) {
+            const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+            unconverted.push(`${file}:${line + 1}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+    // Floor: the deploy's removal, replacement and fallback deletes, the
+    // destroy's two, every rollback replay's, and the superseded sweep's.
+    expect(seen).toBe(16);
+    expect(unconverted).toEqual([]);
+  });
+
   it('each site classified as converting calls the helper in the file it names', () => {
     for (const [site, { route }] of Object.entries(PROVIDER_CALL_SITES)) {
       if (typeof route !== 'object' || !('converts' in route)) continue;

@@ -127,6 +127,26 @@ export async function convertReplayedScalars(
 }
 
 /**
+ * The bag every `provider.delete(...)` outside the providers receives
+ * (go-to-k/cdkd#8038): the record converted as a replayed bag, so a record an
+ * older cdkd wrote as the template spelled it (`'False'`) reaches the delete
+ * readers as the boolean CloudFormation would have sent. Never refused, and
+ * only a COPY: the caller records and logs nothing from it, and the record
+ * stays as written. `secretCorpora` are the bags the delete's masker reads, so
+ * no text a masker finds a secret by is retyped. A bag-less delete stays
+ * bag-less.
+ */
+export async function convertDeleteBag(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined,
+  secretCorpora: ReadonlyArray<RecordedSecretValues | undefined>
+): Promise<Record<string, unknown> | undefined> {
+  return properties === undefined
+    ? undefined
+    : convertReplayedScalars(resourceType, properties, secretCorpora);
+}
+
+/**
  * Each `Number` parameter's TEXT, as CloudFormation's `Ref` returns it: the
  * supplied value, else the template `Default` (a JSON number `Default` is
  * rendered by `String`, its text being gone after `JSON.parse`). A

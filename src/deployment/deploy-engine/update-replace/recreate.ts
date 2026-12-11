@@ -28,6 +28,7 @@ import {
   maskSecretsInText,
   unionOfSecretBags,
 } from '../../secret-redaction.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
@@ -154,6 +155,13 @@ export async function recreateDestroyThenCreate(
       // The recreate delete's own masker (below), go-to-k/cdkd#2319.
       createUnionSecretMasker([updateSecrets, secretNameBagFor(engine.secretsRun, logicalId)])
     );
+    // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
+    // under the delete's masker bags (below); the record stays as written.
+    const recreateDeleteProps = await convertDeleteBag(
+      oldResourceType,
+      currentResource.properties,
+      [updateSecrets, secretNameBagFor(engine.secretsRun, logicalId)]
+    );
     let recreateDeleteResult: void | ResourceDeleteResult;
     try {
       recreateDeleteResult = await withPrintingSecrets(updateSecrets, () =>
@@ -161,7 +169,7 @@ export async function recreateDestroyThenCreate(
           logicalId,
           currentResource.physicalId,
           oldResourceType,
-          currentResource.properties,
+          recreateDeleteProps,
           {
             expectedRegion: engine.stackRegion,
             forceDataDelete: engine.options.forceStatefulRecreation === true,

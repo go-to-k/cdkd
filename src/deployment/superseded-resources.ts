@@ -29,6 +29,8 @@ import {
 import type { ResourceDeleteResult, ResourceProvider } from '../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../types/state.js';
 import { reportDeleteGuards } from './delete-guard-scope.js';
+import { convertDeleteBag } from './scalar-coerce.js';
+import type { RecordedSecretValues } from './secret-redaction.js';
 import { deleteSkipReason } from './delete-outcome.js';
 import { readsNoEchoDeleteValues } from './noecho-delete-reresolution.js';
 import { isMarkedNonRetryable } from './retryable-errors.js';
@@ -393,6 +395,11 @@ export async function deleteSupersededEntry(
     /** `cdkd destroy --remove-protection`. */
     removeProtection?: boolean;
     maskSecrets: (text: string) => string;
+    /**
+     * The bags `maskSecrets` reads: the record is converted to its schema's
+     * scalar types under them before the delete (go-to-k/cdkd#8038).
+     */
+    secretCorpora: ReadonlyArray<RecordedSecretValues | undefined>;
     /** `DeleteContext.maskStackSecretNames` (go-to-k/cdkd#6772). */
     maskStackSecretNames?: (text: string) => string;
     /** Set by `cdkd destroy` only (`DeleteContext.stackDestroy`). */
@@ -519,12 +526,19 @@ export async function deleteSupersededEntry(
       : { kind: 'failed', error };
   let result: void | ResourceDeleteResult;
   try {
+    // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy under
+    // the masker's bags; the record stays as written.
+    const deleteProperties = await convertDeleteBag(
+      record.resourceType,
+      record.properties,
+      input.secretCorpora
+    );
     const send = (): Promise<void | ResourceDeleteResult> =>
       input.provider.delete(
         entry.logicalId,
         record.physicalId,
         record.resourceType,
-        record.properties,
+        deleteProperties,
         {
           expectedRegion: input.region,
           ...(entry.forceDataDelete === true && { forceDataDelete: true }),

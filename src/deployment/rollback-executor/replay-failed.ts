@@ -14,6 +14,7 @@ import {
 } from './replay-failed-checks.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
+import { convertDeleteBag } from '../scalar-coerce.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   createSecretMasker,
@@ -485,13 +486,20 @@ export async function replayFailedOperationsUnbound(
               op,
               orphanDeleteChecked || ctx.orphanDeleteProven?.has(op) === true
             );
+          // go-to-k/cdkd#8038: the journal's bag in its schema's scalar types, a
+          // copy under the op's masker bags; the journal stays as written.
+          const failedCreateDeleteProps = await convertDeleteBag(
+            op.resourceType,
+            op.attemptedProperties,
+            [secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)]
+          );
           const deleteFailedCreate = (): ReturnType<typeof provider.delete> =>
             withReplayDeletePrinting({ ctx, op, secrets }, () =>
               provider.delete(
                 op.logicalId,
                 op.physicalId!,
                 op.resourceType,
-                op.attemptedProperties,
+                failedCreateDeleteProps,
                 {
                   expectedRegion: ctx.region,
                   maskStackSecretNames: replayStackMask({ ctx, op, secrets }), // #6772

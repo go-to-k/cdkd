@@ -1,5 +1,6 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { createUnionSecretMasker } from '../secret-redaction.js';
+import { convertDeleteBag } from '../scalar-coerce.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
 import { prepareFinalSnapshotForDelete, type ReplacementDeps } from './replacement.js';
 import type { DeployEngine } from '../deploy-engine.js';
@@ -219,6 +220,11 @@ Drop the record with: ${dropCommand}`
   // means the resource was NOT deleted and may still be alive.
   let deleteResult: void | ResourceDeleteResult = undefined;
   const inlinePolicyClaimed = deps.inlinePolicyClaimedFor(resourceType, logicalId, stateResources);
+  // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy under
+  // the delete's own masker bag (below); the record stays as written.
+  const deleteProperties = await convertDeleteBag(resourceType, currentResource.properties, [
+    secretNameBagFor(deps.secretsRun(), logicalId),
+  ]);
   try {
     deleteResult = await deps.withRetry(
       () =>
@@ -226,7 +232,7 @@ Drop the record with: ${dropCommand}`
           logicalId,
           currentResource.physicalId,
           resourceType,
-          currentResource.properties,
+          deleteProperties,
           {
             expectedRegion: deps.stackRegion,
             ...(inlinePolicyClaimed && { inlinePolicyClaimed }),

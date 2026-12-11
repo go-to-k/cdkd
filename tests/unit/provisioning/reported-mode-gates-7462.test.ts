@@ -222,6 +222,7 @@ const LIVE_ENTRY = 'picks the live entry of a list (a transient or removed entry
 /** `readUnsettled`: names the members AWS is still applying, gates no read. */
 const IN_MOTION = 'readUnsettled: names the members AWS is still applying, gates no read';
 const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([
+  ['data-delete-intent.ts:entry.Value === \'true\'', 'a template tag value, not a response member: CDK\'s auto-delete handler empties only on the exact string (go-to-k/cdkd#8038)'],
   ['providers/gamelift-game-server-group-provider.ts:group.Status === \'DELETED\'', STATUS],
   ['providers/rds-dbproxy-targetgroup-provider.ts:target.Type === \'TRACKED_CLUSTER\'', 'files each target under the CFn member naming it (DBClusterIdentifiers / DBInstanceIdentifiers); the SDK\'s third value, a serverless endpoint, has no CFn member'],
   ['providers/rds-dbproxy-targetgroup-provider.ts:target.Type === \'RDS_INSTANCE\'', 'files each target under the CFn member naming it (DBClusterIdentifiers / DBInstanceIdentifiers); the SDK\'s third value, a serverless endpoint, has no CFn member'],

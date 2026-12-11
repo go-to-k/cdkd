@@ -570,6 +570,7 @@ export async function destroyStackUnderLock({
                 ...(ctx.removeProtection === true && { removeProtection: true }),
                 ...(ctx.stackDestroy === true && { stackDestroy: true }),
                 maskSecrets: createUnionSecretMasker([bag]),
+                secretCorpora: [bag],
                 maskStackSecretNames: printingBagOf.stackMaskerFor([bag]),
                 stop: () => lock.interrupted,
                 // go-to-k/cdkd#6668: the TYPE's provider reads the holder.

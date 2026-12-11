@@ -11,6 +11,7 @@
  * `protection-flags.ts` table.
  */
 import { DELETION_PROTECTION_DOC_POINTER } from './replacement-protection-advice.js';
+import { coerceCfnBoolean } from './config-shape.js';
 import {
   PROTECTION_PROPERTY_BY_TYPE,
   isProtectionValueActive,
@@ -69,7 +70,8 @@ function protectionFragment(
   const blocking = perType(REPLACEMENT_BLOCKING_VALUES, resourceType);
   const on = blocking ? blocking.has(value) : isProtectionValueActive(resourceType, value);
   if (!on) return undefined;
-  if (value === true || value === 'true') return `${label}: true`;
+  // Any case (go-to-k/cdkd#8038): an older cdkd recorded the template's `'True'`.
+  if (coerceCfnBoolean(value) === true) return `${label}: true`;
   if (typeof value === 'string') return `${label}: ${value}`;
   return `${label} enabled`;
 }

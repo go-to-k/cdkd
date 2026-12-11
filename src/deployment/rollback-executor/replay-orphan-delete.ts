@@ -17,6 +17,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { ReplayOpScope } from './replay-scope.js';
+import { convertDeleteBag } from '../scalar-coerce.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 
@@ -334,9 +335,15 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
   // so a protection flip's compensation puts the guard back on the last one.
   const removeProtection = ctx.removeProtection === true;
   const physicalId = op.physicalId;
+  // go-to-k/cdkd#8038: the journal's bag in its schema's scalar types, a copy
+  // under the op's masker bags; the journal stays as written.
+  const createdDeleteProps = await convertDeleteBag(op.resourceType, op.properties, [
+    s.secrets,
+    ctx.logOnlyNeedlesFor?.(op.logicalId),
+  ]);
   const deleteCreated = (): ReturnType<typeof provider.delete> =>
     withReplayDeletePrinting(s, () =>
-      provider.delete(op.logicalId, physicalId, op.resourceType, op.properties, {
+      provider.delete(op.logicalId, physicalId, op.resourceType, createdDeleteProps, {
         expectedRegion: ctx.region,
         maskStackSecretNames: replayStackMask(s), // #6772: printing only
         // go-to-k/cdkd#6770 / #6808: the rolled-back run created it, so the

@@ -46,12 +46,13 @@ describe('hasCdkAutoDeleteTag', () => {
 });
 
 describe('isTruthyCfnBoolean', () => {
-  it('accepts true and the CFn string form only', () => {
+  it('accepts true and the CFn string form in any case (go-to-k/cdkd#8038)', () => {
     expect(isTruthyCfnBoolean(true)).toBe(true);
     expect(isTruthyCfnBoolean('true')).toBe(true);
     expect(isTruthyCfnBoolean(false)).toBe(false);
     expect(isTruthyCfnBoolean('false')).toBe(false);
-    expect(isTruthyCfnBoolean('TRUE')).toBe(false);
+    expect(isTruthyCfnBoolean('TRUE')).toBe(true);
+    expect(isTruthyCfnBoolean('yes')).toBe(false);
     expect(isTruthyCfnBoolean(1)).toBe(false);
     expect(isTruthyCfnBoolean(undefined)).toBe(false);
   });

@@ -44,10 +44,10 @@
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-single.ts:259); each delete retried by
-              deleteWithRollbackRetry (replay-orphan-delete.ts:367,
+              deleteWithRollbackRetry (replay-orphan-delete.ts:374,
               replay-retry.ts:470, budget replay-retry.ts:430)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
-     destroy  delete F, C, P (delete-resource.ts:384 maxAttempts 3); a failed
+     destroy  delete F, C, P (delete-resource.ts:385 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the
@@ -58,21 +58,21 @@
               awaited in the same scope, inside the create's inner retry),
               the delete of the copy the record holds, the create.  Arm (per
               run):
-              deploy  delete-first.ts (pre :136, preR :141, delete :177,
-                      create :320), the update-not-supported fallback
-                      (update-in-place/replace-fallback.ts pre :382,
-                      preR :387, delete :435, create :585) and
+              deploy  delete-first.ts (pre :137, preR :142, delete :184,
+                      create :327), the update-not-supported fallback
+                      (update-in-place/replace-fallback.ts pre :383,
+                      preR :388, delete :442, create :598) and
                       `--recreate-via-*` (update-replace/recreate.ts
-                      pre :99, preR :104, delete :160, create :335): old
+                      pre :100, preR :105, delete :168, create :343): old
                       delete one call                       DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
                       copy; then C updated (update-in-place.ts:427) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
-                      (replay-reverse-replacement/recreate.ts pre :294,
-                      preR :307, delete-new-first :326 via
-                      deleteWithRollbackRetry :132, record dropped :150,
-                      re-create :173)
+                      (replay-reverse-replacement/recreate.ts pre :301,
+                      preR :314, delete-new-first :333 via
+                      deleteWithRollbackRetry :139, record dropped :157,
+                      re-create :180)
                                                                   RbDelBudget
                       re-create retried                     DelFirstNewBudget
                       Physical ids: every create of P mints a new one (`gen`, an
@@ -132,7 +132,7 @@
                       RerunConverges
               The rollback's create-first route deletes the new copy
                       only after its create collided
-                      (replay-reverse-replacement/recreate.ts:346 -> :664),
+                      (replay-reverse-replacement/recreate.ts:353 -> :671),
                       so that create already passed both refusals: not a
                       destroy-then-create arm here.  The arm ends at the
                       re-create, ended = "replace": P3rb does not apply.
@@ -288,10 +288,10 @@ Apply(o) ==
                    /\ tm' = [tm EXCEPT ![r] = IF async THEN Bound ELSE 0]
               ELSE UNCHANGED <<aws, tm>>
          /\ pc' = pc
-         \* rollback / destroy drop the record (replay-orphan-delete.ts:388);
+         \* rollback / destroy drop the record (replay-orphan-delete.ts:395);
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
-         \* (replay-reverse-replacement/recreate.ts:150).
+         \* (replay-reverse-replacement/recreate.ts:157).
          /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm \in {"rbRev", "rbLate"})
                    THEN [st EXCEPT ![r] = FALSE] ELSE st
          /\ UNCHANGED <<created, gen, cref>>

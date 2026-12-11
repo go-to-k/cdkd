@@ -751,7 +751,7 @@ describe('a later run deletes a recorded pre-delete-snapshot entry (go-to-k/cdkd
     deleteSupersededEntry(entry, {
       provider,
       region: 'us-east-1',
-      maskSecrets: (t) => t,
+      maskSecrets: (t) => t, secretCorpora: [],
       stop: () => false,
       once: true,
       ...(withSnapshotInput && { preDeleteSnapshot: { clients: clients as never, logger } }),
@@ -795,7 +795,7 @@ describe('a later run deletes a recorded pre-delete-snapshot entry (go-to-k/cdkd
     await deleteSupersededEntry(entryOf(VOLUME), {
       provider,
       region: 'us-east-1',
-      maskSecrets: (t) => t,
+      maskSecrets: (t) => t, secretCorpora: [],
       stop: () => stopped,
       once: true,
       preDeleteSnapshot: { clients: clients as never, logger },
@@ -810,7 +810,7 @@ describe('a later run deletes a recorded pre-delete-snapshot entry (go-to-k/cdkd
     const outcome = await deleteSupersededEntry(entryOf(VOLUME), {
       provider,
       region: 'us-east-1',
-      maskSecrets: (t) => t,
+      maskSecrets: (t) => t, secretCorpora: [],
       stop: () => true,
       once: true,
       preDeleteSnapshot: { clients: clients as never, logger },

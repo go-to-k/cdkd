@@ -12,6 +12,8 @@
  * resource unconditionally.
  */
 
+import { coerceCfnBoolean } from './config-shape.js';
+
 /**
  * Tag key CDK's `aws-s3.Bucket` sets when `autoDeleteObjects: true`.
  * The tag is what the AutoDeleteObjects custom-resource handler itself
@@ -38,14 +40,18 @@ export function hasCdkAutoDeleteTag(
   return tags.some((tag) => {
     if (typeof tag !== 'object' || tag === null) return false;
     const entry = tag as { Key?: unknown; Value?: unknown };
-    return entry.Key === tagKey && isTruthyCfnBoolean(entry.Value);
+    // EXACT, never case-folded (go-to-k/cdkd#8038): a tag value is a string,
+    // and CDK's own auto-delete handler empties only on `'true'`, so a
+    // `'True'` tag is no opt-in under CloudFormation either.
+    return entry.Key === tagKey && (entry.Value === true || entry.Value === 'true');
   });
 }
 
 /**
- * CFn booleans arrive as `true` or the string `"true"` depending on how the
- * template was authored / resolved; treat both as true.
+ * A CFn boolean property read as CloudFormation reads it: `true`, or a string
+ * spelling it in any case (`'true'`, `'True'`, `'TRUE'`). A record an older
+ * cdkd wrote keeps the template's spelling (go-to-k/cdkd#8038).
  */
 export function isTruthyCfnBoolean(value: unknown): boolean {
-  return value === true || value === 'true';
+  return coerceCfnBoolean(value) === true;
 }

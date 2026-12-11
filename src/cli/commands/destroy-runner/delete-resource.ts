@@ -52,6 +52,7 @@ import {
   withStackRecords,
 } from '../../../deployment/stack-records-scope.js';
 import { createUnionSecretMasker } from '../../../deployment/secret-redaction.js';
+import { convertDeleteBag } from '../../../deployment/scalar-coerce.js';
 import type { DestroyPrintingBags } from './under-lock-steps.js';
 import type { DestroyRunnerContext, DestroyRunnerResult, DestroyLogger } from './types.js';
 import { NESTED_STACK_TYPE, maskedSnapshotLogger, recordDestroyEvent } from './helpers.js';
@@ -390,6 +391,13 @@ export async function deleteStackResource(
         const noEchoDeleteValues = readsNoEchoDeleteValues(resource.resourceType)
           ? await ctx.noEchoReresolver?.valuesFor(logicalId, resource)
           : undefined;
+        // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
+        // under the delete's own masker bag; the record stays as written.
+        const deleteProperties = await convertDeleteBag(
+          resource.resourceType,
+          resource.properties,
+          [printingBagOf(logicalId)]
+        );
         let lastDeleteError: unknown;
         for (let attempt = 0; attempt <= maxAttempts; attempt++) {
           try {
@@ -407,7 +415,7 @@ export async function deleteStackResource(
                       logicalId,
                       resource.physicalId,
                       resource.resourceType,
-                      resource.properties,
+                      deleteProperties,
                       {
                         ...(state.region !== undefined && { expectedRegion: state.region }),
                         ...(ctx.removeProtection === true && { removeProtection: true }),

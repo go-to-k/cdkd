@@ -3,6 +3,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { isModifyNotAvailableRefusal } from '../db-instance-modify-retry.js';
+import { coerceCfnBoolean } from '../../config-shape.js';
 import {
   numberOrUndefined,
   instanceValueChanged,
@@ -651,13 +652,12 @@ export function globalWriteForwardingApplied(cluster: DBCluster): boolean {
 /**
  * go-to-k/cdkd#5639: a DBCluster `EnableHttpEndpoint` read off a bag:
  * `undefined` when absent, the flag, or `'malformed'` for anything but a
- * boolean or its CFn string spelling.
+ * boolean or its CFn string spelling, in any case (`'True'`, as an older cdkd
+ * recorded it: go-to-k/cdkd#8038).
  */
 export function httpEndpointFlag(value: unknown): boolean | undefined | 'malformed' {
   if (value == null) return undefined;
-  if (value === true || value === 'true') return true;
-  if (value === false || value === 'false') return false;
-  return 'malformed';
+  return coerceCfnBoolean(value) ?? 'malformed';
 }
 
 /** go-to-k/cdkd#5639: the DBCluster booleans of the #5639 slice, as CFn names them. */

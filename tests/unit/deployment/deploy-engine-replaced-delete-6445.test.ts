@@ -264,7 +264,7 @@ describe('which replaced deletes wait for the cleanup phase (go-to-k/cdkd#6445)'
         updateReplacePolicy: 'Snapshot',
         finalSnapshotIdentifier: 'db-old-final-6445',
       },
-      { provider, region: 'us-east-1', maskSecrets: (t) => t, stop: () => false, once: true }
+      { provider, region: 'us-east-1', maskSecrets: (t) => t, secretCorpora: [], stop: () => false, once: true }
     );
 
     expect(outcome).toEqual({ kind: 'deleted' });

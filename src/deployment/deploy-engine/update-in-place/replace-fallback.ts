@@ -60,6 +60,7 @@ import {
 } from '../../secret-redaction.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import type { RecordedSecretValues } from '../../secret-redaction.js';
+import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
@@ -428,34 +429,46 @@ export async function replaceFallbackFor(
       // The fallback delete's own masker (below), go-to-k/cdkd#2319.
       createUnionSecretMasker([updateSecrets, secretNameBagFor(engine.secretsRun, logicalId)])
     );
+    // go-to-k/cdkd#8038: the bag in its schema's scalar types, a copy under
+    // the delete's masker bags (below); `currentProps` stays as written.
+    const fallbackDeleteProps = await convertDeleteBag(resourceType, currentProps, [
+      updateSecrets,
+      secretNameBagFor(engine.secretsRun, logicalId),
+    ]);
     // Initialized because the catch below can leave it unassigned.
     let fallbackDeleteResult: void | ResourceDeleteResult = undefined;
     try {
       fallbackDeleteResult = await withPrintingSecrets(updateSecrets, () =>
-        updateProvider.delete(logicalId, currentResource.physicalId, resourceType, currentProps, {
-          expectedRegion: engine.stackRegion,
-          forceDataDelete: engine.options.forceStatefulRecreation === true,
-          ...(fallbackFinalSnapshotId !== undefined && {
-            finalSnapshotIdentifier: fallbackFinalSnapshotId,
-          }),
-          ...replacementDeleteContext(engine.replacementDeps(), fallbackUpdateReplacePolicy),
-          // go-to-k/cdkd#6770: a same-name re-create's delete-first.
-          stackHoldersStillAttached: true,
-          recordedAttributes: currentResource.attributes,
-          recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
-          // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
-          recordedNoEchoLeaves: currentResource.noEchoLeaves,
-          // go-to-k/cdkd#6309: a custom resource's Delete payload types.
-          recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
-          recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
-          ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
-          // go-to-k/cdkd#2007: the bag this deploy resolved, which the call
-          // also logs under; the physical id can be a name it derives.
-          maskSecrets: createUnionSecretMasker([
-            updateSecrets,
-            secretNameBagFor(engine.secretsRun, logicalId),
-          ]),
-        })
+        updateProvider.delete(
+          logicalId,
+          currentResource.physicalId,
+          resourceType,
+          fallbackDeleteProps,
+          {
+            expectedRegion: engine.stackRegion,
+            forceDataDelete: engine.options.forceStatefulRecreation === true,
+            ...(fallbackFinalSnapshotId !== undefined && {
+              finalSnapshotIdentifier: fallbackFinalSnapshotId,
+            }),
+            ...replacementDeleteContext(engine.replacementDeps(), fallbackUpdateReplacePolicy),
+            // go-to-k/cdkd#6770: a same-name re-create's delete-first.
+            stackHoldersStillAttached: true,
+            recordedAttributes: currentResource.attributes,
+            recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
+            // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
+            recordedNoEchoLeaves: currentResource.noEchoLeaves,
+            // go-to-k/cdkd#6309: a custom resource's Delete payload types.
+            recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
+            recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
+            ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
+            // go-to-k/cdkd#2007: the bag this deploy resolved, which the call
+            // also logs under; the physical id can be a name it derives.
+            maskSecrets: createUnionSecretMasker([
+              updateSecrets,
+              secretNameBagFor(engine.secretsRun, logicalId),
+            ]),
+          }
+        )
       );
     } catch (deleteError) {
       // If old resource doesn't exist (already deleted), proceed with CREATE
