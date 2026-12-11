@@ -306,7 +306,12 @@ export async function deleteNetworkAclEntry(
   this.logger.debug(`Deleting NetworkAclEntry ${logicalId}: ${physicalId}`);
 
   const parts = physicalId.split('|');
-  if (parts.length < 3) {
+  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`),
+  // read as CloudFormation reads it; a segment that is no boolean names no
+  // entry, and is skipped rather than guessed (it would delete the INGRESS
+  // rule of that number).
+  const egress = coerceCfnBoolean(parts[2]);
+  if (parts.length < 3 || egress === undefined) {
     this.logger.warn(
       compositeIdFormatMessage(EC2_NETWORK_ACL_ENTRY_ID_FORMAT, logicalId, physicalId, {
         skipping: true,
@@ -319,8 +324,6 @@ export async function deleteNetworkAclEntry(
   }
   const networkAclId = parts[0]!;
   const ruleNumber = parseInt(parts[1]!, 10);
-  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`).
-  const egress = coerceCfnBoolean(parts[2]) === true;
 
   try {
     await this.ec2Client.send(
@@ -384,10 +387,20 @@ export async function updateNetworkAclEntry(
   // rather than rewriting some other rule number in place.
   const networkAclId = properties['NetworkAclId'];
   const ruleNumber = properties['RuleNumber'];
-  // go-to-k/cdkd#8016: `'True'` names the same entry as `true`; an unreadable
-  // value names no entry, so it is refused below.
-  const egress =
-    properties['Egress'] === undefined ? false : coerceCfnBoolean(properties['Egress']);
+  // go-to-k/cdkd#8016: `'True'` names the same entry as `true`; a value that
+  // is no boolean (`null`, `'yes'`) is refused as the create refuses it.
+  const egressRefusal = configBooleanRefusal(properties, 'Egress', resourceType);
+  if (egressRefusal !== undefined) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `${egressRefusal}. The entry ${logicalId} was not updated.`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
+  const egress = coerceCfnBoolean(properties['Egress']) ?? false;
   const parts = physicalId.split('|');
   if (parts.length !== 3) {
     throw new ProvisioningError(
@@ -402,7 +415,6 @@ export async function updateNetworkAclEntry(
     ruleNumber === undefined ||
     parts[0] !== networkAclId ||
     parts[1] !== String(ruleNumber) ||
-    egress === undefined ||
     coerceCfnBoolean(parts[2]) !== egress
   ) {
     throw new ResourceUpdateNotSupportedError(

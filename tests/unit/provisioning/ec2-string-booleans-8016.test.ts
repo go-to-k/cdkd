@@ -326,8 +326,16 @@ describe('EC2 NetworkAclEntry Egress in any case (go-to-k/cdkd#8016)', () => {
       const err = await caught(() =>
         provider.update('Rule', 'acl-1|100|false', ENTRY, { ...BAG, Egress: null }, { ...BAG })
       );
-      expect(err).toBeInstanceOf(Error);
+      expect(err).toBeInstanceOf(ProvisioningError);
+      expect((err as Error).message).toContain('Egress must be a boolean');
+      expect(isMarkedNonRetryable(err)).toBe(true);
       expect(sent(ReplaceNetworkAclEntryCommand)).toHaveLength(0);
+    });
+
+    it('skips, never guesses, the delete of an id whose egress segment is no boolean', async () => {
+      const result = await provider.delete('Rule', 'acl-1|100|yes', ENTRY, BAG);
+      expect(sent(DeleteNetworkAclEntryCommand)).toHaveLength(0);
+      expect(result).toMatchObject({ outcome: 'skipped' });
     });
   });
 });

@@ -215,6 +215,12 @@ describe('EC2Provider import() of CloudFormation-created VPC plumbing (issue #36
     await expect(importAs('AWS::EC2::NetworkAclEntry', `${ACL}|100|false`)).resolves.toBeNull();
   });
 
+  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`).
+  it('NetworkAclEntry: an `acl|rule|True` id locates the egress entry', async () => {
+    mockSend.mockResolvedValue({ NetworkAcls: [{ Entries: [{ RuleNumber: 100, Egress: true }] }] });
+    await expect(importAs('AWS::EC2::NetworkAclEntry', `${ACL}|100|True`)).resolves.not.toBeNull();
+  });
+
   it('SubnetRouteTableAssociation: verifies the rtbassoc- id by association filter', async () => {
     mockSend.mockResolvedValueOnce({ RouteTables: [{ RouteTableId: RTB }] });
     await expect(

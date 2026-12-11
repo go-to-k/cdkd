@@ -70,9 +70,9 @@ export async function updateWithRollbackRetry(
   // the removal is template-vs-template on either. Once per op, outside the
   // retry loop, exactly as the deploy's in-place update does it.
   const [, , resourceType, recordedDesired, recordedPrevious, context] = args;
-  // go-to-k/cdkd#7896: the replayed record (and, #8016, the previous one below,
-  // passed converted) in its schema's scalar types, as the deploy sends a bag. A record an older cdkd (or `cdkd import`) wrote as the
-  // template spelled it (`"5"` on an integer member) is otherwise refused by
+  // go-to-k/cdkd#7896: the replayed record (#8016: the previous one below too)
+  // in its schema's scalar types, as the deploy sends a bag. A record an older
+  // cdkd (or `cdkd import`) wrote as the template spelled it (`"5"`) is refused by
   // Cloud Control and the JSON-protocol SDKs. Never refused here: the replay
   // re-applies what AWS held.
   const desired = await convertReplayedScalars(resourceType, recordedDesired, [
