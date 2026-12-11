@@ -15,6 +15,12 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
     new Proxy({}, { get: (_t, key) => (key === 'then' ? undefined : fakeClient) }),
 }));
 
+// go-to-k/cdkd#8076's parent-slot read (its own suite: parent-slot-8076):
+// here the slot always holds the deleted record's value.
+vi.mock('../../../src/provisioning/cloud-control/parent-slot.js', () => ({
+  readParentSlot: async () => ({ kind: 'holds' }),
+}));
+
 vi.mock('../../../src/utils/logger.js', () => {
   const childLogger = {
     debug: vi.fn(),

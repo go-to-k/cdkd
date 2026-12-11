@@ -48,6 +48,13 @@ export type ReplacedSurvivorVerdict =
   | 'unknown'
   | 'interrupted'
   /**
+   * go-to-k/cdkd#8076: AWS answers a read of a parent-slot record, but which
+   * value the parent's slot holds could not be read (a missing permission,
+   * a read that kept failing). Never re-adopted: the slot may hold the
+   * replacement's value, which the new record's delete then empties.
+   */
+  | 'slot-unread'
+  /**
    * go-to-k/cdkd#6393: AWS reports a resource under the old physical id, but
    * an AWS-minted identity the old record carries differs from it: another
    * resource took the name after the stack's was deleted. Never re-adopted.
@@ -282,7 +289,7 @@ async function readSurvivor(
   const physicalId = prev?.physicalId;
   if (typeof physicalId !== 'string' || physicalId === '') return 'unknown';
   const existence = await readExistence(s, physicalId, oldType, signal);
-  if (existence === 'gone') return 'gone';
+  if (existence === 'gone' || existence === 'slot-unread') return existence;
   if (SURVIVOR_LIVE_READ_TYPES[oldType] !== undefined) {
     return holderVerdict(s, physicalId, oldType, existence);
   }
@@ -294,7 +301,7 @@ async function readExistence(
   physicalId: string,
   oldType: string,
   signal: AbortSignal
-): Promise<'exists' | 'gone' | 'unreadable' | 'unknown'> {
+): Promise<'exists' | 'gone' | 'unreadable' | 'unknown' | 'slot-unread'> {
   const prev = s.op.previousState;
   try {
     const { provider } = s.ctx.providerRegistry.getProviderFor({
@@ -315,7 +322,23 @@ async function readExistence(
     if (read === undefined) return 'unreadable';
     if (typeof read !== 'object' || read === null || Array.isArray(read)) return 'unknown';
     if (Object.keys(read).length === 0) return 'unreadable';
-    return 'exists';
+    if (typeof provider.parentSlotMoved !== 'function') return 'exists';
+    // go-to-k/cdkd#8076: a parent-slot record AWS still answers a read of,
+    // while the slot holds another value (the replacement's new one): taking
+    // it back would leave the slot on that value, so it is re-created, which
+    // puts its value back. A slot that cannot be read refuses: the deferred
+    // arm re-adopts on `'unknown'`, which is this bug.
+    const parentSlotMoved = provider.parentSlotMoved.bind(provider);
+    try {
+      const moved = await withReplayDeletePrinting(s, () =>
+        withGuardReadRetry(() => parentSlotMoved(physicalId, s.op.logicalId, oldType), oldType, {
+          signal,
+        })
+      );
+      return moved ? 'gone' : 'exists';
+    } catch {
+      return 'slot-unread';
+    }
   } catch {
     return 'unknown';
   }
