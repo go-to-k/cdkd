@@ -131,8 +131,10 @@ describe('holder checks compare one representation (go-to-k/cdkd#8038)', () => {
     const rec = { IpProtocol: 'tcp', FromPort: '80', ToPort: '80', SourcePrefixListId: 'pl-1' };
     const conv = { ...rec, FromPort: 80, ToPort: 80 };
     expect(sgRuleDiffKey(rec, 'ingress')).toBe(sgRuleDiffKey(conv, 'ingress'));
-    expect(sgRuleKey({ ...rec, Description: 7 }, 'ingress')).toBe(
-      sgRuleKey({ ...conv, Description: '7' }, 'ingress')
+    expect(
+      sgRuleKey({ ...conv, Description: 7, SourceSecurityGroupOwnerId: 123456789012 }, 'ingress')
+    ).toBe(
+      sgRuleKey({ ...conv, Description: '7', SourceSecurityGroupOwnerId: '123456789012' }, 'ingress')
     );
     expect(sgSettleRuleKey({ ...rec, Description: 7 }, 'ingress')).toBe(
       sgSettleRuleKey({ ...conv, Description: '7' }, 'ingress')
