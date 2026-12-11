@@ -78,9 +78,22 @@ describe('withCcReadBackExclusiveKeyRemovals (go-to-k/cdkd#6818, go-to-k/cdkd#68
     const read = reader(ALIAS_LIVE);
     const patch: JsonPatchOp[] = [{ op: 'add', path: '/Description', value: 'd' }];
     expect(await withCcReadBackExclusiveKeyRemovals(ALIAS, patch, {}, read)).toBe(patch);
-    // A `remove` of the write-only key is not a write of it.
-    const removal: JsonPatchOp[] = [{ op: 'remove', path: '/DeploymentPreference' }];
-    expect(await withCcReadBackExclusiveKeyRemovals(ALIAS, removal, {}, read)).toBe(removal);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('removes the read-back key on a remove of, or a path under, the written key too (go-to-k/cdkd#8046)', async () => {
+    for (const op of [
+      { op: 'remove', path: '/DeploymentPreference' },
+      { op: 'replace', path: '/DeploymentPreference/Type', value: 'CANARY' },
+    ] as JsonPatchOp[]) {
+      expect(
+        await withCcReadBackExclusiveKeyRemovals(ALIAS, [op], {}, reader(ALIAS_LIVE))
+      ).toEqual([op, REMOVE_ROUTING]);
+    }
+    // A key sharing only a prefix with the written one is not it.
+    const prefixOnly: JsonPatchOp[] = [{ op: 'add', path: '/DeploymentPreferenceX', value: 1 }];
+    const read = reader(ALIAS_LIVE);
+    expect(await withCcReadBackExclusiveKeyRemovals(ALIAS, prefixOnly, {}, read)).toBe(prefixOnly);
     expect(read).not.toHaveBeenCalled();
   });
 

@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **235**
-- clean: **174**
-- refuses: **19**
+- clean: **172**
+- refuses: **21**
 - no-mutable-property: **42**
 - not-measured: **0**
 
@@ -64,7 +64,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::AppConfig::HostedConfigurationVersion | no-mutable-property | none: all properties createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::AppSync::Api | clean | OwnerContact (UpdateApi) |  | #7213 | 2026-11-29 |  |
 | AWS::AppSync::ChannelNamespace | clean | CodeHandlers (UpdateChannelNamespace) |  | #7213 | 2026-11-29 |  |
-| AWS::AppSync::FunctionConfiguration | clean | Description (UpdateFunction) |  | #7213 | 2026-11-29 |  |
+| AWS::AppSync::FunctionConfiguration | refuses | Description beside CodeS3Location / Request\|ResponseMappingTemplateS3Location (UpdateFunction) | `cc-read-back-exclusive-keys` | #8046 | 2026-12-11 | read-back Code / mapping template sent beside the declared *S3Location |
 | AWS::AppSync::SourceApiAssociation | clean | Description (UpdateSourceApiAssociation) |  | #7213 | 2026-11-29 |  |
 | AWS::ApplicationAutoScaling::ScalableTarget | clean | MaxCapacity (RegisterScalableTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::ApplicationAutoScaling::ScalingPolicy | clean | TargetTrackingScalingPolicyConfiguration.TargetValue (PutScalingPolicy) |  | #6676 | 2026-11-20 |  |
@@ -181,7 +181,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::EventSchemas::Discoverer | clean | Description (UpdateDiscoverer) |  | #6676 | 2026-11-20 |  |
 | AWS::Events::ApiDestination | clean | Description (UpdateApiDestination) |  | #6676 | 2026-11-20 |  |
 | AWS::Events::Connection | clean | Description (UpdateConnection) |  | #7240 | 2026-11-29 | BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240) |
-| AWS::Events::EventBusPolicy | clean | Statement.Action (PutPermission) |  | #7213 | 2026-11-29 |  |
+| AWS::Events::EventBusPolicy | refuses | Condition removal in the Action/Principal/Condition form (PutPermission) | `cc-read-back-exclusive-keys` | #8046 | 2026-12-11 | read-back Statement sent beside the declared Action / Principal / Condition |
 | AWS::GlobalAccelerator::Accelerator | clean | Enabled (UpdateAccelerator) |  | #7213 | 2026-11-29 |  |
 | AWS::GlobalAccelerator::EndpointGroup | clean | HealthCheckIntervalSeconds (UpdateEndpointGroup) |  | #7213 | 2026-11-29 |  |
 | AWS::GlobalAccelerator::Listener | clean | ClientAffinity (UpdateListener) |  | #7213 | 2026-11-29 |  |

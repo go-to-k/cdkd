@@ -26,6 +26,14 @@ export interface CcReadBackExclusiveKey {
  * - `AWS::Bedrock::Flow`: the model holds `Definition`; a patch writing
  *   `DefinitionString` (or `DefinitionS3Location`) fails with "you can only
  *   specify one of Definition, DefinitionString or DefinitionS3Location".
+ * - `AWS::Events::EventBusPolicy` (go-to-k/cdkd#8046): the model holds
+ *   `Statement`; the write-only `Action` / `Principal` / `Condition` re-added
+ *   on every update of that form fail with "A Statement parameter can't be
+ *   combined with Action, Principal, and Condition parameters".
+ * - `AWS::AppSync::FunctionConfiguration` (go-to-k/cdkd#8046): the model
+ *   holds the inline `Code` / mapping templates; the write-only `*S3Location`
+ *   spelling (CDK's `Code.fromAsset`) fails with "Cannot set both the Code
+ *   and the CodeS3Location." (and the same for each mapping template).
  *
  * The same patch plus `remove /<readBack>` was measured to succeed for each,
  * with AWS then reporting the new value. A type joins by measurement, never by
@@ -34,8 +42,16 @@ export interface CcReadBackExclusiveKey {
 export const CC_READ_BACK_EXCLUSIVE_KEYS: Readonly<
   Record<string, readonly CcReadBackExclusiveKey[]>
 > = {
+  'AWS::AppSync::FunctionConfiguration': [
+    { readBack: 'Code', writtenAs: ['CodeS3Location'] },
+    { readBack: 'RequestMappingTemplate', writtenAs: ['RequestMappingTemplateS3Location'] },
+    { readBack: 'ResponseMappingTemplate', writtenAs: ['ResponseMappingTemplateS3Location'] },
+  ],
   'AWS::Bedrock::Flow': [
     { readBack: 'Definition', writtenAs: ['DefinitionString', 'DefinitionS3Location'] },
+  ],
+  'AWS::Events::EventBusPolicy': [
+    { readBack: 'Statement', writtenAs: ['Action', 'Principal', 'Condition'] },
   ],
   'AWS::StepFunctions::StateMachineAlias': [
     { readBack: 'RoutingConfiguration', writtenAs: ['DeploymentPreference'] },
@@ -51,8 +67,11 @@ export function hasCcReadBackExclusiveKeys(resourceType: string): boolean {
  * Extend a Cloud Control update patch with `remove /<readBack>` for each
  * listed pair of the type when ALL hold:
  *
- * - the patch has an `add` / `replace` on one of the pair's `writtenAs` keys;
- * - the patch has no op on `/<readBack>`, and `desired` does not declare it: a
+ * - the patch has an op of ANY kind (`add`, `replace`, `remove`) on one of
+ *   the pair's `writtenAs` keys or a path under it (go-to-k/cdkd#8046): Cloud
+ *   Control applies every op to the read model, so the read-back spelling
+ *   rides along whatever the op does to the written one;
+ * - the patch has no op on or under `/<readBack>`, and `desired` does not declare it: a
  *   template declaring both is refused by AWS either way, and
  *   `cdkd drift --revert`'s desired bag is the read-back snapshot, which holds
  *   `readBack` and never a write-only key;
@@ -77,12 +96,8 @@ export async function withCcReadBackExclusiveKeyRemovals(
     : [];
   const candidates = pairs.filter(
     ({ readBack, writtenAs }) =>
-      patch.some(
-        (op) =>
-          (op.op === 'add' || op.op === 'replace') &&
-          writtenAs.some((key) => op.path === `/${escapeJsonPointer(key)}`)
-      ) &&
-      !patch.some((op) => op.path === `/${escapeJsonPointer(readBack)}`) &&
+      patch.some((op) => writtenAs.some((key) => touchesTopLevelKey(op.path, key))) &&
+      !patch.some((op) => touchesTopLevelKey(op.path, readBack)) &&
       !Object.prototype.hasOwnProperty.call(desired, readBack)
   );
   if (candidates.length === 0) return patch;
@@ -92,6 +107,12 @@ export async function withCcReadBackExclusiveKeyRemovals(
     .filter(({ readBack }) => Object.prototype.hasOwnProperty.call(liveModel, readBack))
     .map(({ readBack }) => ({ op: 'remove', path: `/${escapeJsonPointer(readBack)}` }));
   return extra.length === 0 ? patch : [...patch, ...extra];
+}
+
+/** Whether a patch `path` is the top-level `key` or a path under it. */
+function touchesTopLevelKey(path: string, key: string): boolean {
+  const pointer = `/${escapeJsonPointer(key)}`;
+  return path === pointer || path.startsWith(`${pointer}/`);
 }
 
 /** RFC 6901, as `json-patch-generator.ts` spells the paths it emits. */
