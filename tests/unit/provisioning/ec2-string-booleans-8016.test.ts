@@ -46,6 +46,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 const INSTANCE = 'AWS::EC2::Instance';
@@ -247,6 +248,7 @@ describe('EC2 NetworkAclEntry Egress in any case (go-to-k/cdkd#8016)', () => {
     const err = await caught(() => provider.create('Rule', ENTRY, { ...BAG, Egress: 'outbound' }));
     expect(err).toBeInstanceOf(ProvisioningError);
     expect((err as Error).message).toContain('Egress must be a boolean');
+    expect(isMarkedNonRetryable(err)).toBe(true);
     expect(mockSend).not.toHaveBeenCalled();
   });
 });

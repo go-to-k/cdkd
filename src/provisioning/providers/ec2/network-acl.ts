@@ -1,4 +1,5 @@
 import { coerceCfnBoolean, configBooleanRefusal } from '../../config-shape.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   CreateNetworkAclCommand,
   DeleteNetworkAclCommand,
@@ -202,10 +203,12 @@ export function createNetworkAclEntryPreflight(
   // a value that is no boolean is refused, never defaulted to an ingress rule.
   const egressRefusal = configBooleanRefusal(properties, 'Egress', resourceType);
   if (egressRefusal !== undefined) {
-    throw new ProvisioningError(
-      `${egressRefusal}. The entry ${logicalId} was not created.`,
-      resourceType,
-      logicalId
+    throw markNonRetryable(
+      new ProvisioningError(
+        `${egressRefusal}. The entry ${logicalId} was not created.`,
+        resourceType,
+        logicalId
+      )
     );
   }
   const egress = coerceCfnBoolean(properties['Egress']) ?? false;

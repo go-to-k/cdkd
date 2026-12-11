@@ -450,7 +450,7 @@ export async function updateVpc(
   // that attribute as it is (`asBool` below reads it as unset).
   const dnsRefusal = vpcDnsBooleanRefusal(properties, resourceType);
   if (dnsRefusal !== undefined) {
-    if (context?.replayingState === true || context?.desiredFromAwsReadback === true) {
+    if (context?.replayingState === true) {
       this.logger.warn(safeMsg`${dnsRefusal}. The rollback leaves the live value as it is.`);
     } else {
       throw markNonRetryable(

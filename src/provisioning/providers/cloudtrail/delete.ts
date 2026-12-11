@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import type { CloudTrailProvider } from '../cloudtrail-provider.js';
 import {
   DeleteTrailCommand,
@@ -22,7 +23,7 @@ export async function deleteImpl(
   // `DeleteTrail` is never read as a whole survivor. A trail its record says
   // is not logging is what the record describes even once stopped.
   const recordedIsLogging = properties?.['IsLogging'];
-  const recordedStopped = recordedIsLogging === false || recordedIsLogging === 'false';
+  const recordedStopped = coerceCfnBoolean(recordedIsLogging) === false; // any case (#8016)
   let stripped = false;
 
   try {
