@@ -53,8 +53,8 @@ import { CloudControlOperationFailedError } from './shared.js';
 import {
   UNSETTLED_DELETE_DELAY_MS,
   UNSETTLED_DELETE_RESENDS,
-  UNSETTLED_DELETE_WINDOW_MS,
   isUnsettledDeleteFailure,
+  takeUnsettledDeleteResend,
   waitUnlessInterrupted,
 } from './handler-settle.js';
 import { clientCertificateRefusal } from './apigw-stage-referent.js';
@@ -633,7 +633,6 @@ export async function deleteThroughCloudControl(
   let ipamRechecks = 0;
   let stageDetached = false;
   let unsettledResends = 0;
-  let unsettledSince: number | undefined;
   for (let attempt = 1; ; attempt++) {
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
@@ -788,10 +787,10 @@ export async function deleteThroughCloudControl(
       if (
         protectedEc2 !== undefined &&
         isTerminationProtectionPropagationError(err.message ?? '') &&
-        attempt < maxAttempts
+        attempt - unsettledResends < maxAttempts
       ) {
         this.logger.debug(
-          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${attempt}/${maxAttempts}); re-flipping and retrying`
+          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${attempt - unsettledResends}/${maxAttempts}); re-flipping and retrying`
         );
         await reDisableInstanceApiTermination(
           protectedEc2.client,
@@ -800,7 +799,8 @@ export async function deleteThroughCloudControl(
           protectedEc2.observedOn,
           this.logger
         );
-        await this.sleep(3000 * attempt);
+        // go-to-k/cdkd#8063: a `NotStabilized` re-send is not a race attempt.
+        await this.sleep(3000 * (attempt - unsettledResends));
         continue;
       }
       // go-to-k/cdkd#5975: the pool refuses to deprovision this CIDR while a
@@ -849,7 +849,7 @@ export async function deleteThroughCloudControl(
       if (
         isUnsettledDeleteFailure(error) &&
         unsettledResends < UNSETTLED_DELETE_RESENDS &&
-        Date.now() - (unsettledSince ??= Date.now()) < UNSETTLED_DELETE_WINDOW_MS
+        takeUnsettledDeleteResend(resourceType, physicalId)
       ) {
         unsettledResends++;
         this.logger.info(

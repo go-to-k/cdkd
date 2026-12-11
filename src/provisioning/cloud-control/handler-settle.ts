@@ -96,13 +96,54 @@ export const UNSETTLED_DELETE_RESENDS = 3;
 export const UNSETTLED_DELETE_DELAY_MS = 10_000;
 /**
  * No re-send is scheduled once this long has passed since the first
- * `NotStabilized`: each verdict comes after the handler's own wait (about
- * 5 min on a slow type, `replay-retry.ts`), so the count alone could stretch
- * one delete far past it; the rollback's revert re-send has the same window.
- * A remnant delete (`create.ts`) runs this inside its own re-sends: both are
- * bounded, so the product is too.
+ * `NotStabilized` of a resource: each verdict comes after the handler's own
+ * wait W (about 5 min on a slow type, `replay-retry.ts`), so the count alone
+ * could stretch one delete far past it; the rollback's revert re-send has the
+ * same window.
  */
 export const UNSETTLED_DELETE_WINDOW_MS = 15 * 60_000;
+
+/**
+ * The re-send budget is per RESOURCE, not per `delete()` call: a caller that
+ * retries `delete()` itself (the remnant cleanup in `create.ts`, the engine,
+ * `cdkd destroy` and rollback delete retries on another transient error in
+ * between) shares it, so the window is never nested. One resource's worst case
+ * is the first verdict plus {@link UNSETTLED_DELETE_RESENDS} re-sends, each
+ * after W: about 4W + 30 s (about 20 min at W = 5 min), inside the 30 min
+ * resource timeout. A budget left unused for twice the window is a new
+ * operation (a later command in the same process) and starts afresh; one
+ * `delete()` also stops at {@link UNSETTLED_DELETE_RESENDS} on its own, so a
+ * reset can never extend a call.
+ */
+const unsettledBudgets = new Map<string, { resends: number; since: number; last: number }>();
+
+/**
+ * Take one `NotStabilized` re-send of `resourceType` `physicalId` from its
+ * shared budget; false once the count or the window is spent.
+ */
+export function takeUnsettledDeleteResend(resourceType: string, physicalId: string): boolean {
+  const key = `${resourceType}\0${physicalId}`;
+  const now = Date.now();
+  let budget = unsettledBudgets.get(key);
+  if (budget === undefined || now - budget.last >= 2 * UNSETTLED_DELETE_WINDOW_MS) {
+    budget = { resends: 0, since: now, last: now };
+    unsettledBudgets.set(key, budget);
+  }
+  budget.last = now;
+  if (
+    budget.resends >= UNSETTLED_DELETE_RESENDS ||
+    now - budget.since >= UNSETTLED_DELETE_WINDOW_MS
+  ) {
+    return false;
+  }
+  budget.resends++;
+  return true;
+}
+
+/** Forget every budget (tests: one resource id across cases). */
+export function resetUnsettledDeleteBudgetsForTests(): void {
+  unsettledBudgets.clear();
+}
 
 /**
  * Sleep `ms` in one-second slices, stopping early on a Ctrl-C (the shared

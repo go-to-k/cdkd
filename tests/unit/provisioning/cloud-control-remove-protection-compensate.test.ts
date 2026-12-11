@@ -46,6 +46,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
+import { resetUnsettledDeleteBudgetsForTests } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   ccProtectionProperty,
@@ -188,6 +189,7 @@ const del = (
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetUnsettledDeleteBudgetsForTests();
   ccSend.mockReset();
   ec2Send.mockReset();
   ec2Region.value = 'us-east-1';
@@ -318,6 +320,10 @@ describe('Cloud Control registry types: --remove-protection compensation (issue 
     await expect(del(newProvider(), DSQL)).rejects.toThrow('Invalid resource status');
     expect(names().filter((n) => n === 'DeleteResourceCommand')).toHaveLength(2);
     expect(updates(DSQL, 'on')).toHaveLength(0);
+    // The latch reaches the warning: the guard may be left off, so it says so.
+    expect(childLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`cannot tell whether AWS had started deleting ${ID}`)
+    );
   });
 
   it('does not compensate a delete FAILED with an AMBIGUOUS handler code, and SAYS so with the commands', async () => {

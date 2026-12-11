@@ -40,9 +40,13 @@ vi.mock('../../../src/utils/logger.js', () => ({
   },
 }));
 
+import { resetUnsettledDeleteBudgetsForTests } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { REMNANT_DELETE_RETRY_DELAYS_MS } from '../../../src/provisioning/cloud-control/create.js';
-import { FINAL_HANDLER_ERROR_CODES } from '../../../src/provisioning/cloud-control/handler-settle.js';
+import {
+  FINAL_HANDLER_ERROR_CODES,
+  UNSETTLED_DELETE_RESENDS,
+} from '../../../src/provisioning/cloud-control/handler-settle.js';
 import {
   disarmInterruptWatchForTests,
   interruptWatchTestSeam,
@@ -143,6 +147,7 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetUnsettledDeleteBudgetsForTests();
     disarmInterruptWatchForTests();
     resetInterruptWatchLatch();
     provider = new CloudControlProvider();
@@ -260,6 +265,44 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
     expect(warnings().filter((w) => w.includes('remnant'))).toEqual([]);
   });
 
+  // The worst case is pinned: delete() re-sends a NotStabilized delete for its
+  // own window, so this loop never re-sends one (no nested window).
+  it('a NotStabilized remnant delete is not re-sent around delete()\'s own re-sends', async () => {
+    const cc = scriptCloudControl([refused('Exceeded attempts to wait', 'NotStabilized')]);
+    await failedCreate(provider);
+    expect(cc.deleteCalls()).toBe(UNSETTLED_DELETE_RESENDS + 1);
+    expect(retryLines()).toBe(0);
+  });
+
+  it('property: at most the schedule plus one delete()\'s re-sends, whatever the verdicts', async () => {
+    const verdict = fc.constantFrom<Verdict>(
+      refused(),
+      refused('Exceeded attempts to wait', 'NotStabilized'),
+      refused('busy', 'ResourceConflict')
+    );
+    await fc.assert(
+      fc.asyncProperty(fc.array(verdict, { minLength: 1, maxLength: 12 }), async (verdicts) => {
+        vi.clearAllMocks();
+        resetUnsettledDeleteBudgetsForTests();
+        const cc = scriptCloudControl(verdicts);
+        await failedCreate(provider);
+        expect(cc.deleteCalls()).toBeLessThanOrEqual(
+          REMNANT_DELETE_RETRY_DELAYS_MS.length + UNSETTLED_DELETE_RESENDS + 1
+        );
+      }),
+      { numRuns: 80 }
+    );
+  });
+
+  it('the worst case is reached: every outer re-send, then delete()\'s own', async () => {
+    const cc = scriptCloudControl([
+      ...REMNANT_DELETE_RETRY_DELAYS_MS.map(() => refused()),
+      refused('Exceeded attempts to wait', 'NotStabilized'),
+    ]);
+    await failedCreate(provider);
+    expect(cc.deleteCalls()).toBe(REMNANT_DELETE_RETRY_DELAYS_MS.length + UNSETTLED_DELETE_RESENDS + 1);
+  });
+
   it('the schedule is bounded (at most two minutes)', () => {
     const total = REMNANT_DELETE_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0);
     expect(total).toBeGreaterThanOrEqual(30_000);
@@ -276,6 +319,8 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
         fc.boolean(),
         async (settlingRefusals, genuine) => {
           vi.clearAllMocks();
+          resetUnsettledDeleteBudgetsForTests();
+        resetUnsettledDeleteBudgetsForTests();
           const cc = scriptCloudControl(
             genuine
               ? [refused('The target group is in use', 'ResourceConflict')]

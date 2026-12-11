@@ -27,7 +27,11 @@ import {
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
-import { isSettlingDeleteRefusal, sleepUnlessInterrupted } from './handler-settle.js';
+import {
+  isSettlingDeleteRefusal,
+  isUnsettledDeleteFailure,
+  sleepUnlessInterrupted,
+} from './handler-settle.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 
@@ -452,6 +456,9 @@ async function deleteRemnantOnceSettled(
         if (
           delay === undefined ||
           !isSettlingDeleteRefusal(deleteError) ||
+          // `delete()` already re-sent it for its whole window: one more round
+          // here would nest that window inside this schedule.
+          isUnsettledDeleteFailure(deleteError) ||
           isNotFoundMessage(describeAwsFailure(deleteError).detail)
         ) {
           throw deleteError;

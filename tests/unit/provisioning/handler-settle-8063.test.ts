@@ -38,7 +38,9 @@ vi.mock('../../../src/utils/logger.js', () => ({
   },
 }));
 
+import { resetUnsettledDeleteBudgetsForTests } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { isRetryableTransientError, retryClassificationText } from '../../../src/deployment/retryable-errors.js';
 import {
   FINAL_HANDLER_ERROR_CODES,
   SETTLING_HANDLER_ERROR_CODES,
@@ -104,6 +106,7 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetUnsettledDeleteBudgetsForTests();
     disarmInterruptWatchForTests();
     resetInterruptWatchLatch();
     provider = new CloudControlProvider();
@@ -136,8 +139,9 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
     let clock = 1_000_000;
     const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
     vi.spyOn(provider, 'sleep').mockImplementation(() => {
-      // Each handler verdict came after its own long wait.
-      clock += UNSETTLED_DELETE_WINDOW_MS;
+      // The re-send's wait (ten one-second slices) plus the handler's own
+      // wait carry the clock past the window, as a slow type's would.
+      clock += UNSETTLED_DELETE_WINDOW_MS / 10;
       return Promise.resolve();
     });
     try {
@@ -148,6 +152,36 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
       now.mockRestore();
     }
     expect(cc.sends()).toBe(2);
+  });
+
+  // No outer loop nests the window: the engine, destroy and rollback delete
+  // retries all gate on isRetryableTransientError, which must not retry the
+  // NotStabilized verdict delete() surfaces.
+  it('the surfaced NotStabilized delete is not retryable by the outer delete retries', async () => {
+    scriptDeletes([UNSETTLED]);
+    const error = await provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup').then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(isRetryableTransientError(error, retryClassificationText(error))).toBe(false);
+  });
+
+  // An outer retry of delete() (engine, destroy, rollback, remnant cleanup)
+  // shares the resource's budget, so the window never nests.
+  it('a second delete() of the same resource re-sends nothing more', async () => {
+    const cc = scriptDeletes([UNSETTLED]);
+    const del = (): Promise<unknown> =>
+      provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup').then(
+        () => 'ok',
+        () => 'failed'
+      );
+    expect(await del()).toBe('failed');
+    expect(cc.sends()).toBe(UNSETTLED_DELETE_RESENDS + 1);
+    expect(await del()).toBe('failed');
+    expect(await del()).toBe('failed');
+    // Worst case over any number of outer retries: one send per call plus one budget.
+    expect(cc.sends()).toBe(UNSETTLED_DELETE_RESENDS + 3);
   });
 
   it('a re-sent delete that finds it gone is a success', async () => {
@@ -201,6 +235,7 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 0, max: UNSETTLED_DELETE_RESENDS + 2 }), async (unsettled) => {
         vi.clearAllMocks();
+        resetUnsettledDeleteBudgetsForTests();
         const cc = scriptDeletes([...Array.from({ length: unsettled }, () => UNSETTLED), 'SUCCESS']);
         const outcome = await provider
           .delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup')
