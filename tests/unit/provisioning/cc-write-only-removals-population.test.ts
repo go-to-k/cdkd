@@ -227,6 +227,7 @@ describe('findCcWriteOnlyRemovalRefusals gates (#8081)', () => {
     ['no record', change(), undefined],
     ['a record of another type', change(), record({ resourceType: 'AWS::Other::Type' })],
     ['an empty recorded value', change(), record({ properties: { ReplicaSpecifications: [] } })],
+    ['a null recorded value', change(), record({ properties: { ReplicaSpecifications: null } })],
     [
       'a declared value',
       change({

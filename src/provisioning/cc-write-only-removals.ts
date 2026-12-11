@@ -48,6 +48,7 @@ import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.j
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS } from './cc-top-level-removals.js';
+import { STATEFUL_TYPES } from './stateful-types.js';
 
 /** A measured write-only removal. */
 export type CcWriteOnlyRemovalMeasurement =
@@ -248,7 +249,9 @@ export function ccWriteOnlyRemovalText(
     nextStep:
       measured?.nextStep ??
       `keep ${name} declared with the value AWS should hold, or replace the resource ` +
-        `(--replace-resource ${displayIdent(logicalId)}) to create it without ${name}`,
+        `(--replace-resource ${displayIdent(logicalId)}` +
+        (STATEFUL_TYPES.has(resourceType) ? ' --force-stateful-recreation' : '') +
+        `) to create it without ${name}`,
   };
 }
 

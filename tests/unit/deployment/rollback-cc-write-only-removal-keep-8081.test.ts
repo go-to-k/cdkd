@@ -140,7 +140,39 @@ describe('completed op revert through Cloud Control (#8081)', () => {
   });
 });
 
+describe('completed op revert: what is not kept (#8081)', () => {
+  it('a restored record holding the property is reverted to ITS value, not the forward one', async () => {
+    const old = [{ Region: 'us-west-2', ReadCapacityUnits: 5 }];
+    const run = await runArm('revert', {
+      restored: { ...BASE, ReplicaSpecifications: old },
+      current: { ...BASE, ReplicaSpecifications: FORWARD },
+    });
+    expect(run.update.mock.calls[0]![3]['ReplicaSpecifications']).toEqual(old);
+    expect(run.record?.properties?.['ReplicaSpecifications']).toEqual(old);
+    expect(run.warned).not.toContain('kept, not removed');
+  });
+
+  it.each([[[]], [null]])('a forward value holding nothing (%j) is not kept', async (value) => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, ReplicaSpecifications: value },
+    });
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'ReplicaSpecifications')).toBe(false);
+    expect(run.warned).not.toContain('ReplicaSpecifications');
+  });
+});
+
 describe('failed op revert through Cloud Control (#8081)', () => {
+  it('an SDK route warns nothing about a write-only removal', async () => {
+    const run = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      attempted: { ...BASE, ReplicaSpecifications: FORWARD },
+      route: 'sdk',
+    });
+    expect(run.warned).not.toContain('ReplicaSpecifications');
+  });
+
   it('warns that AWS may keep the write-only value, never sends the attempted one, reads nothing', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },

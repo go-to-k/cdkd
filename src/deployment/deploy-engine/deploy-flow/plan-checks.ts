@@ -32,6 +32,7 @@ import {
   findCcWriteOnlyRemovalRefusals,
   renderCcWriteOnlyRemovalRefusal,
 } from '../../../provisioning/cc-write-only-removals.js';
+import { isPinnedToCcApi } from '../routing.js';
 import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import {
@@ -255,12 +256,14 @@ export async function refuseUnsafePlan(
     changes,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
-    routesToCloudControl: (_logicalId, change, record) =>
+    // `update-in-place.ts`'s call, `--pin-cc-api` included.
+    routesToCloudControl: (logicalId, change, record) =>
       engine.providerRegistry.getProviderFor({
         resourceType: change.resourceType,
         properties: change.desiredProperties ?? {},
         provisionedBy: record.provisionedBy,
         previousProperties: record.properties,
+        ...(isPinnedToCcApi(engine.options, stackName, logicalId) && { forceCcApi: true }),
       }).provisionedBy !== 'sdk',
   });
   if (writeOnlyRemovalRefusals.length > 0) {

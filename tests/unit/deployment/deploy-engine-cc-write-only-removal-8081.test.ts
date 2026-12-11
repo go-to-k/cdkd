@@ -23,6 +23,12 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { CC_WRITE_ONLY_REMOVAL_REFUSED } from '../../../src/provisioning/cc-write-only-removals.js';
 import { previewTypeAndServiceTokenRefusals } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import {
+  loadProviderClasses,
+  registerAllProviders,
+} from '../../../src/provisioning/register-providers.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -63,6 +69,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+const providerClasses = await loadProviderClasses();
 
 const REGION = 'us-east-1';
 const STACK = 'cassandra-replica-stack';
@@ -288,6 +296,28 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
     }
   });
 
+  it('does not refuse a --recreate-via-cc-api target, which is re-created rather than updated', async () => {
+    let caught: unknown;
+    try {
+      const { engine } = makeEngine(
+        provider(),
+        backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) }),
+        {
+          recreateTargets: {
+            stackName: STACK,
+            viaCcApi: new Set(['R']),
+            viaSdkProvider: new Set<string>(),
+          },
+        }
+      );
+      await engine.deploy(STACK, template(TABLE, BASE));
+    } catch (error) {
+      caught = error;
+    }
+    // The recreate path may fail on this test's provider double; not on this refusal.
+    expect((caught as { code?: string } | undefined)?.code).not.toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+  });
+
   it('does not refuse when the record holds nothing to remove', async () => {
     const p = provider();
     const { engine } = makeEngine(
@@ -352,5 +382,30 @@ describe("cdkd diff's preview blocks on the same rows (#8081)", () => {
     expect(
       previewTypeAndServiceTokenRefusals(new Map([['R', replaced]]), records, (t) => t, cc).blocking
     ).toEqual([]);
+  });
+});
+
+describe("cdkd diff's computeStackDiff hands its route to the preview (#8081)", () => {
+  it('blocks the removal through the real registry route, and not without a route', async () => {
+    const registry = new ProviderRegistry();
+    registerAllProviders(registry, providerClasses);
+    const state = {
+      stackName: STACK,
+      region: REGION,
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      outputs: {},
+      lastModified: 0,
+      resources: { R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) },
+    } as StackState;
+    const backendStub = { getState: async () => ({ state, etag: 'e' }) } as never;
+    const run = (createRouteOf?: unknown) =>
+      computeStackDiff(state, template(TABLE, BASE), REGION, STACK, backendStub, new DiffCalculator(), {
+        ...(createRouteOf !== undefined && { createRouteOf }),
+      } as never);
+    const routed = await run((input: never) => registry.getProviderFor(input));
+    expect(routed.blocking.join('\n')).toContain(
+      `R (${TABLE}): ReplicaSpecifications is removed from the template`
+    );
+    expect((await run()).blocking.join('\n')).not.toContain('ReplicaSpecifications');
   });
 });

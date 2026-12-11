@@ -335,22 +335,19 @@ export function previewTypeAndServiceTokenRefusals(
   );
   // go-to-k/cdkd#8081: the deploy's plan-time refusal of a write-only removal
   // Cloud Control cannot send. No flag lifts it, so it blocks.
-  // The in-place update's route, the record's sticky `provisionedBy` included
-  // (the registry's `getProviderFor` reads it; `CreateRouteOf` does not name it).
+  // The in-place update's route, the record's sticky `provisionedBy` included.
   if (createRouteOf !== undefined) {
     const routesToCloudControl = (
       _logicalId: string,
       change: ResourceChange,
       record: ResourceState
-    ): boolean => {
-      const input = {
+    ): boolean =>
+      createRouteOf({
         resourceType: change.resourceType,
         properties: change.desiredProperties ?? {},
         previousProperties: record.properties,
         provisionedBy: record.provisionedBy,
-      };
-      return createRouteOf(input).provisionedBy !== 'sdk';
-    };
+      }).provisionedBy !== 'sdk';
     blocking.push(
       ...findCcWriteOnlyRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
         ccWriteOnlyRemovalBlockingReason
