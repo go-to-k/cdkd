@@ -320,8 +320,7 @@ sent value for a minute, up to 3 minutes on a deploy (then it warns and keeps
 the property unsettled) and 5 minutes on a rollback (then the rollback fails),
 never more than half an explicit `--resource-timeout`. The service applies such
 a change after reporting success, so without the wait a rollback could report a
-resource restored while the failed deploy's value lands after it
-([#8098](https://github.com/go-to-k/cdkd/issues/8098)).
+resource restored while the failed deploy's value lands after it.
 
 A Lambda-backed custom resource is one wait that every mode keeps. Just before
 cdkd invokes the Lambda function behind an
@@ -687,4 +686,3 @@ Each wait is there for a reason:
 - [cdkd deploy](cli-deploy.md): the modes and the table of affected types
 - [Choose a Wait Mode](wait-modes.md): the same choice, summarized for a first read
 - [cdkd deploy: tuning](cli-deploy-tuning.md#per-resource-timeout): `--resource-timeout` in full
-- [cdkd deploy: the stack lock](cli-deploy-lock.md): why a second deploy can start during these waits
