@@ -184,6 +184,26 @@ describe('a Cloud Control DELETE the handler stopped waiting for (#8063)', () =>
     expect(cc.sends()).toBe(UNSETTLED_DELETE_RESENDS + 3);
   });
 
+  // The idle reset of a budget never extends one call: verdicts far apart
+  // still stop at the per-call count.
+  it('one delete() stops at its re-send count even when the budget resets', async () => {
+    const cc = scriptDeletes([UNSETTLED]);
+    let clock = 1_000_000;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    vi.spyOn(provider, 'sleep').mockImplementation(() => {
+      clock += UNSETTLED_DELETE_WINDOW_MS;
+      return Promise.resolve();
+    });
+    try {
+      await expect(provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup')).rejects.toThrow(
+        /Exceeded attempts to wait/
+      );
+    } finally {
+      now.mockRestore();
+    }
+    expect(cc.sends()).toBe(UNSETTLED_DELETE_RESENDS + 1);
+  });
+
   it('a re-sent delete that finds it gone is a success', async () => {
     const cc = scriptDeletes([UNSETTLED, { code: 'NotFound', message: 'not found' }]);
     await provider.delete('Res', 'tg-1', 'AWS::VpcLattice::TargetGroup');
