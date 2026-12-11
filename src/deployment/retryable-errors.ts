@@ -38,6 +38,7 @@ export {
   isRetryableTransientError,
   retryClassificationText,
   isIamPropagationError,
+  isFreshRoleRefusalError,
   isResourcePolicyPrincipalError,
   isExplicitDenyError,
   explicitDenyPolicyKind,

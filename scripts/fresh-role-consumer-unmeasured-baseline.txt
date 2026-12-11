@@ -35,12 +35,13 @@ AWS::ApplicationAutoScaling::ScalableTarget RoleARN
 AWS::Assurance::Environment IdentityStore.IdentityCenterRole OperatorRole ServiceRole
 AWS::Athena::WorkGroup WorkGroupConfiguration.ExecutionRole WorkGroupConfigurationUpdates.ExecutionRole
 AWS::AuditManager::Assessment Delegations[].RoleArn Roles[].RoleArn
+AWS::AutoScaling::LaunchConfiguration IamInstanceProfile
 AWS::BCM::ScheduledReport ScheduledReportExecutionRoleArn
 AWS::Backup::BackupPlan BackupPlan.ScanSettings[].ScannerRoleArn
 AWS::Backup::BackupSelection BackupSelection.IamRoleArn
 AWS::Backup::RestoreTestingSelection IamRoleArn
 AWS::BackupExternal::Appliance ApplianceIamRoleArn
-AWS::Batch::ComputeEnvironment ComputeResources.InstanceRole ComputeResources.ManagedInstancesProvider.InfrastructureRoleArn ComputeResources.SpotIamFleetRole ServiceRole
+AWS::Batch::ComputeEnvironment ComputeResources.InstanceRole ComputeResources.ManagedInstancesProvider.InfrastructureRoleArn ComputeResources.ManagedInstancesProvider.InstanceLaunchTemplate.Ec2InstanceProfileArn ComputeResources.SpotIamFleetRole ServiceRole
 AWS::Batch::JobDefinition ContainerProperties.ExecutionRoleArn ContainerProperties.JobRoleArn EcsProperties.TaskProperties[].ExecutionRoleArn EcsProperties.TaskProperties[].TaskRoleArn NodeProperties.NodeRangeProperties[].Container.ExecutionRoleArn NodeProperties.NodeRangeProperties[].Container.JobRoleArn NodeProperties.NodeRangeProperties[].EcsProperties.TaskProperties[].ExecutionRoleArn NodeProperties.NodeRangeProperties[].EcsProperties.TaskProperties[].TaskRoleArn
 AWS::Bedrock::Agent AgentResourceRoleArn
 AWS::Bedrock::Flow ExecutionRoleArn
@@ -49,7 +50,7 @@ AWS::Bedrock::KnowledgeBase RoleArn
 AWS::Bedrock::Prompt Variants[].TemplateConfiguration.Chat.Messages[].Role
 AWS::Bedrock::PromptVersion Variants[].TemplateConfiguration.Chat.Messages[].Role
 AWS::BedrockAgentCore::BrowserCustom ExecutionRoleArn
-AWS::BedrockAgentCore::CapacityProvider PermissionsConfiguration.CapacityProviderOperatorRoleArn
+AWS::BedrockAgentCore::CapacityProvider ComputeConfiguration.Ec2Configuration.LaunchTemplateSource.LaunchParameters.InstanceProfileArn PermissionsConfiguration.CapacityProviderOperatorRoleArn
 AWS::BedrockAgentCore::CodeInterpreterCustom ExecutionRoleArn
 AWS::BedrockAgentCore::ConsentPortal ExecutionRoleArn
 AWS::BedrockAgentCore::Gateway RoleArn
@@ -90,6 +91,7 @@ AWS::CodeBuild::Fleet FleetServiceRole
 AWS::CodePipeline::Pipeline RoleArn Stages[].Actions[].RoleArn Stages[].BeforeEntry.Conditions[].Rules[].RoleArn Stages[].OnFailure.Conditions[].Rules[].RoleArn Stages[].OnSuccess.Conditions[].Rules[].RoleArn
 AWS::CodeStarConnections::SyncConfiguration RoleArn
 AWS::Cognito::IdentityPool CognitoStreams.RoleArn PushSync.RoleArn
+AWS::Cognito::IdentityPoolRoleAttachment Roles{}
 AWS::Cognito::UserPoolClient AnalyticsConfiguration.RoleArn
 AWS::Cognito::UserPoolGroup RoleArn
 AWS::Cognito::UserPoolRegionalConfigurationAttachment SmsConfiguration.EumsSms.CallerArn SmsConfiguration.SnsCallerArn
@@ -117,7 +119,7 @@ AWS::DataSync::LocationHDFS CustomSecretConfig.SecretAccessRoleArn
 AWS::DataSync::LocationObjectStorage CustomSecretConfig.SecretAccessRoleArn FederatedIdentity.AwsIamRole
 AWS::DataSync::LocationSMB CustomSecretConfig.SecretAccessRoleArn
 AWS::DataSync::Task ManifestConfig.Source.S3.BucketAccessRoleArn TaskReportConfig.Destination.S3.BucketAccessRoleArn
-AWS::DataZone::Connection AwsLocation.AccessRole EnvironmentUserRole Props.IamProperties.RoleArn Props.SparkEmrProperties.RuntimeRole
+AWS::DataZone::Connection AwsLocation.AccessRole EnvironmentUserRole Props.IamProperties.RoleArn Props.SparkEmrProperties.InstanceProfileArn Props.SparkEmrProperties.RuntimeRole
 AWS::DataZone::DataSource Configuration.GlueRunConfiguration.DataAccessRole Configuration.RedshiftRunConfiguration.DataAccessRole
 AWS::DataZone::Domain DomainExecutionRole ServiceRole
 AWS::DataZone::Environment EnvironmentRoleArn
@@ -136,9 +138,12 @@ AWS::DirectConnect::DirectConnectGatewayAssociation AcceptDirectConnectGatewayAs
 AWS::DirectConnect::PrivateVirtualInterface AllocatePrivateVirtualInterfaceRoleArn
 AWS::DirectConnect::PublicVirtualInterface AllocatePublicVirtualInterfaceRoleArn
 AWS::DirectConnect::TransitVirtualInterface AllocateTransitVirtualInterfaceRoleArn
+AWS::EC2::EC2Fleet LaunchTemplateConfigs[].Overrides[].IamInstanceProfile.Arn LaunchTemplateConfigs[].Overrides[].IamInstanceProfile.Name
 AWS::EC2::EnclaveCertificateIamRoleAssociation RoleArn
 AWS::EC2::FlowLog DeliverCrossAccountRole
-AWS::EC2::SpotFleet SpotFleetRequestConfigData.IamFleetRole
+AWS::EC2::Instance IamInstanceProfile
+AWS::EC2::LaunchTemplate LaunchTemplateData.IamInstanceProfile.Arn LaunchTemplateData.IamInstanceProfile.Name
+AWS::EC2::SpotFleet SpotFleetRequestConfigData.IamFleetRole SpotFleetRequestConfigData.LaunchSpecifications[].IamInstanceProfile.Arn
 AWS::EC2::SqlHaStandbyDetectedInstance SqlServerCredentials
 AWS::EC2::VPCPeeringConnection PeerRoleArn
 AWS::ECR::PullThroughCacheRule CustomRoleArn UpstreamRoleArn
@@ -197,6 +202,7 @@ AWS::IAM::ManagedPolicy Roles[]
 AWS::IAM::Policy Roles[]
 AWS::ImageBuilder::Image DeletionSettings.ExecutionRole ExecutionRole
 AWS::ImageBuilder::ImagePipeline ExecutionRole
+AWS::ImageBuilder::InfrastructureConfiguration InstanceProfileName
 AWS::ImageBuilder::LifecyclePolicy ExecutionRole
 AWS::IoT::AccountAuditConfiguration AuditNotificationTargetConfigurations.Sns.RoleArn RoleArn
 AWS::IoT::CACertificate RegistrationConfig.RoleArn
@@ -281,6 +287,7 @@ AWS::OpenSearch::DataSource DataSourceType.S3GlueDataCatalog.RoleArn
 AWS::OpenSearchService::Application IamIdentityCenterOptions.IamRoleForIdentityCenterApplicationArn
 AWS::OpenSearchService::Domain AdvancedSecurityOptions.SAMLOptions.MasterBackendRole CognitoOptions.RoleArn
 AWS::OpenSearchService::ReplicationPeer PeerRole Role
+AWS::PCS::ComputeNodeGroup IamInstanceProfileArn
 AWS::Panorama::ApplicationInstance RuntimeRoleArn
 AWS::Personalize::Dataset DatasetImportJob.RoleArn
 AWS::Personalize::DatasetGroup RoleArn
@@ -382,3 +389,4 @@ AWS::Transfer::WebApp IdentityProviderDetails.Role
 AWS::WellArchitected::AgentProfile AggregationConfiguration[].AccessRoleArn ExecutionRoleArn
 AWS::Wisdom::AssistantAssociation Association.ExternalBedrockKnowledgeBaseConfig.AccessRoleArn
 AWS::WorkSpaces::Directory WorkspaceCreationProperties.InstanceIamRoleArn
+AWS::WorkspacesInstances::WorkspaceInstance ManagedInstance.IamInstanceProfile.Arn ManagedInstance.IamInstanceProfile.Name

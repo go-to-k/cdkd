@@ -7,6 +7,7 @@ import {
   hasRedactedCause,
 } from './marks.js';
 import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from './dependent-release.js';
+import { hasFreshRoleRefusalShape } from './fresh-role-patterns.js';
 import {
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
@@ -561,6 +562,8 @@ export function isRetryableTransientError(error: unknown, message: string): bool
 
   return (
     RETRYABLE_ERROR_MESSAGE_PATTERNS.some((p) => message.includes(p)) ||
+    // go-to-k/cdkd#8059: a service refusing a seconds-old role, by the shape of its sentence.
+    isFreshRoleRefusalError(message) ||
     // go-to-k/cdkd#7874: a delete refused while a just-deleted dependent's hold clears.
     DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS.some((p) => p.test(message))
   );
@@ -706,6 +709,19 @@ export function retryClassificationText(error: unknown): string {
 export function isIamPropagationError(message: string): boolean {
   if (isExplicitDenyError(message)) return false;
   return IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS.some((p) => message.includes(p));
+}
+
+/**
+ * True when a service refused a seconds-old role in one of the fresh-role
+ * refusal shapes (`FRESH_ROLE_REFUSAL_SHAPES`, issue #8059). Retryable, on the
+ * same dense cadence as {@link isIamPropagationError} (`withRetry` ORs the
+ * two), but kept apart from it: the custom-resource `Invoke` classifier reads
+ * {@link isIamPropagationError} alone, because each wording there must first
+ * be shown unable to replay a customer's handler (#3174 M5), and these shapes
+ * were measured on resource creates, not on `Invoke`.
+ */
+export function isFreshRoleRefusalError(message: string): boolean {
+  return hasFreshRoleRefusalShape(message);
 }
 
 /**

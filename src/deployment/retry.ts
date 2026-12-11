@@ -14,6 +14,7 @@ import {
   hasReplayMayCollide,
   isAmbiguousOutcomeError,
   isIamPropagationError,
+  isFreshRoleRefusalError,
   isResourcePolicyPrincipalError,
   markReplayMayCollide,
   isNameCooldownError,
@@ -521,7 +522,9 @@ export async function withRetry<T>(
           ? opts.isRetryable(classifyText, error)
           : isRetryableTransientError(error, classifyText)) ||
         (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error));
-      const propagation = defaultSchedule && isIamPropagationError(classifyText);
+      const propagation =
+        defaultSchedule &&
+        (isIamPropagationError(classifyText) || isFreshRoleRefusalError(classifyText));
       if (propagation) {
         sawPropagation = true;
       }

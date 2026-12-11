@@ -253,28 +253,72 @@ function registryTypes(): Record<string, ScalarTree> {
  * another name (API Gateway's `Credentials` / `CredentialsArn`, Cognito's
  * `SnsCallerArn`).
  *
- * The population's limit: only paths the snapshot types as a single string
- * scalar (`'s'`), and only names this pattern matches. A role property typed
- * as a union, or named otherwise, and a consumer reached through an instance
- * profile (EC2, EMR) rather than a role property, are outside it: such a type
- * enters the ledger only as a MEASURED row someone adds by hand.
+ * The population's limit: only names this pattern (or
+ * {@link INSTANCE_PROFILE_KEY}) matches, on paths the snapshot types as a
+ * single string scalar (`'s'`) or that {@link OFF_SNAPSHOT_ROLE_PATHS} names.
+ * A role property named otherwise enters the ledger only as a MEASURED row
+ * someone adds by hand.
  */
 const ROLE_KEY = /(roles?(arns?)?|role\w*arns?|credentials(arn)?|callerarn)$/i;
 
 /**
- * Every string-typed property path whose key names a role, `[]` / `{}` for an
- * array or map item (a list of role ARNs is `Key[]`).
+ * A consumer reached through an instance profile rather than a role property
+ * (`AWS::EC2::Instance` `IamInstanceProfile`, ImageBuilder's
+ * `InstanceProfileName`, Batch's `Ec2InstanceProfileArn`), and the `Arn` /
+ * `Name` members of an `IamInstanceProfile` struct (`AWS::EC2::LaunchTemplate`).
+ * The profile wraps a role, so the service checks the role's propagation
+ * through it (EMR's `Invalid InstanceProfile` row).
+ *
+ * Not matched: a type's own name (`AWS::IAM::InstanceProfile`'s
+ * `InstanceProfileName`), and the `AWS::DMS::` namespace, whose "instance
+ * profile" is a DMS resource (`AWS::DMS::InstanceProfile`), not an IAM one.
  */
-function rolePaths(node: ScalarTree, prefix = '', parentKey = ''): string[] {
-  const out: string[] = [];
-  for (const [key, value] of Object.entries(node)) {
-    const isItem = key === '[]' || key === '{}';
-    const path = isItem ? `${prefix}${key}` : prefix ? `${prefix}.${key}` : key;
-    // An item takes the name of the property holding it.
-    const named = isItem ? parentKey : key;
-    if (typeof value !== 'string') out.push(...rolePaths(value, path, named));
-    else if (value === 's' && ROLE_KEY.test(named)) out.push(path);
-  }
+const INSTANCE_PROFILE_KEY = /instanceprofile(arn|name)?$/i;
+
+/**
+ * Role paths the snapshot cannot carry, because it lists only paths whose
+ * schema admits exactly ONE scalar type: a union-typed or untyped role
+ * property never reaches it. Found by walking the full registry schema bundle
+ * (us-east-1, 2026-12-12) for {@link ROLE_KEY} names the snapshot lacks: the
+ * one IAM role path is Cognito's role map, whose values the schema leaves
+ * untyped (`patternProperties` with no `type: object`). No union-typed role
+ * property existed then. (MediaLive's `AudioDashRoles` / `CaptionDashRoles`
+ * also matched, and are DASH accessibility roles, not IAM.) The test below
+ * fails when the snapshot starts carrying one of these paths, so the entry
+ * goes and the walk takes it.
+ */
+const OFF_SNAPSHOT_ROLE_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Cognito::IdentityPoolRoleAttachment': ['Roles{}'],
+};
+
+/** Whether a string-typed leaf names a role or an instance profile. */
+function namesRole(type: string, key: string, parentKey: string, topLevel: boolean): boolean {
+  if (ROLE_KEY.test(key)) return true;
+  if (type.startsWith('AWS::DMS::')) return false;
+  const own = type.split('::')[2]!;
+  if (topLevel && (key === `${own}Name` || key === `${own}Arn`)) return false;
+  return INSTANCE_PROFILE_KEY.test(key) || (/^(arn|name)$/i.test(key) && INSTANCE_PROFILE_KEY.test(parentKey));
+}
+
+/**
+ * Every string-typed property path whose key names a role or an instance
+ * profile, `[]` / `{}` for an array or map item (a list of role ARNs is
+ * `Key[]`), plus the type's {@link OFF_SNAPSHOT_ROLE_PATHS}.
+ */
+function rolePaths(type: string, node: ScalarTree): string[] {
+  const out: string[] = [...(OFF_SNAPSHOT_ROLE_PATHS[type] ?? [])];
+  const walk = (n: ScalarTree, prefix: string, parentKey: string, grandKey: string): void => {
+    for (const [key, value] of Object.entries(n)) {
+      const isItem = key === '[]' || key === '{}';
+      const path = isItem ? `${prefix}${key}` : prefix ? `${prefix}.${key}` : key;
+      // An item takes the name of the property holding it.
+      const named = isItem ? parentKey : key;
+      const holder = isItem ? grandKey : parentKey;
+      if (typeof value !== 'string') walk(value, path, named, holder);
+      else if (value === 's' && namesRole(type, named, holder, prefix === '')) out.push(path);
+    }
+  };
+  walk(node, '', '', '');
   return out.sort();
 }
 
@@ -294,7 +338,7 @@ describe('fresh-role consumer ledger (#8049)', () => {
   const population = new Map(
     Object.keys(types)
       .sort()
-      .map((type) => [type, rolePaths(types[type]!).join(' ')] as const)
+      .map((type) => [type, rolePaths(type, types[type]!).join(' ')] as const)
       .filter(([, paths]) => paths !== '')
   );
 
@@ -309,7 +353,29 @@ describe('fresh-role consumer ledger (#8049)', () => {
     // A list of role ARNs, and a role under another name.
     expect(population.get('AWS::Redshift::Cluster')).toContain('IamRoles[]');
     expect(population.get('AWS::Cognito::UserPool')).toContain('SmsConfiguration.SnsCallerArn');
+    // Instance-profile consumers: a bare key, and an `IamInstanceProfile` struct.
+    expect(population.get('AWS::EC2::Instance')).toBe('IamInstanceProfile');
+    expect(population.get('AWS::EC2::LaunchTemplate')).toBe(
+      'LaunchTemplateData.IamInstanceProfile.Arn LaunchTemplateData.IamInstanceProfile.Name'
+    );
+    expect(population.get('AWS::ImageBuilder::InfrastructureConfiguration')).toBe('InstanceProfileName');
+    // Not a consumer: the profile's own name, and a DMS (not IAM) profile.
+    expect(population.get('AWS::IAM::InstanceProfile')).toBe('Roles[]');
+    expect(population.get('AWS::DMS::MigrationProject')).not.toContain('InstanceProfile');
+    // A role path off the snapshot.
+    expect(population.get('AWS::Cognito::IdentityPoolRoleAttachment')).toBe('Roles{}');
     expect(population.size).toBeGreaterThan(100);
+  });
+
+  it('adds only role paths the snapshot does not carry', () => {
+    // When the snapshot starts carrying one (a schema fix, a generator
+    // change), the hand entry is redundant: drop it.
+    const carried = Object.entries(OFF_SNAPSHOT_ROLE_PATHS).flatMap(([type, paths]) => {
+      expect(Object.keys(types)).toContain(type);
+      const walked = rolePaths(type, types[type]!);
+      return paths.filter((path) => walked.filter((p) => p === path).length > 1).map((p) => `${type} ${p}`);
+    });
+    expect(carried).toEqual([]);
   });
 
   it('names each measured type once, and only types the registry knows', () => {
