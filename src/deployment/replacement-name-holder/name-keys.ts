@@ -146,7 +146,7 @@ export const MEASURED_STATEFUL_NAME_KEYS: Readonly<Record<string, MeasuredNameKe
     property: 'ClusterIdentifier',
     evidence:
       "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::Redshift::Cluster' with " +
-      "identifier '<name>' already exists.\"; an upper-case identifier is refused (\"Cannot " +
+      'identifier \'<name>\' already exists."; an upper-case identifier is refused ("Cannot ' +
       'create cluster with identifier containing uppercase letter")',
   },
   'AWS::RedshiftServerless::Namespace': {
