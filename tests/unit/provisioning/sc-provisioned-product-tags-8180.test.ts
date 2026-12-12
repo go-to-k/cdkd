@@ -30,6 +30,7 @@ interface FakeOptions {
   records?: RecordState[];
   updateError?: Error;
   describeError?: Error;
+  recordError?: Error;
   keys?: string[];
 }
 
@@ -51,6 +52,7 @@ function fakeClient(options: FakeOptions = {}) {
     async describeRecord(id) {
       calls.push(`record ${id}`);
       if (id === 'rec-last') return { status: 'SUCCEEDED', pathId: 'lpv-1', errors: [] };
+      if (options.recordError) throw options.recordError;
       return records.length > 1 ? records.shift()! : records[0]!;
     },
     async parameterKeys(productId, artifactId, pathId) {
@@ -340,6 +342,65 @@ describe('applyProvisionedProductTags (go-to-k/cdkd#8180)', () => {
     const error = await rejection(promise);
     expect(error?.message).toMatch(/ended FAILED/);
     expect(error?.message).not.toContain('123456789012');
+  });
+
+  it.each([
+    [
+      'a timeout',
+      { records: [{ status: 'IN_PROGRESS', pathId: undefined, errors: [] }] },
+      undefined,
+    ],
+    [
+      'an interrupt',
+      { records: [{ status: 'IN_PROGRESS', pathId: undefined, errors: [] }] },
+      async () => false,
+    ],
+    [
+      'a failed record read',
+      { recordError: Object.assign(new Error('boom'), { name: 'InternalFailure' }) },
+      undefined,
+    ],
+  ] as const)(
+    'after the send, %s says the record may still apply and how to check it',
+    async (_name, options, pause) => {
+      const fake = fakeClient(options as FakeOptions);
+      const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake, {
+        ...(pause !== undefined ? { pause } : {}),
+      });
+      const error = await rejection(promise);
+      expect(error?.message).toContain(
+        'Service Catalog may still apply record rec-new after this failure: check it with aws servicecatalog describe-record --id rec-new --region us-east-1.'
+      );
+    }
+  );
+
+  it('a failure before the send names no pending record', async () => {
+    const fake = fakeClient({ states: [undefined] });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    const error = await rejection(promise);
+    expect(error?.message).not.toContain('may still apply record');
+  });
+
+  it('warns naming the tag key (never the value) and keeps the previous Tags when a tag value is not a string', async () => {
+    const fake = fakeClient();
+    const { promise, sink, unapplied, build } = await run(
+      { Tags: [K1] },
+      { Tags: [{ Key: 'cost-center', Value: 123456 }] },
+      fake
+    );
+    await promise;
+    expect(build).not.toHaveBeenCalled();
+    expect(unapplied).toEqual([['Tags']]);
+    const line = String(sink.warn.mock.calls[0]?.[0]);
+    expect(line).toContain('the tag cost-center has no string Key and Value');
+    expect(line).not.toContain('123456');
+  });
+
+  it('sends the readable desired tags when the previous record holds an unreadable one', async () => {
+    const fake = fakeClient();
+    const { promise } = await run({ Tags: [{ Key: 'k1', Value: 1 }] }, { Tags: [K1] }, fake);
+    await promise;
+    expect(fake.updates.map((u) => u.tags)).toEqual([[K1]]);
   });
 
   it('isTagUpdateRefusal matches only that refusal', () => {

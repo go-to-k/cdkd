@@ -57,11 +57,33 @@ export function canonicalTags(value: unknown): ScTag[] | undefined {
 }
 
 /**
+ * The keys (never the values) of the entries {@link canonicalTags} cannot
+ * read: a non-string `Value` (a `CfnInclude` number) or `Key`, or a non-object
+ * entry (named by its index).
+ */
+export function unreadableTagKeys(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return ['Tags'];
+  const out: string[] = [];
+  for (const [index, entry] of value.entries()) {
+    if (typeof entry !== 'object' || entry === null) {
+      out.push(`#${index}`);
+      continue;
+    }
+    const { Key, Value } = entry as { Key?: unknown; Value?: unknown };
+    if (typeof Key !== 'string') out.push(`#${index}`);
+    else if (typeof Value !== 'string') out.push(Key);
+  }
+  return out;
+}
+
+/**
  * The tags to send after the update, or `undefined` when there is nothing to
  * do: another type, a desired side read back from AWS (whose model never holds
- * `Tags`, so its absence says nothing), a side cdkd cannot read as tags, or
- * tags equal on both sides (order aside: the schema's `insertionOrder` is
- * false).
+ * `Tags`, so its absence says nothing), a desired side cdkd cannot read as
+ * tags (the caller warns), or tags equal on both sides (order aside: the
+ * schema's `insertionOrder` is false). A previous side cdkd cannot read
+ * differs from any readable desired one.
  */
 export function provisionedProductTagsToApply(
   resourceType: string,
@@ -73,8 +95,8 @@ export function provisionedProductTagsToApply(
   if (options.desiredFromAwsReadback === true) return undefined;
   const before = canonicalTags(previous['Tags']);
   const after = canonicalTags(desired['Tags']);
-  if (before === undefined || after === undefined) return undefined;
-  if (JSON.stringify(before) === JSON.stringify(after)) return undefined;
+  if (after === undefined) return undefined;
+  if (before !== undefined && JSON.stringify(before) === JSON.stringify(after)) return undefined;
   return after;
 }
 
@@ -315,12 +337,34 @@ export async function applyProvisionedProductTags(
     input.properties,
     { desiredFromAwsReadback: input.desiredFromAwsReadback }
   );
-  if (tags === undefined) return;
+  if (tags === undefined) {
+    const unreadable =
+      resourceType === SC_PROVISIONED_PRODUCT_TYPE && input.desiredFromAwsReadback !== true
+        ? unreadableTagKeys(input.properties['Tags'])
+        : [];
+    if (unreadable.length > 0) {
+      log.warn(
+        `${logicalId}: cdkd cannot send the provisioned product's Tags to Service Catalog: ${unreadable.length === 1 ? 'the tag' : 'the tags'} ${unreadable.join(', ')} ${unreadable.length === 1 ? 'has' : 'have'} no string Key and Value. Cloud Control's update handler never applies Tags, so the tags in AWS stay as they were and the record keeps the previous Tags; spell each tag value as a string (go-to-k/cdkd#8180).`
+      );
+      input.reportUnapplied?.(['Tags']);
+    }
+    return;
+  }
   const sleep = deps.sleep ?? ((ms: number) => provider.sleep(ms));
   const now = deps.now ?? Date.now;
   const pause =
     deps.pause ?? ((ms: number, what: string) => waitUnlessInterrupted(sleep, ms, what));
-  const fail = (what: string, cause?: unknown): never => {
+  /** After the send: the record may still apply, so say how to check it. */
+  const pendingHint = async (recordId: string): Promise<string> => {
+    let region: string | undefined;
+    try {
+      region = await provider.cloudControlClient.config.region();
+    } catch {
+      region = undefined;
+    }
+    return ` Service Catalog may still apply record ${recordId} after this failure: check it with aws servicecatalog describe-record --id ${recordId}${region ? ` --region ${region}` : ''}.`;
+  };
+  const fail = (what: string, cause?: unknown, pending = ''): never => {
     const causeText = cause === undefined ? '' : ` (${failureText(cause)})`;
     const causeName = (cause as { name?: unknown } | undefined)?.name;
     const denied = typeof causeName === 'string' && ACCESS_DENIED.test(causeName);
@@ -328,7 +372,7 @@ export async function applyProvisionedProductTags(
       ? ' The caller needs servicecatalog:DescribeProvisionedProduct, servicecatalog:DescribeRecord, servicecatalog:DescribeProvisioningParameters and servicecatalog:UpdateProvisionedProduct for this step.'
       : '';
     const error = new ProvisioningError(
-      `${logicalId}: Cloud Control's update handler does not apply a provisioned product's Tags, and cdkd's Service Catalog update that applies them ${what}${causeText}.${hint} The tags in AWS are not the template's (go-to-k/cdkd#8180).`,
+      `${logicalId}: Cloud Control's update handler does not apply a provisioned product's Tags, and cdkd's Service Catalog update that applies them ${what}${causeText}.${hint} The tags in AWS are not the template's (go-to-k/cdkd#8180).${pending}`,
       resourceType,
       logicalId,
       physicalId,
@@ -403,7 +447,7 @@ export async function applyProvisionedProductTags(
       try {
         record = await client.describeRecord(recordId);
       } catch (error) {
-        return fail(`could not read its record ${recordId}`, error);
+        return fail(`could not read its record ${recordId}`, error, await pendingHint(recordId));
       }
       if (record.status === 'SUCCEEDED') return;
       if (record.status !== undefined && RECORD_DONE.has(record.status)) {
@@ -413,11 +457,18 @@ export async function applyProvisionedProductTags(
             : '';
         return fail(`ended ${record.status} (record ${recordId}${errors})`);
       }
-      if (now() >= doneBy)
-        return fail(`timed out with record ${recordId} still ${record.status ?? 'unknown'}`);
+      if (now() >= doneBy) {
+        return fail(
+          `timed out with record ${recordId} still ${record.status ?? 'unknown'}`,
+          undefined,
+          await pendingHint(recordId)
+        );
+      }
       if (!(await pause(POLL_MS, 'the provisioned product tag update'))) {
         return fail(
-          `was interrupted while record ${recordId} was still ${record.status ?? 'unknown'}`
+          `was interrupted while record ${recordId} was still ${record.status ?? 'unknown'}`,
+          undefined,
+          await pendingHint(recordId)
         );
       }
     }

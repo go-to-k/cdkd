@@ -159,6 +159,54 @@ describe('SC provisioned product Tags over the input space (go-to-k/cdkd#8180)',
     expect(unchanged).toBeGreaterThanOrEqual(20);
   });
 
+  it('takes the launch path from LastRecordId when no provisioning record succeeded', async () => {
+    order = [];
+    sent = [];
+    stubServiceCatalog();
+    const spy = ServiceCatalogClient.prototype.send as unknown as ReturnType<typeof vi.fn>;
+    const base = spy.getMockImplementation() as (command: unknown) => Promise<unknown>;
+    spy.mockImplementation(async (command: { constructor: { name: string }; input: unknown }) => {
+      const name = command.constructor.name;
+      if (name === 'DescribeProvisionedProductCommand') {
+        order.push(`sc:${name}`);
+        return {
+          ProvisionedProductDetail: {
+            Status: 'AVAILABLE',
+            ProductId: 'prod-live',
+            ProvisioningArtifactId: 'pa-live',
+            LastRecordId: 'rec-only-last',
+          },
+        };
+      }
+      if (name === 'DescribeRecordCommand') {
+        order.push(`sc:${name} ${(command.input as { Id: string }).Id}`);
+        const id = (command.input as { Id: string }).Id;
+        return {
+          RecordDetail: {
+            Status: 'SUCCEEDED',
+            PathId: id === 'rec-only-last' ? 'lpv-from-last' : 'lpv-other',
+          },
+        };
+      }
+      return base(command);
+    });
+    await runUpdateSteps(
+      provider,
+      {
+        logicalId: 'Pp',
+        physicalId: 'pp-1',
+        resourceType: SC_PROVISIONED_PRODUCT_TYPE,
+        properties: bag(UNIVERSE.slice(2, 3)),
+        previousProperties: bag(UNIVERSE.slice(0, 1)),
+        log: log(),
+      },
+      async () => undefined
+    );
+    vi.restoreAllMocks();
+    expect(order).toContain('sc:DescribeRecordCommand rec-only-last');
+    expect(sent[0]?.['PathId']).toBe('lpv-from-last');
+  });
+
   it('a read-back desired side (drift --revert) never calls Service Catalog', async () => {
     for (const previous of tagSides()) {
       order = [];
