@@ -1671,6 +1671,10 @@ on `--revert-failed`), records it and warns
 committed registry snapshots and requires every unmeasured row to be named
 in `scripts/cc-top-level-removal-unmeasured-baseline.txt`: a measurement
 drops its name, and a row a snapshot refresh adds fails until it is named.
+A removal the top-level required pre-flight decides (`top-level-required.ts`)
+is in neither this table nor the write-only ledger below: the deploy refuses
+it first, `cdkd diff` blocks on it, and a rollback revert keeps it as it keeps
+a refused row (#8100).
 
 **A write-only top-level removal has its own ledger (#8081).** The update
 strips write-only keys from the previous side (Cloud Control's read model
