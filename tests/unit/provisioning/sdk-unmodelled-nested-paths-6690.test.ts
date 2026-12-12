@@ -226,6 +226,15 @@ describe('a user setting LoginProfile.MaxSigninSessionDuration', () => {
       }).provisionedBy
     ).toBe('sdk');
   });
+
+  it('keeps a Cloud-Control-recorded user there until BOTH bags drop the member', () => {
+    const set = profile({ MaxSigninSessionDuration: 3600 });
+    const back = (desired: Record<string, unknown>, previous: Record<string, unknown>): boolean =>
+      wouldReturnToSdkProvider({ resourceType: USER, desiredProperties: desired, previousProperties: previous });
+    expect(back(set, set)).toBe(false);
+    expect(back(profile({}), set)).toBe(false);
+    expect(back(profile({}), profile({}))).toBe(true);
+  });
 });
 
 describe('a distribution setting OriginHttpVersion (go-to-k/cdkd#6932)', () => {
