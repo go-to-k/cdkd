@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 import {
   findCcWriteOnlyRemovalRefusals,
+  renderCcWriteOnlyRemovalRefusal,
   snapshotWriteOnlyTopLevelKeys,
 } from '../../../src/provisioning/cc-write-only-removals.js';
 import {
@@ -187,7 +188,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts.required).toBeGreaterThanOrEqual(1);
   });
 
-  it('never claims a schema write-only key, asked directly (the rollback keep and the finder share it)', () => {
+  it('never claims a schema write-only key, asked directly (the finder pre-filters them)', () => {
     const claimed = population
       .filter(({ type, property }) => owner(type, property) === 'write-only')
       .filter(
@@ -216,5 +217,72 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
       }
     }
     expect(refused).toEqual([]);
+  });
+
+  it('answers the exported decision on an empty or absent value directly, as the finder does', () => {
+    const type = 'AWS::IAM::VirtualMFADevice';
+    for (const value of [undefined, null, [], {}, '']) {
+      expect(
+        decideCcReadbackOmittedRemoval(type, 'Tags', {
+          provisionedBy: 'cc-api',
+          properties: value === undefined ? {} : { Tags: value },
+          observedProperties: {},
+        }).refused
+      ).toBe(false);
+    }
+    expect(
+      decideCcReadbackOmittedRemoval(type, 'Tags', {
+        provisionedBy: 'cc-api',
+        properties: { Tags: [{ Key: 'k', Value: 'v' }] },
+        observedProperties: {},
+      }).refused
+    ).toBe(true);
+  });
+
+  it('renders a mixed refusal (write-only + read-back-omitted) with the general header and each row its own cause', () => {
+    const changes = new Map<string, ResourceChange>([
+      [
+        'T',
+        {
+          logicalId: 'T',
+          changeType: 'UPDATE',
+          resourceType: 'AWS::Cassandra::Table',
+          propertyChanges: [
+            { path: 'ReplicaSpecifications', oldValue: [{}], newValue: undefined, requiresReplacement: false },
+          ],
+        },
+      ],
+      [
+        'M',
+        {
+          logicalId: 'M',
+          changeType: 'UPDATE',
+          resourceType: 'AWS::IAM::VirtualMFADevice',
+          propertyChanges: [{ path: 'Tags', oldValue: [{}], newValue: undefined, requiresReplacement: false }],
+        },
+      ],
+    ]);
+    const base = { physicalId: 'p', attributes: {}, dependencies: [], provisionedBy: 'cc-api' as const };
+    const found = findCcWriteOnlyRemovalRefusals({
+      changes,
+      stateResources: {
+        T: { ...base, resourceType: 'AWS::Cassandra::Table', properties: { ReplicaSpecifications: [{ Region: 'r' }] } },
+        M: {
+          ...base,
+          resourceType: 'AWS::IAM::VirtualMFADevice',
+          properties: { Tags: [{ Key: 'k', Value: 'v' }] },
+          observedProperties: { Path: '/' },
+        },
+      },
+      routesToCloudControl: () => true,
+    });
+    expect(found.map((r) => [r.logicalId, r.readbackOmitted === true])).toEqual([
+      ['T', false],
+      ['M', true],
+    ]);
+    const text = renderCcWriteOnlyRemovalRefusal(found, 'S');
+    expect(text).toContain('Refusing to deploy S: 2 Cloud Control property removals cannot be applied.');
+    expect(text).toContain('CloudFormation resets each replica region');
+    expect(text).toContain('CloudFormation fails every Tags change of a virtual MFA device');
   });
 });

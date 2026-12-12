@@ -151,25 +151,23 @@ export function readModelOmits(
   return !equalsSchemaDefault(resourceType, property, recorded);
 }
 
-/** Whether a removal of `property` of `resourceType` is refused, and the measured row if any. */
+/**
+ * Whether a removal of `property` of `resourceType` is refused. The refusal's
+ * words come from {@link ccReadbackOmittedRemovalText}, the one reader of the
+ * measured rows.
+ */
 export function decideCcReadbackOmittedRemoval(
   resourceType: string,
   property: string,
-  record: Pick<ResourceState, 'provisionedBy' | 'properties' | 'observedProperties'>,
-  table: ReadonlyMap<
-    string,
-    Readonly<Record<string, CcReadbackOmittedMeasurement>>
-  > = CC_READBACK_OMITTED_REMOVALS
-): { refused: false } | { refused: true; measurement?: CcReadbackOmittedMeasurement } {
+  record: Pick<ResourceState, 'provisionedBy' | 'properties' | 'observedProperties'>
+): { refused: boolean } {
   const writeOnly = (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).some(
     (path) => path[0] === property
   );
   if (writeOnly) return { refused: false };
   if (CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] !== undefined) return { refused: false };
   if (topLevelRequiredDecides(resourceType, property)) return { refused: false };
-  if (!readModelOmits(resourceType, property, record)) return { refused: false };
-  const measurement = table.get(resourceType)?.[property];
-  return measurement === undefined ? { refused: true } : { refused: true, measurement };
+  return { refused: readModelOmits(resourceType, property, record) };
 }
 
 /**
