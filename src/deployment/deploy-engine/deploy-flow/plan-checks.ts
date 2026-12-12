@@ -32,6 +32,12 @@ import {
   findCcWriteOnlyRemovalRefusals,
   renderCcWriteOnlyRemovalRefusal,
 } from '../../../provisioning/cc-write-only-removals.js';
+import {
+  CC_UPDATE_REFUSED_MEMBER,
+  ccUpdateResentMemberWarning,
+  findCcUpdateRefusedMembers,
+  renderCcUpdateRefusedMembers,
+} from '../../../provisioning/cc-update-refused-members.js';
 import { isPinnedToCcApi } from '../routing.js';
 import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
@@ -55,7 +61,7 @@ import { ExportInUseError } from '../../../utils/error-handler.js';
 import type { InUseExportChange } from '../../../utils/error-handler.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import { healsReadByExports, type SlashedSsmNameHeal } from '../../ssm-slashed-name-heal.js';
-import type { StackState, ResourceChange } from '../../../types/state.js';
+import type { StackState, ResourceChange, ResourceState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { LegacyMaskedReads } from '../../legacy-row-output-mask.js';
 import type { ResolverContext } from '../../intrinsic-resolver/context.js';
@@ -253,19 +259,24 @@ export async function refuseUnsafePlan(
   // go-to-k/cdkd#8081: a write-only top-level removal Cloud Control cannot
   // send (the update strips write-only keys), where CloudFormation's handler
   // acts on it; refused the same way. The route is the in-place update's own.
+  // `update-in-place.ts`'s call, `--pin-cc-api` included.
+  const routesToCloudControl = (
+    logicalId: string,
+    change: ResourceChange,
+    record: ResourceState
+  ): boolean =>
+    engine.providerRegistry.getProviderFor({
+      resourceType: change.resourceType,
+      properties: change.desiredProperties ?? {},
+      provisionedBy: record.provisionedBy,
+      previousProperties: record.properties,
+      ...(isPinnedToCcApi(engine.options, stackName, logicalId) && { forceCcApi: true }),
+    }).provisionedBy !== 'sdk';
   const writeOnlyRemovalRefusals = findCcWriteOnlyRemovalRefusals({
     changes,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
-    // `update-in-place.ts`'s call, `--pin-cc-api` included.
-    routesToCloudControl: (logicalId, change, record) =>
-      engine.providerRegistry.getProviderFor({
-        resourceType: change.resourceType,
-        properties: change.desiredProperties ?? {},
-        provisionedBy: record.provisionedBy,
-        previousProperties: record.properties,
-        ...(isPinnedToCcApi(engine.options, stackName, logicalId) && { forceCcApi: true }),
-      }).provisionedBy !== 'sdk',
+    routesToCloudControl,
   });
   if (writeOnlyRemovalRefusals.length > 0) {
     throw markNonRetryable(
@@ -275,6 +286,26 @@ export async function refuseUnsafePlan(
       )
     );
   }
+
+  // go-to-k/cdkd#8140: an update Cloud Control cannot apply because the
+  // template declares a required write-only member it can neither leave out
+  // nor re-send, refused the same way; one it re-sends with an effect
+  // CloudFormation avoids is warned about. Rows in `cc-update-refused-members.ts`.
+  const memberHits = findCcUpdateRefusedMembers({
+    changes,
+    stateResources: currentState.resources,
+    recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
+    routesToCloudControl,
+  });
+  if (memberHits.refused.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        renderCcUpdateRefusedMembers(memberHits.refused, stackName),
+        CC_UPDATE_REFUSED_MEMBER
+      )
+    );
+  }
+  for (const hit of memberHits.resent) engine.logger.warn(ccUpdateResentMemberWarning(hit));
 
   // Issue #2651: a `--recreate-via-*` target the diff calls NO_CHANGE is
   // still a resource the user named and consented to recreate, and the

@@ -31,6 +31,11 @@ import {
   ccWriteOnlyRemovalBlockingReason,
   findCcWriteOnlyRemovalRefusals,
 } from '../../../provisioning/cc-write-only-removals.js';
+import {
+  ccUpdateRefusedMemberBlockingReason,
+  ccUpdateResentMemberWarning,
+  findCcUpdateRefusedMembers,
+} from '../../../provisioning/cc-update-refused-members.js';
 import { findTopLevelRequiredViolation } from '../../../provisioning/top-level-required.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
@@ -452,8 +457,10 @@ export function topLevelRequiredBlockingReasons(
 /**
  * The deploy's nested-stack Type-change refusal (go-to-k/cdkd#3453), its
  * ServiceToken refusal (go-to-k/cdkd#4749), its Cloud Control removal
- * refusal (go-to-k/cdkd#8037) and its top-level required pre-flight
- * (go-to-k/cdkd#8100), through the SAME finders over the
+ * refusal (go-to-k/cdkd#8037), its top-level required pre-flight
+ * (go-to-k/cdkd#8100) and, with a route, its write-only removal refusal
+ * (go-to-k/cdkd#8081) and its refused-member update refusal and warning
+ * (go-to-k/cdkd#8140), through the SAME finders over the
  * same two inputs the engine hands them (this diff's `changes` and the state
  * after the orphan splice), so the preview cannot disagree with the deploy
  * about which rows it refuses (moved from `compute-stack-diff.ts`).
@@ -503,6 +510,7 @@ export function previewTypeAndServiceTokenRefusals(
   // go-to-k/cdkd#8081: the deploy's plan-time refusal of a write-only removal
   // Cloud Control cannot send. No flag lifts it, so it blocks.
   // The in-place update's route, the record's sticky `provisionedBy` included.
+  const resentWarnings: string[] = [];
   if (createRouteOf !== undefined) {
     const routesToCloudControl = (
       _logicalId: string,
@@ -520,6 +528,20 @@ export function previewTypeAndServiceTokenRefusals(
         (refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const
       )
     );
+    // go-to-k/cdkd#8140: the deploy's plan-time refusal of an update Cloud
+    // Control cannot apply (no flag lifts it, so it blocks), and its warning
+    // for a member every Cloud Control update re-sends.
+    const memberHits = findCcUpdateRefusedMembers({
+      changes,
+      stateResources,
+      routesToCloudControl,
+    });
+    refused.push(
+      ...memberHits.refused.map(
+        (hit) => [hit.logicalId, ccUpdateRefusedMemberBlockingReason(hit)] as const
+      )
+    );
+    resentWarnings.push(...memberHits.resent.map(ccUpdateResentMemberWarning));
   }
   // A row whose `Condition` this diff could not settle is kept by the diff,
   // but the deploy prunes it when the condition is false: its refusal is a
@@ -527,7 +549,11 @@ export function previewTypeAndServiceTokenRefusals(
   const { blocking, warnings } = partitionByCondition(refused, scope);
   return {
     blocking,
-    warnings: [...serviceTokens.deferred.map(deferredServiceTokenWarning), ...warnings],
+    warnings: [
+      ...serviceTokens.deferred.map(deferredServiceTokenWarning),
+      ...warnings,
+      ...resentWarnings,
+    ],
   };
 }
 
