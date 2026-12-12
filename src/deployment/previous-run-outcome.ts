@@ -16,7 +16,7 @@ export const PREVIOUS_RUN_OUTCOME: Readonly<Record<RollbackSegmentReason, string
   'auto-rollback-clean': 'failed and was automatically rolled back',
   'no-rollback-failure': 'failed and was not rolled back',
   interrupted: 'was interrupted',
-  'auto-rollback-started': 'failed and its automatic rollback did not finish',
+  'auto-rollback-started': 'failed, and its automatic rollback may not have completed',
   'nested-pending-parent': "succeeded while its parent stack's deploy was still running",
 };
 

@@ -31,7 +31,7 @@
 
    Code map (main @ 664c27275, #7524's fix merged):
      DeployStart   deploy-flow/journal-at-start.ts:115  journal is advisory; deploy proceeds;
-                   :126 records the segments read (journalSegmentsAtStart)
+                   :127 records the segments read (journalSegmentsAtStart)
      LedgerPut     create-token-ledger.ts:24-34          `sent` recorded BEFORE the create
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
                     create-token-ledger.ts:661, generated-name-guard.ts:40) -> constant WriteAhead
