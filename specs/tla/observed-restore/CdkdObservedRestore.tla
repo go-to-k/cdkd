@@ -137,11 +137,11 @@
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:596).
-     Revert   (replay-revert.ts:696, replay-failed.ts:781): desired = the
+     Revert   (replay-revert.ts:697, replay-failed.ts:781): desired = the
               restored record (journal previousState), previous side = the
               failed record or the attempted bag (replay-failed.ts:708),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:749, replay-failed.ts:805):
+              (replay-revert.ts:750, replay-failed.ts:805):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -211,7 +211,10 @@
             A Cloud Control property AWS cannot reset at all (#8039, a
             `refuse-cfn-fails` row) is outside the model: its revert keeps
             the forward record's value (a readback on `--revert-failed`),
-            records it and warns, so no restored value is ever sent.
+            records it and warns, so no restored value is ever sent.  So is
+            a refused write-only one (#8081, which Cloud Control never reads
+            back): kept from the forward record the same way, while on
+            `--revert-failed` it is only warned, never read nor sent.
             BlindRollbackReset = TRUE: main before #7513, Default.
           LegacyLevelLess = TRUE adds the record a binary before #7712 left
           for a level-less block: it declares Default yet AWS holds any value,
@@ -221,7 +224,7 @@
           level off.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:104-111); P stays
-          unsettled only if declared and not shown (replay-revert.ts:818).
+          unsettled only if declared and not shown (replay-revert.ts:819).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:753 passes the

@@ -31,6 +31,7 @@ import {
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
+import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -115,7 +116,10 @@ for (const type of tier2) {
     ...firstSegments(secret[type]?.writeOnly),
   ]);
   const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
-  const updatable = new Set([...keys].filter((k) => !fixed.has(k)));
+  // A write-only key the #8081 ledger owns is decided there, never here.
+  const updatable = new Set(
+    [...keys].filter((k) => !fixed.has(k) && !ccWriteOnlyRemovalLedgerOwns(type, k))
+  );
   if (updatable.size > 0) population.set(type, updatable);
 }
 
@@ -159,6 +163,20 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     for (const { measurement } of conditioned) {
       expect(measurement.verdict).toBe('refuse-cfn-fails');
     }
+  });
+
+  it('decides each (type, property) in exactly one ledger (#8081)', () => {
+    // A write-only key is #8040's only when measured kept or refused here; a
+    // `reset` row would rest on a \`remove\` cdkd never sends for it.
+    const both = rows
+      .filter(({ type, property }) => ccWriteOnlyRemovalLedgerOwns(type, property))
+      .map(({ type, property, measurement }) => `${type} ${property} ${measurement.verdict}`);
+    expect(both).toEqual([]);
+    const writeOnlyHere = rows.filter(
+      ({ type, property }) =>
+        (secret[type]?.writeOnly ?? []).some((path) => path[0] === property)
+    );
+    expect(writeOnlyHere.length).toBeGreaterThanOrEqual(17);
   });
 
   it('holds every measured row inside the population', () => {

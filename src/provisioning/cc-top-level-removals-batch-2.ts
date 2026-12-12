@@ -739,7 +739,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       RunConfig: KEPT,
       RuntimeVersion: requiredProperty('RuntimeVersion'),
       Schedule: requiredProperty('Schedule'),
-      StartCanaryAfterCreation: RESET,
+      // StartCanaryAfterCreation is write-only: decided in cc-write-only-removals.ts (#8081).
       SuccessRetentionPeriod: KEPT,
       Tags: RESET,
       VPCConfig: RESET,
