@@ -85,6 +85,7 @@ cc-to-sdk-reroute-mount-target	2026-11-29T10:58:36Z	PASS	303	verify.sh	rc ok, or
 cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-write-only-create-only	2026-11-29T11:43:56Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-write-only-kept-beside	2026-12-12T02:22:58Z	PASS	321	verify.sh	rc ok, orph clean, 0 surviving state versions
 cc-write-only-secret-version	2026-11-29T17:23:05Z	PASS	4287	verify.sh	rc ok, orph clean; #7208 full sweep (earlier FAILs: a Redshift throttle and a flaky deploy p3)
 cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
 ci-cd	2026-11-29T12:59:59Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -100,7 +101,7 @@ codedeploy-lambda-deployment-group	2026-11-30T15:49:37Z	PASS	1439	verify.sh	rc o
 cognito	2026-12-03T15:38:23Z	PASS	361	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 cognito-custom-attribute-add	2026-11-29T13:56:58Z	PASS	205	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
-cognito-lambda-triggers	2026-11-29T12:59:14Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
+cognito-lambda-triggers	2026-12-12T02:52:30Z	PASS	85	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
 cognito-remove-protection-temp-password	2026-11-29T12:35:12Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-schema-rollback	2026-11-29T12:57:18Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -133,7 +134,7 @@ custom-resource-resolved-secret	2026-11-29T10:29:03Z	PASS	343	verify.sh	rc ok, o
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 data-pipeline	2026-11-29T12:58:04Z	PASS	72	standard	rc ok, orph clean; #7208 full sweep
-datasync-location-role	2026-11-29T11:34:12Z	PASS	153	verify.sh	rc ok, orph clean; #7208 full sweep
+datasync-location-role	2026-12-12T02:52:30Z	PASS	170	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
 deep-getatt-chains	2026-11-29T01:27:38Z	PASS	61	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 deletion-ordering-complex	2026-11-29T11:18:33Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 deletion-policy-retain	2026-11-29T13:02:16Z	PASS	32	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -214,7 +215,7 @@ ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-08T18:05:51Z	PASS	491	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; rebased sha
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
 ecs-fargate	2026-12-09T19:44:25Z	PASS	456	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
-ecs-gateway-role-propagation	2026-11-29T12:52:37Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
+ecs-gateway-role-propagation	2026-12-12T02:52:30Z	PASS	100	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
 ecs-service-default-desired-count	2026-11-30T08:06:53Z	PASS	411	verify.sh	rc ok, orph clean

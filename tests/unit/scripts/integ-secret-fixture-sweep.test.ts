@@ -48,13 +48,16 @@ import { companionFiles } from '../../../scripts/provider-companion-files.ts';
  *     secret-free — the previously named
  *     `migrate-from-bare-cfn-codegen-only/template-fixture.json` was retired
  *     with `cdkd migrate`, issue #2572), which these patterns never read. But being written
- *     in TypeScript is NOT the same as being covered: every pattern below keys
- *     on an L2 construct prop, so an L1 or an escape hatch slips straight
- *     through -- `new CfnSecret({ secretString: 'x' })` (the pattern requires
- *     the `Value` / `Beta1` suffix), `addPropertyOverride('MasterUserPassword',
- *     ...)`, or a plain literal in a Lambda `environment`. Zero fixtures do this
- *     today, so nothing here is quietly load-bearing -- but do not read "it is
- *     .ts" as "it is scanned".
+ *     in TypeScript is NOT the same as being covered: most patterns below key
+ *     on an L2 construct prop (the user-password list is the one L1 key), so
+ *     an L1 or an escape hatch mostly slips straight through --
+ *     `new CfnSecret({ secretString: 'x' })` (the pattern requires the
+ *     `Value` / `Beta1` suffix), `addPropertyOverride('MasterUserPassword',
+ *     ...)`, a DMS `password`, a Glue connection `PASSWORD`, or a plain
+ *     literal in a Lambda `environment`. Fixtures that do (glue-update-hardening,
+ *     drift-revert-firehose) seed only public placeholder strings, so nothing
+ *     here is quietly load-bearing -- but do not read "it is .ts" as "it is
+ *     scanned".
  *  2. Secrets seeded by the SCRIPT rather than the app. `dynamic-ref-cross-region`
  *     writes a SecureString plaintext straight into a state.json with
  *     `aws s3 cp` to simulate a pre-GHSA record. No token in its `lib/*.ts`
@@ -217,6 +220,17 @@ const SECRET_MATERIAL: readonly Pattern[] = [
     floor: 0,
     sample: 'authToken: cdk.SecretValue.unsafePlainText(pw),',
   },
+  {
+    what: 'an ElastiCache / MemoryDB user password list -- a literal user credential in the template',
+    // `elasticache.CfnUser` `passwords: [...]` and `memorydb.CfnUser`
+    // `authenticationMode: { Type: 'password', Passwords: [...] }` (#8085's
+    // fixture), whatever the value's spelling (a list literal, a variable, an
+    // override path). Not the singular `password`: Cognito's `authFlows` /
+    // `allowedFirstAuthFactors` spell `password: true` without any secret.
+    re: /\b[Pp]asswords\b/,
+    floor: 1,
+    sample: "authenticationMode: { Type: 'password', Passwords: [password] },",
+  },
 ];
 
 interface Fixture {
@@ -365,6 +379,9 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       // Issue #4029: a generated Aurora master password, resolved through a
       // dynamic reference into the cluster; the fixture sweeps state versions.
       'cc-final-snapshot-handlers',
+      // go-to-k/cdkd#8085: literal ElastiCache / MemoryDB user passwords,
+      // which the state records carry; the fixture sweeps the prefix.
+      'cc-write-only-kept-beside',
       'cognito-resource-server',
       'cross-stack-secret-import',
       'deletion-policy-snapshot-heavy',
