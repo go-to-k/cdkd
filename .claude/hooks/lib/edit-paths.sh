@@ -88,10 +88,13 @@ hook_edit_paths() {
         }'
   } | while IFS= read -r p; do
     [ -n "$p" ] || continue
-    case "$p" in
-      /*) hook_norm_path "$p" ;;
-      *) hook_norm_path "${cwd%/}/$p" ;;
-    esac
+    case "$p" in /*) ;; *) p="${cwd%/}/$p" ;; esac
+    hook_norm_path "$p"
+    # A final-component symlink: a write lands at its target (above), but a
+    # Delete or a Move removes the LINK itself, in its own tree -- judge both.
+    if [ -L "$(hook_norm_path "${p%/*}")/${p##*/}" ]; then
+      printf '%s/%s\n' "$(hook_norm_path "${p%/*}")" "${p##*/}"
+    fi
   done
 }
 

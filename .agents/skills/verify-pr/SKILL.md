@@ -6,7 +6,8 @@ argument-hint: "[PR-number]"
 
 # PR Readiness Verification
 
-**Under Codex**: `AskUserQuestion` is `request_user_input_async`.
+**Under Codex**: `AskUserQuestion` is Codex's `request_user_input` tool where
+offered, else numbered options ending the turn, then wait for the answer.
 
 Heavy pre-merge check, before creating or merging a PR — NOT before every commit
 (that is `/check`). No hook or marker enforces it; the checklist still applies in

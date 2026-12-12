@@ -218,6 +218,15 @@ print(json.dumps({'session_id':'sessB','tool_name':'apply_patch','cwd':sys.argv[
 ln -s "$wt/sub" "$main/link-into-wt"; mkdir -p "$wt/sub"
 plcx sessB "$main" "link-into-wt/../f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "symlink then '..' is judged where the write lands (the claimed worktree)"
 rm -f "$main/link-into-wt"
+# A link INSIDE the claimed worktree pointing at the main tree: Delete removes
+# the link itself (in the worktree), so the worktree is judged too.
+ln -s "$main/f.txt" "$wt/link-to-main"
+python3 -c "
+import json,sys
+print(json.dumps({'session_id':'sessB','tool_name':'apply_patch','cwd':sys.argv[1],'tool_input':{'command':
+  '*** Begin Patch\n*** Delete File: %s/link-to-main\n*** End Patch\n' % sys.argv[2]}}))" "$main" "$wt" \
+  | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "deleting a symlink in a claimed worktree is judged where the LINK lives"
+rm -f "$wt/link-to-main"
 many=$(i=0; while [ $i -lt 300 ]; do printf '%s ' "$wt/d$((i % 3))/f$i.txt"; i=$((i+1)); done)
 start=$(date +%s)
 # shellcheck disable=SC2086

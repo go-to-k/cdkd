@@ -6,8 +6,9 @@ argument-hint: "<test-name|all> [--synth-only] [--no-destroy]"
 
 # Integration Test Runner
 
-**Under Codex**: `AskUserQuestion` is `request_user_input_async`; run the integ
-as a long-running exec session and poll it.
+**Under Codex**: `AskUserQuestion` is Codex's `request_user_input` tool where
+offered, else numbered options ending the turn, then wait for the answer; run
+the integ as a long-running exec session and poll it.
 
 Run integration tests against a real AWS account: deploy actual resources,
 verify, clean up.
