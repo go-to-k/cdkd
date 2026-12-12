@@ -119,7 +119,7 @@ async function main(): Promise<void> {
   const types: Record<string, PropertyShapeMeasurement> = {};
   let done = 0;
   const stop = (): void => {
-    queue.length = 0;
+    queue.length = 0; // workers finish their change set, then delete their shells
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);

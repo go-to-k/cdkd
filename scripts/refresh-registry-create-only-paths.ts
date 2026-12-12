@@ -27,7 +27,7 @@
  * it so the top-level required pre-flight covers the whole population, not
  * only the types with a schema fixture.
  *
- * The same run writes three more captures for the undeclared-property and
+ * The same run writes four more captures for the undeclared-property and
  * nested-required pre-flights (go-to-k/cdkd#8099), so they too cover the
  * whole population:
  * - `tests/fixtures/cfn-registry-top-level-properties.json`: every type's

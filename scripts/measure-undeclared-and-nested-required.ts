@@ -208,8 +208,8 @@ export function arrayDepths(schema: SchemaNode, path: string): number[] | undefi
 /**
  * The `Properties` of one change set: {@link PROBE_KEY} at the top level,
  * each site an object with no member but the probe (closed sites only), the
- * enclosing objects holding nothing but the path to it. `undefined` for a
- * site the schema does not reach (left unmeasured).
+ * enclosing objects holding nothing but the path to it. A site the schema does
+ * not reach is left out and returned in `unbuilt` (unmeasured).
  */
 export function buildProperties(
   schema: SchemaNode,
@@ -448,8 +448,21 @@ export async function runChangeSet(
     );
   } catch (err) {
     if (/Unrecognized resource types/.test((err as Error).message)) return 'unrecognized';
-    // A retry after a dropped connection finds the change set it created.
     if ((err as Error).name !== 'AlreadyExistsException') throw err;
+    // The name is taken: by this call's own retry after a dropped connection,
+    // or by an older run's change set left under a reused MEASURE_TAG, whose
+    // events would be another type's. Replace it either way.
+    await deleteChangeSet(cfn, stackName, name);
+    await send(
+      cfn,
+      new CreateChangeSetCommand({
+        StackName: stackName,
+        ChangeSetName: name,
+        ChangeSetType: 'CREATE',
+        Capabilities: ['CAPABILITY_IAM', 'CAPABILITY_NAMED_IAM', 'CAPABILITY_AUTO_EXPAND'],
+        TemplateBody: JSON.stringify({ Resources: { R: { Type: type, Properties: properties } } }),
+      })
+    );
   }
   let status: string | undefined;
   let reason = '';
@@ -542,8 +555,10 @@ async function main(): Promise<void> {
   }
   const total = queue.length;
   let done = 0;
+  let stopped = false;
   const stop = (): void => {
-    queue.length = 0; // workers finish their change set, then delete their shells
+    stopped = true; // workers finish their change set, then delete their shells
+    queue.length = 0;
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
@@ -570,7 +585,7 @@ async function main(): Promise<void> {
     const stackName = `cdkd-measure-undeclared-${tag}-w${w}`;
     let n = 0;
     try {
-      for (let job = queue.shift(); job !== undefined; job = queue.shift()) {
+      for (let job = queue.shift(); job !== undefined && !stopped; job = queue.shift()) {
         const st = state.get(job.type)!;
         if (!st.unrecognized) {
           const { properties, unbuilt } = buildProperties(schemas.get(job.type) ?? {}, st.sites, job.chunk);
@@ -580,17 +595,18 @@ async function main(): Promise<void> {
             const refusals = foldEvents(events);
             st.results.push({ chunk: job.chunk, refusals, unbuilt });
             if (job.chunk === st.first) {
-              // A type's first change set ran with no validation event at all
-              // although it held a nested object with something to refuse:
-              // CloudFormation does not validate the type early (Lex Bot,
-              // 133 change sets). Its other objects are recorded unrefused.
+              // A type's first change set named nothing at all although it held
+              // a nested object with something to refuse: its other change sets
+              // are not sent (Lex Bot, 133 change sets), and their objects are
+              // recorded unrefused. That fails open: a type whose first change
+              // set happens to name nothing is left unchecked, never refused.
               const built = job.chunk.filter((site) => !unbuilt.includes(site));
               if (refusals.count === 0 && built.some((site) => siteErrors(st.sites, site) > 0)) {
                 st.notValidated = true;
                 for (const chunk of st.rest) {
                   st.results.push({ chunk, refusals: foldEvents([]), unbuilt: [] });
                 }
-              } else {
+              } else if (!stopped) {
                 st.left += st.rest.length;
                 queue.unshift(...st.rest.map((chunk) => ({ type: job.type, chunk })));
               }
