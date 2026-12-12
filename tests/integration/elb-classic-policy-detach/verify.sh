@@ -308,9 +308,8 @@ expect_https() { # usage: expect_https "<80>|<443>|<other>|<stickiness>" <phase 
   echo "    ok: $2: ${got}"
 }
 expect_reference() { # usage: expect_reference <policy> <Reference-Security-Policy> <phase label>
-  local got
-  got="$(aws elb describe-load-balancer-policies --region "${REGION}" --load-balancer-name "${HLB}" --policy-names "$1" \
-    --query 'PolicyDescriptions[0].PolicyAttributeDescriptions[?AttributeName==`Reference-Security-Policy`].AttributeValue | [0]' --output text)"
+  local got query='PolicyDescriptions[0].PolicyAttributeDescriptions[?AttributeName==`Reference-Security-Policy`].AttributeValue | [0]'
+  got="$(aws elb describe-load-balancer-policies --region "${REGION}" --load-balancer-name "${HLB}" --policy-names "$1" --query "${query}" --output text)" || return 1
   if [ "${got}" != "$2" ]; then
     echo "FAIL: $3: $1's Reference-Security-Policy is '${got}', want '$2'" >&2
     exit 1

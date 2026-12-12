@@ -1,11 +1,9 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   keepUndeclaredLivePolicies,
-  planClassicElbDetaches,
   planListenerReattaches,
   prepareClassicElbUpdate,
   runUpdateSteps,
-  stickinessPoliciesToDelete,
   type ClassicElbAttachments,
   type ClassicElbDetachInput,
   type ClassicElbPolicyClient,
@@ -135,8 +133,19 @@ describe('keepUndeclaredLivePolicies (go-to-k/cdkd#8138)', () => {
     expect(keepUndeclaredLivePolicies([listeners], RENAME, UNLIST, { Policies: [] })).toBeUndefined();
   });
 
-  it('never rewrites a revert patch that carries Policies: a revert deletes an out-of-band policy (#8080)', () => {
-    expect(keepUndeclaredLivePolicies(addPolicies(SSL_ATTR), V1, SSL_ATTR, model, { readback: true })).toBeUndefined();
+  it('a revert patch carrying Policies keeps only the default SSL policy the desired side lacks (#8080 still deletes an out-of-band one)', () => {
+    const oob = { ...DEFAULT_RM, PolicyName: 'oob' };
+    const drifted = { Policies: [...model.Policies, oob] };
+    // A record whose baseline is the template: the desired side lacks the default.
+    const out = keepUndeclaredLivePolicies(addPolicies(SSL_ATTR), drifted, SSL_ATTR, drifted, { readback: true })!;
+    expect(out.kept).toEqual([DEFAULT_SSL]);
+    expect(out.patch[0]!.value).not.toContainEqual(oob);
+    // An observed baseline lists the default already: nothing to add.
+    const baseline = { Policies: [...(SSL_ATTR['Policies'] as unknown[]), DEFAULT_RM] };
+    expect(keepUndeclaredLivePolicies(addPolicies(baseline), drifted, baseline, drifted, { readback: true })).toBeUndefined();
+    // Only the default's signature (named after the reference it holds) counts.
+    const named = { ...DEFAULT_RM, PolicyName: 'my-ssl' };
+    expect(keepUndeclaredLivePolicies(addPolicies(SSL_ATTR), drifted, SSL_ATTR, { Policies: [named] }, { readback: true })).toBeUndefined();
   });
 
   it('leaves the patch alone without a Policies or Listeners op, or without an undeclared entry', () => {
@@ -252,7 +261,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     await finish.reattach();
     finish.destroy();
     // Nothing was written before the read, so the shared read is not invalidated.
-    expect(calls).toEqual(['describe', 'read model', 'describe', 'destroy']);
+    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'destroy']);
   });
 
   it('attributes changed (listed stickiness): detach + delete, invalidate, read, re-attach after', async () => {
@@ -267,6 +276,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     await finish.reattach();
     expect(calls).toEqual([
       'describe',
+      'read model',
       'setListener 80 []',
       'delete stl',
       'invalidate',
@@ -342,7 +352,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(patch).toEqual(addPolicies(rm));
     markUpdated();
     await finish.reattach();
-    expect(calls).toEqual(['describe', 'read model', 'describe', 'setListener 443 [ssl]']);
+    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'setListener 443 [ssl]']);
   });
 
   it('drift --revert of listener drift (a Listeners-only patch): the live Policies sent whole, the listeners re-attached', async () => {
@@ -365,7 +375,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(patch).toEqual([listenersOp, { op: 'add', path: '/Policies', value: rmPolicies }]);
     markUpdated();
     await finish.reattach();
-    expect(calls).toEqual(['describe', 'read model', 'describe', 'setListener 80 [stl]', 'setListener 443 [ssl]']);
+    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'setListener 80 [stl]', 'setListener 443 [ssl]']);
   });
 
   it('rollback replay (sides swapped) of a failed SSL change: the default kept, the old policy re-attached', async () => {
@@ -380,7 +390,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(patch[0]!.value).toContainEqual(DEFAULT_RM);
     markUpdated();
     await finish.reattach();
-    expect(calls).toEqual(['describe', 'read model', 'describe', 'setListener 443 [ssl]']);
+    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'setListener 443 [ssl]']);
   });
 
   it('propagates a still-throttled model read (nothing sent) and destroys the client', async () => {
@@ -391,6 +401,16 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
       prepareClassicElbUpdate(PROVIDER, input(V1, SSL_ATTR, { patch: addPolicies(SSL_ATTR), live: liveModel }), async () => client)
     ).rejects.toBe(refused);
     expect(calls).toContain('destroy');
+  });
+
+  it('a still-throttled read refuses before any ELB write (a changed listed stickiness policy stays)', async () => {
+    const { client, calls } = fakeClient(live({ '80': ['stl'], '443': ['ssl'] }, ['stl']));
+    const refused = new Error('throttled');
+    const liveModel = { ...fakeLive(RM_V1, calls), readRequired: vi.fn(async () => Promise.reject(refused)) };
+    await expect(
+      prepareClassicElbUpdate(PROVIDER, input(SSL_ATTR, ST_ATTR, { patch: addPolicies(ST_ATTR), live: liveModel }), async () => client)
+    ).rejects.toBe(refused);
+    expect(calls).toEqual(['describe', 'destroy']);
   });
 
   it('a model it cannot read (not throttled) leaves the patch as generated', async () => {
@@ -453,27 +473,36 @@ describe('runUpdateSteps (go-to-k/cdkd#8138)', () => {
 
 /**
  * The class over its input space, end to end (go-to-k/cdkd#8138): one policy
- * `p` of an SSL negotiation or a stickiness type, on an HTTPS listener 443
- * that holds the default SSL policy in the read model, with every pair of
- * previous / desired declarations (absent; declared with an attribute value;
- * attached through its `LoadBalancerPorts`, listed in `PolicyNames`, both or
- * neither). The handler is modelled as measured, independently of the
- * module's helpers:
+ * `p` of an SSL negotiation or a stickiness type, on an HTTPS listener 443,
+ * beside a proxy-protocol policy `bp` both sides attach to backend port 80
+ * (`InstancePorts`), with every pair of previous / desired declarations of `p`
+ * (absent; declared with an attribute value; attached through its
+ * `LoadBalancerPorts`, listed in `PolicyNames`, both or neither), and the
+ * default SSL policy present or absent before the update (an emptied HTTPS
+ * listener re-creates it, so cdkd's own detach can add it to the model). The
+ * handler is modelled independently of the module's helpers. Measured
+ * (CloudTrail, us-east-1, 2026-12-12; #8080 for ported entries):
  * - it reads the model AFTER this step's writes; `Policies` holds every
  *   non-stickiness policy (ports `[]`) and the default; `Listeners` the live
  *   lists;
  * - when the patch carries `Policies`, it deletes every model entry the
- *   patched `Policies` lacks or spells differently, emptying each listener of
- *   them first (an emptied HTTPS listener gets the default back), and refuses
- *   to delete an attached one (409); it creates each desired stickiness
- *   policy whose live definition differs, refusing one that exists ("already
- *   exists");
+ *   patched `Policies` lacks, spells differently, or declares with ports
+ *   (#8080), emptying each listener of them first, and refuses to delete an
+ *   attached one (409); it creates each desired policy it deleted or lacks,
+ *   refusing a stickiness one that exists ("already exists");
+ * - a `Listeners`-only patch had it delete model policies: the attached
+ *   backend one and the default (409, measured). Modelled as deleting every
+ *   model entry (the exact rule was not pinned down);
  * - a `Listeners` change re-creates the listeners from the desired lists;
  *   otherwise it sets each listener from the model's lists (minus deleted
- *   names), then attaches each desired policy to its `LoadBalancerPorts`.
+ *   names); then it attaches each desired policy to its ports.
+ * Assumed, not measured: a non-empty list naming no SSL policy (a stickiness
+ * policy alone) set on an HTTPS listener keeps the default beside it, as an
+ * empty list gets it back (measured).
  * After the update and the re-attach, the update succeeded, listener 443 holds
- * exactly what the template attaches there (or the default when it attaches
- * nothing), and the default policy is never deleted.
+ * exactly what the template attaches there (beside the default when no SSL
+ * policy of the template's is attached), `bp` is still attached to port 80,
+ * and the default policy is never deleted.
  */
 describe('end-to-end invariant over every declaration pair on an HTTPS listener (go-to-k/cdkd#8138)', () => {
   type Shape = { declared: boolean; ports: boolean; listed: boolean; value: string };
@@ -485,15 +514,24 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
   }
   const TYPES = ['SSLNegotiationPolicyType', 'LBCookieStickinessPolicyType'] as const;
   const cases = TYPES.flatMap((type) =>
-    shapes.flatMap((previous) => shapes.map((desired) => [type, previous, desired] as const))
+    shapes.flatMap((previous) =>
+      shapes.flatMap((desired) => [true, false].map((defaultBefore) => [type, previous, desired, defaultBefore] as const))
+    )
   );
+  const BP = {
+    PolicyName: 'bp',
+    PolicyType: 'ProxyProtocolPolicyType',
+    Attributes: [{ Name: 'A', Value: 'x' }],
+    InstancePorts: ['80'],
+  };
 
   function template(shape: Shape, type: string): Record<string, unknown> {
     const listener = https(shape.listed ? ['p'] : []);
-    if (!shape.declared) return { Listeners: [listener] };
+    if (!shape.declared) return { Listeners: [listener], Policies: [BP] };
     return {
       Listeners: [listener],
       Policies: [
+        BP,
         {
           PolicyName: 'p',
           PolicyType: type,
@@ -506,156 +544,176 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
 
   it('covers every pair (floor)', () => {
     expect(shapes.length).toBe(9);
-    expect(cases.length).toBe(162);
+    expect(cases.length).toBe(324);
   });
 
-  it.each(cases.map(([t, p, d]) => [t, JSON.stringify(p), JSON.stringify(d), p, d] as const))(
-    '%s: previous %s -> desired %s',
-    async (type, _p, _d, previous, desired) => {
-      const stickiness = type === 'LBCookieStickinessPolicyType';
-      const prevBag = template(previous, type);
-      const desiredBag = template(desired, type);
-      // AWS after the previous deploy.
-      const definitions = new Map<string, string>([[DEFAULT_SSL, 'default']]);
-      if (previous.declared) definitions.set('p', previous.value);
-      let listener443: string[] = previous.declared && (previous.ports || previous.listed) ? ['p'] : [];
-      const setListener = (names: string[]) => {
-        // An HTTPS listener holds one SSL policy: the default when the list names none.
-        const hasSsl = names.some((n) => n === 'p' && !stickiness && definitions.has('p'));
-        const rest = names.filter((n) => n !== DEFAULT_SSL);
-        if (hasSsl) listener443 = rest;
-        else {
-          definitions.set(DEFAULT_SSL, 'default');
-          listener443 = [...rest, DEFAULT_SSL];
-        }
-      };
-      setListener(listener443);
-      const deleteds: string[] = [];
-      const snapshot = (): ClassicElbAttachments => ({
-        backend: new Map(),
-        listener: new Map([['443', [...listener443]]]),
-        stickiness: new Set(stickiness && definitions.has('p') ? ['p'] : []),
-      });
-      const client: ClassicElbPolicyClient = {
-        describe: async () => snapshot(),
-        setBackend: async () => {},
-        setListener: async (_n, _port, names) => setListener(names),
-        deletePolicy: async (_n, name) => {
-          if (listener443.includes(name)) throw new Error(`409 ${name} enabled`);
-          definitions.delete(name);
-          deleteds.push(name);
-        },
-        destroy: () => {},
-      };
-      // The patch as cdkd generates it (top-level add / remove).
-      const patch: { op: string; path: string; value?: unknown }[] = [];
-      for (const key of ['Policies', 'Listeners']) {
-        const a = JSON.stringify(prevBag[key]);
-        const b = JSON.stringify(desiredBag[key]);
-        if (a === b) continue;
-        patch.push(desiredBag[key] === undefined ? { op: 'remove', path: `/${key}` } : { op: 'add', path: `/${key}`, value: desiredBag[key] });
+  it.each(
+    cases.map(([t, p, d, def]) => [t, JSON.stringify(p), JSON.stringify(d), def, p, d] as const)
+  )('%s: previous %s -> desired %s, default before %s', async (type, _p, _d, defaultBefore, previous, desired) => {
+    const stickiness = type === 'LBCookieStickinessPolicyType';
+    const prevBag = template(previous, type);
+    const desiredBag = template(desired, type);
+    // AWS after the previous deploy.
+    const definitions = new Map<string, string>([['bp', 'x']]);
+    if (defaultBefore) definitions.set(DEFAULT_SSL, 'default');
+    if (previous.declared) definitions.set('p', previous.value);
+    let backend80: string[] = ['bp'];
+    let listener443: string[] = previous.declared && (previous.ports || previous.listed) ? ['p'] : [];
+    const setListener = (names: string[]) => {
+      // An HTTPS listener holds one SSL policy: the default (created if
+      // absent) when the list names none.
+      const hasSsl = names.some((n) => n === 'p' && !stickiness && definitions.has('p'));
+      const rest = names.filter((n) => n !== DEFAULT_SSL);
+      if (hasSsl) listener443 = rest;
+      else {
+        definitions.set(DEFAULT_SSL, 'default');
+        listener443 = [...rest, DEFAULT_SSL];
       }
-      const readModel = (): Record<string, unknown> => ({
-        Policies: [...definitions]
-          .filter(([name]) => !(stickiness && name === 'p'))
-          .map(([name, value]) =>
-            name === DEFAULT_SSL
-              ? DEFAULT_RM
-              : { PolicyName: name, PolicyType: type, Attributes: [{ Name: 'A', Value: value }], LoadBalancerPorts: [], InstancePorts: [] }
-          ),
-        Listeners: [https([...listener443])],
-      });
-      let cached: Record<string, unknown> | undefined;
-      const liveModel: UpdateLiveModel = {
-        read: async () => (cached ??= readModel()),
-        readRequired: async () => (cached ??= readModel()),
-        invalidate: () => {
-          cached = undefined;
-        },
-      };
-      const handler = async () => {
-        const model = readModel();
-        const patched: Record<string, unknown> = { ...model };
-        for (const op of patch) {
-          const key = op.path.slice(1);
-          if (op.op === 'remove') delete patched[key];
-          else patched[key] = op.value;
-        }
-        const policiesOp = patch.some((op) => op.path === '/Policies');
-        const listenersOp = patch.some((op) => op.path === '/Listeners');
-        const desiredPolicies = (patched['Policies'] as Record<string, unknown>[] | undefined) ?? [];
-        const spelled = (entry: unknown) => JSON.stringify((entry as { Attributes?: unknown }).Attributes ?? []);
-        const doomed = policiesOp
-          ? (model['Policies'] as Record<string, unknown>[])
-              .filter((entry) => {
-                const want = desiredPolicies.find((d) => d['PolicyName'] === entry['PolicyName']);
-                return (
-                  want === undefined ||
-                  spelled(want) !== spelled(entry) ||
-                  ((want['LoadBalancerPorts'] as unknown[] | undefined) ?? []).length > 0
-                );
-              })
-              .map((entry) => String(entry['PolicyName']))
-          : // Measured: a Listeners-only patch had the handler delete the
-            // model's policies (an attached backend one, the default: 409).
-            listenersOp
-            ? (model['Policies'] as Record<string, unknown>[]).map((entry) => String(entry['PolicyName']))
-            : [];
-        // A Listeners change re-creates the listener (empty: the default).
-        setListener(listenersOp ? [] : listener443.filter((n) => !doomed.includes(n)));
-        for (const name of doomed) await client.deletePolicy('lb', name);
-        if (policiesOp) {
-          for (const want of desiredPolicies) {
-            const name = String(want['PolicyName']);
-            const value = (want['Attributes'] as { Value: string }[])[0]?.Value ?? 'default';
-            if (name === DEFAULT_SSL) continue;
-            if (definitions.get(name) === value && !doomed.includes(name)) continue;
-            if (definitions.has(name)) throw new Error(`Policy Name [${name}] already exists`);
-            definitions.set(name, value);
-          }
-        }
-        // The last step: each listener from the desired model's list (the
-        // model read's when Listeners is not patched), then the ported ones.
-        const listener = (patched['Listeners'] as { PolicyNames?: string[] }[])[0];
-        const ported = desiredPolicies
-          .filter((d) => ((d['LoadBalancerPorts'] as unknown[] | undefined) ?? []).includes('443'))
-          .map((d) => String(d['PolicyName']));
-        setListener([...new Set([...(listener?.PolicyNames ?? []), ...ported])].filter((n) => definitions.has(n)));
-        return { OperationStatus: 'SUCCESS' as const };
-      };
-      const provider = { cloudControlClient: { config: { region: async () => 'us-east-1' } } } as unknown as CloudControlProvider;
-      await runUpdateSteps(
-        provider,
-        {
-          logicalId: 'Lb',
-          physicalId: 'lb',
-          resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer',
-          properties: desiredBag,
-          previousProperties: prevBag,
-          log: LOG,
-          patch,
-          live: liveModel,
-        },
-        handler,
-        async () => client
+    };
+    if (listener443.length === 0 || stickiness) setListener(listener443);
+    const deleteds: string[] = [];
+    const snapshot = (): ClassicElbAttachments => ({
+      backend: new Map([['80', [...backend80]]]),
+      listener: new Map([['443', [...listener443]]]),
+      stickiness: new Set(stickiness && definitions.has('p') ? ['p'] : []),
+    });
+    const client: ClassicElbPolicyClient = {
+      describe: async () => snapshot(),
+      setBackend: async (_n, _port, names) => {
+        backend80 = names;
+      },
+      setListener: async (_n, _port, names) => setListener(names),
+      deletePolicy: async (_n, name) => {
+        if (listener443.includes(name) || backend80.includes(name)) throw new Error(`409 ${name} enabled`);
+        definitions.delete(name);
+        deleteds.push(name);
+      },
+      destroy: () => {},
+    };
+    // The patch as cdkd generates it (top-level add / remove).
+    const patch: { op: string; path: string; value?: unknown }[] = [];
+    for (const key of ['Policies', 'Listeners']) {
+      const a = JSON.stringify(prevBag[key]);
+      const b = JSON.stringify(desiredBag[key]);
+      if (a === b) continue;
+      patch.push(
+        desiredBag[key] === undefined
+          ? { op: 'remove', path: `/${key}` }
+          : { op: 'add', path: `/${key}`, value: desiredBag[key] }
       );
-
-      // The oracle, independent of the module's helpers.
-      const attached = desired.declared && (desired.ports || desired.listed);
-      expect(deleteds).not.toContain(DEFAULT_SSL);
-      expect(definitions.has(DEFAULT_SSL)).toBe(true);
-      // The listener holds exactly what the template attaches there, beside
-      // the default whenever no SSL policy of the template's is attached.
-      const want = attached ? ['p'] : [];
-      if (stickiness || !attached) want.push(DEFAULT_SSL);
-      expect([...listener443].sort()).toEqual(want.sort());
-      if (attached) expect(definitions.get('p')).toBe(desired.value);
-      // Never a stickiness policy left behind by a removal.
-      if (!desired.declared) expect(definitions.has('p')).toBe(false);
     }
-  );
-});
+    const readModel = (): Record<string, unknown> => ({
+      Policies: [...definitions]
+        .filter(([name]) => !(stickiness && name === 'p'))
+        .map(([name, value]) =>
+          name === DEFAULT_SSL
+            ? DEFAULT_RM
+            : {
+                PolicyName: name,
+                PolicyType: name === 'bp' ? BP.PolicyType : type,
+                Attributes: [{ Name: 'A', Value: value }],
+                LoadBalancerPorts: [],
+                InstancePorts: [],
+              }
+        ),
+      Listeners: [https([...listener443])],
+    });
+    let cached: Record<string, unknown> | undefined;
+    const liveModel: UpdateLiveModel = {
+      read: async () => (cached ??= readModel()),
+      readRequired: async () => (cached ??= readModel()),
+      invalidate: () => {
+        cached = undefined;
+      },
+    };
+    // update.ts reads the shared model before this step (#6569 / #8078 / #8073).
+    await liveModel.read();
+    const ports = (entry: Record<string, unknown>, key: string) => (entry[key] as unknown[] | undefined) ?? [];
+    const handler = async () => {
+      const model = readModel();
+      const patched: Record<string, unknown> = { ...model };
+      for (const op of patch) {
+        const key = op.path.slice(1);
+        if (op.op === 'remove') delete patched[key];
+        else patched[key] = op.value;
+      }
+      const policiesOp = patch.some((op) => op.path === '/Policies');
+      const listenersOp = patch.some((op) => op.path === '/Listeners');
+      const desiredPolicies = (patched['Policies'] as Record<string, unknown>[] | undefined) ?? [];
+      const spelled = (entry: unknown) => JSON.stringify((entry as { Attributes?: unknown }).Attributes ?? []);
+      const modelPolicies = model['Policies'] as Record<string, unknown>[];
+      const doomed = policiesOp
+        ? modelPolicies
+            .filter((entry) => {
+              const want = desiredPolicies.find((d) => d['PolicyName'] === entry['PolicyName']);
+              return (
+                want === undefined ||
+                spelled(want) !== spelled(entry) ||
+                ports(want, 'LoadBalancerPorts').length > 0 ||
+                ports(want, 'InstancePorts').length > 0
+              );
+            })
+            .map((entry) => String(entry['PolicyName']))
+        : listenersOp
+          ? modelPolicies.map((entry) => String(entry['PolicyName']))
+          : [];
+      // A Listeners change re-creates the listener (empty: the default).
+      setListener(listenersOp ? [] : listener443.filter((n) => !doomed.includes(n)));
+      for (const name of doomed) await client.deletePolicy('lb', name);
+      if (policiesOp) {
+        for (const want of desiredPolicies) {
+          const name = String(want['PolicyName']);
+          const value = (want['Attributes'] as { Value: string }[])[0]?.Value ?? 'default';
+          if (name === DEFAULT_SSL) continue;
+          if (definitions.get(name) === value && !doomed.includes(name)) continue;
+          if (definitions.has(name)) throw new Error(`Policy Name [${name}] already exists`);
+          definitions.set(name, value);
+        }
+      }
+      // The last step: each listener from the desired model's list (the model
+      // read's when Listeners is not patched), then each policy on its ports.
+      const listener = (patched['Listeners'] as { PolicyNames?: string[] }[])[0];
+      const on = (key: string, port: string) =>
+        desiredPolicies.filter((d) => ports(d, key).includes(port)).map((d) => String(d['PolicyName']));
+      setListener(
+        [...new Set([...(listener?.PolicyNames ?? []), ...on('LoadBalancerPorts', '443')])].filter((n) =>
+          definitions.has(n)
+        )
+      );
+      backend80 = [...new Set([...backend80, ...on('InstancePorts', '80')])].filter((n) => definitions.has(n));
+      return { OperationStatus: 'SUCCESS' as const };
+    };
+    const provider = {
+      cloudControlClient: { config: { region: async () => 'us-east-1' } },
+    } as unknown as CloudControlProvider;
+    await runUpdateSteps(
+      provider,
+      {
+        logicalId: 'Lb',
+        physicalId: 'lb',
+        resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer',
+        properties: desiredBag,
+        previousProperties: prevBag,
+        log: LOG,
+        patch,
+        live: liveModel,
+      },
+      handler,
+      async () => client
+    );
 
-// Exercise the planners imported for the invariant's documentation.
-void planClassicElbDetaches;
-void stickinessPoliciesToDelete;
+    // The oracle, independent of the module's helpers.
+    const attached = desired.declared && (desired.ports || desired.listed);
+    expect(deleteds).not.toContain(DEFAULT_SSL);
+    // The listener holds exactly what the template attaches there, beside the
+    // default whenever no SSL policy of the template's is attached.
+    const want = attached ? ['p'] : [];
+    if (stickiness || !attached) want.push(DEFAULT_SSL);
+    expect([...listener443].sort()).toEqual(want.sort());
+    if (attached) expect(definitions.get('p')).toBe(desired.value);
+    expect(backend80).toEqual(['bp']);
+    expect(definitions.get('bp')).toBe('x');
+    // Never a stickiness policy left behind by a removal.
+    if (!desired.declared) expect(definitions.has('p')).toBe(false);
+  });
+});

@@ -4,15 +4,25 @@ import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.j
 import {
   buildClassicElbPolicyClient,
   CLASSIC_ELB_RESOURCE_TYPE,
-  detachDroppedClassicElbPolicies,
+  prepareClassicElbUpdate,
   planClassicElbDetaches,
   portKey,
   recreatedPolicies,
   stickinessPoliciesToDelete,
   touchesPolicies,
   type ClassicElbAttachments,
+  type ClassicElbDetach,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+
+/** The pre-update detaches alone: {@link prepareClassicElbUpdate}, then destroy. */
+async function detachDroppedClassicElbPolicies(
+  ...args: Parameters<typeof prepareClassicElbUpdate>
+): Promise<ClassicElbDetach[]> {
+  const finish = await prepareClassicElbUpdate(...args);
+  finish?.destroy();
+  return finish?.plan ?? [];
+}
 
 /**
  * go-to-k/cdkd#8080. Shapes measured on a live Classic ELB (us-east-1,

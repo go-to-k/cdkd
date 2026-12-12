@@ -399,7 +399,7 @@ export function planListenerReattaches(
   const out: { port: string; policyNames: string[] }[] = [];
   for (const [port, names] of desiredAttachments(desired).listener) {
     const attached = live.listener.get(port);
-    if (attached === undefined || names.size === 0) continue;
+    if (attached === undefined) continue;
     if ([...names].every((name) => attached.includes(name))) continue;
     out.push({ port, policyNames: [...names] });
   }
@@ -407,6 +407,21 @@ export function planListenerReattaches(
 }
 
 type PatchOp = { op: string; path: string; value?: unknown };
+
+/**
+ * The default SSL policy Elastic Load Balancing creates with an HTTPS
+ * listener: an SSL negotiation policy named after the reference policy it
+ * holds (`ELBSecurityPolicy-2016-08` referencing itself, measured).
+ */
+function isDefaultSslPolicy(entry: unknown): boolean {
+  if (!isObject(entry) || entry['PolicyType'] !== 'SSLNegotiationPolicyType') return false;
+  return arrayOf(entry['Attributes']).some(
+    (attribute) =>
+      isObject(attribute) &&
+      attribute['Name'] === 'Reference-Security-Policy' &&
+      attribute['Value'] === entry['PolicyName']
+  );
+}
 
 /**
  * The patch with the live `Policies` entries the handler must not delete
@@ -420,14 +435,22 @@ type PatchOp = { op: string; path: string; value?: unknown };
  *   handler compares the previous template instead, so it never deletes a
  *   policy no template declared: the default SSL policy Elastic Load
  *   Balancing created with an HTTPS listener (see the module comment), or one
- *   attached out of band. Not on a `drift --revert` (`readback`), whose
- *   previous side is the read model itself: a revert deletes an out-of-band
- *   policy (#8080).
+ *   attached out of band. On a `drift --revert` (`readback`), whose previous
+ *   side is the read model itself, only the default SSL policy the desired
+ *   side lacks (a record whose baseline is the template): a revert deletes an
+ *   out-of-band policy (#8080).
  * - A patch carrying `Listeners` but not `Policies`: the live `Policies`,
  *   whole. Measured, without it the handler deleted the read model's policies
  *   on a `Listeners` change: an attached backend proxy-protocol policy (409),
  *   the default SSL policy (409), and, on a `drift --revert` of listener
  *   drift, the declared SSL policy before that 409.
+ * - A patch carrying `LBCookieStickinessPolicy` / `AppCookieStickinessPolicy`:
+ *   the read model lists every stickiness policy there, the ones declared in
+ *   `Policies` included, and the handler deleted one the patched key lacked
+ *   (a listed `stl` while the template changed only another cookie policy:
+ *   409, measured). Every live entry neither side declares under that key is
+ *   added to it; on a `drift --revert`, only the ones the desired side
+ *   declares in `Policies`.
  */
 export function keepUndeclaredLivePolicies(
   patch: readonly PatchOp[],
@@ -436,28 +459,66 @@ export function keepUndeclaredLivePolicies(
   liveModel: Bag,
   options: { readback?: boolean } = {}
 ): { patch: PatchOp[]; kept: string[] } | undefined {
-  const live = arrayOf(liveModel['Policies']).filter((entry) => policyName(entry) !== undefined);
-  const named = (entries: unknown[]) => entries.map((entry) => policyName(entry)!);
-  const index = patch.findIndex((op) => op.path === '/Policies');
-  if (index === -1) {
-    if (!patch.some((op) => op.path === '/Listeners') || live.length === 0) return undefined;
-    return { patch: [...patch, { op: 'add', path: '/Policies', value: live }], kept: named(live) };
-  }
-  if (options.readback === true) return undefined;
-  const declared = new Set([
-    ...declaredPolicies(previous).keys(),
-    ...declaredPolicies(desired).keys(),
-  ]);
-  const kept = live.filter((entry) => !declared.has(policyName(entry)!));
-  if (kept.length === 0) return undefined;
-  const op = patch[index]!;
   const out = [...patch];
-  out[index] = {
-    op: 'add',
-    path: '/Policies',
-    value: [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...kept],
-  };
-  return { patch: out, kept: named(kept) };
+  const kept: string[] = [];
+  const named = (entries: unknown[]) => entries.map((entry) => policyName(entry)!);
+  const live = arrayOf(liveModel['Policies']).filter((entry) => policyName(entry) !== undefined);
+  const index = out.findIndex((op) => op.path === '/Policies');
+  if (index === -1) {
+    if (out.some((op) => op.path === '/Listeners') && live.length > 0) {
+      out.push({ op: 'add', path: '/Policies', value: live });
+      kept.push(...named(live));
+    }
+  } else {
+    const declared = new Set([
+      ...declaredPolicies(previous).keys(),
+      ...declaredPolicies(desired).keys(),
+    ]);
+    const keep = live.filter((entry) =>
+      options.readback === true
+        ? !declaredPolicies(desired).has(policyName(entry)!) && isDefaultSslPolicy(entry)
+        : !declared.has(policyName(entry)!)
+    );
+    if (keep.length > 0) {
+      out[index] = withEntries(out[index]!, '/Policies', keep);
+      kept.push(...named(keep));
+    }
+  }
+  // The stickiness properties: the read model lists every stickiness policy
+  // there, those declared in `Policies` included, and the handler deleted one
+  // the patched key lacked (409 on an attached one, measured).
+  for (const key of STICKINESS_KEYS) {
+    const at = out.findIndex((op) => op.path === `/${key}`);
+    if (at === -1) continue;
+    const declaredHere = new Set([...namesIn(previous[key]), ...namesIn(desired[key])]);
+    const inPolicies = new Set(declaredPolicies(desired).keys());
+    const keep = arrayOf(liveModel[key]).filter((entry) => {
+      const name = policyName(entry);
+      if (name === undefined || namesIn(desired[key]).has(name)) return false;
+      return options.readback === true ? inPolicies.has(name) : !declaredHere.has(name);
+    });
+    if (keep.length > 0) {
+      out[at] = withEntries(out[at]!, `/${key}`, keep);
+      kept.push(...named(keep));
+    }
+  }
+  return kept.length === 0 ? undefined : { patch: out, kept };
+}
+
+const STICKINESS_KEYS = ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] as const;
+
+function namesIn(value: unknown): Set<string> {
+  const out = new Set<string>();
+  for (const entry of arrayOf(value)) {
+    const name = policyName(entry);
+    if (name !== undefined) out.add(name);
+  }
+  return out;
+}
+
+/** The op as an `add` of its value plus `entries` (a `remove` becomes an add of them alone). */
+function withEntries(op: PatchOp, path: string, entries: unknown[]): PatchOp {
+  return { op: 'add', path, value: [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...entries] };
 }
 
 /** The ELB calls this step makes, behind a seam the tests replace. */
@@ -627,6 +688,17 @@ export async function prepareClassicElbUpdate(
     // A load balancer already gone: the update reports that itself.
     if (live === undefined) return finish;
     const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
+    const { patch, live: liveModel } = input;
+    const purpose =
+      'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)';
+    const keeps =
+      patch !== undefined &&
+      liveModel !== undefined &&
+      patch.some((op) =>
+        ['/Policies', '/Listeners', ...STICKINESS_KEYS.map((key) => `/${key}`)].includes(op.path)
+      );
+    // A still-throttled read refuses the update before any write below.
+    if (keeps) await liveModel.readRequired(purpose);
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
     for (const step of finish.plan) {
       const where = step.kind === 'backend' ? 'backend port' : 'listener port';
@@ -643,18 +715,11 @@ export async function prepareClassicElbUpdate(
       );
       await client.deletePolicy(physicalId, name);
     }
-    const { patch, live: liveModel } = input;
-    if (
-      patch !== undefined &&
-      liveModel !== undefined &&
-      patch.some((op) => op.path === '/Policies' || op.path === '/Listeners')
-    ) {
+    if (keeps) {
       // The model Cloud Control reads next: after this step's writes (an
       // emptied HTTPS listener gets the default SSL policy, created if absent).
       if (finish.plan.length > 0 || deleted.length > 0) liveModel.invalidate();
-      const model = await liveModel.readRequired(
-        'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)'
-      );
+      const model = await liveModel.readRequired(purpose);
       const rewritten =
         model === undefined
           ? undefined
@@ -663,7 +728,7 @@ export async function prepareClassicElbUpdate(
             });
       if (rewritten !== undefined) {
         log.info(
-          `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's Policies, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
+          `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's patch, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
         );
         patch.splice(0, patch.length, ...rewritten.patch);
       }
@@ -673,20 +738,6 @@ export async function prepareClassicElbUpdate(
     client.destroy();
     throw error;
   }
-}
-
-/**
- * {@link prepareClassicElbUpdate} without the re-attach or the patch rewrite:
- * the detaches alone. Returns the detaches made.
- */
-export async function detachDroppedClassicElbPolicies(
-  provider: { cloudControlClient: { config: { region: () => Promise<string | undefined> } } },
-  input: ClassicElbDetachInput,
-  buildClient?: (regionOf: () => Promise<string | undefined>) => Promise<ClassicElbPolicyClient>
-): Promise<ClassicElbDetach[]> {
-  const finish = await prepareClassicElbUpdate(provider, input, buildClient);
-  finish?.destroy();
-  return finish?.plan ?? [];
 }
 
 /**
