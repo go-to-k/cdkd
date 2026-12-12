@@ -7,6 +7,7 @@ import {
   type RemovableMember,
 } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
+import { withCarriedCreateOnlyMembers } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import {
   CC_UPDATE_REFUSED_PATHS,
@@ -325,7 +326,9 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
             // Deeper ops: the wrapper's decision, without its async round trip.
             sent = withUndeclaredEmptyMembersRemoved([op], live, live, schemas.get(c.resourceType)!, readBack);
           }
-          const expected = readBack && !atMember && !kept ? [op, remove] : [op];
+          // #8199: a list element below a read-back op is re-stated whole, never entered.
+          const crossesList = c.path.indexOf('[]', depth) !== -1;
+          const expected = readBack && !atMember && !kept && !crossesList ? [op, remove] : [op];
           if (JSON.stringify(sent) !== JSON.stringify(expected)) {
             leaks.push(`${readBack ? 'revert' : 'deploy'} ${c.resourceType} ${pointer(prefix)} -> ${c.path.join('.')}`);
           }
@@ -361,6 +364,50 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     expect(ops).toBeGreaterThan(cases.length * 2);
     expect(nested).toBeGreaterThan(10_000);
     expect(moved).toBeGreaterThan(3_000);
+  }, 120_000);
+
+  it('a subtree carried from the live model is re-stated byte for byte, on a deploy and a revert (#8199)', () => {
+    // The #6561 carry copies an object the op omits whole from the live
+    // model: EVERY object above the member (outside lists) is carried in
+    // turn, the member read back empty below it. The patch only re-states it,
+    // so no entry point prunes inside it (the #8138 keep path's list entries
+    // are covered in cc-revert-restated-live-values-8199.test.ts).
+    const changed: string[] = [];
+    let carried = 0;
+    let deep = 0;
+    for (const c of cases) {
+      const arrayAt = c.path.indexOf('[]');
+      const depth = arrayAt === -1 ? c.path.length - 1 : arrayAt - 1;
+      if (depth < 2) continue;
+      const live = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty, true) };
+      const top = c.path[0]!;
+      const declared = (live as Record<string, unknown>)[top] as Record<string, unknown>;
+      const schema = schemas.get(c.resourceType)!;
+      for (let length = 2; length <= depth; length++) {
+        const object = c.path.slice(0, length);
+        const value = structuredClone(declared);
+        const parent = object.slice(1, -1).reduce<Record<string, unknown>>(
+          (node, s) => node[s] as Record<string, unknown>,
+          value
+        );
+        delete parent[object.at(-1)!];
+        const op: JsonPatchOp = { op: 'replace', path: `/${top}`, value };
+        const patch = withCarriedCreateOnlyMembers([op], [object], live);
+        carried++;
+        if (length < depth) deep++;
+        for (const readBack of [false, true]) {
+          const desired = readBack ? live : { CdkdUnrelatedKey: 1, [top]: value };
+          const sent = withUndeclaredEmptyMembersRemoved(patch, desired, live, schema, readBack);
+          if (JSON.stringify(sent) !== JSON.stringify(patch)) {
+            changed.push(`${readBack ? 'revert' : 'deploy'} ${c.resourceType} ${object.join('.')} -> ${c.path.join('.')}`);
+          }
+        }
+      }
+    }
+    expect(changed.slice(0, 20)).toEqual([]);
+    expect(changed).toHaveLength(0);
+    expect(carried).toBeGreaterThan(5_000);
+    expect(deep).toBeGreaterThan(1_000);
   }, 120_000);
 
   it('a declared non-empty member, or one an op writes, is sent as written', () => {

@@ -1,0 +1,117 @@
+import { describe, it, expect } from 'vite-plus/test';
+import {
+  removableMembersOf,
+  withUndeclaredEmptyMembersRemoved,
+} from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
+import {
+  carriedLivePaths,
+  withCarriedCreateOnlyMembers,
+} from '../../../src/provisioning/cc-nested-create-only-patch.js';
+import { keepUndeclaredLivePolicies } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
+
+// go-to-k/cdkd#8199 (a regression of #8193): a `drift --revert` pruned the
+// Classic ELB read model's empty `InstancePorts: []` / `LoadBalancerPorts: []`
+// out of the `Policies` entries the patch only re-states (the #8138 keep path
+// and the revert's own read-back entries). The handler then saw the entries
+// changed, deleted the attached policy, and ELB refused it (409, measured).
+// What the patch re-states from the live model is never pruned; the #8190
+// StorageLens case (an object the revert changes) still is.
+
+// Every member optional: the schema guard allows everything, so only the
+// scoping decides.
+const ALL = (): boolean => true;
+const DEFAULT_SSL = 'ELBSecurityPolicy-2016-08';
+/** A policy entry as the Classic ELB read model spells it (#8166). */
+const rm = (name: string, type: string, attributes: Array<[string, string]>) => ({
+  PolicyName: name,
+  PolicyType: type,
+  Attributes: attributes.map(([Name, Value]) => ({ Name, Value })),
+  LoadBalancerPorts: [],
+  InstancePorts: [],
+});
+const SSL = rm('ssl', 'SSLNegotiationPolicyType', [['Reference-Security-Policy', 'ELBSecurityPolicy-TLS-1-2-2017-01']]);
+const STL = rm('stl', 'LBCookieStickinessPolicyType', [['CookieExpirationPeriod', '60']]);
+const DEFAULT_RM = rm(DEFAULT_SSL, 'SSLNegotiationPolicyType', [
+  ['Reference-Security-Policy', DEFAULT_SSL],
+  ['Protocol-TLSv1', 'true'],
+]);
+const listeners = (l80: string[]) => [
+  { LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP', PolicyNames: l80 },
+];
+
+describe('drift --revert of a Classic ELB re-states the live policies byte for byte (go-to-k/cdkd#8199)', () => {
+  // Phase 8c: listener 80 emptied out of band; the revert puts `stl` back.
+  const observed = { Policies: [SSL, STL], Listeners: listeners(['stl']) };
+  const live = { Policies: [SSL, DEFAULT_RM, STL], Listeners: listeners([]) };
+  const patch: JsonPatchOp[] = [
+    { op: 'add', path: '/Policies', value: observed.Policies },
+    { op: 'replace', path: '/Listeners', value: observed.Listeners },
+  ];
+
+  it('leaves the revert op and the kept default policy as the read model spells them', () => {
+    const kept = keepUndeclaredLivePolicies(patch, observed, observed, live, { readback: true })!;
+    expect(kept.kept).toEqual([DEFAULT_SSL]);
+    const sent = withUndeclaredEmptyMembersRemoved(kept.patch as JsonPatchOp[], observed, live, ALL, true);
+    expect(sent).toEqual(kept.patch);
+  });
+
+  it('leaves the revert op alone even where its entries line up with the live ones', () => {
+    const aligned = { ...live, Policies: [SSL, STL] };
+    expect(withUndeclaredEmptyMembersRemoved(patch, observed, aligned, ALL, true)).toEqual(patch);
+  });
+
+  it('marks what the keep path copied from the live model', () => {
+    const kept = keepUndeclaredLivePolicies(patch, observed, observed, live, { readback: true })!;
+    const op = kept.patch.find((o) => o.path === '/Policies')!;
+    expect(carriedLivePaths(op)).toEqual([['Policies', '2']]);
+    const none = keepUndeclaredLivePolicies([{ op: 'remove', path: '/Policies' }], observed, {}, live)!;
+    // A removal becomes an add of the undeclared live entries alone.
+    expect(carriedLivePaths(none.patch[0]!)).toEqual([['Policies', '0']]);
+  });
+
+  it('still prunes the empty member of an object the revert changes (the #8190 StorageLens shape)', () => {
+    const config = (enabled: boolean) => ({
+      Id: 'x',
+      IsEnabled: enabled,
+      Include: { Buckets: ['b'], Regions: [] },
+    });
+    const op: JsonPatchOp = { op: 'add', path: '/StorageLensConfiguration', value: config(true) };
+    expect(
+      withUndeclaredEmptyMembersRemoved(
+        [op],
+        { StorageLensConfiguration: config(true) },
+        { StorageLensConfiguration: config(false) },
+        ALL,
+        true
+      )
+    ).toEqual([op, { op: 'remove', path: '/StorageLensConfiguration/Include/Regions' }]);
+  });
+});
+
+describe('a subtree carried from the live model is re-stated byte for byte (go-to-k/cdkd#8199)', () => {
+  const removable = removableMembersOf({
+    properties: { Config: { $ref: '#/definitions/Config' } },
+    definitions: {
+      Config: { type: 'object', properties: { Name: { type: 'string' }, Crawler: { $ref: '#/definitions/Crawler' } } },
+      Crawler: {
+        type: 'object',
+        properties: { Filters: { type: 'array', items: { type: 'string' } }, Agent: { type: 'string' } },
+      },
+    },
+    readOnlyProperties: ['/properties/Config/Crawler/Agent'],
+  });
+  const live = { Config: { Name: 'a', Crawler: { Filters: [], Agent: 'x' } } };
+
+  for (const readBack of [true, false]) {
+    it(`leaves the carried object's empty members (${readBack ? 'drift --revert' : 'deploy'})`, () => {
+      const op: JsonPatchOp = { op: 'replace', path: '/Config', value: { Name: 'b' } };
+      const [carried] = withCarriedCreateOnlyMembers([op], [['Config', 'Crawler']], live);
+      expect(carriedLivePaths(carried!)).toEqual([['Config', 'Crawler']]);
+      const desired = { Config: { Name: 'b' } };
+      expect(withUndeclaredEmptyMembersRemoved([carried!], desired, live, removable, readBack)).toEqual([
+        carried,
+      ]);
+    });
+  }
+});
