@@ -83,7 +83,6 @@ import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import {
   absentDeclaredKeyResendLine,
   absentDeclaredKeyResender,
-  revertAbsentRemovalWarnings,
 } from './update-absent-declared-keys.js';
 
 // The ReimportApi half (go-to-k/cdkd#5260), split out for the size cap.
@@ -559,17 +558,6 @@ export async function updateInIdLogScope(
       )}`
     );
 
-    // go-to-k/cdkd#8181: a revert's removal of a key the live model lacks; see the helper.
-    if (context?.desiredFromAwsReadback === true && patch.some((op) => op.op === 'remove')) {
-      const removalWarnings = revertAbsentRemovalWarnings({
-        logicalId,
-        resourceType,
-        patch,
-        previous: cleanPreviousProperties,
-        live: await readLiveModel(),
-      });
-      for (const warning of removalWarnings) idLog.warn(warning);
-    }
     // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
     const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
     const stepUnapplied: string[][] = []; // #8180: what a step left as AWS holds it.

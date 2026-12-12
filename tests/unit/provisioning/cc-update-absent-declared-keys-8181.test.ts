@@ -35,7 +35,6 @@ import {
   absentDeclaredKeyAdds,
   absentDeclaredKeyResender,
   requiredTopLevelKeysNamedIn,
-  revertAbsentRemovalWarnings,
   type AbsentKeySchema,
 } from '../../../src/provisioning/cloud-control/update-absent-declared-keys.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
@@ -95,6 +94,10 @@ describe('requiredTopLevelKeysNamedIn (go-to-k/cdkd#8181)', () => {
     ).toEqual([]);
     expect(requiredTopLevelKeysNamedIn(failed('timed out', USERS_REFUSAL))).toEqual([]);
     expect(requiredTopLevelKeysNamedIn('text')).toEqual([]);
+    // A pointer glued to a name is not the top level.
+    expect(
+      requiredTopLevelKeysNamedIn(validation('Model validation failed (A#: required key [Users] not found)'))
+    ).toEqual([]);
   });
 });
 
@@ -140,8 +143,8 @@ describe('absentDeclaredKeyResender: one extra send at most (go-to-k/cdkd#8181)'
   const make = (send: (patch: readonly JsonPatchOp[]) => Promise<string>) => {
     const onResend = vi.fn();
     const wrapped = absentDeclaredKeyResender({
-      desired: { Users: ['u'], Tags: [] },
-      previous: { Users: ['u'], Tags: [{ Key: 'k', Value: 'v' }] },
+      desired: { Users: ['u'], Other: 'o', Tags: [] },
+      previous: { Users: ['u'], Other: 'o', Tags: [{ Key: 'k', Value: 'v' }] },
       writeOnly: new Set(),
       schema: () => Promise.resolve(MFA_SCHEMA),
       readLiveModel: () => Promise.resolve(MFA_LIVE),
@@ -190,6 +193,32 @@ describe('absentDeclaredKeyResender: one extra send at most (go-to-k/cdkd#8181)'
       [tagsOp, usersOp],
       [retried[0], usersOp],
     ]);
+  });
+
+  it('a later attempt refused for ANOTHER qualifying key is not re-sent again', async () => {
+    const other = validation('Model validation failed (#/Tags: bad)');
+    const send = vi
+      .fn<(p: readonly JsonPatchOp[]) => Promise<string>>()
+      .mockRejectedValueOnce(validation(USERS_REFUSAL))
+      .mockRejectedValueOnce(other)
+      .mockRejectedValueOnce(validation('Model validation failed (#: required key [Other] not found)'));
+    const { wrapped } = make(send);
+    await expect(wrapped([tagsOp])).rejects.toBe(other);
+    await expect(wrapped([tagsOp])).rejects.toThrow('required key [Other]');
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it('a later attempt already writing the learned path does not send it twice', async () => {
+    const send = vi
+      .fn<(p: readonly JsonPatchOp[]) => Promise<string>>()
+      .mockRejectedValueOnce(validation(USERS_REFUSAL))
+      .mockRejectedValueOnce(validation('Model validation failed (#/Tags: bad)'))
+      .mockResolvedValueOnce('ok');
+    const { wrapped } = make(send);
+    await expect(wrapped([tagsOp])).rejects.toThrow('#/Tags');
+    const own: JsonPatchOp = { op: 'add', path: '/Users', value: ['u'] };
+    await expect(wrapped([tagsOp, own])).resolves.toBe('ok');
+    expect(send.mock.calls[2]![0]).toEqual([tagsOp, own]);
   });
 
   it('passes any other refusal through untouched', async () => {
@@ -252,6 +281,9 @@ describe('CloudControlProvider.update re-sends a required key the read model omi
       .filter((c) => commandName(c) === 'UpdateResourceCommand')
       .map((c) => JSON.parse(c.input.PatchDocument!) as JsonPatchOp[]);
   let live: Record<string, unknown>;
+  /** The key Cloud Control's model validation names, and how it reports it. */
+  let refusedKey: string;
+  let asFailedEvent: boolean;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -260,6 +292,8 @@ describe('CloudControlProvider.update re-sends a required key the read model omi
     clearCreateOnlyPropertiesCache();
     clearRemovableMembersCache();
     live = { ...MFA_LIVE };
+    refusedKey = 'Users';
+    asFailedEvent = false;
     mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify(SCHEMA) });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
@@ -268,15 +302,25 @@ describe('CloudControlProvider.update re-sends a required key the read model omi
             (cmd as { input: { PatchDocument: string } }).input.PatchDocument
           ) as JsonPatchOp[];
           // Cloud Control's model validation over the READ model + patch.
-          if (!('Users' in live) && !patch.some((op) => op.path === '/Users')) {
-            return Promise.reject(validation(USERS_REFUSAL));
+          if (!(refusedKey in live) && !patch.some((op) => op.path === `/${refusedKey}`)) {
+            const text = `Model validation failed (#: required key [${refusedKey}] not found)`;
+            if (!asFailedEvent) return Promise.reject(validation(text));
+            return Promise.resolve({ ProgressEvent: { RequestToken: `fail:${text}` } });
           }
           return Promise.resolve({ ProgressEvent: { RequestToken: 'tok' } });
         }
-        case 'GetResourceRequestStatusCommand':
+        case 'GetResourceRequestStatusCommand': {
+          const token = (cmd as { input: { RequestToken: string } }).input.RequestToken;
           return Promise.resolve({
-            ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: MFA_LIVE.SerialNumber },
+            ProgressEvent: token.startsWith('fail:')
+              ? {
+                  OperationStatus: 'FAILED',
+                  ErrorCode: 'InvalidRequest',
+                  StatusMessage: token.slice('fail:'.length),
+                }
+              : { OperationStatus: 'SUCCESS', Identifier: MFA_LIVE.SerialNumber },
           });
+        }
         case 'GetResourceCommand':
           return Promise.resolve({
             ResourceDescription: {
@@ -306,6 +350,36 @@ describe('CloudControlProvider.update re-sends a required key the read model omi
     expect(patches[1]).toContainEqual({ op: 'add', path: '/Users', value: ['u'] });
     // #8171's proof sees the re-sent key as written.
     expect(result.sentTopLevelKeys).toContain('Users');
+  });
+
+  it('a refusal in the FAILED event is re-sent the same way', async () => {
+    asFailedEvent = true;
+    await new CloudControlProvider().update(
+      'Mfa',
+      MFA_LIVE.SerialNumber,
+      MFA,
+      { ...declared, Tags: [{ Key: 'k', Value: 'v2' }] },
+      { ...declared, Tags: [{ Key: 'k', Value: 'v' }] }
+    );
+    const patches = sentPatches();
+    expect(patches).toHaveLength(2);
+    expect(patches[1]).toContainEqual({ op: 'add', path: '/Users', value: ['u'] });
+  });
+
+  it('a named key the schema makes create-only is never re-added (the provider reads the schema)', async () => {
+    refusedKey = 'VirtualMfaDeviceName';
+    const { VirtualMfaDeviceName: _name, ...withoutName } = MFA_LIVE;
+    live = { ...withoutName, Users: ['u'] };
+    await expect(
+      new CloudControlProvider().update(
+        'Mfa',
+        MFA_LIVE.SerialNumber,
+        MFA,
+        { ...declared, Tags: [{ Key: 'k', Value: 'v2' }] },
+        { ...declared, Tags: [{ Key: 'k', Value: 'v' }] }
+      )
+    ).rejects.toThrow(/required key \[VirtualMfaDeviceName\]/);
+    expect(sentPatches()).toHaveLength(1);
   });
 
   it('a rollback replay (replayingState) re-sends too', async () => {
@@ -346,39 +420,5 @@ describe('CloudControlProvider.update re-sends a required key the read model omi
     ).resolves.toBeDefined();
     // The patch itself writes /Users (a change), so no refusal and no re-send.
     expect(sentPatches()).toHaveLength(1);
-  });
-});
-
-describe('a drift --revert removal of a key the live model lacks warns (go-to-k/cdkd#8181)', () => {
-  it('warns through #8185 decision when the live model lacks the removed key', () => {
-    const warnings = revertAbsentRemovalWarnings({
-      logicalId: 'Mfa',
-      resourceType: MFA,
-      patch: [{ op: 'remove', path: '/Tags' }],
-      previous: { Users: ['u'], Tags: [{ Key: 'k', Value: 'v' }] },
-      live: MFA_LIVE,
-    });
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('go-to-k/cdkd#8181');
-    expect(warnings[0]).not.toContain('"v"');
-  });
-
-  it.each([
-    ['the live model holds the key', { live: { ...MFA_LIVE, Tags: [] } }],
-    ['a failed live read', { live: undefined }],
-    ['a nested remove', { patch: [{ op: 'remove', path: '/Tags/0' }] }],
-    ['an add', { patch: [{ op: 'add', path: '/Tags', value: [] }] }],
-    ['an empty recorded value', { previous: { Tags: [] } }],
-  ] as const)('stays silent for %s', (_name, override) => {
-    expect(
-      revertAbsentRemovalWarnings({
-        logicalId: 'Mfa',
-        resourceType: MFA,
-        patch: [{ op: 'remove', path: '/Tags' }],
-        previous: { Tags: [{ Key: 'k', Value: 'v' }] },
-        live: MFA_LIVE,
-        ...override,
-      } as Parameters<typeof revertAbsentRemovalWarnings>[0])
-    ).toEqual([]);
   });
 });

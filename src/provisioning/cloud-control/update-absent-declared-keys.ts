@@ -5,7 +5,9 @@
  * an `AWS::IAM::VirtualMFADevice` (read model `{Path, SerialNumber,
  * VirtualMfaDeviceName}`) refuses a Tags-only update with `Model validation
  * failed (#: required key [Users] not found)` though `Users` is declared and
- * unchanged; the same patch plus `add /Users` (the declared value) is accepted.
+ * unchanged; the same patch plus `add /Users` (the declared value) passes that
+ * validation and reaches the handler, which then fails a Tags change with IAM's
+ * 403, as it does under CloudFormation.
  * CloudFormation hands the handler the template's model, so it never fails so.
  *
  * REACTIVE, never up front: a successful update sends what it sent before.
@@ -28,7 +30,8 @@
  * Every named key must pass, else the refusal propagates as it came. The
  * learned ops ride every later send of the same update (the empty-key /
  * named-member retries of `sendWithEmptyKeyRetry` call this wrapper per
- * attempt), so this module adds ONE send at most. A protection flip never
+ * attempt), so this module adds ONE send at most per `update()` call (a #8098
+ * confirmation re-send is a new call and may re-learn it: nothing was applied). A protection flip never
  * reaches it (only `update()` wraps its send), and a `drift --revert` bag only
  * holds the key when its baseline did.
  */
@@ -36,7 +39,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
-import { decideCcReadbackOmittedRemovalOnLiveRead } from '../cc-readback-omitted-removals.js';
 
 /** `#: required key [K] not found`, top level only (`#/A: ...` is a member). */
 const REQUIRED_TOP_LEVEL_KEY = /(?:^|[^/\w])#: required key \[([A-Za-z0-9_]+)\] not found/g;
@@ -166,41 +168,4 @@ export function absentDeclaredKeyResendLine(logicalId: string, keys: readonly st
     `${keys.map((key) => displayIdent(key)).join(', ')}, which the template declares unchanged and Cloud ` +
     `Control's read model omits; re-sent once with the declared value (go-to-k/cdkd#8181)`
   );
-}
-
-/**
- * go-to-k/cdkd#8181: on `drift --revert`, which the deploy's plan checks never
- * see, a `remove` of a top-level key the live model lacks reaches nothing the
- * handler can act on. #8185's decision on a live read (no proof) says
- * whether to warn. One warning per such key. Names
- * keys only, never values.
- */
-export function revertAbsentRemovalWarnings(args: {
-  readonly logicalId: string;
-  readonly resourceType: string;
-  readonly patch: readonly JsonPatchOp[];
-  readonly previous: Readonly<Record<string, unknown>>;
-  readonly live: Readonly<Record<string, unknown>> | undefined;
-}): string[] {
-  const { logicalId, resourceType, patch, previous, live } = args;
-  if (live === undefined) return [];
-  const warnings: string[] = [];
-  for (const op of patch) {
-    if (op.op !== 'remove') continue;
-    const tokens = parsePointer(op.path);
-    if (tokens?.length !== 1) continue;
-    const key = tokens[0]!;
-    if (Object.hasOwn(live, key)) continue;
-    const decision = decideCcReadbackOmittedRemovalOnLiveRead(resourceType, key, previous[key]);
-    if (!decision.warned) continue;
-    const name = displayIdent(key);
-    warnings.push(
-      `${displayIdent(logicalId)} (${displayIdent(resourceType)}): the revert removes ${name}, ` +
-        `but Cloud Control's current model of this resource lacks ${name}, so the removal may ` +
-        `reach nothing and AWS may keep the value (go-to-k/cdkd#8181). Check ${name} in AWS ` +
-        `afterwards; if it stayed, replace the resource (--replace-resource ` +
-        `${displayIdent(logicalId)}) to create it without ${name}.`
-    );
-  }
-  return warnings;
 }

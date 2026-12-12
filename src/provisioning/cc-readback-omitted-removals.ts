@@ -179,7 +179,9 @@ export function readModelOmits(
   record: ReadbackRecord
 ): 'proven' | 'unproven' | false {
   if (record.provisionedBy !== 'cc-api') return false;
-  if (!recordedOmittable(resourceType, property, record.properties?.[property])) return false;
+  const recorded = record.properties?.[property];
+  if (nothingRecorded(recorded)) return false;
+  if (equalsSchemaDefault(resourceType, property, recorded)) return false;
   // A later read that holds the key (a refresh, a drift accept) contradicts
   // an older proof: it wins.
   const observed = record.observedProperties;
@@ -202,49 +204,20 @@ export function decideCcReadbackOmittedRemoval(
   property: string,
   record: ReadbackRecord
 ): { refused: boolean; warned: boolean } {
-  if (decidedElsewhere(resourceType, property)) return { refused: false, warned: false };
-  const omits = readModelOmits(resourceType, property, record);
-  return { refused: omits === 'proven', warned: omits === 'unproven' };
-}
-
-/**
- * The same decision for a removal whose omission a LIVE read just showed
- * (go-to-k/cdkd#8181: `drift --revert`, which the plan checks never see): the
- * live model lacks `property`, and no own-write proof is at hand, so it is at
- * most a warning, under the same gates as {@link decideCcReadbackOmittedRemoval}
- * (an `'unproven'` omission there).
- */
-export function decideCcReadbackOmittedRemovalOnLiveRead(
-  resourceType: string,
-  property: string,
-  recorded: unknown
-): { refused: false; warned: boolean } {
-  if (decidedElsewhere(resourceType, property)) return { refused: false, warned: false };
-  return { refused: false, warned: recordedOmittable(resourceType, property, recorded) };
-}
-
-/**
- * Whether another mechanism owns the removal (or it changes nothing): a
- * write-only key (#8081), a measured top-level removal (#8040), the required
- * pre-flight (#8100), a key outside the schema, or a reviewed accepted row.
- */
-function decidedElsewhere(resourceType: string, property: string): boolean {
+  const neither = { refused: false, warned: false };
   const writeOnly = (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).some(
     (path) => path[0] === property
   );
-  if (writeOnly) return true;
-  if (CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] !== undefined) return true;
-  if (topLevelRequiredDecides(resourceType, property)) return true;
+  if (writeOnly) return neither;
+  if (CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] !== undefined) return neither;
+  if (topLevelRequiredDecides(resourceType, property)) return neither;
   // A key outside the type's registry schema (CloudFormation ignores it, and
   // Cloud Control is never sent it, #7594) changes nothing when removed.
   const declared = TOP_LEVEL_PROPERTIES.get(resourceType);
-  if (declared !== undefined && !declared.includes(property)) return true;
-  return CC_READBACK_OMITTED_ACCEPTED.get(resourceType)?.[property] !== undefined;
-}
-
-/** A recorded value whose removal could change something: non-empty, not the schema default. */
-function recordedOmittable(resourceType: string, property: string, recorded: unknown): boolean {
-  return !nothingRecorded(recorded) && !equalsSchemaDefault(resourceType, property, recorded);
+  if (declared !== undefined && !declared.includes(property)) return neither;
+  if (CC_READBACK_OMITTED_ACCEPTED.get(resourceType)?.[property] !== undefined) return neither;
+  const omits = readModelOmits(resourceType, property, record);
+  return { refused: omits === 'proven', warned: omits === 'unproven' };
 }
 
 /**
