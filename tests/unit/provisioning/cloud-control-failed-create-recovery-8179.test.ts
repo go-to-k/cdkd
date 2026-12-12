@@ -76,7 +76,14 @@ import {
 
 const TYPE = 'AWS::CloudFormation::TypeActivation';
 const ALIAS = 'Cdkd::Integ8172::GuardHook';
-const TYPE_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:type/hook/Cdkd-Integ8172-GuardHook';
+// Measured (us-east-1, 2026-12-12) on one activation, account masked: the
+// Cloud Control create's Identifier and DescribeType's `Arn` (by type name,
+// no version) were the same string, `.../type/hook/Cdkd-I8179-Fresh2` both.
+// Each side below is spelled from its own read, so a change to what either
+// API returns means re-measuring, not editing one constant.
+const CC_IDENTIFIER = 'arn:aws:cloudformation:us-east-1:123456789012:type/hook/Cdkd-Integ8172-GuardHook';
+const DESCRIBE_TYPE_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:type/hook/Cdkd-Integ8172-GuardHook';
+const TYPE_ARN = CC_IDENTIFIER;
 const PROPS = {
   PublicTypeArn: 'arn:aws:cloudformation:us-east-1::type/hook/aws-hooks/AWS-Hooks-GuardHook',
   TypeNameAlias: ALIAS,
@@ -150,7 +157,7 @@ function scriptRegistry(reads: Array<Date | 'not-found'>): { calls: () => number
     const read = reads[Math.min(calls, reads.length - 1)]!;
     calls++;
     if (read === 'not-found') return Promise.reject(notFound());
-    return Promise.resolve({ Arn: TYPE_ARN, TypeName: ALIAS, TimeCreated: read });
+    return Promise.resolve({ Arn: DESCRIBE_TYPE_ARN, TypeName: ALIAS, TimeCreated: read });
   });
   return { calls: () => calls };
 }
@@ -209,7 +216,7 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
       (e: unknown) => e as Error
     );
     expect(error?.message).toContain('Resource Handler Internal Failure');
-    const named = warnings().filter((w) => w.includes(`HOOK ${ALIAS} is activated in AWS, but not by this request`));
+    const named = warnings().filter((w) => w.includes(`HOOK ${ALIAS} is activated in AWS, but this attempt did not activate it`));
     expect(named).toHaveLength(1);
     expect(cc.creates()).toBe(1);
     expect(cc.sent().filter((k) => /Delete|Update/.test(k))).toEqual([]);
@@ -227,7 +234,7 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
     expect(sleeps.reduce((a, b) => a + b, 0)).toBeLessThan(RECOVERY_BOUND_MS + RECOVERY_POLL_MS);
     expect(registry.calls()).toBeGreaterThan(2);
     const named = warnings().filter((w) =>
-      w.includes(`aws cloudformation describe-type --type HOOK --type-name ${ALIAS}`)
+      w.includes(`aws cloudformation describe-type --type HOOK --type-name ${ALIAS} --region us-east-1`)
     );
     expect(named).toHaveLength(1);
   });
@@ -333,6 +340,27 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
     setResolvedResourceTimeouts(undefined);
   });
 
+  it.each([
+    [-CLOCK_SKEW_MS - 1, false],
+    [-CLOCK_SKEW_MS, true],
+    [-1, true],
+    [0, true],
+  ])('a TimeCreated %i ms from acceptance is adopted: %s', async (offsetMs, adopted) => {
+    const result = await recoverFailedCreateIdentifier({
+      logicalId: 'HookActivation',
+      resourceType: TYPE,
+      properties: PROPS,
+      error: new CloudControlOperationFailedError('x', TYPE, 'HookActivation', undefined, 'InternalFailure', 'CREATE'),
+      acceptedAt: ACCEPTED,
+      region: () => Promise.resolve('us-east-1'),
+      warn: () => undefined,
+      info: () => undefined,
+      sleep: () => Promise.resolve(),
+      reader: () => Promise.resolve({ arn: TYPE_ARN, timeCreated: new Date(ACCEPTED.getTime() + offsetMs) }),
+    });
+    expect(result).toBe(adopted ? TYPE_ARN : undefined);
+  });
+
   it('adopts exactly the activations this request made', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -340,7 +368,12 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
         fc.constantFrom(...CODES),
         fc.boolean(),
         // TimeCreated relative to the acceptance, in ms.
-        fc.integer({ min: -600_000, max: 60_000 }),
+        // Weighted onto the skew boundary, where a dropped or doubled skew shows.
+        fc.oneof(
+          fc.integer({ min: -600_000, max: 60_000 }),
+          fc.integer({ min: -CLOCK_SKEW_MS - 50, max: 50 }),
+          fc.constantFrom(-CLOCK_SKEW_MS - 1, -CLOCK_SKEW_MS, -1, 0)
+        ),
         // Reads before the type shows (beyond the bound: never).
         fc.integer({ min: 0, max: 30 }),
         async (resourceType, code, named, offsetMs, hiddenReads) => {

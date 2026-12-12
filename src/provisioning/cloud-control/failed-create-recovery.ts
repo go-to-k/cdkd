@@ -148,17 +148,20 @@ export async function recoverFailedCreateIdentifier(
   if (!isAmbiguousCcHandlerErrorCode(error.ccErrorCode)) return undefined;
 
   const subject = `${input.logicalId} (${input.resourceType})`;
+  const region = await input.region();
+  // The manual check names the create's region: the CLI's default may differ.
+  const regionFlag = region === undefined ? '' : ` --region ${region}`;
   const name = activatedTypeName(input.properties);
   if (name === undefined) {
     input.warn(
       `${subject}: the failed create may have activated an extension in AWS, and cdkd could not ` +
         `derive its name from the template to check; list the account's activated extensions ` +
-        `(aws cloudformation list-types --visibility PRIVATE) and deactivate it if it is there.`
+        `(aws cloudformation list-types --visibility PRIVATE${regionFlag}) and deactivate it if it is there.`
     );
     return undefined;
   }
   const check =
-    `aws cloudformation describe-type --type ${name.kind} --type-name ${name.typeName}` +
+    `aws cloudformation describe-type --type ${name.kind} --type-name ${name.typeName}${regionFlag}` +
     ` (deactivate-type with the same arguments removes it)`;
   if (input.acceptedAt === undefined) {
     input.warn(
@@ -169,7 +172,6 @@ export async function recoverFailedCreateIdentifier(
   }
 
   const reader = input.reader ?? describeRegistryType;
-  const region = await input.region();
   const explicit = resolvedResourceTimeoutMs(input.resourceType);
   const boundMs = Math.min(
     explicit === undefined
@@ -178,9 +180,10 @@ export async function recoverFailedCreateIdentifier(
     enclosingDeadlineRemainingMs()
   );
   const notBefore = input.acceptedAt.getTime() - CLOCK_SKEW_MS;
-  // The bound counts the pauses between reads (each read is one call), so it
-  // holds whatever the clock does.
+  // The bound counts the pauses between reads (each read is one call, under
+  // the SDK's own bounded retries), so it holds whatever the clock does.
   let waited = 0;
+  let reads = 0;
   let interrupted = false;
   input.info(
     `${subject}: Cloud Control reported ${error.ccErrorCode} with no identifier; checking whether ` +
@@ -189,6 +192,7 @@ export async function recoverFailedCreateIdentifier(
   for (;;) {
     let read: RegistryTypeRead | undefined;
     try {
+      reads++;
       read = await reader(name.kind, name.typeName, region);
     } catch (readError) {
       const text = (readError as { name?: string } | undefined)?.name ?? 'Error';
@@ -207,10 +211,15 @@ export async function recoverFailedCreateIdentifier(
         );
         return read.arn;
       }
+      // A handler that failed before acting (a code the engine retries) can
+      // meet an older activation too, so this says only what THIS attempt did.
+      const when =
+        read.timeCreated === undefined
+          ? 'its activation time is not reported, so cdkd cannot attribute it to this attempt'
+          : `activated ${read.timeCreated.toISOString()}, before this attempt was accepted`;
       input.warn(
-        `${subject}: ${name.kind} ${name.typeName} is activated in AWS, but not by this request ` +
-          `(activated ${read.timeCreated?.toISOString() ?? 'at an unknown time'}, before the ` +
-          `create was accepted); cdkd leaves it as it is and does not record it.`
+        `${subject}: ${name.kind} ${name.typeName} is activated in AWS, but this attempt did not ` +
+          `activate it (${when}); cdkd does not touch it or record it from this attempt.`
       );
       return undefined;
     }
@@ -229,7 +238,7 @@ export async function recoverFailedCreateIdentifier(
   }
   const why = interrupted
     ? 'the wait for it was interrupted'
-    : `it was not readable within ${Math.round(boundMs / 1000)}s`;
+    : `${reads} read(s) over ${Math.round(waited / 1000)}s did not find it`;
   input.warn(
     `${subject}: the failed create may have activated ${name.kind} ${name.typeName} in AWS, and ` +
       `${why}; check: ${check}.`

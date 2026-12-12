@@ -7,7 +7,10 @@
  * its registered name (`failed-create-recovery.ts`).
  *
  * The population is read off the committed schema captures, so a type new to
- * them fails here until it is decided. Every type of it is either recovered
+ * them fails here until it is decided. It is a LISTING, not the class's
+ * closure: a type whose writable name the template omits (AWS generates it)
+ * is as unaddressable after such a failure and is not in it, and a recovery
+ * need not use the identifier (`TypeActivation` recovers by its alias). Every type of it is either recovered
  * ({@link FAILED_CREATE_RECOVERY_TYPES}), reviewed with no recovery needed
  * ({@link REVIEWED_NO_RECOVERY}), or listed in the unreviewed baseline, which
  * only shrinks.
