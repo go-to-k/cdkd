@@ -103,6 +103,16 @@ const RESOLVERS: Record<string, Row> = {
     kind: 'no-snapshot',
     reason: 'answers nothing: it warms the cache getCreateOnlyPropertyPaths reads',
   },
+  'provisioning/cc-model-validation-empty-key-retry.ts#schemaRemovableMembers': {
+    kind: 'no-snapshot',
+    reason:
+      'removability needs the FULL schema (maps, required members), which no committed snapshot ' +
+      'carries; undefined removes nothing, so a failed lookup sends the patch as before (#8078)',
+  },
+  'provisioning/cc-model-validation-empty-key-retry.ts#sendWithEmptyKeyRetry': {
+    kind: 'no-snapshot',
+    reason: 'reaches DescribeType only through schemaRemovableMembers (#8078)',
+  },
   'provisioning/read-only-properties.ts#getReadOnlyPropertyPaths': {
     kind: 'snapshot',
     call: async () => getReadOnlyPropertyPaths(SQS),
