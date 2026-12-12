@@ -261,7 +261,7 @@ function guardMessage(change: ResourceChange, record: ResourceState, replace: bo
 
 describe('every named stateful type x --replace', () => {
   it('covers a real population (floor)', () => {
-    // 2026-12-12: 54 named types, both sides of replaceFreesKeptName present.
+    // 2026-12-12: 53 named types, both sides of replaceFreesKeptName present.
     expect(NAMED.length).toBeGreaterThanOrEqual(50);
     expect(NAMED.some(([t]) => replaceFreesKeptName(t))).toBe(true);
     expect(NAMED.some(([t]) => !replaceFreesKeptName(t))).toBe(true);
@@ -305,8 +305,7 @@ describe('every named stateful type x --replace', () => {
       if (!(error instanceof CdkdError && error.code === 'STATEFUL_REPLACE_BLOCKED')) throw error;
       message = error.message;
     }
-    // A conditional stateful type with an empty record may not refuse at all.
-    if (message === '') return;
+    expect(message).not.toBe('');
     expect(message.includes(`${TARGET_CLAUSE} ${property}`)).toBe(
       !(replace && replaceFreesKeptName(resourceType))
     );
