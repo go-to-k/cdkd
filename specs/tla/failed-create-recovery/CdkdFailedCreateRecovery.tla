@@ -21,7 +21,7 @@
               recoverFailedCreateIdentifier (Recover = TRUE)
      Gate     failed-create-recovery.ts:148 only a code that leaves open
               that the handler acted is read
-     Read     failed-create-recovery.ts:192 one DescribeType per poll;
+     Read     failed-create-recovery.ts:196 one DescribeType per poll;
               :212 a TimeCreated at or after acceptance (less the clock
               skew, :182) is adopted; :221 an older one is named, never
               adopted or touched
