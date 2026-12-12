@@ -174,7 +174,15 @@ assumed`, `not authorized to perform`, `Policy Error: PrincipalNotFound`,
 managed-rule` (a Step Functions `.sync` integration's first deploy in a
 region), `does not have a trust relationship allowing`, a resource policy
 refused for naming a role the same deploy just created (S3, SNS, SQS, KMS,
-Secrets Manager, ECR, Backup, EFS, EventBridge) and similar. A message that also says `with an explicit
+Secrets Manager, ECR, Backup, EFS, EventBridge) and similar. It also covers
+the SHAPES a service's refusal of a seconds-old role takes, matched as patterns
+over one sentence rather than one wording per service
+([#8059](https://github.com/go-to-k/cdkd/issues/8059)): a negation then
+`assume` / `invoke` / `use` / `pass` then `role` (`Error trying to assume
+role`, `Cannot assume role`, `was unable to assume the given role`), the role
+called invalid or misconfigured (`IamFleetRole is invalid`, `is not configured
+properly`, `is unable to be assumed`), and a resource that could not be reached
+through the given role. A message that also says `with an explicit
 deny` is excluded and not retried at all: a policy's `Deny` does not
 propagate away ([#4969](https://github.com/go-to-k/cdkd/issues/4969)). cdkd creates an IAM entity and consumes it
 one to three seconds later, faster than IAM propagates, and this class usually

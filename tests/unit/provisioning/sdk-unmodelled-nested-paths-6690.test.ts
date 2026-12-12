@@ -9,6 +9,7 @@ import {
   wouldReturnToSdkProvider,
 } from '../../../src/provisioning/provider-registry.js';
 import { CloudFrontDistributionProvider } from '../../../src/provisioning/providers/cloudfront-distribution-provider.js';
+import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
 import {
   findActionableSdkUnwired,
@@ -199,6 +200,40 @@ describe('routing', () => {
     // The removal deploy: Cloud Control must clear the member it applied.
     expect(back(PLAIN, GUARDED)).toBe(false);
     expect(back(PLAIN, PLAIN)).toBe(true);
+  });
+});
+
+describe('a user setting LoginProfile.MaxSigninSessionDuration', () => {
+  const USER = 'AWS::IAM::User';
+  const profile = (extra: Record<string, unknown>): Record<string, unknown> => ({
+    UserName: 'u',
+    LoginProfile: { Password: 'pw-1', PasswordResetRequired: true, ...extra },
+  });
+
+  it('routes through Cloud Control, and a profile without it stays on the SDK provider', () => {
+    const r = new ProviderRegistry();
+    r.register(USER, new IAMUserGroupProvider());
+    const routed = r.getProviderFor({
+      resourceType: USER,
+      properties: profile({ MaxSigninSessionDuration: 3600 }),
+    });
+    expect(routed.provisionedBy).toBe('cc-api');
+    expect(r.getProviderFor({ resourceType: USER, properties: profile({}) }).provisionedBy).toBe('sdk');
+    expect(
+      r.getProviderFor({
+        resourceType: USER,
+        properties: profile({ MaxSigninSessionDuration: null }),
+      }).provisionedBy
+    ).toBe('sdk');
+  });
+
+  it('keeps a Cloud-Control-recorded user there until BOTH bags drop the member', () => {
+    const set = profile({ MaxSigninSessionDuration: 3600 });
+    const back = (desired: Record<string, unknown>, previous: Record<string, unknown>): boolean =>
+      wouldReturnToSdkProvider({ resourceType: USER, desiredProperties: desired, previousProperties: previous });
+    expect(back(set, set)).toBe(false);
+    expect(back(profile({}), set)).toBe(false);
+    expect(back(profile({}), profile({}))).toBe(true);
   });
 });
 

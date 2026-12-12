@@ -27,6 +27,7 @@
  * Read by that test only: nothing on the deploy path imports this module.
  */
 
+import { DOCS_NOT_SUPPORTED_EVIDENCE } from './evidence-docs-not-supported.ts';
 import { FSX_FILE_SYSTEM_EVIDENCE } from './evidence-fsx.ts';
 import {
   type ReplacementEvidence,
@@ -887,6 +888,8 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
     'AWS::CloudFront::KeyValueStore#ImportSource',
     { ...replace('cfn-measured', 8047), cfnKeepsName: 'Name' },
   ],
+  // The rest, measured on #8058: `./evidence-docs-not-supported.ts`.
+  ...DOCS_NOT_SUPPORTED_EVIDENCE,
   // --- updateableProperties beyond the fixture or the spec
   ['AWS::Budgets::Budget#NotificationsWithSubscribers', update('deviation', 7038)],
   ['AWS::EC2::Subnet#Ipv6CidrBlock', update('cfn-measured', 5632)],

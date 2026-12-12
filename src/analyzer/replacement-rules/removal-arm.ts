@@ -1,0 +1,250 @@
+/**
+ * The REMOVAL arm of the replace-or-update decision (go-to-k/cdkd#8079).
+ *
+ * A `replace` verdict for a property the registry schema leaves mutable is
+ * a verdict on a CHANGED value: a hand `replacementProperties` entry, a
+ * spec-replacement path (`spec-replacement-properties.generated.ts`), or a
+ * `conditionalReplacements` predicate. A REMOVAL of that property (declared
+ * before, absent now) is a different template edit. CloudFormation sends it
+ * as an update, and the handler decides what it means: it may keep the value
+ * (an `AWS::AppConfig::ConfigurationProfile`'s `Type`, #8079; an RDS
+ * instance's `PerformanceInsightsKMSKeyId`, #7713), or CloudFormation may
+ * replace (a KeyValueStore's `ImportSource`, #8047).
+ *
+ * So a removal of a schema-mutable property replaces only when a removal was
+ * measured to replace: a row of {@link MEASURED_REMOVAL_REPLACEMENTS}. Every
+ * other removal is planned in place, as CloudFormation does. A property the
+ * schema makes create-only is not this module's: CloudFormation replaces on
+ * any change of it, a removal included, and the schema path decides.
+ *
+ * A row may also add a replacement no change rule makes: a Classic ELB's
+ * `HealthCheck` is updated in place on a change, and replaced on a removal.
+ *
+ * Only a removal of the WHOLE top-level property is gated. A nested spec
+ * member removed while its block stays keeps the replacement: the Cloud
+ * Control update would carry that create-only member back from the live
+ * model, keeping the value without saying so (unmeasured either way).
+ *
+ * `tests/unit/analyzer/replacement-removal-arm.test.ts` drives every
+ * replace-deciding rule and spec path through the diff × {change, removal}
+ * and holds each removal to this rule (in place unless a create-only path or
+ * a row here replaces), so a change to the gate fails there. A new rule is
+ * planned in place on a removal until a measurement adds its row.
+ */
+
+import {
+  createOnlyChangeRequiresReplacement,
+  valueAtPath,
+} from '../../provisioning/create-only-properties.js';
+import { SPEC_REPLACEMENT_PATHS } from './spec-replacement-properties.generated.js';
+
+/** Why a removal of `<Type>#<path>` is measured to replace. */
+export interface RemovalReplacement {
+  /** Issues holding the CloudFormation A/B (or the handler quote). */
+  readonly refs: readonly number[];
+  /** What was measured, in one line. */
+  readonly measured: string;
+}
+
+/** `<Type>#<dotted path>` -> the measurement that its removal replaces. */
+export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplacement> = new Map<
+  string,
+  RemovalReplacement
+>([
+  // --- spec-replacement paths
+  [
+    'AWS::CloudFront::KeyValueStore#ImportSource',
+    {
+      refs: [8047],
+      measured: 'CloudFormation replaced the store ("a custom-named resource requires replacing")',
+    },
+  ],
+  // --- removal-only replacements (no change rule)
+  [
+    'AWS::ElasticLoadBalancing::LoadBalancer#HealthCheck',
+    {
+      refs: [8079],
+      measured:
+        'CloudFormation replaced the load balancer (new physical id, default TCP:80 health check); a change is in place',
+    },
+  ],
+  // --- hand replacementProperties whose removal was measured
+  // A CloudFormation update removing Visibility ended UPDATE_FAILED ("Property
+  // Visibility can only be set when creating a GraphQL API", #8079 A/B). The
+  // provider's update() would keep the value and record the removal, so it is kept a
+  // replacement, as before #8079, until the provider refuses the removal
+  // (go-to-k/cdkd#8092).
+  ...(['ApiType', 'Visibility'] as const).map((prop): [string, RemovalReplacement] => [
+    ['AWS::AppSync::GraphQLApi', prop].join('#'),
+    {
+      refs: [8079, 8092],
+      measured:
+        'not a replace: the CloudFormation update ends UPDATE_FAILED; kept a replacement until the provider refuses it',
+    },
+  ]),
+  [
+    'AWS::CertificateManager::Certificate#ValidationMethod',
+    {
+      refs: [8079],
+      measured:
+        "cdkd's provider re-creates the certificate on the removal (new ARN), so the diff shows it as one; CloudFormation unmeasured (validation cannot be probed)",
+    },
+  ],
+  [
+    'AWS::Events::Rule#EventBusName',
+    {
+      refs: [8079],
+      measured:
+        'CloudFormation replaced a rule on a custom bus when EventBusName was removed (new rule on the default bus, old one deleted)',
+    },
+  ],
+  // --- conditionalReplacements predicates whose removal arm was measured
+  [
+    'AWS::Lambda::Function#DurableConfig',
+    {
+      refs: [7038],
+      measured:
+        'UpdateFunctionConfiguration keeps the live config on a removal and has no reset payload',
+    },
+  ],
+  [
+    'AWS::BedrockAgentCore::Runtime#WorkloadIdentityTemplateArn',
+    { refs: [7855], measured: 'CloudFormation replaced the runtime on the removal' },
+  ],
+  [
+    'AWS::DynamoDB::GlobalTable#LocalSecondaryIndexes',
+    {
+      refs: [5489],
+      measured: 'CloudFormation replaced the table when a declared list was removed',
+    },
+  ],
+  [
+    'AWS::EC2::Instance#SecurityGroupIds',
+    {
+      refs: [5446],
+      measured: 'CloudFormation replaced an instance with no SubnetId on the removal',
+    },
+  ],
+  [
+    'AWS::EC2::Instance#BlockDeviceMappings',
+    { refs: [5446], measured: 'CloudFormation replaced the instance on the removal' },
+  ],
+  [
+    'AWS::EC2::Instance#Tenancy',
+    { refs: [5630], measured: 'CloudFormation replaced the instance when `default` was removed' },
+  ],
+  [
+    'AWS::EC2::Instance#PrivateDnsNameOptions',
+    { refs: [5630], measured: 'CloudFormation replaced the instance when the block was removed' },
+  ],
+  [
+    'AWS::RDS::DBInstance#AvailabilityZone',
+    {
+      refs: [7044, 7713],
+      measured: 'CloudFormation replaced a single-AZ instance when the zone was removed',
+    },
+  ],
+  [
+    'AWS::ElastiCache::CacheCluster#AZMode',
+    {
+      refs: [5558],
+      measured:
+        'CloudFormation replaced a single-az memcached cluster when AZMode was removed with no zone list',
+    },
+  ],
+  [
+    'AWS::ElastiCache::CacheCluster#PreferredAvailabilityZones',
+    {
+      refs: [5558],
+      measured:
+        'CloudFormation replaced a single-az memcached cluster when the zone list was removed',
+    },
+  ],
+  // The schema lists these under `conditionalCreateOnlyProperties`, and the
+  // handler replaces on any change of them under the default
+  // `UpdateMethod: Replace`, a removal included; measured on a `Content`
+  // change (#6568).
+  ...(['Attachments', 'DocumentFormat', 'Requires', 'TargetType', 'VersionName'] as const).map(
+    (prop): [string, RemovalReplacement] => [
+      ['AWS::SSM::Document', prop].join('#'),
+      {
+        refs: [6568],
+        measured: 'the handler replaces the document on any change under UpdateMethod Replace',
+      },
+    ]
+  ),
+]);
+
+/** A property declared before and absent now. */
+export function isRemoval(oldValue: unknown, newValue: unknown): boolean {
+  return oldValue !== undefined && oldValue !== null && newValue === undefined;
+}
+
+/** Whether a removal of `path` on `resourceType` was measured to replace. */
+export function removalMeasuredToReplace(resourceType: string, path: readonly string[]): boolean {
+  return MEASURED_REMOVAL_REPLACEMENTS.has([resourceType, path.join('.')].join('#'));
+}
+
+type Equal = (a: unknown, b: unknown) => boolean;
+
+/** Whether `path` is one of the type's spec-replacement paths (schema-mutable). */
+function isSpecPath(resourceType: string, path: readonly string[]): boolean {
+  return (SPEC_REPLACEMENT_PATHS.get(resourceType) ?? []).some(
+    (spec) => spec.length === path.length && spec.every((segment, i) => segment === path[i])
+  );
+}
+
+/**
+ * Whether the whole top-level property was removed while the value at `path`
+ * under it was declared.
+ */
+function removedAt(path: readonly string[], oldValue: unknown, newValue: unknown): boolean {
+  if (!isRemoval(oldValue, newValue)) return false;
+  if (path.length === 1) return true;
+  const before = valueAtPath(oldValue, path.slice(1));
+  return before.resolved && before.value !== undefined && before.value !== null;
+}
+
+/**
+ * {@link createOnlyChangeRequiresReplacement} over `paths` (the schema's
+ * create-only paths unioned with the spec-replacement paths), except that a
+ * spec-replacement path whose value was REMOVED replaces only when that
+ * removal was measured to.
+ */
+export function createOnlyPathsChangeReplaces(
+  resourceType: string,
+  paths: ReadonlyArray<readonly string[]>,
+  topLevelKey: string,
+  oldValue: unknown,
+  newValue: unknown,
+  equal: Equal
+): boolean {
+  return paths.some(
+    (path) =>
+      path[0] === topLevelKey &&
+      createOnlyChangeRequiresReplacement([path], topLevelKey, oldValue, newValue, equal) &&
+      !(
+        isSpecPath(resourceType, path) &&
+        removedAt(path, oldValue, newValue) &&
+        !removalMeasuredToReplace(resourceType, path)
+      )
+  );
+}
+
+/**
+ * Whether a hand rule's `replace` verdict holds for a REMOVAL of `topLevelKey`
+ * (declared as `oldValue`, absent now): when the removal was measured to
+ * replace, or when the schema itself makes a path under the key create-only
+ * (CloudFormation replaces on any change of it, a removal included).
+ */
+export function handVerdictReplacesOnRemoval(
+  resourceType: string,
+  paths: ReadonlyArray<readonly string[]>,
+  topLevelKey: string,
+  oldValue: unknown,
+  equal: Equal
+): boolean {
+  if (removalMeasuredToReplace(resourceType, [topLevelKey])) return true;
+  const schemaPaths = paths.filter((path) => !isSpecPath(resourceType, path));
+  return createOnlyChangeRequiresReplacement(schemaPaths, topLevelKey, oldValue, undefined, equal);
+}

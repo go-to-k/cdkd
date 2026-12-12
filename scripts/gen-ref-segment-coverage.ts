@@ -65,7 +65,7 @@
  * Usage:
  *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts                        # write the matrix
  *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --check                # fail on a gap
- *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --refresh-identifiers  # re-capture the snapshot (network)
+ *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --refresh-identifiers  # re-capture the snapshot + create-handler verbs (network)
  */
 
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -81,6 +81,8 @@ const REF_VALUES_FILE = resolve(repoRoot, 'src/deployment/intrinsic-resolver/ref
 const TYPE_REFS_FILE = resolve(repoRoot, 'src/deployment/intrinsic-resolver/ref-values/type-refs.ts');
 const PROVIDER_COVERAGE_FILE = resolve(repoRoot, 'docs/_generated/provider-coverage.json');
 export const IDENTIFIERS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-primary-identifiers.json');
+/** go-to-k/cdkd#8105: captured beside the identifiers, read by `scripts/gen-held-key-creates.ts`. */
+export const CREATE_VERBS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-verbs.json');
 const OUT_JSON = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.json');
 const OUT_MD = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.md');
 const PUBLIC_SCHEMA_ZIP_URL =
@@ -715,6 +717,73 @@ export function buildSnapshot(
   return { source: PUBLIC_SCHEMA_ZIP_URL, generatedAt, primaryIdentifiers, absentFromBundle };
 }
 
+/**
+ * go-to-k/cdkd#8105: the verbs of a schema's create-handler actions with their IAM namespace,
+ * read-only and tagging ones dropped (`cognito-identity:SetIdentityPoolRoles` -> `cognito-identity:Set`,
+ * `apigateway:POST` -> `apigateway:POST`), sorted. The namespace stays so a reader can tell the
+ * type's own service from a helper call (`iam:CreateServiceLinkedRole`). `undefined` when the
+ * schema has no create handler.
+ */
+export function createHandlerVerbs(schemaJson: string): string[] | undefined {
+  const schema = JSON.parse(schemaJson) as { handlers?: { create?: { permissions?: unknown } } };
+  const permissions = schema.handlers?.create?.permissions;
+  if (!Array.isArray(permissions)) return undefined;
+  const verbs = new Set<string>();
+  for (const p of permissions) {
+    if (typeof p !== 'string') continue;
+    const colon = p.indexOf(':');
+    if (colon <= 0) continue;
+    const action = p.slice(colon + 1);
+    // A tagging call (`ec2:CreateTags`, `s3:PutBucketTagging`) makes nothing of the type's own.
+    if (/(?:Tags|Tagging)$|Tags(?:To|From|For|On)[A-Z]/.test(action)) continue;
+    const verb = /^(?:[A-Z]+(?![a-z])|[A-Za-z][a-z]+)/.exec(action)?.[0];
+    if (verb === undefined) continue;
+    const spelled = verb === verb.toUpperCase() ? verb : verb[0]!.toUpperCase() + verb.slice(1);
+    if (!READ_ONLY_VERBS.has(spelled)) verbs.add(`${p.slice(0, colon)}:${spelled}`);
+  }
+  return [...verbs].sort();
+}
+
+const READ_ONLY_VERBS: ReadonlySet<string> = new Set([
+  'Get', 'Describe', 'List', 'Search', 'Head', 'Lookup', 'Check', 'Validate', 'View', 'Query',
+  'Scan', 'Retrieve', 'Tag', 'Untag', 'GET', 'HEAD',
+]);
+
+export interface CreateVerbSnapshot {
+  readonly source: string;
+  readonly generatedAt: string;
+  /** Every Tier 1 / Tier 2 type with a create handler: the `namespace:Verb`s it sends. */
+  readonly createVerbs: Readonly<Record<string, readonly string[]>>;
+}
+
+export function buildCreateVerbSnapshot(
+  tiers: TierLists,
+  entries: ReadonlyMap<string, string>,
+  entryName: (type: string) => string,
+  generatedAt: string
+): CreateVerbSnapshot {
+  const createVerbs: Record<string, string[]> = {};
+  for (const t of [...new Set([...tiers.tier1, ...tiers.tier2])].sort()) {
+    const schema = entries.get(entryName(t));
+    const verbs = schema === undefined ? undefined : createHandlerVerbs(schema);
+    if (verbs !== undefined) createVerbs[t] = verbs;
+  }
+  return { source: PUBLIC_SCHEMA_ZIP_URL, generatedAt, createVerbs };
+}
+
+export function serializeCreateVerbSnapshot(s: CreateVerbSnapshot): string {
+  const rows = Object.entries(s.createVerbs)
+    .map(([t, v]) => `    ${JSON.stringify(t)}: ${JSON.stringify(v)}`)
+    .join(',\n');
+  return (
+    '{\n' +
+    `  "source": ${JSON.stringify(s.source)},\n` +
+    `  "generatedAt": ${JSON.stringify(s.generatedAt)},\n` +
+    `  "createVerbs": {\n${rows}\n  }\n` +
+    '}\n'
+  );
+}
+
 /** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(s: IdentifierSnapshot): string {
   const ids = Object.entries(s.primaryIdentifiers)
@@ -742,11 +811,15 @@ async function refreshIdentifiers(): Promise<void> {
   };
   const tiers = JSON.parse(readFileSync(PROVIDER_COVERAGE_FILE, 'utf8')) as TierLists;
   const entries = readSchemaBundle(await downloadSchemaBundle(PUBLIC_SCHEMA_ZIP_URL));
-  const snapshot = buildSnapshot(tiers, entries, zipEntryName, new Date().toISOString().slice(0, 10));
+  const generatedAt = new Date().toISOString().slice(0, 10);
+  const snapshot = buildSnapshot(tiers, entries, zipEntryName, generatedAt);
   atomicWrite(IDENTIFIERS_FILE, serializeSnapshot(snapshot));
+  const verbs = buildCreateVerbSnapshot(tiers, entries, zipEntryName, generatedAt);
+  atomicWrite(CREATE_VERBS_FILE, serializeCreateVerbSnapshot(verbs));
   process.stderr.write(
     `ref-segment-coverage: wrote ${Object.keys(snapshot.primaryIdentifiers).length} identifiers ` +
-      `(${snapshot.absentFromBundle.length} type(s) absent from the bundle).\n`
+      `(${snapshot.absentFromBundle.length} type(s) absent from the bundle) and ` +
+      `${Object.keys(verbs.createVerbs).length} create-handler verb lists.\n`
   );
 }
 

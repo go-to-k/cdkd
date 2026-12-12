@@ -24,13 +24,15 @@ import {
 } from './shared.js';
 import { describePollFailure, isTransientPollFailure } from './poll-failure.js';
 import { maskCallerIdentity, handlerAuthFailureHint } from './caller-identity.js';
+import { failureCodeWithoutMessage } from '../../utils/aws-failure-text.js';
 
 /**
  * Wait for an asynchronous operation to complete.
  *
- * Reached from FIVE call sites — `create()`, `update()`, `delete()`,
- * `disableCcProtection()` and `reEnableCcProtection()` — so everything here
- * is CREATE / UPDATE / DELETE behavior at once.
+ * Reached from `create()`, `update()`, `delete()`, the protection flips
+ * (`protection.ts`), the Lake Formation role switch and
+ * {@link resumeAbandonedRequest} — so everything here is CREATE / UPDATE /
+ * DELETE behavior at once.
  *
  * The poll is fenced against its own transport (issue #3236). Before that,
  * a `GetResourceRequestStatus` that failed for ANY reason propagated out of
@@ -233,7 +235,7 @@ export async function waitForOperation(
         return progressEvent;
 
       case 'FAILED': {
-        const rawFailureMessage = progressEvent.StatusMessage || 'Unknown error';
+        const rawFailureMessage = progressEventFailureText(progressEvent);
         // The handler's text stays in the message, since it is what a user
         // fixes the template from (`Property validation failure: ...`), but
         // with the caller's principal ARN and account id masked: this
@@ -337,6 +339,29 @@ export async function waitForOperation(
     // then expired — and `isTransientPollFailure` duck-types `code` / `name`
     // / `message` off any object, so a non-`Error` throw does reach here.
     lastTransientError
+  );
+}
+
+/**
+ * The failure text of a FAILED Cloud Control progress event: the handler's
+ * `StatusMessage`, or, when the handler returned none, its `ErrorCode` and
+ * that it said nothing (go-to-k/cdkd#8094 — a bare `Unknown error` hid an
+ * `InternalFailure` from a validation refusal). {@link waitForOperation} is
+ * the only place a FAILED event becomes text: create, update, delete, the
+ * protection flips and the Lake Formation switch all wait through it, and
+ * {@link resumeAbandonedRequest} reads only the code.
+ *
+ * A code that is not one printable-ASCII token is not printed
+ * ({@link failureCodeWithoutMessage}): the text is persisted.
+ */
+export function progressEventFailureText(
+  event: Pick<ProgressEvent, 'StatusMessage' | 'ErrorCode'>
+): string {
+  const message = event.StatusMessage;
+  if (message !== undefined && message.trim() !== '') return message;
+  return (
+    failureCodeWithoutMessage(event.ErrorCode, 'the Cloud Control handler', 'ErrorCode') ??
+    'the Cloud Control handler returned no message and no error code'
   );
 }
 

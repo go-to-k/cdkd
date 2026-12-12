@@ -28,56 +28,40 @@
  *   with no escape hatch, a missed one reaches the provider as before.
  * - A `Properties` block that is itself an intrinsic is skipped; an ABSENT
  *   `Properties` block lacks every required property.
- * - Custom resources and types without a schema fixture have no table entry
- *   and are never checked.
+ * - Custom resources and types the registry snapshot does not hold have no
+ *   table entry and are never checked.
  * - A required NAME property cdkd generates itself (a top-level
  *   `FALLBACK_NAME_RULES` entry, go-to-k/cdkd#5095: `AWS::CodeCommit::Repository`
  *   `RepositoryName`, `AWS::IAM::Policy` `PolicyName`, ...) is never missing.
  *   CloudFormation refuses such a template, but cdkd names the resource on both
  *   routes on purpose; refusing it would break deployments that work today
  *   (no-regression over parity, recorded here).
- * - {@link CFN_ENFORCED_TOP_LEVEL_TYPES} gates the check: a schema's
+ * - {@link enforcedTopLevelRequired} gates the check per property: a schema's
  *   `required` list is not evidence CloudFormation enforces it (the nested
  *   check measured two types where it did not).
  *
  * ## No override flag, by design
  *
  * The violation is in the TEMPLATE, CloudFormation rejects it too, and the
- * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  * remedy (declare the property) is always available.
+ *
+ * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
 import { hasOwnKey } from '../utils/own-keys.js';
 import { FALLBACK_NAME_RULES } from './resource-name/fallback-rules.js';
-import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
+import {
+  CFN_REFUSED_TOP_LEVEL_REQUIRED,
+  TOP_LEVEL_REQUIRED,
+} from './top-level-required.generated.js';
 
 /**
- * Types whose top-level `required` list CloudFormation was MEASURED to enforce
- * (us-east-1, 2026-12-02): a CREATE change set of a template declaring the
- * type with `Properties: {}` FAILED with `Required property [X] not found`
- * naming EVERY property of the generated list (88 of the 109 types with a
- * list; no other validation error fired). One of the 88 is left out on
- * purpose: `AWS::Lambda::MicrovmImage` lists 13 required properties, and the
- * `lambda-microvm-image` / `local-start-microvm-from-state` fixtures deploy
- * through cdkd today without five of them (`AdditionalOsCapabilities`,
- * `BaseImageVersion`, `EgressNetworkConnectors`, `Hooks`, `Logging`), so
- * refusing would break working deploys (no-regression over parity). The same
- * holds for an UPDATE removing one (go-to-k/cdkd#7538, 2026-12-04: each of the
- * nine required build properties removed alone failed `Required property [X]
- * not found` before any build): cdkd rebuilds with the property omitted. A
- * version is built from what the call sends (a removed KmsKeyIdentifier was
- * measured to fall back to the AWS owned key), so this reaches the state a
- * fresh deploy of that template reaches; the nine rebuilt values themselves
- * were not read back. Also measured: an `Fn::If` whose
- * false condition selects `AWS::NoValue` was refused the same way, the true
- * branch accepted.
- *
- * Eight more types are enforced by an EXECUTION-time measurement
- * (us-east-1, 2026-12-02): an UPDATE change set removing each listed property
- * from a deployed resource was created, but executing it failed in the
- * handler ("Property X cannot be empty.", "Model validation failed (#:
- * required key [X] not found)", a service error) and the stack rolled back:
- * ApiGateway Method, EC2 SecurityGroup + SecurityGroupIngress, IAM AccessKey
- * + UserToGroupAddition, KMS Alias, Lambda EventSourceMapping, Step Functions
+ * Types refused at EXECUTION rather than at the change set (us-east-1,
+ * 2026-12-02): an UPDATE change set removing each listed property from a
+ * deployed resource was created, but executing it failed in the handler
+ * ("Property X cannot be empty.", "Model validation failed (#: required key
+ * [X] not found)", a service error) and the stack rolled back: ApiGateway
+ * Method, EC2 SecurityGroup + SecurityGroupIngress, IAM AccessKey +
+ * UserToGroupAddition, KMS Alias, Lambda EventSourceMapping, Step Functions
  * StateMachine, and (go-to-k/cdkd#7538, 2026-12-03: `Properties validation
  * failed ... required key [InstanceCount] not found`, the task group kept its
  * instance) EMR InstanceGroupConfig, whose other three required keys were not
@@ -86,118 +70,98 @@ import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
  * `JobFlowRole`, `Name` and `ServiceRole` removed alone failed `Properties
  * validation failed ... required key [X] not found`, the cluster kept
  * WAITING). cdkd refuses earlier than CloudFormation with the same net
- * outcome: nothing changes.
- *
- * Not measured either way (the change set was created and no execution was
- * measured), so not checked: Budgets Budget, CloudFormation Stack, EFS
- * AccessPoint, EMR InstanceFleetConfig, ELBv2
- * Listener + ListenerCertificate, FSx FileSystem, GameLift GameServerGroup,
- * RDS DBProxy + DBProxyTargetGroup, WAFv2 WebACL. A type added to the table
- * later is not checked until it is measured, and a schema refresh that
- * changes a measured type's list fails `top-level-required.test.ts`
- * (`MEASURED_REQUIRED`) until it is re-measured.
+ * outcome: nothing changes. Each is checked for its whole schema list.
  *
  * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
-export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
-  'AWS::ApiGateway::Authorizer',
-  'AWS::ApiGateway::Deployment',
+export const EXECUTION_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Method',
-  'AWS::ApiGateway::Resource',
-  'AWS::ApiGateway::Stage',
-  'AWS::ApiGatewayV2::Authorizer',
-  'AWS::ApiGatewayV2::Integration',
-  'AWS::ApiGatewayV2::Route',
-  'AWS::ApiGatewayV2::Stage',
-  'AWS::AppConfig::Environment',
-  'AWS::AppSync::ApiKey',
-  'AWS::AppSync::DataSource',
-  'AWS::AppSync::GraphQLApi',
-  'AWS::AppSync::GraphQLSchema',
-  'AWS::AppSync::Resolver',
-  'AWS::AutoScaling::AutoScalingGroup',
-  'AWS::BedrockAgentCore::Evaluator',
-  'AWS::BedrockAgentCore::Runtime',
-  'AWS::CertificateManager::Certificate',
-  'AWS::CloudFront::CloudFrontOriginAccessIdentity',
-  'AWS::CloudFront::Distribution',
-  'AWS::CloudFront::OriginAccessControl',
-  'AWS::CloudTrail::Trail',
-  'AWS::CodeBuild::Project',
-  'AWS::CodeCommit::Repository',
-  'AWS::Connect::Instance',
-  'AWS::DocDB::DBInstance',
-  'AWS::DocDB::DBSubnetGroup',
-  'AWS::DynamoDB::GlobalTable',
-  'AWS::DynamoDB::Table',
-  'AWS::EC2::NetworkAcl',
-  'AWS::EC2::NetworkAclEntry',
-  'AWS::EC2::Route',
-  'AWS::EC2::RouteTable',
   'AWS::EC2::SecurityGroup',
   'AWS::EC2::SecurityGroupIngress',
-  'AWS::EC2::Subnet',
-  'AWS::EC2::SubnetNetworkAclAssociation',
-  'AWS::EC2::SubnetRouteTableAssociation',
-  'AWS::EC2::VPCEndpoint',
-  'AWS::EC2::VPCGatewayAttachment',
-  'AWS::EC2::VPNGatewayRoutePropagation',
-  'AWS::EFS::MountTarget',
   'AWS::EMR::Cluster',
   'AWS::EMR::InstanceGroupConfig',
-  'AWS::ElastiCache::CacheCluster',
-  'AWS::ElastiCache::SubnetGroup',
-  'AWS::Events::Archive',
-  'AWS::Events::EventBus',
-  'AWS::Glue::Connection',
-  'AWS::Glue::Crawler',
-  'AWS::Glue::Database',
-  'AWS::Glue::Job',
-  'AWS::Glue::SecurityConfiguration',
-  'AWS::Glue::Table',
-  'AWS::Glue::Trigger',
   'AWS::IAM::AccessKey',
-  'AWS::IAM::InstanceProfile',
-  'AWS::IAM::ManagedPolicy',
-  'AWS::IAM::Policy',
-  'AWS::IAM::Role',
   'AWS::IAM::UserToGroupAddition',
   'AWS::KMS::Alias',
-  'AWS::Kinesis::StreamConsumer',
-  'AWS::Lambda::EventInvokeConfig',
   'AWS::Lambda::EventSourceMapping',
-  'AWS::Lambda::Function',
-  'AWS::Lambda::LayerVersion',
-  'AWS::Lambda::NetworkConnector',
-  'AWS::Lambda::Permission',
-  'AWS::Lambda::Url',
-  'AWS::Lambda::WebFunctionEndpoint',
-  'AWS::Lambda::WebFunctionRevision',
-  'AWS::Lightsail::Alarm',
-  'AWS::Logs::Delivery',
-  'AWS::Logs::DeliveryDestination',
-  'AWS::Logs::DeliverySource',
-  'AWS::Neptune::DBInstance',
-  'AWS::Neptune::DBSubnetGroup',
-  'AWS::Pipes::Pipe',
-  'AWS::RDS::DBProxyEndpoint',
-  'AWS::RDS::DBSubnetGroup',
-  'AWS::Route53::RecordSet',
-  'AWS::S3::BucketPolicy',
-  'AWS::S3Express::DirectoryBucket',
-  'AWS::S3Tables::Namespace',
-  'AWS::S3Tables::Table',
-  'AWS::S3Tables::TableBucket',
-  'AWS::SNS::Subscription',
-  'AWS::SNS::TopicPolicy',
-  'AWS::SQS::QueuePolicy',
-  'AWS::SSM::Parameter',
-  'AWS::Scheduler::Schedule',
-  'AWS::ServiceDiscovery::HttpNamespace',
-  'AWS::ServiceDiscovery::PrivateDnsNamespace',
-  'AWS::ServiceDiscovery::PublicDnsNamespace',
   'AWS::StepFunctions::StateMachine',
 ]);
+
+/**
+ * Types CloudFormation refuses but cdkd deliberately does not check
+ * (no-regression over parity), each with its reason. Keys are matched exactly.
+ *
+ * - `AWS::Lambda::MicrovmImage` lists 13 required properties, and the
+ *   `lambda-microvm-image` / `local-start-microvm-from-state` fixtures deploy
+ *   through cdkd today without five of them (`AdditionalOsCapabilities`,
+ *   `BaseImageVersion`, `EgressNetworkConnectors`, `Hooks`, `Logging`).
+ *   The same holds for an UPDATE removing one (go-to-k/cdkd#7538, 2026-12-04:
+ *   each of the nine required build properties removed alone failed `Required
+ *   property [X] not found` before any build): cdkd rebuilds with the property
+ *   omitted. A version is built from what the call sends (a removed
+ *   KmsKeyIdentifier was measured to fall back to the AWS owned key), so this
+ *   reaches the state a fresh deploy of that template reaches.
+ */
+export const UNCHECKED_TOP_LEVEL_REQUIRED_TYPES: ReadonlyMap<string, string> = new Map([
+  [
+    'AWS::Lambda::MicrovmImage',
+    'cdkd fixtures deploy it without five required build properties (#7571, #7538)',
+  ],
+]);
+
+/**
+ * The required top-level properties cdkd refuses to see missing for
+ * `resourceType`, sorted, or `undefined` when none: the change-set-measured
+ * ones, plus the whole schema list of an execution-measured type, minus an
+ * unchecked type.
+ *
+ * The early-validation measurement (go-to-k/cdkd#8082, extending #7571's
+ * 88-type run to the whole registry): per type, a CREATE change set of a
+ * template declaring it with `Properties: {}` FAILED with
+ * `Required property [X] not found` for each X of
+ * `CFN_REFUSED_TOP_LEVEL_REQUIRED` (generated from
+ * `tests/fixtures/cfn-top-level-required-measured.json`, written by
+ * `scripts/measure-top-level-required.ts`). The change set is never executed,
+ * so the whole population is measured in one run. Until #8082 the check read
+ * only the 154 types with a schema fixture, so every other type, the Cloud
+ * Control population included, reached AWS with the property missing: an
+ * `AWS::ElasticLoadBalancingV2::ListenerRule` whose `Actions` was removed
+ * deployed with exit 0 while AWS kept the old actions.
+ *
+ * A type whose change set did not name a property is not checked for it: a
+ * schema's `required` list is not evidence CloudFormation enforces it (the
+ * nested check measured two types where it did not; at the top level
+ * #7571 measured, among others, Budgets Budget, CloudFormation Stack, EFS
+ * AccessPoint, EMR InstanceFleetConfig, ELBv2 Listener + ListenerCertificate,
+ * FSx FileSystem, GameLift GameServerGroup, RDS DBProxy + DBProxyTargetGroup
+ * and WAFv2 WebACL passing the change set). A type a registry refresh adds,
+ * or whose list a refresh changes, fails
+ * `top-level-required-population.test.ts` until it is measured.
+ *
+ * One known gap from parity, kept on purpose: a template that also
+ * declares a type CloudFormation does not validate early has early
+ * validation turned off for the WHOLE template (measured 2026-12-11), so
+ * CloudFormation accepts such a mixed template up to the handler, which
+ * may tolerate the missing property (the ListenerRule handler does). cdkd
+ * refuses it regardless, since the property is still required.
+ *
+ * cfn-verdict: top-level-required-types (dated in scripts/cfn-verdicts.ts, #8006)
+ */
+export function enforcedTopLevelRequired(resourceType: string): readonly string[] | undefined {
+  if (UNCHECKED_TOP_LEVEL_REQUIRED_TYPES.has(resourceType)) return undefined;
+  const names = new Set(CFN_REFUSED_TOP_LEVEL_REQUIRED.get(resourceType) ?? []);
+  if (EXECUTION_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) {
+    for (const name of TOP_LEVEL_REQUIRED.get(resourceType) ?? []) names.add(name);
+  }
+  return names.size > 0 ? [...names].sort() : undefined;
+}
+
+/** Every type {@link enforcedTopLevelRequired} checks. */
+export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set(
+  [...CFN_REFUSED_TOP_LEVEL_REQUIRED.keys(), ...EXECUTION_ENFORCED_TOP_LEVEL_TYPES]
+    .filter((type) => enforcedTopLevelRequired(type) !== undefined)
+    .sort()
+);
 
 /** One resource missing one or more required top-level properties. */
 export interface TopLevelRequiredViolation {
@@ -246,16 +210,14 @@ function isGeneratedName(resourceType: string, property: string): boolean {
 /**
  * The required top-level properties this resource does not declare, or
  * `undefined` when it declares them all (or is not checked). `required`
- * defaults to the generated list gated by {@link CFN_ENFORCED_TOP_LEVEL_TYPES};
- * tests pass their own to reach every shape.
+ * defaults to {@link enforcedTopLevelRequired}; tests pass their own to reach
+ * every shape.
  */
 export function findTopLevelRequiredViolation(
   resourceType: string,
   templateProperties: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  required: readonly string[] | undefined = CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)
-    ? TOP_LEVEL_REQUIRED.get(resourceType)
-    : undefined
+  required: readonly string[] | undefined = enforcedTopLevelRequired(resourceType)
 ): TopLevelRequiredViolation | undefined {
   if (!required || required.length === 0) return undefined;
   let bag: Record<string, unknown>;
