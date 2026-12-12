@@ -383,7 +383,8 @@ describe('an update re-sending an unsettled property is confirmed against AWS (g
     aws.lag = false;
     aws.serve();
     await newProvider().update('Mw', 'w', TYPE, BEFORE, FAILED, { replayingState: true });
-    expect(reads()).toBe(1);
+    // The pre-send read (go-to-k/cdkd#8078) and the sparse read-back; no confirmation read.
+    expect(reads()).toBe(2);
   });
 });
 
@@ -514,7 +515,8 @@ describe('resender', () => {
     await newProvider().update('Mw', 'w', TYPE, { ...BEFORE, Duration: 4 }, BEFORE);
     expect(aws.patches).toEqual([[{ op: 'add', path: '/Duration' }]]);
     const names = mockCcSend.mock.calls.map((c) => (c[0] as { constructor: { name: string } }).constructor.name);
-    expect(names.filter((n) => n === 'GetResourceCommand')).toHaveLength(1);
+    // The pre-send read (go-to-k/cdkd#8078) and the sparse read-back.
+    expect(names.filter((n) => n === 'GetResourceCommand')).toHaveLength(2);
   });
 
   it('an unsettled name the desired side removes is still sent as a removal', async () => {

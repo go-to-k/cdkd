@@ -80,7 +80,10 @@ hunks, their neighbours and code coupled to them, cross-cutting files included; 
 `gh pr diff <N>` before waiting. A contributor's PR idle for weeks whose
 direction you would adopt is PROPOSED for takeover via `AskUserQuestion`, never
 left holding (#3727 → #5252). Edit outside them, put new tests in new files,
-and stand down (claim.md) only when the fix needs those lines (#4516).
+and stand down (claim.md) only when the fix needs those lines (#4516). A fix
+that only READS a file the PR adds never waits: branch from the PR's head,
+implement and review there, rebase onto `origin/main` once it merges, and open
+the PR then (#8134 idled ~5 h on #8101).
 The contested cross-cutting files:
 `src/deployment/{deploy-engine,intrinsic-function-resolver,retry,retryable-errors,rollback-executor}.ts` (and `src/deployment/{deploy-engine,intrinsic-resolver,retryable-errors,rollback-executor}/*.ts`),
 `src/analyzer/{dag-builder,template-parser}.ts`,

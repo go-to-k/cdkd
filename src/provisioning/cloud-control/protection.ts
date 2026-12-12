@@ -41,6 +41,7 @@ function sendProtectionPatch(
   return sendWithEmptyKeyRetry({
     patch,
     desired: {},
+    resourceType,
     send: async (ops) => {
       const response = await provider.cloudControlClient.send(
         new UpdateResourceCommand({
