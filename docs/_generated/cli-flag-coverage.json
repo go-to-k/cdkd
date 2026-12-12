@@ -3683,6 +3683,7 @@
     "--allow-unassociated-targets",
     "--api-id",
     "--api-key",
+    "--app-id",
     "--application-id",
     "--application-identifier",
     "--application-name",

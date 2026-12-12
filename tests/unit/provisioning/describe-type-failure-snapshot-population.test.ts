@@ -115,11 +115,18 @@ const RESOLVERS: Record<string, Row> = {
       'the same FULL-schema guard as schemaRemovableMembers, any optional member; undefined ' +
       're-sends nothing, so a failed lookup propagates the refusal as before (#8165)',
   },
+  'provisioning/cc-model-validation-empty-key-retry.ts#schemaReplaceableKeys': {
+    kind: 'no-snapshot',
+    reason:
+      'the same FULL-schema lookup, top-level keys outside create-only / read-only / write-only ' +
+      'pointers; undefined re-sends no declared spelling, so a failed lookup propagates the ' +
+      'refusal as before (#8168)',
+  },
   'provisioning/cc-model-validation-empty-key-retry.ts#sendWithEmptyKeyRetry': {
     kind: 'no-snapshot',
     reason:
-      'reaches DescribeType only through schemaRemovableMembers (#8078) and ' +
-      'schemaNamedRemovableMembers (#8165)',
+      'reaches DescribeType only through schemaRemovableMembers (#8078), ' +
+      'schemaNamedRemovableMembers (#8165) and schemaReplaceableKeys (#8168)',
   },
   'provisioning/read-only-properties.ts#getReadOnlyPropertyPaths': {
     kind: 'snapshot',

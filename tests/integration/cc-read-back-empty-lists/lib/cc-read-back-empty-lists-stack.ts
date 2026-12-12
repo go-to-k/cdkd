@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as amplify from 'aws-cdk-lib/aws-amplify';
 import * as batch from 'aws-cdk-lib/aws-batch';
 import * as cassandra from 'aws-cdk-lib/aws-cassandra';
 import * as codepipeline from 'aws-cdk-lib/aws-codepipeline';
@@ -51,6 +52,15 @@ import type { Construct } from 'constructs';
  *   removes `PlatformCapabilities` (FARGATE -> EC2), which Batch refused while
  *   the read-back value rode along ("... not applicable for EC2").
  *
+ * - `AmpApp`, an Amplify app declaring `CustomHeaders` as the console's YAML
+ *   (issue #8168). Its read model spells them as the inner JSON array, and
+ *   the update changes only `Description`: re-sending the read-back spelling
+ *   was refused ("Invalid spec, yaml parsing error: Invalid spec, top level
+ *   must be key value pairs"). Then (`CDKD_TEST_AMP_STEP`) `CustomHeaders`
+ *   leaves the template and a later Description-only update follows: the
+ *   read-back JSON rode along there too, so the app could not be updated.
+ *
+ * covers: AWS::Amplify::App
  * covers: AWS::Batch::JobDefinition
  * covers: AWS::Cassandra::Keyspace
  * covers: AWS::Cassandra::Table
@@ -261,6 +271,33 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'JdContName', { value: jdCont.ref });
     new cdk.CfnOutput(this, 'JdEcsName', { value: jdEcs.ref });
+
+    // CustomHeaders declared as YAML, read back as JSON (#8168). The update
+    // changes only Description.
+    // CDKD_TEST_AMP_STEP (after the drift phase): `removed` drops
+    // CustomHeaders (AWS keeps them) with Description d3; `after` then
+    // changes only Description (d4), which used to re-send the read-back JSON.
+    const ampStep = process.env.CDKD_TEST_AMP_STEP;
+    const ampDescription =
+      ampStep === 'after'
+        ? 'cdkd-8168-d4'
+        : ampStep === 'removed'
+          ? 'cdkd-8168-d3'
+          : updated
+            ? 'cdkd-8168-d2'
+            : 'cdkd-8168-d1';
+    const ampApp = new amplify.CfnApp(this, 'AmpApp', {
+      name: `${this.stackName}-amp`,
+      description: ampDescription,
+      ...(ampStep === undefined
+        ? {
+            customHeaders:
+              "customHeaders:\n  - pattern: '**'\n    headers:\n      - key: X-Cdkd-Test\n        value: v8168\n",
+          }
+        : {}),
+      tags: [{ key: 'cdkd-integ', value: this.stackName }],
+    });
+    new cdk.CfnOutput(this, 'AmpAppId', { value: ampApp.attrAppId });
 
     const trig = pipeline('Trig1', true);
     const noTrig = pipeline('NoTrig', false);

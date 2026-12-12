@@ -29,6 +29,7 @@ export type CcUpdateFix =
   | 'cc-read-back-empty-keys'
   | 'cc-read-back-default-paths'
   | 'cc-read-back-exclusive-keys'
+  | 'cc-read-back-respelled-strings'
   | 'guardduty-detector-patch'
   | 'elbv2-listener-rule-patch'
   | 'rds-option-group-patch';
@@ -38,6 +39,7 @@ export const CC_UPDATE_FIX_MODULES: Readonly<Record<CcUpdateFix, string>> = {
   'cc-read-back-empty-keys': 'cc-read-back-empty-keys.ts',
   'cc-read-back-default-paths': 'cc-read-back-default-paths.ts',
   'cc-read-back-exclusive-keys': 'cc-read-back-exclusive-keys.ts',
+  'cc-read-back-respelled-strings': 'cc-read-back-respelled-strings.ts',
   'guardduty-detector-patch': 'guardduty-detector-patch.ts',
   'elbv2-listener-rule-patch': 'elbv2-listener-rule-patch.ts',
   'rds-option-group-patch': 'rds-option-group-patch.ts',
@@ -60,6 +62,15 @@ export interface CcUpdateMeasurement {
 
 // Sorted by type.
 export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
+  {
+    type: 'AWS::Amplify::App',
+    probe: 'Description (UpdateApp)',
+    result: 'refuses',
+    fix: 'cc-read-back-respelled-strings',
+    issue: 8168,
+    measured: '2026-12-12',
+    note: 'CustomHeaders declared as YAML (customHeaders: ...) reads back as the inner JSON array; UpdateApp refuses that spelling ("Invalid spec, yaml parsing error: Invalid spec, top level must be key value pairs"), and the same patch with the declared YAML succeeds. CloudFormation sends the declared YAML. With CustomHeaders removed from the template AWS keeps them, and a later update re-sending the read-back JSON failed the same way; with remove /CustomHeaders it succeeds and AWS keeps them. BuildSpec (YAML) reads back byte-identical',
+  },
   {
     type: 'AWS::ApiGateway::ApiKey',
     probe: 'Description (UpdateApiKey)',

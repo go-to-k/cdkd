@@ -14,17 +14,17 @@
      src/provisioning/cloud-control/handler-settle.ts
 
    Code map:
-     Fail     create.ts:214 the create's catch: cleanupFailedCreateRemnant
-     Send     create.ts:469 deleteRemnantOnceSettled: one delete per attempt
-     Refused  create.ts:476 a handler refusal with a settling code
+     Fail     create.ts:235 the create's catch: cleanupFailedCreateRemnant
+     Send     create.ts:490 deleteRemnantOnceSettled: one delete per attempt
+     Refused  create.ts:497 a handler refusal with a settling code
               (isSettlingDeleteRefusal, handler-settle.ts:72) other than
               not-found is re-sent after the next
-              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:490 (Budget =
+              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:511 (Budget =
               its length, 4); a Ctrl-C during that wait ends it
-     Not re-sent here: a NotStabilized refusal (create.ts:476's next line):
+     Not re-sent here: a NotStabilized refusal (create.ts:497's next line):
               delete() spends the resource's shared re-send budget on it, so
               the two schedules never nest (handler-settle.ts:134).
-     Warn     create.ts:482 the schedule spent: the last refusal is thrown
+     Warn     create.ts:503 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"
 
    AWS traits (per run):
