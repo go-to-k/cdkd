@@ -33,7 +33,8 @@ const deleteDeadline = (logicalId: string, type: string): ResourceTimeoutError =
 import { RESOURCE_NOT_FOUND, type CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
-import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
+import { parseRollbackJournal, type RollbackSegmentReason } from '../../../src/types/rollback-journal.js';
+import { PREVIOUS_RUN_OUTCOME } from '../../../src/deployment/previous-run-outcome.js';
 import { ccAlreadyExistsError } from '../_aws-sdk-error.js';
 
 // No real AWS client: the create-only DescribeType prefetch reads the
@@ -1304,6 +1305,54 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     expect(infoCalls.some((m) => m.includes('automatically rolled back'))).toBe(false);
   });
 
+  // go-to-k/cdkd#8143: the note's outcome is the segment's recorded reason,
+  // for each shape the note takes. A `--no-rollback` run whose every op failed
+  // leaves the failed-only shape a clean automatic rollback leaves, and was
+  // never rolled back.
+  describe('the note names the outcome the journal records (go-to-k/cdkd#8143)', () => {
+    const reasons = (Object.keys(PREVIOUS_RUN_OUTCOME) as RollbackSegmentReason[]).filter(
+      // The deploy reads a child's pending-parent segments as no failure.
+      (r) => r !== 'nested-pending-parent'
+    );
+    const shapes = {
+      'failed-only': { operations: [] },
+      'with completed ops': {
+        operations: [{ logicalId: 'A', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', physicalId: 'p' }],
+      },
+    } as const;
+    it.each(
+      reasons.flatMap((reason) =>
+        (Object.keys(shapes) as (keyof typeof shapes)[]).map((shape) => [reason, shape] as const)
+      )
+    )('reason %s, %s journal', async (reason, shape) => {
+      const changes = new Map([['A', makeChange('A')]]);
+      const engine = buildEngine({ changes, deps: { A: [] }, currentEtag: 'e0' });
+      journal.loadRollbackJournal.mockResolvedValue({
+        journalVersion: 1,
+        stackName,
+        region: 'us-east-1',
+        segments: [
+          {
+            timestamp: 1,
+            reason,
+            initialDeploy: false,
+            ...shapes[shape],
+            failedOperations: [
+              { logicalId: 'B', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', physicalId: 'phys-B' },
+            ],
+          },
+        ],
+      });
+      await engine.deploy(stackName, template);
+      const note = vi
+        .mocked(getLogger().info)
+        .mock.calls.map((c) => String(c[0]))
+        .find((m) => m.includes('A previous deploy of'));
+      expect(note).toContain(`A previous deploy of ${stackName} ${PREVIOUS_RUN_OUTCOME[reason]}.`);
+      expect(note?.includes('automatically rolled back')).toBe(reason === 'auto-rollback-clean');
+    });
+  });
+
   // go-to-k/cdkd#3252: the next deploy settles a journaled abandoned Cloud
   // Control CREATE before it plans anything.
   describe('a journaled abandoned Cloud Control CREATE (go-to-k/cdkd#3252)', () => {
@@ -1891,7 +1940,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     });
     await engine.deploy(stackName, template);
     const infoCalls = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
-    expect(infoCalls.some((m) => m.includes('failed or was interrupted'))).toBe(true);
+    expect(infoCalls.some((m) => m.includes('failed and was not rolled back'))).toBe(true);
     expect(infoCalls.some((m) => m.includes('automatically rolled back'))).toBe(false);
   });
 

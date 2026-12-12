@@ -83,19 +83,8 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
     },
   ],
   // --- hand replacementProperties whose removal was measured
-  // A CloudFormation update removing Visibility ended UPDATE_FAILED ("Property
-  // Visibility can only be set when creating a GraphQL API", #8079 A/B). The
-  // provider's update() would keep the value and record the removal, so it is kept a
-  // replacement, as before #8079, until the provider refuses the removal
-  // (go-to-k/cdkd#8092).
-  ...(['ApiType', 'Visibility'] as const).map((prop): [string, RemovalReplacement] => [
-    ['AWS::AppSync::GraphQLApi', prop].join('#'),
-    {
-      refs: [8079, 8092],
-      measured:
-        'not a replace: the CloudFormation update ends UPDATE_FAILED; kept a replacement until the provider refuses it',
-    },
-  ]),
+  // AWS::AppSync::GraphQLApi ApiType / Visibility are not listed: their removal is planned
+  // in place and the provider's update() refuses it (#8112, #8113).
   [
     'AWS::CertificateManager::Certificate#ValidationMethod',
     {
