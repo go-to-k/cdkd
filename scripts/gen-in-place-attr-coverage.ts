@@ -23,7 +23,7 @@
  * database does not carry yet falls back to its CFn schema fixture's
  * `readOnlyProperties`. Whether a property is create-only comes from the
  * live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`
- * (refreshed weekly), not the spec's `causesReplacement`, which lags it
+ * (refreshed daily), not the spec's `causesReplacement`, which lags it
  * (go-to-k/cdkd#7007); the spec answers only for a type the snapshot lacks.
  *
  * CLASSIFICATION
@@ -99,7 +99,7 @@ export interface TypeInput {
 /**
  * The top-level create-only property names per type, from the live-registry
  * snapshot (`tests/fixtures/cfn-registry-create-only-paths.json`, refreshed
- * weekly; go-to-k/cdkd#7070). A nested create-only path leaves its top-level
+ * daily; go-to-k/cdkd#7070). A nested create-only path leaves its top-level
  * property in place: its other members still update.
  */
 export function registryTopLevelCreateOnly(
