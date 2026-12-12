@@ -2113,6 +2113,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
@@ -2254,6 +2255,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -2593,6 +2597,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
@@ -2727,6 +2732,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -3091,6 +3099,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
@@ -3229,6 +3238,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -3560,6 +3572,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types",
@@ -3700,6 +3713,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -4402,6 +4418,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
@@ -4557,6 +4574,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -4970,6 +4990,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
@@ -5105,6 +5126,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -5425,6 +5449,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types",
@@ -5590,6 +5615,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -6047,6 +6075,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
@@ -6187,6 +6216,9 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-protection-flip-eks": [
@@ -10973,6 +11005,7 @@
         "bench-sdk",
         "bucket-deployment",
         "cc-getatt-readback",
+        "cc-handler-default-name",
         "cc-read-back-empty-lists",
         "cc-to-sdk-reroute-common-types-4",
         "ci-cd",
@@ -11076,6 +11109,9 @@
           "l2"
         ],
         "cc-getatt-readback": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-read-back-empty-lists": [
@@ -11577,6 +11613,7 @@
       "integs": [
         "bench-sdk",
         "cache-streaming",
+        "cc-handler-default-name",
         "cc-to-sdk-reroute",
         "cloudtrail-trail",
         "cloudwatch",
@@ -11656,6 +11693,9 @@
           "l2"
         ],
         "cache-streaming": [
+          "l2"
+        ],
+        "cc-handler-default-name": [
           "l2"
         ],
         "cc-to-sdk-reroute": [
@@ -13839,6 +13879,7 @@
     "AWS::Backup::BackupPlan",
     "AWS::Backup::BackupSelection",
     "AWS::Backup::BackupVault",
+    "AWS::Backup::ReportPlan",
     "AWS::Batch::ComputeEnvironment",
     "AWS::Batch::JobDefinition",
     "AWS::Bedrock::AutomatedReasoningPolicy",
@@ -13870,11 +13911,15 @@
     "AWS::Connect::ContactFlow",
     "AWS::Connect::InstanceStorageConfig",
     "AWS::Connect::IntegrationAssociation",
+    "AWS::DAX::ParameterGroup",
+    "AWS::DAX::SubnetGroup",
     "AWS::DMS::Endpoint",
+    "AWS::DMS::EventSubscription",
     "AWS::DSQL::Cluster",
     "AWS::DataSync::LocationS3",
     "AWS::DataSync::Task",
     "AWS::DocDB::DBClusterParameterGroup",
+    "AWS::DocDB::EventSubscription",
     "AWS::DocDB::GlobalCluster",
     "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",

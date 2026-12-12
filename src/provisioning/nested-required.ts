@@ -26,7 +26,10 @@
  *   `AWS::NoValue`). Every doubt passes through: a false refusal blocks a valid
  *   deploy with no escape hatch, a missed one reaches AWS as it did before.
  * - {@link CFN_ENFORCED_TYPES} (whole types) and {@link CFN_ENFORCED_PATHS}
- *   (single paths) gate the check; {@link CFN_ENFORCED_COMBINATOR_PATHS} and
+ *   (single paths) gate the check, with `CFN_REFUSED_NESTED_REQUIRED`: per
+ *   path of EVERY registry type, the members a CREATE change set named as
+ *   missing (#8099; before it, only the 154 schema-fixture types were
+ *   checked); {@link CFN_ENFORCED_COMBINATOR_PATHS} and
  *   {@link CFN_ENFORCED_ORPHAN_PATHS} add measured paths the schema reaches
  *   only through a combinator or an unreferenced definition. A schema's `required`
  *   list is NOT evidence that CloudFormation enforces it: measured, CFn accepted
@@ -41,10 +44,12 @@
  */
 import { hasOwnKey } from '../utils/own-keys.js';
 import {
+  CFN_REFUSED_NESTED_REQUIRED,
   NESTED_REQUIRED,
   NESTED_REQUIRED_IN_COMBINATORS,
   NESTED_REQUIRED_IN_ORPHANS,
 } from './nested-required.generated.js';
+import { decodePathTrie } from './path-trie.js';
 
 /**
  * Types whose nested `required` lists CloudFormation was MEASURED to enforce.
@@ -81,8 +86,10 @@ import {
  * CloudFormation reports only the FIRST missing member
  * (`Property X cannot be empty.`), so the rest of the table was not confirmed:
  * EMR Cluster, InstanceFleetConfig (InstanceGroupConfig's paths were measured
- * later, at early validation, and are listed by path). A type in none of
- * these lists (added later) is not checked until it is measured.
+ * later, at early validation, and are listed by path). Every other registry
+ * type is covered by the change-set measurement of #8099
+ * (`CFN_REFUSED_NESTED_REQUIRED`), which refuses per path only the members
+ * CloudFormation named.
  *
  * cfn-verdict: nested-required-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
@@ -359,11 +366,37 @@ function measuredRows(
 /**
  * The nested `required` lists the pre-flight checks for a type: the whole
  * `NESTED_REQUIRED` table for a {@link CFN_ENFORCED_TYPES} type, its measured
- * paths for a {@link CFN_ENFORCED_PATHS} type, nothing otherwise; plus the
- * type's measured combinator and orphan paths
- * ({@link CFN_ENFORCED_COMBINATOR_PATHS}, {@link CFN_ENFORCED_ORPHAN_PATHS}).
+ * paths for a {@link CFN_ENFORCED_PATHS} type; then, for a path neither
+ * holds, the members the registry-wide change-set measurement refused
+ * (`CFN_REFUSED_NESTED_REQUIRED`, #8099); plus the type's measured combinator
+ * and orphan paths ({@link CFN_ENFORCED_COMBINATOR_PATHS},
+ * {@link CFN_ENFORCED_ORPHAN_PATHS}).
  */
 export function enforcedNestedRequired(
+  resourceType: string
+): ReadonlyMap<string, readonly string[]> | undefined {
+  if (enforcedCache.has(resourceType)) return enforcedCache.get(resourceType);
+  const enforced = buildEnforcedNestedRequired(resourceType);
+  enforcedCache.set(resourceType, enforced);
+  return enforced;
+}
+
+/**
+ * The registry-wide change-set measurement's refused members per nested path
+ * of `resourceType` (#8099), decoded from its generated path trie, or
+ * `undefined` when it refused none.
+ */
+export function refusedNestedRequired(
+  resourceType: string
+): ReadonlyMap<string, readonly string[]> | undefined {
+  const raw = CFN_REFUSED_NESTED_REQUIRED.get(resourceType);
+  return raw === undefined ? undefined : new Map(decodePathTrie<readonly string[]>(raw));
+}
+
+/** Per type, {@link enforcedNestedRequired}'s answer: the tables are static. */
+const enforcedCache = new Map<string, ReadonlyMap<string, readonly string[]> | undefined>();
+
+function buildEnforcedNestedRequired(
   resourceType: string
 ): ReadonlyMap<string, readonly string[]> | undefined {
   const table = NESTED_REQUIRED.get(resourceType);
@@ -373,6 +406,12 @@ export function enforcedNestedRequired(
   } else if (table) {
     const paths = CFN_ENFORCED_PATHS.get(resourceType);
     if (paths) enforced = new Map([...table].filter(([path]) => paths.has(path)));
+  }
+  const refused = refusedNestedRequired(resourceType);
+  if (refused) {
+    const merged = new Map(enforced ?? []);
+    for (const [path, members] of refused) if (!merged.has(path)) merged.set(path, members);
+    enforced = merged;
   }
   const unreached = [
     ...measuredRows(NESTED_REQUIRED_IN_COMBINATORS, CFN_ENFORCED_COMBINATOR_PATHS, resourceType),
