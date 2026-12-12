@@ -96,7 +96,7 @@ export async function update(
   ...args: Parameters<typeof updateBucket>
 ): Promise<ResourceUpdateResult> {
   const [logicalId, , resourceType, properties, previousProperties, context] = args;
-  const run = (): Promise<ResourceUpdateResult> => updateBucket.apply(this, args);
+  const run = (): Promise<ResourceUpdateResult> => updateBucket.call(this, ...args);
   // go-to-k/cdkd#8115: a stored record omitting BucketName. Kept on the
   // masked view's pass (`opMask` set), whose logger masks the derived name.
   if (this.opMask === undefined) return run();
