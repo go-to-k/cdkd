@@ -1,10 +1,13 @@
 import type { TemplateResource } from '../../types/resource.js';
 import type { PropertyChange, AttributeChange, ResourceState } from '../../types/state.js';
 import type { ReplacementSiblings } from '../replacement-rules.js';
+import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
 import {
-  getCreateOnlyPropertyPaths,
-  createOnlyChangeRequiresReplacement,
-} from '../../provisioning/create-only-properties.js';
+  createOnlyPathsChangeReplaces,
+  handVerdictReplacesOnRemoval,
+  isRemoval,
+  removalMeasuredToReplace,
+} from '../replacement-rules/removal-arm.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import { maskerOrIdentity, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -152,19 +155,47 @@ export async function compareProperties(
       // Schema fallback: only where the registry has NO explicit opinion (so
       // a deliberate `updateableProperties` / conditional classification is
       // never overridden). A createOnly property change IS a replacement.
-      if (!requiresReplacement && !this.replacementRules.isClassified(resourceType, key)) {
+      const equal = (a: unknown, b: unknown): boolean => this.valuesEqual(a, b);
+      const classified = this.replacementRules.isClassified(resourceType, key);
+      if (!requiresReplacement && !classified) {
         if (createOnlyPaths === undefined) {
           createOnlyPaths = await getCreateOnlyPropertyPaths(resourceType);
         }
         if (
-          createOnlyChangeRequiresReplacement(createOnlyPaths, key, oldValue, newValue, (a, b) =>
-            this.valuesEqual(a, b)
+          createOnlyPathsChangeReplaces(
+            resourceType,
+            createOnlyPaths,
+            key,
+            oldValue,
+            newValue,
+            equal
           )
         ) {
           requiresReplacement = true;
           this.logger.debug(
             `Property ${key} of ${resourceType} changed a createOnly path per the CFn schema — requires replacement`
           );
+        }
+      }
+
+      // go-to-k/cdkd#8079: a hand verdict judged a CHANGED value. A removal
+      // of a property the schema leaves mutable replaces only when measured
+      // to (`removal-arm.ts`), and a measured removal replaces even where no
+      // change rule does.
+      if (isRemoval(oldValue, newValue)) {
+        if (requiresReplacement && classified) {
+          if (createOnlyPaths === undefined) {
+            createOnlyPaths = await getCreateOnlyPropertyPaths(resourceType);
+          }
+          requiresReplacement = handVerdictReplacesOnRemoval(
+            resourceType,
+            createOnlyPaths,
+            key,
+            oldValue,
+            equal
+          );
+        } else if (!classified && removalMeasuredToReplace(resourceType, [key])) {
+          requiresReplacement = true;
         }
       }
 

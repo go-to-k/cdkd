@@ -24,7 +24,7 @@ apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
 app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph clean; #7208 full sweep
-appconfig	2026-12-03T15:38:23Z	PASS	246	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+appconfig	2026-12-12T02:00:25Z	PASS	166	verify.sh	rc ok, orph clean
 appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
 appsync	2026-12-03T18:42:01Z	PASS	315	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 appsync-schema-update-drift	2026-11-29T11:26:37Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -227,6 +227,7 @@ efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d
 efs-standalone	2026-12-09T03:23:13Z	PASS	837	verify.sh	rc ok, orph clean
 elasticache-replicationgroup-getatt	2026-12-03T13:10:28Z	PASS	626	verify.sh	rc ok, orph clean (#7640 b3)
 elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph clean; #7208 full sweep
+elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-11T02:16:04Z	PASS	2025	verify.sh	rc ok, orph clean (#8024 UnhealthyNodeReplacement reset)
 emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok, orph clean (#7955)

@@ -311,6 +311,33 @@ if [ "${NEW_PARAM}" != "${NEW_FLAGS_ID}" ]; then
 fi
 echo "    FlagsProfile replaced (${OLD_FLAGS_ID} -> ${NEW_FLAGS_ID}), old one gone, SSM reader follows"
 
+# --- Phase 3c: Type removed from the template (go-to-k/cdkd#8079) -------
+# CloudFormation applies the removal in place (UPDATE_COMPLETE, same id, AWS
+# keeps AWS.AppConfig.FeatureFlags). cdkd planned it as a stateful
+# replacement and refused it without --force-stateful-recreation.
+echo "==> Phase 3c: remove the FlagsProfile Type (#8079), no --force-stateful-recreation"
+P3C_LOG="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_PROFILE_TYPE_CHANGE=true CDKD_TEST_PROFILE_TYPE_REMOVED=true CDKD_TEST_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P3C_LOG}"
+P3C_RC=${PIPESTATUS[0]}
+set -e
+if [ "${P3C_RC}" -ne 0 ]; then
+  echo "FAIL: #8079: the deploy removing the FlagsProfile Type exited ${P3C_RC} (expected an in-place update, as CloudFormation does)" >&2
+  exit 1
+fi
+read -r KEPT_FLAGS_ID KEPT_FLAGS_TYPE <<<"$(flags_profile "${STACK}-flags-ff")"
+if [ "${KEPT_FLAGS_ID}" != "${NEW_FLAGS_ID}" ]; then
+  echo "FAIL: #8079: the Type removal replaced the FlagsProfile (${NEW_FLAGS_ID} -> '${KEPT_FLAGS_ID}'); CloudFormation keeps it" >&2
+  exit 1
+fi
+if [ "${KEPT_FLAGS_TYPE}" != "AWS.AppConfig.FeatureFlags" ]; then
+  echo "FAIL: #8079: the FlagsProfile type is '${KEPT_FLAGS_TYPE}' after the removal (AWS keeps AWS.AppConfig.FeatureFlags)" >&2
+  exit 1
+fi
+echo "    FlagsProfile kept in place (${KEPT_FLAGS_ID}, ${KEPT_FLAGS_TYPE})"
+
 # --- Phase 4: destroy --------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -327,4 +354,4 @@ assert_gone "SSM parameter ${FLAGS_PARAM} still exists after destroy" aws ssm ge
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — AppConfig chain deploys (compound-id Ref resolved), UPDATE bumps the hosted config, a profile Type change replaces it (#7083), destroy clean"
+echo "[verify] PASS — AppConfig chain deploys (compound-id Ref resolved), UPDATE bumps the hosted config, a profile Type change replaces it (#7083), its removal stays in place (#8079), destroy clean"
