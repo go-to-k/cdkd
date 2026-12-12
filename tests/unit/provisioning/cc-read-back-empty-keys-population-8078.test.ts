@@ -5,6 +5,7 @@ import {
   withUndeclaredEmptyMembersRemoved,
 } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
+import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 
 /**
  * go-to-k/cdkd#8078: the generated invariant over the class's input space.
@@ -18,8 +19,21 @@ import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator
  * it, must leave the request without it; declared non-empty, or written by an
  * op, it must stay. Each case is driven through the send wrapper with both
  * entry points' desired bags: a deploy / revert / rollback replay (the
- * template's shape) and a protection flip (`{}`).
+ * template's shape) and a protection flip (`{}`). A path at, above or below
+ * one of the type's create-only paths (the committed every-type snapshot) is
+ * never removed: Cloud Control refuses that patch (a Keyspaces table's
+ * `ClusteringKeyColumns: []`, measured).
  */
+
+/** Whether `path` (`[]` = an array element) meets a create-only path (`*` = any index). */
+function createOnlyOverlap(resourceType: string, path: readonly string[]): boolean {
+  const at = path.map((s) => (s === '[]' ? '*' : s));
+  return (CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).some((p) => {
+    const n = Math.min(p.length, at.length);
+    for (let i = 0; i < n; i++) if (p[i] !== at[i]) return false;
+    return true;
+  });
+}
 
 interface SpecType {
   type: string;
@@ -123,9 +137,12 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
 
   it('an undeclared empty member never reaches the request, through each entry point', async () => {
     const leaks: string[] = [];
+    let guarded = 0;
     for (const c of cases) {
       const live = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty, true) };
       const remove: JsonPatchOp = { op: 'remove', path: pointer(c.path) };
+      const expected = createOnlyOverlap(c.resourceType, c.path) ? [OTHER] : [OTHER, remove];
+      if (expected.length === 1) guarded++;
       const bags: Array<[string, Record<string, unknown>]> = [
         // A deploy: the template declares the ancestors, not the member.
         ['deploy', { CdkdUnrelatedKey: 2, ...build(c.path, c.empty, false) }],
@@ -139,6 +156,9 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
         await sendWithEmptyKeyRetry({
           patch: [OTHER],
           desired,
+          resourceType: c.resourceType,
+          protectedPaths: () =>
+            Promise.resolve(CREATE_ONLY_PATHS_SNAPSHOT.get(c.resourceType) ?? []),
           send: (ops) => {
             sent = ops;
             return Promise.resolve('ok');
@@ -146,13 +166,16 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
           readLiveModel: () => Promise.resolve(live),
           onRetry: () => undefined,
         });
-        if (JSON.stringify(sent) !== JSON.stringify([OTHER, remove])) {
+        if (JSON.stringify(sent) !== JSON.stringify(expected)) {
           leaks.push(`${entry} ${c.resourceType} ${c.path.join('.')}`);
         }
       }
     }
     expect(leaks.slice(0, 20)).toEqual([]);
     expect(leaks).toHaveLength(0);
+    // The create-only guard is exercised (ClusteringKeyColumns among them).
+    expect(guarded).toBeGreaterThan(500);
+    expect(createOnlyOverlap('AWS::Cassandra::Table', ['ClusteringKeyColumns'])).toBe(true);
   });
 
   it('a declared non-empty member, or one an op writes, is sent as written', () => {

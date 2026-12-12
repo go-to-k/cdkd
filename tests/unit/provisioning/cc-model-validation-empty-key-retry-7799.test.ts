@@ -210,6 +210,7 @@ describe('sendWithEmptyKeyRetry', () => {
         desired: {},
         send,
         readLiveModel: () => Promise.resolve({ Tags: [], Name: '' }),
+        protectedPaths: () => Promise.resolve([]),
         onRetry: vi.fn(),
       })
     ).resolves.toBe('ok');

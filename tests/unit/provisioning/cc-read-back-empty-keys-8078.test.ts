@@ -31,7 +31,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { withUndeclaredEmptyMembersRemoved } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
+import {
+  sendWithEmptyKeyRetry,
+  withUndeclaredEmptyMembersRemoved,
+} from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
@@ -152,6 +155,48 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
     const live = { ...LIVE, Labels: ['a'], Description: 'd' };
     const desired = { ...TEMPLATE, Labels: [], Description: '' };
     expect(withUndeclaredEmptyMembersRemoved(toEmpty, desired, live)).toEqual(toEmpty);
+  });
+
+  it('never removes a create-only or read-only path, nor above or below one (Keyspaces, measured)', () => {
+    // A Keyspaces table reads back `ClusteringKeyColumns: []` (create-only);
+    // removing it is refused: "createOnlyProperties
+    // [/properties/ClusteringKeyColumns] cannot be updated".
+    const live = { Other: 1, ClusteringKeyColumns: [], Nested: { List: [{ Ro: '' }] }, Tags: [] };
+    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
+    expect(
+      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, live, [
+        ['ClusteringKeyColumns'],
+        ['Nested', 'List', '*', 'Ro'],
+      ])
+    ).toEqual([...patch, { op: 'remove', path: '/Tags' }]);
+    // An ancestor protected covers its members too.
+    expect(withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, live, [['Nested']])).toEqual([
+      ...patch,
+      { op: 'remove', path: '/ClusteringKeyColumns' },
+      { op: 'remove', path: '/Tags' },
+    ]);
+  });
+
+  it('the send wrapper removes nothing without a type to guard by, and looks the schema up only when needed', async () => {
+    const live = { Other: 1, Tags: [] };
+    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
+    const sends: Array<readonly JsonPatchOp[]> = [];
+    const send = (ops: readonly JsonPatchOp[]) => {
+      sends.push(ops);
+      return Promise.resolve('ok');
+    };
+    await sendWithEmptyKeyRetry({ patch, desired: {}, send, readLiveModel: () => Promise.resolve(live), onRetry: vi.fn() });
+    const lookup = vi.fn().mockResolvedValue([]);
+    await sendWithEmptyKeyRetry({
+      patch,
+      desired: {},
+      send,
+      readLiveModel: () => Promise.resolve({ Other: 1 }),
+      protectedPaths: lookup,
+      onRetry: vi.fn(),
+    });
+    expect(sends).toEqual([patch, patch]);
+    expect(lookup).not.toHaveBeenCalled();
   });
 
   it('leaves empty maps, array elements, and non-empty values alone', () => {

@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { getCreateOnlyPropertyPaths } from './create-only-properties.js';
+import { getReadOnlyPropertyPaths } from './read-only-properties.js';
 
 /**
  * go-to-k/cdkd#7799, go-to-k/cdkd#8033: an update refused over a member the
@@ -472,6 +474,32 @@ function valueAtIndexed(root: unknown, tokens: readonly string[]): unknown {
   return node;
 }
 
+/** A schema path (`*` = any array index) and a model path, one a prefix of the other. */
+function schemaPathOverlaps(schema: readonly string[], at: readonly string[]): boolean {
+  const n = Math.min(schema.length, at.length);
+  for (let i = 0; i < n; i++) {
+    const s = schema[i]!;
+    if (s !== at[i] && !(s === '*' && /^\d+$/.test(at[i]!))) return false;
+  }
+  return true;
+}
+
+/**
+ * `resourceType`'s create-only and read-only property paths as segment arrays:
+ * what {@link withUndeclaredEmptyMembersRemoved} never removes. Both lookups
+ * are cached and never throw (a failed one answers from the committed
+ * snapshot); an unknown type has none.
+ */
+export async function schemaProtectedPaths(
+  resourceType: string
+): Promise<ReadonlyArray<readonly string[]>> {
+  const [createOnly, readOnly] = await Promise.all([
+    getCreateOnlyPropertyPaths(resourceType),
+    getReadOnlyPropertyPaths(resourceType),
+  ]);
+  return [...createOnly, ...(readOnly ?? []).map((path) => path.split('.'))];
+}
+
 /**
  * go-to-k/cdkd#8078 (the #6569 / #6676 / #7798 / #8033 class): the request
  * Cloud Control builds is `patch` applied on top of its read model, and a read
@@ -489,6 +517,11 @@ function valueAtIndexed(root: unknown, tokens: readonly string[]): unknown {
  *   removing one would shift its siblings' indices).
  * - No op of `patch` reaches it or lies below it: a value an op writes came
  *   from the desired bag, so it is declared, and it is sent as written.
+ * - No `protectedPaths` entry (the type's create-only and read-only paths,
+ *   `*` for any array index) is it, above it or below it: Cloud Control
+ *   refuses a patch that removes one ("createOnlyProperties
+ *   [/properties/ClusteringKeyColumns] cannot be updated", a Keyspaces
+ *   table's read-back `[]`, measured).
  * - `desired` does not declare it, or declares the same empty value (a
  *   `drift --revert` bag is the AWS read-back, which carries it). A non-empty
  *   declared value is go-to-k/cdkd#8062's case and is left for the refusal to
@@ -502,7 +535,8 @@ function valueAtIndexed(root: unknown, tokens: readonly string[]): unknown {
 export function withUndeclaredEmptyMembersRemoved(
   patch: readonly JsonPatchOp[],
   desired: Record<string, unknown>,
-  liveModel: Record<string, unknown> | undefined
+  liveModel: Record<string, unknown> | undefined,
+  protectedPaths: ReadonlyArray<readonly string[]> = []
 ): JsonPatchOp[] {
   if (liveModel === undefined || patch.length === 0) return [...patch];
   const sent = appliedModel(liveModel, patch);
@@ -521,6 +555,7 @@ export function withUndeclaredEmptyMembersRemoved(
       if (opPaths.some((op) => isPrefix(op, at))) continue;
       if (isUndeclarableEmpty(child)) {
         if (opPaths.some((op) => isPrefix(at, op))) continue;
+        if (protectedPaths.some((path) => schemaPathOverlaps(path, at))) continue;
         const declared = valueAtIndexed(desired, at);
         if (declared === undefined || isDeepStrictEqual(declared, child)) {
           removals.push({ op: 'remove', path: toPointer(at) });
@@ -562,6 +597,10 @@ export function withUndeclaredEmptyMembersRemoved(
 export async function sendWithEmptyKeyRetry<T>(args: {
   patch: readonly JsonPatchOp[];
   desired: Record<string, unknown>;
+  /** The type whose create-only / read-only paths are never removed; without it (or `protectedPaths`) nothing is. */
+  resourceType?: string;
+  /** Overrides {@link schemaProtectedPaths} (tests). */
+  protectedPaths?: () => Promise<ReadonlyArray<readonly string[]>>;
   send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readLiveModel: () => Promise<Record<string, unknown> | undefined>;
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
@@ -572,7 +611,20 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   } catch {
     preRead = undefined;
   }
-  const patch = withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead);
+  let patch = withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead);
+  // The schema is looked up only when something would be removed.
+  if (patch.length > args.patch.length) {
+    const lookup =
+      args.protectedPaths ??
+      (args.resourceType === undefined
+        ? undefined
+        : () => schemaProtectedPaths(args.resourceType!));
+    // Without a type nothing says which paths are create-only: remove nothing.
+    patch =
+      lookup === undefined
+        ? [...args.patch]
+        : withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead, await lookup());
+  }
   try {
     return await args.send(patch);
   } catch (error) {

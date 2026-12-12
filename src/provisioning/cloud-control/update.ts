@@ -577,11 +577,11 @@ export async function updateInIdLogScope(
       // Start the update and wait for it. go-to-k/cdkd#7799, #8033: a refusal
       // of a member the read model holds empty (Cloud Control's synchronous
       // model validation, or the service's validation in the FAILED event) is
-      // re-sent once with the member removed. go-to-k/cdkd#8078: the shared
-      // read also drops undeclared empty members BEFORE the first send.
+      // re-sent once with the member removed (#8078: undeclared ones go up front).
       progressEvent = await sendWithEmptyKeyRetry({
         patch,
         desired: cleanProperties,
+        resourceType,
         readLiveModel,
         send: async (ops) => {
           // A retry's decision reads afresh: the handler may write before it

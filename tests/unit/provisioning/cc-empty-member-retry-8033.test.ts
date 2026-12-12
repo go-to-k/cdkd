@@ -460,6 +460,7 @@ describe('sendWithEmptyKeyRetry over an async FAILED refusal', () => {
         desired: TEMPLATE_RULE,
         send,
         readLiveModel: vi.fn().mockResolvedValue(LIVE_RULE),
+        protectedPaths: () => Promise.resolve([]),
         onRetry,
       })
     ).resolves.toBe('ok');
