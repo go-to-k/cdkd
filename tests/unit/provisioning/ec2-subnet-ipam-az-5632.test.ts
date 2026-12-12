@@ -484,6 +484,9 @@ describe('AWS::EC2::Subnet update / readback (#5632)', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  // A `drift --revert` read-back carries no pool id (neither has a readback),
+  // so there an absent one is no removal. On the template path it is
+  // (go-to-k/cdkd#8092).
   it('compares a netmask by value and a pool id only when both sides carry it', async () => {
     const { Ipv4IpamPoolId: _a, Ipv6IpamPoolId: _b, ...readback } = PREV;
     await new EC2Provider().update(
@@ -491,9 +494,13 @@ describe('AWS::EC2::Subnet update / readback (#5632)', () => {
       'subnet-new',
       TYPE,
       { ...readback, Ipv4NetmaskLength: '28', Ipv6NetmaskLength: '64' },
-      PREV
+      PREV,
+      { desiredFromAwsReadback: true }
     );
     expect(sent(CreateSubnetCommand)).toEqual([]);
+    await expect(
+      new EC2Provider().update('Subnet', 'subnet-new', TYPE, { ...readback }, PREV)
+    ).rejects.toThrow(/Ipv4IpamPoolId is immutable in AWS/);
   });
 
   it('reads back the zone id always, and each netmask from its block only when declared', async () => {

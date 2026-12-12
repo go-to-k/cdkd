@@ -527,17 +527,17 @@ function keyThrows(bag: Bag): Record<string, Throw> {
   return {
     ...REQUIRED_ON_CREATE,
     ...pick(bag, [
-      [UPD, /^KeySchema\./, KEY_SCHEMA_REFUSED],
+      // A whole KeySchema added or removed is refused too (go-to-k/cdkd#8092).
+      [UPD, /^KeySchema(\..*)?$/, KEY_SCHEMA_REFUSED],
       [REMOVE, /^AttributeDefinitions(\.\d+(\.AttributeName)?)?$/, ATTRIBUTE_REMOVAL_REFUSED],
     ]),
   };
 }
 const KEYS_SILENT =
-  `KeySchema and AttributeDefinitions are required by the CloudFormation schema; UpdateTable carries AttributeDefinitions only beside a GSI Create (${S}:5438-5460), and the KeySchema guard needs both sides (${S}:3555-3557), so these probes have nothing to send`;
+  `KeySchema and AttributeDefinitions are required by the CloudFormation schema; UpdateTable carries AttributeDefinitions only beside a GSI Create (${S}:5438-5460), so these probes have nothing to send`;
 function keySilent(bag: Bag): Record<string, string> {
   return pick(bag, [
-    [/^update-add$/, /^(KeySchema|AttributeDefinitions(\..*)?)$/, KEYS_SILENT],
-    [REMOVE, /^KeySchema$/, KEYS_SILENT],
+    [/^update-add$/, /^AttributeDefinitions(\..*)?$/, KEYS_SILENT],
     [REMOVE, /^AttributeDefinitions\.\d+\.AttributeType$/, KEYS_SILENT],
     [VARY_ON_UPDATE, /^(KeySchema|AttributeDefinitions)\./, KEYS_SILENT],
   ]);

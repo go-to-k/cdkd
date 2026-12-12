@@ -8,6 +8,12 @@ import {
 } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
+import {
+  CC_UPDATE_REFUSED_PATHS,
+  immutablePathsBeyondSchema,
+} from '../../../src/provisioning/cc-update-immutable-paths.js';
+import { SPEC_REPLACEMENT_PATHS } from '../../../src/analyzer/replacement-rules/spec-replacement-properties.generated.js';
+import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 
 /**
  * go-to-k/cdkd#8078: the generated invariant over the class's input space.
@@ -32,10 +38,22 @@ import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-onl
  * path (a Keyspaces table's `ClusteringKeyColumns: []`, measured) stay.
  */
 
-/** Whether `path` (`[]` = an array element) meets a create-only path (`*` = any index). */
+const RULES = new ReplacementRulesRegistry();
+
+/**
+ * Whether `path` (`[]` = an array element) meets a create-only path (`*` =
+ * any index), or one AWS fixes beyond the schema (go-to-k/cdkd#8145: a
+ * spec-replacement path, a hand rule's replacement property, a measured
+ * refused path such as a user pool's `AliasAttributes`).
+ */
 function createOnlyOverlap(resourceType: string, path: readonly string[]): boolean {
   const at = path.map((s) => (s === '[]' ? '*' : s));
-  return (CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).some((p) => {
+  return [
+    ...(CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []),
+    ...(SPEC_REPLACEMENT_PATHS.get(resourceType) ?? []),
+    ...[...(RULES.rules.get(resourceType)?.replacementProperties ?? [])].map((k) => [k]),
+    ...(CC_UPDATE_REFUSED_PATHS.get(resourceType) ?? []),
+  ].some((p) => {
     const n = Math.min(p.length, at.length);
     for (let i = 0; i < n; i++) if (p[i] !== at[i]) return false;
     return true;
@@ -151,7 +169,13 @@ function enumerate(db: SpecDb): { cases: Case[]; schemas: Map<string, RemovableM
     }
   };
   for (const resource of db.all('resource')) {
-    schemas.set(resource.cloudFormationType, removableMembersOf(registrySchema(db, resource)));
+    schemas.set(
+      resource.cloudFormationType,
+      removableMembersOf(
+        registrySchema(db, resource),
+        immutablePathsBeyondSchema(resource.cloudFormationType)
+      )
+    );
     for (const [name, prop] of Object.entries(resource.properties)) {
       walk(resource.cloudFormationType, prop.type, [name], prop.required === true, new Set());
     }
@@ -250,6 +274,8 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     // The guards are exercised (ClusteringKeyColumns among them).
     expect(guarded).toBeGreaterThan(2_000);
     expect(createOnlyOverlap('AWS::Cassandra::Table', ['ClusteringKeyColumns'])).toBe(true);
+    expect(createOnlyOverlap('AWS::Cognito::UserPool', ['AliasAttributes'])).toBe(true);
+    expect(cases.some((c) => c.resourceType === 'AWS::Cognito::UserPool' && c.path.join('.') === 'AliasAttributes')).toBe(true);
   });
 
   it('a declared non-empty member, or one an op writes, is sent as written', () => {

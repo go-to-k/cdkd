@@ -23,6 +23,11 @@
  *   ({@link findCcTopLevelRemovalRefusals}), naming the cause and the next
  *   step, rather than reporting a removal AWS did not apply.
  *
+ * A removal of a property the top-level required pre-flight enforces
+ * (`./top-level-required.ts`, registry-wide since go-to-k/cdkd#8082) is
+ * decided there, before this table is read, and is never a row here
+ * (go-to-k/cdkd#8100).
+ *
  * Every other (type, property) of the Cloud Control population is
  * UNMEASURED. `tests/unit/provisioning/cc-top-level-removals-population.test.ts`
  * derives that population from the committed registry snapshots and requires
@@ -44,6 +49,7 @@ import type { PropertyChange, ResourceChange, ResourceState } from '../types/sta
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from './cc-top-level-removals-batch-2.js';
+import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
 export type CcRemovalVerdict = 'reset' | 'kept-cfn-parity' | 'refuse-cfn-fails';
@@ -81,10 +87,15 @@ const RESET: CcRemovalMeasurement = { ...BATCH_1, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_1, verdict: 'kept-cfn-parity' };
 
 /**
- * A required property of the registry schema, removed: CloudFormation rejects
- * the template before the update (`AWS::EarlyValidation::PropertyValidation`)
- * or fails it, and Cloud Control rejects the update ("Model validation failed
- * (#: required key [X] not found)"). Measured per row in #8040.
+ * A required property of the registry schema, removed: CloudFormation fails
+ * the update, and Cloud Control rejects it ("Model validation failed (#:
+ * required key [X] not found)"). Measured per row in #8040.
+ *
+ * Only for a property the top-level required pre-flight does NOT enforce
+ * (`enforcedTopLevelRequired` in `./top-level-required.ts`: CloudFormation's
+ * `Properties: {}` change set did not name it, go-to-k/cdkd#8082). A removal
+ * of an enforced one is refused by that pre-flight, so it is decided there
+ * and never listed here (go-to-k/cdkd#8100; the population test fences it).
  *
  * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
  */
@@ -155,21 +166,17 @@ const BATCH_1_ROWS: ReadonlyArray<
     {
       ContentType: KEPT,
       Description: KEPT,
-      Name: requiredProperty('Name'),
     },
   ],
   [
     'AWS::ApiGatewayV2::RouteResponse',
     {
       ModelSelectionExpression: KEPT,
-      RouteResponseKey: requiredProperty('RouteResponseKey'),
     },
   ],
   [
     'AWS::ApplicationAutoScaling::ScalableTarget',
     {
-      MaxCapacity: requiredProperty('MaxCapacity'),
-      MinCapacity: requiredProperty('MinCapacity'),
       ScheduledActions: RESET,
       SuspendedState: KEPT,
       Tags: RESET,
@@ -178,7 +185,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::ApplicationAutoScaling::ScalingPolicy',
     {
-      PolicyType: requiredProperty('PolicyType'),
       StepScalingPolicyConfiguration: KEPT,
       TargetTrackingScalingPolicyConfiguration: KEPT,
     },
@@ -188,7 +194,6 @@ const BATCH_1_ROWS: ReadonlyArray<
     {
       DefaultResult: KEPT,
       HeartbeatTimeout: KEPT,
-      LifecycleTransition: requiredProperty('LifecycleTransition'),
       NotificationMetadata: KEPT,
       NotificationTargetARN: KEPT,
       RoleARN: {
@@ -241,17 +246,10 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::CloudFront::Function',
     {
       AutoPublish: KEPT,
-      FunctionCode: requiredProperty('FunctionCode'),
-      FunctionConfig: requiredProperty('FunctionConfig'),
       Tags: RESET,
     },
   ],
-  [
-    'AWS::CloudFront::KeyGroup',
-    {
-      KeyGroupConfig: requiredProperty('KeyGroupConfig'),
-    },
-  ],
+  ['AWS::CloudFront::KeyGroup', {}],
   [
     'AWS::CloudFront::KeyValueStore',
     {
@@ -265,12 +263,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       OriginRequestPolicyConfig: requiredProperty('OriginRequestPolicyConfig'),
     },
   ],
-  [
-    'AWS::CloudFront::PublicKey',
-    {
-      PublicKeyConfig: requiredProperty('PublicKeyConfig'),
-    },
-  ],
+  ['AWS::CloudFront::PublicKey', {}],
   [
     'AWS::CloudFront::RealtimeLogConfig',
     {
@@ -279,12 +272,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       SamplingRate: requiredProperty('SamplingRate'),
     },
   ],
-  [
-    'AWS::CloudFront::ResponseHeadersPolicy',
-    {
-      ResponseHeadersPolicyConfig: requiredProperty('ResponseHeadersPolicyConfig'),
-    },
-  ],
+  ['AWS::CloudFront::ResponseHeadersPolicy', {}],
   [
     'AWS::CloudWatch::CompositeAlarm',
     {
@@ -331,7 +319,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::CloudWatch::Dashboard',
     {
-      DashboardBody: requiredProperty('DashboardBody'),
       Tags: RESET,
     },
   ],
@@ -339,7 +326,6 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::Cognito::IdentityPool',
     {
       AllowClassicFlow: KEPT,
-      AllowUnauthenticatedIdentities: requiredProperty('AllowUnauthenticatedIdentities'),
       CognitoIdentityProviders: RESET,
       DeveloperProviderName: KEPT,
       IdentityPoolName: KEPT,
@@ -394,7 +380,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::Cognito::UserPoolResourceServer',
     {
-      Name: requiredProperty('Name'),
       Scopes: RESET,
     },
   ],
@@ -419,7 +404,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::EC2::LaunchTemplate',
     {
-      LaunchTemplateData: requiredProperty('LaunchTemplateData'),
       TagSpecifications: KEPT,
       // VersionDescription is write-only, so no `remove` is ever sent: the
       // #8081 ledger decides it (`cc-write-only-removals.ts`).
@@ -457,10 +441,7 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::Events::ApiDestination',
     {
-      ConnectionArn: requiredProperty('ConnectionArn'),
       Description: KEPT,
-      HttpMethod: requiredProperty('HttpMethod'),
-      InvocationEndpoint: requiredProperty('InvocationEndpoint'),
       InvocationRateLimitPerSecond: KEPT,
     },
   ],
@@ -514,7 +495,6 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::Lambda::Alias',
     {
       Description: KEPT,
-      FunctionVersion: requiredProperty('FunctionVersion'),
       ProvisionedConcurrencyConfig: RESET,
       RoutingConfig: RESET,
     },
@@ -532,9 +512,7 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::Logs::Destination',
     {
       DestinationPolicy: KEPT,
-      RoleArn: requiredProperty('RoleArn'),
       Tags: RESET,
-      TargetArn: requiredProperty('TargetArn'),
     },
   ],
   [
@@ -543,37 +521,26 @@ const BATCH_1_ROWS: ReadonlyArray<
       ApplyOnTransformedLogs: RESET,
       EmitSystemFieldDimensions: RESET,
       FieldSelectionCriteria: RESET,
-      FilterPattern: requiredProperty('FilterPattern'),
-      MetricTransformations: requiredProperty('MetricTransformations'),
     },
   ],
   [
     'AWS::Logs::QueryDefinition',
     {
       LogGroupNames: RESET,
-      Name: requiredProperty('Name'),
       Parameters: RESET,
       QueryLanguage: RESET,
-      QueryString: requiredProperty('QueryString'),
     },
   ],
   [
     'AWS::Logs::SubscriptionFilter',
     {
       ApplyOnTransformedLogs: RESET,
-      DestinationArn: requiredProperty('DestinationArn'),
       Distribution: RESET,
       EmitSystemFields: RESET,
       FieldSelectionCriteria: RESET,
-      FilterPattern: requiredProperty('FilterPattern'),
     },
   ],
-  [
-    'AWS::Logs::Transformer',
-    {
-      TransformerConfig: requiredProperty('TransformerConfig'),
-    },
-  ],
+  ['AWS::Logs::Transformer', {}],
   [
     'AWS::Route53::HealthCheck',
     {
@@ -644,6 +611,29 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcRemovalMeasurement>>
 > = measuredTable(BATCH_1_ROWS, CC_TOP_LEVEL_REMOVALS_BATCH_2);
+
+/**
+ * Whether the top-level required pre-flight (`./top-level-required.ts`)
+ * decides a removal of `property` from a `resourceType` resource: the deploy
+ * refuses a template without it before any removal ledger is read, so neither
+ * this table nor the write-only ledger (`./cc-write-only-removals.ts`) holds
+ * it (go-to-k/cdkd#8100). Read through the pre-flight's own finder, so a
+ * name cdkd generates and an unchecked type stay out.
+ */
+export function topLevelRequiredDecides(resourceType: string, property: string): boolean {
+  return (
+    findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing.includes(property) === true
+  );
+}
+
+/**
+ * The refusal text of a removal {@link topLevelRequiredDecides}: what the
+ * folded `requiredProperty` rows said (go-to-k/cdkd#8100), for a reader
+ * that explains one (the rollback replay's warning).
+ */
+export function topLevelRequiredRemovalMeasurement(property: string): CcRemovalMeasurement {
+  return { ...requiredProperty(property), measuredOn: '2026-12-11', evidence: '#8082' };
+}
 
 /**
  * One table from the batches' rows. A type measured in two batches would let

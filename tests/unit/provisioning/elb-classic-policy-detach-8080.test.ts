@@ -4,15 +4,25 @@ import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.j
 import {
   buildClassicElbPolicyClient,
   CLASSIC_ELB_RESOURCE_TYPE,
-  detachDroppedClassicElbPolicies,
+  prepareClassicElbUpdate,
   planClassicElbDetaches,
   portKey,
   recreatedPolicies,
   stickinessPoliciesToDelete,
   touchesPolicies,
   type ClassicElbAttachments,
+  type ClassicElbDetach,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+
+/** The pre-update detaches alone: {@link prepareClassicElbUpdate}, then destroy. */
+async function detachDroppedClassicElbPolicies(
+  ...args: Parameters<typeof prepareClassicElbUpdate>
+): Promise<ClassicElbDetach[]> {
+  const finish = await prepareClassicElbUpdate(...args);
+  finish?.destroy();
+  return finish?.plan ?? [];
+}
 
 /**
  * go-to-k/cdkd#8080. Shapes measured on a live Classic ELB (us-east-1,
@@ -124,7 +134,11 @@ describe('planClassicElbDetaches (go-to-k/cdkd#8080), one case per path that dro
     ).toEqual([{ kind: 'listener', port: '80', keep: [], drop: ['st'] }]);
   });
 
-  it('a listener removed: detaches the policies its port held', () => {
+  // go-to-k/cdkd#8138: on a Listeners change the handler deletes and
+  // re-creates every listener from the desired lists (measured), so nothing
+  // is detached from a listener there; detaching emptied an HTTPS listener,
+  // whose default SSL policy the handler then deleted while attached (409).
+  it('a listener removed: nothing detached, the handler deletes the listener', () => {
     const previous = {
       Listeners: [LISTENER_80, LISTENER_81],
       Policies: [{ ...ST, LoadBalancerPorts: ['81'] }],
@@ -132,10 +146,10 @@ describe('planClassicElbDetaches (go-to-k/cdkd#8080), one case per path that dro
     const desired = { Listeners: [LISTENER_80], Policies: [{ ...ST, LoadBalancerPorts: [] }] };
     expect(
       planClassicElbDetaches(previous, desired, live({}, { '80': [], '81': ['st'] }, ['st']))
-    ).toEqual([{ kind: 'listener', port: '81', keep: [], drop: ['st'] }]);
+    ).toEqual([]);
   });
 
-  it('a listener PolicyNames entry removed: detaches it, and deletes nothing it did not declare in Policies', () => {
+  it('a listener PolicyNames entry removed: nothing detached (listeners re-created), nothing deleted it did not declare in Policies', () => {
     const previous = {
       Listeners: [{ ...LISTENER_80, PolicyNames: ['ck'] }],
       LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '60' }],
@@ -145,9 +159,7 @@ describe('planClassicElbDetaches (go-to-k/cdkd#8080), one case per path that dro
       LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '60' }],
     };
     const attached = live({}, { '80': ['ck'] }, ['ck']);
-    expect(planClassicElbDetaches(previous, desired, attached)).toEqual([
-      { kind: 'listener', port: '80', keep: [], drop: ['ck'] },
-    ]);
+    expect(planClassicElbDetaches(previous, desired, attached)).toEqual([]);
     expect(stickinessPoliciesToDelete(previous, desired, attached)).toEqual([]);
   });
 
@@ -243,7 +255,7 @@ describe('planClassicElbDetaches (go-to-k/cdkd#8080), one case per path that dro
       ).toEqual([]);
     });
 
-    it('detaches a listener policy the revert drops from the listener', () => {
+    it('detaches nothing from a listener the revert re-lists: the handler re-creates the listeners', () => {
       const previous = {
         ...READ_MODEL,
         Listeners: [{ ...LISTENER_80, PolicyNames: ['st', 'oob'] }],
@@ -259,7 +271,7 @@ describe('planClassicElbDetaches (go-to-k/cdkd#8080), one case per path that dro
           live({ '80': ['pp'] }, { '80': ['st', 'oob'] }, ['st', 'oob']),
           { desiredFromAwsReadback: true }
         )
-      ).toEqual([{ kind: 'listener', port: '80', keep: ['st'], drop: ['oob'] }]);
+      ).toEqual([]);
     });
   });
 
@@ -325,7 +337,7 @@ describe('a policy attached only through Listeners[].PolicyNames (go-to-k/cdkd#8
   };
   const HTTPS = { LoadBalancerPort: '443', InstancePort: '80', Protocol: 'HTTPS', PolicyNames: ['ssl'] };
 
-  it('is never detached when its definition changes: nothing would re-attach it', () => {
+  it('is never detached when its definition changes: the handler detaches and re-attaches it', () => {
     const previous = { Listeners: [HTTPS], Policies: [SSL] };
     const desired = {
       Listeners: [HTTPS],
@@ -333,19 +345,17 @@ describe('a policy attached only through Listeners[].PolicyNames (go-to-k/cdkd#8
     };
     // The handler does re-create it (a changed definition) ...
     expect([...recreatedPolicies(previous, desired)]).toEqual(['ssl']);
-    // ... but detaching it would lose the attachment, so it stays (and the update fails as before).
+    // ... and empties the listener itself first, re-attaching from the live list (go-to-k/cdkd#8138).
     expect(planClassicElbDetaches(previous, desired, live({}, { '443': ['ssl'] }))).toEqual([]);
   });
 
-  it('is detached when the listener stops listing it', () => {
+  it('is not detached when the listener stops listing it: the handler re-creates the listener (go-to-k/cdkd#8138)', () => {
     const previous = { Listeners: [HTTPS], Policies: [SSL] };
     const desired = { Listeners: [{ ...HTTPS, PolicyNames: [] }], Policies: [SSL] };
-    expect(planClassicElbDetaches(previous, desired, live({}, { '443': ['ssl'] }))).toEqual([
-      { kind: 'listener', port: '443', keep: [], drop: ['ssl'] },
-    ]);
+    expect(planClassicElbDetaches(previous, desired, live({}, { '443': ['ssl'] }))).toEqual([]);
   });
 
-  it('a stickiness policy it lists is never deleted, changed or not', () => {
+  it('a stickiness policy it lists is detached and deleted once changed (go-to-k/cdkd#8138 re-attaches it)', () => {
     const ck = { ...ST, PolicyName: 'ck', LoadBalancerPorts: [] };
     const listener = { ...LISTENER_80, PolicyNames: ['ck'] };
     const previous = { Listeners: [listener], Policies: [ck] };
@@ -354,8 +364,13 @@ describe('a policy attached only through Listeners[].PolicyNames (go-to-k/cdkd#8
       Policies: [{ ...ck, Attributes: [{ Name: 'CookieExpirationPeriod', Value: '90' }] }],
     };
     const attached = live({}, { '80': ['ck'] }, ['ck']);
-    expect(stickinessPoliciesToDelete(previous, desired, attached)).toEqual([]);
-    expect(planClassicElbDetaches(previous, desired, attached)).toEqual([]);
+    expect(stickinessPoliciesToDelete(previous, desired, attached)).toEqual(['ck']);
+    expect(planClassicElbDetaches(previous, desired, attached)).toEqual([
+      { kind: 'listener', port: '80', keep: [], drop: ['ck'] },
+    ]);
+    // Unchanged, it stays attached and is not deleted.
+    expect(stickinessPoliciesToDelete(previous, previous, attached)).toEqual([]);
+    expect(planClassicElbDetaches(previous, previous, attached)).toEqual([]);
   });
 });
 
@@ -418,18 +433,21 @@ describe('drift --revert of a record whose baseline is the template (go-to-k/cdk
  * plan, exactly the attachments the handler will not touch remain.
  */
 describe('planClassicElbDetaches invariant over every declaration pair (go-to-k/cdkd#8080)', () => {
-  type Shape = { declared: boolean; backend: boolean; listener: boolean; value: string };
-  const shapes: Shape[] = [{ declared: false, backend: false, listener: false, value: '1' }];
+  // `listed` (go-to-k/cdkd#8138): the listener names it in `PolicyNames`.
+  type Shape = { declared: boolean; backend: boolean; listener: boolean; listed: boolean; value: string };
+  const shapes: Shape[] = [{ declared: false, backend: false, listener: false, listed: false, value: '1' }];
   for (const backend of [false, true]) {
     for (const listener of [false, true]) {
-      for (const value of ['1', '2']) shapes.push({ declared: true, backend, listener, value });
+      for (const listed of [false, true]) {
+        for (const value of ['1', '2']) shapes.push({ declared: true, backend, listener, listed, value });
+      }
     }
   }
   const TYPES = ['ProxyProtocolPolicyType', 'LBCookieStickinessPolicyType'] as const;
   function bag(shape: Shape, type: string): Record<string, unknown> {
     if (!shape.declared) return { Listeners: [LISTENER_80] };
     return {
-      Listeners: [LISTENER_80],
+      Listeners: [shape.listed ? { ...LISTENER_80, PolicyNames: ['p'] } : LISTENER_80],
       Policies: [
         {
           PolicyName: 'p',
@@ -446,8 +464,8 @@ describe('planClassicElbDetaches invariant over every declaration pair (go-to-k/
   );
 
   it('covers every pair (floor)', () => {
-    expect(shapes.length).toBe(9);
-    expect(cases.length).toBe(162);
+    expect(shapes.length).toBe(17);
+    expect(cases.length).toBe(578);
   });
 
   it.each(cases.map(([t, p, d]) => [t, JSON.stringify(p), JSON.stringify(d), p, d] as const))(
@@ -456,7 +474,7 @@ describe('planClassicElbDetaches invariant over every declaration pair (go-to-k/
       const stickiness = type === 'LBCookieStickinessPolicyType';
       const before = live(
         { '80': previous.backend ? ['p'] : [] },
-        { '80': previous.listener ? ['p'] : [] },
+        { '80': previous.listener || previous.listed ? ['p'] : [] },
         stickiness && previous.declared ? ['p'] : []
       );
       const prevBag = bag(previous, type);
@@ -479,10 +497,22 @@ describe('planClassicElbDetaches invariant over every declaration pair (go-to-k/
         (desired.backend || desired.listener || changedDefinition);
       const stepDeletes =
         stickiness && previous.declared && (!desired.declared || changedDefinition);
-      for (const kind of ['backend', 'listener'] as const) {
-        const keep = previous[kind] && desired[kind] && !handlerRecreates && !stepDeletes;
-        expect(after[kind].includes('p'), kind).toBe(keep);
-      }
+      expect(after.backend.includes('p'), 'backend').toBe(
+        previous.backend && desired.backend && !handlerRecreates && !stepDeletes
+      );
+      // A listed name stays unless this step deletes it: the handler detaches
+      // and re-attaches what it re-creates, and #8138's re-attach puts back
+      // what this step deleted.
+      // On a Listeners change nothing is detached from a listener: the
+      // handler re-creates every listener (go-to-k/cdkd#8138).
+      const attachedBefore = previous.listener || previous.listed;
+      const listenersChanged =
+        (previous.declared && previous.listed) !== (desired.declared && desired.listed);
+      expect(after.listener.includes('p'), 'listener').toBe(
+        attachedBefore &&
+          !stepDeletes &&
+          (listenersChanged || desired.listed || (desired.listener && !handlerRecreates))
+      );
       expect(stickinessPoliciesToDelete(prevBag, desiredBag, before)).toEqual(
         stepDeletes ? ['p'] : []
       );

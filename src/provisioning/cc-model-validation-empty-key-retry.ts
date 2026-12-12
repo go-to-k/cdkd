@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { describeTypeWithThrottleRetry, hasNoRegistrySchema } from './describe-type.js';
+import { immutablePathsBeyondSchema } from './cc-update-immutable-paths.js';
 
 /**
  * go-to-k/cdkd#7799, go-to-k/cdkd#8033: an update refused over a member the
@@ -448,6 +449,27 @@ export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
   );
 }
 
+/** {@link sendWithEmptyKeyRetry}'s two retry callbacks, each writing one debug line to `log`. */
+export function retryDebugLogs(
+  logicalId: string,
+  log: (line: string) => void
+): {
+  onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
+  onRemovalRefused: (paths: readonly string[]) => void;
+} {
+  return {
+    onRetry: (refusals) =>
+      log(
+        `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
+      ),
+    // go-to-k/cdkd#8145: a refusal named an up-front removal.
+    onRemovalRefused: (paths) =>
+      log(
+        `${logicalId}: the update was refused over the removal of undeclared read-back empty ${paths.map((p) => displayIdent(p)).join(', ')}; re-sending it with those members kept (go-to-k/cdkd#8145)`
+      ),
+  };
+}
+
 /** An empty list or string: what a read model spells for "not set". */
 function isUndeclarableEmpty(value: unknown): boolean {
   return value === '' || (Array.isArray(value) && value.length === 0);
@@ -500,16 +522,28 @@ export type RemovableMember = (tokens: readonly string[]) => boolean;
  *   `readOnlyProperties` pointer (`*` for any index): Cloud Control refuses a
  *   patch removing one ("createOnlyProperties
  *   [/properties/ClusteringKeyColumns] cannot be updated", a Keyspaces
- *   table's read-back `[]`, measured).
+ *   table's read-back `[]`, measured);
+ * - it is not at, above or below one of `immutable`, the paths cdkd knows AWS
+ *   fixes at creation although the schema leaves them mutable
+ *   (`immutablePathsBeyondSchema`, go-to-k/cdkd#8145: a user pool's read-back
+ *   `AliasAttributes: []` removed is "Updates are not allowed for property -
+ *   AliasAttributes", measured).
  */
-export function removableMembersOf(schema: unknown): RemovableMember {
+export function removableMembersOf(
+  schema: unknown,
+  immutable: ReadonlyArray<readonly string[]> = []
+): RemovableMember {
   const root = isPlainObject(schema) ? schema : {};
   const definitions = isPlainObject(root['definitions']) ? root['definitions'] : {};
   const pointers = (key: string): string[][] =>
     (Array.isArray(root[key]) ? (root[key] as unknown[]) : [])
       .filter((p): p is string => typeof p === 'string' && p.startsWith('/properties/'))
       .map((p) => parsePointer(p.slice('/properties'.length))!);
-  const guarded = [...pointers('createOnlyProperties'), ...pointers('readOnlyProperties')];
+  const guarded: ReadonlyArray<readonly string[]> = [
+    ...pointers('createOnlyProperties'),
+    ...pointers('readOnlyProperties'),
+    ...immutable,
+  ];
   const resolve = (node: unknown): unknown => {
     for (let hops = 0; hops < 32 && isPlainObject(node); hops++) {
       const ref = node['$ref'];
@@ -566,7 +600,10 @@ export function schemaRemovableMembers(resourceType: string): Promise<RemovableM
     .then((response) => {
       const schema: unknown = response?.Schema;
       return typeof schema === 'string'
-        ? removableMembersOf(JSON.parse(schema) as unknown)
+        ? removableMembersOf(
+            JSON.parse(schema) as unknown,
+            immutablePathsBeyondSchema(resourceType)
+          )
         : undefined;
     })
     .catch(() => undefined);
@@ -654,7 +691,11 @@ export function withUndeclaredEmptyMembersRemoved(
  * {@link withUndeclaredEmptyMembersRemoved}'s removals (go-to-k/cdkd#8078), so
  * every Cloud Control update and protection flip is built without the
  * undeclared empty members the read model holds; a failed read (`undefined`)
- * sends the patch as given. On an empty-value refusal
+ * sends the patch as given. A refusal whose message names one of those
+ * up-front removals (go-to-k/cdkd#8145: "Updates are not allowed for property
+ * - AliasAttributes", an immutable member the schema leaves mutable and nobody
+ * listed in `immutablePathsBeyondSchema` yet) re-sends without the named ones,
+ * until none is named. On an empty-value refusal
  * {@link emptyMemberRetryPatch} accepts, re-send ONCE with the member removed;
  * the caller's `readLiveModel` reads afresh after a send. Every
  * other error, a failed read, and the retry's own refusal propagate as thrown;
@@ -685,6 +726,8 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readLiveModel: () => Promise<Record<string, unknown> | undefined>;
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
+  /** A refusal named these up-front removals; the update is re-sent without them. */
+  onRemovalRefused?: (paths: readonly string[]) => void;
 }): Promise<T> {
   let preRead: Record<string, unknown> | undefined;
   try {
@@ -720,32 +763,97 @@ export async function sendWithEmptyKeyRetry<T>(args: {
       );
     }
   }
-  try {
-    return await args.send(patch);
-  } catch (error) {
-    const refusals = parseEmptyMemberRefusals(error);
-    if (refusals === undefined) throw error;
-    let liveModel: Record<string, unknown> | undefined;
+  // go-to-k/cdkd#8145: a removal this pass added that the refusal NAMES is
+  // dropped and the update re-sent, once per named member, so a type whose
+  // immutable member nobody has listed yet gets the pre-#8078 request back
+  // instead of a failed deploy.
+  let preRemovals = patch.slice(args.patch.length);
+  for (;;) {
     try {
-      liveModel = await args.readLiveModel();
-    } catch {
-      throw error;
+      return await args.send(patch);
+    } catch (error) {
+      const named = removalsNamedIn(error, preRemovals);
+      if (named.length === 0) return retryEmptyMemberRefusal(args, patch, error);
+      preRemovals = preRemovals.filter((op) => !named.includes(op));
+      patch = [...args.patch, ...preRemovals];
+      args.onRemovalRefused?.(named.map((op) => op.path));
     }
-    const decision = decideEmptyMemberRetry(patch, args.desired, liveModel, refusals);
-    if (decision === undefined) throw error;
-    if ('declaredEmpty' in decision) {
-      // AWS's text stays first and whole; the same error object keeps its
-      // name, fields and cause for every classifier downstream.
-      try {
-        (error as { message: string }).message += declaredEmptyReadBackCause(
-          decision.declaredEmpty
-        );
-      } catch {
-        // A frozen error: propagate it as AWS sent it.
-      }
-      throw error;
-    }
-    args.onRetry(refusals);
-    return args.send(decision.retry);
   }
+}
+
+/**
+ * AWS's own text of an update REFUSAL: Cloud Control's synchronous
+ * `ValidationException`, or the handler's message in the update's `FAILED`
+ * event with cdkd's `UPDATE failed for <logicalId>: ` prefix cut, so a logical
+ * id never matches. `undefined` for anything else (a timeout, an abandoned or
+ * interrupted wait, a missing request token): re-sending while the first
+ * operation may still run would bury its error (go-to-k/cdkd#8145 review).
+ */
+function refusalText(error: unknown): string | undefined {
+  const { name, message, ccOperation } = errorFields(error);
+  if (message === undefined) return undefined;
+  if (name === 'ValidationException') return message;
+  if (name !== 'CloudControlOperationFailedError' || ccOperation !== 'UPDATE') return undefined;
+  const cut = /^UPDATE failed for [^:\s]+: /.exec(message);
+  return cut === null ? undefined : message.slice(cut[0].length);
+}
+
+/**
+ * The removals of `candidates` whose member name `error`'s message spells as a
+ * whole word (as the schema spells it, or camelCased as the service API does).
+ */
+function removalsNamedIn(error: unknown, candidates: readonly JsonPatchOp[]): JsonPatchOp[] {
+  const message = refusalText(error);
+  if (message === undefined || candidates.length === 0) return [];
+  return candidates.filter((op) => {
+    const tokens = parsePointer(op.path) ?? [];
+    const name = [...tokens].reverse().find((t) => !/^\d+$/.test(t));
+    if (name === undefined || name === '') return false;
+    // `IPAddress` is `ipAddress` in a service API, `AliasAttributes` `aliasAttributes`.
+    const leadingCaps = /^[A-Z]+(?=[A-Z][a-z])/.exec(name)?.[0] ?? '';
+    const spellings = new Set([
+      name,
+      name.charAt(0).toLowerCase() + name.slice(1),
+      leadingCaps.toLowerCase() + name.slice(leadingCaps.length),
+    ]);
+    return [...spellings].some((s) =>
+      new RegExp(
+        `(?<![A-Za-z0-9_])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`
+      ).test(message)
+    );
+  });
+}
+
+async function retryEmptyMemberRefusal<T>(
+  args: {
+    desired: Record<string, unknown>;
+    send: (patch: readonly JsonPatchOp[]) => Promise<T>;
+    readLiveModel: () => Promise<Record<string, unknown> | undefined>;
+    onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
+  },
+  patch: readonly JsonPatchOp[],
+  error: unknown
+): Promise<T> {
+  const refusals = parseEmptyMemberRefusals(error);
+  if (refusals === undefined) throw error;
+  let liveModel: Record<string, unknown> | undefined;
+  try {
+    liveModel = await args.readLiveModel();
+  } catch {
+    throw error;
+  }
+  const decision = decideEmptyMemberRetry(patch, args.desired, liveModel, refusals);
+  if (decision === undefined) throw error;
+  if ('declaredEmpty' in decision) {
+    // AWS's text stays first and whole; the same error object keeps its
+    // name, fields and cause for every classifier downstream.
+    try {
+      (error as { message: string }).message += declaredEmptyReadBackCause(decision.declaredEmpty);
+    } catch {
+      // A frozen error: propagate it as AWS sent it.
+    }
+    throw error;
+  }
+  args.onRetry(refusals);
+  return args.send(decision.retry);
 }

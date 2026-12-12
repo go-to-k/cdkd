@@ -1,5 +1,5 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
-import { UpdateResourceCommand, type ProgressEvent } from '@aws-sdk/client-cloudcontrol';
+import { UpdateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { isDeepStrictEqual } from 'node:util';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -42,7 +42,7 @@ import {
   withCcReadBackEmptyKeyRemovals,
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
-import { describeRefusals, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
+import { retryDebugLogs, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   apiGatewayV2DefinitionObject,
   isApiGatewayV2Import,
@@ -80,7 +80,7 @@ import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import { stringifyJsonProperties, stripNullValues, s3RedirectRegion } from './shared.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
-import { runPreUpdateSteps } from './elb-classic-policy-detach.js';
+import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
@@ -555,69 +555,66 @@ export async function updateInIdLogScope(
       )}`
     );
 
-    // A reimport that left Cloud Control nothing to apply skips it; the
-    // attribute read-back below still runs.
-    let progressEvent: ProgressEvent | undefined;
-    // The type-specific pre-update steps (see the helper): go-to-k/cdkd#8080's
-    // Classic ELB policy detach, then #7121's Lake Formation re-registration,
-    // whose create's event takes the update's place, so the attribute tail
-    // below (read-back, #7099 check, enrichment, masking) runs as usual.
-    const reRegistered = await runPreUpdateSteps(this, {
-      logicalId,
-      physicalId,
-      resourceType,
-      properties: cleanProperties,
-      previousProperties: cleanPreviousProperties,
-      desiredFromAwsReadback: context?.desiredFromAwsReadback,
-      log: idLog,
-    });
-    if (reRegistered !== undefined) {
-      progressEvent = reRegistered;
-    } else if (!(reimported && patch.length === 0)) {
-      // Start the update and wait for it. go-to-k/cdkd#7799, #8033: a refusal
-      // of a member the read model holds empty (Cloud Control's synchronous
-      // model validation, or the service's validation in the FAILED event) is
-      // re-sent once with the member removed (#8078: undeclared ones go up front).
-      progressEvent = await sendWithEmptyKeyRetry({
-        patch,
-        desired: cleanProperties,
+    // The type-specific steps around the send (#8080/#8138 Classic ELB, #7121's
+    // Lake Formation event standing in for it; see the helper). A reimport that
+    // left Cloud Control nothing to apply skips the send; the tail still runs.
+    const progressEvent = await runUpdateSteps(
+      this,
+      {
+        logicalId,
+        physicalId,
         resourceType,
-        desiredIsReadBack: context?.desiredFromAwsReadback === true,
-        readLiveModel,
-        send: async (ops) => {
-          // A retry reads afresh (a write before a failure; a failed pre-read).
-          live.invalidate();
-          const updateResponse = await this.cloudControlClient.send(
-            new UpdateResourceCommand({
-              TypeName: resourceType,
-              Identifier: physicalId,
-              PatchDocument: JSON.stringify(ops),
-            })
-          );
-          if (!updateResponse.ProgressEvent?.RequestToken) {
-            throw new ProvisioningError(
-              `Failed to update resource ${logicalId}: No request token received`,
-              resourceType,
-              logicalId,
-              physicalId
+        properties: cleanProperties,
+        previousProperties: cleanPreviousProperties,
+        desiredFromAwsReadback: context?.desiredFromAwsReadback,
+        log: idLog,
+        patch,
+        live,
+      },
+      async () => {
+        if (reimported && patch.length === 0) return undefined;
+        // Start the update and wait for it. go-to-k/cdkd#7799, #8033: a refusal
+        // of a member the read model holds empty (Cloud Control's synchronous
+        // model validation, or the service's validation in the FAILED event) is
+        // re-sent once with the member removed (#8078: undeclared ones go up front).
+        return sendWithEmptyKeyRetry({
+          patch,
+          desired: cleanProperties,
+          resourceType,
+          desiredIsReadBack: context?.desiredFromAwsReadback === true,
+          readLiveModel,
+          send: async (ops) => {
+            // A retry reads afresh (a write before a failure; a failed pre-read).
+            live.invalidate();
+            const updateResponse = await this.cloudControlClient.send(
+              new UpdateResourceCommand({
+                TypeName: resourceType,
+                Identifier: physicalId,
+                PatchDocument: JSON.stringify(ops),
+              })
             );
-          }
-          this.logger.debug(
-            `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
-          );
-          return this.waitForOperation(
-            updateResponse.ProgressEvent.RequestToken,
-            logicalId,
-            'UPDATE',
-            resourceType
-          );
-        },
-        onRetry: (refusals) =>
-          idLog.debug(
-            `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
-          ),
-      });
-    }
+            if (!updateResponse.ProgressEvent?.RequestToken) {
+              throw new ProvisioningError(
+                `Failed to update resource ${logicalId}: No request token received`,
+                resourceType,
+                logicalId,
+                physicalId
+              );
+            }
+            this.logger.debug(
+              `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
+            );
+            return this.waitForOperation(
+              updateResponse.ProgressEvent.RequestToken,
+              logicalId,
+              'UPDATE',
+              resourceType
+            );
+          },
+          ...retryDebugLogs(logicalId, (line) => idLog.debug(line)),
+        });
+      }
+    );
 
     this.logger.debug(`Updated resource ${logicalId}`);
 

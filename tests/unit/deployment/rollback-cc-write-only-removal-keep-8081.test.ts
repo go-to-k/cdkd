@@ -24,6 +24,7 @@ import {
   ccWriteOnlyRemovalLedgerOwns,
   decideCcWriteOnlyRemoval,
 } from '../../../src/provisioning/cc-write-only-removals.js';
+import { topLevelRequiredDecides } from '../../../src/provisioning/cc-top-level-removals.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -241,10 +242,12 @@ describe("the keep's selection covers every refused write-only row (#8081)", () 
     let refused = 0;
     for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
       for (const property of new Set(paths.map((p) => p[0]!))) {
-        const expected =
+        const byLedger =
           ccWriteOnlyRemovalLedgerOwns(type, property) &&
           decideCcWriteOnlyRemoval(type, property).refused;
-        if (expected) refused++;
+        if (byLedger) refused++;
+        // A required key the top-level pre-flight decides is kept too (#8100).
+        const expected = byLedger || topLevelRequiredDecides(type, property);
         const viaCc = classifyCcRemovals(type, {}, { [property]: 'v' }, new Map(), [], true);
         if (viaCc.keep.includes(property) !== expected) wrong.push(`${type}.${property}`);
         const viaSdk = classifyCcRemovals(type, {}, { [property]: 'v' }, new Map(), [], false);

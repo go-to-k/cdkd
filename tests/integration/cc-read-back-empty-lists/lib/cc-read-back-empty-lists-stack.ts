@@ -2,8 +2,11 @@ import * as cdk from 'aws-cdk-lib';
 import * as cassandra from 'aws-cdk-lib/aws-cassandra';
 import * as codepipeline from 'aws-cdk-lib/aws-codepipeline';
 import * as codestarconnections from 'aws-cdk-lib/aws-codestarconnections';
+import * as dms from 'aws-cdk-lib/aws-dms';
+import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
 /**
@@ -33,10 +36,19 @@ import type { Construct } from 'constructs';
  *   `BillingMode` (on-demand), which Keyspaces refused while the read-back
  *   provisioned `WarmThroughput` rode along.
  *
+ * - `DmsSub` / `DocDbSub`, event subscriptions declaring only `SnsTopicArn`
+ *   and `Enabled: false` (issue #8093). Their read model holds
+ *   `EventCategories: []`, and the update flips `Enabled` to true: sending
+ *   that empty list back beside the unset `SourceType` was refused ("If
+ *   SourceType is null, Categories must also be null").
+ *
  * covers: AWS::Cassandra::Keyspace
  * covers: AWS::Cassandra::Table
  * covers: AWS::CodePipeline::Pipeline
  * covers: AWS::CodeStarConnections::Connection
+ * covers: AWS::DMS::EventSubscription
+ * covers: AWS::DocDB::EventSubscription
+ * covers: AWS::SNS::Topic
  */
 export class CcReadBackEmptyListsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -172,6 +184,22 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
     });
     table.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     new cdk.CfnOutput(this, 'TableName', { value: table.ref });
+
+    // Event subscriptions with no SourceType / EventCategories (#8093).
+    const topic = new sns.CfnTopic(this, 'SubTopic', {
+      tags: [{ key: 'cdkd-integ', value: this.stackName }],
+    });
+    const dmsSub = new dms.CfnEventSubscription(this, 'DmsSub', {
+      snsTopicArn: topic.ref,
+      enabled: updated,
+      tags: [{ key: 'cdkd-integ', value: this.stackName }],
+    });
+    const docDbSub = new docdb.CfnEventSubscription(this, 'DocDbSub', {
+      snsTopicArn: topic.ref,
+      enabled: updated,
+    });
+    new cdk.CfnOutput(this, 'DmsSubName', { value: dmsSub.ref });
+    new cdk.CfnOutput(this, 'DocDbSubName', { value: docDbSub.ref });
 
     const trig = pipeline('Trig1', true);
     const noTrig = pipeline('NoTrig', false);
