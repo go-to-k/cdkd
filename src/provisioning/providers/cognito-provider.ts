@@ -207,6 +207,7 @@ export class CognitoUserPoolProvider implements ResourceProvider {
         'KeyConfiguration',
         'IssuerConfiguration',
         'DcrConfiguration',
+        'AcrConfiguration',
         // Routed through the SetUserPoolMfaConfig control-plane API
         // (NOT CreateUserPool/UpdateUserPool) — see buildMfaConfigRequest.
         'EnabledMfas',

@@ -2109,9 +2109,13 @@ Checklist when writing or reviewing an `update()`:
   `CFN_ENFORCED_COMBINATOR_PATHS` / `CFN_ENFORCED_ORPHAN_PATHS`, whatever the
   type's whole-type measurement (issues #7950, #7953). A
   MISSING top-level required property is refused the same way by
-  `src/provisioning/top-level-required.ts` (issue #7571), from each fixture's
-  `definitionRequired['#top']` list, for its own measured
-  `CFN_ENFORCED_TOP_LEVEL_TYPES`; a top-level key the type does NOT have, by
+  `src/provisioning/top-level-required.ts` (issues #7571, #8082), from every
+  registry type's top-level `required` list
+  (`tests/fixtures/cfn-registry-top-level-required.json`, not only the
+  fixtures), for the properties a CREATE change set measured CloudFormation
+  to refuse (`tests/fixtures/cfn-top-level-required-measured.json`), plus the
+  whole list of the types measured to refuse at execution
+  (`EXECUTION_ENFORCED_TOP_LEVEL_TYPES`); a top-level key the type does NOT have, by
   `src/provisioning/undeclared-properties.ts` (issue #7573), which confirms
   each hit against the live `DescribeType` schema before refusing; a NESTED
   member a closed schema object (fixed member list, never a map or free-form

@@ -45,10 +45,10 @@ import { readEnabledMfas } from './mfa-request.js';
  * - RESET too (cleared to absent), MEASURED us-east-1 2026-11-20 (issue
  *   #6645): `SmsVerificationMessage`, `EmailVerificationMessage`,
  *   `EmailVerificationSubject`.
- * - Not measured, so echoed: `AcrConfiguration` (added by a later SDK; the
- *   API reference says a level the write does not name gets its DEFAULT
- *   name, so omission could reset a custom one). Only its custom levels are
- *   echoed: see `customAcrLevels`.
+ * - RESET too, MEASURED us-east-1 2026-12-12 (PR #8109): a custom
+ *   `AcrConfiguration` level name went back to its default
+ *   (`urn:cognito:loa:<n>`) on an `UpdateUserPool` that omitted the member.
+ *   Only its custom levels are echoed: see {@link customAcrLevels}.
  * - RESET too, MEASURED us-east-1 2026-11-01 (issue #2762): a
  *   `CUSTOMER_MANAGED_KEY` `KeyConfiguration` went to `AWS_OWNED_KEY`, its
  *   `KmsKeyArn` dropped. Echoed apart from this list, like the SES
@@ -159,16 +159,34 @@ export function userPoolDeletionProtectionUpdate(
  * omits a level applies its default, so dropping the default levels changes
  * nothing -- and keeps the tier-gated member out of every write that has no
  * custom name to preserve.
+ *
+ * MEASURED us-east-1 2026-12-12 (PR #8109): a `LITE` pool refuses ANY
+ * `AcrConfiguration` naming a level, the default names included
+ * (`FeatureUnavailableInTierException`, "Step-Up Authentication"), and accepts
+ * `{}`; a sent block REPLACES the live one (an unnamed level goes back to its
+ * default); omitting the member resets every custom level. So `create()` and
+ * `update()` send this, too: the read-back shape `drift --revert` and rollback
+ * send back verbatim then lands on a `LITE` pool, and a template naming only
+ * default levels writes nothing. Also called on a DESIRED (template) value, so
+ * the input is not trusted to be a map; a non-object is returned unchanged for
+ * AWS to refuse.
  */
-function customAcrLevels(acr: UserPoolType['AcrConfiguration']): UserPoolType['AcrConfiguration'] {
-  if (acr === undefined) return undefined;
+export function customAcrLevels(acr: unknown): UserPoolType['AcrConfiguration'] {
+  if (acr === undefined || acr === null) return undefined;
+  if (typeof acr !== 'object' || Array.isArray(acr)) {
+    return acr as UserPoolType['AcrConfiguration'];
+  }
   const custom = Object.fromEntries(
-    Object.entries(acr).filter(([level, cfg]) => {
-      const n = /^Level([1-4])$/.exec(level)?.[1];
-      return n === undefined || cfg?.AcrValue !== `urn:cognito:loa:${n}`;
-    })
+    Object.entries(acr as Record<string, { AcrValue?: unknown } | undefined>).filter(
+      ([level, cfg]) => {
+        const n = /^Level([1-4])$/.exec(level)?.[1];
+        return n === undefined || cfg?.AcrValue !== `urn:cognito:loa:${n}`;
+      }
+    )
   );
-  return Object.keys(custom).length > 0 ? custom : undefined;
+  return Object.keys(custom).length > 0
+    ? (custom as NonNullable<UserPoolType['AcrConfiguration']>)
+    : undefined;
 }
 
 /**

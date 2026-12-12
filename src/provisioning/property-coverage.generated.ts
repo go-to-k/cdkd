@@ -953,6 +953,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     {
       handled: new Set<string>([
         'AccountRecoverySetting',
+        'AcrConfiguration',
         'AdminCreateUserConfig',
         'AliasAttributes',
         'AutoVerifiedAttributes',
