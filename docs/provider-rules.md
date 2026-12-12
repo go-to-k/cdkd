@@ -1724,8 +1724,10 @@ schema `default` (`TOP_LEVEL_DEFAULTS`), an empty value, a key outside the
 type's registry schema, a reviewed request-only argument
 (`CC_READBACK_OMITTED_ACCEPTED`), and a key a write-only, required or
 `CC_TOP_LEVEL_REMOVALS` row decides
-(`src/provisioning/cc-readback-omitted-removals.ts`). Plan-time
-only: unlike a write-only key, a rollback revert does not keep it yet (#8184).
+(`src/provisioning/cc-readback-omitted-removals.ts`). A rollback revert
+through Cloud Control keeps a proven one from the forward record, with that
+record's proof for the same value, so the next deploy is refused; it warns on
+`--revert-failed` and on an unproven one (#8184).
 
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object

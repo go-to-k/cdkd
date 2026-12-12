@@ -8,7 +8,7 @@ paths:
 
 # State Schema
 
-The S3 state record is the user contract: **migration must be transparent** — a reader tolerates every older shape and the user does nothing on upgrade.
+The S3 state record is the user contract: **migration must be transparent** — readers tolerate every older shape; users do nothing on upgrade.
 
 ```typescript
 interface StackState {
@@ -50,14 +50,14 @@ interface ResourceState {
   resourceType: string;
   properties: Record<string, unknown>; // resolved values cdkd SENT (a narrowed or silently dropped property is absent)
   observedProperties?: Record<string, unknown>; // v3+: AWS-current snapshot (drift baseline)
-  ccReadModelOmittedKeys?: string[]; // no bump: keys cdkd sent and CC's read lacked, that capture only (#8171)
+  ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order
   metadata?: Record<string, unknown>;
   deletionPolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
   updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
-  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = pre-v7 = SDK-managed; NOT pinned — routing re-decides)
+  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = pre-v7 = SDK; NOT pinned — routing re-decides)
   observedBaselineRefused?: true; // v10+: import refused a baseline; no writer may synthesize one from `properties`
   observedBaselineRefusalReason?: 'unverifiable-parameter' | 'incomplete-resolution'; // no bump: only the first survives an in-place UPDATE
   noEchoLeaves?: (string | number)[][]; // v11+: coordinates in `properties` stored `***` for a NoEcho parameter / declared-NoEcho GetAtt
