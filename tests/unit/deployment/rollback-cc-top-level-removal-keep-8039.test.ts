@@ -667,6 +667,49 @@ describe('rollback revert toward a CodeBuild Fleet record without Tags (refuse-c
     expect(warns.join('\n')).toContain('Tags');
   });
 
+  it('a completed op revert toward a record holding Tags: [] keeps the tags too (refusedWhenEmptied)', () => {
+    const restored = res(FLEET, { ...BASE, Tags: [] });
+    const kept = keepRecordedCcRemovals({
+      logicalId: 'Fleet',
+      resourceType: FLEET,
+      restored,
+      current: res(FLEET, { ...BASE, Tags: TAGS }),
+      warn: () => undefined,
+    });
+    expect(kept.properties['Tags']).toEqual(TAGS);
+  });
+
+  it('a failed op revert toward a record holding Tags: [] keeps the tags AWS reads back', async () => {
+    const restored = res(FLEET, { ...BASE, Tags: [] });
+    const out = await keepLiveCcRemovals(
+      { readCurrentState: async () => ({ ...BASE, Tags: TAGS }) } as never,
+      { logicalId: 'Fleet', resourceType: FLEET },
+      restored.physicalId,
+      restored,
+      { removedFrom: { ...BASE, Tags: TAGS }, warn: () => undefined }
+    );
+    expect(out.properties['Tags']).toEqual(TAGS);
+  });
+
+  it('an emptied list on a row without refusedWhenEmptied is sent as the record asks', () => {
+    const table = new Map([
+      [
+        FLEET,
+        {
+          Tags: {
+            verdict: 'refuse-cc-cannot' as const,
+            measuredOn: '2026-12-12',
+            evidence: '#8169',
+            cause: 'c',
+            nextStep: 'n',
+          },
+        },
+      ],
+    ]);
+    expect(classifyCcRemovals(FLEET, { ...BASE, Tags: [] }, { ...BASE, Tags: TAGS }, table).keep).toEqual([]);
+    expect(classifyCcRemovals(FLEET, { ...BASE }, { ...BASE, Tags: TAGS }, table).keep).toEqual(['Tags']);
+  });
+
   it('a failed op revert keeps the tags AWS reads back', async () => {
     const warns: string[] = [];
     const restored = res(FLEET, { ...BASE });

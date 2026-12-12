@@ -150,13 +150,24 @@ export function classifyCcRemovals(
   const out = { keep, secret, readbackOmitted, unproven };
   const measured = table.get(resourceType) ?? {};
   if (removedFrom === undefined) return out;
+  // A `refusedWhenEmptied` row reads an emptied list as removed (#8169): the
+  // handler sends nothing for `[]` either, so AWS would keep the value.
+  const restoredHolds = (property: string): boolean => {
+    const value = restored?.[property];
+    if (value === undefined) return false;
+    return !(
+      measured[property]?.refusedWhenEmptied === true &&
+      Array.isArray(value) &&
+      value.length === 0
+    );
+  };
   const sort = (property: string): void => {
     const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
     (isSecret ? secret : keep).push(property);
   };
   for (const [property, measurement] of Object.entries(measured)) {
     if (!refusesRemoval(measurement)) continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     // A row CloudFormation fails only beside (or only without) a sibling is
     // judged against the restored record, the revert's desired side (#8040).
@@ -174,7 +185,7 @@ export function classifyCcRemovals(
   for (const property of Object.keys(removedFrom)) {
     if (!topLevelRequiredDecides(resourceType, property)) continue;
     if (keep.includes(property) || secret.includes(property)) continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     sort(property);
   }
@@ -182,7 +193,7 @@ export function classifyCcRemovals(
     // The #8081 ledger's rows only: a #8040 `reset` row on a write-only key is one.
     if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) continue;
     if (keep.includes(property) || secret.includes(property)) continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     // A swap row is judged against the restored record, the revert's desired side.
     const declared = (sibling: string): boolean => swapKeyDeclared(restored, sibling);
@@ -198,7 +209,7 @@ export function classifyCcRemovals(
   if (provenance === undefined) return out;
   for (const property of Object.keys(removedFrom)) {
     if (keep.includes(property) || secret.includes(property)) continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     if (provenance.properties?.[property] === undefined) continue;
     const decision = decideCcReadbackOmittedRemoval(resourceType, property, provenance);
