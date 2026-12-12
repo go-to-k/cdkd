@@ -14,7 +14,11 @@ import {
 } from '../../../utils/error-handler.js';
 import { coerceCfnBoolean, configBooleanRefusal, configStringRefusal } from '../../config-shape.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  keepImmutablesOnStateReplay,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import { replayedSendWindow } from '../ambiguous-create.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type {
@@ -469,10 +473,43 @@ export const SUBNET_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
     key,
     same: (a, b) => sameCreateOnlySent(key, a, b),
   })),
-  { key: 'Ipv6Native', awsDefault: false },
+  {
+    key: 'Ipv6Native',
+    awsDefault: false,
+    same: (a, b) => coerceCfnBoolean(a) === coerceCfnBoolean(b),
+  },
 ];
 
 export async function updateSubnet(
+  this: EC2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context?: UpdateContext
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a stored record omitting a create-only input.
+  return keepImmutablesOnStateReplay(
+    SUBNET_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    context,
+    { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+    () =>
+      updateSubnetInPlace.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        context
+      )
+  );
+}
+
+async function updateSubnetInPlace(
   this: EC2Provider,
   logicalId: string,
   physicalId: string,

@@ -59,7 +59,11 @@ import {
   vpcIpamReleaseWait,
 } from './common.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  keepImmutablesOnStateReplay,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 
 /**
  * go-to-k/cdkd#5633: `Ipv4IpamPoolId` and `Ipv4NetmaskLength`, both
@@ -443,7 +447,44 @@ export const VPC_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = VPC_CREATE
   (key): ImmutableProperty => ({ key, same: (a, b) => sameCreateOnlySent(key, a, b) })
 );
 
+/**
+ * The VPC inputs the shared guard judges (the rest are compared on every path,
+ * absent or not, so a state-borne omission of one is refused, never kept).
+ */
+const VPC_SHARED_GUARD_PROPERTIES = VPC_IMMUTABLE_PROPERTIES.filter(
+  (spec) => spec.key === 'Ipv4IpamPoolId'
+);
+
 export async function updateVpc(
+  this: EC2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context?: UpdateContext
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a stored record omitting Ipv4IpamPoolId.
+  return keepImmutablesOnStateReplay(
+    VPC_SHARED_GUARD_PROPERTIES,
+    properties,
+    previousProperties,
+    context,
+    { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+    () =>
+      updateVpcInPlace.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        context
+      )
+  );
+}
+
+async function updateVpcInPlace(
   this: EC2Provider,
   logicalId: string,
   physicalId: string,

@@ -73,7 +73,10 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
   };
 });
 
-import type { ImmutableProperty } from '../../../src/provisioning/immutable-property-guard.js';
+import {
+  keepImmutablesOnStateReplay,
+  type ImmutableProperty,
+} from '../../../src/provisioning/immutable-property-guard.js';
 import type {
   CloudFormationTemplate,
   ResourceProvider,
@@ -365,6 +368,158 @@ describe.each(ROWS)('$type immutable guards (go-to-k/cdkd#8092)', (row) => {
       }
     );
   }
+});
+
+/** What a settle wait polls for, so an update completes; every other call answers `{}`. */
+const SETTLED_ANSWERS: Record<string, unknown> = {
+  DescribeTableCommand: { Table: { TableName: 'table-a', TableStatus: 'ACTIVE' } },
+  UpdatePipeCommand: { LastModifiedTime: new Date(0) },
+  DescribePipeCommand: { CurrentState: 'RUNNING' },
+  DescribeServicesCommand: {
+    services: [
+      {
+        status: 'ACTIVE',
+        deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+        runningCount: 0,
+        desiredCount: 0,
+      },
+    ],
+  },
+};
+
+/**
+ * go-to-k/cdkd#8115: the state-borne removal arm above passes, but not
+ * silently. A stored record omitting a guarded key that the previous side
+ * holds sends nothing for it, warns once naming the resource and the key, and
+ * records the previous value (what AWS keeps) through `effectiveProperties`.
+ * Driven through each provider's real `update()`, with each AWS call
+ * answering what lets the update complete.
+ */
+describe.each(ROWS)('$type: a state-borne record omitting a guarded key (go-to-k/cdkd#8115)', (row) => {
+  /** Run `update()` to completion, with the provider's warnings captured. */
+  const run = async (
+    desired: Record<string, unknown>,
+    previous: Record<string, unknown>,
+    context?: UpdateContext
+  ) => {
+    mockSend.mockImplementation((command: object) =>
+      Promise.resolve(SETTLED_ANSWERS[command.constructor.name] ?? {})
+    );
+    const provider = row.provider();
+    const logger = (provider as unknown as { logger: { warn: (m: string) => void } }).logger;
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      const result = await provider.update('L', row.physicalId, row.type, desired, previous, context);
+      return { result, warnings: warn.mock.calls.map(([m]) => String(m)) };
+    } finally {
+      warn.mockRestore();
+    }
+  };
+  const keptLine = (key: string) =>
+    new RegExp(`^${row.type} L: the stored record omits ${key}, which AWS fixes at creation`);
+
+  const cases = PATHS.flatMap((path) =>
+    row.specs.map((spec) => ({ spec, path, a: row.samples[spec.key]![0] }))
+  );
+
+  it.each(cases)(
+    'warns and records the kept $spec.key on the $path.name path',
+    async ({ spec, path, a }) => {
+      const { result, warnings } = await run(
+        { ...row.base },
+        { ...row.base, [spec.key]: a },
+        path.context
+      );
+      expect(warnings.filter((w) => keptLine(spec.key).test(w))).toHaveLength(1);
+      expect(result.effectiveProperties?.[spec.key]).toEqual(a);
+      // The rest of the record is the desired bag (or the provider's own).
+      for (const [key, value] of Object.entries(row.base)) {
+        if (result.effectiveProperties?.[key] !== undefined) {
+          expect(result.effectiveProperties[key]).toEqual(value);
+        }
+      }
+    }
+  );
+
+  it.each(cases)(
+    'keeps nothing when the stored record declares $spec.key ($path.name)',
+    async ({ spec, path, a }) => {
+      const { result, warnings } = await run(
+        { ...row.base, [spec.key]: a },
+        { ...row.base },
+        path.context
+      );
+      expect(warnings.filter((w) => keptLine(spec.key).test(w))).toEqual([]);
+      expect(result.effectiveProperties?.[spec.key] ?? a).toEqual(a);
+    }
+  );
+
+  const defaulted = cases.filter(({ spec }) => spec.awsDefault !== undefined);
+  if (defaulted.length > 0) {
+    it.each(defaulted)(
+      'keeps nothing when the previous $spec.key is the AWS default ($path.name)',
+      async ({ spec, path }) => {
+        const { result, warnings } = await run(
+          { ...row.base },
+          { ...row.base, [spec.key]: spec.awsDefault },
+          path.context
+        );
+        expect(warnings.filter((w) => keptLine(spec.key).test(w))).toEqual([]);
+        expect(result.effectiveProperties?.[spec.key]).toBeUndefined();
+      }
+    );
+  }
+});
+
+describe('keepImmutablesOnStateReplay (go-to-k/cdkd#8115)', () => {
+  const SPECS: ImmutableProperty[] = [{ key: 'K' }];
+  const target = (warn: (m: string) => void, maskSecrets?: (t: string) => string) => ({
+    resourceType: 'AWS::X::Y',
+    logicalId: 'L',
+    logger: { warn },
+    maskSecrets,
+  });
+  const ok = { physicalId: 'p', wasReplaced: false };
+
+  it('keeps nothing on the template path', async () => {
+    const warn = vi.fn();
+    const result = await keepImmutablesOnStateReplay(SPECS, {}, { K: 'v' }, undefined, target(warn), () =>
+      Promise.resolve(ok)
+    );
+    expect(result).toBe(ok);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("extends the provider's own effectiveProperties and masks the line", async () => {
+    const warn = vi.fn();
+    const result = await keepImmutablesOnStateReplay(
+      SPECS,
+      { A: 'desired' },
+      { K: 'v' },
+      { replayingState: true },
+      target(warn, (t) => t.replace('AWS::X::Y', '***')),
+      () => Promise.resolve({ ...ok, effectiveProperties: { A: 'narrowed' } })
+    );
+    expect(result.effectiveProperties).toEqual({ A: 'narrowed', K: 'v' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toMatch(/^\*\*\* L: the stored record omits K/);
+  });
+
+  it('keeps nothing when the update replaced the resource, and rethrows a failure', async () => {
+    const warn = vi.fn();
+    const replaced = { ...ok, wasReplaced: true };
+    expect(
+      await keepImmutablesOnStateReplay(SPECS, {}, { K: 'v' }, { replayingState: true }, target(warn), () =>
+        Promise.resolve(replaced)
+      )
+    ).toBe(replaced);
+    await expect(
+      keepImmutablesOnStateReplay(SPECS, {}, { K: 'v' }, { desiredFromAwsReadback: true }, target(warn), () =>
+        Promise.reject(new Error('boom'))
+      )
+    ).rejects.toThrow('boom');
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
 
 /**

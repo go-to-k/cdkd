@@ -63,7 +63,11 @@ import {
   requiresParameter,
 } from './ssm-document/shape.js';
 
-import { immutablePropertyChange, type ImmutableProperty } from '../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  keepImmutablesOnStateReplay,
+  type ImmutableProperty,
+} from '../immutable-property-guard.js';
 
 const RESOURCE_TYPE = 'AWS::SSM::Document';
 
@@ -499,6 +503,33 @@ export class SSMDocumentProvider implements ResourceProvider {
   }
 
   async update(
+    logicalId: string,
+    physicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
+    context?: UpdateContext
+  ): Promise<ResourceUpdateResult> {
+    // go-to-k/cdkd#8115: a stored record omitting Name / DocumentType.
+    return keepImmutablesOnStateReplay(
+      SSM_DOCUMENT_IMMUTABLE_PROPERTIES,
+      properties,
+      previousProperties,
+      context,
+      { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+      () =>
+        this.updateDocument(
+          logicalId,
+          physicalId,
+          resourceType,
+          properties,
+          previousProperties,
+          context
+        )
+    );
+  }
+
+  private async updateDocument(
     logicalId: string,
     physicalId: string,
     resourceType: string,
