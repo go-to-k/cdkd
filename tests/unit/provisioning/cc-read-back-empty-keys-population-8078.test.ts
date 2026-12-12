@@ -232,6 +232,7 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
           desired,
           resourceType: c.resourceType,
           removable: () => Promise.resolve(schemas.get(c.resourceType)),
+          desiredIsReadBack: entry === 'revert',
           send: (ops) => {
             sent = ops;
             return Promise.resolve('ok');

@@ -582,10 +582,10 @@ export async function updateInIdLogScope(
         patch,
         desired: cleanProperties,
         resourceType,
+        desiredIsReadBack: context?.desiredFromAwsReadback === true,
         readLiveModel,
         send: async (ops) => {
-          // A retry's decision reads afresh: the handler may write before it
-          // fails, and a synchronous refusal must not reuse a failed pre-read.
+          // A retry reads afresh (a write before a failure; a failed pre-read).
           live.invalidate();
           const updateResponse = await this.cloudControlClient.send(
             new UpdateResourceCommand({

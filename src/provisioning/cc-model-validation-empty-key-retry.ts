@@ -598,10 +598,12 @@ export function schemaRemovableMembers(resourceType: string): Promise<RemovableM
  * - `removable` (the type's schema, {@link removableMembersOf}) names it an
  *   optional list or string member, not a map entry, a required member, or a
  *   create-only / read-only path.
- * - `desired` does not declare it, or declares the same empty value (a
- *   `drift --revert` bag is the AWS read-back, which carries it). A non-empty
- *   declared value is go-to-k/cdkd#8062's case and is left for the refusal to
- *   name. Array members are matched by index.
+ * - `desired` does not declare it. When `desiredIsReadBack` (a `drift
+ *   --revert` bag is the AWS read-back, which carries every member), the same
+ *   empty value there counts as undeclared too; on a deploy a declared `""` /
+ *   `[]` is the template's and is sent, as CloudFormation sends it. A
+ *   non-empty declared value is go-to-k/cdkd#8062's case and is left for the
+ *   refusal to name. Array members are matched by index.
  *
  * CloudFormation sends a handler the template alone, so a member no template
  * declares is never in its request; removing an empty one moves the request
@@ -612,7 +614,8 @@ export function withUndeclaredEmptyMembersRemoved(
   patch: readonly JsonPatchOp[],
   desired: Record<string, unknown>,
   liveModel: Record<string, unknown> | undefined,
-  removable: RemovableMember
+  removable: RemovableMember,
+  desiredIsReadBack = false
 ): JsonPatchOp[] {
   if (liveModel === undefined || patch.length === 0) return [...patch];
   const sent = appliedModel(liveModel, patch);
@@ -633,7 +636,7 @@ export function withUndeclaredEmptyMembersRemoved(
         if (opPaths.some((op) => isPrefix(at, op))) continue;
         if (!removable(at)) continue;
         const declared = valueAtIndexed(desired, at);
-        if (declared === undefined || isDeepStrictEqual(declared, child)) {
+        if (declared === undefined || (desiredIsReadBack && isDeepStrictEqual(declared, child))) {
           removals.push({ op: 'remove', path: toPointer(at) });
         }
         continue;
@@ -677,6 +680,8 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   resourceType?: string;
   /** Overrides {@link schemaRemovableMembers} (tests). */
   removable?: () => Promise<RemovableMember | undefined>;
+  /** `desired` is the AWS read-back (`drift --revert`), not a template. */
+  desiredIsReadBack?: boolean;
   send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readLiveModel: () => Promise<Record<string, unknown> | undefined>;
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
@@ -691,8 +696,13 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   // The schema is looked up only when something could be removed. Without a
   // type, or without its schema, nothing is.
   if (
-    withUndeclaredEmptyMembersRemoved(patch, args.desired, preRead, () => true).length >
-    patch.length
+    withUndeclaredEmptyMembersRemoved(
+      patch,
+      args.desired,
+      preRead,
+      () => true,
+      args.desiredIsReadBack
+    ).length > patch.length
   ) {
     const lookup =
       args.removable ??
@@ -701,7 +711,13 @@ export async function sendWithEmptyKeyRetry<T>(args: {
         : () => schemaRemovableMembers(args.resourceType!));
     const removable = lookup === undefined ? undefined : await lookup();
     if (removable !== undefined) {
-      patch = withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead, removable);
+      patch = withUndeclaredEmptyMembersRemoved(
+        args.patch,
+        args.desired,
+        preRead,
+        removable,
+        args.desiredIsReadBack
+      );
     }
   }
   try {

@@ -156,7 +156,7 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
   });
 
   it('removes them when the desired bag is the read-back holding the same empties (drift --revert)', () => {
-    expect(withUndeclaredEmptyMembersRemoved([CHANGE], LIVE, LIVE, REMOVABLE)).toEqual([
+    expect(withUndeclaredEmptyMembersRemoved([CHANGE], LIVE, LIVE, REMOVABLE, true)).toEqual([
       CHANGE,
       REMOVE_PULL_REQUEST,
       REMOVE_EXCLUDES,
@@ -254,13 +254,28 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
     // Only the optional, schema-named members go; the declared tag and map
     // entries stay even though the desired bag holds them (a deploy and a revert).
-    for (const desired of [{ Other: 2 }, { ...live, Other: 2 }]) {
-      expect(withUndeclaredEmptyMembersRemoved(patch, desired, live, removableMembersOf(schema))).toEqual([
-        ...patch,
-        { op: 'remove', path: '/Rules/0/Names' },
-        { op: 'remove', path: '/Notes' },
-      ]);
+    for (const [desired, readBack] of [
+      [{ Other: 2 }, false],
+      [{ ...live, Other: 2 }, true],
+    ] as const) {
+      expect(
+        withUndeclaredEmptyMembersRemoved(patch, desired, live, removableMembersOf(schema), readBack)
+      ).toEqual([...patch, { op: 'remove', path: '/Rules/0/Names' }, { op: 'remove', path: '/Notes' }]);
     }
+  });
+
+  it('on a deploy sends an empty value the template declares; on a revert treats it as the read-back', () => {
+    // CloudFormation sends a declared `""` / `[]`; only the read-back bag of a
+    // drift --revert carries an equal empty value that is not the user's.
+    const live = { Other: 1, Notes: '', Labels: [] };
+    const desired = { Other: 2, Notes: '', Labels: [] };
+    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
+    expect(withUndeclaredEmptyMembersRemoved(patch, desired, live, ALL)).toEqual(patch);
+    expect(withUndeclaredEmptyMembersRemoved(patch, desired, live, ALL, true)).toEqual([
+      ...patch,
+      { op: 'remove', path: '/Notes' },
+      { op: 'remove', path: '/Labels' },
+    ]);
   });
 
   it('the send wrapper removes nothing without a type or schema, and looks the schema up only when needed', async () => {
