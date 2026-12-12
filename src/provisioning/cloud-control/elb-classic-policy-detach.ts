@@ -409,46 +409,55 @@ export function planListenerReattaches(
 type PatchOp = { op: string; path: string; value?: unknown };
 
 /**
- * The patch with every live `Policies` entry neither side declares kept in
- * the `/Policies` op (go-to-k/cdkd#8138), or `undefined` when nothing needs
- * keeping. Cloud Control applies the patch to its read model and the handler
- * deletes every read-model entry the result lacks; CloudFormation's handler
- * compares the previous template instead, so it never deletes a policy no
- * template declared: the default SSL policy Elastic Load Balancing created
- * with an HTTPS listener (see the module comment), or one attached out of
- * band. An entry is kept exactly as the read model spells it, so the handler
- * finds it unchanged. Not on a `drift --revert`, whose previous side is the
- * read model itself: a revert deletes an out-of-band policy (#8080).
+ * The patch with the live `Policies` entries the handler must not delete
+ * (go-to-k/cdkd#8138), or `undefined` when it needs no change. The entries are
+ * sent exactly as the read model spells them, so the handler finds them
+ * unchanged.
+ *
+ * - A patch carrying `Policies`: every live entry neither side declares is
+ *   added to it. Cloud Control applies the patch to its read model and the
+ *   handler deletes every read-model entry the result lacks; CloudFormation's
+ *   handler compares the previous template instead, so it never deletes a
+ *   policy no template declared: the default SSL policy Elastic Load
+ *   Balancing created with an HTTPS listener (see the module comment), or one
+ *   attached out of band. Not on a `drift --revert` (`readback`), whose
+ *   previous side is the read model itself: a revert deletes an out-of-band
+ *   policy (#8080).
+ * - A patch carrying `Listeners` but not `Policies`: the live `Policies`,
+ *   whole. Measured, without it the handler deleted the read model's policies
+ *   on a `Listeners` change: an attached backend proxy-protocol policy (409),
+ *   the default SSL policy (409), and, on a `drift --revert` of listener
+ *   drift, the declared SSL policy before that 409.
  */
 export function keepUndeclaredLivePolicies(
   patch: readonly PatchOp[],
   previous: Bag,
   desired: Bag,
-  liveModel: Bag
+  liveModel: Bag,
+  options: { readback?: boolean } = {}
 ): { patch: PatchOp[]; kept: string[] } | undefined {
+  const live = arrayOf(liveModel['Policies']).filter((entry) => policyName(entry) !== undefined);
+  const named = (entries: unknown[]) => entries.map((entry) => policyName(entry)!);
   const index = patch.findIndex((op) => op.path === '/Policies');
-  // A `Listeners`-only patch still had the handler delete the default (409,
-  // measured): it then carries the desired `Policies` with the kept entries.
-  if (index === -1 && !patch.some((op) => op.path === '/Listeners')) return undefined;
-  const op =
-    index === -1 ? { op: 'add', path: '/Policies', value: desired['Policies'] } : patch[index]!;
+  if (index === -1) {
+    if (!patch.some((op) => op.path === '/Listeners') || live.length === 0) return undefined;
+    return { patch: [...patch, { op: 'add', path: '/Policies', value: live }], kept: named(live) };
+  }
+  if (options.readback === true) return undefined;
   const declared = new Set([
     ...declaredPolicies(previous).keys(),
     ...declaredPolicies(desired).keys(),
   ]);
-  const kept = arrayOf(liveModel['Policies']).filter((entry) => {
-    const name = policyName(entry);
-    return name !== undefined && !declared.has(name);
-  });
+  const kept = live.filter((entry) => !declared.has(policyName(entry)!));
   if (kept.length === 0) return undefined;
-  const value = [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...kept];
+  const op = patch[index]!;
   const out = [...patch];
-  out.splice(index === -1 ? out.length : index, index === -1 ? 0 : 1, {
+  out[index] = {
     op: 'add',
     path: '/Policies',
-    value,
-  });
-  return { patch: out, kept: kept.map((entry) => policyName(entry)!) };
+    value: [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...kept],
+  };
+  return { patch: out, kept: named(kept) };
 }
 
 /** The ELB calls this step makes, behind a seam the tests replace. */
@@ -638,22 +647,23 @@ export async function prepareClassicElbUpdate(
     if (
       patch !== undefined &&
       liveModel !== undefined &&
-      input.desiredFromAwsReadback !== true &&
       patch.some((op) => op.path === '/Policies' || op.path === '/Listeners')
     ) {
       // The model Cloud Control reads next: after this step's writes (an
       // emptied HTTPS listener gets the default SSL policy, created if absent).
       if (finish.plan.length > 0 || deleted.length > 0) liveModel.invalidate();
       const model = await liveModel.readRequired(
-        'keep the Classic ELB policies no template declares out of the update (go-to-k/cdkd#8138)'
+        'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)'
       );
       const rewritten =
         model === undefined
           ? undefined
-          : keepUndeclaredLivePolicies(patch, previousProperties, properties, model);
+          : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
+              readback: input.desiredFromAwsReadback === true,
+            });
       if (rewritten !== undefined) {
         log.info(
-          `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')}, which no template declares, in the update's Policies, as CloudFormation leaves ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
+          `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's Policies, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
         );
         patch.splice(0, patch.length, ...rewritten.patch);
       }

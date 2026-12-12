@@ -125,12 +125,18 @@ describe('keepUndeclaredLivePolicies (go-to-k/cdkd#8138)', () => {
     ]);
   });
 
-  it('adds the desired Policies with the kept entries to a Listeners-only patch (measured 409 without)', () => {
+  it('adds the live Policies, whole and verbatim, to a Listeners-only patch (measured 409 without), a revert too', () => {
     const listeners = { op: 'add', path: '/Listeners', value: UNLIST['Listeners'] };
-    expect(keepUndeclaredLivePolicies([listeners], RENAME, UNLIST, { Policies: [DEFAULT_RM] })!.patch).toEqual([
-      listeners,
-      { op: 'add', path: '/Policies', value: [...(UNLIST['Policies'] as unknown[]), DEFAULT_RM] },
-    ]);
+    for (const readback of [false, true]) {
+      const out = keepUndeclaredLivePolicies([listeners], RENAME, UNLIST, model, { readback })!;
+      expect(out.patch).toEqual([listeners, { op: 'add', path: '/Policies', value: model.Policies }]);
+      expect(out.kept).toEqual(['ssl', DEFAULT_SSL]);
+    }
+    expect(keepUndeclaredLivePolicies([listeners], RENAME, UNLIST, { Policies: [] })).toBeUndefined();
+  });
+
+  it('never rewrites a revert patch that carries Policies: a revert deletes an out-of-band policy (#8080)', () => {
+    expect(keepUndeclaredLivePolicies(addPolicies(SSL_ATTR), V1, SSL_ATTR, model, { readback: true })).toBeUndefined();
   });
 
   it('leaves the patch alone without a Policies or Listeners op, or without an undeclared entry', () => {
@@ -336,7 +342,30 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(patch).toEqual(addPolicies(rm));
     markUpdated();
     await finish.reattach();
-    expect(calls).toEqual(['describe', 'describe', 'setListener 443 [ssl]']);
+    expect(calls).toEqual(['describe', 'read model', 'describe', 'setListener 443 [ssl]']);
+  });
+
+  it('drift --revert of listener drift (a Listeners-only patch): the live Policies sent whole, the listeners re-attached', async () => {
+    // Measured: listeners set out of band to the default / nothing; before the
+    // fix the revert's handler deleted ssl, then failed on the default (409).
+    const rmPolicies = [{ ...ssl('ssl', A), LoadBalancerPorts: [], InstancePorts: [] }, DEFAULT_RM];
+    const baseline = bag(rmPolicies, ['stl'], ['ssl']);
+    const drifted = bag(rmPolicies, [], [DEFAULT_SSL]);
+    const { client, calls, markUpdated } = fakeClient(
+      live({ '80': [], '443': [DEFAULT_SSL] }, ['stl']),
+      live({ '80': [], '443': [DEFAULT_SSL] }, ['stl'])
+    );
+    const listenersOp = { op: 'add', path: '/Listeners', value: baseline['Listeners'] };
+    const patch: { op: string; path: string; value?: unknown }[] = [listenersOp];
+    const finish = (await prepareClassicElbUpdate(
+      PROVIDER,
+      input(drifted, baseline, { patch, live: fakeLive(drifted, calls), desiredFromAwsReadback: true }),
+      async () => client
+    ))!;
+    expect(patch).toEqual([listenersOp, { op: 'add', path: '/Policies', value: rmPolicies }]);
+    markUpdated();
+    await finish.reattach();
+    expect(calls).toEqual(['describe', 'read model', 'describe', 'setListener 80 [stl]', 'setListener 443 [ssl]']);
   });
 
   it('rollback replay (sides swapped) of a failed SSL change: the default kept, the old policy re-attached', async () => {
@@ -567,9 +596,10 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
                 );
               })
               .map((entry) => String(entry['PolicyName']))
-          : // Measured: a Listeners-only patch had the handler delete the default.
+          : // Measured: a Listeners-only patch had the handler delete the
+            // model's policies (an attached backend one, the default: 409).
             listenersOp
-            ? [DEFAULT_SSL]
+            ? (model['Policies'] as Record<string, unknown>[]).map((entry) => String(entry['PolicyName']))
             : [];
         // A Listeners change re-creates the listener (empty: the default).
         setListener(listenersOp ? [] : listener443.filter((n) => !doomed.includes(n)));
