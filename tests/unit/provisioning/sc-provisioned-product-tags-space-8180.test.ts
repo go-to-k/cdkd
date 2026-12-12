@@ -84,6 +84,7 @@ const bag = (tags: Tag[] | undefined): Record<string, unknown> => ({
   ProductName: 'declared-product',
   ProvisioningArtifactName: 'v1',
   ProvisioningParameters: [{ Key: 'P1', Value: 'x1' }],
+  ProvisioningPreferences: { StackSetRegions: ['us-east-1'] },
   ...(tags === undefined ? {} : { Tags: tags }),
 });
 
@@ -135,6 +136,9 @@ describe('SC provisioned product Tags over the input space (go-to-k/cdkd#8180)',
             { Key: 'P1', UsePreviousValue: true },
             { Key: 'P2', UsePreviousValue: true },
           ],
+          // The declared StackSet preferences, so Service Catalog's default
+          // (every account and region of the constraint) never applies.
+          ProvisioningPreferences: { StackSetRegions: ['us-east-1'] },
         });
         // Nothing but the tags may change: no declared name, no new value.
         expect(Object.keys(input).sort(), label).toEqual(
@@ -144,6 +148,7 @@ describe('SC provisioned product Tags over the input space (go-to-k/cdkd#8180)',
             'ProvisionedProductId',
             'ProvisioningArtifactId',
             'ProvisioningParameters',
+            'ProvisioningPreferences',
             'Tags',
           ].sort()
         );
