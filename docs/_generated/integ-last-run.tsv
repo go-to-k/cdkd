@@ -225,7 +225,7 @@ ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, dest
 efs-immutable-replacement	2026-12-05T01:35:45Z	PASS	70	verify.sh	rc ok, orph clean (#7710 destroy ledger)
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 efs-standalone	2026-12-09T03:23:13Z	PASS	837	verify.sh	rc ok, orph clean
-elasticache-replicationgroup-getatt	2026-12-12T04:58:57Z	PASS	706	verify.sh	rc ok, orph clean, state versions swept (#8116)
+elasticache-replicationgroup-getatt	2026-12-12T06:54:14Z	PASS	1414	verify.sh	rc ok, orph clean, state versions swept; Step 2e --replace recreation (#8124)
 elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph clean; #7208 full sweep
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
@@ -505,7 +505,7 @@ replaced-queue-topic-failed-rollback	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc 
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 replacement-immutable-name	2026-12-10T01:37:23Z	PASS	145	verify.sh	rc ok, orph clean; #7963 Phase 1b plan-time refusal, sha e75385e36
-replacement-rename-onto-holder	2026-11-29T10:08:34Z	PASS	604	verify.sh	rc ok, orph clean; #7208 full sweep
+replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
 require-approval-broadening	2026-12-07T05:20:23Z	PASS	115	verify.sh	rc ok, orph clean; #7804 queue-rename arm
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean
 retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep
