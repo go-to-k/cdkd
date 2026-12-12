@@ -168,6 +168,16 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'per row, deploy the type with the property set, then UPDATE removing it; expect UPDATE_FAILED',
   },
   {
+    id: 'cc-readback-omitted-virtual-mfa-tags',
+    file: 'src/provisioning/cc-readback-omitted-removals.ts',
+    subject:
+      '`AWS::IAM::VirtualMFADevice` `Tags` removal refused: CloudFormation fails every Tags change of the type (IAM 403 from its handler)',
+    kind: 'plan-time',
+    measuredOn: '2026-12-12',
+    evidence: '#8171',
+    remeasure: 'deploy a virtual MFA device with a tag, then UPDATE removing Tags; expect UPDATE_FAILED',
+  },
+  {
     id: 'cc-write-only-removal-rows',
     file: 'src/provisioning/cc-write-only-removals.ts',
     subject:

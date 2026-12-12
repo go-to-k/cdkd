@@ -100,8 +100,8 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
       // Cloud Control's model holds only Path, SerialNumber and
       // VirtualMfaDeviceName: `remove /Tags` succeeded and IAM kept the tag.
       // The CloudFormation arm ended UPDATE_FAILED on this removal (IAM 403
-      // from its handler, as on every Tags change of the type); dating that
-      // verdict in scripts/cfn-verdicts.ts is left to the ledger's owner.
+      // from its handler, as on every Tags change of the type).
+      // cfn-verdict: cc-readback-omitted-virtual-mfa-tags (dated in scripts/cfn-verdicts.ts, #8006)
       Tags: {
         cfn: 'fails',
         measuredOn: '2026-12-12',

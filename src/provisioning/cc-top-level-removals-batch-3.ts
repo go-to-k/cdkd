@@ -46,7 +46,11 @@ const EMPTY_NODEGROUP_UPDATE =
  * does not check them (see the batch-1 helper in `./cc-top-level-removals.ts`,
  * go-to-k/cdkd#8100). `ECS::PrimaryTaskSet` `TaskSetId` has its own row
  * below: Cloud Control ACCEPTED that removal (cdkd exited 0 and the primary
- * task set stayed unchanged) while CloudFormation failed it.
+ * task set stayed unchanged) while CloudFormation failed it. Not every
+ * required property fails: CloudFormation keeps SSM Association `Name`
+ * (an `omitRemoval` row, go-to-k/cdkd#8169), so each is measured.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
  */
 function requiredProperty(property: string): CcRemovalMeasurement {
   return {

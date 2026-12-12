@@ -12,6 +12,7 @@ import {
   ccKeptRemovalKeysToOmit,
   findCcTopLevelRemovalRefusals,
   measuredTable,
+  refusesRemoval,
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
@@ -88,6 +89,63 @@ describe('a kept schema-required removal is never refused (#8169)', () => {
     } as unknown as ResourceState;
     expect(
       findCcTopLevelRemovalRefusals({ changes: new Map([['A', change]]), stateResources: { A: record } })
+    ).toEqual([]);
+  });
+});
+
+describe('a removal Cloud Control cannot apply while CloudFormation does is refused (#8169)', () => {
+  const FLEET = 'AWS::CodeBuild::Fleet';
+  const record = {
+    physicalId: 'arn:fleet',
+    resourceType: FLEET,
+    properties: { BaseCapacity: 1, Tags: [{ Key: 'k', Value: 'v' }] },
+  } as unknown as ResourceState;
+  const refusalsFor = (newValue: unknown) =>
+    findCcTopLevelRemovalRefusals({
+      changes: new Map([
+        [
+          'F',
+          {
+            logicalId: 'F',
+            resourceType: FLEET,
+            changeType: 'UPDATE',
+            propertyChanges: [{ path: 'Tags', oldValue: record.properties['Tags'], newValue }],
+          } as ResourceChange,
+        ],
+      ]),
+      stateResources: { F: record },
+    });
+
+  it('records the CodeBuild Fleet Tags row as refuse-cc-cannot, refused when emptied', () => {
+    expect(CC_TOP_LEVEL_REMOVALS.get(FLEET)?.['Tags']).toMatchObject({
+      verdict: 'refuse-cc-cannot',
+      refusedWhenEmptied: true,
+    });
+    expect(refusesRemoval(CC_TOP_LEVEL_REMOVALS.get(FLEET)?.['Tags'])).toBe(true);
+  });
+
+  it('refuses a removal and an emptied list, never a non-empty change', () => {
+    expect(refusalsFor(undefined).map((r) => r.property)).toEqual(['Tags']);
+    expect(refusalsFor([]).map((r) => r.property)).toEqual(['Tags']);
+    expect(refusalsFor([{ Key: 'k2', Value: 'v' }])).toEqual([]);
+  });
+
+  it('never refuses an emptied list on a row without refusedWhenEmptied', () => {
+    const own = measuredTable([
+      [FLEET, { Tags: { ...ROW, verdict: 'refuse-cc-cannot', cause: 'c', nextStep: 'n' } }],
+    ]);
+    const change = {
+      logicalId: 'F',
+      resourceType: FLEET,
+      changeType: 'UPDATE',
+      propertyChanges: [{ path: 'Tags', oldValue: [{ Key: 'k' }], newValue: [] }],
+    } as ResourceChange;
+    expect(
+      findCcTopLevelRemovalRefusals({
+        changes: new Map([['F', change]]),
+        stateResources: { F: record },
+        table: own,
+      })
     ).toEqual([]);
   });
 });
