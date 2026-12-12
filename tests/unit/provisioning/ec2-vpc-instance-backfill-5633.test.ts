@@ -635,12 +635,15 @@ describe('parent review round (#5633 / #5630)', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  // The pool-id-less side is a `drift --revert` read-back (the pool id has no
+  // readback). On the template path the same one-sided pool id moves the VPC
+  // and is refused (go-to-k/cdkd#8092).
   it('does not refuse a VPC whose create-only values only differ in spelling, or a pool id the AWS side cannot carry', async () => {
-    await update(
-      'AWS::EC2::VPC',
-      'vpc-1',
-      { Ipv4IpamPoolId: 'p', Ipv4NetmaskLength: '28', VpcEncryptionControl: { Mode: 'monitor' } },
-      { Ipv4NetmaskLength: 28, VpcEncryptionControl: { Mode: 'monitor' } }
+    const desired = { Ipv4IpamPoolId: 'p', Ipv4NetmaskLength: '28', VpcEncryptionControl: { Mode: 'monitor' } };
+    const previous = { Ipv4NetmaskLength: 28, VpcEncryptionControl: { Mode: 'monitor' } };
+    await update('AWS::EC2::VPC', 'vpc-1', desired, previous, { desiredFromAwsReadback: true });
+    await expect(update('AWS::EC2::VPC', 'vpc-1', desired, previous)).rejects.toThrow(
+      /Ipv4IpamPoolId can be set only when the VPC is created/
     );
   });
 

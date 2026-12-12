@@ -91,6 +91,7 @@ import { PipesPipeProvider } from '../../../src/provisioning/providers/pipes-pro
 import { PIPE_IMMUTABLE_PROPERTIES } from '../../../src/provisioning/providers/pipes/update.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { SUBNET_IMMUTABLE_PROPERTIES } from '../../../src/provisioning/providers/ec2/subnet.js';
+import { VPC_IMMUTABLE_PROPERTIES } from '../../../src/provisioning/providers/ec2/vpc.js';
 import { EFSProvider } from '../../../src/provisioning/providers/efs-provider.js';
 import { EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES } from '../../../src/provisioning/providers/efs/file-system.js';
 import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
@@ -202,6 +203,18 @@ const ROWS: GuardRow[] = [
       Ipv6Native: [true, false],
     },
     refusal: /\w+ is immutable in AWS/,
+  },
+  {
+    source: 'ec2/vpc.ts',
+    type: 'AWS::EC2::VPC',
+    provider: () => new EC2Provider(),
+    physicalId: 'vpc-1',
+    base: { CidrBlock: '10.0.0.0/16' },
+    // Only the pool id goes through the shared guard; the other create-only
+    // inputs are compared on every path, absent or not.
+    specs: VPC_IMMUTABLE_PROPERTIES.filter((spec) => spec.key === 'Ipv4IpamPoolId'),
+    samples: { Ipv4IpamPoolId: ['ipam-pool-0a', 'ipam-pool-0b'] },
+    refusal: /Ipv4IpamPoolId can be set only when the VPC is created/,
   },
   {
     source: 'efs/file-system.ts',
@@ -431,52 +444,94 @@ describe('population (go-to-k/cdkd#8092)', () => {
       .filter((path) => /from '[./]+immutable-property-guard\.js'/.test(readFileSync(path, 'utf8')))
       .map((path) => relative(root, path))
       .sort();
-    expect(users.length).toBeGreaterThanOrEqual(9);
+    expect(users.length).toBeGreaterThanOrEqual(10);
     expect(users).toEqual([...new Set(ROWS.map((row) => row.source))].sort());
   });
 
   /**
-   * The defect's spellings in front of a refusal, any of which skips a
-   * removal: `a !== undefined && b !== undefined && ...`, the truthy
-   * `a && b && a !== b`, and an `a === undefined || b === undefined` escape.
-   * Each remaining hit is a REQUIRED property, not a create-only guard, or
-   * explained below. Calibrated on the pre-fix tree, where they also listed
-   * the AppSync, ApiGatewayV2 Api, GlobalTable KeySchema, Subnet (2), EFS and
-   * ECS ServiceName guards.
+   * The defect's shape in front of a refusal: a condition (an `if` whose body
+   * opens with the throw, or a `.filter` callback a throw follows) that gates
+   * two operands on presence -- `a !== undefined && b !== undefined`, the
+   * truthy `a && b &&`, or an `a === undefined || b === undefined` escape --
+   * and then compares the same two. Calibrated on the pre-fix tree, where it
+   * listed every `if` / `.filter` guard this PR migrated (AppSync,
+   * ApiGatewayV2 Api, GlobalTable x2, Subnet x2, EFS, Pipes, ECS, VPC) beside
+   * the rows below. The single-sided S3 / SSM spellings are covered by their
+   * rows above, not by this scan. Each remaining hit, by file and count:
    */
   const BOTH_SIDES_ONLY_ALLOWED: Record<string, { hits: number; reason: string }> = {
     'apigatewayv2/authorizer.ts': { hits: 1, reason: 'ApiId is required' },
     'apigatewayv2/integration.ts': { hits: 1, reason: 'ApiId is required' },
     'apigatewayv2/route.ts': { hits: 1, reason: 'ApiId is required' },
-    'apigatewayv2/stage.ts': { hits: 1, reason: 'ApiId is required' },
+    'apigatewayv2/stage.ts': { hits: 2, reason: 'ApiId and StageName are required' },
+    'appsync/update-children.ts': {
+      hits: 4,
+      reason:
+        'GraphQLSchema / ApiKey ApiId, DataSource ApiId + Name, Resolver ApiId + TypeName + FieldName are all required',
+    },
     'dynamodb-table/table-settings.ts': {
       hits: 1,
-      reason: 'a TTL attribute rename while enabled, not a create-only key',
+      reason: 'a TTL attribute rename while enabled on both sides, not a create-only key',
     },
     'ec2/igw-eip.ts': { hits: 1, reason: 'RouteTable / NetworkAcl VpcId is required' },
-    'ec2/vpc.ts': {
-      hits: 1,
-      reason:
-        'Ipv4IpamPoolId has no readback; removing the pool also removes Ipv4NetmaskLength, which the same guard compares on every path',
-    },
     'firehose/update.ts': {
       hits: 1,
-      reason: 'a destination-type switch, not a create-only key: a removed destination block is refused before it',
+      reason:
+        'a destination-type switch between two declared blocks; a removed destination block is refused before it',
     },
+    'gamelift-game-server-group-provider.ts': {
+      hits: 1,
+      reason: 'GameServerGroupName is required',
+    },
+  };
+
+  const esc = (x: string): string => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /** Whether `cond` gates two operands on presence and then uses both again. */
+  const bothSidesOnly = (raw: string): boolean => {
+    const cond = raw.replace(/\s+/g, ' ');
+    const operand = String.raw`[\w.?'[\]]+`;
+    const gates: [RegExp, (op: string) => string][] = [
+      [new RegExp(`(${operand}) !== undefined`, 'g'), (op) => `${op} !== undefined`],
+      [
+        new RegExp(
+          String.raw`(${operand}) === undefined(?= \|\||\))|(?<=\|\| )(${operand})(?= === undefined)`,
+          'g'
+        ),
+        (op) => `${op} === undefined`,
+      ],
+      [/(?<=^\s*|&& )(\w+)(?= &&)/g, (op) => `${op} &&`],
+    ];
+    for (const [find, clause] of gates) {
+      const ops = [...new Set([...cond.matchAll(find)].map((m) => (m[1] ?? m[2])!))];
+      if (ops.length < 2) continue;
+      let rest = cond;
+      for (const op of ops) rest = rest.split(clause(op)).join(' ');
+      const used = (op: string): boolean =>
+        new RegExp(`(^|[^\\w.'])${esc(op)}($|[^\\w'])`).test(rest);
+      for (let i = 0; i < ops.length; i++) {
+        for (let j = i + 1; j < ops.length; j++) if (used(ops[i]!) && used(ops[j]!)) return true;
+      }
+    }
+    return false;
   };
 
   it('no other refusal compares only when both sides declare the key', () => {
     const refusal = String.raw`throw new (?:ResourceUpdateNotSupportedError|ProvisioningError)\(`;
-    const shapes = [
-      String.raw`if \(\s*[^()]*? !== undefined &&\s*[^()]*? !== undefined &&[^{]*?\{\s*`,
-      String.raw`if \(\s*(\w+) &&\s*(\w+) &&\s*\1 !== \2[\s\S]{0,400}?\)\s*\{\s*`,
-      String.raw`\S+ === undefined \|\|\s*\S+ === undefined\)[\s\S]{0,400}?`,
-    ].map((shape) => new RegExp(shape + refusal, 'g'));
+    const ifGuard = new RegExp(
+      String.raw`if \(((?:[^{};]|\{(?:[^{};]|\{[^{};]*\})*\})*?)\)\s*\{\s*` + refusal,
+      'g'
+    );
+    const filterGuard = new RegExp(
+      String.raw`\.filter\(\s*\(?\w+\)?\s*=>([^;]*?)\);[\s\S]{0,300}?` + refusal,
+      'g'
+    );
     const hits = Object.fromEntries(
       walk(root)
         .map((path): [string, number] => {
           const text = readFileSync(path, 'utf8');
-          const n = shapes.reduce((sum, shape) => sum + [...text.matchAll(shape)].length, 0);
+          const n = [...text.matchAll(ifGuard), ...text.matchAll(filterGuard)].filter((m) =>
+            bothSidesOnly(m[1]!)
+          ).length;
           return [relative(root, path), n];
         })
         .filter(([, n]) => n > 0)
