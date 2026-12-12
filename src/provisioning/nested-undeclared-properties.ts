@@ -25,7 +25,10 @@
  *   branch, a member resolving to `AWS::NoValue` is absent, and an object
  *   holding a `Ref` / `Fn::*` key, or an undecided `Fn::If`, is unknown and
  *   skipped.
- * - {@link CFN_ENFORCED_NESTED_UNDECLARED_TYPES} gates the check per type.
+ * - {@link CFN_ENFORCED_NESTED_UNDECLARED_TYPES} gates the check per type
+ *   (the 154 schema-fixture types, #7944 / #7949); for every registry type,
+ *   `CFN_REFUSED_CLOSED_OBJECT_MEMBERS` adds each closed path where a CREATE
+ *   change set refused an undeclared member (#8099).
  * - The snapshot only NOMINATES a member: it is refused only when the type's
  *   LIVE registry schema has the same closed object without it, the top-level
  *   rule's confirmation (a failed read, or a path the live schema leaves open
@@ -34,8 +37,12 @@
 import { safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
 import { extractClosedObjectMembers } from './closed-object-members.js';
-import { CLOSED_OBJECT_MEMBERS } from './closed-object-members.generated.js';
+import {
+  CFN_REFUSED_CLOSED_OBJECT_MEMBERS,
+  CLOSED_OBJECT_MEMBERS,
+} from './closed-object-members.generated.js';
 import { describeTypeWithThrottleRetry } from './describe-type.js';
+import { decodePathTrie } from './path-trie.js';
 import { resolvesToNoValue } from './top-level-required.js';
 import { CFN_ENFORCED_NESTED_UNDECLARED_TYPES } from './undeclared-properties-measured.js';
 import { hasOwnKey } from '../utils/own-keys.js';
@@ -64,15 +71,26 @@ function toTable(rows: Readonly<Record<string, readonly string[]>>): ClosedObjec
 
 /**
  * The checked table for a type: the snapshot's closed objects for a type in
- * {@link CFN_ENFORCED_NESTED_UNDECLARED_TYPES}, `undefined` otherwise.
+ * {@link CFN_ENFORCED_NESTED_UNDECLARED_TYPES}, then, for a path that table
+ * lacks, each closed path the registry-wide change-set measurement refused
+ * (`CFN_REFUSED_CLOSED_OBJECT_MEMBERS`, #8099); `undefined` when neither has
+ * a row.
  */
 export function enforcedClosedObjects(resourceType: string): ClosedObjectTable | undefined {
-  if (!CFN_ENFORCED_NESTED_UNDECLARED_TYPES.has(resourceType)) return undefined;
   const cached = tableCache.get(resourceType);
   if (cached) return cached;
-  const raw = CLOSED_OBJECT_MEMBERS.get(resourceType);
-  if (raw === undefined) return undefined;
-  const table = toTable(JSON.parse(raw) as Record<string, string[]>);
+  const hand = CFN_ENFORCED_NESTED_UNDECLARED_TYPES.has(resourceType)
+    ? CLOSED_OBJECT_MEMBERS.get(resourceType)
+    : undefined;
+  const measured = CFN_REFUSED_CLOSED_OBJECT_MEMBERS.get(resourceType);
+  if (hand === undefined && measured === undefined) return undefined;
+  // Entries, never `Object.assign`: a path spelled `__proto__` stays a key.
+  const handRows = (raw: string | undefined): Array<[string, readonly string[]]> =>
+    raw === undefined ? [] : Object.entries(JSON.parse(raw) as Record<string, string[]>);
+  const measuredRows = measured === undefined ? [] : decodePathTrie<readonly string[]>(measured);
+  const table: ClosedObjectTable = new Map(
+    [...measuredRows, ...handRows(hand)].map(([path, members]) => [path, new Set(members)])
+  );
   tableCache.set(resourceType, table);
   return table;
 }
