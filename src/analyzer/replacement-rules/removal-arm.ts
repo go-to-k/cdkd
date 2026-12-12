@@ -83,8 +83,8 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
     },
   ],
   // --- hand replacementProperties whose removal was measured
-  // AWS::AppSync::GraphQLApi ApiType / Visibility are not listed: CloudFormation fails the
-  // removal, so it is planned in place and the provider's update() refuses it (#8112, #8113).
+  // AWS::AppSync::GraphQLApi ApiType / Visibility are not listed: their removal is planned
+  // in place and the provider's update() refuses it (#8112, #8113).
   [
     'AWS::CertificateManager::Certificate#ValidationMethod',
     {
