@@ -63,7 +63,7 @@ const PERMISSION_PROPS = {
 function template(memory = 128): CloudFormationTemplate {
   return {
     Resources: {
-      Fn: { Type: FN_TYPE, Properties: { Runtime: 'nodejs22.x', MemorySize: memory } },
+      Fn: { Type: FN_TYPE, Properties: { Code: { ZipFile: 'x' }, Role: 'r', Runtime: 'nodejs22.x', MemorySize: memory } },
       RefParam: {
         Type: PARAM_TYPE,
         Properties: { Name: 'ref', Type: 'String', Value: { Ref: 'Fn' } },
@@ -98,7 +98,7 @@ function priorState(): StackState {
     region: REGION,
     stackName: STACK,
     resources: {
-      Fn: rec(OLD_ID, FN_TYPE, { Runtime: 'nodejs22.x', MemorySize: 128 }, []),
+      Fn: rec(OLD_ID, FN_TYPE, { Code: { ZipFile: 'x' }, Role: 'r', Runtime: 'nodejs22.x', MemorySize: 128 }, []),
       RefParam: rec('ref', PARAM_TYPE, { Name: 'ref', Type: 'String', Value: OLD_ID }, ['Fn']),
       Perm: rec('stack-Perm-OLD', PERMISSION_TYPE, PERMISSION_PROPS, ['Fn']),
     },

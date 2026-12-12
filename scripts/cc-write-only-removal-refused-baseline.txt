@@ -2,20 +2,21 @@
 # line per resource type: `<Type> <Property> <Property> ...`, types and properties sorted.
 # Checked by tests/unit/provisioning/cc-write-only-removals-population.test.ts: every write-only
 # top-level property of a Cloud Control type is a delete parameter, a measured row of
-# CC_WRITE_ONLY_REMOVALS (src/provisioning/cc-write-only-removals.ts), or a property here. A
+# CC_WRITE_ONLY_REMOVALS (src/provisioning/cc-write-only-removals.ts), a removal the top-level
+# required pre-flight decides (#8100), or a property here. A
 # measurement moves its property to that table; a row a snapshot refresh adds is added here by
 # name once it is decided that cdkd refuses its removal.
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
-AWS::ACMPCA::CertificateAuthorityActivation Certificate CertificateChain
-AWS::APIPortal::Portal EndpointConfiguration LogoUri
-AWS::APIPortal::PortalPublication ChangeToken Description
+AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
+AWS::APIPortal::Portal LogoUri
+AWS::APIPortal::PortalPublication Description
 AWS::APIPortal::ProductApiPage DisplayContent
 AWS::AmazonMQ::Broker Configuration DataReplicationPrimaryBrokerArn EngineVersion LdapServerMetadata Users
 AWS::AmazonMQ::Configuration Data
 AWS::Amplify::App AccessToken AutoBranchCreationConfig BasicAuthConfig OauthToken
 AWS::Amplify::Branch BasicAuthConfig
 AWS::Amplify::Domain CertificateSettings
-AWS::AmplifyGen3::App PreviewEnvironment ProductionEnvironment SourceConfig
+AWS::AmplifyGen3::App SourceConfig
 AWS::AmplifyGen3::Environment EnvironmentVariables
 AWS::AmplifyGen3::IntegrationConfiguration EnvironmentVariables
 AWS::AppConfig::Extension LatestVersionNumber
@@ -24,7 +25,6 @@ AWS::AppFlow::ConnectorProfile ConnectorProfileConfig KMSArn
 AWS::AppRunner::Service AutoScalingConfigurationArn
 AWS::AppStream::AppBlockBuilder AppBlockArns
 AWS::AppStream::Application AttributesToDelete
-AWS::AppStream::DirectoryConfig ServiceAccountCredentials
 AWS::AppStream::Fleet AttributesToDelete
 AWS::AppStream::Stack AttributesToDelete DeleteStorageConnectors
 AWS::AppSync::ChannelNamespace CodeS3Location
@@ -62,19 +62,16 @@ AWS::CloudFront::DistributionTenant ManagedCertificateRequest OnDomainTakeover
 AWS::CloudFront::KeyValueStore ImportSource
 AWS::CloudFront::TrustStore CaCertificatesBundleSource
 AWS::CloudWatch::Integration Credential
-AWS::CodeBuild::SourceCredential Token Username
-AWS::CodePipeline::Webhook AuthenticationConfiguration RegisterWithThirdParty TargetPipelineVersion
+AWS::CodeBuild::SourceCredential Username
+AWS::CodePipeline::Webhook RegisterWithThirdParty TargetPipelineVersion
 AWS::CodeStarNotifications::NotificationRule EventTypeId TargetAddress
-AWS::Cognito::CIMDPolicy ClientId
 AWS::Cognito::IdentityPool CognitoEvents CognitoStreams PushSync
 AWS::Cognito::ManagedLoginBranding ReturnMergedResources
-AWS::Config::ConfigRule Source
 AWS::Config::ConformancePack TemplateBody TemplateS3Uri TemplateSSMDocumentDetails
 AWS::Config::OrganizationConformancePack TemplateBody TemplateS3Uri
 AWS::Connect::Prompt S3Uri
 AWS::Connect::User Password
 AWS::Connect::Workspace Media
-AWS::CredentialBroker::CredentialProvider ProviderConfigurationInput
 AWS::CustomerProfiles::Integration FlowDefinition
 AWS::DMS::DataMigration DataMigrationIdentifier
 AWS::DMS::DataProvider DataProviderIdentifier ExactSettings
@@ -102,13 +99,13 @@ AWS::DataZone::EnvironmentActions Identifier
 AWS::DataZone::EnvironmentBlueprintConfiguration EnvironmentRolePermissionBoundary GlobalParameters ProvisioningConfigurations
 AWS::DataZone::GroupProfile GroupType
 AWS::DataZone::Project ProjectProfileVersion UserParameters
-AWS::DataZone::ProjectMembership Designation UserCreatedDesignationId
+AWS::DataZone::ProjectMembership UserCreatedDesignationId
 AWS::DataZone::ProjectProfile DomainUnitIdentifier
 AWS::DataZone::UserProfile SessionName
 AWS::Detective::MemberInvitation DisableEmailNotification Message
 AWS::DevOpsAgent::AgentSpace OperatorApp
 AWS::DevOpsAgent::Asset Files Zip
-AWS::DevOpsAgent::Association Configuration LinkedAssociationIds
+AWS::DevOpsAgent::Association LinkedAssociationIds
 AWS::DevOpsAgent::PrivateConnection Certificate
 AWS::DevOpsAgent::Service ServiceDetails
 AWS::DocDBElastic::Cluster AdminUserPassword
@@ -117,7 +114,6 @@ AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
 AWS::EC2::ClientVpnEndpoint DevicePostureOptions
 AWS::EC2::NetworkInterface PublicIpDnsHostnameTypeSpecification
 AWS::EC2::RouteServer PersistRoutesDuration
-AWS::EC2::SpotFleet SpotFleetRequestConfigData
 AWS::EC2::TransitGateway EncryptionSupport
 AWS::EC2::TransitGatewayPeeringAttachment Options
 AWS::EC2::TransitGatewayVpcAttachment AddSubnetIds RemoveSubnetIds
@@ -139,9 +135,7 @@ AWS::ElasticLoadBalancingProxy::Proxy ConfigurationArchive ConfigurationFile
 AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3ObjectVersion
 AWS::Elasticsearch::Domain AdvancedSecurityOptions
 AWS::ElementalInference::Dictionary Entries
-AWS::EntityResolution::IdMappingWorkflow IdMappingTechniques
 AWS::Events::EventBusPolicy Action Condition Principal
-AWS::EventsV2::EventSource Configuration
 AWS::EventsV2::Subscriber ResumePosition
 AWS::FSx::StorageVirtualMachine ActiveDirectoryConfiguration SvmAdminPassword
 AWS::FSx::Volume OntapConfiguration OpenZFSConfiguration
@@ -169,22 +163,18 @@ AWS::IoTFleetWise::DecoderManifest DefaultForUnmappedSignals
 AWS::IoTFleetWise::Vehicle AssociationBehavior
 AWS::IoTSiteWise::AssetModel AssetModelCompositeModels AssetModelProperties
 AWS::IoTWireless::PartnerAccount Sidewalk SidewalkUpdate
-AWS::IoTWireless::WirelessDeviceImportTask Sidewalk
 AWS::Kendra::FeaturedResultsSet FeaturedDocuments
 AWS::KinesisAnalyticsV2::Application RunConfiguration
 AWS::LakeFormation::DataLakeSettings MutationType
-AWS::LakeFormation::Resource UseServiceLinkedRole
 AWS::LaunchWizard::Deployment Specifications
 AWS::Lex::Bot AutoBuildBotLocales BotFileS3Location BotLocales BotMembers Replication TestBotAliasSettings TestBotAliasTags
-AWS::Lex::BotVersion BotVersionLocaleSpecification
 AWS::LicenseManager::Grant AllowedOperations Principals Status
 AWS::Lightsail::Database MasterUserPassword RelationalDatabaseParameters RotateMasterUserPassword
 AWS::Lightsail::Instance UserData
 AWS::Location::APIKey ForceUpdate NoExpiry
 AWS::Logs::LogAnomalyDetector AccountId
 AWS::M2::Application Definition
-AWS::MSK::Cluster BrokerNodeGroupInfo ZookeeperAccess
-AWS::MSK::Configuration ServerProperties
+AWS::MSK::Cluster ZookeeperAccess
 AWS::MSK::Topic Configs
 AWS::MWAA::Environment WorkerReplacementStrategy
 AWS::ManagedBlockchain::Accessor Tags
@@ -206,19 +196,16 @@ AWS::NetworkManager::VpcAttachment NatGatewayRules RoutingPolicyLabel
 AWS::ODB::OdbNetwork CrossRegionS3RestoreSources KmsAccess KmsPolicyDocument S3Access S3PolicyDocument StsAccess StsPolicyDocument ZeroEtlAccess
 AWS::ODB::OdbPeeringConnection AdditionalPeerNetworkCidrs
 AWS::OSIS::Pipeline VpcOptions
-AWS::ObservabilityAdmin::OrganizationTelemetryRule Rule
-AWS::ObservabilityAdmin::TelemetryRule Rule
 AWS::Omics::Workflow readmeMarkdown
 AWS::Omics::WorkflowVersion readmeMarkdown
 AWS::OpenSearchServerless::Index Settings
 AWS::OpenSearchService::Domain AcceptedWarnings AdvancedSecurityOptions
 AWS::Organizations::Account RoleName
 AWS::PCAConnectorAD::Template ReenrollAllCertificateHolders
-AWS::PCAConnectorAD::TemplateGroupAccessControlEntry AccessRights GroupDisplayName
 AWS::Panorama::PackageVersion UpdatedLatestPatchVersion
 AWS::PaymentCryptography::Key ReplicationRegions
 AWS::QBusiness::Application IdentityCenterInstanceArn
-AWS::QuickSight::ActionConnector AuthenticationConfig VpcConnectionArn
+AWS::QuickSight::ActionConnector VpcConnectionArn
 AWS::QuickSight::Agent CustomPromptInput
 AWS::QuickSight::Analysis Definition FolderArns Parameters SourceEntity Status ValidationStrategy
 AWS::QuickSight::Assignment Identities
@@ -240,8 +227,8 @@ AWS::RedshiftServerless::ExpressConfiguration LoggingConfiguration
 AWS::RedshiftServerless::Namespace ManageAdminPassword RedshiftIdcApplicationArn
 AWS::RedshiftServerless::Workgroup ConfigParameters RecoveryPointId SecurityGroupIds SnapshotArn SnapshotName SnapshotOwnerAccount SubnetIds
 AWS::RefactorSpaces::Route DefaultRoute UriPathRoute
-AWS::RoboMaker::RobotApplication RobotSoftwareSuite Sources
-AWS::RoboMaker::SimulationApplication RenderingEngine RobotSoftwareSuite SimulationSoftwareSuite Sources
+AWS::RoboMaker::RobotApplication Sources
+AWS::RoboMaker::SimulationApplication RenderingEngine Sources
 AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
 AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
@@ -262,11 +249,10 @@ AWS::SageMaker::Space SpaceSettings
 AWS::SageMaker::Workforce OidcConfig
 AWS::SecretsManager::ResourcePolicy BlockPublicPolicy
 AWS::SecretsManager::RotationSchedule HostedRotationLambda
-AWS::SecurityAgent::Pentest Assets CiCdConfiguration ReportDestination ReportFilters
+AWS::SecurityAgent::Pentest CiCdConfiguration ReportDestination ReportFilters
 AWS::SecurityAgent::PrivateConnection Certificate
 AWS::SecurityHub::Hub EnableDefaultStandards
 AWS::SecurityLake::DataLake MetaStoreManagerRoleArn
-AWS::SecurityLake::SubscriberNotification NotificationConfiguration
 AWS::ServerlessRepo::Application ReadmeBody
 AWS::ServiceCatalog::CloudFormationProduct AcceptLanguage ReplaceProvisioningArtifacts
 AWS::ServiceCatalog::LaunchNotificationConstraint AcceptLanguage

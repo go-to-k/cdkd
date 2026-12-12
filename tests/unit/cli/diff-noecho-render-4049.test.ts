@@ -749,7 +749,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     recordLogOnlyValue(inherited, NOECHO);
     const { backend } = backendOf();
     const state: StackState = {
-      ...st({ A: res({ Value: 'x' }) }),
+      ...st({ A: res({ Type: 'String', Value: 'x' }) }),
       orphans: [
         {
           logicalId: 'Keep',
@@ -760,7 +760,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     };
     const result = await computeStackDiff(
       state,
-      noEchoTemplate({ Value: 'x' }),
+      noEchoTemplate({ Type: 'String', Value: 'x' }),
       'us-east-1',
       'S',
       backend,
@@ -782,7 +782,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     const { backend } = backendOf();
     const split = `${NOECHO.slice(0, 6)}\u0007${NOECHO.slice(6)}`;
     const state: StackState = {
-      ...st({ A: res({ Value: 'x' }) }),
+      ...st({ A: res({ Type: 'String', Value: 'x' }) }),
       orphans: [
         {
           logicalId: 'Keep',
@@ -804,7 +804,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     };
     const result = await computeStackDiff(
       state,
-      noEchoTemplate({ Value: 'x' }),
+      noEchoTemplate({ Type: 'String', Value: 'x' }),
       'us-east-1',
       'S',
       backend,
@@ -832,7 +832,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     recordLogOnlyValue(inherited, secret);
     const { backend } = backendOf();
     const state: StackState = {
-      ...st({ A: res({ Value: 'x' }) }),
+      ...st({ A: res({ Type: 'String', Value: 'x' }) }),
       orphans: [
         {
           logicalId: 'Keep',
@@ -843,7 +843,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     };
     const result = await computeStackDiff(
       state,
-      noEchoTemplate({ Value: 'x' }),
+      noEchoTemplate({ Type: 'String', Value: 'x' }),
       'us-east-1',
       'S',
       backend,
@@ -883,7 +883,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     recordLogOnlyValue(inherited, secret);
     const { backend } = backendOf();
     const state: StackState = {
-      ...st({ A: res({ Value: 'x' }) }),
+      ...st({ A: res({ Type: 'String', Value: 'x' }) }),
       orphans: [
         {
           logicalId: 'Keep',
@@ -894,7 +894,7 @@ describe('review round: arms the first cases left open (#4049)', () => {
     };
     const result = await computeStackDiff(
       state,
-      noEchoTemplate({ Value: 'x' }),
+      noEchoTemplate({ Type: 'String', Value: 'x' }),
       'us-east-1',
       'S',
       backend,

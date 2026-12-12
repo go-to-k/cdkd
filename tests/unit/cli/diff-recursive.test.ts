@@ -1851,14 +1851,14 @@ describe('buildDiffTree (recursive nested-stack diff)', () => {
         JSON.stringify({
           Resources: {
             ChildRes: { Type: NESTED, Metadata: { 'aws:asset:path': 'grand.json' }, Properties: {} },
-            NewRes: { Type: 'AWS::SSM::Parameter', Properties: { Value: 'n' } },
+            NewRes: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'n' } },
           },
         })
       );
       const parentTemplate: CloudFormationTemplate = {
         Conditions: { Gate: { 'Fn::Equals': equals } },
         Resources: {
-          ParentRes: { Type: 'AWS::SSM::Parameter', Properties: { Value: 'p1' } },
+          ParentRes: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'p1' } },
           Child: {
             Type: NESTED,
             Condition: 'Gate',
@@ -1871,14 +1871,14 @@ describe('buildDiffTree (recursive nested-stack diff)', () => {
         deployed
           ? {
               Parent: st('Parent', {
-                ParentRes: res('AWS::SSM::Parameter', { Value: 'p1' }),
+                ParentRes: res('AWS::SSM::Parameter', { Type: 'String', Value: 'p1' }),
                 Child: res(NESTED, {}),
               }),
               'Parent~Child': st('Parent~Child', {
-                ChildRes: res('AWS::SSM::Parameter', { Value: 'c1' }),
+                ChildRes: res('AWS::SSM::Parameter', { Type: 'String', Value: 'c1' }),
               }),
             }
-          : { Parent: st('Parent', { ParentRes: res('AWS::SSM::Parameter', { Value: 'p1' }) }) }
+          : { Parent: st('Parent', { ParentRes: res('AWS::SSM::Parameter', { Type: 'String', Value: 'p1' }) }) }
       );
       return buildDiffTree({
         stackName: 'Parent',
@@ -4388,7 +4388,9 @@ describe('rollback-orphan adoption preview (go-to-k/cdkd#2943)', () => {
     state: { ...res(ROLE, { Path: '/svc/' }), physicalId },
   });
   const declaring: CloudFormationTemplate = {
-    Resources: { KeptRole: { Type: ROLE, Properties: { Path: '/svc/' } } },
+    Resources: {
+      KeptRole: { Type: ROLE, Properties: { AssumeRolePolicyDocument: {}, Path: '/svc/' } },
+    },
   };
   const stateWithRecord = (): StackState =>
     ({ ...st('S', {}), orphans: [orphanRecord()] }) as StackState;
@@ -5333,7 +5335,7 @@ describe('buildDiffTree - a changed custom-resource ServiceToken (go-to-k/cdkd#4
   const OLD = 'arn:aws:lambda:us-east-1:123456789012:function:old-handler';
   const NEW = 'arn:aws:lambda:us-east-1:123456789012:function:new-handler';
   const fn = (name: string): ResourceState => ({
-    ...res('AWS::Lambda::Function', { FunctionName: name, Role: 'r' }),
+    ...res('AWS::Lambda::Function', { Code: {}, FunctionName: name, Role: 'r' }),
     physicalId: name,
     attributes: { Arn: `arn:aws:lambda:us-east-1:123456789012:function:${name}` },
   });
@@ -5352,7 +5354,7 @@ describe('buildDiffTree - a changed custom-resource ServiceToken (go-to-k/cdkd#4
   const crTemplate = (token: unknown, seed = 'a', functionName?: string): CloudFormationTemplate => ({
     Resources: {
       ...(functionName !== undefined && {
-        Fn: { Type: 'AWS::Lambda::Function', Properties: { FunctionName: functionName, Role: 'r' } },
+        Fn: { Type: 'AWS::Lambda::Function', Properties: { Code: {}, FunctionName: functionName, Role: 'r' } },
       }),
       Cr: { Type: 'Custom::Thing', Properties: { ServiceToken: token, Seed: seed } },
     },
