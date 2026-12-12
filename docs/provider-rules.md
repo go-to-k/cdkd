@@ -821,6 +821,7 @@ guard its delete uses (issue
 | Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares; a rollback that moves it points that record at the association id AWS minted ([#7395](https://github.com/go-to-k/cdkd/issues/7395)) |
 | Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
 | Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
+| Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot section](_generated/held-key-creates.md) classifies every Cloud Control `Association` / `Attachment` type with a composite identifier ([#8076](https://github.com/go-to-k/cdkd/issues/8076)) |
 
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the
@@ -2099,24 +2100,36 @@ Checklist when writing or reviewing an `update()`:
   the shape the way CFn does? For a PRESENT block missing a required member,
   the answer is the pre-flight in `src/provisioning/nested-required.ts`, which
   reads the fixtures' per-PATH `nestedRequired` section (inline nested objects
-  included) and refuses only for its measured `CFN_ENFORCED_TYPES`, or the
+  included) and refuses for its measured `CFN_ENFORCED_TYPES`, or the
   single measured paths of `CFN_ENFORCED_PATHS` where CloudFormation enforces
-  some paths of a type and not others (issue #7908). A struct the schema
+  some paths of a type and not others (issue #7908); and, for every registry
+  type, the members a CREATE change set named as missing per path
+  (`CFN_REFUSED_NESTED_REQUIRED`, from `tests/fixtures/cfn-registry-nested-required.json`
+  and `tests/fixtures/cfn-nested-required-measured.json`, issue #8099). A struct the schema
   reaches only through a combinator arm, or under a definition no property
   reaches, is captured into the `combinatorNestedRequired` /
   `orphanNestedRequired` sections and refused only at the paths measured in
   `CFN_ENFORCED_COMBINATOR_PATHS` / `CFN_ENFORCED_ORPHAN_PATHS`, whatever the
   type's whole-type measurement (issues #7950, #7953). A
   MISSING top-level required property is refused the same way by
-  `src/provisioning/top-level-required.ts` (issue #7571), from each fixture's
-  `definitionRequired['#top']` list, for its own measured
-  `CFN_ENFORCED_TOP_LEVEL_TYPES`; a top-level key the type does NOT have, by
-  `src/provisioning/undeclared-properties.ts` (issue #7573), which confirms
-  each hit against the live `DescribeType` schema before refusing; a NESTED
+  `src/provisioning/top-level-required.ts` (issues #7571, #8082), from every
+  registry type's top-level `required` list
+  (`tests/fixtures/cfn-registry-top-level-required.json`, not only the
+  fixtures), for the properties a CREATE change set measured CloudFormation
+  to refuse (`tests/fixtures/cfn-top-level-required-measured.json`), plus the
+  whole list of the types measured to refuse at execution
+  (`EXECUTION_ENFORCED_TOP_LEVEL_TYPES`); a top-level key the type does NOT have, by
+  `src/provisioning/undeclared-properties.ts` (issue #7573), from every
+  registry type's property list, for the hand-measured
+  `CFN_ENFORCED_UNDECLARED_TYPES` and the types a CREATE change set measured
+  refusing one (`CFN_REFUSED_UNDECLARED_TYPES`, issue #8099), confirming each
+  hit against the live `DescribeType` schema before refusing; a NESTED
   member a closed schema object (fixed member list, never a map or free-form
   object) does not have, by `src/provisioning/nested-undeclared-properties.ts`
-  (issue #7944), from each fixture's `closedObjectMembers` section, for its
-  measured `CFN_ENFORCED_NESTED_UNDECLARED_TYPES`, confirmed the same way. A provider
+  (issue #7944), from each fixture's `closedObjectMembers` section for its
+  measured `CFN_ENFORCED_NESTED_UNDECLARED_TYPES`, and for every registry type
+  at the closed paths a change set measured refusing one
+  (`CFN_REFUSED_CLOSED_OBJECT_MEMBERS`, issue #8099), confirmed the same way. A provider
   writing a property the schema lacks fails `undeclared-properties.test.ts`
   until CloudFormation's verdict on it is measured.
   Answering the second question no longer needs a live `describe-type`: since

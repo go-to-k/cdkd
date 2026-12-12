@@ -387,7 +387,7 @@ export function createOnlyChangeRequiresReplacement(
  * expected, `*` wildcard segments) report unresolved, which the caller
  * treats conservatively.
  */
-function valueAtPath(
+export function valueAtPath(
   value: unknown,
   segments: readonly string[]
 ): { resolved: boolean; value?: unknown } {

@@ -45,7 +45,7 @@
               (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-single.ts:259); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:374,
-              replay-retry.ts:470, budget replay-retry.ts:430)     RbDelBudget
+              replay-retry.ts:474, budget replay-retry.ts:434)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
      destroy  delete F, C, P (delete-resource.ts:385 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)
@@ -67,7 +67,7 @@
                       delete one call                       DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
-                      copy; then C updated (update-in-place.ts:427) UpdBudget
+                      copy; then C updated (update-in-place.ts:428) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
                       (replay-reverse-replacement/recreate.ts pre :301,
                       preR :314, delete-new-first :333 via

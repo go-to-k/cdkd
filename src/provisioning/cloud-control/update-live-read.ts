@@ -1,0 +1,104 @@
+/**
+ * The live Cloud Control model a CC update's patch builder reads
+ * (go-to-k/cdkd#8073).
+ *
+ * Several patch corrections complete or prune the generated patch from the
+ * model Cloud Control will apply it to: the nested read-only / create-only
+ * carry (go-to-k/cdkd#6294, #6553), the read-back exclusive keys
+ * (go-to-k/cdkd#6818, #8046), the read-back empty / default removals. The read
+ * used to be best-effort with every failure swallowed at debug level, so a
+ * throttled `GetResource` (the account's rate spent by a parallel deploy) sent
+ * the patch UNcompleted: an `AWS::Lightsail::Instance` whose `Hardware` op
+ * lacked the live read-only `CpuCount` / `RamSizeInGb` was refused
+ * (`readOnlyProperties [/properties/Hardware/CpuCount, ...] cannot be
+ * updated`) where CloudFormation applies the same change. Measured: the
+ * refused deploy made no successful `GetResource` before its `UpdateResource`
+ * while the account's `GetResource` calls were throttled 11-21 per second.
+ *
+ * So the read retries throttle-shaped failures, and a correction that NEEDS
+ * the model (it is completing an op Cloud Control refuses without it) refuses
+ * the update before anything is sent when the read is STILL throttled, naming
+ * the cause, instead of sending a patch Cloud Control refuses with a message
+ * that points at the template. Any other failed read (a missing resource, a
+ * refused `GetResource`, no model) keeps the earlier behaviour, which
+ * the #6294 tests pin: the patch goes as the generator wrote it, since that
+ * failure will not clear on a re-run and AWS may not hold the member.
+ *
+ * The read-back empty-key / default removals (#6569, #6676, #7237) and the
+ * RDS option-group pruning (#7238) stay on the best-effort `read`: they read
+ * on every update of a listed type, needed or not, so refusing there would
+ * fail updates that never needed the correction; the #7799 empty-key retry
+ * re-reads after a refusal.
+ */
+
+import { ProvisioningError } from '../../utils/error-handler.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import type { CloudControlProvider } from '../cloud-control-provider.js';
+import type { IdLogSink } from './id-log.js';
+import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
+
+export interface UpdateLiveModel {
+  /** The model, read once and shared; `undefined` when it could not be read. */
+  read(): Promise<Record<string, unknown> | undefined>;
+  /**
+   * The model for a correction that cannot be made without it: throws a
+   * {@link ProvisioningError} naming `purpose` when the read was still
+   * throttled after its retries, so no incomplete patch is sent.
+   */
+  readRequired(purpose: string): Promise<Record<string, unknown> | undefined>;
+  /** Forget the shared read: something was written to AWS since. */
+  invalidate(): void;
+}
+
+export function updateLiveModel(
+  readOutcome: () => Promise<CcModelReadOutcome>,
+  ids: { logicalId: string; physicalId: string; resourceType: string }
+): UpdateLiveModel {
+  let pending: Promise<CcModelReadOutcome> | undefined;
+  const outcome = (): Promise<CcModelReadOutcome> => (pending ??= readOutcome());
+  return {
+    read: async () => {
+      const result = await outcome();
+      return 'model' in result ? result.model : undefined;
+    },
+    readRequired: async (purpose) => {
+      const result = await outcome();
+      if ('model' in result) return result.model;
+      if (!result.transient) return undefined;
+      throw new ProvisioningError(
+        safeMsg`Failed to update resource ${ids.logicalId}: cdkd could not read the current ` +
+          safeMsg`${ids.resourceType} model from Cloud Control (${result.failure}, still ` +
+          safeMsg`throttled after retries), and the update needs it to ${purpose}. Without it ` +
+          `Cloud Control refuses the patch, so nothing was sent to Cloud Control. ` +
+          `Re-run the deploy once fewer Cloud Control calls run in this account and region ` +
+          `(go-to-k/cdkd#8073).`,
+        ids.resourceType,
+        ids.logicalId,
+        ids.physicalId
+      );
+    },
+    invalidate: () => {
+      pending = undefined;
+    },
+  };
+}
+
+/** {@link updateLiveModel} over `provider`'s throttle-retrying `GetResource`. */
+export function updateLiveModelOf(
+  provider: CloudControlProvider,
+  ids: { logicalId: string; physicalId: string; resourceType: string },
+  log: IdLogSink
+): UpdateLiveModel {
+  return updateLiveModel(
+    () =>
+      readCcResourceModelOutcome.call(provider, ids.resourceType, ids.physicalId, log, {
+        retryThrottles: true,
+      }),
+    ids
+  );
+}
+
+/** The purpose line of a carry read: the paths the op must hold, by name. */
+export function carryPurpose(gaps: ReadonlyArray<readonly string[]>): string {
+  return `carry ${gaps.map((gap) => gap.join('.')).join(', ')} into the op rewriting the object that holds ${gaps.length === 1 ? 'it' : 'them'}`;
+}

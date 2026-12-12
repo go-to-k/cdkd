@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  CREATE_VERBS_FILE,
   IDENTIFIERS_FILE,
   MAPPING_TABLES,
   MIN_REF_DIVERGENT_TYPES,
@@ -9,7 +10,9 @@ import {
   REF_SEGMENT_DISPOSITIONS,
   SDK_COMPOUND_ID_TYPES,
   buildReport,
+  buildCreateVerbSnapshot,
   buildSnapshot,
+  createHandlerVerbs,
   findGaps,
   loadRefDivergentTypes,
   loadReport,
@@ -17,8 +20,10 @@ import {
   orderedPrimaryIdentifier,
   parseMappedTypes,
   refDivergentTypesOf,
+  serializeCreateVerbSnapshot,
   serializeSnapshot,
   tableEntriesOf,
+  type CreateVerbSnapshot,
   type IdentifierSnapshot,
 } from '../../../scripts/gen-ref-segment-coverage.ts';
 
@@ -309,5 +314,49 @@ describe('gen-ref-segment-coverage: snapshot capture', () => {
   it('the committed snapshot round-trips through the serializer byte for byte', () => {
     const text = readFileSync(IDENTIFIERS_FILE, 'utf8');
     expect(serializeSnapshot(JSON.parse(text) as IdentifierSnapshot)).toBe(text);
+  });
+
+  it('captures each create handler verb, read-only ones dropped (#8105)', () => {
+    const schema = (permissions: unknown): string => JSON.stringify({ handlers: { create: { permissions } } });
+    expect(
+      createHandlerVerbs(
+        schema([
+          'cognito-identity:SetIdentityPoolRoles',
+          'iam:PassRole',
+          'cognito-identity:GetIdentityPoolRoles',
+          'cognito-identity:TagResource',
+          'ec2:CreateTags',
+          's3:PutBucketTagging',
+          'rds:AddTagsToResource',
+          'servicecatalog:CreateTagOption',
+        ])
+      )
+    ).toEqual(['cognito-identity:Set', 'iam:Pass', 'servicecatalog:Create']);
+    // HTTP-verb actions keep their case; a lowercase action is capitalised; a wildcard is no verb.
+    expect(createHandlerVerbs(schema(['apigateway:POST', 'apigateway:GET', 'codestar-notifications:createNotificationRule', 's3:*', 'Bare']))).toEqual([
+      'apigateway:POST',
+      'codestar-notifications:Create',
+    ]);
+    expect(createHandlerVerbs(JSON.stringify({ handlers: {} }))).toBeUndefined();
+    const snap = buildCreateVerbSnapshot(
+      { tier1: ['AWS::X::Y'], tier2: ['AWS::X::Z', 'AWS::X::Gone'] },
+      new Map([
+        ['aws-x-y.json', schema(['x:PutThing'])],
+        ['aws-x-z.json', JSON.stringify({})],
+      ]),
+      (t) => t.toLowerCase().replace(/::/g, '-') + '.json',
+      '2026-12-12'
+    );
+    expect(snap.createVerbs).toEqual({ 'AWS::X::Y': ['x:Put'] });
+    expect(JSON.parse(serializeCreateVerbSnapshot(snap))).toEqual(snap);
+  });
+
+  it('the committed create-verb capture round-trips byte for byte and covers the identifier snapshot (#8105)', () => {
+    const text = readFileSync(CREATE_VERBS_FILE, 'utf8');
+    const snap = JSON.parse(text) as CreateVerbSnapshot;
+    expect(serializeCreateVerbSnapshot(snap)).toBe(text);
+    // A literal floor, and the capture names nearly every type the identifier snapshot does.
+    expect(Object.keys(snap.createVerbs).length).toBeGreaterThanOrEqual(1800);
+    expect(snap.createVerbs['AWS::EC2::VPCDHCPOptionsAssociation']).toEqual(['ec2:Associate']);
   });
 });

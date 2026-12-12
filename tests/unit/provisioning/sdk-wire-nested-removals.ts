@@ -62,7 +62,7 @@ type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBER
 export const MAX_NESTED_UNMEASURED = 7;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 170;
+export const MAX_NESTED_REQUIRED_ONLY = 174;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -442,6 +442,13 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::Cognito::UserPool': {
     'AccountRecoverySetting': '#7683',
     'AccountRecoverySetting.RecoveryMechanisms.*': '#7683',
+    // #8109: CloudFormation resets a level dropped from a kept block to its
+    // default name, as UpdateUserPool does for a level the block omits.
+    'AcrConfiguration': '#8109',
+    'AcrConfiguration.Level1': REQUIRED_MEMBERS_ONLY,
+    'AcrConfiguration.Level2': REQUIRED_MEMBERS_ONLY,
+    'AcrConfiguration.Level3': REQUIRED_MEMBERS_ONLY,
+    'AcrConfiguration.Level4': REQUIRED_MEMBERS_ONLY,
     'AdminCreateUserConfig': '#7683',
     'AdminCreateUserConfig.InviteMessageTemplate': '#7683',
     'DcrConfiguration': '#7683',

@@ -8,7 +8,10 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { extractPropertyShapes, extractPropertyTypes } from '../../../scripts/refresh-cfn-schemas.mjs';
-import { collectPropertyShapes } from '../../../scripts/gen-property-shape.ts';
+import {
+  collectPropertyShapes,
+  collectRefusedPropertyShapes,
+} from '../../../scripts/gen-property-shape.ts';
 
 // Every case but the legacy one declares `handlers`: a handler-less schema yields nothing.
 const shapes = (schema: Record<string, unknown>) =>
@@ -369,5 +372,37 @@ describe('collectPropertyShapes', () => {
 
   it('is deterministic: the input order does not change the output', () => {
     expect(collectPropertyShapes([...fixtures].reverse())).toEqual(collectPropertyShapes(fixtures));
+  });
+});
+
+describe('collectRefusedPropertyShapes (#8099)', () => {
+  it('ships a refusing type\'s whole snapshot table, unless fixture-backed or the probe went stale', () => {
+    const snapshot = {
+      types: {
+        'AWS::Z::T': { Tags: 'array', 'Tags[]': 'object', Odd: 'string' },
+        'AWS::F::T': { Tags: 'array' },
+        'AWS::S::T': { Cfg: 'array' },
+        'AWS::A::T': { Cfg: 'object' },
+      },
+    };
+    const measured = {
+      types: {
+        'AWS::Z::T': { path: 'Tags', expected: 'array', refused: true },
+        'AWS::F::T': { path: 'Tags', expected: 'array', refused: true },
+        // The schema changed the probed kind since: never gated.
+        'AWS::S::T': { path: 'Cfg', expected: 'object', refused: true },
+        'AWS::A::T': { path: 'Cfg', expected: 'object', refused: false },
+        'AWS::U::T': { unrecognized: true },
+      },
+    };
+    expect(collectRefusedPropertyShapes(measured, snapshot, new Set(['AWS::F::T']))).toEqual([
+      [
+        'AWS::Z::T',
+        [
+          ['Tags', 'array'],
+          ['Tags[]', 'object'],
+        ],
+      ],
+    ]);
   });
 });

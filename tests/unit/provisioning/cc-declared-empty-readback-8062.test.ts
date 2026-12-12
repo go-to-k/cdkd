@@ -165,12 +165,20 @@ async function outcome(args: {
   if (args.second) send.mockRejectedValueOnce(args.second);
   else send.mockResolvedValueOnce('ok');
   const live = args.live;
+  // The pre-send read (go-to-k/cdkd#8078) fails, as under a throttled
+  // GetResource, so the refusal and its retry decision are what run here.
+  let reads = 0;
   try {
     await sendWithEmptyKeyRetry({
       patch: args.patch ?? PATCH,
       desired: args.desired,
       send,
-      readLiveModel: () => (live instanceof Error ? Promise.reject(live) : Promise.resolve(live)),
+      readLiveModel: () =>
+        reads++ === 0
+          ? Promise.resolve(undefined)
+          : live instanceof Error
+            ? Promise.reject(live)
+            : Promise.resolve(live),
       onRetry: vi.fn(),
     });
     return { thrown: undefined, sends: send.mock.calls.length };

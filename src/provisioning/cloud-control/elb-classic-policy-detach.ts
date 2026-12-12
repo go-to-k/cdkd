@@ -1,7 +1,13 @@
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import type { ProgressEvent } from '@aws-sdk/client-cloudcontrol';
+import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
+import {
+  switchLakeFormationOffServiceLinkedRole,
+  type LakeFormationRoleSwitchInput,
+} from './lakeformation-role-switch.js';
 
 /**
  * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
@@ -460,4 +466,19 @@ export async function detachDroppedClassicElbPolicies(
   } finally {
     client.destroy();
   }
+}
+
+/**
+ * The type-specific steps `update()` runs just before it sends the Cloud
+ * Control update, in order: this module's detach (go-to-k/cdkd#8080), then the
+ * Lake Formation re-registration (go-to-k/cdkd#7121), whose create's event,
+ * when it ran, takes the update's place. One call site keeps `update.ts`
+ * within its size cap.
+ */
+export async function runPreUpdateSteps(
+  provider: CloudControlProvider,
+  input: LakeFormationRoleSwitchInput & { desiredFromAwsReadback?: boolean | undefined }
+): Promise<ProgressEvent | undefined> {
+  await detachDroppedClassicElbPolicies(provider, input);
+  return switchLakeFormationOffServiceLinkedRole(provider, input);
 }

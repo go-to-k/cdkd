@@ -159,6 +159,24 @@ export function unsettledItemsField(
 }
 
 /**
+ * go-to-k/cdkd#8098: `names` plus the names an `update()` result reports it
+ * sent without seeing them applied (`ResourceUpdateResult.leftUnsettled`),
+ * sorted and deduplicated. A replacement's result names none: its record
+ * describes a new resource. Every writer that records an update result
+ * passes it through here, so a rollback and the next deploy send them again.
+ */
+export function withLeftUnsettled(
+  names: readonly string[],
+  result: { wasReplaced?: boolean; leftUnsettled?: readonly string[] } | undefined
+): string[] {
+  const left =
+    result === undefined || result.wasReplaced === true || !Array.isArray(result.leftUnsettled)
+      ? []
+      : result.leftUnsettled.filter((name) => typeof name === 'string' && name !== '');
+  return [...new Set([...names, ...left])].sort();
+}
+
+/**
  * The `UpdateContext.unsettledProperties` a rollback revert hands `update()`
  * (go-to-k/cdkd#5380): the union of what the records name, spread as nothing
  * when there is none. The revert's record clears the field, so a key it names

@@ -154,6 +154,15 @@ describe('waitForAutoScalingPolicySettled (#7132)', () => {
     expect(lists()).toBe(SCALING_POLICY_STALE_READ_GRACE_POLLS + 1);
   });
 
+  it('names the StateChangeReason code when EMR gives no message (go-to-k/cdkd#8094)', async () => {
+    route({ ListInstanceGroupsCommand: listing('FAILED', '') });
+    const err = await wait().catch((e: unknown) => e as Error);
+    expect((err as Error).message).toContain(
+      'settled as FAILED, expected ATTACHED. code:PROVISION_FAILURE (AWS returned no message).'
+    );
+    expect(isMarkedNonRetryable(err)).toBe(true);
+  });
+
   it('fails when no policy ever appears', async () => {
     route({ ListInstanceGroupsCommand: listing(undefined) });
     await expect(wait()).rejects.toThrow('settled as no policy, expected ATTACHED');

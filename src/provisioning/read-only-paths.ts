@@ -21,6 +21,13 @@ export interface ReadOnlyPathSets {
    * `.`, a `[]` suffix, an empty segment), is left out.
    */
   readonly paths: readonly string[];
+  /**
+   * The pointers {@link paths} leaves out for passing through an array, as
+   * segment arrays with `*` for "every element" (`['FirewallRules', '*',
+   * 'Status']`, go-to-k/cdkd#8077). A pointer ending at `*` (the element
+   * itself) or with a segment no dotted path can spell is left out here too.
+   */
+  readonly elementPaths: ReadonlyArray<readonly string[]>;
 }
 
 /**
@@ -48,22 +55,24 @@ export function readOnlyPathsFromSegments(
 ): ReadOnlyPathSets {
   const topLevel = new Set<string>();
   const paths: string[] = [];
+  const elementPaths: (readonly string[])[] = [];
   for (const segments of segmentsList) {
     const head = segments[0];
     if (head === undefined || head === '') continue;
     topLevel.add(head);
     // A `[]` suffix is the drift matcher's leaf-only marker, so a key spelled
     // with one is left out too.
-    if (
-      segments.every(
-        (segment) =>
-          segment !== '' && segment !== '*' && !segment.includes('.') && !segment.endsWith('[]')
-      )
-    ) {
+    const spellable = segments.every(
+      (segment) => segment !== '' && !segment.includes('.') && !segment.endsWith('[]')
+    );
+    if (!spellable) continue;
+    if (!segments.includes('*')) {
       paths.push(segments.join('.'));
+    } else if (segments[segments.length - 1] !== '*') {
+      elementPaths.push([...segments]);
     }
   }
-  return { topLevel, paths };
+  return { topLevel, paths, elementPaths };
 }
 
 /** Unescape an RFC 6901 JSON Pointer segment (`~1` -> `/`, `~0` -> `~`). */

@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **236**
-- clean: **172**
-- refuses: **22**
+- clean: **171**
+- refuses: **23**
 - no-mutable-property: **42**
 - not-measured: **0**
 
@@ -95,7 +95,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::BedrockAgentCore::PolicyEngine | clean | Description (UpdatePolicyEngine) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::RuntimeEndpoint | clean | Description (UpdateAgentRuntimeEndpoint) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::WorkloadIdentity | clean | AllowedResourceOauth2ReturnUrls (UpdateWorkloadIdentity) |  | #7213 | 2026-11-29 |  |
-| AWS::Cassandra::Table | clean | DefaultTimeToLive, PointInTimeRecoveryEnabled (UpdateTable): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::Cassandra::Table | refuses | BillingMode removed, PROVISIONED 5/5 -> on-demand (UpdateTable) | `cc-read-back-default-paths` | #8078 | 2026-12-12 | read-back WarmThroughput {5, 5} computed from the provisioned BillingMode the template omits; UpdateTable refuses it beside on-demand ("WarmThroughput ReadUnitsPerSecond cannot be less than on-demand default (12000)"), measured twice in #8040 batch 2; CloudFormation completes. DefaultTimeToLive / PointInTimeRecoveryEnabled updates and their drift --revert were measured clean (#7798, 2026-12-06) |
 | AWS::Chatbot::SlackChannelConfiguration | clean | LoggingLevel (UpdateSlackChannelConfiguration) |  | #7213 | 2026-11-29 |  |
 | AWS::CloudFront::CachePolicy | clean | Comment (deploy) and DefaultTTL / HeadersConfig (drift --revert) (UpdateCachePolicy) |  | #7212 | 2026-11-28 |  |
 | AWS::CloudFront::Function | clean | FunctionConfig.Comment (UpdateFunction + PublishFunction) |  | #6676 | 2026-11-20 |  |

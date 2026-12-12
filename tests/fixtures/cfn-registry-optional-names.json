@@ -1,0 +1,5384 @@
+{
+ "_about": [
+  "Every resource type in AWS's public CloudFormation registry schema bundle",
+  "(https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip, captured 2026-12-12)",
+  "with a top-level, optional (not `required`), writable (not `readOnlyProperties`), string",
+  "property named *Name / *Identifier / *Id (no $ref): every name a Cloud Control handler may",
+  "generate itself when the template leaves it out, plus the references that share the suffix.",
+  "pattern / maxLength are the schema's; letterFirstBySchema marks a pattern starting with a",
+  "letter class, or a description requiring a letter first. Read by",
+  "tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts (go-to-k/cdkd#8086); the",
+  "automated refresh is go-to-k/cdkd#8095. Each new row a refresh adds fails that test until decided."
+ ],
+ "types": {
+  "AWS::APIPortal::Portal": [
+   {
+    "maxLength": 255,
+    "property": "RumAppMonitorName"
+   }
+  ],
+  "AWS::APIPortal::ProductApiPage": [
+   {
+    "maxLength": 30,
+    "pattern": "^[a-z0-9]+$",
+    "property": "ManagedApiId"
+   }
+  ],
+  "AWS::ARCZonalShift::ZonalAutoshiftConfiguration": [
+   {
+    "maxLength": 1024,
+    "property": "ResourceIdentifier"
+   }
+  ],
+  "AWS::AccessAnalyzer::Analyzer": [
+   {
+    "maxLength": 1024,
+    "property": "AnalyzerName"
+   }
+  ],
+  "AWS::AgentRegistry::RegistryRecord": [
+   {
+    "maxLength": 2048,
+    "pattern": "^(arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/)?[a-zA-Z0-9]{12,16}$",
+    "property": "RegistryId"
+   },
+   {
+    "maxLength": 255,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::Amplify::Branch": [
+   {
+    "maxLength": 20,
+    "pattern": "(?s).*",
+    "property": "PullRequestEnvironmentName"
+   }
+  ],
+  "AWS::Amplify::Webhook": [
+   {
+    "maxLength": 20,
+    "pattern": "^d[a-z0-9]+$",
+    "property": "AppId"
+   }
+  ],
+  "AWS::AmplifyUIBuilder::Component": [
+   {
+    "property": "AppId"
+   },
+   {
+    "property": "EnvironmentName"
+   },
+   {
+    "maxLength": 255,
+    "property": "Name"
+   },
+   {
+    "property": "SourceId"
+   }
+  ],
+  "AWS::AmplifyUIBuilder::Form": [
+   {
+    "property": "AppId"
+   },
+   {
+    "property": "EnvironmentName"
+   },
+   {
+    "maxLength": 255,
+    "property": "Name"
+   }
+  ],
+  "AWS::AmplifyUIBuilder::Theme": [
+   {
+    "property": "AppId"
+   },
+   {
+    "property": "EnvironmentName"
+   },
+   {
+    "maxLength": 255,
+    "property": "Name"
+   }
+  ],
+  "AWS::ApiGateway::ApiKey": [
+   {
+    "property": "CustomerId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::ApiGateway::BasePathMapping": [
+   {
+    "property": "RestApiId"
+   }
+  ],
+  "AWS::ApiGateway::Deployment": [
+   {
+    "property": "StageName"
+   }
+  ],
+  "AWS::ApiGateway::DomainName": [
+   {
+    "property": "DomainName"
+   }
+  ],
+  "AWS::ApiGateway::DomainNameV2": [
+   {
+    "property": "DomainName"
+   }
+  ],
+  "AWS::ApiGateway::Method": [
+   {
+    "property": "OperationName"
+   },
+   {
+    "property": "RequestValidatorId"
+   },
+   {
+    "property": "AuthorizerId"
+   }
+  ],
+  "AWS::ApiGateway::Model": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::ApiGateway::RequestValidator": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::ApiGateway::RestApi": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::ApiGateway::Stage": [
+   {
+    "property": "ClientCertificateId"
+   },
+   {
+    "property": "DeploymentId"
+   },
+   {
+    "property": "StageName"
+   }
+  ],
+  "AWS::ApiGateway::UsagePlan": [
+   {
+    "property": "UsagePlanName"
+   }
+  ],
+  "AWS::ApiGatewayV2::Api": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::ApiGatewayV2::Deployment": [
+   {
+    "property": "StageName"
+   }
+  ],
+  "AWS::ApiGatewayV2::Integration": [
+   {
+    "property": "ConnectionId"
+   }
+  ],
+  "AWS::ApiGatewayV2::Route": [
+   {
+    "property": "OperationName"
+   },
+   {
+    "property": "AuthorizerId"
+   }
+  ],
+  "AWS::ApiGatewayV2::Stage": [
+   {
+    "property": "ClientCertificateId"
+   },
+   {
+    "property": "DeploymentId"
+   }
+  ],
+  "AWS::AppConfig::ConfigurationProfile": [
+   {
+    "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::AppConfig::Deployment": [
+   {
+    "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::AppConfig::ExtensionAssociation": [
+   {
+    "property": "ExtensionIdentifier"
+   },
+   {
+    "property": "ResourceIdentifier"
+   }
+  ],
+  "AWS::AppFabric::AppBundle": [
+   {
+    "maxLength": 1011,
+    "pattern": "arn:.+$|^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",
+    "property": "CustomerManagedKeyIdentifier"
+   }
+  ],
+  "AWS::AppMesh::GatewayRoute": [
+   {
+    "property": "GatewayRouteName"
+   }
+  ],
+  "AWS::AppMesh::Mesh": [
+   {
+    "property": "MeshName"
+   }
+  ],
+  "AWS::AppMesh::Route": [
+   {
+    "property": "RouteName"
+   }
+  ],
+  "AWS::AppMesh::VirtualGateway": [
+   {
+    "property": "VirtualGatewayName"
+   }
+  ],
+  "AWS::AppMesh::VirtualNode": [
+   {
+    "property": "VirtualNodeName"
+   }
+  ],
+  "AWS::AppMesh::VirtualRouter": [
+   {
+    "property": "VirtualRouterName"
+   }
+  ],
+  "AWS::AppRunner::AutoScalingConfiguration": [
+   {
+    "maxLength": 32,
+    "pattern": "[A-Za-z0-9][A-Za-z0-9\\-_]{3,31}",
+    "property": "AutoScalingConfigurationName"
+   }
+  ],
+  "AWS::AppRunner::ObservabilityConfiguration": [
+   {
+    "maxLength": 32,
+    "pattern": "[A-Za-z0-9][A-Za-z0-9\\-_]{3,31}",
+    "property": "ObservabilityConfigurationName"
+   }
+  ],
+  "AWS::AppRunner::Service": [
+   {
+    "maxLength": 40,
+    "pattern": "[A-Za-z0-9][A-Za-z0-9-_]{3,39}",
+    "property": "ServiceName"
+   }
+  ],
+  "AWS::AppRunner::VpcConnector": [
+   {
+    "maxLength": 40,
+    "pattern": "^[A-Za-z0-9][A-Za-z0-9-\\\\_]{3,39}$",
+    "property": "VpcConnectorName"
+   }
+  ],
+  "AWS::AppRunner::VpcIngressConnection": [
+   {
+    "maxLength": 40,
+    "pattern": "[A-Za-z0-9][A-Za-z0-9\\-_]{3,39}",
+    "property": "VpcIngressConnectionName"
+   }
+  ],
+  "AWS::AppStream::AppBlock": [
+   {
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::AppStream::AppBlockBuilder": [
+   {
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::AppStream::Application": [
+   {
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::AppStream::Fleet": [
+   {
+    "maxLength": 100,
+    "property": "ImageName"
+   },
+   {
+    "maxLength": 100,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::AppStream::ImageBuilder": [
+   {
+    "property": "DisplayName"
+   },
+   {
+    "property": "ImageName"
+   }
+  ],
+  "AWS::AppStream::Stack": [
+   {
+    "property": "Name"
+   },
+   {
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::AppStream::User": [
+   {
+    "property": "FirstName"
+   },
+   {
+    "property": "LastName"
+   }
+  ],
+  "AWS::AppSync::Resolver": [
+   {
+    "property": "DataSourceName"
+   }
+  ],
+  "AWS::AppSync::SourceApiAssociation": [
+   {
+    "property": "SourceApiIdentifier"
+   },
+   {
+    "property": "MergedApiIdentifier"
+   }
+  ],
+  "AWS::ApplicationAutoScaling::ScalingPolicy": [
+   {
+    "property": "ResourceId"
+   },
+   {
+    "property": "ScalingTargetId"
+   }
+  ],
+  "AWS::Athena::NamedQuery": [
+   {
+    "maxLength": 128,
+    "property": "Name"
+   }
+  ],
+  "AWS::AutoScaling::AutoScalingGroup": [
+   {
+    "property": "LaunchConfigurationName"
+   },
+   {
+    "property": "InstanceId"
+   },
+   {
+    "property": "AutoScalingGroupName"
+   }
+  ],
+  "AWS::AutoScaling::LaunchConfiguration": [
+   {
+    "maxLength": 255,
+    "property": "LaunchConfigurationName"
+   },
+   {
+    "property": "InstanceId"
+   },
+   {
+    "property": "KernelId"
+   },
+   {
+    "property": "ClassicLinkVPCId"
+   },
+   {
+    "property": "KeyName"
+   },
+   {
+    "property": "RamDiskId"
+   }
+  ],
+  "AWS::AutoScaling::LifecycleHook": [
+   {
+    "maxLength": 255,
+    "property": "LifecycleHookName"
+   }
+  ],
+  "AWS::Backup::BackupAccessPoint": [
+   {
+    "maxLength": 50,
+    "pattern": "^[\\da-z]{1}[\\da-z-]{1,48}[\\da-z]{1}(?<!-s3alias)(?<!-ext-s3alias)$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Backup::Framework": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 256,
+    "pattern": "[a-zA-Z][_a-zA-Z0-9]*",
+    "property": "FrameworkName"
+   }
+  ],
+  "AWS::Backup::ReportPlan": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 256,
+    "pattern": "[a-zA-Z][_a-zA-Z0-9]*",
+    "property": "ReportPlanName"
+   }
+  ],
+  "AWS::BackupExternal::ResourceProvider": [
+   {
+    "maxLength": 64,
+    "property": "Name"
+   }
+  ],
+  "AWS::BackupExternal::ResourceTarget": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   }
+  ],
+  "AWS::BackupGateway::Hypervisor": [
+   {
+    "maxLength": 100,
+    "pattern": "^[a-zA-Z0-9-]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Batch::ComputeEnvironment": [
+   {
+    "property": "ComputeEnvironmentName"
+   }
+  ],
+  "AWS::Batch::ConsumableResource": [
+   {
+    "pattern": "",
+    "property": "ConsumableResourceName"
+   }
+  ],
+  "AWS::Batch::JobDefinition": [
+   {
+    "maxLength": 128,
+    "property": "JobDefinitionName"
+   }
+  ],
+  "AWS::Batch::JobQueue": [
+   {
+    "maxLength": 128,
+    "property": "JobQueueName"
+   }
+  ],
+  "AWS::Batch::QuotaShare": [
+   {
+    "maxLength": 128,
+    "property": "QuotaShareName"
+   }
+  ],
+  "AWS::Batch::SchedulingPolicy": [
+   {
+    "pattern": "",
+    "property": "Name"
+   }
+  ],
+  "AWS::Batch::ServiceEnvironment": [
+   {
+    "property": "ServiceEnvironmentName"
+   }
+  ],
+  "AWS::BcmPricingCalculator::BillEstimate": [
+   {
+    "maxLength": 36,
+    "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+    "property": "BillScenarioId"
+   }
+  ],
+  "AWS::BcmPricingCalculator::BillScenario": [
+   {
+    "maxLength": 64,
+    "property": "Name"
+   }
+  ],
+  "AWS::Bedrock::Blueprint": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Bedrock::DataAutomationProject": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::BedrockAgentCore::ConfigurationBundle": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z][a-zA-Z0-9_/-]{0,127}$",
+    "property": "BranchName"
+   }
+  ],
+  "AWS::BedrockAgentCore::GatewayRateLimit": [
+   {
+    "pattern": "^([0-9a-z][-]?){1,100}-[0-9a-z]{10}$",
+    "property": "GatewayIdentifier"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9\\-_\\.]{0,62}[a-zA-Z0-9]$",
+    "property": "RateLimitId"
+   }
+  ],
+  "AWS::BedrockAgentCore::GatewayRule": [
+   {
+    "pattern": "^([0-9a-z][-]?){1,100}-[0-9a-z]{10}$",
+    "property": "GatewayIdentifier"
+   }
+  ],
+  "AWS::BedrockAgentCore::GatewayTarget": [
+   {
+    "pattern": "^(([0-9a-z][-]?){1,100}-[0-9a-z]{10}|[0-9]{12}-default-v1)$",
+    "property": "GatewayIdentifier"
+   },
+   {
+    "pattern": "^([0-9a-zA-Z][-]?){1,100}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::BillingConductor::BillingGroup": [
+   {
+    "pattern": "[0-9]{12}",
+    "property": "PrimaryAccountId"
+   }
+  ],
+  "AWS::BillingConductor::CustomLineItem": [
+   {
+    "pattern": "[0-9]{12}",
+    "property": "AccountId"
+   }
+  ],
+  "AWS::Cases::CaseRule": [
+   {
+    "maxLength": 500,
+    "property": "DomainId"
+   }
+  ],
+  "AWS::Cases::Field": [
+   {
+    "maxLength": 500,
+    "property": "DomainId"
+   }
+  ],
+  "AWS::Cases::Layout": [
+   {
+    "maxLength": 500,
+    "property": "DomainId"
+   }
+  ],
+  "AWS::Cases::Template": [
+   {
+    "maxLength": 500,
+    "property": "DomainId"
+   }
+  ],
+  "AWS::Cassandra::Keyspace": [
+   {
+    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_]{1,47}$",
+    "property": "KeyspaceName"
+   }
+  ],
+  "AWS::Cassandra::Table": [
+   {
+    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_]{1,47}$",
+    "property": "TableName"
+   }
+  ],
+  "AWS::Chatbot::CustomAction": [
+   {
+    "maxLength": 30,
+    "pattern": "^[A-Za-z0-9-_]+$",
+    "property": "AliasName"
+   }
+  ],
+  "AWS::Chatbot::MicrosoftTeamsChannelConfiguration": [
+   {
+    "maxLength": 256,
+    "pattern": "^(.*)$",
+    "property": "TeamsChannelName"
+   }
+  ],
+  "AWS::Chime::AppInstanceBot": [
+   {
+    "maxLength": 256,
+    "pattern": "^[\\u0009\\u000A\\u000D\\u0020-\\u007E\\u0085\\u00A0-\\uD7FF\\uE000-\\uFFFD\\u10000-\\u10FFFF]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Chime::AppInstanceUser": [
+   {
+    "maxLength": 256,
+    "pattern": "^[\\u0009\\u000A\\u000D\\u0020-\\u007E\\u0085\\u00A0-\\uD7FF\\uE000-\\uFFFD\\u10000-\\u10FFFF]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Chime::Channel": [
+   {
+    "maxLength": 64,
+    "pattern": "^[A-Za-z0-9]([A-Za-z0-9\\:\\-\\_\\.\\@]{0,62}[A-Za-z0-9])?$",
+    "property": "ChannelId"
+   }
+  ],
+  "AWS::Cloud9::EnvironmentEC2": [
+   {
+    "property": "ImageId"
+   },
+   {
+    "property": "SubnetId"
+   },
+   {
+    "maxLength": 60,
+    "property": "Name"
+   }
+  ],
+  "AWS::CloudExtensions::ProfileEntry": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 32,
+    "pattern": "^[a-z][a-z0-9]+([_-][a-z0-9]+)*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::CloudFormation::GeneratedTemplate": [
+   {
+    "pattern": "^arn:aws[a-zA-Z-]*:cloudformation:[a-z0-9-]+:[0-9]{12}:stack/[a-zA-Z][-a-zA-Z0-9]*/[-a-zA-Z0-9]+$",
+    "property": "StackId"
+   }
+  ],
+  "AWS::CloudFormation::HookDefaultVersion": [
+   {
+    "pattern": "^[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}$",
+    "property": "TypeName"
+   },
+   {
+    "pattern": "^[A-Za-z0-9-]{1,128}$",
+    "property": "VersionId"
+   }
+  ],
+  "AWS::CloudFormation::HookTypeConfig": [
+   {
+    "pattern": "^[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}$",
+    "property": "TypeName"
+   }
+  ],
+  "AWS::CloudFormation::Macro": [
+   {
+    "property": "LogGroupName"
+   }
+  ],
+  "AWS::CloudFormation::ModuleDefaultVersion": [
+   {
+    "pattern": "^[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::MODULE",
+    "property": "ModuleName"
+   },
+   {
+    "pattern": "^[0-9]{8}$",
+    "property": "VersionId"
+   }
+  ],
+  "AWS::CloudFormation::PublicTypeVersion": [
+   {
+    "pattern": "[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}(::MODULE){0,1}",
+    "property": "TypeName"
+   }
+  ],
+  "AWS::CloudFormation::ResourceDefaultVersion": [
+   {
+    "pattern": "^[A-Za-z0-9-]{1,128}$",
+    "property": "VersionId"
+   },
+   {
+    "pattern": "^[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}$",
+    "property": "TypeName"
+   }
+  ],
+  "AWS::CloudFormation::StackSet": [
+   {
+    "maxLength": 64,
+    "property": "ExecutionRoleName"
+   }
+  ],
+  "AWS::CloudFormation::TypeActivation": [
+   {
+    "maxLength": 40,
+    "pattern": "[0-9a-zA-Z-]{1,40}",
+    "property": "PublisherId"
+   },
+   {
+    "pattern": "[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}(::MODULE){0,1}",
+    "property": "TypeName"
+   }
+  ],
+  "AWS::CloudFront::ConnectionGroup": [
+   {
+    "property": "AnycastIpListId"
+   }
+  ],
+  "AWS::CloudFront::DistributionTenant": [
+   {
+    "property": "ConnectionGroupId"
+   }
+  ],
+  "AWS::CloudTrail::Dashboard": [
+   {
+    "pattern": "^[a-zA-Z0-9_\\-]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::CloudTrail::EventDataStore": [
+   {
+    "property": "Name"
+   },
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::CloudTrail::Trail": [
+   {
+    "property": "KMSKeyId"
+   },
+   {
+    "maxLength": 256,
+    "property": "SnsTopicName"
+   },
+   {
+    "maxLength": 128,
+    "pattern": "(^[a-zA-Z0-9]$)|(^[a-zA-Z0-9]([a-zA-Z0-9\\._-])*[a-zA-Z0-9]$)",
+    "property": "TrailName"
+   }
+  ],
+  "AWS::CloudWatch::Alarm": [
+   {
+    "property": "ThresholdMetricId"
+   },
+   {
+    "property": "MetricName"
+   },
+   {
+    "property": "AlarmName"
+   }
+  ],
+  "AWS::CloudWatch::AlarmMuteRule": [
+   {
+    "maxLength": 255,
+    "property": "Name"
+   }
+  ],
+  "AWS::CloudWatch::AnomalyDetector": [
+   {
+    "property": "MetricName"
+   }
+  ],
+  "AWS::CloudWatch::CompositeAlarm": [
+   {
+    "maxLength": 255,
+    "property": "AlarmName"
+   }
+  ],
+  "AWS::CloudWatch::Dashboard": [
+   {
+    "property": "DashboardName"
+   }
+  ],
+  "AWS::CloudWatch::Experiment": [
+   {
+    "maxLength": 256,
+    "pattern": "^[^\\p{C}]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::CloudWatch::LogAlarm": [
+   {
+    "maxLength": 255,
+    "property": "AlarmName"
+   }
+  ],
+  "AWS::CloudWatch::MetricStream": [
+   {
+    "maxLength": 255,
+    "property": "Name"
+   }
+  ],
+  "AWS::CloudWatch::View": [
+   {
+    "maxLength": 256,
+    "pattern": "^view\\.[a-z0-9][a-z0-9_-]{0,250}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::CodeBuild::Fleet": [
+   {
+    "maxLength": 128,
+    "property": "Name"
+   },
+   {
+    "pattern": "^((aws/codebuild/([A-Za-z0-9._-]+|ami/[A-Za-z0-9._-]+):[A-Za-z0-9._-]+)|ami-[a-z0-9]{1,1020})$",
+    "property": "ImageId"
+   }
+  ],
+  "AWS::CodeBuild::Project": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::CodeBuild::ReportGroup": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::CodeCommit::Repository": [
+   {
+    "maxLength": 100,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::CodeDeploy::Application": [
+   {
+    "property": "ApplicationName"
+   }
+  ],
+  "AWS::CodeDeploy::DeploymentConfig": [
+   {
+    "property": "DeploymentConfigName"
+   }
+  ],
+  "AWS::CodeDeploy::DeploymentGroup": [
+   {
+    "property": "DeploymentConfigName"
+   },
+   {
+    "property": "DeploymentGroupName"
+   }
+  ],
+  "AWS::CodeGuruReviewer::RepositoryAssociation": [
+   {
+    "maxLength": 63,
+    "pattern": "^\\S(.*\\S)?$",
+    "property": "BucketName"
+   }
+  ],
+  "AWS::CodePipeline::Pipeline": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::CodePipeline::Webhook": [
+   {
+    "maxLength": 100,
+    "pattern": "[A-Za-z0-9.@\\-_]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::CodeStarNotifications::NotificationRule": [
+   {
+    "maxLength": 2048,
+    "property": "EventTypeId"
+   }
+  ],
+  "AWS::Cognito::IdentityPool": [
+   {
+    "property": "DeveloperProviderName"
+   },
+   {
+    "property": "IdentityPoolName"
+   }
+  ],
+  "AWS::Cognito::ManagedLoginBranding": [
+   {
+    "property": "ClientId"
+   }
+  ],
+  "AWS::Cognito::Terms": [
+   {
+    "property": "ClientId"
+   }
+  ],
+  "AWS::Cognito::UserPool": [
+   {
+    "maxLength": 128,
+    "property": "UserPoolName"
+   }
+  ],
+  "AWS::Cognito::UserPoolClient": [
+   {
+    "maxLength": 128,
+    "property": "ClientName"
+   }
+  ],
+  "AWS::Cognito::UserPoolGroup": [
+   {
+    "property": "GroupName"
+   }
+  ],
+  "AWS::Comprehend::DocumentClassifier": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "VersionName"
+   }
+  ],
+  "AWS::Comprehend::EntityRecognizer": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "VersionName"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^\\p{ASCII}+$",
+    "property": "VolumeKmsKeyId"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^\\p{ASCII}+$",
+    "property": "ModelKmsKeyId"
+   }
+  ],
+  "AWS::Config::ConfigRule": [
+   {
+    "property": "ConfigRuleName"
+   }
+  ],
+  "AWS::Config::ConfigurationAggregator": [
+   {
+    "maxLength": 256,
+    "pattern": "[\\w\\-]+",
+    "property": "ConfigurationAggregatorName"
+   }
+  ],
+  "AWS::Config::ConfigurationRecorder": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Config::DeliveryChannel": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Connect::DataLakeAssociation": [
+   {
+    "maxLength": 12,
+    "pattern": "^\\d+$",
+    "property": "TargetAccountId"
+   }
+  ],
+  "AWS::Connect::EmailAddress": [
+   {
+    "maxLength": 256,
+    "pattern": "(^[\\S].*[\\S]$)|(^[\\S]$)",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::Connect::Instance": [
+   {
+    "maxLength": 12,
+    "pattern": "^d-[0-9a-f]{10}$",
+    "property": "DirectoryId"
+   }
+  ],
+  "AWS::Connect::SecurityProfile": [
+   {
+    "maxLength": 127,
+    "pattern": "^[a-zA-Z0-9-]*$",
+    "property": "AllowedAccessControlHierarchyGroupId"
+   }
+  ],
+  "AWS::Connect::TaskTemplate": [
+   {
+    "maxLength": 100,
+    "property": "Name"
+   }
+  ],
+  "AWS::Connect::User": [
+   {
+    "property": "DirectoryUserId"
+   }
+  ],
+  "AWS::CustomerProfiles::Integration": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_][a-zA-Z_0-9-]*$",
+    "property": "ObjectTypeName"
+   }
+  ],
+  "AWS::CustomerProfiles::ObjectType": [
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9_-]+$",
+    "property": "TemplateId"
+   }
+  ],
+  "AWS::CustomerProfiles::RecommenderFilter": [
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9_-]+$",
+    "property": "RecommenderSchemaName"
+   }
+  ],
+  "AWS::DAX::Cluster": [
+   {
+    "maxLength": 255,
+    "property": "ParameterGroupName"
+   },
+   {
+    "maxLength": 255,
+    "property": "SubnetGroupName"
+   },
+   {
+    "maxLength": 20,
+    "property": "ClusterName"
+   }
+  ],
+  "AWS::DAX::ParameterGroup": [
+   {
+    "property": "ParameterGroupName"
+   }
+  ],
+  "AWS::DAX::SubnetGroup": [
+   {
+    "property": "SubnetGroupName"
+   }
+  ],
+  "AWS::DMS::Certificate": [
+   {
+    "property": "CertificateIdentifier"
+   }
+  ],
+  "AWS::DMS::DataMigration": [
+   {
+    "maxLength": 300,
+    "property": "DataMigrationName"
+   },
+   {
+    "maxLength": 300,
+    "property": "DataMigrationIdentifier"
+   }
+  ],
+  "AWS::DMS::DataProvider": [
+   {
+    "maxLength": 255,
+    "property": "DataProviderName"
+   },
+   {
+    "maxLength": 255,
+    "property": "DataProviderIdentifier"
+   }
+  ],
+  "AWS::DMS::Endpoint": [
+   {
+    "property": "DatabaseName"
+   },
+   {
+    "letterFirstBySchema": true,
+    "property": "EndpointIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "ResourceIdentifier"
+   },
+   {
+    "property": "ServerName"
+   }
+  ],
+  "AWS::DMS::EventSubscription": [
+   {
+    "property": "SubscriptionName"
+   }
+  ],
+  "AWS::DMS::InstanceProfile": [
+   {
+    "maxLength": 255,
+    "property": "InstanceProfileIdentifier"
+   },
+   {
+    "maxLength": 255,
+    "property": "InstanceProfileName"
+   },
+   {
+    "maxLength": 255,
+    "property": "SubnetGroupIdentifier"
+   }
+  ],
+  "AWS::DMS::MigrationProject": [
+   {
+    "maxLength": 255,
+    "property": "MigrationProjectName"
+   },
+   {
+    "maxLength": 255,
+    "property": "MigrationProjectIdentifier"
+   },
+   {
+    "maxLength": 255,
+    "property": "InstanceProfileIdentifier"
+   }
+  ],
+  "AWS::DMS::ReplicationConfig": [
+   {
+    "property": "ResourceIdentifier"
+   }
+  ],
+  "AWS::DMS::ReplicationInstance": [
+   {
+    "letterFirstBySchema": true,
+    "property": "ReplicationInstanceIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "ReplicationSubnetGroupIdentifier"
+   },
+   {
+    "property": "ResourceIdentifier"
+   }
+  ],
+  "AWS::DMS::ReplicationSubnetGroup": [
+   {
+    "property": "ReplicationSubnetGroupIdentifier"
+   }
+  ],
+  "AWS::DMS::ReplicationTask": [
+   {
+    "property": "ResourceIdentifier"
+   },
+   {
+    "letterFirstBySchema": true,
+    "pattern": "^[a-zA-Z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*$",
+    "property": "ReplicationTaskIdentifier"
+   }
+  ],
+  "AWS::DataBrew::Job": [
+   {
+    "maxLength": 255,
+    "property": "DatasetName"
+   },
+   {
+    "maxLength": 255,
+    "property": "ProjectName"
+   }
+  ],
+  "AWS::DataSync::Agent": [
+   {
+    "maxLength": 256,
+    "pattern": "^[a-zA-Z0-9\\s+=._:@/-]+$",
+    "property": "AgentName"
+   },
+   {
+    "pattern": "^vpce-[0-9a-f]{17}$",
+    "property": "VpcEndpointId"
+   }
+  ],
+  "AWS::DataSync::LocationObjectStorage": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9_\\-\\+\\./\\(\\)\\$\\p{Zs}]+$",
+    "property": "BucketName"
+   }
+  ],
+  "AWS::DataSync::Task": [
+   {
+    "maxLength": 256,
+    "pattern": "^[a-zA-Z0-9\\s+=._:@/-]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::DataZone::Connection": [
+   {
+    "property": "EnvironmentIdentifier"
+   },
+   {
+    "property": "ProjectIdentifier"
+   }
+  ],
+  "AWS::DataZone::DataSource": [
+   {
+    "property": "ConnectionIdentifier"
+   },
+   {
+    "property": "EnvironmentIdentifier"
+   }
+  ],
+  "AWS::DataZone::Domain": [
+   {
+    "maxLength": 1024,
+    "pattern": "^arn:aws(|-cn|-us-gov):kms:[a-zA-Z0-9-]*:[0-9]{12}:key/[a-zA-Z0-9-]{36}$",
+    "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::DataZone::Environment": [
+   {
+    "pattern": "^\\d{12}$",
+    "property": "EnvironmentAccountIdentifier"
+   },
+   {
+    "property": "EnvironmentBlueprintIdentifier"
+   },
+   {
+    "property": "EnvironmentConfigurationId"
+   },
+   {
+    "pattern": "^[a-zA-Z0-9_-]{0,36}$",
+    "property": "EnvironmentProfileIdentifier"
+   }
+  ],
+  "AWS::DataZone::EnvironmentActions": [
+   {
+    "pattern": "^dzd[-_][a-zA-Z0-9_-]{1,36}$",
+    "property": "DomainIdentifier"
+   },
+   {
+    "maxLength": 36,
+    "pattern": "[a-zA-Z0-9_-]{1,36}$",
+    "property": "EnvironmentIdentifier"
+   },
+   {
+    "maxLength": 36,
+    "pattern": "^[a-zA-Z0-9_-]{1,36}$",
+    "property": "Identifier"
+   }
+  ],
+  "AWS::DataZone::GroupProfile": [
+   {
+    "pattern": "(^([0-9a-f]{10}-|)[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$|[\\p{L}\\p{M}\\p{S}\\p{N}\\p{P}\\t\\n\\r  ]+)",
+    "property": "GroupIdentifier"
+   }
+  ],
+  "AWS::DataZone::Project": [
+   {
+    "pattern": "^[a-z0-9_\\-]+$",
+    "property": "DomainUnitId"
+   },
+   {
+    "pattern": "^[a-zA-Z0-9_-]{1,36}$",
+    "property": "ProjectProfileId"
+   }
+  ],
+  "AWS::DataZone::ProjectMembership": [
+   {
+    "pattern": "^[a-zA-Z0-9_-]{1,36}$",
+    "property": "UserCreatedDesignationId"
+   }
+  ],
+  "AWS::DataZone::ProjectProfile": [
+   {
+    "pattern": "^dzd[_-][a-zA-Z0-9_-]{1,36}$",
+    "property": "DomainIdentifier"
+   },
+   {
+    "maxLength": 256,
+    "pattern": "^[a-z0-9_\\-]+$",
+    "property": "DomainUnitIdentifier"
+   }
+  ],
+  "AWS::DataZone::UserProfile": [
+   {
+    "maxLength": 64,
+    "property": "SessionName"
+   }
+  ],
+  "AWS::Deadline::MeteredProduct": [
+   {
+    "pattern": "^le-[0-9a-f]{32}$",
+    "property": "LicenseEndpointId"
+   },
+   {
+    "pattern": "^[0-9a-z]{1,32}-[.0-9a-z]{1,32}$",
+    "property": "ProductId"
+   }
+  ],
+  "AWS::DevOpsAgent::Service": [
+   {
+    "maxLength": 255,
+    "pattern": "^[\\p{L}\\p{N} _-]+$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 30,
+    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+    "property": "PrivateConnectionName"
+   },
+   {
+    "maxLength": 30,
+    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+    "property": "TargetUrlPrivateConnectionName"
+   },
+   {
+    "maxLength": 30,
+    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+    "property": "ExchangeUrlPrivateConnectionName"
+   }
+  ],
+  "AWS::DirectConnect::Connection": [
+   {
+    "pattern": "^(arn:aws[a-z-]*:directconnect:[a-z0-9-]+:[0-9]{12}:dxlag/)?dxlag-[a-zA-Z0-9]{8,21}$",
+    "property": "LagId"
+   },
+   {
+    "property": "ProviderName"
+   }
+  ],
+  "AWS::DirectConnect::Lag": [
+   {
+    "property": "ProviderName"
+   }
+  ],
+  "AWS::DirectConnect::PrivateVirtualInterface": [
+   {
+    "pattern": "^(arn:aws[a-z-]*:directconnect::[0-9]{12}:dx-gateway/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    "property": "DirectConnectGatewayId"
+   },
+   {
+    "pattern": "^(arn:aws[a-z-]*:ec2:[a-z0-9-]+:[0-9]{12}:vpn-gateway/)?vgw-[a-zA-Z0-9]{8,32}$",
+    "property": "VirtualGatewayId"
+   }
+  ],
+  "AWS::DirectoryService::MicrosoftAD": [
+   {
+    "property": "ShortName"
+   }
+  ],
+  "AWS::DirectoryService::SimpleAD": [
+   {
+    "property": "ShortName"
+   }
+  ],
+  "AWS::DocDB::DBCluster": [
+   {
+    "property": "SnapshotIdentifier"
+   },
+   {
+    "property": "DBClusterIdentifier"
+   },
+   {
+    "property": "GlobalClusterIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "MasterUserSecretKmsKeyId"
+   },
+   {
+    "property": "DBSubnetGroupName"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   },
+   {
+    "property": "DBClusterParameterGroupName"
+   }
+  ],
+  "AWS::DocDB::DBClusterParameterGroup": [
+   {
+    "maxLength": 255,
+    "pattern": "[a-zA-Z0-9-]*",
+    "property": "Name"
+   }
+  ],
+  "AWS::DocDB::DBInstance": [
+   {
+    "property": "DBInstanceIdentifier"
+   },
+   {
+    "property": "CACertificateIdentifier"
+   }
+  ],
+  "AWS::DocDB::DBSubnetGroup": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 255,
+    "pattern": "[a-zA-Z][0-9a-zA-Z-:._ ]*",
+    "property": "DBSubnetGroupName"
+   }
+  ],
+  "AWS::DocDB::EventSubscription": [
+   {
+    "maxLength": 255,
+    "property": "SubscriptionName"
+   }
+  ],
+  "AWS::DocDB::GlobalCluster": [
+   {
+    "property": "SourceDBClusterIdentifier"
+   }
+  ],
+  "AWS::DocDBElastic::Cluster": [
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::DynamoDB::GlobalTable": [
+   {
+    "property": "TableName"
+   }
+  ],
+  "AWS::DynamoDB::Table": [
+   {
+    "property": "TableName"
+   }
+  ],
+  "AWS::EC2::CapacityReservation": [
+   {
+    "property": "UnusedReservationBillingOwnerId"
+   },
+   {
+    "property": "AvailabilityZoneId"
+   }
+  ],
+  "AWS::EC2::ClientVpnAuthorizationRule": [
+   {
+    "property": "AccessGroupId"
+   }
+  ],
+  "AWS::EC2::ClientVpnEndpoint": [
+   {
+    "property": "VpcId"
+   }
+  ],
+  "AWS::EC2::ClientVpnRoute": [
+   {
+    "property": "TargetVpcSubnetId"
+   }
+  ],
+  "AWS::EC2::ClientVpnTargetNetworkAssociation": [
+   {
+    "property": "SubnetId"
+   },
+   {
+    "property": "AvailabilityZoneId"
+   }
+  ],
+  "AWS::EC2::CustomerGateway": [
+   {
+    "property": "DeviceName"
+   }
+  ],
+  "AWS::EC2::DHCPOptions": [
+   {
+    "property": "DomainName"
+   }
+  ],
+  "AWS::EC2::EIP": [
+   {
+    "property": "InstanceId"
+   },
+   {
+    "property": "IpamPoolId"
+   }
+  ],
+  "AWS::EC2::EIPAssociation": [
+   {
+    "property": "InstanceId"
+   },
+   {
+    "property": "AllocationId"
+   },
+   {
+    "property": "NetworkInterfaceId"
+   }
+  ],
+  "AWS::EC2::FlowLog": [
+   {
+    "property": "LogGroupName"
+   }
+  ],
+  "AWS::EC2::FpgaImage": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::EC2::Host": [
+   {
+    "property": "AssetId"
+   }
+  ],
+  "AWS::EC2::IPAMPool": [
+   {
+    "property": "SourceIpamPoolId"
+   }
+  ],
+  "AWS::EC2::IPAMPrefixListResolver": [
+   {
+    "property": "IpamId"
+   }
+  ],
+  "AWS::EC2::Instance": [
+   {
+    "property": "ImageId"
+   },
+   {
+    "property": "AvailabilityZoneId"
+   },
+   {
+    "property": "HostId"
+   },
+   {
+    "property": "PlacementGroupName"
+   },
+   {
+    "property": "KernelId"
+   },
+   {
+    "property": "SubnetId"
+   },
+   {
+    "property": "KeyName"
+   },
+   {
+    "property": "RamdiskId"
+   }
+  ],
+  "AWS::EC2::InstanceEventWindow": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::EC2::LaunchTemplate": [
+   {
+    "property": "LaunchTemplateName"
+   }
+  ],
+  "AWS::EC2::LocalGatewayRoute": [
+   {
+    "property": "LocalGatewayRouteTableId"
+   },
+   {
+    "property": "LocalGatewayVirtualInterfaceGroupId"
+   },
+   {
+    "property": "NetworkInterfaceId"
+   }
+  ],
+  "AWS::EC2::NatGateway": [
+   {
+    "property": "SubnetId"
+   },
+   {
+    "property": "AllocationId"
+   },
+   {
+    "property": "VpcId"
+   }
+  ],
+  "AWS::EC2::PlacementGroup": [
+   {
+    "property": "ParentGroupId"
+   }
+  ],
+  "AWS::EC2::Route": [
+   {
+    "property": "CarrierGatewayId"
+   },
+   {
+    "property": "DestinationPrefixListId"
+   },
+   {
+    "property": "EgressOnlyInternetGatewayId"
+   },
+   {
+    "property": "GatewayId"
+   },
+   {
+    "property": "InstanceId"
+   },
+   {
+    "property": "LocalGatewayId"
+   },
+   {
+    "property": "NatGatewayId"
+   },
+   {
+    "property": "NetworkInterfaceId"
+   },
+   {
+    "property": "TransitGatewayId"
+   },
+   {
+    "property": "VpcEndpointId"
+   },
+   {
+    "property": "VpcPeeringConnectionId"
+   }
+  ],
+  "AWS::EC2::SecurityGroup": [
+   {
+    "property": "GroupName"
+   },
+   {
+    "property": "VpcId"
+   }
+  ],
+  "AWS::EC2::SecurityGroupEgress": [
+   {
+    "property": "DestinationSecurityGroupId"
+   },
+   {
+    "property": "DestinationPrefixListId"
+   }
+  ],
+  "AWS::EC2::SecurityGroupIngress": [
+   {
+    "property": "GroupId"
+   },
+   {
+    "property": "GroupName"
+   },
+   {
+    "property": "SourcePrefixListId"
+   },
+   {
+    "property": "SourceSecurityGroupId"
+   },
+   {
+    "property": "SourceSecurityGroupName"
+   },
+   {
+    "property": "SourceSecurityGroupOwnerId"
+   }
+  ],
+  "AWS::EC2::Subnet": [
+   {
+    "property": "AvailabilityZoneId"
+   },
+   {
+    "property": "Ipv4IpamPoolId"
+   },
+   {
+    "property": "Ipv6IpamPoolId"
+   }
+  ],
+  "AWS::EC2::SubnetCidrBlock": [
+   {
+    "property": "Ipv6IpamPoolId"
+   }
+  ],
+  "AWS::EC2::TrafficMirrorSession": [
+   {
+    "property": "OwnerId"
+   }
+  ],
+  "AWS::EC2::TrafficMirrorTarget": [
+   {
+    "property": "NetworkInterfaceId"
+   },
+   {
+    "property": "GatewayLoadBalancerEndpointId"
+   }
+  ],
+  "AWS::EC2::TransitGateway": [
+   {
+    "property": "AssociationDefaultRouteTableId"
+   },
+   {
+    "property": "PropagationDefaultRouteTableId"
+   }
+  ],
+  "AWS::EC2::TransitGatewayMeteringPolicyEntry": [
+   {
+    "property": "DestinationTransitGatewayAttachmentId"
+   },
+   {
+    "property": "SourceTransitGatewayAttachmentId"
+   }
+  ],
+  "AWS::EC2::TransitGatewayNetworkFunctionAttachment": [
+   {
+    "property": "ServiceName"
+   }
+  ],
+  "AWS::EC2::TransitGatewayRoute": [
+   {
+    "property": "TransitGatewayAttachmentId"
+   }
+  ],
+  "AWS::EC2::VPC": [
+   {
+    "property": "Ipv4IpamPoolId"
+   }
+  ],
+  "AWS::EC2::VPCBlockPublicAccessExclusion": [
+   {
+    "property": "VpcId"
+   },
+   {
+    "property": "SubnetId"
+   }
+  ],
+  "AWS::EC2::VPCCidrBlock": [
+   {
+    "property": "Ipv4IpamPoolId"
+   },
+   {
+    "property": "Ipv6IpamPoolId"
+   }
+  ],
+  "AWS::EC2::VPCEncryptionControl": [
+   {
+    "property": "VpcId"
+   }
+  ],
+  "AWS::EC2::VPCEndpoint": [
+   {
+    "property": "ServiceName"
+   }
+  ],
+  "AWS::EC2::VPCEndpointConnectionNotification": [
+   {
+    "property": "VPCEndpointId"
+   },
+   {
+    "property": "ServiceId"
+   }
+  ],
+  "AWS::EC2::VPCEndpointService": [
+   {
+    "property": "PrivateDnsName"
+   }
+  ],
+  "AWS::EC2::VPCGatewayAttachment": [
+   {
+    "property": "InternetGatewayId"
+   },
+   {
+    "property": "VpnGatewayId"
+   }
+  ],
+  "AWS::EC2::VPCPeeringConnection": [
+   {
+    "property": "PeerOwnerId"
+   }
+  ],
+  "AWS::EC2::VPNConcentrator": [
+   {
+    "property": "TransitGatewayId"
+   }
+  ],
+  "AWS::EC2::VPNConnection": [
+   {
+    "property": "TransitGatewayId"
+   },
+   {
+    "property": "VpnGatewayId"
+   },
+   {
+    "property": "VpnConcentratorId"
+   },
+   {
+    "property": "TransportTransitGatewayAttachmentId"
+   }
+  ],
+  "AWS::EC2::Volume": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "AvailabilityZoneId"
+   },
+   {
+    "property": "SnapshotId"
+   },
+   {
+    "property": "SourceVolumeId"
+   }
+  ],
+  "AWS::ECR::PublicRepository": [
+   {
+    "maxLength": 256,
+    "pattern": "^(?=.{2,256}$)((?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*)$",
+    "property": "RepositoryName"
+   }
+  ],
+  "AWS::ECR::Repository": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 256,
+    "pattern": "^(?=.{2,256}$)([a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(\\/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*)$",
+    "property": "RepositoryName"
+   }
+  ],
+  "AWS::ECS::CapacityProvider": [
+   {
+    "property": "ClusterName"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::ECS::Cluster": [
+   {
+    "property": "ClusterName"
+   }
+  ],
+  "AWS::ECS::Daemon": [
+   {
+    "property": "DaemonName"
+   }
+  ],
+  "AWS::ECS::ExpressGatewayService": [
+   {
+    "property": "ServiceName"
+   }
+  ],
+  "AWS::ECS::Service": [
+   {
+    "property": "ServiceName"
+   }
+  ],
+  "AWS::ECS::TaskSet": [
+   {
+    "property": "ExternalId"
+   }
+  ],
+  "AWS::EFS::FileSystem": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "AvailabilityZoneName"
+   }
+  ],
+  "AWS::EKS::Cluster": [
+   {
+    "maxLength": 100,
+    "pattern": "^[0-9A-Za-z][A-Za-z0-9\\-_]*",
+    "property": "Name"
+   },
+   {
+    "property": "ActiveCertificateAuthorityId"
+   }
+  ],
+  "AWS::EKS::FargateProfile": [
+   {
+    "property": "FargateProfileName"
+   }
+  ],
+  "AWS::EKS::IdentityProviderConfig": [
+   {
+    "property": "IdentityProviderConfigName"
+   }
+  ],
+  "AWS::EKS::Nodegroup": [
+   {
+    "property": "NodegroupName"
+   }
+  ],
+  "AWS::EMR::Cluster": [
+   {
+    "property": "CustomAmiId"
+   },
+   {
+    "property": "LogEncryptionKmsKeyId"
+   }
+  ],
+  "AWS::EMR::InstanceFleetConfig": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::EMR::InstanceGroupConfig": [
+   {
+    "property": "CustomAmiId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::EMR::SecurityConfiguration": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::EMR::Studio": [
+   {
+    "maxLength": 256,
+    "property": "IdpRelayStateParameterName"
+   }
+  ],
+  "AWS::EMR::WALWorkspace": [
+   {
+    "maxLength": 32,
+    "pattern": "^[a-zA-Z0-9]+$",
+    "property": "WALWorkspaceName"
+   }
+  ],
+  "AWS::EMRContainers::Endpoint": [
+   {
+    "maxLength": 64,
+    "pattern": "[0-9A-Za-z][A-Za-z0-9\\-_]*",
+    "property": "Name"
+   }
+  ],
+  "AWS::EMRContainers::SecurityConfiguration": [
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9\\-_]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::EMRContainers::VirtualCluster": [
+   {
+    "maxLength": 64,
+    "pattern": "[0-9a-z]+",
+    "property": "SecurityConfigurationId"
+   }
+  ],
+  "AWS::EMRServerless::Application": [
+   {
+    "maxLength": 64,
+    "pattern": "^[A-Za-z0-9._\\/#-]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::EVS::Environment": [
+   {
+    "pattern": "^[a-zA-Z0-9_-]{1,100}$",
+    "property": "EnvironmentName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "SiteId"
+   }
+  ],
+  "AWS::ElastiCache::CacheCluster": [
+   {
+    "property": "CacheParameterGroupName"
+   },
+   {
+    "property": "CacheSubnetGroupName"
+   },
+   {
+    "property": "SnapshotName"
+   },
+   {
+    "property": "ClusterName"
+   }
+  ],
+  "AWS::ElastiCache::GlobalReplicationGroup": [
+   {
+    "property": "CacheParameterGroupName"
+   }
+  ],
+  "AWS::ElastiCache::ReplicationGroup": [
+   {
+    "property": "ReplicationGroupId"
+   },
+   {
+    "property": "SnapshotName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "CacheSubnetGroupName"
+   },
+   {
+    "property": "CacheParameterGroupName"
+   },
+   {
+    "property": "PrimaryClusterId"
+   },
+   {
+    "property": "SnapshottingClusterId"
+   },
+   {
+    "property": "GlobalReplicationGroupId"
+   }
+  ],
+  "AWS::ElastiCache::SecurityGroupIngress": [
+   {
+    "property": "EC2SecurityGroupOwnerId"
+   }
+  ],
+  "AWS::ElastiCache::ServerlessCache": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "UserGroupId"
+   },
+   {
+    "property": "FinalSnapshotName"
+   }
+  ],
+  "AWS::ElastiCache::ServerlessCacheSnapshot": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ElastiCache::Snapshot": [
+   {
+    "property": "CacheClusterId"
+   },
+   {
+    "property": "ReplicationGroupId"
+   },
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ElastiCache::SubnetGroup": [
+   {
+    "property": "CacheSubnetGroupName"
+   }
+  ],
+  "AWS::ElasticBeanstalk::Application": [
+   {
+    "property": "ApplicationName"
+   }
+  ],
+  "AWS::ElasticBeanstalk::ConfigurationTemplate": [
+   {
+    "property": "EnvironmentId"
+   },
+   {
+    "property": "SolutionStackName"
+   }
+  ],
+  "AWS::ElasticBeanstalk::Environment": [
+   {
+    "property": "EnvironmentName"
+   },
+   {
+    "property": "TemplateName"
+   },
+   {
+    "property": "SolutionStackName"
+   }
+  ],
+  "AWS::ElasticLoadBalancing::LoadBalancer": [
+   {
+    "property": "LoadBalancerName"
+   }
+  ],
+  "AWS::ElasticLoadBalancingV2::LoadBalancer": [
+   {
+    "property": "Name"
+   },
+   {
+    "property": "Ipv4IpamPoolId"
+   }
+  ],
+  "AWS::ElasticLoadBalancingV2::TargetGroup": [
+   {
+    "property": "Name"
+   },
+   {
+    "property": "VpcId"
+   }
+  ],
+  "AWS::ElasticLoadBalancingV2::TrustStore": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Elasticsearch::Domain": [
+   {
+    "property": "DomainName"
+   }
+  ],
+  "AWS::EventSchemas::Registry": [
+   {
+    "property": "RegistryName"
+   }
+  ],
+  "AWS::EventSchemas::Schema": [
+   {
+    "property": "SchemaName"
+   }
+  ],
+  "AWS::Events::ApiDestination": [
+   {
+    "maxLength": 64,
+    "pattern": "[\\.\\-_A-Za-z0-9]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::Events::Archive": [
+   {
+    "maxLength": 48,
+    "pattern": "[\\.\\-_A-Za-z0-9]+",
+    "property": "ArchiveName"
+   },
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::Events::Connection": [
+   {
+    "maxLength": 64,
+    "pattern": "[\\.\\-_A-Za-z0-9]+",
+    "property": "Name"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^[a-zA-Z0-9_\\-/:]*$",
+    "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::Events::Endpoint": [
+   {
+    "maxLength": 64,
+    "pattern": "^[\\.\\-_A-Za-z0-9]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Events::EventBus": [
+   {
+    "property": "EventSourceName"
+   },
+   {
+    "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::Events::EventBusPolicy": [
+   {
+    "maxLength": 256,
+    "pattern": "[\\.\\-_A-Za-z0-9]+",
+    "property": "EventBusName"
+   }
+  ],
+  "AWS::Events::Rule": [
+   {
+    "property": "EventBusName"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::FSx::Backup": [
+   {
+    "maxLength": 21,
+    "pattern": "^(fs-[0-9a-f]{8,})$",
+    "property": "FileSystemId"
+   }
+  ],
+  "AWS::FSx::ClusterPeer": [
+   {
+    "maxLength": 44,
+    "pattern": "^[^\\u0000\\u0085\\u2028\\u2029\\r\\n]{1,44}$",
+    "property": "PeerClusterName"
+   }
+  ],
+  "AWS::FSx::FileCache": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::FSx::FileSystem": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "BackupId"
+   }
+  ],
+  "AWS::FSx::SnapmirrorPolicy": [
+   {
+    "maxLength": 21,
+    "pattern": "^(fs-[0-9a-f]{8,})$",
+    "property": "FileSystemId"
+   },
+   {
+    "maxLength": 21,
+    "pattern": "^(svm-[0-9a-f]{17,})$",
+    "property": "StorageVirtualMachineId"
+   }
+  ],
+  "AWS::FSx::SnapmirrorRelationship": [
+   {
+    "pattern": "^(snapmirrorpol-[0-9a-f]{17})$",
+    "property": "PolicyId"
+   }
+  ],
+  "AWS::FSx::SnapshotPolicy": [
+   {
+    "maxLength": 21,
+    "pattern": "^(fs-[0-9a-f]{8,})$",
+    "property": "FileSystemId"
+   },
+   {
+    "maxLength": 21,
+    "pattern": "^(svm-[0-9a-f]{17,})$",
+    "property": "StorageVirtualMachineId"
+   }
+  ],
+  "AWS::FSx::StorageVirtualMachinePeer": [
+   {
+    "maxLength": 44,
+    "pattern": "^[^\\u0000\\u0085\\u2028\\u2029\\r\\n]{1,44}$",
+    "property": "PeerClusterName"
+   }
+  ],
+  "AWS::FSx::Volume": [
+   {
+    "property": "BackupId"
+   }
+  ],
+  "AWS::FinSpace::Environment": [
+   {
+    "pattern": "^[a-zA-Z-0-9-:\\/]*{1,1000}$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::GameLift::Build": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::GameLift::ContainerFleet": [
+   {
+    "maxLength": 512,
+    "pattern": "^[a-zA-Z0-9\\-]+$|^arn:.*:containergroupdefinition\\/[a-zA-Z0-9\\-]+(:[0-9]+)?$",
+    "property": "GameServerContainerGroupDefinitionName"
+   },
+   {
+    "maxLength": 512,
+    "pattern": "^[a-zA-Z0-9\\-]+$|^arn:.*:containergroupdefinition\\/[a-zA-Z0-9\\-]+(:[0-9]+)?$",
+    "property": "PerInstanceContainerGroupDefinitionName"
+   }
+  ],
+  "AWS::GameLift::Fleet": [
+   {
+    "maxLength": 1024,
+    "pattern": "^[0-9]{12}$",
+    "property": "PeerVpcAwsAccountId"
+   },
+   {
+    "maxLength": 1024,
+    "pattern": "^vpc-\\S+",
+    "property": "PeerVpcId"
+   },
+   {
+    "pattern": "^build-\\S+|^arn:.*:build/build-\\S+",
+    "property": "BuildId"
+   },
+   {
+    "pattern": "^script-\\S+|^arn:.*:script/script-\\S+",
+    "property": "ScriptId"
+   }
+  ],
+  "AWS::GameLift::Script": [
+   {
+    "maxLength": 1024,
+    "property": "Name"
+   }
+  ],
+  "AWS::Glue::Crawler": [
+   {
+    "property": "DatabaseName"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Glue::CustomEntityType": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Glue::Database": [
+   {
+    "property": "DatabaseName"
+   }
+  ],
+  "AWS::Glue::DevEndpoint": [
+   {
+    "property": "SubnetId"
+   },
+   {
+    "property": "EndpointName"
+   }
+  ],
+  "AWS::Glue::Integration": [
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Glue::Job": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Glue::MLTransform": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Glue::Table": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Glue::Trigger": [
+   {
+    "property": "WorkflowName"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Glue::UserDefinedFunction": [
+   {
+    "maxLength": 255,
+    "pattern": "^[\\u0020-\\uD7FF\\uE000-\\uFFFD\\uD800\\uDC00-\\uDBFF\\uDFFF\\t]*$",
+    "property": "ClassName"
+   },
+   {
+    "maxLength": 255,
+    "pattern": "^[\\u0020-\\uD7FF\\uE000-\\uFFFD\\uD800\\uDC00-\\uDBFF\\uDFFF\\t]*$",
+    "property": "OwnerName"
+   }
+  ],
+  "AWS::Glue::Workflow": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Grafana::Workspace": [
+   {
+    "maxLength": 2048,
+    "property": "OrganizationRoleName"
+   },
+   {
+    "property": "StackSetName"
+   },
+   {
+    "pattern": "^[a-zA-Z0-9-._~]{1,255}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::GreengrassV2::Deployment": [
+   {
+    "maxLength": 256,
+    "property": "DeploymentName"
+   }
+  ],
+  "AWS::GuardDuty::IPSet": [
+   {
+    "maxLength": 300,
+    "property": "DetectorId"
+   },
+   {
+    "maxLength": 300,
+    "property": "Name"
+   }
+  ],
+  "AWS::GuardDuty::Master": [
+   {
+    "property": "InvitationId"
+   }
+  ],
+  "AWS::GuardDuty::Member": [
+   {
+    "property": "MemberId"
+   },
+   {
+    "property": "DetectorId"
+   }
+  ],
+  "AWS::GuardDuty::ThreatEntitySet": [
+   {
+    "maxLength": 32,
+    "property": "DetectorId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::GuardDuty::ThreatIntelSet": [
+   {
+    "maxLength": 32,
+    "property": "DetectorId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::GuardDuty::TrustedEntitySet": [
+   {
+    "maxLength": 32,
+    "property": "DetectorId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::HealthLake::DataTransformationProfile": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::IAM::Group": [
+   {
+    "property": "GroupName"
+   }
+  ],
+  "AWS::IAM::InstanceProfile": [
+   {
+    "property": "InstanceProfileName"
+   }
+  ],
+  "AWS::IAM::ManagedPolicy": [
+   {
+    "property": "ManagedPolicyName"
+   }
+  ],
+  "AWS::IAM::Role": [
+   {
+    "property": "RoleName"
+   }
+  ],
+  "AWS::IAM::SAMLProvider": [
+   {
+    "maxLength": 128,
+    "pattern": "[\\w._-]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::IAM::ServerCertificate": [
+   {
+    "maxLength": 128,
+    "pattern": "[\\w+=,.@-]+",
+    "property": "ServerCertificateName"
+   }
+  ],
+  "AWS::IAM::ServiceLinkedRole": [
+   {
+    "property": "AWSServiceName"
+   }
+  ],
+  "AWS::IAM::User": [
+   {
+    "property": "UserName"
+   }
+  ],
+  "AWS::IAM::VirtualMFADevice": [
+   {
+    "maxLength": 226,
+    "pattern": "[\\w+=,.@-]+",
+    "property": "VirtualMfaDeviceName"
+   }
+  ],
+  "AWS::IVS::AdConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::Channel": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::EncoderConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::IngestConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   },
+   {
+    "property": "UserId"
+   }
+  ],
+  "AWS::IVS::PlaybackKeyPair": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::PlaybackRestrictionPolicy": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::PublicKey": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::RecordingConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::Stage": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVS::StorageConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVSChat::LoggingConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IVSChat::Room": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IdentityStore::User": [
+   {
+    "maxLength": 128,
+    "pattern": "^[\\p{L}\\p{M}\\p{S}\\p{N}\\p{P}]+$",
+    "property": "UserName"
+   },
+   {
+    "maxLength": 1024,
+    "property": "DisplayName"
+   },
+   {
+    "maxLength": 1024,
+    "property": "NickName"
+   }
+  ],
+  "AWS::ImageBuilder::Component": [
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ImageBuilder::ContainerRecipe": [
+   {
+    "property": "Name"
+   },
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ImageBuilder::ImagePipeline": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::ImageBuilder::InfrastructureConfiguration": [
+   {
+    "property": "SubnetId"
+   }
+  ],
+  "AWS::ImageBuilder::Workflow": [
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Inspector::AssessmentTarget": [
+   {
+    "property": "AssessmentTargetName"
+   }
+  ],
+  "AWS::Inspector::AssessmentTemplate": [
+   {
+    "property": "AssessmentTemplateName"
+   }
+  ],
+  "AWS::InspectorV2::CodeSecurityIntegration": [
+   {
+    "maxLength": 60,
+    "pattern": "^[a-zA-Z0-9-_$:.]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::InspectorV2::CodeSecurityScanConfiguration": [
+   {
+    "maxLength": 60,
+    "pattern": "^[a-zA-Z0-9-_$:.]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Interconnect::Connection": [
+   {
+    "maxLength": 32,
+    "property": "EnvironmentId"
+   }
+  ],
+  "AWS::InternetMonitor::Monitor": [
+   {
+    "maxLength": 12,
+    "pattern": "^(\\d{12})$",
+    "property": "LinkedAccountId"
+   }
+  ],
+  "AWS::IoT::Authorizer": [
+   {
+    "maxLength": 128,
+    "pattern": "[\\w=,@-]+",
+    "property": "AuthorizerName"
+   },
+   {
+    "property": "TokenKeyName"
+   }
+  ],
+  "AWS::IoT::BillingGroup": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "BillingGroupName"
+   }
+  ],
+  "AWS::IoT::CertificateProvider": [
+   {
+    "maxLength": 128,
+    "pattern": "[\\w=,@-]+",
+    "property": "CertificateProviderName"
+   }
+  ],
+  "AWS::IoT::Command": [
+   {
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::IoT::CustomMetric": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "MetricName"
+   },
+   {
+    "maxLength": 128,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::IoT::Dimension": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::IoT::DomainConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[\\w.-]+$",
+    "property": "DomainConfigurationName"
+   },
+   {
+    "maxLength": 253,
+    "property": "DomainName"
+   }
+  ],
+  "AWS::IoT::FleetMetric": [
+   {
+    "property": "IndexName"
+   }
+  ],
+  "AWS::IoT::MitigationAction": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "ActionName"
+   }
+  ],
+  "AWS::IoT::Policy": [
+   {
+    "property": "PolicyName"
+   }
+  ],
+  "AWS::IoT::ProvisioningTemplate": [
+   {
+    "maxLength": 36,
+    "pattern": "^[0-9A-Za-z_-]+$",
+    "property": "TemplateName"
+   }
+  ],
+  "AWS::IoT::ScheduledAudit": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "ScheduledAuditName"
+   }
+  ],
+  "AWS::IoT::SecurityProfile": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "SecurityProfileName"
+   }
+  ],
+  "AWS::IoT::SoftwarePackage": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-_.]+$",
+    "property": "PackageName"
+   }
+  ],
+  "AWS::IoT::SoftwarePackageVersion": [
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9-_.]+$",
+    "property": "VersionName"
+   }
+  ],
+  "AWS::IoT::Thing": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "ThingName"
+   }
+  ],
+  "AWS::IoT::ThingGroup": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "ThingGroupName"
+   },
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "ParentGroupName"
+   }
+  ],
+  "AWS::IoT::ThingType": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9:_-]+",
+    "property": "ThingTypeName"
+   }
+  ],
+  "AWS::IoT::TopicRule": [
+   {
+    "property": "RuleName"
+   }
+  ],
+  "AWS::IoTAnalytics::Channel": [
+   {
+    "maxLength": 128,
+    "pattern": "(^(?!_{2}))(^[a-zA-Z0-9_]+$)",
+    "property": "ChannelName"
+   }
+  ],
+  "AWS::IoTAnalytics::Dataset": [
+   {
+    "maxLength": 128,
+    "pattern": "(^(?!_{2}))(^[a-zA-Z0-9_]+$)",
+    "property": "DatasetName"
+   }
+  ],
+  "AWS::IoTAnalytics::Datastore": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9_]+",
+    "property": "DatastoreName"
+   }
+  ],
+  "AWS::IoTAnalytics::Pipeline": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9_]+",
+    "property": "PipelineName"
+   }
+  ],
+  "AWS::IoTFleetWise::SignalCatalog": [
+   {
+    "maxLength": 100,
+    "pattern": "^[a-zA-Z\\d\\-_:]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::IoTSiteWise::Asset": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9_][a-zA-Z_\\-0-9.:]*[a-zA-Z0-9_]+",
+    "property": "AssetExternalId"
+   }
+  ],
+  "AWS::IoTSiteWise::AssetModel": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9_][a-zA-Z_\\-0-9.:]*[a-zA-Z0-9_]+",
+    "property": "AssetModelExternalId"
+   }
+  ],
+  "AWS::IoTSiteWise::Dashboard": [
+   {
+    "property": "ProjectId"
+   }
+  ],
+  "AWS::IoTSiteWise::Dataset": [
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9_-]+$",
+    "property": "WorkspaceName"
+   }
+  ],
+  "AWS::IoTSiteWise::Workspace": [
+   {
+    "maxLength": 2048,
+    "pattern": "^arn:aws[a-zA-Z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::IoTTwinMaker::Entity": [
+   {
+    "maxLength": 128,
+    "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|^[a-zA-Z0-9][a-zA-Z_\\-0-9.:]*[a-zA-Z0-9]+",
+    "property": "EntityId"
+   },
+   {
+    "maxLength": 128,
+    "pattern": "\\$ROOT|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|^[a-zA-Z0-9][a-zA-Z_\\-0-9.:]*[a-zA-Z0-9]+",
+    "property": "ParentEntityId"
+   }
+  ],
+  "AWS::IoTWireless::DeviceProfile": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   }
+  ],
+  "AWS::IoTWireless::FuotaTask": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   }
+  ],
+  "AWS::IoTWireless::MulticastGroup": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   }
+  ],
+  "AWS::IoTWireless::PartnerAccount": [
+   {
+    "maxLength": 256,
+    "property": "PartnerAccountId"
+   }
+  ],
+  "AWS::IoTWireless::ServiceProfile": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   }
+  ],
+  "AWS::IoTWireless::TaskDefinition": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   }
+  ],
+  "AWS::IoTWireless::WirelessDevice": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   }
+  ],
+  "AWS::IoTWireless::WirelessGateway": [
+   {
+    "maxLength": 256,
+    "property": "Name"
+   },
+   {
+    "property": "ThingName"
+   }
+  ],
+  "AWS::Kinesis::Stream": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9_.-]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::KinesisAnalytics::Application": [
+   {
+    "property": "ApplicationName"
+   }
+  ],
+  "AWS::KinesisAnalyticsV2::Application": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9_.-]+$",
+    "property": "ApplicationName"
+   }
+  ],
+  "AWS::KinesisAnalyticsV2::Snapshot": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9_.-]+$",
+    "property": "ApplicationName"
+   }
+  ],
+  "AWS::KinesisFirehose::DeliveryStream": [
+   {
+    "maxLength": 64,
+    "pattern": "[a-zA-Z0-9._-]+",
+    "property": "DeliveryStreamName"
+   }
+  ],
+  "AWS::KinesisVideo::SignalingChannel": [
+   {
+    "maxLength": 256,
+    "pattern": "[a-zA-Z0-9_.-]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::KinesisVideo::Stream": [
+   {
+    "maxLength": 256,
+    "pattern": "[a-zA-Z0-9_.-]+",
+    "property": "Name"
+   },
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9_.-]+",
+    "property": "DeviceName"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": ".+",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Lambda::CapacityProvider": [
+   {
+    "maxLength": 140,
+    "pattern": "^(arn:aws[a-zA-Z-]*:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\\d{1}:\\d{12}:capacity-provider:[a-zA-Z0-9-_]+)|[a-zA-Z0-9-_]+$",
+    "property": "CapacityProviderName"
+   }
+  ],
+  "AWS::Lambda::Function": [
+   {
+    "property": "FunctionName"
+   }
+  ],
+  "AWS::Lambda::Layer": [
+   {
+    "property": "LayerName"
+   }
+  ],
+  "AWS::Lambda::LayerVersion": [
+   {
+    "property": "LayerName"
+   }
+  ],
+  "AWS::Lambda::LayerVersionPermission": [
+   {
+    "property": "OrganizationId"
+   }
+  ],
+  "AWS::Lambda::MicrovmImage": [
+   {
+    "maxLength": 2048,
+    "pattern": "^(arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:(key|alias)/[a-zA-Z0-9:/_-]+|alias/[a-zA-Z0-9:/_-]+|[a-zA-Z0-9-]+)$",
+    "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::LicenseManager::Grant": [
+   {
+    "property": "GrantName"
+   }
+  ],
+  "AWS::Lightsail::Database": [
+   {
+    "property": "CaCertificateIdentifier"
+   }
+  ],
+  "AWS::Lightsail::Distribution": [
+   {
+    "property": "CertificateName"
+   }
+  ],
+  "AWS::Lightsail::Instance": [
+   {
+    "property": "KeyPairName"
+   }
+  ],
+  "AWS::Lightsail::LoadBalancer": [
+   {
+    "property": "TlsPolicyName"
+   }
+  ],
+  "AWS::Location::GeofenceCollection": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Location::Tracker": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Logs::LogAnomalyDetector": [
+   {
+    "property": "AccountId"
+   },
+   {
+    "maxLength": 256,
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "DetectorName"
+   }
+  ],
+  "AWS::Logs::LogGroup": [
+   {
+    "maxLength": 512,
+    "pattern": "^[.\\-_/#A-Za-z0-9]{1,512}\\Z",
+    "property": "LogGroupName"
+   },
+   {
+    "maxLength": 256,
+    "pattern": "^arn:[a-z0-9-]+:kms:[a-z0-9-]+:\\d{12}:(key|alias)/.+\\Z",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Logs::LogStream": [
+   {
+    "property": "LogStreamName"
+   }
+  ],
+  "AWS::Logs::MetricFilter": [
+   {
+    "maxLength": 512,
+    "pattern": "^[^:*]{1,512}",
+    "property": "FilterName"
+   }
+  ],
+  "AWS::Logs::SubscriptionFilter": [
+   {
+    "property": "FilterName"
+   }
+  ],
+  "AWS::LookoutEquipment::InferenceScheduler": [
+   {
+    "maxLength": 200,
+    "pattern": "^[0-9a-zA-Z_-]{1,200}$",
+    "property": "InferenceSchedulerName"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^[A-Za-z0-9][A-Za-z0-9:_/+=,@.-]{0,2048}$",
+    "property": "ServerSideKmsKeyId"
+   }
+  ],
+  "AWS::M2::Application": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::M2::Environment": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ManagedBlockchain::Member": [
+   {
+    "property": "NetworkId"
+   },
+   {
+    "property": "InvitationId"
+   }
+  ],
+  "AWS::ManagedBlockchain::Node": [
+   {
+    "property": "MemberId"
+   }
+  ],
+  "AWS::MediaConnect::DestinationEndpoint": [
+   {
+    "property": "RegionName"
+   }
+  ],
+  "AWS::MediaConnect::FlowOutput": [
+   {
+    "property": "Name"
+   },
+   {
+    "property": "RemoteId"
+   },
+   {
+    "property": "StreamId"
+   },
+   {
+    "property": "NdiProgramName"
+   }
+  ],
+  "AWS::MediaConnect::FlowSource": [
+   {
+    "property": "StreamId"
+   },
+   {
+    "property": "VpcInterfaceName"
+   }
+  ],
+  "AWS::MediaConnect::RouterInput": [
+   {
+    "property": "RegionName"
+   }
+  ],
+  "AWS::MediaConnect::RouterNetworkInterface": [
+   {
+    "property": "RegionName"
+   }
+  ],
+  "AWS::MediaConnect::RouterOutput": [
+   {
+    "property": "RegionName"
+   }
+  ],
+  "AWS::MediaConnect::SourceEndpoint": [
+   {
+    "property": "RegionName"
+   }
+  ],
+  "AWS::MediaConvert::JobTemplate": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaConvert::Preset": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaConvert::Queue": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaLive::Channel": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaLive::ChannelPlacementGroup": [
+   {
+    "property": "ClusterId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaLive::CloudWatchAlarmTemplate": [
+   {
+    "pattern": "^[^\\s]+$",
+    "property": "GroupIdentifier"
+   }
+  ],
+  "AWS::MediaLive::Cluster": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaLive::EventBridgeRuleTemplate": [
+   {
+    "pattern": "^[^\\s]+$",
+    "property": "GroupIdentifier"
+   }
+  ],
+  "AWS::MediaLive::Input": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaLive::Multiplexprogram": [
+   {
+    "property": "MultiplexId"
+   },
+   {
+    "property": "ProgramName"
+   }
+  ],
+  "AWS::MediaLive::Node": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::MediaPackage::Asset": [
+   {
+    "property": "ResourceId"
+   }
+  ],
+  "AWS::MediaPackage::OriginEndpoint": [
+   {
+    "property": "ManifestName"
+   }
+  ],
+  "AWS::MediaTailor::PlaybackConfiguration": [
+   {
+    "property": "TranscodeProfileName"
+   }
+  ],
+  "AWS::MediaTailor::PrefetchSchedule": [
+   {
+    "property": "StreamId"
+   }
+  ],
+  "AWS::MediaTailor::Program": [
+   {
+    "property": "LiveSourceName"
+   },
+   {
+    "property": "VodSourceName"
+   }
+  ],
+  "AWS::MemoryDB::Cluster": [
+   {
+    "property": "MultiRegionClusterName"
+   },
+   {
+    "property": "SubnetGroupName"
+   },
+   {
+    "property": "ParameterGroupName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "SnapshotName"
+   },
+   {
+    "property": "FinalSnapshotName"
+   }
+  ],
+  "AWS::MemoryDB::MultiRegionCluster": [
+   {
+    "property": "MultiRegionParameterGroupName"
+   }
+  ],
+  "AWS::MemoryDB::Snapshot": [
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Neptune::DBCluster": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+    "property": "DBClusterIdentifier"
+   },
+   {
+    "property": "DBClusterParameterGroupName"
+   },
+   {
+    "property": "DBInstanceParameterGroupName"
+   },
+   {
+    "property": "DBSubnetGroupName"
+   },
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 255,
+    "pattern": "^[A-Za-z][0-9A-Za-z-:._]*$",
+    "property": "GlobalClusterIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "SnapshotIdentifier"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   }
+  ],
+  "AWS::Neptune::DBClusterParameterGroup": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Neptune::DBInstance": [
+   {
+    "property": "DBClusterIdentifier"
+   },
+   {
+    "property": "DBInstanceIdentifier"
+   },
+   {
+    "property": "DBParameterGroupName"
+   },
+   {
+    "property": "DBSnapshotIdentifier"
+   },
+   {
+    "property": "DBSubnetGroupName"
+   }
+  ],
+  "AWS::Neptune::DBParameterGroup": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Neptune::DBSubnetGroup": [
+   {
+    "property": "DBSubnetGroupName"
+   }
+  ],
+  "AWS::Neptune::EventSubscription": [
+   {
+    "maxLength": 255,
+    "property": "SubscriptionName"
+   }
+  ],
+  "AWS::Neptune::GlobalCluster": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 255,
+    "pattern": "^[A-Za-z][0-9A-Za-z-:._]*$",
+    "property": "GlobalClusterIdentifier"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   }
+  ],
+  "AWS::NeptuneGraph::Graph": [
+   {
+    "maxLength": 1024,
+    "pattern": "arn:aws(|-cn|-us-gov|-iso|-iso-b|-iso-e|-iso-f|-eusc):kms:[a-zA-Z0-9-]*:[0-9]{12}:key/[a-zA-Z0-9-]{36}",
+    "property": "KmsKeyIdentifier"
+   },
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 63,
+    "pattern": "^[a-zA-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$",
+    "property": "GraphName"
+   }
+  ],
+  "AWS::NetworkFirewall::Firewall": [
+   {
+    "maxLength": 128,
+    "pattern": "^vpc-[0-9a-f]+$",
+    "property": "VpcId"
+   },
+   {
+    "maxLength": 128,
+    "pattern": "^tgw-[0-9a-z]+$",
+    "property": "TransitGatewayId"
+   }
+  ],
+  "AWS::NetworkFirewall::LoggingConfiguration": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9-]+$",
+    "property": "FirewallName"
+   }
+  ],
+  "AWS::NetworkManager::ConnectAttachment": [
+   {
+    "property": "NetworkFunctionGroupName"
+   }
+  ],
+  "AWS::NetworkManager::Connection": [
+   {
+    "maxLength": 50,
+    "pattern": "^link-[a-z0-9-]*$",
+    "property": "LinkId"
+   },
+   {
+    "maxLength": 50,
+    "pattern": "^link-[a-z0-9-]*$",
+    "property": "ConnectedLinkId"
+   }
+  ],
+  "AWS::NetworkManager::ContextStore": [
+   {
+    "property": "GlobalNetworkId"
+   }
+  ],
+  "AWS::NetworkManager::CustomerGatewayAssociation": [
+   {
+    "property": "LinkId"
+   }
+  ],
+  "AWS::NetworkManager::Device": [
+   {
+    "property": "SiteId"
+   }
+  ],
+  "AWS::NetworkManager::SiteToSiteVpnAttachment": [
+   {
+    "property": "NetworkFunctionGroupName"
+   }
+  ],
+  "AWS::NetworkManager::TransitGatewayRouteTableAttachment": [
+   {
+    "property": "NetworkFunctionGroupName"
+   }
+  ],
+  "AWS::ODB::CloudAutonomousVmCluster": [
+   {
+    "property": "OdbNetworkId"
+   },
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_](?!.*--)[a-zA-Z0-9_-]*$",
+    "property": "DisplayName"
+   },
+   {
+    "property": "CloudExadataInfrastructureId"
+   }
+  ],
+  "AWS::ODB::CloudExadataInfrastructure": [
+   {
+    "maxLength": 255,
+    "property": "AvailabilityZoneId"
+   },
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_](?!.*--)[a-zA-Z0-9_-]*$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::ODB::CloudVmCluster": [
+   {
+    "property": "CloudExadataInfrastructureId"
+   },
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 11,
+    "pattern": "^[a-zA-Z][a-zA-Z0-9-]*$",
+    "property": "ClusterName"
+   },
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_](?!.*--)[a-zA-Z0-9_-]*$",
+    "property": "DisplayName"
+   },
+   {
+    "property": "OdbNetworkId"
+   }
+  ],
+  "AWS::ODB::OdbNetwork": [
+   {
+    "maxLength": 255,
+    "property": "AvailabilityZoneId"
+   },
+   {
+    "maxLength": 255,
+    "property": "CustomDomainName"
+   },
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_](?!.*--)[a-zA-Z0-9_-]*$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::ODB::OdbPeeringConnection": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_](?!.*--)[a-zA-Z0-9_-]*$",
+    "property": "DisplayName"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^(arn:(?:aws|aws-cn|aws-us-gov|aws-iso-{0,1}[a-z]{0,1}):[a-z0-9-]+:[a-z0-9-]*:[0-9]+:[a-z0-9-]+/[a-zA-Z0-9_~.-]{6,64}|[a-zA-Z0-9_~.-]{6,64})$",
+    "property": "OdbNetworkId"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^(arn:(?:aws|aws-cn|aws-us-gov|aws-iso-{0,1}[a-z]{0,1}):[a-z0-9-]+:[a-z0-9-]*:[0-9]+:[a-z0-9-]+/[a-zA-Z0-9_~.-]{6,64}|[a-zA-Z0-9_~.-]{6,64})$",
+    "property": "PeerNetworkId"
+   }
+  ],
+  "AWS::ObservabilityAdmin::TelemetryPipelines": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 28,
+    "pattern": "[a-z][a-z0-9\\-]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::Omics::RunCache": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]+$",
+    "property": "CacheBucketOwnerId"
+   },
+   {
+    "maxLength": 128,
+    "pattern": "^[\\p{L}||\\p{M}||\\p{Z}||\\p{S}||\\p{N}||\\p{P}]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Omics::RunGroup": [
+   {
+    "maxLength": 128,
+    "pattern": "^[\\p{L}||\\p{M}||\\p{Z}||\\p{S}||\\p{N}||\\p{P}]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Omics::Workflow": [
+   {
+    "maxLength": 128,
+    "pattern": "^[\\p{L}||\\p{M}||\\p{Z}||\\p{S}||\\p{N}||\\p{P}]+$",
+    "property": "Name"
+   },
+   {
+    "pattern": "^[0-9]{12}$",
+    "property": "WorkflowBucketOwnerId"
+   }
+  ],
+  "AWS::Omics::WorkflowVersion": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "WorkflowBucketOwnerId"
+   }
+  ],
+  "AWS::OpenSearchMemory::Space": [
+   {
+    "maxLength": 128,
+    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$",
+    "property": "ExtractionModelId"
+   }
+  ],
+  "AWS::OpenSearchServerless::Collection": [
+   {
+    "property": "CollectionGroupName"
+   }
+  ],
+  "AWS::OpenSearchServerless::SecurityConfig": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 32,
+    "pattern": "^[a-z][a-z0-9-]{2,31}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::OpenSearchService::Domain": [
+   {
+    "property": "DomainName"
+   }
+  ],
+  "AWS::Organizations::Account": [
+   {
+    "maxLength": 64,
+    "pattern": "[\\w+=,.@-]{1,64}",
+    "property": "RoleName"
+   }
+  ],
+  "AWS::Outposts::Outpost": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z]+\\d-[a-zA-Z]+\\d$",
+    "property": "AvailabilityZoneId"
+   }
+  ],
+  "AWS::PCAConnectorSCEP::Connector": [
+   {
+    "maxLength": 200,
+    "property": "VpcEndpointId"
+   }
+  ],
+  "AWS::PCS::Cluster": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::PCS::ComputeNodeGroup": [
+   {
+    "property": "SshKeyName"
+   },
+   {
+    "property": "Name"
+   },
+   {
+    "pattern": "^ami-[a-z0-9]+$",
+    "property": "AmiId"
+   }
+  ],
+  "AWS::PCS::Queue": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Pinpoint::APNSChannel": [
+   {
+    "property": "BundleId"
+   },
+   {
+    "property": "TeamId"
+   },
+   {
+    "property": "TokenKeyId"
+   }
+  ],
+  "AWS::Pinpoint::APNSSandboxChannel": [
+   {
+    "property": "BundleId"
+   },
+   {
+    "property": "TeamId"
+   },
+   {
+    "property": "TokenKeyId"
+   }
+  ],
+  "AWS::Pinpoint::APNSVoipChannel": [
+   {
+    "property": "BundleId"
+   },
+   {
+    "property": "TeamId"
+   },
+   {
+    "property": "TokenKeyId"
+   }
+  ],
+  "AWS::Pinpoint::APNSVoipSandboxChannel": [
+   {
+    "property": "BundleId"
+   },
+   {
+    "property": "TeamId"
+   },
+   {
+    "property": "TokenKeyId"
+   }
+  ],
+  "AWS::Pinpoint::Campaign": [
+   {
+    "property": "TreatmentName"
+   }
+  ],
+  "AWS::Pinpoint::SMSChannel": [
+   {
+    "property": "SenderId"
+   }
+  ],
+  "AWS::PinpointEmail::DedicatedIpPool": [
+   {
+    "property": "PoolName"
+   }
+  ],
+  "AWS::Pipes::Pipe": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyIdentifier"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "^[\\.\\-_A-Za-z0-9]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Proton::EnvironmentAccountConnection": [
+   {
+    "pattern": "^\\d{12}$",
+    "property": "EnvironmentAccountId"
+   },
+   {
+    "maxLength": 100,
+    "pattern": "^[0-9A-Za-z]+[0-9A-Za-z_\\-]*$",
+    "property": "EnvironmentName"
+   },
+   {
+    "pattern": "^\\d{12}$",
+    "property": "ManagementAccountId"
+   }
+  ],
+  "AWS::Proton::EnvironmentTemplate": [
+   {
+    "maxLength": 100,
+    "property": "DisplayName"
+   },
+   {
+    "maxLength": 100,
+    "pattern": "^[0-9A-Za-z]+[0-9A-Za-z_\\-]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Proton::ServiceTemplate": [
+   {
+    "maxLength": 100,
+    "property": "DisplayName"
+   },
+   {
+    "maxLength": 100,
+    "pattern": "^[0-9A-Za-z]+[0-9A-Za-z_\\-]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::QBusiness::Plugin": [
+   {
+    "maxLength": 36,
+    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{35}$",
+    "property": "ApplicationId"
+   }
+  ],
+  "AWS::QLDB::Ledger": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::QuickSight::Agent": [
+   {
+    "maxLength": 200,
+    "property": "IconId"
+   }
+  ],
+  "AWS::QuickSight::DLPSetting": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   }
+  ],
+  "AWS::QuickSight::DataSet": [
+   {
+    "maxLength": 128,
+    "property": "Name"
+   },
+   {
+    "property": "DataSetId"
+   },
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   }
+  ],
+  "AWS::QuickSight::DataSource": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   },
+   {
+    "property": "DataSourceId"
+   }
+  ],
+  "AWS::QuickSight::Folder": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^[\\w\\-]+$",
+    "property": "FolderId"
+   },
+   {
+    "maxLength": 200,
+    "property": "Name"
+   }
+  ],
+  "AWS::QuickSight::OAuthClientApplication": [
+   {
+    "maxLength": 2048,
+    "property": "ClientId"
+   }
+  ],
+  "AWS::QuickSight::RefreshSchedule": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   },
+   {
+    "property": "DataSetId"
+   }
+  ],
+  "AWS::QuickSight::Template": [
+   {
+    "maxLength": 2048,
+    "property": "Name"
+   }
+  ],
+  "AWS::QuickSight::Topic": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   },
+   {
+    "maxLength": 128,
+    "property": "Name"
+   },
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9-_.\\\\+]*$",
+    "property": "TopicId"
+   }
+  ],
+  "AWS::QuickSight::TopicV2": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   },
+   {
+    "maxLength": 128,
+    "property": "Name"
+   },
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9-_.\\\\+]*$",
+    "property": "TopicId"
+   }
+  ],
+  "AWS::QuickSight::VPCConnection": [
+   {
+    "maxLength": 12,
+    "pattern": "^[0-9]{12}$",
+    "property": "AwsAccountId"
+   },
+   {
+    "maxLength": 128,
+    "property": "Name"
+   },
+   {
+    "maxLength": 1000,
+    "pattern": "[\\w\\-]+",
+    "property": "VPCConnectionId"
+   }
+  ],
+  "AWS::RDS::CustomDBEngineVersion": [
+   {
+    "maxLength": 63,
+    "property": "DatabaseInstallationFilesS3BucketName"
+   },
+   {
+    "maxLength": 2048,
+    "property": "KMSKeyId"
+   },
+   {
+    "property": "SourceCustomDbEngineVersionIdentifier"
+   },
+   {
+    "property": "ImageId"
+   }
+  ],
+  "AWS::RDS::DBCluster": [
+   {
+    "property": "DatabaseName"
+   },
+   {
+    "property": "DBInstanceParameterGroupName"
+   },
+   {
+    "property": "DBSystemId"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^$|^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+    "property": "GlobalClusterIdentifier"
+   },
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+    "property": "DBClusterIdentifier"
+   },
+   {
+    "property": "DBClusterParameterGroupName"
+   },
+   {
+    "property": "DBSubnetGroupName"
+   },
+   {
+    "property": "DomainIAMRoleName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "PerformanceInsightsKmsKeyId"
+   },
+   {
+    "property": "ReplicationSourceIdentifier"
+   },
+   {
+    "property": "SnapshotIdentifier"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   },
+   {
+    "property": "SourceDbClusterResourceId"
+   }
+  ],
+  "AWS::RDS::DBClusterParameterGroup": [
+   {
+    "letterFirstBySchema": true,
+    "pattern": "^[a-zA-Z]{1}(?:-?[a-zA-Z0-9])*$",
+    "property": "DBClusterParameterGroupName"
+   }
+  ],
+  "AWS::RDS::DBInstance": [
+   {
+    "property": "AutomaticBackupReplicationKmsKeyId"
+   },
+   {
+    "property": "CACertificateIdentifier"
+   },
+   {
+    "property": "CharacterSetName"
+   },
+   {
+    "property": "DBClusterIdentifier"
+   },
+   {
+    "property": "DBClusterSnapshotIdentifier"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^$|^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+    "property": "DBInstanceIdentifier"
+   },
+   {
+    "letterFirstBySchema": true,
+    "property": "DBName"
+   },
+   {
+    "property": "DBParameterGroupName"
+   },
+   {
+    "property": "DBSnapshotIdentifier"
+   },
+   {
+    "property": "DBSubnetGroupName"
+   },
+   {
+    "property": "DBSystemId"
+   },
+   {
+    "property": "DomainIAMRoleName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "NcharCharacterSetName"
+   },
+   {
+    "property": "OptionGroupName"
+   },
+   {
+    "property": "PerformanceInsightsKMSKeyId"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   },
+   {
+    "property": "SourceDbiResourceId"
+   },
+   {
+    "property": "SourceDBInstanceIdentifier"
+   }
+  ],
+  "AWS::RDS::DBParameterGroup": [
+   {
+    "letterFirstBySchema": true,
+    "pattern": "^[a-zA-Z]{1}(?:-?[a-zA-Z0-9])*$",
+    "property": "DBParameterGroupName"
+   }
+  ],
+  "AWS::RDS::DBSecurityGroup": [
+   {
+    "property": "EC2VpcId"
+   }
+  ],
+  "AWS::RDS::DBSecurityGroupIngress": [
+   {
+    "property": "EC2SecurityGroupId"
+   },
+   {
+    "property": "EC2SecurityGroupName"
+   },
+   {
+    "property": "EC2SecurityGroupOwnerId"
+   }
+  ],
+  "AWS::RDS::DBShardGroup": [
+   {
+    "maxLength": 63,
+    "property": "DBShardGroupIdentifier"
+   }
+  ],
+  "AWS::RDS::DBSubnetGroup": [
+   {
+    "letterFirstBySchema": true,
+    "property": "DBSubnetGroupName"
+   }
+  ],
+  "AWS::RDS::Deployment": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 255,
+    "pattern": "^[A-Za-z](?!.*--)[0-9A-Za-z-]*[^-]|^default(?!.*--)(?!.*\\.\\.)[0-9A-Za-z-.]*[^-]$",
+    "property": "TargetDBParameterGroupName"
+   },
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 255,
+    "pattern": "^[A-Za-z](?!.*--)[0-9A-Za-z-]*[^-]|^default(?!.*--)(?!.*\\.\\.)[0-9A-Za-z-.]*[^-]$",
+    "property": "TargetDBClusterParameterGroupName"
+   }
+  ],
+  "AWS::RDS::EventSubscription": [
+   {
+    "maxLength": 255,
+    "property": "SubscriptionName"
+   }
+  ],
+  "AWS::RDS::GlobalCluster": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+    "property": "GlobalClusterIdentifier"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   }
+  ],
+  "AWS::RDS::Integration": [
+   {
+    "maxLength": 64,
+    "property": "IntegrationName"
+   },
+   {
+    "property": "KMSKeyId"
+   }
+  ],
+  "AWS::RDS::OptionGroup": [
+   {
+    "letterFirstBySchema": true,
+    "property": "OptionGroupName"
+   }
+  ],
+  "AWS::Redshift::Cluster": [
+   {
+    "property": "MaintenanceTrackName"
+   },
+   {
+    "property": "SnapshotClusterIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "maxLength": 63,
+    "property": "ClusterIdentifier"
+   },
+   {
+    "property": "ClusterSubnetGroupName"
+   },
+   {
+    "property": "HsmClientCertificateIdentifier"
+   },
+   {
+    "property": "SnapshotIdentifier"
+   },
+   {
+    "property": "SnapshotCopyGrantName"
+   },
+   {
+    "maxLength": 255,
+    "property": "ClusterParameterGroupName"
+   },
+   {
+    "property": "HsmConfigurationIdentifier"
+   },
+   {
+    "property": "MasterPasswordSecretKmsKeyId"
+   }
+  ],
+  "AWS::Redshift::ClusterParameterGroup": [
+   {
+    "maxLength": 255,
+    "property": "ParameterGroupName"
+   }
+  ],
+  "AWS::Redshift::ClusterSecurityGroupIngress": [
+   {
+    "property": "EC2SecurityGroupName"
+   },
+   {
+    "property": "EC2SecurityGroupOwnerId"
+   }
+  ],
+  "AWS::Redshift::Integration": [
+   {
+    "maxLength": 64,
+    "property": "IntegrationName"
+   },
+   {
+    "property": "KMSKeyId"
+   }
+  ],
+  "AWS::Redshift::SnapshotCopyGrant": [
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::RedshiftServerless::Namespace": [
+   {
+    "property": "AdminPasswordSecretKmsKeyId"
+   },
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 127,
+    "pattern": "[a-zA-Z][a-zA-Z_0-9+.@-]*",
+    "property": "DbName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 255,
+    "pattern": "[a-z][a-z0-9]*(-[a-z0-9]+)*",
+    "property": "FinalSnapshotName"
+   }
+  ],
+  "AWS::RedshiftServerless::Snapshot": [
+   {
+    "maxLength": 64,
+    "pattern": "^(?=^[a-z0-9-]+$).{3,64}$",
+    "property": "NamespaceName"
+   }
+  ],
+  "AWS::RedshiftServerless::Workgroup": [
+   {
+    "maxLength": 64,
+    "pattern": "^(?=^[a-z0-9-]+$).{3,64}$",
+    "property": "NamespaceName"
+   },
+   {
+    "property": "SnapshotName"
+   },
+   {
+    "property": "RecoveryPointId"
+   },
+   {
+    "maxLength": 256,
+    "pattern": "^[a-zA-Z0-9_]+$",
+    "property": "TrackName"
+   }
+  ],
+  "AWS::RefactorSpaces::Environment": [
+   {
+    "maxLength": 63,
+    "pattern": "^(?!env-)[a-zA-Z0-9]+[a-zA-Z0-9-_ ]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::RefactorSpaces::Service": [
+   {
+    "maxLength": 21,
+    "pattern": "^vpc-[-a-f0-9]{8}([-a-f0-9]{9})?$",
+    "property": "VpcId"
+   }
+  ],
+  "AWS::Rekognition::StreamProcessor": [
+   {
+    "maxLength": 128,
+    "pattern": "[a-zA-Z0-9_.\\-]+",
+    "property": "Name"
+   },
+   {
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ResilienceHubV2::Policy": [
+   {
+    "maxLength": 2048,
+    "pattern": "^((arn:aws(-[^:]+)?:kms:[a-zA-Z0-9-]*:[0-9]{12}:((key/[a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)))|([a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+))$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ResilienceHubV2::Service": [
+   {
+    "maxLength": 2048,
+    "pattern": "^((arn:aws(-[^:]+)?:kms:[a-zA-Z0-9-]*:[0-9]{12}:((key/[a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)))|([a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+))$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ResilienceHubV2::System": [
+   {
+    "maxLength": 2048,
+    "pattern": "^((arn:aws(-[^:]+)?:kms:[a-zA-Z0-9-]*:[0-9]{12}:((key/[a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)))|([a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+))$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::RoboMaker::Fleet": [
+   {
+    "maxLength": 255,
+    "pattern": "[a-zA-Z0-9_\\-]{1,255}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::RoboMaker::Robot": [
+   {
+    "maxLength": 255,
+    "property": "Name"
+   }
+  ],
+  "AWS::RoboMaker::RobotApplication": [
+   {
+    "maxLength": 255,
+    "property": "Name"
+   },
+   {
+    "maxLength": 40,
+    "property": "CurrentRevisionId"
+   }
+  ],
+  "AWS::RoboMaker::RobotApplicationVersion": [
+   {
+    "maxLength": 40,
+    "pattern": "[a-zA-Z0-9_.\\-]*",
+    "property": "CurrentRevisionId"
+   }
+  ],
+  "AWS::RoboMaker::SimulationApplication": [
+   {
+    "maxLength": 255,
+    "pattern": "[a-zA-Z0-9_\\-]*",
+    "property": "Name"
+   },
+   {
+    "property": "CurrentRevisionId"
+   }
+  ],
+  "AWS::RoboMaker::SimulationApplicationVersion": [
+   {
+    "maxLength": 40,
+    "pattern": "[a-zA-Z0-9_.\\-]*",
+    "property": "CurrentRevisionId"
+   }
+  ],
+  "AWS::RolesAnywhere::CRL": [
+   {
+    "maxLength": 256,
+    "pattern": "^(?!.*//)([A-Za-z]([A-Za-z0-9_/-]*[A-Za-z0-9_-])?)?$",
+    "property": "AliasName"
+   }
+  ],
+  "AWS::RolesAnywhere::Profile": [
+   {
+    "maxLength": 256,
+    "pattern": "^(?!.*//)([A-Za-z]([A-Za-z0-9_/-]*[A-Za-z0-9_-])?)?$",
+    "property": "AliasName"
+   }
+  ],
+  "AWS::RolesAnywhere::TrustAnchor": [
+   {
+    "maxLength": 256,
+    "pattern": "^(?!.*//)([A-Za-z]([A-Za-z0-9_/-]*[A-Za-z0-9_-])?)?$",
+    "property": "AliasName"
+   }
+  ],
+  "AWS::Route53::HostedZone": [
+   {
+    "property": "DelegationSetId"
+   },
+   {
+    "maxLength": 1024,
+    "property": "Name"
+   }
+  ],
+  "AWS::Route53::RecordSetGroup": [
+   {
+    "property": "HostedZoneName"
+   },
+   {
+    "property": "HostedZoneId"
+   }
+  ],
+  "AWS::Route53GlobalResolver::FirewallRule": [
+   {
+    "maxLength": 64,
+    "property": "FirewallDomainListId"
+   }
+  ],
+  "AWS::Route53RecoveryReadiness::Cell": [
+   {
+    "maxLength": 64,
+    "pattern": "[a-zA-Z0-9_]+",
+    "property": "CellName"
+   }
+  ],
+  "AWS::Route53RecoveryReadiness::ReadinessCheck": [
+   {
+    "maxLength": 64,
+    "pattern": "[a-zA-Z0-9_]+",
+    "property": "ResourceSetName"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "[a-zA-Z0-9_]+",
+    "property": "ReadinessCheckName"
+   }
+  ],
+  "AWS::Route53RecoveryReadiness::RecoveryGroup": [
+   {
+    "maxLength": 64,
+    "pattern": "[a-zA-Z0-9_]+",
+    "property": "RecoveryGroupName"
+   }
+  ],
+  "AWS::Route53RecoveryReadiness::ResourceSet": [
+   {
+    "property": "ResourceSetName"
+   }
+  ],
+  "AWS::Route53Resolver::FirewallDomainList": [
+   {
+    "maxLength": 64,
+    "pattern": "(?!^[0-9]+$)([a-zA-Z0-9\\-_' ']+)",
+    "property": "Name"
+   }
+  ],
+  "AWS::Route53Resolver::FirewallRuleGroup": [
+   {
+    "maxLength": 64,
+    "pattern": "(?!^[0-9]+$)([a-zA-Z0-9\\-_' ']+)",
+    "property": "Name"
+   }
+  ],
+  "AWS::Route53Resolver::FirewallRuleGroupAssociation": [
+   {
+    "maxLength": 64,
+    "pattern": "(?!^[0-9]+$)([a-zA-Z0-9\\-_' ']+)",
+    "property": "Name"
+   }
+  ],
+  "AWS::Route53Resolver::ResolverDNSSECConfig": [
+   {
+    "maxLength": 64,
+    "property": "ResourceId"
+   }
+  ],
+  "AWS::Route53Resolver::ResolverEndpoint": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::Route53Resolver::ResolverQueryLoggingConfig": [
+   {
+    "maxLength": 64,
+    "pattern": "(?!^[0-9]+$)([a-zA-Z0-9\\-_' ']+)",
+    "property": "Name"
+   }
+  ],
+  "AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation": [
+   {
+    "maxLength": 64,
+    "property": "ResolverQueryLogConfigId"
+   },
+   {
+    "maxLength": 64,
+    "property": "ResourceId"
+   }
+  ],
+  "AWS::Route53Resolver::ResolverRule": [
+   {
+    "maxLength": 64,
+    "property": "ResolverEndpointId"
+   },
+   {
+    "maxLength": 256,
+    "property": "DomainName"
+   },
+   {
+    "maxLength": 64,
+    "property": "Name"
+   }
+  ],
+  "AWS::Route53Resolver::ResolverRuleAssociation": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::S3::AccessPoint": [
+   {
+    "maxLength": 50,
+    "pattern": "^[a-z0-9]([a-z0-9\\-]*[a-z0-9])?$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "^\\d{12}$",
+    "property": "BucketAccountId"
+   }
+  ],
+  "AWS::S3::Bucket": [
+   {
+    "property": "BucketName"
+   }
+  ],
+  "AWS::S3::MultiRegionAccessPoint": [
+   {
+    "maxLength": 50,
+    "pattern": "^[a-z0-9][-a-z0-9]{1,48}[a-z0-9]$",
+    "property": "Name"
+   }
+  ],
+  "AWS::S3Express::AccessPoint": [
+   {
+    "maxLength": 50,
+    "pattern": "^[a-z0-9]([a-z0-9\\-]*[a-z0-9])?$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "^\\d{12}$",
+    "property": "BucketAccountId"
+   }
+  ],
+  "AWS::S3Express::DirectoryBucket": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-z0-9][a-z0-9//.//-]*[a-z0-9]$",
+    "property": "BucketName"
+   }
+  ],
+  "AWS::S3Files::FileSystem": [
+   {
+    "maxLength": 2048,
+    "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mrk-[0-9a-f]{32}|alias/[a-zA-Z0-9/_-]+|(arn:aws[-a-z]*:kms:[a-z0-9-]+:\\d{12}:((key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(key/mrk-[0-9a-f]{32})|(alias/[a-zA-Z0-9/_-]+))))$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::S3ObjectLambda::AccessPoint": [
+   {
+    "maxLength": 45,
+    "pattern": "^[a-z0-9]([a-z0-9\\-]*[a-z0-9])?$",
+    "property": "Name"
+   }
+  ],
+  "AWS::SCN::Instance": [
+   {
+    "maxLength": 63,
+    "pattern": "^(?![ _\u02bc'%-])[a-zA-Z0-9 _\u02bc'%-]{0,62}[a-zA-Z0-9]$",
+    "property": "InstanceName"
+   }
+  ],
+  "AWS::SES::ConfigurationSet": [
+   {
+    "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::SES::ContactList": [
+   {
+    "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+    "property": "ContactListName"
+   }
+  ],
+  "AWS::SES::DedicatedIpPool": [
+   {
+    "pattern": "^[a-z0-9_-]{0,64}$",
+    "property": "PoolName"
+   }
+  ],
+  "AWS::SES::MailManagerAddressList": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z0-9_.-]+$",
+    "property": "AddressListName"
+   }
+  ],
+  "AWS::SES::MailManagerArchive": [
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*[a-zA-Z0-9]$",
+    "property": "ArchiveName"
+   }
+  ],
+  "AWS::SES::MailManagerIngressPoint": [
+   {
+    "maxLength": 63,
+    "pattern": "^[A-Za-z0-9_\\-]+$",
+    "property": "IngressPointName"
+   }
+  ],
+  "AWS::SES::MailManagerRelay": [
+   {
+    "maxLength": 100,
+    "pattern": "^[a-zA-Z0-9-_]+$",
+    "property": "RelayName"
+   }
+  ],
+  "AWS::SES::MailManagerRuleSet": [
+   {
+    "maxLength": 100,
+    "pattern": "^[a-zA-Z0-9_.-]+$",
+    "property": "RuleSetName"
+   }
+  ],
+  "AWS::SES::MailManagerTrafficPolicy": [
+   {
+    "maxLength": 63,
+    "pattern": "^[A-Za-z0-9_\\-]+$",
+    "property": "TrafficPolicyName"
+   }
+  ],
+  "AWS::SES::ReceiptRuleSet": [
+   {
+    "property": "RuleSetName"
+   }
+  ],
+  "AWS::SMSVOICE::ConfigurationSet": [
+   {
+    "maxLength": 64,
+    "pattern": "^[A-Za-z0-9_-]+$",
+    "property": "ConfigurationSetName"
+   },
+   {
+    "pattern": "^[A-Za-z0-9_-]+$",
+    "property": "DefaultSenderId"
+   },
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9_:/-]+$",
+    "property": "ProtectConfigurationId"
+   }
+  ],
+  "AWS::SMSVOICE::NotifyConfiguration": [
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9_-]*$",
+    "property": "DefaultTemplateId"
+   },
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9_:/-]+$",
+    "property": "PoolId"
+   }
+  ],
+  "AWS::SMSVOICE::OptOutList": [
+   {
+    "maxLength": 64,
+    "pattern": "^[A-Za-z0-9_-]+$",
+    "property": "OptOutListName"
+   }
+  ],
+  "AWS::SMSVOICE::PhoneNumber": [
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9_:/-]+$",
+    "property": "OptOutListName"
+   }
+  ],
+  "AWS::SMSVOICE::Pool": [
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9_:/-]+$",
+    "property": "OptOutListName"
+   }
+  ],
+  "AWS::SMSVOICE::RcsAgent": [
+   {
+    "maxLength": 64,
+    "pattern": "^[A-Za-z0-9_-]+$",
+    "property": "OptOutListName"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^[a-z0-9][a-z0-9.-]*[a-z0-9]$",
+    "property": "TwoWayMediaS3BucketName"
+   }
+  ],
+  "AWS::SNS::Topic": [
+   {
+    "property": "DisplayName"
+   },
+   {
+    "property": "KmsMasterKeyId"
+   },
+   {
+    "property": "TopicName"
+   }
+  ],
+  "AWS::SQS::Queue": [
+   {
+    "property": "KmsMasterKeyId"
+   },
+   {
+    "property": "QueueName"
+   }
+  ],
+  "AWS::SSM::Association": [
+   {
+    "pattern": "^[a-zA-Z0-9_\\-.]{3,128}$",
+    "property": "AssociationName"
+   },
+   {
+    "pattern": "(^i-(\\w{8}|\\w{17})$)|(^mi-\\w{17}$)",
+    "property": "InstanceId"
+   },
+   {
+    "maxLength": 50,
+    "property": "AutomationTargetParameterName"
+   }
+  ],
+  "AWS::SSM::Document": [
+   {
+    "pattern": "^[a-zA-Z0-9_\\-.]{1,128}$",
+    "property": "VersionName"
+   },
+   {
+    "pattern": "^[a-zA-Z0-9_\\-.]{3,128}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::SSM::MaintenanceWindowTarget": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::SSM::MaintenanceWindowTask": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::SSM::Parameter": [
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::SSM::ResourceDataSync": [
+   {
+    "maxLength": 2048,
+    "property": "BucketName"
+   }
+  ],
+  "AWS::SSMContacts::ContactChannel": [
+   {
+    "maxLength": 2048,
+    "pattern": "arn:[-\\w+=\\/,.@]+:[-\\w+=\\/,.@]+:[-\\w+=\\/,.@]*:[0-9]+:([\\w+=\\/,.@:-]+)*",
+    "property": "ContactId"
+   },
+   {
+    "maxLength": 255,
+    "pattern": "[a-zA-Z 0-9_\\-+'&amp;\\uD83C-\\uDBFF\\uDC00-\\uDFFF\\u2000-\\u3300]+",
+    "property": "ChannelName"
+   }
+  ],
+  "AWS::SSMContacts::Plan": [
+   {
+    "pattern": "arn:[-\\w+=\\/,.@]+:[-\\w+=\\/,.@]+:[-\\w+=\\/,.@]*:[0-9]+:([\\w+=\\/,.@:-]+)*",
+    "property": "ContactId"
+   }
+  ],
+  "AWS::SSMIncidents::ResponsePlan": [
+   {
+    "maxLength": 200,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::SSMQuickSetup::ConfigurationManager": [
+   {
+    "pattern": "^[ A-Za-z0-9_-]{1,50}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::SSO::Instance": [
+   {
+    "maxLength": 32,
+    "pattern": "^[\\w+=,.@-]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::SageMaker::Artifact": [
+   {
+    "maxLength": 120,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,119}$",
+    "property": "ArtifactName"
+   }
+  ],
+  "AWS::SageMaker::Cluster": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$",
+    "property": "ClusterName"
+   }
+  ],
+  "AWS::SageMaker::CodeRepository": [
+   {
+    "maxLength": 63,
+    "property": "CodeRepositoryName"
+   }
+  ],
+  "AWS::SageMaker::Domain": [
+   {
+    "maxLength": 2048,
+    "pattern": ".*",
+    "property": "KmsKeyId"
+   },
+   {
+    "maxLength": 32,
+    "pattern": "[-0-9a-zA-Z]+",
+    "property": "VpcId"
+   }
+  ],
+  "AWS::SageMaker::Endpoint": [
+   {
+    "maxLength": 64,
+    "property": "EndpointName"
+   }
+  ],
+  "AWS::SageMaker::EndpointConfig": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "maxLength": 63,
+    "property": "EndpointConfigName"
+   }
+  ],
+  "AWS::SageMaker::Experiment": [
+   {
+    "maxLength": 120,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,119}$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::SageMaker::ExperimentTrialComponent": [
+   {
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::SageMaker::Hub": [
+   {
+    "maxLength": 255,
+    "pattern": ".*",
+    "property": "HubDisplayName"
+   }
+  ],
+  "AWS::SageMaker::InferenceRouter": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$",
+    "property": "InferenceRouterName"
+   }
+  ],
+  "AWS::SageMaker::Model": [
+   {
+    "property": "ModelName"
+   }
+  ],
+  "AWS::SageMaker::NotebookInstance": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "LifecycleConfigName"
+   },
+   {
+    "maxLength": 64,
+    "property": "NotebookInstanceName"
+   },
+   {
+    "property": "PlatformIdentifier"
+   },
+   {
+    "property": "SubnetId"
+   }
+  ],
+  "AWS::SageMaker::NotebookInstanceLifecycleConfig": [
+   {
+    "maxLength": 63,
+    "property": "NotebookInstanceLifecycleConfigName"
+   }
+  ],
+  "AWS::SageMaker::PartnerApp": [
+   {
+    "maxLength": 2048,
+    "pattern": ".*",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::SageMaker::Pipeline": [
+   {
+    "maxLength": 256,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*",
+    "property": "PipelineDisplayName"
+   }
+  ],
+  "AWS::SageMaker::ProcessingJob": [
+   {
+    "maxLength": 63,
+    "pattern": "[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}",
+    "property": "ProcessingJobName"
+   }
+  ],
+  "AWS::SageMaker::Space": [
+   {
+    "maxLength": 64,
+    "pattern": "^(?!\\s*$).+",
+    "property": "SpaceDisplayName"
+   }
+  ],
+  "AWS::SageMaker::TrialComponent": [
+   {
+    "maxLength": 120,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,119}$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::SageMaker::UserProfile": [
+   {
+    "pattern": "UserName",
+    "property": "SingleSignOnUserIdentifier"
+   }
+  ],
+  "AWS::SageMaker::Workteam": [
+   {
+    "maxLength": 63,
+    "property": "WorkforceName"
+   },
+   {
+    "maxLength": 63,
+    "property": "WorkteamName"
+   }
+  ],
+  "AWS::Scheduler::Schedule": [
+   {
+    "maxLength": 64,
+    "pattern": "^[0-9a-zA-Z-_.]+$",
+    "property": "GroupName"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "^[0-9a-zA-Z-_.]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::Scheduler::ScheduleGroup": [
+   {
+    "maxLength": 64,
+    "pattern": "^[0-9a-zA-Z-_.]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::SecretsManager::Secret": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::SecurityAgent::AgentSpace": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::SecurityAgent::Application": [
+   {
+    "maxLength": 2048,
+    "property": "DefaultKmsKeyId"
+   }
+  ],
+  "AWS::SecurityAgent::Integration": [
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "PrivateConnectionName"
+   }
+  ],
+  "AWS::SecurityAgent::SecurityRequirementPack": [
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::ServerlessRepo::Application": [
+   {
+    "property": "SpdxLicenseId"
+   }
+  ],
+  "AWS::ServiceCatalog::CloudFormationProvisionedProduct": [
+   {
+    "maxLength": 100,
+    "property": "PathId"
+   },
+   {
+    "maxLength": 100,
+    "property": "PathName"
+   },
+   {
+    "maxLength": 100,
+    "property": "ProductId"
+   },
+   {
+    "maxLength": 128,
+    "property": "ProductName"
+   },
+   {
+    "maxLength": 128,
+    "property": "ProvisionedProductName"
+   },
+   {
+    "maxLength": 100,
+    "property": "ProvisioningArtifactId"
+   },
+   {
+    "property": "ProvisioningArtifactName"
+   }
+  ],
+  "AWS::ServiceCatalog::LaunchRoleConstraint": [
+   {
+    "property": "LocalRoleName"
+   }
+  ],
+  "AWS::ServiceCatalog::PortfolioPrincipalAssociation": [
+   {
+    "property": "PortfolioId"
+   }
+  ],
+  "AWS::ServiceCatalog::PortfolioProductAssociation": [
+   {
+    "property": "SourcePortfolioId"
+   },
+   {
+    "property": "PortfolioId"
+   },
+   {
+    "property": "ProductId"
+   }
+  ],
+  "AWS::ServiceCatalog::TagOptionAssociation": [
+   {
+    "property": "TagOptionId"
+   },
+   {
+    "property": "ResourceId"
+   }
+  ],
+  "AWS::ServiceDiscovery::Instance": [
+   {
+    "maxLength": 64,
+    "property": "InstanceId"
+   }
+  ],
+  "AWS::ServiceDiscovery::Service": [
+   {
+    "property": "NamespaceId"
+   },
+   {
+    "property": "Name"
+   }
+  ],
+  "AWS::StepFunctions::StateMachine": [
+   {
+    "maxLength": 80,
+    "property": "StateMachineName"
+   }
+  ],
+  "AWS::StepFunctions::StateMachineAlias": [
+   {
+    "maxLength": 80,
+    "property": "Name"
+   }
+  ],
+  "AWS::StepFunctions::StateMachineVersion": [
+   {
+    "maxLength": 2048,
+    "property": "StateMachineRevisionId"
+   }
+  ],
+  "AWS::StorageGateway::NFSFileShare": [
+   {
+    "maxLength": 255,
+    "pattern": "^(([a-zA-Z0-9\\-]*[a-zA-Z0-9])\\.)*([A-Za-z0-9\\-]*[A-Za-z0-9])$",
+    "property": "VPCEndpointDNSName"
+   },
+   {
+    "maxLength": 255,
+    "property": "FileShareName"
+   }
+  ],
+  "AWS::StorageGateway::SMBFileShare": [
+   {
+    "maxLength": 255,
+    "pattern": "^(([a-zA-Z0-9\\-]*[a-zA-Z0-9])\\.)*([A-Za-z0-9\\-]*[A-Za-z0-9])$",
+    "property": "VPCEndpointDNSName"
+   },
+   {
+    "maxLength": 255,
+    "property": "FileShareName"
+   }
+  ],
+  "AWS::StorageGateway::Tape": [
+   {
+    "maxLength": 100,
+    "property": "PoolId"
+   }
+  ],
+  "AWS::StorageGateway::Volume": [
+   {
+    "pattern": "^snap-([0-9A-Fa-f]{8}|[0-9A-Fa-f]{17})$",
+    "property": "SnapshotId"
+   }
+  ],
+  "AWS::SupportApp::SlackChannelConfiguration": [
+   {
+    "maxLength": 256,
+    "pattern": "^.+$",
+    "property": "ChannelName"
+   }
+  ],
+  "AWS::SupportApp::SlackWorkspaceConfiguration": [
+   {
+    "maxLength": 256,
+    "pattern": "^[0-9]+$",
+    "property": "VersionId"
+   }
+  ],
+  "AWS::SupportAuthZ::SupportPermit": [
+   {
+    "maxLength": 512,
+    "pattern": "^[a-zA-Z0-9:/-]{1,512}$",
+    "property": "SupportCaseDisplayId"
+   }
+  ],
+  "AWS::Timestream::Database": [
+   {
+    "pattern": "^[a-zA-Z0-9_.-]{3,256}$",
+    "property": "DatabaseName"
+   },
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Timestream::InfluxDBCluster": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 40,
+    "pattern": "^[a-zA-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9]+$",
+    "property": "DbParameterGroupIdentifier"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^[a-zA-Z0-9:/_\\-]+$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Timestream::InfluxDBInstance": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 40,
+    "pattern": "^[a-zA-Z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "^[a-zA-Z0-9]+$",
+    "property": "DbParameterGroupIdentifier"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^[a-zA-Z0-9:/_\\-]+$",
+    "property": "KmsKeyId"
+   }
+  ],
+  "AWS::Timestream::Table": [
+   {
+    "pattern": "^[a-zA-Z0-9_.-]{3,256}$",
+    "property": "TableName"
+   }
+  ],
+  "AWS::Transfer::Connector": [
+   {
+    "maxLength": 50,
+    "pattern": "TransferSFTPConnectorSecurityPolicy-[A-Za-z0-9-]+",
+    "property": "SecurityPolicyName"
+   }
+  ],
+  "AWS::Transfer::Server": [
+   {
+    "maxLength": 100,
+    "pattern": "^TransferSecurityPolicy-.+$",
+    "property": "SecurityPolicyName"
+   }
+  ],
+  "AWS::VerifiedPermissions::Policy": [
+   {
+    "maxLength": 150,
+    "pattern": "^[a-zA-Z0-9-/_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::VerifiedPermissions::PolicyTemplate": [
+   {
+    "maxLength": 150,
+    "pattern": "^[a-zA-Z0-9-/_]*$",
+    "property": "Name"
+   }
+  ],
+  "AWS::VpcLattice::AccessLogSubscription": [
+   {
+    "maxLength": 2048,
+    "pattern": "^((((sn)|(svc)|(rcfg))-[0-9a-z]{17})|(arn(:[a-z0-9]+([.-][a-z0-9]+)*){2}(:([a-z0-9]+([.-][a-z0-9]+)*)?){2}:((servicenetwork/sn)|(resourceconfiguration/rcfg)|(service/svc))-[0-9a-z]{17}))$",
+    "property": "ResourceIdentifier"
+   }
+  ],
+  "AWS::VpcLattice::Listener": [
+   {
+    "maxLength": 63,
+    "pattern": "^(?!listener-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^((svc-[0-9a-z]{17})|(arn:[a-z0-9\\-]+:vpc-lattice:[a-zA-Z0-9\\-]+:\\d{12}:service/svc-[0-9a-z]{17}))$",
+    "property": "ServiceIdentifier"
+   }
+  ],
+  "AWS::VpcLattice::ResourceConfiguration": [
+   {
+    "maxLength": 255,
+    "property": "CustomDomainName"
+   },
+   {
+    "maxLength": 20,
+    "pattern": "^dv-[a-fA-F0-9]{17}$",
+    "property": "DomainVerificationId"
+   },
+   {
+    "property": "ResourceGatewayId"
+   }
+  ],
+  "AWS::VpcLattice::Rule": [
+   {
+    "maxLength": 2048,
+    "pattern": "^((listener-[0-9a-z]{17})|(arn(:[a-z0-9]+([.-][a-z0-9]+)*){2}(:([a-z0-9]+([.-][a-z0-9]+)*)?){2}:service/svc-[0-9a-z]{17}/listener/listener-[0-9a-z]{17}))$",
+    "property": "ListenerIdentifier"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^(?!rule-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^((svc-[0-9a-z]{17})|(arn(:[a-z0-9]+([.-][a-z0-9]+)*){2}(:([a-z0-9]+([.-][a-z0-9]+)*)?){2}:service/svc-[0-9a-z]{17}))$",
+    "property": "ServiceIdentifier"
+   }
+  ],
+  "AWS::VpcLattice::Service": [
+   {
+    "maxLength": 40,
+    "pattern": "^(?!svc-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$",
+    "property": "Name"
+   },
+   {
+    "maxLength": 255,
+    "property": "CustomDomainName"
+   }
+  ],
+  "AWS::VpcLattice::ServiceNetwork": [
+   {
+    "maxLength": 63,
+    "pattern": "^(?!servicenetwork-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::VpcLattice::ServiceNetworkResourceAssociation": [
+   {
+    "maxLength": 2048,
+    "pattern": "^rcfg-[0-9a-z]{17}$",
+    "property": "ResourceConfigurationId"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^((sn-[0-9a-z]{17})|(arn:[a-z0-9\\-]+:vpc-lattice:[a-zA-Z0-9\\-]+:\\d{12}:servicenetwork/sn-[0-9a-z]{17}))$",
+    "property": "ServiceNetworkId"
+   }
+  ],
+  "AWS::VpcLattice::ServiceNetworkServiceAssociation": [
+   {
+    "maxLength": 2048,
+    "pattern": "^((sn-[0-9a-z]{17})|(arn:[a-z0-9\\-]+:vpc-lattice:[a-zA-Z0-9\\-]+:\\d{12}:servicenetwork/sn-[0-9a-z]{17}))$",
+    "property": "ServiceNetworkIdentifier"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^((svc-[0-9a-z]{17})|(arn:[a-z0-9\\-]+:vpc-lattice:[a-zA-Z0-9\\-]+:\\d{12}:service/svc-[0-9a-z]{17}))$",
+    "property": "ServiceIdentifier"
+   }
+  ],
+  "AWS::VpcLattice::ServiceNetworkVpcAssociation": [
+   {
+    "maxLength": 2048,
+    "pattern": "^((sn-[0-9a-z]{17})|(arn:[a-z0-9\\-]+:vpc-lattice:[a-zA-Z0-9\\-]+:\\d{12}:servicenetwork/sn-[0-9a-z]{17}))$",
+    "property": "ServiceNetworkIdentifier"
+   },
+   {
+    "maxLength": 2048,
+    "pattern": "^vpc-(([0-9a-z]{8})|([0-9a-z]{17}))$",
+    "property": "VpcIdentifier"
+   }
+  ],
+  "AWS::VpcLattice::TargetGroup": [
+   {
+    "maxLength": 128,
+    "pattern": "^(?!tg-)(?![-])(?!.*[-]$)(?!.*[-]{2})[a-z0-9-]+$",
+    "property": "Name"
+   }
+  ],
+  "AWS::WAFv2::RegexPatternSet": [
+   {
+    "pattern": "^[0-9A-Za-z_-]{1,128}$",
+    "property": "Name"
+   }
+  ],
+  "AWS::WellArchitected::AgentOrganizationalProfile": [
+   {
+    "maxLength": 128,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::WellArchitected::AgentProfile": [
+   {
+    "maxLength": 128,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::Wisdom::AIAgent": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z0-9\\s_.,-]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::Wisdom::AIGuardrail": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z0-9\\s_.,-]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::Wisdom::AIPrompt": [
+   {
+    "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$|^arn:[a-z-]*?:wisdom:[a-z0-9-]*?:[0-9]{12}:[a-z-]*?/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}){0,2}$",
+    "property": "AssistantId"
+   },
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z0-9\\s_.,-]+",
+    "property": "Name"
+   }
+  ],
+  "AWS::Wisdom::Content": [
+   {
+    "maxLength": 1200,
+    "property": "UploadId"
+   }
+  ],
+  "AWS::WorkSpaces::Directory": [
+   {
+    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.\\s-]{1,64}$",
+    "property": "WorkspaceDirectoryName"
+   }
+  ],
+  "AWS::WorkSpacesThinClient::Environment": [
+   {
+    "maxLength": 64,
+    "pattern": "^.+$",
+    "property": "Name"
+   },
+   {
+    "pattern": "^[0-9]{1,9}$",
+    "property": "DesiredSoftwareSetId"
+   }
+  ],
+  "AWS::WorkSpacesWeb::DataProtectionSettings": [
+   {
+    "maxLength": 64,
+    "pattern": "^[ _\\-\\d\\w]+$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::WorkSpacesWeb::IpAccessSettings": [
+   {
+    "maxLength": 64,
+    "pattern": "^.+$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::WorkSpacesWeb::Portal": [
+   {
+    "maxLength": 64,
+    "pattern": "^.+$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::WorkSpacesWeb::SessionLogger": [
+   {
+    "maxLength": 64,
+    "pattern": "^[ _\\-\\d\\w]+$",
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::WorkspacesInstances::Volume": [
+   {
+    "maxLength": 128,
+    "property": "KmsKeyId"
+   },
+   {
+    "pattern": "^snap-[0-9a-zA-Z]{1,63}$",
+    "property": "SnapshotId"
+   }
+  ]
+ }
+}

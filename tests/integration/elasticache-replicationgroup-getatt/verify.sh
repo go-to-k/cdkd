@@ -45,12 +45,19 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 # ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
+# go-to-k/cdkd#8116: the group carries an AuthToken from a generated secret, so
+# the state prefix's object versions are swept on teardown (testing.md).
+. ../s3-versions.sh
 
 STACK="CdkdElastiCacheRgExample"
 REGION="${AWS_REGION:-us-east-1}"
 ADDR_PARAM="/cdkd-integ/elasticache-rg/primary-endpoint-address"
 PORT_PARAM="/cdkd-integ/elasticache-rg/primary-endpoint-port"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+# Named in the app (lib/elasticache-rg-stack.ts).
+RG_NAME="cdkd-integ-ecrg-getatt"
+SECRET_NAME="cdkd-integ/elasticache-rg/auth-token"
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
 # reports it instead. We are in the fixture dir, three levels below repo root.
@@ -71,6 +78,11 @@ cleanup() {
   fi
   aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
+  fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
   set -e
   exit "${rc}"
@@ -92,10 +104,16 @@ if aws s3 ls "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1; then
 fi
 aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+if ! gone_probe aws elasticache describe-replication-groups --replication-group-id "${RG_NAME}" --region "${REGION}"; then
+  echo "FAIL: replication group ${RG_NAME} already exists — clean up first." >&2
+  exit 1
+fi
+aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" \
+  --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
 
 echo "==> Step 1: deploy (ElastiCache ReplicationGroup via Cloud Control)"
 set +e
-env -u CDKD_TEST_RESHARD node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_RESHARD -u CDKD_TEST_DROP_AUTH_TOKEN node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
 DEPLOY_RC=$?
 set -e
@@ -113,7 +131,7 @@ PORT=$(aws ssm get-parameter --name "${PORT_PARAM}" --region "${REGION}" \
   --query 'Parameter.Value' --output text)
 echo "    PrimaryEndPoint.Address = '${ADDR}'  PrimaryEndPoint.Port = '${PORT}'"
 
-# The RG id (physicalId) is the lowercased logical id; a physicalId-fallback bug
+# The RG id (physicalId) is the group's name; a physicalId-fallback bug
 # would store something WITHOUT the '.cache.amazonaws.com' suffix. Asserting the
 # real hostname shape definitively proves enrichment ran (the RG id can never
 # contain that suffix).
@@ -149,7 +167,7 @@ if [ -z "${RG_ID}" ] || [ "${RG_ID}" = "None" ] || [ "${RG_STATUS}" != "availabl
   exit 1
 fi
 set +e
-CDKD_TEST_RESHARD=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_DROP_AUTH_TOKEN CDKD_TEST_RESHARD=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${DEPLOY_LOG}" 2>&1
 RESHARD_RC=$?
 set -e
@@ -179,6 +197,72 @@ if [ "${RG_ID2}" != "${RG_ID}" ] || [ "${RG_STATUS2}" != "available" ]; then
 fi
 echo "    OK: refused before any call; ${RG_ID} untouched"
 
+# go-to-k/cdkd#8116: removing AuthToken. CloudFormation replaces the group on
+# this removal, and fails the update on a named group ("cannot update a stack
+# when a custom-named resource requires replacing"). Pre-fix, cdkd planned it
+# in place: exit 0, the record dropped AuthToken, and AWS kept the token.
+auth_token_enabled() {
+  aws elasticache describe-replication-groups --replication-group-id "${RG_NAME}" \
+    --region "${REGION}" --query 'ReplicationGroups[0].[Status,AuthTokenEnabled]' --output text
+}
+assert_group_kept() { # usage: assert_group_kept <step label>
+  local status enabled
+  read -r status enabled <<<"$(auth_token_enabled)"
+  if [ "${status}" != "available" ] || [ "${enabled}" != "True" ]; then
+    echo "FAIL: #8116 $1: ${RG_NAME} is '${status}' with AuthTokenEnabled '${enabled}' (want available, True)" >&2
+    exit 1
+  fi
+  read -r RG_ID3 _ <<<"$(rg_ids)"
+  if [ "${RG_ID3}" != "${RG_NAME}" ]; then
+    echo "FAIL: #8116 $1: the fixture's replication group is now '${RG_ID3}', not ${RG_NAME}" >&2
+    exit 1
+  fi
+}
+assert_group_kept "premise"
+
+echo "==> Step 2c (#8116): an AuthToken removal plans a stateful replacement, refused before any call"
+set +e
+env -u CDKD_TEST_RESHARD CDKD_TEST_DROP_AUTH_TOKEN=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${DEPLOY_LOG}" 2>&1
+DROP_RC=$?
+set -e
+if [ "${DROP_RC}" -eq 0 ]; then
+  echo "FAIL: #8116: the AuthToken removal deployed (pre-fix: planned in place, AWS keeps the token)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if ! grep -qF 'requires replacement (immutable property changed: AuthToken)' "${DEPLOY_LOG}" \
+  || ! grep -qF -- '--force-stateful-recreation' "${DEPLOY_LOG}"; then
+  echo "FAIL: #8116: the deploy exited ${DROP_RC} without the stateful replacement refusal naming AuthToken" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+assert_group_kept "Step 2c"
+echo "    OK: refused before any call; ${RG_NAME} keeps its token"
+
+echo "==> Step 2d (#8116): with --force-stateful-recreation, the named group's replacement is refused as CloudFormation fails it"
+set +e
+env -u CDKD_TEST_RESHARD CDKD_TEST_DROP_AUTH_TOKEN=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes > "${DEPLOY_LOG}" 2>&1
+NAMED_RC=$?
+set -e
+if [ "${NAMED_RC}" -eq 0 ]; then
+  echo "FAIL: #8116: the named group's AuthToken removal deployed (CloudFormation fails it)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+# Any create-first collision refusal: while cdkd cannot compare a replication
+# group's name (go-to-k/cdkd#8124) it refuses unproven ("Nothing was deleted"),
+# afterwards as the proven holder (which names --replace instead). Either way
+# assert_group_kept below proves nothing was deleted.
+if ! grep -qF 'requires replacement, but the create-first attempt collided' "${DEPLOY_LOG}"; then
+  echo "FAIL: #8116: the deploy exited ${NAMED_RC} without the named-replacement collision refusal" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+assert_group_kept "Step 2d"
+echo "    OK: named replacement refused, nothing deleted; ${RG_NAME} keeps its token"
+
 echo "==> Step 3: destroy"
 set +e
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -195,6 +279,28 @@ echo "    OK: destroy exited 0"
 echo "==> Step 4: assert 0 orphans"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "SSM parameter ${ADDR_PARAM} still exists after destroy" aws ssm get-parameter --name "${ADDR_PARAM}" --region "${REGION}"
+# The destroyed secret is either gone or carries a DeletedDate (a deletion
+# Secrets Manager has accepted but not finished; describe-secret still answers
+# for a while). Only a live secret (no DeletedDate) is a leak. Then force-delete
+# it so the name is free for the next run (pattern: secret-substring-literal).
+if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}"; then
+  SECRET_DELETED_DATE="GONE"
+elif ! SECRET_DELETED_DATE="$(aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" \
+    --region "${REGION}" --query 'DeletedDate' --output text 2>&1)"; then
+  grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${SECRET_DELETED_DATE}" \
+    && SECRET_DELETED_DATE="GONE" \
+    || { echo "FAIL: describe-secret requery undetermined: ${SECRET_DELETED_DATE}" >&2; exit 1; }
+fi
+if [ -z "${SECRET_DELETED_DATE}" ] || [ "${SECRET_DELETED_DATE}" = "None" ]; then
+  echo "FAIL: secret ${SECRET_NAME} still live (no DeletedDate) after destroy" >&2
+  exit 1
+fi
+echo "    OK: secret deleted (state: ${SECRET_DELETED_DATE})"
+if [ "${SECRET_DELETED_DATE}" != "GONE" ]; then
+  aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 \
+    || echo "    NOTE: force-delete of ${SECRET_NAME} refused (a deletion already in progress); the next run's pre-flight retries it"
+fi
 RG_LEFT=$(aws elasticache describe-replication-groups --region "${REGION}" \
   --query "ReplicationGroups[?contains(Description, 'cdkd elasticache-rg getatt fixture')] | length(@)" \
   --output text)
@@ -204,6 +310,11 @@ if [ "${RG_LEFT}" != "0" ]; then
 fi
 echo "    OK: 0 orphans (state + SSM params + ReplicationGroup all gone)"
 
-echo ""
-echo "==> elasticache-replicationgroup-getatt test passed: GetAtt PrimaryEndPoint resolved to the real endpoint, clean destroy 0 orphans"
 trap - EXIT INT TERM
+rm -f "${DEPLOY_LOG}" 2>/dev/null || true
+# The state prefix's versions held the AuthToken reference (#8116).
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "elasticache-replicationgroup-getatt state teardown"
+
+echo ""
+echo "==> elasticache-replicationgroup-getatt test passed: GetAtt PrimaryEndPoint resolved to the real endpoint, AuthToken removal refused as CloudFormation does (#8116), clean destroy 0 orphans"

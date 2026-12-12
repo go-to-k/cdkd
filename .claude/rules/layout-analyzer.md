@@ -9,13 +9,13 @@ paths:
 DAG builder, template parser. `drift-*` normalizers:
 [layout-drift.md](layout-drift.md); every area: [code-layout.md](code-layout.md).
 
-- **diff-calculator.ts** — the state-vs-template diff. Its refusal
-  over a resource record whose `properties` map cannot be read:
-  [state-malformed-properties.md](state-malformed-properties.md).
+- **diff-calculator.ts** — the state-vs-template diff; its refusal of an
+  unreadable `properties` map: [state-malformed-properties.md](state-malformed-properties.md).
 - **skipped-outputs.ts** — the `skippedOutputs` record.
-- **replacement-rules/evidence.ts** — each hand-made or disputed replace/update
-  verdict's CloudFormation evidence (#7038); rows in `evidence-rows.ts`,
-  FSx rows in `evidence-fsx.ts`.
+- **replacement-rules/evidence.ts** — each hand-made or disputed verdict's
+  CloudFormation evidence (#7038); rows in `evidence-rows.ts`, FSx in
+  `evidence-fsx.ts`, #8058 in `evidence-docs-not-supported.ts`; removals:
+  `removal-arm.ts` (#8079).
 - **cross-stack-preview.ts** — diff's same-run producer exports (#6796).
 - **replacement-certainty.ts** — a ceiling is never certain (#7851).
 - **diff-calculator/sibling-moved-attrs.ts** — readers of an attribute another
@@ -50,11 +50,10 @@ The `Outputs` resolution and comparison behind `cdkd diff`'s Outputs section
   SYMBOL (a top-level `Fn::If` selecting `Ref: AWS::NoValue`), a surviving
   intrinsic OBJECT, and — ONLY for a value whose raw template source contained
   an `Fn::Sub` (`templateUsesSub`) — an unsubstituted `${...}` STRING, which
-  `resolveSub` warns about and keeps. Each of the first three would otherwise be
-  a PERMANENT phantom with `--fail` exiting 1 forever. The `Fn::Sub` SCOPING is
-  what keeps the last one safe: applied to every string it would match an IAM
-  policy's `${aws:username}` or a UserData `${VAR}` and suppress the section for
-  that stack forever.
+  `resolveSub` warns about and keeps. The first three would otherwise be
+  PERMANENT phantoms (`--fail` exits 1 forever). The `Fn::Sub` SCOPING keeps the
+  last one safe: unscoped, it would match an IAM `${aws:username}` or a UserData
+  `${VAR}` and suppress the section forever.
 - Failed keys come back as `failedKeys` because this resolver DROPS them while
   deploy keeps them as `undefined`; without the list every failure reads as a
   phantom REMOVE.

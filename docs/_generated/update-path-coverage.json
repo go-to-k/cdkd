@@ -1,8 +1,8 @@
 {
   "summary": {
     "types": 153,
-    "properties": 1615,
-    "update": 1179,
+    "properties": 1616,
+    "update": 1180,
     "replacement": 415,
     "allowListed": 21,
     "gap": 0,
@@ -1800,6 +1800,10 @@
       "properties": [
         {
           "property": "AccountRecoverySetting",
+          "status": "update"
+        },
+        {
+          "property": "AcrConfiguration",
           "status": "update"
         },
         {

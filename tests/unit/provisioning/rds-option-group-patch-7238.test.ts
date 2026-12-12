@@ -334,7 +334,8 @@ describe('CloudControlProvider.update wiring: AWS::RDS::OptionGroup (go-to-k/cdk
     expect(sent).not.toContainEqual({ Name: 'SERVER_AUDIT_INCL_USERS' });
   });
 
-  it('pays no GetResource and no RDS call on a deploy (template-shaped desired bag)', async () => {
+  // go-to-k/cdkd#8078: the one read is the pre-send undeclared-empty pass.
+  it('pays only the pre-send GetResource and no RDS call on a deploy (template-shaped desired bag)', async () => {
     const declared = (events: string) => ({
       EngineName: 'mysql',
       MajorEngineVersion: '8.0',
@@ -349,7 +350,7 @@ describe('CloudControlProvider.update wiring: AWS::RDS::OptionGroup (go-to-k/cdk
     expect(sentPatch).toEqual([
       configOp(declared('CONNECT,QUERY').OptionConfigurations),
     ]);
-    expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(0);
+    expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(1);
     expect(rdsConfigs).toHaveLength(0);
   });
 

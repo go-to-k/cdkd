@@ -16,7 +16,10 @@ import {
   extractNestedRequired,
   extractOrphanNestedRequired,
 } from '../../../scripts/refresh-cfn-schemas.mjs';
-import { collectNestedRequired } from '../../../scripts/gen-nested-required.ts';
+import {
+  collectNestedRequired,
+  collectRefusedNestedRequired,
+} from '../../../scripts/gen-nested-required.ts';
 
 describe('extractNestedRequired', () => {
   it('keys each nested required list by full dotted path, arrays transparent, $refs resolved', () => {
@@ -341,5 +344,33 @@ describe('collectNestedRequired', () => {
         ],
       ],
     ]);
+  });
+});
+
+describe('collectRefusedNestedRequired (#8099)', () => {
+  it('keeps refused members of the current list, only where the measured list is still current', () => {
+    const snapshot = {
+      types: {
+        'AWS::Z::T': { A: ['K', 'V'], B: ['N'], C: ['M'] },
+        'AWS::U::T': null,
+        'AWS::Y::T': { A: ['K'] },
+      },
+    };
+    const measured = {
+      types: {
+        'AWS::Z::T': {
+          paths: {
+            A: { required: ['V', 'K'], refused: ['V', 'K', 'NotListed'] },
+            // The snapshot's list changed since: never gated.
+            B: { required: ['N', 'Old'], refused: ['N'] },
+            C: { required: ['M'], refused: [] },
+            Gone: { required: ['G'], refused: ['G'] },
+          },
+        },
+        'AWS::U::T': { unmodelled: true },
+        'AWS::Y::T': { unrecognized: true },
+      },
+    };
+    expect(collectRefusedNestedRequired(measured, snapshot)).toEqual([['AWS::Z::T', [['A', ['K', 'V']]]]]);
   });
 });

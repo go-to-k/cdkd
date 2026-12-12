@@ -1,0 +1,88 @@
+/**
+ * The top-level `required` capture of the registry refresher
+ * (`scripts/refresh-registry-create-only-paths.ts`, go-to-k/cdkd#8082).
+ */
+import { describe, it, expect } from 'vite-plus/test';
+import {
+  buildClosedObjectsSnapshot,
+  buildNestedRequiredSnapshot,
+  buildTopLevelPropertiesSnapshot,
+  buildTopLevelRequiredSnapshot,
+  extractNestedRequiredOrNull,
+  extractTopLevelRequiredPaths,
+} from '../../../scripts/refresh-registry-create-only-paths.ts';
+
+const schema = (typeName: string, required?: unknown): string =>
+  JSON.stringify({
+    typeName,
+    properties: { A: {}, B: {} },
+    ...(required === undefined ? {} : { required }),
+    definitions: { Nested: { required: ['N'] } },
+  });
+
+describe('extractTopLevelRequiredPaths', () => {
+  it('reads the top-level required list only, sorted, as one-segment paths', () => {
+    expect(extractTopLevelRequiredPaths(schema('AWS::X::Y', ['B', 'A', 3]))).toEqual([['A'], ['B']]);
+    expect(extractTopLevelRequiredPaths(schema('AWS::X::Y'))).toEqual([]);
+  });
+});
+
+describe('buildTopLevelRequiredSnapshot', () => {
+  it('captures every type, a fallback region filling only what us-east-1 lacks', () => {
+    const entries = new Map<string, string>();
+    for (let i = 0; i < 1500; i++) entries.set(`t${i}`, schema(`AWS::T::N${i}`, i === 0 ? ['A'] : []));
+    const snapshot = buildTopLevelRequiredSnapshot(entries, [
+      [
+        'us-west-2',
+        new Map([
+          ['w', schema('AWS::West::Only', ['B'])],
+          ['dup', schema('AWS::T::N0', ['B'])],
+        ]),
+      ],
+    ]);
+    expect(snapshot.types['AWS::T::N0']).toEqual([['A']]);
+    expect(snapshot.types['AWS::T::N1']).toEqual([]);
+    expect(snapshot.types['AWS::West::Only']).toEqual([['B']]);
+    expect(snapshot.homeRegions).toEqual({ 'AWS::West::Only': 'us-west-2' });
+  });
+
+  it('refuses a truncated bundle', () => {
+    expect(() => buildTopLevelRequiredSnapshot(new Map([['a', schema('AWS::A::B', ['A'])]]))).toThrow(
+      /truncated/
+    );
+  });
+});
+
+describe('the #8099 captures (top-level properties, nested required, closed objects)', () => {
+  const rich = (typeName: string, extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      typeName,
+      properties: { B: {}, A: { $ref: '#/definitions/S' } },
+      definitions: {
+        S: { type: 'object', properties: { M: {}, N: {} }, required: ['N'], additionalProperties: false },
+      },
+      ...extra,
+    });
+  const bundle = (): Map<string, string> => {
+    const entries = new Map<string, string>();
+    for (let i = 0; i < 1500; i++) entries.set(`t${i}`, rich(`AWS::T::N${i}`));
+    return entries;
+  };
+
+  it('captures every type with its property names, nested required lists and closed objects', () => {
+    const fallbacks = [['us-west-2', new Map([['w', rich('AWS::West::Only')]])]] as const;
+    expect(buildTopLevelPropertiesSnapshot(bundle(), fallbacks).types['AWS::West::Only']).toEqual([['A'], ['B']]);
+    expect(buildNestedRequiredSnapshot(bundle(), fallbacks).types['AWS::T::N0']).toEqual({ A: ['N'] });
+    expect(buildClosedObjectsSnapshot(bundle(), fallbacks).types['AWS::T::N0']).toEqual({ A: ['M', 'N'] });
+    expect(() => buildClosedObjectsSnapshot(new Map([['a', rich('AWS::A::B')]]))).toThrow(/truncated/);
+  });
+
+  it('records null, never a throw, for a schema the nested walk refuses to model', () => {
+    const conditional = JSON.stringify({
+      typeName: 'AWS::C::D',
+      properties: { A: { type: 'object', properties: {}, dependencies: { X: { required: ['Y'] } } } },
+    });
+    expect(extractNestedRequiredOrNull(conditional)).toBeNull();
+    expect(extractNestedRequiredOrNull(rich('AWS::X::Y'))).toEqual({ A: ['N'] });
+  });
+});

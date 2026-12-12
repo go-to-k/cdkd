@@ -14,12 +14,12 @@
      src/provisioning/cloud-control/handler-settle.ts
 
    Code map:
-     Send     delete.ts:700 the DeleteResource of each attempt
+     Send     delete.ts:710 the DeleteResource of each attempt
      GiveUp   the handler's FAILED NotStabilized verdict
               (isUnsettledDeleteFailure, handler-settle.ts:90)
-     Resend   delete.ts:854 re-sent while resends < Budget
+     Resend   delete.ts:864 re-sent while resends < Budget
               (UNSETTLED_DELETE_RESENDS, handler-settle.ts:95), after the
-              wait at delete.ts:868
+              wait at delete.ts:878
      Gone     a SUCCESS, or a re-send answered NotFound (the gone arm)
      Budget is per RESOURCE (takeUnsettledDeleteResend, handler-settle.ts:134):
      every caller that retries delete() shares it, so one run is this model.

@@ -36,16 +36,16 @@
   squash-merged branch stays ahead of `origin/main`. Removing that worktree is
   forbidden (SKILL.md "Launch mode"): confirm the PR is MERGED and clear the tree
   only by LEAVING the lane branch (§9's IN-PLACE arm).
-- **AWS credentials expiring mid-run stop the run**: ask the maintainer to run
-  `aws-relogin` in their terminal; never run `aws login` or write credentials.
-  Expiry may refuse only Cloud Control and SSM instance associations, not
-  STS/EC2/S3: on a token or caller-credential refusal run `aws cloudcontrol
-  list-resources --type-name AWS::EC2::PlacementGroup --region us-east-1`
-  first, and relay or fix on no cause (a lane's or yours) unprobed (#7132 run).
-  A lane brief that calls AWS carries that probe before EACH phase, and a stop
-  on "security token invalid" (#7538); the PARENT runs it before DISPATCHING
-  any AWS lane — that probe, not `sts get-caller-identity`, which passes on
-  expiry (all 7 #7683 batch-9 lanes died on it).
+- **AWS credentials expiring mid-run PAUSE the run**: ask the maintainer to run
+  `aws-relogin` (never `aws login` or written credentials) and arm a background
+  until-loop on the probe below to resume. Expiry may refuse only Cloud Control
+  and SSM instance associations, not STS/EC2/S3/Logs: on a token or caller-credential
+  refusal run `aws cloudcontrol list-resources --type-name
+  AWS::EC2::PlacementGroup --region us-east-1` first (#7132 run). The PARENT
+  runs it before DISPATCHING any AWS lane and before its OWN first CC
+  measurement — `sts get-caller-identity` passes on expiry (all 7 #7683
+  batch-9 lanes died; #8105 too). A lane brief carries it before
+  EACH phase, and a stop on "security token invalid" (#7538).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
   at the reset time**, scheduled when the limit is ANNOUNCED.
 - **Qualify every published issue/PR reference as `owner/repo#N`** — a bare `#N`

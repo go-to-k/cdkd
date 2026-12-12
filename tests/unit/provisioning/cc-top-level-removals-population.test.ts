@@ -27,7 +27,9 @@ import { describe, it, expect } from 'vite-plus/test';
 import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
+  measuredTable,
 } from '../../../src/provisioning/cc-top-level-removals.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -145,8 +147,9 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       ({ measurement }) =>
         measurement.onlyWhileDeclared !== undefined || measurement.onlyWhileUndeclared !== undefined
     );
-    // The four #8040 sibling-conditioned rows and the Lattice row (#8037).
-    expect(conditioned.length).toBeGreaterThanOrEqual(5);
+    // Batch 1's four sibling-conditioned rows, the Lattice row (#8037) and
+    // batch 2's (#8040): a floor, so a batch whose conditions all vanish fails.
+    expect(conditioned.length).toBeGreaterThanOrEqual(18);
     const unknown = conditioned.flatMap(({ type, property, measurement }) =>
       [...(measurement.onlyWhileDeclared ?? []), ...(measurement.onlyWhileUndeclared ?? [])]
         .filter((sibling) => sibling === property || !known(type).has(sibling))
@@ -214,11 +217,48 @@ describe('Cloud Control top-level removal population (#8037)', () => {
   });
 
   it('dates the cfn-verdicts row by its oldest refused measurement', () => {
-    const refused = rows.filter((r) => r.measurement.verdict === 'refuse-cfn-fails');
+    // Batch 2's rows are dated by their own row below.
+    const batch2Types = new Set(CC_TOP_LEVEL_REMOVALS_BATCH_2.map(([type]) => type));
+    const refused = rows.filter(
+      (r) => r.measurement.verdict === 'refuse-cfn-fails' && !batch2Types.has(r.type)
+    );
     const oldest = refused.map((r) => r.measurement.measuredOn).sort()[0];
     const row = CFN_VERDICTS.find((v) => v.id === 'cc-top-level-removal-refusals');
     expect(row?.file).toBe('src/provisioning/cc-top-level-removals.ts');
     expect(row?.measuredOn).toBe(oldest);
+  });
+
+  it("dates the batch-2 cfn-verdicts row by that batch's oldest refused measurement", () => {
+    const refused = CC_TOP_LEVEL_REMOVALS_BATCH_2.flatMap(([, props]) =>
+      Object.values(props).filter((m) => m.verdict === 'refuse-cfn-fails')
+    );
+    expect(refused.length).toBeGreaterThanOrEqual(20);
+    const oldest = refused.map((m) => m.measuredOn).sort()[0];
+    const row = CFN_VERDICTS.find((v) => v.id === 'cc-top-level-removal-refusals-batch-2');
+    expect(row?.file).toBe('src/provisioning/cc-top-level-removals-batch-2.ts');
+    expect(row?.measuredOn).toBe(oldest);
+  });
+
+  it('serves every batch-2 row from the merged table (#8040)', () => {
+    expect(CC_TOP_LEVEL_REMOVALS_BATCH_2.length).toBeGreaterThanOrEqual(70);
+    for (const [type, props] of CC_TOP_LEVEL_REMOVALS_BATCH_2) {
+      expect(CC_TOP_LEVEL_REMOVALS.get(type), type).toBe(props);
+    }
+  });
+});
+
+describe('measuredTable (#8040)', () => {
+  const reset = { verdict: 'reset', measuredOn: '2026-12-11', evidence: '#8040' } as const;
+
+  it('merges batches that measure disjoint types', () => {
+    const table = measuredTable([['AWS::A::A', { P: reset }]], [['AWS::B::B', { Q: reset }]]);
+    expect([...table.keys()]).toEqual(['AWS::A::A', 'AWS::B::B']);
+  });
+
+  it('throws on a type two batches both list, rather than letting one replace the other', () => {
+    expect(() =>
+      measuredTable([['AWS::A::A', { P: reset }]], [['AWS::A::A', { Q: reset }]])
+    ).toThrow(/AWS::A::A is listed in two batches/);
   });
 });
 

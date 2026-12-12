@@ -347,7 +347,9 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6569)', () => {
     });
   });
 
-  it('sends no GetResource for an unlisted type', async () => {
+  // go-to-k/cdkd#8078: every type now reads once before the send (the
+  // undeclared-empty pass in sendWithEmptyKeyRetry), shared with this table's.
+  it('sends one GetResource, before the send, for an unlisted type', async () => {
     await new CloudControlProvider()
       .update(
         'Group',
@@ -358,7 +360,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6569)', () => {
       )
       .catch(() => undefined);
 
-    expect(getResourceCalls()).toBe(0);
+    expect(getResourceCalls()).toBe(1);
     expect(sentPatch).toEqual([{ op: 'add', path: '/RetentionInDays', value: 7 }]);
   });
 });

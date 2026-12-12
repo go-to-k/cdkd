@@ -1745,7 +1745,10 @@ describe('Lambda CapacityProvider operator-role propagation (#3174)', () => {
       'required trust relationship. (Service: Lambda, Status Code: 400)';
     expect(sharedPrefix).toContain("The operator role is invalid or doesn't have");
     expect(isIamPropagationError(sharedPrefix)).toBe(false);
-    expect(isRetryableTransientError(new Error(sharedPrefix), sharedPrefix)).toBe(false);
+    // The table fence: no entry admits it. (The sentence is retried since
+    // #8059 all the same, as the fresh-role shape "<role> is invalid", which
+    // is a separate predicate; this case fences the ENTRY's length.)
+    expect(RETRYABLE_ERROR_MESSAGE_PATTERNS.filter((p) => sharedPrefix.includes(p))).toEqual([]);
   });
 
   // The case above fences the anchor's HEAD only, so a TAIL-anchored shortening
@@ -1774,7 +1777,8 @@ describe('Lambda CapacityProvider operator-role propagation (#3174)', () => {
       RETRYABLE_ERROR_MESSAGE_PATTERNS.filter((pattern) => sharedTail.includes(pattern))
     ).toEqual([]);
     expect(isIamPropagationError(sharedTail)).toBe(false);
-    expect(isRetryableTransientError(new Error(sharedTail), sharedTail)).toBe(false);
+    // Retried since #8059 as the fresh-role shape "<role> is invalid"; the
+    // table-only checks above are what fence the entry.
   });
 });
 

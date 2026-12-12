@@ -87,6 +87,7 @@ export function sentDiffPaths(
     unorderedPaths: provider.getDriftUnorderedPaths?.(resourceType) ?? [],
     unionWalkPaths: verbatimEchoDriftKeys(resourceType),
     resourceType,
+    declaredProperties: recordedProperties,
   })
     .map((change) => change.path)
     .filter((path) => paths.some((target) => overlaps(path, target)));
