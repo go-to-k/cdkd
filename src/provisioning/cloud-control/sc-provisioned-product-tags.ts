@@ -10,15 +10,19 @@ import { waitUnlessInterrupted } from './handler-settle.js';
 
 /**
  * go-to-k/cdkd#8180: Cloud Control's update handler for
- * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` never applies a
- * `Tags` change. Its `UpdateProvisionedProduct` call always sends
- * `tags: null` (CloudTrail, measured), so an added, changed or removed tag
- * is a no-op that still reports SUCCESS. The read model never returns `Tags`,
- * so nothing after the update notices either.
+ * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` leaves two `Tags`
+ * changes unapplied while reporting SUCCESS (measured, CloudTrail):
+ * - a removal: it never sends `tags: []`, so the stack keeps its tags;
+ * - a change Service Catalog refuses ("Tag updates not permitted", a product
+ *   without a `RESOURCE_UPDATE` constraint allowing tag updates): the tags
+ *   stay, while cdkd's record claimed the new ones.
+ * Under `TagUpdateOnProvisionedProduct: ALLOWED` the handler does apply an
+ * added or changed tag. The read model never returns `Tags`, so nothing after
+ * the update noticed either gap.
  *
  * CloudFormation's update of the same type sends the declared tags, and
- * `tags: []` when the template drops them. The provisioned product's tags
- * and its stack's tags then follow the template (measured).
+ * `tags: []` when the template drops them, which removes the stack's tags
+ * (measured).
  *
  * This step does the same after a successful Cloud Control update whose
  * `Tags` changed. It sends `UpdateProvisionedProduct` with the declared tags
@@ -28,7 +32,8 @@ import { waitUnlessInterrupted } from './handler-settle.js';
  * and nothing else. The provisioned product's update is asynchronous, so the
  * step waits for it to settle before the call and for the call's record to
  * finish after it. A failed record or a refused call fails the update with
- * AWS's cause, never a silent no-op.
+ * AWS's cause; a refused tag change warns and keeps the previous `Tags` in
+ * the record, never a silent no-op.
  */
 export const SC_PROVISIONED_PRODUCT_TYPE = 'AWS::ServiceCatalog::CloudFormationProvisionedProduct';
 
@@ -344,7 +349,7 @@ export async function applyProvisionedProductTags(
         : [];
     if (unreadable.length > 0) {
       log.warn(
-        `${logicalId}: cdkd cannot send the provisioned product's Tags to Service Catalog: ${unreadable.length === 1 ? 'the tag' : 'the tags'} ${unreadable.join(', ')} ${unreadable.length === 1 ? 'has' : 'have'} no string Key and Value. Cloud Control's update handler never applies Tags, so the tags in AWS stay as they were and the record keeps the previous Tags; spell each tag value as a string (go-to-k/cdkd#8180).`
+        `${logicalId}: cdkd cannot send the provisioned product's Tags to Service Catalog: ${unreadable.length === 1 ? 'the tag' : 'the tags'} ${unreadable.join(', ')} ${unreadable.length === 1 ? 'has' : 'have'} no string Key and Value. the tags in AWS stay as the Cloud Control update left them and the record keeps the previous Tags; spell each tag value as a string (go-to-k/cdkd#8180).`
       );
       input.reportUnapplied?.(['Tags']);
     }
@@ -372,7 +377,7 @@ export async function applyProvisionedProductTags(
       ? ' The caller needs servicecatalog:DescribeProvisionedProduct, servicecatalog:DescribeRecord, servicecatalog:DescribeProvisioningParameters and servicecatalog:UpdateProvisionedProduct for this step.'
       : '';
     const error = new ProvisioningError(
-      `${logicalId}: Cloud Control's update handler does not apply a provisioned product's Tags, and cdkd's Service Catalog update that applies them ${what}${causeText}.${hint} The tags in AWS are not the template's (go-to-k/cdkd#8180).${pending}`,
+      `${logicalId}: cdkd's Service Catalog update that applies the provisioned product's Tags ${what}${causeText}.${hint} The tags in AWS are not the template's (go-to-k/cdkd#8180).${pending}`,
       resourceType,
       logicalId,
       physicalId,
@@ -417,7 +422,7 @@ export async function applyProvisionedProductTags(
       if (lastRecord !== undefined) pathId = (await client.describeRecord(lastRecord)).pathId;
       parameterKeys = await client.parameterKeys(productId, artifactId, pathId);
       log.info(
-        `${logicalId}: applying the provisioned product's Tags through Service Catalog's UpdateProvisionedProduct (same product, version and parameters), which Cloud Control's update handler never sends (go-to-k/cdkd#8180)`
+        `${logicalId}: applying the provisioned product's Tags through Service Catalog's UpdateProvisionedProduct (same product, version and parameters), as CloudFormation sends them (go-to-k/cdkd#8180)`
       );
       recordId = await client.update({
         id: physicalId,

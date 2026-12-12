@@ -16,9 +16,10 @@ import { runUpdateSteps } from '../../../src/provisioning/cloud-control/elb-clas
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
 // go-to-k/cdkd#8180: Cloud Control's update handler for a Service Catalog
-// provisioned product always sends `tags: null`, so cdkd applies a changed
-// `Tags` through `UpdateProvisionedProduct` after the update, as
-// CloudFormation sends them (CloudTrail, measured 2026-12-12).
+// provisioned product never sends a tag removal and keeps a refused change
+// silently, so cdkd applies a changed `Tags` through `UpdateProvisionedProduct`
+// after the update, as CloudFormation sends them (CloudTrail, measured
+// 2026-12-12).
 
 const PP = 'pp-abc';
 const K1 = { Key: 'k1', Value: 'v1' };

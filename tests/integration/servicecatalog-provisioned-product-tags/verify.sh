@@ -2,10 +2,12 @@
 # verify.sh — cdkd Service Catalog provisioned product Tags update integ (issue #8180).
 #
 # Cloud Control's update handler for
-# AWS::ServiceCatalog::CloudFormationProvisionedProduct always sends
-# `tags: null` to UpdateProvisionedProduct, so a Tags add / change / removal
-# was a silent no-op. cdkd now sends UpdateProvisionedProduct with the declared
-# tags after the update (UsePreviousValue for every parameter), as
+# AWS::ServiceCatalog::CloudFormationProvisionedProduct never sends a tag
+# removal (`tags: []`), and a tag change Service Catalog refuses ("Tag updates
+# not permitted") was kept silently while the record claimed the new tags. Under
+# a RESOURCE_UPDATE TagUpdateOnProvisionedProduct=ALLOWED constraint the
+# handler does apply a change. cdkd now sends UpdateProvisionedProduct with
+# the declared tags after the update (UsePreviousValue for every parameter), as
 # CloudFormation sends them (CloudTrail, measured).
 #
 # Phases:
@@ -245,8 +247,9 @@ echo "    OK: both provisioned products' stacks carry k1=v1"
 # --- Phase 2: change the tags -------------------------------------------------
 echo "==> Phase 2: change the tags (CDKD_TEST_PHASE=change)"
 deploy change "${LOG}"
-# Before #8180 PpAllowed kept k1=v1: Cloud Control's handler sent tags: null.
-expect_eq "PpAllowed stack tags after the change (#8180)" "$(stack_tags "${PA}")" "k1=v2 k2=v2"
+# A regression check, not a #8180 discriminator: the Cloud Control handler
+# applies this change under the ALLOWED constraint too (measured pre-fix).
+expect_eq "PpAllowed stack tags after the change (regression)" "$(stack_tags "${PA}")" "k1=v2 k2=v2"
 expect_eq "PpAllowed parameter P1 after the tag change" "$(stack_p1 "${PA}")" "x1"
 expect_eq "PpAllowed physicalId" "$(state_physical_id PpAllowed)" "${PA}"
 echo "    OK: PpAllowed's stack carries k1=v2 k2=v2, P1 still x1, same provisioned product"

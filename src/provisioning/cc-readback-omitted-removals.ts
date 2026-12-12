@@ -9,7 +9,7 @@
  * drops the property. #8081's ledger (`cc-write-only-removals.ts`) catches
  * this for the schema's `writeOnlyProperties` only. Measured on an
  * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` (`Tags`, whose
- * handler sent `tags: null`; cdkd now applies it after the update, #8180) and
+ * handler sends no tag removal; cdkd now applies it after the update, #8180) and
  * an `AWS::IAM::VirtualMFADevice` (`Tags`), whose read models never hold `Tags`.
  *
  * So the removal is decided by PROVENANCE, not by a list of types: the record

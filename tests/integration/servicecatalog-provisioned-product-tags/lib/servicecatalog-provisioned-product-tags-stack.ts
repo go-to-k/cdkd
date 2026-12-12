@@ -18,8 +18,10 @@ type Tag = { key: string; value: string };
  * Tags changes on Service Catalog provisioned products (issue #8180).
  *
  * Cloud Control's update handler for
- * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` always sends
- * `tags: null`, so every Tags change was a silent no-op. cdkd now sends
+ * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` never sends a tag
+ * removal, and a tag change Service Catalog refuses was kept silently while
+ * the record claimed the new tags. It does apply a change under the ALLOWED
+ * constraint (PpAllowed below is a regression check). cdkd now sends
  * `UpdateProvisionedProduct` with the declared tags after the update, as
  * CloudFormation does.
  *
