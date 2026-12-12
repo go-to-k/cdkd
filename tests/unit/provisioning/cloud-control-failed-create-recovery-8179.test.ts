@@ -211,6 +211,10 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
     const adopted = await provider.create('HookActivation', TYPE, PROPS);
     expect(adopted.physicalId).toBe(succeeded.physicalId);
     expect(adopted.attributes?.['Arn']).toBe(succeeded.attributes?.['Arn']);
+    // go-to-k/cdkd#8171: the successful create reports what it sent; the adopted
+    // one cannot tell what the failed handler applied, so it reports nothing.
+    expect(succeeded.sentTopLevelKeys).toBeDefined();
+    expect(adopted.sentTopLevelKeys).toBeUndefined();
   });
 
   it('never adopts an activation that stays older than the request: polls to the bound, names it as unattributed, leaves it', async () => {
