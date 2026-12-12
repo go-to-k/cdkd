@@ -2724,6 +2724,7 @@ interface ResourceState {
   resourceType: string                         // CloudFormation resource type
   properties: Record<string, unknown>          // Resolved template intent (what cdkd was asked to deploy)
   observedProperties?: Record<string, unknown> // AWS-current snapshot at deploy time (drift baseline)
+  ccReadModelOmittedKeys?: string[]           // optional, no bump: keys cdkd's own create/update sent that the Cloud Control read right after lacked (issue #8171)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
   dependencies?: string[]                      // List of dependent logical IDs
   metadata?: Record<string, unknown>           // Additional metadata

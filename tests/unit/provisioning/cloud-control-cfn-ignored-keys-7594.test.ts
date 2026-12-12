@@ -182,6 +182,19 @@ describe('Cloud Control CREATE leaves a CloudFormation-ignored key out (go-to-k/
     // The caller's bag (what the record is written from) keeps the key.
     expect(properties[BOGUS]).toBe('v1');
     expect(result.effectiveProperties).toBeUndefined();
+    // go-to-k/cdkd#8171: the result reports what the DesiredState carried.
+    expect([...(result.sentTopLevelKeys ?? [])].sort()).toEqual(Object.keys(state).sort());
+  });
+
+  it('reports no null-valued or ignored key as sent (#8171)', async () => {
+    recordCfnIgnoredProperties(LG, [BOGUS]);
+    const result = await provider.create('Lg', LG, {
+      LogGroupName: 'lg-1',
+      RetentionInDays: null,
+      [BOGUS]: 'v1',
+    });
+    expect(result.sentTopLevelKeys).toEqual(['LogGroupName']);
+    expect(Object.keys(desiredState())).toEqual(['LogGroupName']);
   });
 
   it('confirms an unconfirmed key against the live schema itself, once', async () => {
@@ -254,6 +267,8 @@ describe('Cloud Control UPDATE leaves it out of both patch sides (go-to-k/cdkd#7
     expect(patchSent()).toEqual([{ op: 'add', path: '/RetentionInDays', value: 3 }]);
     expect(ignoredWarns()).toHaveLength(1);
     expect(result.effectiveProperties).toBeUndefined();
+    // go-to-k/cdkd#8171: only the patch's written keys count as sent.
+    expect(result.sentTopLevelKeys).toEqual(['RetentionInDays']);
   });
 
   it('a CHANGED key alone sends no update at all', async () => {

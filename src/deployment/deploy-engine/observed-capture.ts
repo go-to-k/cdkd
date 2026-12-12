@@ -1,6 +1,8 @@
 import type { DeployEngineOptions } from './options.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
+import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
+export { ownWriteSentOf } from './own-write-omissions.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { Logger } from '../../types/config.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
@@ -109,6 +111,14 @@ export class ObservedCapture {
     new Map();
 
   /**
+   * go-to-k/cdkd#8171: per logical id whose pending capture is the read right
+   * after cdkd's own create / update, the top-level keys that write SENT and
+   * the record's earlier omissions. Only such a capture writes
+   * `ResourceState.ccReadModelOmittedKeys`.
+   */
+  readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
+
+  /**
    * The bags a masked-baseline re-capture produced (issue #3595). Each is the
    * PREVIOUS baseline with some masks replaced, already redacted, so
    * `drainObservedCaptures` installs it as it is rather than marking it as a
@@ -156,13 +166,16 @@ export class ObservedCapture {
      * before it is installed, paired through `properties` (the deploy-start
      * refresh of a record that holds `***` there and has no needle bag).
      */
-    maskAt?: { properties: Record<string, unknown>; coordinates: readonly NoEchoCoordinate[] }
+    maskAt?: { properties: Record<string, unknown>; coordinates: readonly NoEchoCoordinate[] },
+    /** go-to-k/cdkd#8171: what an own write sent; see {@link OwnWriteSent}. */
+    ownWrite?: OwnWriteSent
   ): void {
     if (this.deps.options.captureObservedState !== true) return;
     // A capture that cannot run still SUPERSEDES the deploy-start refresh task
     // for this id (issue #3595 review): the record was just rebuilt, and a
     // readback of what it replaced must not be installed over it.
     this.observedCaptureTasks.delete(logicalId);
+    this.ownWriteCaptures.delete(logicalId);
     if (!provider.readCurrentState) return;
 
     const readCurrentState = provider.readCurrentState.bind(provider);
@@ -200,6 +213,9 @@ export class ObservedCapture {
     // secret-derived name) is sink-masked too, not only the provider's own lines.
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
+    if (context?.afterOwnWrite === true && ownWrite !== undefined) {
+      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise });
+    }
   }
 
   /**
@@ -226,6 +242,8 @@ export class ObservedCapture {
     if (this.observedCaptureTasks.size === 0) return captured;
     const entries = Array.from(this.observedCaptureTasks.entries());
     this.observedCaptureTasks.clear();
+    const ownWrites = new Map(this.ownWriteCaptures);
+    this.ownWriteCaptures.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
     let installed = 0;
     for (let i = 0; i < entries.length; i++) {
@@ -282,6 +300,19 @@ export class ObservedCapture {
         // bag that reaches here.
         target.observedProperties =
           recapturedFrom !== undefined ? observed : markSameGenerationBag({ ...observed });
+        // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
+        // read right after, lacked: the proof a read model omits a key; no
+        // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
+        // Only the very task the own write queued: any later capture supersedes it.
+        const mark = ownWrites.get(logicalId);
+        const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
+        if (
+          sent !== undefined &&
+          recapturedFrom === undefined &&
+          target.provisionedBy === 'cc-api'
+        ) {
+          target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
+        }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was
         // written at this line first and is UNREACHABLE: the only two ways a
@@ -602,6 +633,7 @@ export class ObservedCapture {
       return undefined;
     });
     this.observedCaptureTasks.set(logicalId, task);
+    this.ownWriteCaptures.delete(logicalId);
   }
 }
 

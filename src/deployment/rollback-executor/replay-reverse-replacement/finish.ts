@@ -208,6 +208,8 @@ export async function finishReverseReplacement(
     // go-to-k/cdkd#7158: the positions name the dropped baseline only.
     observedMaskedLeaves: _staleMaskedLeaves,
     noEchoValueMacs: _staleMacs,
+    // go-to-k/cdkd#8171: the key list read after the deleted copy's own write.
+    ccReadModelOmittedKeys: _staleReadModelKeys,
     ...prevRecord
   } = prev;
   // go-to-k/cdkd#6731: the adopted resource is what AWS holds, so state keeps

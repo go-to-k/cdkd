@@ -41,6 +41,11 @@
  * - `tests/fixtures/cfn-registry-property-shapes.json`: per property path, the
  *   one JSON kind (`array` / `object`) its schema admits
  *   (`extractPropertyShapes`), for the property-shape pre-flight.
+ *
+ * And `tests/fixtures/cfn-registry-top-level-defaults.json`
+ * (go-to-k/cdkd#8171): per type, each top-level property's schema `default`
+ * ({@link extractTopLevelDefaults}), the source of TOP_LEVEL_DEFAULTS: a
+ * recorded value equal to it is one a read model may leave out.
  */
 
 import { renameSync, writeFileSync } from 'node:fs';
@@ -83,6 +88,10 @@ export const PROPERTY_SHAPES_SNAPSHOT_PATH = resolve(
 export const CLOSED_OBJECTS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-closed-objects.json'
+);
+export const TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-top-level-defaults.json'
 );
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
@@ -187,6 +196,38 @@ export function buildTopLevelPropertiesSnapshot(
       '`vp run gen:cfn-registry-create-only-paths` (network).',
     ]
   );
+}
+
+/**
+ * A schema's top-level properties that declare a `default`, with it
+ * (go-to-k/cdkd#8171). Only a property's own `default` counts: one behind a
+ * `$ref` is a definition's, which the property may override.
+ */
+export function extractTopLevelDefaults(schemaJson: string): Record<string, unknown> {
+  const schema = JSON.parse(schemaJson) as { properties?: unknown };
+  const out: Record<string, unknown> = {};
+  if (schema.properties === null || typeof schema.properties !== 'object') return out;
+  const properties = schema.properties as Record<string, unknown>;
+  for (const name of Object.keys(properties).sort()) {
+    const property = properties[name];
+    if (property === null || typeof property !== 'object' || Array.isArray(property)) continue;
+    if (Object.hasOwn(property, 'default')) out[name] = (property as { default: unknown }).default;
+  }
+  return out;
+}
+
+/** The top-level `default` twin of {@link buildSnapshot} (go-to-k/cdkd#8171). */
+export function buildTopLevelDefaultsSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<Record<string, unknown>> {
+  return buildCapture(entries, fallbacks, extractTopLevelDefaults, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with each top-level property's schema`,
+    '`default` (extractTopLevelDefaults). The source of TOP_LEVEL_DEFAULTS',
+    '(scripts/gen-top-level-required.ts, go-to-k/cdkd#8171). Refresh:',
+    '`vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
 }
 
 /**
@@ -320,6 +361,7 @@ async function main(): Promise<void> {
     [NESTED_REQUIRED_SNAPSHOT_PATH, buildNestedRequiredSnapshot(entries, fallbacks)],
     [CLOSED_OBJECTS_SNAPSHOT_PATH, buildClosedObjectsSnapshot(entries, fallbacks)],
     [PROPERTY_SHAPES_SNAPSHOT_PATH, buildPropertyShapesSnapshot(entries, fallbacks)],
+    [TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH, buildTopLevelDefaultsSnapshot(entries, fallbacks)],
   ];
   for (const [path, capture] of captures) {
     const tmp = `${path}.tmp`;
@@ -328,7 +370,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, read-only, top-level required and properties, nested required, closed-object and property-shape captures)\n`
+      `(create-only, read-only, top-level required and properties, nested required, closed-object, property-shape and top-level default captures)\n`
   );
 }
 

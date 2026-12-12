@@ -121,7 +121,11 @@ export async function createInIdLogScope(
     );
 
     // Wait for creation to complete
-    let progressEvent: { Identifier?: string | undefined; ResourceModel?: string | undefined };
+    let progressEvent: {
+      Identifier?: string | undefined;
+      ResourceModel?: string | undefined;
+      adopted?: true;
+    };
     try {
       progressEvent = await this.waitForOperation(
         createResponse.ProgressEvent.RequestToken,
@@ -145,7 +149,7 @@ export async function createInIdLogScope(
         sleep: (ms) => this.sleep(ms),
       });
       if (adopted === undefined) throw waitError;
-      progressEvent = { Identifier: adopted };
+      progressEvent = { Identifier: adopted, adopted: true };
     }
 
     if (!progressEvent.Identifier) {
@@ -176,6 +180,8 @@ export async function createInIdLogScope(
     // Parse resource properties to extract attributes
     const result: ResourceCreateResult = {
       physicalId: progressEvent.Identifier,
+      // go-to-k/cdkd#8171: what the DesiredState carried; unknown on an adopted failure.
+      ...(progressEvent.adopted !== true && { sentTopLevelKeys: Object.keys(ccProperties) }),
     };
 
     if (progressEvent.ResourceModel) {

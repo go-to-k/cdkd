@@ -4,7 +4,8 @@
  * type's top-level `required` list), tests/fixtures/cfn-top-level-required-measured.json
  * (the change-set measurement), tests/fixtures/cfn-registry-top-level-properties.json
  * (every registry type's top-level property names) and tests/fixtures/cfn-undeclared-measured.json
- * (the undeclared-key change-set measurement).
+ * (the undeclared-key change-set measurement) and tests/fixtures/cfn-registry-top-level-defaults.json
+ * (every registry type's top-level schema defaults).
  * Regenerate: `vp run gen:top-level-required`.
  *
  * TOP_LEVEL_REQUIRED and TOP_LEVEL_PROPERTIES are what the SCHEMA says, not
@@ -30267,4 +30268,224 @@ export const CFN_REFUSED_UNDECLARED_TYPES: ReadonlySet<string> = new Set<string>
   'AWS::XRay::ResourcePolicy',
   'AWS::XRay::SamplingRule',
   'AWS::XRay::TransactionSearchConfig',
+]);
+
+/**
+ * Per registry resource type, each top-level property's schema `default`
+ * (go-to-k/cdkd#8171): a recorded value equal to it is one a Cloud Control
+ * read model may leave out (`cc-readback-omitted-removals.ts`).
+ */
+export const TOP_LEVEL_DEFAULTS: ReadonlyMap<string, Readonly<Record<string, unknown>>> = new Map<
+  string,
+  Readonly<Record<string, unknown>>
+>([
+  ['AWS::ApiGateway::ApiKey', { Enabled: false }],
+  ['AWS::ApiGateway::DomainName', { RoutingMode: 'BASE_PATH_MAPPING_ONLY' }],
+  ['AWS::ApiGateway::DomainNameV2', { RoutingMode: 'BASE_PATH_MAPPING_ONLY' }],
+  ['AWS::ApiGatewayV2::DomainName', { RoutingMode: 'API_MAPPING_ONLY' }],
+  ['AWS::AppIntegrations::Application', { IsService: false }],
+  ['AWS::ApplicationSignals::ServiceLevelObjective', { Description: 'No description' }],
+  ['AWS::APS::AnomalyDetector', { EvaluationIntervalInSeconds: 60 }],
+  ['AWS::Batch::ComputeEnvironment', { ReplaceComputeEnvironment: true }],
+  ['AWS::Bedrock::Agent', { AutoPrepare: false, SkipResourceInUseCheckOnDelete: false }],
+  [
+    'AWS::Chatbot::MicrosoftTeamsChannelConfiguration',
+    { LoggingLevel: 'NONE', UserRoleRequired: false },
+  ],
+  ['AWS::Chatbot::SlackChannelConfiguration', { LoggingLevel: 'NONE', UserRoleRequired: false }],
+  ['AWS::CloudFormation::GuardHook', { FailureMode: 'WARN', HookStatus: 'DISABLED' }],
+  ['AWS::CloudFormation::HookTypeConfig', { ConfigurationAlias: 'default' }],
+  ['AWS::CloudFormation::LambdaHook', { AutoUpdate: true, HookStatus: 'ENABLED' }],
+  ['AWS::CloudFront::ConnectionFunction', { AutoPublish: false }],
+  ['AWS::CloudWatch::Alarm', { ActionsEnabled: true }],
+  ['AWS::CloudWatch::InsightRule', { ApplyOnTransformedLogs: false }],
+  ['AWS::CloudWatch::LogAlarm', { ActionsEnabled: true }],
+  ['AWS::CodePipeline::Pipeline', { ExecutionMode: 'SUPERSEDED' }],
+  ['AWS::Config::ConfigurationRecorder', { StartedOnCreate: true }],
+  ['AWS::Connect::EvaluationForm', { Status: 'DRAFT' }],
+  [
+    'AWS::CUR::ReportDefinition',
+    { AdditionalArtifacts: [], AdditionalSchemaElements: [], BillingViewArn: null },
+  ],
+  [
+    'AWS::DataSync::LocationAzureBlob',
+    { AzureAccessTier: 'HOT', AzureBlobAuthenticationType: 'SAS', AzureBlobType: 'BLOCK' },
+  ],
+  ['AWS::DataSync::LocationHDFS', { ReplicationFactor: 3 }],
+  ['AWS::DataSync::LocationNFS', { MountOptions: { Version: 'AUTOMATIC' } }],
+  ['AWS::DataSync::LocationS3', { S3StorageClass: 'STANDARD' }],
+  ['AWS::DataSync::LocationSMB', { DnsIpAddresses: null, MountOptions: { Version: 'AUTOMATIC' } }],
+  ['AWS::Deadline::Farm', { CostScaleFactor: 1, Description: '' }],
+  ['AWS::Deadline::Fleet', { Description: '', MinWorkerCount: 0 }],
+  ['AWS::Deadline::Limit', { Description: '' }],
+  ['AWS::Deadline::Queue', { Description: '' }],
+  ['AWS::Detective::Graph', { AutoEnableMembers: false }],
+  ['AWS::Detective::MemberInvitation', { DisableEmailNotification: false }],
+  ['AWS::DevOpsAgent::Trigger', { Status: 'Active' }],
+  ['AWS::DirectoryService::MicrosoftAD', { Edition: 'Enterprise', EnableSso: false }],
+  ['AWS::DMS::DataProvider', { ExactSettings: false, Virtual: false }],
+  ['AWS::DMS::InstanceProfile', { PubliclyAccessible: false }],
+  ['AWS::DocDB::GlobalCluster', { Engine: 'docdb' }],
+  ['AWS::EC2::CustomerGateway', { BgpAsn: 65000 }],
+  ['AWS::EC2::Host', { AutoPlacement: 'on', HostMaintenance: 'off', HostRecovery: 'off' }],
+  ['AWS::EC2::KeyPair', { KeyFormat: 'pem', KeyType: 'rsa' }],
+  ['AWS::EC2::NetworkInterfaceAttachment', { DeleteOnTermination: true }],
+  ['AWS::EC2::VPNConnection', { TunnelBandwidth: 'standard' }],
+  [
+    'AWS::ECS::ExpressGatewayService',
+    { Cluster: 'default', Cpu: '256', HealthCheckPath: 'HTTP:80/ping', Memory: '512' },
+  ],
+  ['AWS::ECS::Gateway', { DeletionProtection: true }],
+  ['AWS::ECS::Service', { AvailabilityZoneRebalancing: 'ENABLED', PlatformVersion: 'LATEST' }],
+  ['AWS::EKS::Cluster', { Force: false }],
+  ['AWS::EKS::Nodegroup', { ForceUpdateEnabled: false }],
+  [
+    'AWS::ElastiCache::ReplicationGroup',
+    {
+      AtRestEncryptionEnabled: false,
+      AutomaticFailoverEnabled: false,
+      NumNodeGroups: 1,
+      SnapshotRetentionLimit: 0,
+      TransitEncryptionEnabled: false,
+    },
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    { EnableCapacityReservationProvisionStabilize: false },
+  ],
+  ['AWS::EventSchemas::Discoverer', { CrossAccount: true }],
+  [
+    'AWS::GlobalAccelerator::Accelerator',
+    {
+      Enabled: true,
+      FlowLogsEnabled: false,
+      IpAddressType: 'IPV4',
+      IpAddresses: null,
+      Ipv6Addresses: null,
+    },
+  ],
+  [
+    'AWS::GlobalAccelerator::EndpointGroup',
+    {
+      HealthCheckIntervalSeconds: 30,
+      HealthCheckPath: '/',
+      HealthCheckPort: -1,
+      HealthCheckProtocol: 'TCP',
+      ThresholdCount: 3,
+      TrafficDialPercentage: 100,
+    },
+  ],
+  ['AWS::GlobalAccelerator::Listener', { ClientAffinity: 'NONE', Protocol: 'TCP' }],
+  ['AWS::IAM::ManagedPolicy', { Path: '/' }],
+  ['AWS::IAM::Role', { Path: '/' }],
+  ['AWS::IoT::RoleAlias', { CredentialDurationSeconds: 3600 }],
+  [
+    'AWS::IoTFleetWise::Campaign',
+    { ExpiryTime: '253402214400', PostTriggerCollectionDuration: 0, Priority: 0, StartTime: '0' },
+  ],
+  [
+    'AWS::IVS::Channel',
+    {
+      Authorized: false,
+      ContainerFormat: 'TS',
+      InsecureIngest: false,
+      LatencyMode: 'LOW',
+      Name: '-',
+      RecordingConfigurationArn: '',
+      Type: 'STANDARD',
+    },
+  ],
+  [
+    'AWS::IVS::IngestConfiguration',
+    { IngestProtocol: 'RTMPS', InsecureIngest: false, Name: '-', StageArn: '', State: 'INACTIVE' },
+  ],
+  [
+    'AWS::IVS::PlaybackRestrictionPolicy',
+    { AllowedCountries: [], AllowedOrigins: [], EnableStrictOriginEnforcement: false },
+  ],
+  ['AWS::IVS::RecordingConfiguration', { RecordingReconnectWindowSeconds: 0 }],
+  ['AWS::IVSChat::Room', { MaximumMessageLength: 500, MaximumMessageRatePerSecond: 10 }],
+  ['AWS::Kinesis::Channel', { LoggingConfiguration: { CloudWatchLogs: { Enabled: false } } }],
+  ['AWS::Kinesis::Stream', { StreamModeDetails: { StreamMode: 'PROVISIONED' } }],
+  ['AWS::KinesisAnalyticsV2::Application', { ApplicationDescription: '' }],
+  [
+    'AWS::KMS::Key',
+    {
+      BypassPolicyLockoutSafetyCheck: false,
+      KeyPolicy:
+        '{\n    "Version": "2012-10-17",\n    "Id": "key-default",\n    "Statement": [\n        {\n            "Sid": "Enable IAM User Permissions",\n            "Effect": "Allow",\n            "Principal": {\n                "AWS": "arn:<partition>:iam::<account-id>:root"\n            },\n            "Action": "kms:*",\n            "Resource": "*"\n        }\n    ]\n}',
+      KeySpec: 'SYMMETRIC_DEFAULT',
+      KeyUsage: 'ENCRYPT_DECRYPT',
+      MultiRegion: false,
+      Origin: 'AWS_KMS',
+      RotationPeriodInDays: 365,
+    },
+  ],
+  ['AWS::Lex::Bot', { BotType: 'Bot' }],
+  [
+    'AWS::Logs::LogGroup',
+    {
+      BearerTokenAuthenticationEnabled: false,
+      DeletionProtectionEnabled: false,
+      LogGroupClass: 'STANDARD',
+    },
+  ],
+  ['AWS::Logs::QueryDefinition', { QueryLanguage: 'CWLI' }],
+  ['AWS::Macie::Session', { FindingPublishingFrequency: 'SIX_HOURS', Status: 'ENABLED' }],
+  ['AWS::MediaConnect::FlowEntitlement', { DataTransferSubscriberFeePercent: 0 }],
+  [
+    'AWS::MediaLive::CloudWatchAlarmTemplate',
+    { DatapointsToAlarm: 0, EvaluationPeriods: 0, Period: 0, Threshold: 0 },
+  ],
+  [
+    'AWS::MediaLive::SignalMap',
+    { ForceRediscovery: false, MonitorChangesPendingDeployment: false },
+  ],
+  ['AWS::Neptune::DBCluster', { BackupRetentionPeriod: 1, RestoreType: 'full-copy' }],
+  ['AWS::Neptune::EventSubscription', { Enabled: true }],
+  ['AWS::NetworkFirewall::Firewall', { DeleteAssociatedNatGateways: true }],
+  ['AWS::Organizations::Account', { RoleName: 'OrganizationAccountAccessRole' }],
+  ['AWS::Organizations::Organization', { FeatureSet: 'ALL' }],
+  ['AWS::QuickSight::DataSet', { ConsumedSpiceCapacityInBytes: 0 }],
+  ['AWS::QuickSight::DLPSetting', { Enabled: false }],
+  [
+    'AWS::QuickSight::KnowledgeBase',
+    {
+      DocumentCount: null,
+      IsEmailNotificationOptedForIngestionFailures: null,
+      KnowledgeBaseSizeBytes: null,
+    },
+  ],
+  ['AWS::RAM::PermissionAssociation', { Replace: false }],
+  ['AWS::RDS::CustomDBEngineVersion', { Status: 'available' }],
+  ['AWS::RDS::DBCluster', { BackupRetentionPeriod: 1 }],
+  ['AWS::RDS::EventSubscription', { Enabled: true }],
+  ['AWS::RedshiftServerless::Workgroup', { EnhancedVpcRouting: false, PubliclyAccessible: false }],
+  ['AWS::ResilienceHubV2::Policy', { SharingEnabled: false }],
+  ['AWS::ResilienceHubV2::System', { SharingEnabled: false }],
+  ['AWS::S3Outposts::Endpoint', { AccessType: 'Private' }],
+  ['AWS::SageMaker::ModelCard', { ModelCardProcessingStatus: 'UnsetValue' }],
+  ['AWS::SSM::Document', { DocumentFormat: 'JSON', UpdateMethod: 'Replace' }],
+  [
+    'AWS::SSM::PatchBaseline',
+    {
+      ApprovedPatchesComplianceLevel: 'UNSPECIFIED',
+      ApprovedPatchesEnableNonSecurity: false,
+      DefaultBaseline: false,
+      OperatingSystem: 'WINDOWS',
+      RejectedPatchesAction: 'ALLOW_AS_DEPENDENCY',
+    },
+  ],
+  ['AWS::SSMIncidents::ReplicationSet', { DeletionProtected: false, Tags: [] }],
+  ['AWS::SSMIncidents::ResponsePlan', { Actions: [], Engagements: [], Integrations: [], Tags: [] }],
+  ['AWS::SSO::PermissionSet', { CustomerManagedPolicyReferences: [], ManagedPolicies: [] }],
+  ['AWS::Timestream::InfluxDBCluster', { PubliclyAccessible: false }],
+  ['AWS::Timestream::InfluxDBInstance', { PubliclyAccessible: false }],
+  ['AWS::VpcLattice::Service', { AuthType: 'NONE' }],
+  ['AWS::VpcLattice::ServiceNetwork', { AuthType: 'NONE' }],
+  ['AWS::VpcLattice::TargetGroup', { Targets: [] }],
+  [
+    'AWS::WorkSpacesWeb::UserSettings',
+    { DisconnectTimeoutInMinutes: null, IdleDisconnectTimeoutInMinutes: null },
+  ],
 ]);

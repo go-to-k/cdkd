@@ -1708,6 +1708,25 @@ Cloud Control keeps the forward record's value, or warns on
 the Cloud Control types to be decided, an unmeasured one named in
 `scripts/cc-write-only-removal-refused-baseline.txt`.
 
+**So is a removal of a key the read model omits though the schema does not
+mark it write-only (#8171).** The same finder refuses it by provenance: the
+record (provisioned through Cloud Control) holds the key, and
+`ccReadModelOmittedKeys` names it: the provider reported sending the key on a
+create or update of cdkd's (`sentTopLevelKeys`, after null values,
+CloudFormation-ignored keys and renames are dropped) and the Cloud Control
+model read right after lacked it, so the `remove` patch reaches nothing (a
+Service Catalog provisioned product's or a virtual MFA device's `Tags`). A
+later read that holds the key wins. A key no entry names whose
+`observedProperties` lacks it only warns: that bag may come from a read after
+an update that never sent the key, or from a refresh, drift accept or import,
+where AWS may simply hold no value. Neither: a recorded value equal to the
+schema `default` (`TOP_LEVEL_DEFAULTS`), an empty value, a key outside the
+type's registry schema, a reviewed request-only argument
+(`CC_READBACK_OMITTED_ACCEPTED`), and a key a write-only, required or
+`CC_TOP_LEVEL_REMOVALS` row decides
+(`src/provisioning/cc-readback-omitted-removals.ts`). Plan-time
+only: unlike a write-only key, a rollback revert does not keep it yet (#8184).
+
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object
 without it, a patch leaving the object out fails model validation, so the

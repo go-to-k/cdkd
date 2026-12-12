@@ -17,6 +17,8 @@
  * - tests/fixtures/cfn-undeclared-measured.json — per type, whether a CREATE
  *   change set refused an undeclared top-level key
  *   (`scripts/measure-undeclared-and-nested-required.ts`, #8099).
+ * - tests/fixtures/cfn-registry-top-level-defaults.json — every registry
+ *   type's top-level schema `default`s (#8171).
  *
  * Writes: src/provisioning/top-level-required.generated.ts
  *
@@ -41,6 +43,7 @@ const REGISTRY_SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-top-lev
 const MEASURED = resolve(repoRoot, 'tests/fixtures/cfn-top-level-required-measured.json');
 const PROPERTIES_SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-top-level-properties.json');
 const UNDECLARED_MEASURED = resolve(repoRoot, 'tests/fixtures/cfn-undeclared-measured.json');
+const DEFAULTS_SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-top-level-defaults.json');
 
 /**
  * Collect `[type, every top-level property the schema declares]` from the
@@ -51,6 +54,26 @@ const UNDECLARED_MEASURED = resolve(repoRoot, 'tests/fixtures/cfn-undeclared-mea
  */
 export function collectTopLevelProperties(snapshot: { types?: unknown }): Array<[string, string[]]> {
   return collectOneSegmentLists(snapshot);
+}
+
+/**
+ * Collect `[type, {property: schema default}]` from the defaults capture
+ * (#8171), types and properties sorted; a type with no default is left out.
+ */
+export function collectTopLevelDefaults(snapshot: {
+  types?: unknown;
+}): Array<[string, Record<string, unknown>]> {
+  const out: Array<[string, Record<string, unknown>]> = [];
+  const types = (snapshot.types ?? {}) as Record<string, unknown>;
+  for (const [type, defaults] of Object.entries(types)) {
+    if (defaults === null || typeof defaults !== 'object' || Array.isArray(defaults)) continue;
+    const row: Record<string, unknown> = {};
+    for (const name of Object.keys(defaults).sort()) {
+      row[name] = (defaults as Record<string, unknown>)[name];
+    }
+    if (Object.keys(row).length > 0) out.push([type, row]);
+  }
+  return out.sort(([a], [b]) => a.localeCompare(b));
 }
 
 /**
@@ -142,6 +165,16 @@ function main(): void {
   const refusedUndeclared = collectRefusedUndeclaredTypes(
     JSON.parse(readFileSync(UNDECLARED_MEASURED, 'utf8')) as { types?: unknown }
   );
+  const defaults = collectTopLevelDefaults(
+    JSON.parse(readFileSync(DEFAULTS_SNAPSHOT, 'utf8')) as { types?: unknown }
+  );
+  // A floor, as above: 100 types declared a top-level default, 2026-12.
+  if (defaults.length < 80) {
+    throw new Error(
+      `${DEFAULTS_SNAPSHOT} lists a top-level default for ${defaults.length} types (floor 80). ` +
+        'Re-capture it with `vp run gen:cfn-registry-create-only-paths`.'
+    );
+  }
   const rows = (entries: Array<[string, string[]]>): string =>
     entries
       .map(([type, members]) => `  [${JSON.stringify(type)}, ${JSON.stringify(members)}],`)
@@ -153,7 +186,8 @@ function main(): void {
  * type's top-level \`required\` list), tests/fixtures/cfn-top-level-required-measured.json
  * (the change-set measurement), tests/fixtures/cfn-registry-top-level-properties.json
  * (every registry type's top-level property names) and tests/fixtures/cfn-undeclared-measured.json
- * (the undeclared-key change-set measurement).
+ * (the undeclared-key change-set measurement) and tests/fixtures/cfn-registry-top-level-defaults.json
+ * (every registry type's top-level schema defaults).
  * Regenerate: \`vp run gen:top-level-required\`.
  *
  * TOP_LEVEL_REQUIRED and TOP_LEVEL_PROPERTIES are what the SCHEMA says, not
@@ -196,6 +230,18 @@ ${rows(declared)}
  */
 export const CFN_REFUSED_UNDECLARED_TYPES: ReadonlySet<string> = new Set<string>([
 ${refusedUndeclared.map((t) => `  ${JSON.stringify(t)},`).join('\n')}
+]);
+
+/**
+ * Per registry resource type, each top-level property's schema \`default\`
+ * (go-to-k/cdkd#8171): a recorded value equal to it is one a Cloud Control
+ * read model may leave out (\`cc-readback-omitted-removals.ts\`).
+ */
+export const TOP_LEVEL_DEFAULTS: ReadonlyMap<string, Readonly<Record<string, unknown>>> = new Map<
+  string,
+  Readonly<Record<string, unknown>>
+>([
+${defaults.map(([type, row]) => `  [${JSON.stringify(type)}, ${JSON.stringify(row)}],`).join('\n')}
 ]);
 `;
 

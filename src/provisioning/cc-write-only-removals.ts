@@ -49,6 +49,10 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { coerceCfnBoolean } from './config-shape.js';
+import {
+  ccReadbackOmittedRemovalText,
+  decideCcReadbackOmittedRemoval,
+} from './cc-readback-omitted-removals.js';
 
 /** A measured write-only removal. */
 export type CcWriteOnlyRemovalMeasurement =
@@ -237,6 +241,12 @@ export interface CcWriteOnlyRemovalRefusal {
   readonly property: string;
   /** The measured refusal row, when there is one; else the generic cause applies. */
   readonly measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }>;
+  /**
+   * go-to-k/cdkd#8171: set when the property is not schema write-only but the
+   * record's last Cloud Control read-back lacks it
+   * (`cc-readback-omitted-removals.ts`), which words the refusal.
+   */
+  readonly readbackOmitted?: true;
 }
 
 /** A recorded value whose removal changes nothing: absent, null, or an empty array. */
@@ -329,6 +339,11 @@ export function findCcWriteOnlyRemovalRefusals(input: {
   recreateTargetIds?: ReadonlySet<string> | undefined;
   /** The measured rows; tests pass their own. */
   table?: ReadonlyMap<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>;
+  /**
+   * go-to-k/cdkd#8171: receives each removal whose read-back omission is
+   * UNPROVEN (`cc-readback-omitted-removals.ts`): it deploys, with a warning.
+   */
+  onUnprovenReadbackOmission?: (row: CcWriteOnlyRemovalRefusal) => void;
 }): CcWriteOnlyRemovalRefusal[] {
   const refused: CcWriteOnlyRemovalRefusal[] = [];
   for (const [logicalId, change] of input.changes) {
@@ -340,6 +355,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     const propertyChanges: readonly PropertyChange[] = change.propertyChanges ?? [];
     if (propertyChanges.some(isCertainReplacement)) continue;
     const candidates: CcWriteOnlyRemovalRefusal[] = [];
+    const warned: CcWriteOnlyRemovalRefusal[] = [];
     for (const pc of propertyChanges) {
       if (pc.newValue !== undefined) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
@@ -349,7 +365,22 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         input.table,
         (sibling) => siblingDeclared(sibling, change, record)
       );
-      if (!decision.refused) continue;
+      if (!decision.refused) {
+        // go-to-k/cdkd#8171: not schema write-only, but the record's last
+        // Cloud Control read-back lacks it; see the module.
+        if (decision.why === 'not-owned') {
+          const omitted = decideCcReadbackOmittedRemoval(change.resourceType, pc.path, record);
+          const row = {
+            logicalId,
+            resourceType: change.resourceType,
+            property: pc.path,
+            readbackOmitted: true as const,
+          };
+          if (omitted.refused) candidates.push(row);
+          else if (omitted.warned) warned.push(row);
+        }
+        continue;
+      }
       candidates.push({
         logicalId,
         resourceType: change.resourceType,
@@ -357,9 +388,10 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         ...(decision.measurement !== undefined && { measurement: decision.measurement }),
       });
     }
-    if (candidates.length === 0) continue;
+    if (candidates.length === 0 && warned.length === 0) continue;
     if (!input.routesToCloudControl(logicalId, change, record)) continue;
     refused.push(...candidates);
+    for (const row of warned) input.onUnprovenReadbackOmission?.(row);
   }
   return refused;
 }
@@ -395,11 +427,9 @@ export function ccWriteOnlyRemovalText(
 }
 
 function rowText(refusal: CcWriteOnlyRemovalRefusal): string {
-  const { cause, nextStep } = ccWriteOnlyRemovalText(
-    refusal.logicalId,
-    refusal.resourceType,
-    refusal.property
-  );
+  const { cause, nextStep } = (
+    refusal.readbackOmitted === true ? ccReadbackOmittedRemovalText : ccWriteOnlyRemovalText
+  )(refusal.logicalId, refusal.resourceType, refusal.property);
   return (
     `${displayIdent(refusal.logicalId)} (${displayIdent(refusal.resourceType)}): ` +
     `${displayIdent(refusal.property)} is removed from the template, but ${cause}. ` +
@@ -412,11 +442,15 @@ export function renderCcWriteOnlyRemovalRefusal(
   refusals: readonly CcWriteOnlyRemovalRefusal[],
   stackName: string
 ): string {
+  // go-to-k/cdkd#8171: a read-back-omitted row is no write-only property.
+  const kind = refusals.some((refusal) => refusal.readbackOmitted === true)
+    ? 'Cloud Control property removal'
+    : 'write-only property removal';
   return (
     safeMsg`Refusing to deploy ${displayStackName(stackName)}: ` +
     (refusals.length === 1
-      ? 'a write-only property removal cannot be applied'
-      : `${refusals.length} write-only property removals cannot be applied`) +
+      ? `a ${kind} cannot be applied`
+      : `${refusals.length} ${kind}s cannot be applied`) +
     `. No resource was changed.\n` +
     refusals.map((refusal) => `  - ${rowText(refusal)}`).join('\n')
   );

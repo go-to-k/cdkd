@@ -8827,6 +8827,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "cc-model-dependent-deletes",
+        "cc-readback-omitted-removal",
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
         "drift-verbatim-readback",
@@ -8849,6 +8850,9 @@
         "cc-model-dependent-deletes": [
           "l1",
           "literal"
+        ],
+        "cc-readback-omitted-removal": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-2": [
           "l1",

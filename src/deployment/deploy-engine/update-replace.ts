@@ -4,6 +4,7 @@ import { updatePartialMessage } from '../update-outcome.js';
 import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { type DeployEngine } from '../deploy-engine.js';
 import { registerNoEchoAttributes } from './masking.js';
+import { ownWriteSentOf } from './own-write-omissions.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../deploy-engine.js';
 import { checkedReplacementNameChange, createFirstThenDeleteOld } from './replacement.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -471,7 +472,10 @@ export async function updateByReplacement(
     resourceType,
     resolvedProps,
     { afterOwnWrite: true },
-    updateSecrets
+    updateSecrets,
+    undefined,
+    // go-to-k/cdkd#8171: the keys the replacement's create reports it wrote.
+    ownWriteSentOf(createResult)
   );
 
   if (counts) counts.updated++;

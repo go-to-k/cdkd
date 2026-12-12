@@ -32,6 +32,7 @@ import {
   findCcWriteOnlyRemovalRefusals,
   renderCcWriteOnlyRemovalRefusal,
 } from '../../../provisioning/cc-write-only-removals.js';
+import { ccReadbackOmittedRemovalWarning } from '../../../provisioning/cc-readback-omitted-removals.js';
 import {
   CC_UPDATE_REFUSED_MEMBER,
   ccUpdateResentMemberWarning,
@@ -277,6 +278,11 @@ export async function refuseUnsafePlan(
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
     routesToCloudControl,
+    // go-to-k/cdkd#8171: a read-back omission no own-write capture proved warns.
+    onUnprovenReadbackOmission: (row) =>
+      engine.logger.warn(
+        ccReadbackOmittedRemovalWarning(row.logicalId, row.resourceType, row.property)
+      ),
   });
   if (writeOnlyRemovalRefusals.length > 0) {
     throw markNonRetryable(

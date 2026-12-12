@@ -1,7 +1,7 @@
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
-import { buildObservedCaptureSiblings } from './observed-capture.js';
+import { buildObservedCaptureSiblings, ownWriteSentOf } from './observed-capture.js';
 import {
   noteSecretNamedRecord,
   registerNoEchoAttributes,
@@ -958,15 +958,15 @@ export async function updateInPlace(
       resourceType,
       resolvedProps,
       { ...updateCaptureSiblings, afterOwnWrite: true },
-      updateSecrets
+      updateSecrets,
+      undefined, // #8171: the keys the provider reports it wrote.
+      ownWriteSentOf(result, currentResource)
     );
   }
 
-  // Issue #1819: the provider may have updated the resource and left
-  // something behind. The row still counts as an update for ordering
-  // and state purposes, but it is not a clean one, so it gets its own
-  // counter and its own status line rather than printing `updated`
-  // over a survivor the user is never told about.
+  // Issue #1819: the provider may have left something behind. Still an update
+  // for ordering and state, but not a clean one: its own counter and status
+  // line, never `updated` over a survivor the user is never told about.
   const updatePartial = updatePartialReason(result);
   if (counts) {
     if (updatePartial !== undefined) counts.updatePartial++;
