@@ -31,7 +31,7 @@ AWS::AgentRegistry::Registry ApprovalConfiguration AutoDetectionEnabled AutoDete
 AWS::AgentRegistry::RegistryRecord Description DisplayName RecordVersion Tags
 AWS::AmazonMQ::Broker AutoMinorVersionUpgrade DataReplicationMode Logs MaintenanceWindowStartTime ResourceShareArns SecurityGroups StorageSize Tags
 AWS::AmazonMQ::Configuration Description Tags
-AWS::Amplify::App CustomHeaders Repository
+AWS::Amplify::App Repository
 AWS::Amplify::Branch Backend
 AWS::Amplify::Domain AutoSubDomainCreationPatterns AutoSubDomainIAMRole EnableAutoSubDomain
 AWS::AmplifyGen3::App Backend Tags Web
@@ -198,7 +198,7 @@ AWS::CloudWatch::LogAlarm ActionLogLineRoleArn
 AWS::CloudWatch::OTelEnrichment EnableTagEnrichment ExcludeFilters IncludeFilters
 AWS::CloudWatch::ResourceMetricsConfiguration MetricSelections
 AWS::CodeArtifact::PackageGroup ContactInfo Description DomainOwner OriginConfiguration Tags
-AWS::CodeBuild::Fleet ComputeConfiguration Tags
+AWS::CodeBuild::Fleet ComputeConfiguration
 AWS::CodeConnections::Connection Tags
 AWS::CodeConnections::Host Tags VpcConfiguration
 AWS::CodeDeploy::DeploymentGroup Deployment
@@ -427,14 +427,9 @@ AWS::EC2::VerifiedAccessInstance CidrEndpointsCustomSubDomain Description FipsEn
 AWS::EC2::VerifiedAccessTrustProvider Description OidcOptions SseSpecification Tags
 AWS::ECR::PublicPremiumRepository RepositoryCatalogData State Tags
 AWS::ECR::RepositoryCreationTemplate ImageTagMutabilityExclusionFilters
-AWS::EKS::AccessEntry AccessPolicies KubernetesGroups Tags Username
-AWS::EKS::Addon AddonVersion ConfigurationValues ServiceAccountRoleArn Tags
-AWS::EKS::Capability Configuration Tags
-AWS::EKS::Cluster CertificateAuthority ComputeConfig ControlPlaneScalingConfig DeletionProtection KubeApiServerConfig KubeControllerManagerConfig KubeSchedulerConfig KubernetesNetworkConfig Logging RemoteNetworkConfig StorageConfig Tags UpgradePolicy Version ZonalShiftConfig
-AWS::EKS::FargateProfile Tags
-AWS::EKS::IdentityProviderConfig Tags
-AWS::EKS::Nodegroup LaunchTemplate NodeRepairConfig ReleaseVersion ScalingConfig Taints UpdateConfig Version WarmPoolConfig
-AWS::EKS::PodIdentityAssociation DisableSessionTags Policy Tags TargetRoleArn WorkloadIdentityConfig
+AWS::EKS::Cluster CertificateAuthority ControlPlaneScalingConfig KubeControllerManagerConfig KubeSchedulerConfig
+AWS::EKS::Nodegroup Version
+AWS::EKS::PodIdentityAssociation WorkloadIdentityConfig
 AWS::EMR::Studio Description IdpAuthUrl IdpRelayStateParameterName Tags
 AWS::EMR::WALWorkspace Tags
 AWS::EMRContainers::Endpoint Tags

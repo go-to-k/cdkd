@@ -85,6 +85,7 @@ import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
+import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 
@@ -166,22 +167,21 @@ export async function updateInIdLogScope(
   });
 
   try {
-    // Strip null/undefined values and stringify JSON properties before generating patch
-    // `stripNullValues` builds a fresh object, so the #4275 loop below may
-    // rewrite keys of it without touching the caller's bag.
-    // go-to-k/cdkd#7594: a key CloudFormation ignores on this type, which
-    // Cloud Control refuses, leaves BOTH sides, so no op names it (the
-    // #7099 check below never sees it either); the record keeps it.
+    // Strip nulls, stringify JSON (fresh bags the #4275 loop may rewrite). Both sides drop
+    // a key CloudFormation ignores (#7594) and a removal CloudFormation keeps that Cloud
+    // Control cannot apply (#8169): no op names them, #7099 never sees them.
     const ignoredKeys = await cfnIgnoredKeysOf(resourceType, [properties, previousProperties]);
     const ignoredWarning = cfnIgnoredKeysWarning(logicalId, resourceType, properties, ignoredKeys);
     if (ignoredWarning !== undefined) idLog.warn(ignoredWarning);
+    const kept = ccKeptRemovalKeysToOmit(resourceType, properties, previousProperties);
+    const omit = new Set([...ignoredKeys, ...kept]);
     const cleanPreviousProperties = stringifyJsonProperties(
       resourceType,
-      withoutKeys(stripNullValues(previousProperties) as Record<string, unknown>, ignoredKeys)
+      withoutKeys(stripNullValues(previousProperties) as Record<string, unknown>, omit)
     );
     const cleanProperties = stringifyJsonProperties(
       resourceType,
-      withoutKeys(stripNullValues(properties) as Record<string, unknown>, ignoredKeys)
+      withoutKeys(stripNullValues(properties) as Record<string, unknown>, omit)
     );
 
     // go-to-k/cdkd#4275: state keeps a secret-derived leaf as its

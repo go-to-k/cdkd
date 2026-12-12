@@ -327,24 +327,38 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('flags schemaRequired on exactly the kept-cfn-parity rows of a schema-required property (#8169)', () => {
+  it('flags schemaRequired on exactly the kept-cfn-parity rows of a schema-required property, each omitted from the patch (#8169)', () => {
     // Cloud Control's model validation rejects a `remove` of a schema-required
     // key, so a KEPT row on one is only reachable when the update leaves the
-    // key out of its patch, and a RESET row on one cannot exist: a measured
-    // reset would contradict the rejection.
-    const flagged: string[] = [];
+    // key out of its patch (`omitRemoval`), and a RESET row on one cannot
+    // exist: a measured reset would contradict the rejection.
+    const omitted: string[] = [];
     for (const { type, property, measurement } of rows) {
       const label = `${type} ${property}`;
       const required = TOP_LEVEL_REQUIRED.get(type)?.includes(property) === true;
-      if (measurement.schemaRequired === true) flagged.push(label);
+      if (measurement.omitRemoval !== undefined) omitted.push(label);
       if (measurement.verdict === 'kept-cfn-parity') {
         expect(measurement.schemaRequired === true, label).toBe(required);
+        if (required) expect(measurement.omitRemoval, label).toBeTruthy();
       } else {
         expect(measurement.schemaRequired, label).toBeUndefined();
+        expect(measurement.omitRemoval, label).toBeUndefined();
         expect(measurement.verdict === 'reset' && required, label).toBe(false);
       }
+      if (measurement.refusedWhenEmptied === true) {
+        expect(['refuse-cfn-fails', 'refuse-cc-cannot'], label).toContain(measurement.verdict);
+      }
     }
-    expect(flagged).toContain('AWS::SSM::Association Name');
+    expect(omitted).toEqual(
+      expect.arrayContaining([
+        'AWS::SSM::Association Name',
+        'AWS::EKS::Cluster KubernetesNetworkConfig',
+        'AWS::EKS::Nodegroup ReleaseVersion',
+        'AWS::EKS::Nodegroup ScalingConfig',
+        'AWS::EKS::Nodegroup UpdateConfig',
+        'AWS::EKS::Nodegroup WarmPoolConfig',
+      ])
+    );
   });
 
   it('keeps the baseline sorted and rendered byte for byte', () => {
@@ -352,8 +366,9 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     const { keys, header, body } = parseBaseline(text);
     expect(header).toEqual(BASELINE_HEADER);
     // Write-only removals left the baseline in #8089 and gate-decided ones in
-    // #8100 (4,247 names remained); #8040's third batch measured 425 more.
-    expect(keys.size).toBeGreaterThanOrEqual(3800);
+    // #8100 (4,247 names remained); #8040's third batch measured 425 more,
+    // and #8169 recorded its EKS rows and three handed-over rows (3,791 left).
+    expect(keys.size).toBeGreaterThanOrEqual(3750);
     expect(body).toEqual(renderBaselineBody(keys));
     expect(text.endsWith('\n')).toBe(true);
   });
@@ -363,7 +378,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       const label = `${type} ${property}`;
       expect(measurement.measuredOn, label).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(measurement.evidence, label).toMatch(/^#\d+$/);
-      if (measurement.verdict === 'refuse-cfn-fails') {
+      if (measurement.verdict === 'refuse-cfn-fails' || measurement.verdict === 'refuse-cc-cannot') {
         expect(measurement.cause, label).toBeTruthy();
         expect(measurement.nextStep, label).toBeTruthy();
       }
