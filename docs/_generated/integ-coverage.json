@@ -13917,6 +13917,7 @@
     "AWS::Lambda::LayerVersionPermission",
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
+    "AWS::Lightsail::Disk",
     "AWS::Lightsail::Instance",
     "AWS::Location::APIKey",
     "AWS::Logs::LogStream",
