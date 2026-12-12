@@ -228,11 +228,15 @@ describe('ccRemovalsAwsKeeps (#8039)', () => {
       expect(classifyCcRemovals('AWS::Test::T', {}, { Refused: value }, table)).toEqual({
         keep: [],
         secret: ['Refused'],
+        readbackOmitted: [],
+        unproven: [],
       });
     }
     expect(classifyCcRemovals('AWS::Test::T', {}, { Refused: ['sg-1'] }, table)).toEqual({
       keep: ['Refused'],
       secret: [],
+      readbackOmitted: [],
+      unproven: [],
     });
   });
 
@@ -607,10 +611,12 @@ describe('a required property the top-level pre-flight decides is kept like a re
     expect(classifyCcRemovals(type, {}, { Actions: ['a'] }, CC_TOP_LEVEL_REMOVALS, [], false)).toEqual({
       keep: [],
       secret: [],
+      readbackOmitted: [],
+      unproven: [],
     });
     expect(
       classifyCcRemovals(type, {}, { Actions: ['{{resolve:secretsmanager:s}}'] }, CC_TOP_LEVEL_REMOVALS, [], true)
-    ).toEqual({ keep: [], secret: ['Actions'] });
+    ).toEqual({ keep: [], secret: ['Actions'], readbackOmitted: [], unproven: [] });
   });
 
   it("restores the forward record's value on a completed op's revert, warning with the required cause", () => {

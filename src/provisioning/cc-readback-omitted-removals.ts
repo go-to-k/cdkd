@@ -17,8 +17,10 @@
  * `ResourceState.ccReadModelOmittedKeys` names it: the provider reported
  * sending the key on a create or update of cdkd's (`sentTopLevelKeys`) and the
  * Cloud Control model read right after lacked it (written only by that
- * capture). Refused, unless a later read holds the key. A key no such proof names, but the
- * record's `observedProperties` lacks, is only WARNED about: that bag may come
+ * capture, or carried with the value a rollback keep copies from the forward
+ * record's proof, go-to-k/cdkd#8184: never minted). Refused, unless a later
+ * read holds the key. A key no such proof names, but the record's
+ * `observedProperties` lacks, is only WARNED about: that bag may come
  * from a read after an update that never sent the key, or one that followed no
  * write of cdkd's (a refresh, a drift accept, an import), where AWS may simply
  * hold no value, a removal CloudFormation accepts as a no-op. Neither refused
@@ -40,9 +42,11 @@
  * A measured row of {@link CC_READBACK_OMITTED_REMOVALS} gives the refusal
  * its own cause and next step; every other one takes the class's text.
  *
- * Plan-time only, like #8081's ledger: a rollback replay never passes the plan
+ * Plan-time, like #8081's ledger: a rollback replay never passes the plan
  * checks (`.claude/rules/provider-replay-and-refusals.md`). The deploy and
- * `cdkd diff` reach it through `findCcWriteOnlyRemovalRefusals`.
+ * `cdkd diff` reach it through `findCcWriteOnlyRemovalRefusals`; a rollback's
+ * revert asks {@link decideCcReadbackOmittedRemoval} itself and keeps, never
+ * refuses (`rollback-executor/replay-cc-removal-keep.ts`, go-to-k/cdkd#8184).
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { ResourceState } from '../types/state.js';
