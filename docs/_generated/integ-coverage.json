@@ -11614,6 +11614,7 @@
         "bench-sdk",
         "cache-streaming",
         "cc-handler-default-name",
+        "cc-read-back-empty-lists",
         "cc-to-sdk-reroute",
         "cloudtrail-trail",
         "cloudwatch",
@@ -11697,6 +11698,10 @@
         ],
         "cc-handler-default-name": [
           "l2"
+        ],
+        "cc-read-back-empty-lists": [
+          "l1",
+          "literal"
         ],
         "cc-to-sdk-reroute": [
           "l2",
