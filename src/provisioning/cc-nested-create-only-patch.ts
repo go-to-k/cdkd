@@ -286,10 +286,24 @@ export function nestedReadOnlyGaps(
   return gaps;
 }
 
+const CARRIED = new WeakMap<JsonPatchOp, ReadonlyArray<readonly string[]>>();
+
+/**
+ * go-to-k/cdkd#8194: the paths (top-level key first) whose value
+ * {@link withCarriedCreateOnlyMembers} copied from the LIVE model into `op`.
+ * What lies below one is read-model content, not the template's, so
+ * `withUndeclaredEmptyMembersRemoved` decides its members as a read-back's.
+ * Keyed by the op object: a copy of the op carries none.
+ */
+export function carriedLivePaths(op: JsonPatchOp): ReadonlyArray<readonly string[]> {
+  return CARRIED.get(op) ?? [];
+}
+
 /**
  * `patch` with each gap's LIVE value set into the op writing it, creating
  * any object above it the op omits. A gap the live model does not hold is
- * left absent (nothing to carry); the ops are copied, never mutated.
+ * left absent (nothing to carry); the ops are copied, never mutated. Each
+ * returned op records what it carried ({@link carriedLivePaths}).
  */
 export function withCarriedCreateOnlyMembers(
   patch: readonly JsonPatchOp[],
@@ -300,10 +314,12 @@ export function withCarriedCreateOnlyMembers(
     const key = topLevelKeyOf(op);
     if (key === undefined || !isPlainObject(op.value)) return op;
     let value: Record<string, unknown> | undefined;
+    const carried: string[][] = [];
     for (const path of gaps) {
       if (path[0] !== key) continue;
       const live = valueAt(liveModel, path);
       if (live === undefined) continue;
+      carried.push([...path]);
       value ??= structuredClone(op.value);
       const rest = path.slice(1);
       let parent = value;
@@ -313,6 +329,9 @@ export function withCarriedCreateOnlyMembers(
       }
       parent[rest[rest.length - 1]!] = live;
     }
-    return value === undefined ? op : { ...op, value };
+    if (value === undefined) return op;
+    const out = { ...op, value };
+    CARRIED.set(out, carried);
+    return out;
   });
 }

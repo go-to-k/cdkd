@@ -7,6 +7,7 @@ import {
   type RemovableMember,
 } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
+import { withCarriedCreateOnlyMembers } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import {
   CC_UPDATE_REFUSED_PATHS,
@@ -361,6 +362,49 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     expect(ops).toBeGreaterThan(cases.length * 2);
     expect(nested).toBeGreaterThan(10_000);
     expect(moved).toBeGreaterThan(3_000);
+  }, 120_000);
+
+  it('a deploy never sends the undeclared empty member of a subtree carried from the live model (#8194)', () => {
+    // The create-only / read-only carry copies an object the template op
+    // omits from the live model whole: every object member path at depth 2+
+    // (outside arrays) is carried, the member read back empty below it. The
+    // same op with the object declared (no carry) is sent as written.
+    const leaks: string[] = [];
+    let carried = 0;
+    for (const c of cases) {
+      const arrayAt = c.path.indexOf('[]');
+      const depth = arrayAt === -1 ? c.path.length - 1 : arrayAt - 1;
+      if (depth < 2) continue;
+      const object = c.path.slice(0, depth);
+      const live = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty, true) };
+      const top = c.path[0]!;
+      const declared = structuredClone((live as Record<string, unknown>)[top]) as Record<string, unknown>;
+      const value = structuredClone(declared);
+      const parent = object.slice(1, -1).reduce<Record<string, unknown>>(
+        (node, s) => node[s] as Record<string, unknown>,
+        value
+      );
+      delete parent[object.at(-1)!];
+      const op: JsonPatchOp = { op: 'replace', path: `/${top}`, value };
+      const patch = withCarriedCreateOnlyMembers([op], [object], live);
+      const desired = { CdkdUnrelatedKey: 1, [top]: value };
+      const kept = c.kept !== undefined || createOnlyOverlap(c.resourceType, c.path);
+      const remove: JsonPatchOp = { op: 'remove', path: pointer(c.path) };
+      const schema = schemas.get(c.resourceType)!;
+      carried++;
+      const sent = withUndeclaredEmptyMembersRemoved(patch, desired, live, schema);
+      if (JSON.stringify(sent) !== JSON.stringify(kept ? patch : [...patch, remove])) {
+        leaks.push(`carry ${c.resourceType} ${object.join('.')} -> ${c.path.join('.')}`);
+      }
+      const written: JsonPatchOp = { ...op, value: declared };
+      const asWritten = withUndeclaredEmptyMembersRemoved([written], { [top]: declared }, live, schema);
+      if (JSON.stringify(asWritten) !== JSON.stringify([written])) {
+        leaks.push(`declared ${c.resourceType} ${c.path.join('.')}`);
+      }
+    }
+    expect(leaks.slice(0, 20)).toEqual([]);
+    expect(leaks).toHaveLength(0);
+    expect(carried).toBeGreaterThan(5_000);
   }, 120_000);
 
   it('a declared non-empty member, or one an op writes, is sent as written', () => {

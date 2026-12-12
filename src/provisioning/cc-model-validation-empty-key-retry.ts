@@ -13,6 +13,7 @@ import {
   valueAtIndexed,
   type Json,
 } from './cc-patch-model.js';
+import { carriedLivePaths } from './cc-nested-create-only-patch.js';
 import {
   isContentRefusalCode,
   nameSpelledIn,
@@ -576,6 +577,9 @@ export function schemaReplaceableKeys(resourceType: string): Promise<Replaceable
  *   value is the read model, so a member below it is decided as any other
  *   (go-to-k/cdkd#8190, a StorageLens revert's `Include.Regions: []`) unless
  *   the live model holds it non-empty: that is the drift the revert undoes.
+ *   On a template bag, so is a member below what the create-only / read-only
+ *   carry copied from the live model (`carriedLivePaths`, go-to-k/cdkd#8194),
+ *   when its value is the live model's.
  *   Below an op, a member inside an array element is removed only when the
  *   live element at that index is the same (a reordered list is left alone).
  * - `removable` (the type's schema, {@link removableMembersOf}) names it an
@@ -606,6 +610,10 @@ export function withUndeclaredEmptyMembersRemoved(
   // appliedModel parsed every op's path, so each parses here too.
   const opPaths = patch.map((op) => parsePointer(op.path)!);
   const removals: JsonPatchOp[] = [];
+  // #8194: what the create-only / read-only carry copied from the live model
+  // into a template op is read-model content too; the rest of an op is not.
+  const carried = patch.flatMap((op) => carriedLivePaths(op));
+  const inCarry = (at: readonly string[]) => carried.some((p) => isPrefix(p, at));
   const walk = (node: unknown, tokens: readonly string[]): void => {
     if (Array.isArray(node)) {
       node.forEach((element, index) => walk(element, [...tokens, String(index)]));
@@ -616,12 +624,14 @@ export function withUndeclaredEmptyMembersRemoved(
       const at = [...tokens, key];
       // A read-back bag's op value is the read model too (#8190): only the
       // member at an op's own path is sent as written (the empty arm's check).
-      if (!desiredIsReadBack && opPaths.some((op) => isPrefix(op, at))) continue;
+      const below = !desiredIsReadBack && opPaths.some((op) => isPrefix(op, at));
+      if (below && !inCarry(at) && !carried.some((p) => isPrefix(at, p))) continue;
       if (isUndeclarableEmpty(child)) {
         if (opPaths.some((op) => isPrefix(at, op))) continue;
         // A revert of a member AWS now holds non-empty sends its empty value.
         const held = valueAtIndexed(liveModel, at);
         if (held !== undefined && held !== null && !isUndeclarableEmpty(held)) continue;
+        if (below && !isDeepStrictEqual(held, child)) continue; // carried as AWS holds it
         // Elements match by index: below an op, only through elements AWS holds unchanged.
         const moved = at.some((token, i) => {
           const element = at.slice(0, i + 1);
