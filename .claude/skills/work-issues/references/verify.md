@@ -22,7 +22,7 @@ the parent finds an integ-time AWS-side rejection:
 run a NEW or edited arm EARLY, to GREEN, once the lane writes it, from a
 `--detach` sibling at the pushed sha (§8-d's `worktree add`, no revert), so no
 fix round waits on it (#2762). It and §8-d's probe set no marker and commit no
-ledger row (`/run-integ` step 11; the final run's row replaces theirs, #5795),
+ledger row (`/run-integ` step 11, #5795),
 and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase (#5475) → FULL suite on rx, whose
@@ -31,8 +31,7 @@ A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**`
 one, even unpushed, takes ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the
 live fixture's `dist/`), no rebase or install, never the live fixture's
-directory, and stage only its own test files (the integ's ledger row lands
-there, #4302). A lane REPORTS
+directory, and stage only its own test files (#4302). A lane REPORTS
 `mise exec -- markgate status integ-destroy --explain`'s line, never "integ not
 needed": comment- and display-only edits count (#3873). The PARENT names the
 fixture at DISPATCH whenever the plan touches a scoped file, not at merge
@@ -72,7 +71,9 @@ checks.
   bypass being **any real-AWS work outside a fixture**.
   `/pick-integ` picks the fixture(s).
 - **Non-deletion source change** → still live-test the fixed path end to end
-  (deploy → the redeploy that reproduced it → destroy). A lane barred from
+  (deploy → the redeploy that reproduced it → destroy); a change on EVERY Cloud
+  Control type's path adds a multi-type fixture such as
+  `cc-to-sdk-reroute-common-types-2` (#8145). A lane barred from
   real-AWS RUNS still WRITES the arm; the parent runs it. After editing a
   fixture's `lib/**`, run `npm install` then `npx tsc --noEmit -p .` in it:
   `node bin/app.ts` strips types unchecked, so a prop the pinned aws-cdk-lib
@@ -138,8 +139,8 @@ cause (#5992); a refusal on either route is #5204's. A
 GREEN pre-fix run BLOCKS the merge: rework the arm so the symptom reaches AWS
 (#4927); a TIMING symptom (a cdkd wait racing an AWS-side duration) is made
 deterministic by shrinking that wait with a per-type `--resource-timeout
-'<Type>=<n>m'` on the fixture's command (per-type only: a global value shrinks
-the competing resource's budget too), plus a verdict that the shrink took
+'<Type>=<n>m'` on the fixture's command (a global value shrinks the competing
+resource's too), plus a verdict that the shrink took
 effect (#5975). An AWS-side window no flag shrinks goes to the maintainer via
 `AskUserQuestion` with the GREEN counts (#7731), offering a
 unit-test proof AND a probabilistic arm with its measured pre-fix red rate
@@ -237,7 +238,7 @@ verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
   `filing.md`'s scope tripwire still applies); WITHDRAW an addition whose part
   draws new findings, of any severity, three rounds running (#7392). A right
   finding can carry a wrong FIX: check the
-  PREMISE (PR text: the live `gh pr view --json body`, #6198), and record a
+  PREMISE (the live `gh pr view --json body`, #6198), and record a
   decline in the PR body.
 
 ### 8-i. Fresh deploys, and who verifies what
@@ -249,8 +250,7 @@ stacks. After teardown, sweep for orphans it cannot reach (`/aws/lambda/*` log
 groups, RETAIN resources, Secrets in recovery, KMS keys pending deletion), then
 run AGENTS.md's leftover check, which the `deployments/` store survives. A
 leftover a delete could not remove (a `DELETE_FAILED` stack, an in-use ENI) is
-a cdkd-bug candidate before it is cleanup: A/B it first (#7934, found only
-when the maintainer asked).
+a cdkd-bug candidate before it is cleanup: A/B it first (#7934).
 
 **The independent review round is the ORCHESTRATOR's; a LANE's own reviewers
 never substitute for it** (#2383) — they are its children and
