@@ -15,6 +15,7 @@ import {
   isEmptyObjectPlaceholder,
   withPreviousCreateTimeOnly,
   STANDARD_USER_POOL_ATTRIBUTES,
+  customAcrLevels,
 } from './shared.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
@@ -643,6 +644,17 @@ export async function update(
     // on removal, so a removal sends the reset (`dcrConfigurationUpdate`).
     const dcr = dcrConfigurationUpdate(properties, previousProperties);
     if (dcr) updateParams.DcrConfiguration = dcr;
+    // Only the CUSTOM level names (`customAcrLevels`). Omitting the member
+    // RESETS every custom level to its default (measured, PR #8109), so a
+    // template that drops `AcrConfiguration`, or names only default levels,
+    // needs no call of its own. CloudFormation resets the same way (measured
+    // on a throwaway stack, us-east-1 2026-12-12): dropping the property put
+    // every level back to its default, and dropping `Level1` from a block that
+    // kept `Level3` reset `Level1` alone. A downgrade to `LITE` in the same
+    // edit is refused by both (`TierChangeNotAllowedException` here, the
+    // handler's `InvalidRequest` there), with `{}` beside it too.
+    const acr = customAcrLevels(properties['AcrConfiguration']);
+    if (acr) updateParams.AcrConfiguration = acr;
 
     const mfaOptions = {
       ...(liveMfa?.value !== undefined ? { liveMfaConfiguration: liveMfa.value } : {}),

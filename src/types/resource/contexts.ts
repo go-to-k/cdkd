@@ -549,8 +549,9 @@ export interface UpdateContext extends SecretMaskingContext {
    * value, the attempted one, or neither. Each is also in
    * {@link changedProperties}. A provider that marks a key must, when it
    * finds that key here, compare the desired value with what AWS holds (not
-   * with the previous bag, which may equal the desired one) and converge it.
-   * Set ONLY by the deploy's in-place UPDATE, and only when non-empty.
+   * with the previous bag, which may equal the desired one) and converge it
+   * (Cloud Control re-sends it, go-to-k/cdkd#8098). Set by the deploy's
+   * in-place UPDATE and the rollback revert arms, and only when non-empty.
    */
   unsettledProperties?: ReadonlySet<string> | undefined;
 

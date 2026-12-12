@@ -526,6 +526,17 @@ export interface ResourceProvider {
   ): Promise<SurvivorIdentityRead>;
 
   /**
+   * go-to-k/cdkd#8076: `true` when the record is a parent-slot record
+   * (`src/provisioning/cloud-control/parent-slot.ts`) whose slot holds
+   * another value now; `false` when the slot holds its value, the parent is
+   * gone, or the type is not one. Read when a rollback is about to
+   * re-adopt a replaced resource: AWS still answers a read of such a record,
+   * but re-adopting it would leave the slot on the new value. Throws when the
+   * slot cannot be read.
+   */
+  parentSlotMoved?(physicalId: string, logicalId: string, resourceType: string): Promise<boolean>;
+
+  /**
    * State property paths this provider deliberately cannot (or chooses
    * not to) read back from AWS. The drift comparator skips these paths
    * before comparing, so they don't fire guaranteed false-positive

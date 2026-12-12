@@ -370,11 +370,22 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
  * every `adopts-same-id` create there.
  */
 export const CLOUD_CONTROL_MEASURED: ReadonlyArray<readonly [string, HeldKeyVerdict, string]> = [
-  ['AWS::EC2::VPCDHCPOptionsAssociation', 'adopts-same-id', 'the create answers SUCCESS with the held identifier, and a delete puts the VPC back on the default options (measured)'],
+  ['AWS::EC2::VPCDHCPOptionsAssociation', 'adopts-same-id', 'the create answers SUCCESS with the held identifier, and a delete puts the VPC back on the default options (measured); a replacement under a new identifier is CLOUD_CONTROL_SLOTS (#8076)'],
   ['AWS::EC2::EIPAssociation', 'refuses', 'the create answers AlreadyExists for an address already associated (measured)'],
   ['AWS::ECS::ClusterCapacityProviderAssociations', 'refuses', 'the create answers AlreadyExists for a cluster that has associations (measured)'],
   ['AWS::Logs::ResourcePolicy', 'refuses', 'the create answers AlreadyExists for a taken PolicyName (measured)'],
 ];
+
+/**
+ * go-to-k/cdkd#8076 / #8105: the Cloud Control parent-slot classification lives in
+ * `scripts/parent-slot-classification.ts`, re-exported here for the generator.
+ */
+export {
+  CLOUD_CONTROL_SLOTS,
+  CREATE_FAMILY_VERBS,
+  SERVICE_NAMESPACES,
+  type ParentSlotVerdict,
+} from './parent-slot-classification.ts';
 
 /**
  * go-to-k/cdkd#7433: what CloudFormation does when the key an `adopts-same-id`

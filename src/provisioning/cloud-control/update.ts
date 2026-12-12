@@ -9,6 +9,8 @@ import {
   CC_SILENT_NOOP_TAG,
   failsOnUnappliedUpdate,
   formatUnappliedPath,
+  resender,
+  unappliedTopLevelNames,
   unappliedUpdatePaths,
   withPreviousAtPaths,
 } from './unapplied-update.js';
@@ -79,9 +81,11 @@ import { stringifyJsonProperties, stripNullValues, s3RedirectRegion } from './sh
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { switchLakeFormationOffServiceLinkedRole } from './lakeformation-role-switch.js';
+import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
+import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 
 /**
  * Update a resource using Cloud Control API
@@ -108,15 +112,21 @@ export async function update(
     holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(previousProperties, mask)
   );
   idLog.addId(physicalId);
+  // go-to-k/cdkd#8098: an update re-sending an unsettled property is confirmed (see the helper).
   return inIdLogScope(idLog, () =>
-    this.updateInIdLogScope(
-      logicalId,
-      physicalId,
-      resourceType,
-      properties,
-      previousProperties,
-      context,
-      idLog
+    confirmedUpdate(
+      this,
+      { logicalId, resourceType, physicalId, desired: properties, context, log: idLog },
+      () =>
+        this.updateInIdLogScope(
+          logicalId,
+          physicalId,
+          resourceType,
+          properties,
+          previousProperties,
+          context,
+          idLog
+        )
     )
   );
 }
@@ -136,13 +146,6 @@ export async function updateInIdLogScope(
   // Issue #2301 item 1. Ahead of EVERY call this method makes -- including
   // the `DescribeType` behind `getTopLevelWriteOnlyProperties` -- because a
   // refusal here should cost nothing and reach AWS with nothing.
-  //
-  // `context` is new on this method: `ResourceProvider.update` has taken an
-  // `UpdateContext` since issue #1732, but this provider never declared the
-  // parameter and the interface carried no region field until now. The
-  // consequence of the gap is a misapplied configuration rather than the
-  // delete path's unrecoverable destruction, which is why issue #2283 took
-  // delete first -- not because this path was safe.
   await this.assertRecordedRegionAgainstClient(
     'pre-update',
     context?.expectedRegion,
@@ -204,6 +207,8 @@ export async function updateInIdLogScope(
         cleanPreviousProperties[key] = desired;
       }
     }
+    // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
+    const gen = resender(this.patchGenerator, cleanProperties, context?.unsettledProperties);
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -223,7 +228,7 @@ export async function updateInIdLogScope(
     const sentNothing = shifted ? {} : { sentNothing: true as const };
 
     // Generate JSON Patch document
-    let patch = this.patchGenerator.generatePatch(cleanPreviousProperties, cleanProperties);
+    let patch = gen(cleanPreviousProperties);
 
     if (patch.length === 0) {
       // No changes detected
@@ -238,7 +243,7 @@ export async function updateInIdLogScope(
     // CloudFormation ignores it; see the helper. One cached DescribeType per type.
     const declaredReadOnly = await getReadOnlyPropertyPaths(resourceType);
     if (dropDeclaredReadOnlyPaths([cleanPreviousProperties, cleanProperties], declaredReadOnly)) {
-      patch = this.patchGenerator.generatePatch(cleanPreviousProperties, cleanProperties);
+      patch = gen(cleanPreviousProperties);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
@@ -335,7 +340,7 @@ export async function updateInIdLogScope(
         }
         delete previousWithoutWriteOnly[propertyName];
       }
-      patch = this.patchGenerator.generatePatch(previousWithoutWriteOnly, cleanProperties);
+      patch = gen(previousWithoutWriteOnly);
       if (patch.length === 0) {
         // The only "changes" were write-only properties REMOVED from the
         // desired properties — Cloud Control cannot remove what its read
@@ -372,9 +377,9 @@ export async function updateInIdLogScope(
     // template's view on a deploy and so never holds the read-back value.
     // go-to-k/cdkd#6581: this and the gap carry below share ONE GetResource;
     // nothing is written to AWS between the two reads.
-    let liveModelRead: ReturnType<typeof this.readCcResourceModel> | undefined;
-    const readLiveModel = (): ReturnType<typeof this.readCcResourceModel> =>
-      (liveModelRead ??= this.readCcResourceModel(resourceType, physicalId, idLog));
+    // go-to-k/cdkd#8073: throttles retried; a correction that needs it refuses on a failed read.
+    const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
+    const readLiveModel = (): Promise<Record<string, unknown> | undefined> => live.read();
     if (hasCcReadBackEmptyKeys(resourceType)) {
       patch = withCcReadBackEmptyKeyRemovals(
         resourceType,
@@ -449,11 +454,10 @@ export async function updateInIdLogScope(
     // holds under another key AWS refuses beside it (an alias's
     // `DeploymentPreference` vs `RoutingConfiguration`); see the helper. Same
     // shared read, taken only when the patch writes such a key.
-    patch = await withCcReadBackExclusiveKeyRemovals(
-      resourceType,
-      patch,
-      cleanProperties,
-      readLiveModel
+    patch = await withCcReadBackExclusiveKeyRemovals(resourceType, patch, cleanProperties, () =>
+      live.readRequired(
+        'remove the read-back spelling Cloud Control refuses beside the written one'
+      )
     );
 
     // go-to-k/cdkd#6294: a whole-object op drops the AWS-defaulted nested
@@ -505,7 +509,7 @@ export async function updateInIdLogScope(
       ];
       if (gaps.length > 0) {
         patch = withRemovedBlockDefaults(patch, cleanPreviousProperties, resourceType);
-        const liveModel = await readLiveModel();
+        const liveModel = await live.readRequired(carryPurpose(gaps));
         if (liveModel !== undefined) {
           patch = withCarriedCreateOnlyMembers(patch, gaps, liveModel);
         }
@@ -523,7 +527,7 @@ export async function updateInIdLogScope(
         await this.reimportApiGatewayV2(logicalId, physicalId, resourceType, split.reimport);
         reimported = true;
         // The reimport wrote to AWS: a later read (#7799's retry) reads afresh.
-        liveModelRead = undefined;
+        live.invalidate();
       } else if (patch.length === 0) {
         // Only the write-only re-add touched the import keys: nothing changed.
         this.logger.debug(`No property changes detected for ${logicalId}, skipping update`);
@@ -589,7 +593,7 @@ export async function updateInIdLogScope(
           );
           // The handler runs from here on and may write before it fails, so
           // a retry's decision reads the model afresh.
-          liveModelRead = undefined;
+          live.invalidate();
           if (!updateResponse.ProgressEvent?.RequestToken) {
             throw new ProvisioningError(
               `Failed to update resource ${logicalId}: No request token received`,
@@ -617,10 +621,7 @@ export async function updateInIdLogScope(
 
     this.logger.debug(`Updated resource ${logicalId}`);
 
-    // Parse resource properties to extract attributes
-    // Resource replacement for immutable property changes is detected and handled
-    // by DeployEngine (immutable property detection + CREATE→DELETE flow) before
-    // reaching this update method, so wasReplaced is always false here.
+    // The engine handles a replacement before this method: never replaced here.
     const result: ResourceUpdateResult = {
       physicalId,
       wasReplaced: false,
@@ -705,10 +706,10 @@ export async function updateInIdLogScope(
           );
         }
         idLog.warn(
-          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value, so the next deploy sends the change again (AWS may have applied it after this read; the re-send is then a no-op). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
+          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
-        // Record what AWS holds, so the next diff re-plans the change.
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied);
+        result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
     }
 

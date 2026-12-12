@@ -2,8 +2,8 @@
   "summary": {
     "types": 153,
     "noReadback": 1,
-    "properties": 1624,
-    "read": 1472,
+    "properties": 1625,
+    "read": 1473,
     "unknown": 128,
     "baseline": 24,
     "gap": 0,
@@ -1746,6 +1746,10 @@
       "properties": [
         {
           "property": "AccountRecoverySetting",
+          "status": "read"
+        },
+        {
+          "property": "AcrConfiguration",
           "status": "read"
         },
         {

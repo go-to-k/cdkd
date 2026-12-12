@@ -35,6 +35,7 @@ import {
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
+import { stripArrayElementMembers } from './drift-array-element-members.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
@@ -116,6 +117,13 @@ export interface PropertyDrift {
  * reordered list compares equal. Two IAM policy documents, of any type, in
  * either form and at any depth, compare with their unordered lists as sets
  * (`deepEqual`, go-to-k/cdkd#7264, #7761).
+ *
+ * With `options.resourceType`, a list element's read-only members (registry
+ * schema) and its measured AWS-filled defaults leave every element on both
+ * sides first (`stripArrayElementMembers`, go-to-k/cdkd#8077): a list element
+ * is compared whole, so one such member made the whole list drift.
+ * `options.declaredProperties` (the template's properties) keeps a read-only
+ * member the template declares compared.
  */
 export function calculateResourceDrift(
   stateProperties: Record<string, unknown>,
@@ -126,6 +134,7 @@ export function calculateResourceDrift(
     unorderedPaths?: readonly string[];
     unionWalkPaths?: readonly string[];
     resourceType?: string;
+    declaredProperties?: Record<string, unknown>;
   }
 ): PropertyDrift[] {
   const drifts: PropertyDrift[] = [];
@@ -139,6 +148,20 @@ export function calculateResourceDrift(
       : [...new Set([...(options?.unorderedPaths ?? []), ...schemaUnordered])];
   const unionPaths = options?.unionWalkPaths ?? [];
   const orderedIdPaths = orderSignificantIdArrayPaths(options?.resourceType);
+  // go-to-k/cdkd#8077: BEFORE the sorts below, so both sides of an unordered
+  // list sort on the same members.
+  if (options?.resourceType !== undefined) {
+    stateProperties = stripArrayElementMembers(
+      stateProperties,
+      options.resourceType,
+      options.declaredProperties
+    );
+    awsProperties = stripArrayElementMembers(
+      awsProperties,
+      options.resourceType,
+      options.declaredProperties
+    );
+  }
   // Canonicalize tag lists and AWS resource-id/ARN arrays on BOTH sides before
   // any comparison. AWS does not guarantee element ordering across reads, so a
   // reorder between the deploy-time observedProperties snapshot and a later

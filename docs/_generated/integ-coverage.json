@@ -11971,6 +11971,7 @@
         "bench-sdk",
         "budgets",
         "cc-getatt-readback",
+        "cc-late-apply-rollback",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -11996,6 +11997,7 @@
         "diff-prefix-migration",
         "diff-superseded-old-copy",
         "drift-revert-arrays",
+        "drift-revert-create-only",
         "drift-sns-sibling-subscription",
         "drift-verbatim-readback",
         "dynamodb-globaltable",
@@ -12131,6 +12133,10 @@
         "cc-getatt-readback": [
           "l2"
         ],
+        "cc-late-apply-rollback": [
+          "l1",
+          "literal"
+        ],
         "cc-to-sdk-reroute-cloudfront-distribution": [
           "l1"
         ],
@@ -12216,6 +12222,9 @@
         ],
         "drift-revert-arrays": [
           "l2"
+        ],
+        "drift-revert-create-only": [
+          "l1"
         ],
         "drift-sns-sibling-subscription": [
           "l1"
@@ -13878,6 +13887,8 @@
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",
+    "AWS::ElastiCache::User",
+    "AWS::ElasticLoadBalancing::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::ElasticLoadBalancingV2::TrustStore",
     "AWS::EventSchemas::Discoverer",
@@ -13906,6 +13917,7 @@
     "AWS::Lambda::LayerVersionPermission",
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
+    "AWS::Lightsail::Disk",
     "AWS::Lightsail::Instance",
     "AWS::Location::APIKey",
     "AWS::Logs::LogStream",
@@ -13916,6 +13928,7 @@
     "AWS::MSK::ServerlessCluster",
     "AWS::MemoryDB::Cluster",
     "AWS::MemoryDB::SubnetGroup",
+    "AWS::MemoryDB::User",
     "AWS::Neptune::DBClusterParameterGroup",
     "AWS::Neptune::DBParameterGroup",
     "AWS::NeptuneGraph::Graph",
@@ -13931,6 +13944,8 @@
     "AWS::ResourceGroups::Group",
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
+    "AWS::Route53Resolver::FirewallDomainList",
+    "AWS::Route53Resolver::FirewallRuleGroup",
     "AWS::Route53Resolver::ResolverRule",
     "AWS::S3::AccessPoint",
     "AWS::S3Vectors::Index",

@@ -286,7 +286,7 @@ AWS::Cognito::IdentityPoolPrincipalTag UseDefaults
 AWS::Cognito::LogDeliveryConfiguration LogConfigurations
 AWS::Cognito::ManagedLoginBranding Assets ReturnMergedResources UseCognitoProvidedValues
 AWS::Cognito::Terms Enforcement TermsName TermsSource
-AWS::Cognito::UserPoolClient AllowedOAuthFlows AllowedOAuthScopes CallbackURLs
+AWS::Cognito::UserPoolClient AllowedOAuthFlows AllowedOAuthScopes CallbackURLs PublishSecretsInAWSSecretsManager
 AWS::Cognito::UserPoolClientSessionConfigurationAttachment SSOSession
 AWS::Cognito::UserPoolDomain CustomDomainConfig Routing
 AWS::Cognito::UserPoolRegionalConfigurationAttachment EmailConfiguration LambdaConfig SmsConfiguration Status
@@ -377,7 +377,7 @@ AWS::DRS::LaunchConfigurationTemplate CopyPrivateIp CopyTags ExportBucketArn Lau
 AWS::DRS::RecoveryPlan Description Name Tags
 AWS::DRS::ReplicationConfigurationTemplate AssociateDefaultSecurityGroup AutoReplicateNewDisks BandwidthThrottling CreatePublicIP DataPlaneRouting DefaultLargeStagingDiskType EbsEncryption EbsEncryptionKeyArn InternetProtocol PitPolicy ReplicationServerInstanceType ReplicationServersSecurityGroupsIDs StagingAreaSubnetId Tags UseDedicatedReplicationServer
 AWS::DRS::SourceNetwork Tags
-AWS::DSQL::Cluster MultiRegionProperties
+AWS::DSQL::Cluster MultiRegionProperties RecoveryPeriodInDays
 AWS::DSQL::Stream Tags
 AWS::DataBrew::Dataset Format FormatOptions Input PathOptions Source Tags
 AWS::DataBrew::Job EncryptionKeyArn OutputLocation
@@ -663,7 +663,8 @@ AWS::GuardDuty::TrustedEntitySet Activate ExpectedBucketOwner Location Name Tags
 AWS::HealthAgent::Domain Tags
 AWS::HealthLake::DataTransformationProfile Tags
 AWS::HealthLake::FHIRDatastore AnalyticsConfiguration DatastoreName IdentityProviderConfiguration NlpConfiguration ProfileConfiguration Tags
-AWS::IAM::SAMLProvider PrivateKeyList
+AWS::IAM::OIDCProvider ContextProvider IdentityCenterInstanceArn
+AWS::IAM::SAMLProvider ContextProvider IdentityCenterInstanceArn PrivateKeyList
 AWS::IAM::ServerCertificate Path Tags
 AWS::IAM::ServiceLinkedRole Description
 AWS::IAM::VirtualMFADevice Tags Users
@@ -991,7 +992,7 @@ AWS::Outposts::Site Description Name Notes RackPhysicalProperties Tags
 AWS::PCAConnectorAD::Template Definition ReenrollAllCertificateHolders
 AWS::PCAConnectorAD::TemplateGroupAccessControlEntry AccessRights GroupDisplayName
 AWS::PCS::Cluster Scheduler SlurmConfiguration
-AWS::PCS::ComputeNodeGroup AmiId CustomLaunchTemplate IamInstanceProfileArn LaunchTemplateMode NodeLifecycleActions PurchaseOption ScalingConfiguration SecurityGroupIds SlurmConfiguration SpotOptions SshKeyName SubnetIds
+AWS::PCS::ComputeNodeGroup AmiId CustomLaunchTemplate IamInstanceProfileArn InstanceHealthChecks LaunchTemplateMode NodeLifecycleActions PurchaseOption ScalingConfiguration SecurityGroupIds SlurmConfiguration SpotOptions SshKeyName SubnetIds
 AWS::PCS::Queue ComputeNodeGroupConfigurations SlurmConfiguration
 AWS::Panorama::ApplicationInstance Tags
 AWS::Panorama::Package StorageLocation Tags
@@ -1054,7 +1055,7 @@ AWS::RDS::DBSnapshot Tags
 AWS::RDS::Deployment Tags
 AWS::RDS::EventSubscription Enabled EventCategories SourceIds SourceType Tags
 AWS::RDS::GlobalCluster DeletionProtection EngineLifecycleSupport EngineVersion Tags
-AWS::RDS::Integration DataFilter Description IntegrationName Tags
+AWS::RDS::Integration DataFilter DataRules Description IntegrationName Tags
 AWS::RTBFabric::InboundExternalLink GatewayId LinkAttributes LinkLogSettings Tags
 AWS::RTBFabric::Link GatewayId HttpResponderAllowed LinkAttributes LinkLogSettings ModuleConfigurationList PeerGatewayId Tags
 AWS::RTBFabric::LinkRoutingRule Conditions GatewayId LinkId Priority Tags

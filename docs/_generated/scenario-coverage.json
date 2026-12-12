@@ -689,6 +689,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-late-apply-rollback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-nested-create-only-update",
       "annotated": false,
       "scenarios": []
@@ -815,6 +820,11 @@
     },
     {
       "name": "cc-write-only-create-only",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cc-write-only-kept-beside",
       "annotated": false,
       "scenarios": []
     },
@@ -1264,6 +1274,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-firewall-rule-group",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-json-string-content",
       "annotated": false,
       "scenarios": []
@@ -1580,6 +1595,11 @@
     },
     {
       "name": "elasticache-snapshot-arns",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "elb-classic-healthcheck-removal",
       "annotated": false,
       "scenarios": []
     },
@@ -4755,6 +4775,7 @@
     "cc-ec2-volume-iops",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
+    "cc-late-apply-rollback",
     "cc-nested-create-only-update",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
@@ -4779,6 +4800,7 @@
     "cc-to-sdk-reroute-rest-api",
     "cc-to-sdk-reroute-vpc-endpoint",
     "cc-write-only-create-only",
+    "cc-write-only-kept-beside",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
     "cloudtrail-trail",
@@ -4822,6 +4844,7 @@
     "docdb-restore",
     "drift-cc-read-only-props",
     "drift-ecs-capacity-association",
+    "drift-firewall-rule-group",
     "drift-json-string-content",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
@@ -4867,6 +4890,7 @@
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",
     "elasticache-snapshot-arns",
+    "elb-classic-healthcheck-removal",
     "elbv2-same-name-replacement",
     "esm-replacement-rollback",
     "eventbridge-api-destination",

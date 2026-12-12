@@ -3,6 +3,7 @@ import {
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { accountKey } from '../policy-document-content.js';
+import type { JsonPatchGenerator, JsonPatchOp } from '../json-patch-generator.js';
 /**
  * Cloud Control can answer an update with SUCCESS while the live value stays
  * what it was (go-to-k/cdkd#7099). Measured in us-east-1 on 2026-11-27:
@@ -159,6 +160,59 @@ export function withPreviousAtPaths(
     }
   }
   return out;
+}
+
+/**
+ * go-to-k/cdkd#8098: the top-level names of the detector's paths, for the
+ * update result's `leftUnsettled`. A member path names its top-level key: the
+ * record holds names only, and a later re-send of the whole key carries the
+ * member.
+ */
+export function unappliedTopLevelNames(paths: readonly UnappliedPath[]): string[] {
+  return [...new Set(paths.map((path) => path[0]!))].sort();
+}
+
+/**
+ * go-to-k/cdkd#8098: the update's patch generator, with an `add` of the
+ * desired value appended for each unsettled name the `desired` side declares
+ * and no op of the patch already writes, so it is sent whatever the previous
+ * side holds. The previous side cannot tell what AWS will hold: the record
+ * kept the value before a send whose read-back lagged (go-to-k/cdkd#7099),
+ * and the engine's live read (`settleUnsettledPrevious`) can lag the same
+ * way, which made a rollback revert of such a key send nothing while the
+ * forward value landed after it. The previous bag itself is left as it is,
+ * so every later reader of it (the #7099 detector, the nested carry, an
+ * interface's secondary addresses) still compares against it. A name
+ * `desired` omits gets no op, so a removal stays the generator's `remove`.
+ * Re-sending a value AWS already holds is a no-op write.
+ */
+export function resender(
+  generator: Pick<JsonPatchGenerator, 'generatePatch'>,
+  desired: Readonly<Record<string, unknown>>,
+  names: ReadonlySet<string> | undefined
+): (previous: Record<string, unknown>) => JsonPatchOp[] {
+  return (previous) => {
+    const patch = generator.generatePatch(previous, desired as Record<string, unknown>);
+    for (const name of names ?? []) {
+      if (desired[name] === undefined) continue;
+      const path = `/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+      if (patch.some((op) => op.path === path || op.path.startsWith(`${path}/`))) continue;
+      patch.push({ op: 'add', path, value: desired[name] });
+    }
+    return patch;
+  };
+}
+
+/**
+ * go-to-k/cdkd#8098: does the read model's `live` value show `desired`, under
+ * the detector's normalization and cut to the members both declare? A value
+ * the read model omits, or a stand-in on either side, cannot be judged and
+ * counts as shown.
+ */
+export function showsDesired(desired: unknown, live: unknown): boolean {
+  if (desired === undefined || live === undefined) return true;
+  if (holdsStandIn(desired) || holdsStandIn(live)) return true;
+  return normalized(cut(desired, desired, live)) === normalized(cut(live, desired, live));
 }
 
 /** A secret reference or a mask: the read model never shows what was sent. */

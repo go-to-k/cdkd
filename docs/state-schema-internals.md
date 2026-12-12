@@ -1645,6 +1645,20 @@ successful update, and the update-not-supported replacement fallback once its
 create succeeded, discard them; the post-rollback save records any mark made
 while the rollback ran.
 
+A SUCCESSFUL update writes names too (issue
+[#8098](https://github.com/go-to-k/cdkd/issues/8098)): a Cloud Control update
+whose read-back still shows the previous value keeps that value in
+`properties` (#7099) and reports the top-level name as `leftUnsettled`, since
+AWS may still apply the sent value. The deploy's rebuilt record and
+`recordAfterRollbackUpdate` add those names (`withLeftUnsettled`). A Cloud
+Control update re-sends every unsettled name the desired side declares, never
+diffing it against the record or a read that may lag, then confirms it: the
+handler's own read lags too and may write nothing, so the update reads until
+AWS has held the sent value for 60 s, re-sending after the earlier write
+lands; at its bound a rollback revert fails and a deploy warns and keeps the
+names (`late-apply-settle.ts`). The rollback plan reverts a record naming one even
+when its properties equal the restored record's.
+
 The next deploy reads the field through `unsettledPropertiesOf`
 (`src/state/unsettled-properties.ts`, malformed = none). The diff adds each
 name as an in-place change labelled `unsettled` even when the template and
