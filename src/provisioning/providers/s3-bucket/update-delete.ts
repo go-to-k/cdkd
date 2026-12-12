@@ -74,7 +74,11 @@ import { generatedNameFor } from '../../resource-name.js';
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import { markNotGone } from '../../not-gone.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
 
@@ -88,6 +92,25 @@ export const S3_BUCKET_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [{ k
  * Update an S3 bucket
  */
 export async function update(
+  this: S3BucketProvider,
+  ...args: Parameters<typeof updateBucket>
+): Promise<ResourceUpdateResult> {
+  const [logicalId, , resourceType, properties, previousProperties, context] = args;
+  const run = (): Promise<ResourceUpdateResult> => updateBucket.call(this, ...args);
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting BucketName. Warned on the
+  // masked view's pass (`opMask` set), whose logger masks the derived name.
+  if (this.opMask === undefined) return run();
+  return warnImmutablesKeptOnRevert(
+    S3_BUCKET_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    context,
+    { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+    run
+  );
+}
+
+async function updateBucket(
   this: S3BucketProvider,
   logicalId: string,
   physicalId: string,

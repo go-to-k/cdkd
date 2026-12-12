@@ -24,7 +24,11 @@ import {
 } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
-import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
   CreateContext,
@@ -412,6 +416,39 @@ export async function updateApi(
   restoreFromAws = false,
   /** The rollback revert's state-record bag (`UpdateContext.replayingState`). */
   replayingState = false
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting ProtocolType.
+  return warnImmutablesKeptOnRevert(
+    APIGWV2_API_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    { desiredFromAwsReadback: restoreFromAws, replayingState },
+    { resourceType, logicalId, logger: log },
+    () =>
+      updateApiInPlace.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        log,
+        restoreFromAws,
+        replayingState
+      )
+  );
+}
+
+async function updateApiInPlace(
+  this: ApiGatewayV2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  log: MaskedLogSinks,
+  restoreFromAws: boolean,
+  replayingState: boolean
 ): Promise<ResourceUpdateResult> {
   // go-to-k/cdkd#8092: a removed or newly declared ProtocolType moves it too.
   // An API imported from `Body` / `BodyS3Location` without one is HTTP.

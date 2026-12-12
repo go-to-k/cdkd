@@ -28,7 +28,11 @@ import { vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
 import { protectedReplacementAdvice } from '../../replacement-protection-advice.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
-import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import type { ResourceUpdateResult, UpdateContext, SecretMasker } from '../../../types/resource.js';
 import { keepUnreadReplicaMembers } from '../../dynamodb-replica-settings.js';
 import {
@@ -129,13 +133,22 @@ export async function update(
       attempted: (path, items) => context?.markAttempted?.(path, items),
     },
     () =>
-      this.updateInScope(
-        logicalId,
-        physicalId,
-        resourceType,
+      // go-to-k/cdkd#8115: a drift --revert baseline omitting TableName / KeySchema.
+      warnImmutablesKeptOnRevert(
+        GLOBAL_TABLE_IMMUTABLE_PROPERTIES,
         properties,
         previousProperties,
-        context
+        context,
+        { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+        () =>
+          this.updateInScope(
+            logicalId,
+            physicalId,
+            resourceType,
+            properties,
+            previousProperties,
+            context
+          )
       )
   );
 }

@@ -13,6 +13,7 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import {
   firstImmutablePropertyChange,
   immutableChangeWord,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import type {
@@ -106,13 +107,22 @@ export async function update(
 ): Promise<ResourceUpdateResult> {
   switch (resourceType) {
     case 'AWS::AppSync::GraphQLApi':
-      return this.updateGraphQLApi(
-        logicalId,
-        physicalId,
-        resourceType,
+      // go-to-k/cdkd#8115: a drift --revert baseline omitting ApiType / Visibility.
+      return warnImmutablesKeptOnRevert(
+        GRAPHQL_API_IMMUTABLE_PROPERTIES,
         properties,
         previousProperties,
-        context
+        context,
+        { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+        () =>
+          this.updateGraphQLApi(
+            logicalId,
+            physicalId,
+            resourceType,
+            properties,
+            previousProperties,
+            context
+          )
       );
     case 'AWS::AppSync::GraphQLSchema':
       return this.updateGraphQLSchema(

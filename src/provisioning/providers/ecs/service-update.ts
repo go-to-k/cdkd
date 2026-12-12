@@ -21,7 +21,11 @@ import { markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
-import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { readConfigString } from '../../config-shape.js';
 import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
@@ -44,6 +48,47 @@ export const ECS_SERVICE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
 ];
 
 export async function updateService(
+  this: ECSProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  log: MaskedLogSinks,
+  /** `cdkd drift --revert` (`UpdateContext.desiredFromAwsReadback`). */
+  desiredFromAwsReadback: boolean,
+  /** The rollback executor's revert arms (`UpdateContext.replayingState`). */
+  replayingState: boolean,
+  /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
+  restoredObservedProperties?: Readonly<Record<string, unknown>>,
+  /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
+  referents?: ServiceRemovedReferents
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting ServiceName.
+  return warnImmutablesKeptOnRevert(
+    ECS_SERVICE_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    { replayingState, desiredFromAwsReadback },
+    { resourceType, logicalId, logger: log },
+    () =>
+      updateServiceInPlace.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        log,
+        desiredFromAwsReadback,
+        replayingState,
+        restoredObservedProperties,
+        referents
+      )
+  );
+}
+
+async function updateServiceInPlace(
   this: ECSProvider,
   logicalId: string,
   physicalId: string,

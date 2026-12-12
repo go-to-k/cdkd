@@ -20,7 +20,11 @@ import { withRemovalDefaults } from '../../update-removal.js';
 import { isUnusableKeyRefusal, withPipeKeptRemovals } from './removal-restore.js';
 import { planTagDiff, tagMapAsList, tagPlanWarning } from '../../tag-list.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
-import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import {
   desiredTagMap,
@@ -38,6 +42,35 @@ export const PIPE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
 ];
 
 export async function update(
+  this: PipesPipeProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context?: UpdateContext
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting Name / Source.
+  return warnImmutablesKeptOnRevert(
+    PIPE_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    context,
+    { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+    () =>
+      updatePipe.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        context
+      )
+  );
+}
+
+async function updatePipe(
   this: PipesPipeProvider,
   logicalId: string,
   physicalId: string,
