@@ -18,12 +18,17 @@
 #      that each read model holds the empty trigger lists (the premise).
 #      Also a Keyspaces table `Tbl` created PROVISIONED 5/5, whose read model
 #      holds the WarmThroughput AWS computed from that mode (the premise).
+#      Also `DmsSub` / `DocDbSub`, event subscriptions with only SnsTopicArn
+#      and `Enabled: false` (issue #8093): assert each read model holds
+#      `EventCategories: []` (the premise).
 #   2. UPDATE (CDKD_TEST_UPDATE=true): only the variable default x -> y.
 #      Assert both pipelines report `y`, keep the trigger (push to main), and
 #      the pipeline names are unchanged, and each keeps its empty-value tag
 #      (`Value` is required, so the undeclared-empty pass must not remove it). `Tbl` drops its BillingMode: assert
 #      Keyspaces reports PAY_PER_REQUEST (the read-back WarmThroughput 5/5 was
-#      refused beside it before the fix).
+#      refused beside it before the fix). `DmsSub` / `DocDbSub` flip
+#      `Enabled` to true: assert AWS reports it (before #8128, re-sending the
+#      read-back `EventCategories: []` beside the unset SourceType was refused).
 #   3. drift --revert: set Trig1's default to `z` out of band, run
 #      `cdkd drift --revert`, assert it reports the revert and AWS holds `y`.
 #   4. Destroy. Assert the pipelines, the connection and the state are gone.
@@ -121,6 +126,30 @@ cleanup() {
       else
         echo "WARN: could not list connections named ${STACK}: ${CONN_ARNS}" >&2
       fi
+      # The event subscriptions (#8093) by their stack-prefixed names: the
+      # DocumentDB one carries no tags.
+      for svc in dms docdb; do
+        if SUBS="$(aws "${svc}" describe-event-subscriptions --region "${REGION}" \
+          --query 'EventSubscriptionsList[].CustSubscriptionId' --output text 2>&1)"; then
+          for sub in ${SUBS}; do
+            case "$(printf '%s' "${sub}" | tr '[:upper:]' '[:lower:]')" in
+              cdkdccreadbackemptylists-*) ;;
+              *) continue ;;
+            esac
+            if [ "${PRE_RUN}" = "1" ]; then
+              LEFT_BEHIND="${LEFT_BEHIND} ${svc}-event-subscription:${sub}"
+            elif [ "${svc}" = "dms" ]; then
+              aws dms delete-event-subscription --subscription-name "${sub}" --region "${REGION}" >/dev/null 2>&1 ||
+                echo "WARN: could not delete DMS event subscription ${sub}" >&2
+            else
+              aws docdb delete-event-subscription --subscription-name "${sub}" --region "${REGION}" >/dev/null 2>&1 ||
+                echo "WARN: could not delete DocumentDB event subscription ${sub}" >&2
+            fi
+          done
+        else
+          echo "WARN: could not list ${svc} event subscriptions: ${SUBS}" >&2
+        fi
+      done
       if TAGGED="$(aws resourcegroupstaggingapi get-resources --region "${REGION}" \
         --tag-filters "Key=cdkd-integ,Values=${STACK}" \
         --query 'ResourceTagMappingList[].ResourceARN' --output text 2>&1)"; then
@@ -143,6 +172,14 @@ cleanup() {
               else
                 aws keyspaces delete-keyspace --keyspace-name "${ks}" --region "${REGION}" >/dev/null 2>&1 ||
                   echo "WARN: could not delete keyspace ${ks}" >&2
+              fi
+              ;;
+            arn:aws:sns:*)
+              if [ "${PRE_RUN}" = "1" ]; then
+                LEFT_BEHIND="${LEFT_BEHIND} topic:${arn}"
+              else
+                aws sns delete-topic --topic-arn "${arn}" --region "${REGION}" >/dev/null 2>&1 ||
+                  echo "WARN: could not delete topic ${arn}" >&2
               fi
               ;;
             arn:aws:s3:::*)
@@ -246,12 +283,35 @@ warm="$(aws cloudcontrol get-resource --type-name AWS::Cassandra::Table --identi
   { echo "FAIL [premise]: Tbl's read model WarmThroughput.ReadUnitsPerSecond is '${warm}', expected 5 (computed from PROVISIONED 5/5)" >&2; exit 1; }
 echo "    Tbl (${TABLE_ID}) PROVISIONED; its read model holds WarmThroughput 5/5"
 
+# Event subscriptions with no SourceType / EventCategories (#8093).
+DMS_SUB="$(read_state "s['resources']['DmsSub']['physicalId']")"
+DOCDB_SUB="$(read_state "s['resources']['DocDbSub']['physicalId']")"
+TOPIC_ARN="$(read_state "s['resources']['SubTopic']['physicalId']")"
+sub_enabled() { # $1 = dms|docdb, $2 = subscription name; strict, no fallback
+  aws "$1" describe-event-subscriptions --subscription-name "$2" --region "${REGION}" \
+    --query 'EventSubscriptionsList[0].Enabled' --output text
+}
+for pair in "AWS::DMS::EventSubscription DmsSub ${DMS_SUB} dms" "AWS::DocDB::EventSubscription DocDbSub ${DOCDB_SUB} docdb"; do
+  read -r type logical name svc <<<"${pair}"
+  route="$(read_state "s['resources']['${logical}'].get('provisionedBy', '')")"
+  [ "${route}" = "cc-api" ] ||
+    { echo "FAIL: ${logical} provisionedBy='${route}', expected cc-api (the path #8093 is about)" >&2; exit 1; }
+  categories="$(aws cloudcontrol get-resource --type-name "${type}" --identifier "${name}" --region "${REGION}" \
+    --query ResourceDescription.Properties --output text |
+    python3 -c "import json, sys; print(json.dumps(json.load(sys.stdin).get('EventCategories', 'absent')))")"
+  [ "${categories}" = "[]" ] ||
+    { echo "FAIL [premise]: ${logical}'s read model EventCategories is ${categories}, expected [], so this fixture no longer exercises #8093" >&2; exit 1; }
+  [ "$(sub_enabled "${svc}" "${name}")" = "False" ] ||
+    { echo "FAIL: ${logical} is not disabled after the create" >&2; exit 1; }
+  echo "    ${logical} (${name}) disabled; its read model holds EventCategories: []"
+done
+
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
 # --- Phase 2: UPDATE --------------------------------------------------------
-echo "==> Phase 2: update (V1 x -> y)"
+echo "==> Phase 2: update (V1 x -> y, subscriptions Enabled false -> true)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
-  { echo "FAIL [#8078]: the variable-only update of the V2 pipelines failed" >&2; exit 1; }
+  { echo "FAIL [#8078/#8093]: the update failed (V2 pipelines' variables, the event subscriptions' Enabled flip)" >&2; exit 1; }
 
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 i=0
@@ -279,6 +339,14 @@ mode="$(aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TA
 [ "${mode}" = "PAY_PER_REQUEST" ] ||
   { echo "FAIL [#8078]: Tbl throughputMode is '${mode}' after BillingMode was removed, expected PAY_PER_REQUEST" >&2; exit 1; }
 echo "    Tbl now PAY_PER_REQUEST"
+
+for pair in "DmsSub ${DMS_SUB} dms" "DocDbSub ${DOCDB_SUB} docdb"; do
+  read -r logical name svc <<<"${pair}"
+  enabled="$(sub_enabled "${svc}" "${name}")"
+  [ "${enabled}" = "True" ] ||
+    { echo "FAIL [#8093]: ${logical} Enabled is '${enabled}' after the update, expected True" >&2; exit 1; }
+  echo "    ${logical} enabled in place"
+done
 
 # --- Phase 3: drift --revert ------------------------------------------------
 echo "==> Phase 3: drift --revert of an out-of-band V1 change on Trig1"
@@ -319,6 +387,12 @@ assert_gone "table ${TABLE_ID} still exists after destroy" \
   aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" --region "${REGION}"
 assert_gone "keyspace ${KEYSPACE} still exists after destroy" \
   aws keyspaces get-keyspace --keyspace-name "${KEYSPACE}" --region "${REGION}"
+assert_gone "DMS event subscription ${DMS_SUB} still exists after destroy" \
+  aws dms describe-event-subscriptions --subscription-name "${DMS_SUB}" --region "${REGION}"
+assert_gone "DocumentDB event subscription ${DOCDB_SUB} still exists after destroy" \
+  aws docdb describe-event-subscriptions --subscription-name "${DOCDB_SUB}" --region "${REGION}"
+assert_gone "topic ${TOPIC_ARN} still exists after destroy" \
+  aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "connection ${CONN_ARN} still exists after destroy" \
   aws codestar-connections get-connection --connection-arn "${CONN_ARN}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
@@ -326,4 +400,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS -- V2 CodePipelines with read-back empty trigger lists updated and reverted in place, destroy left nothing"
+echo "[verify] PASS -- V2 CodePipelines with read-back empty trigger lists and event subscriptions with read-back empty EventCategories updated in place, destroy left nothing"
