@@ -2149,6 +2149,7 @@
     {
       "flag": "--replace",
       "integs": [
+        "elasticache-replicationgroup-getatt",
         "elbv2-same-name-replacement",
         "eventbridge-pipes",
         "fallback-recreate-children",
@@ -2166,6 +2167,7 @@
         "nested-stack-replace-guard",
         "replace-delete-first-failed-rollback",
         "replace-squatter-refusal",
+        "replacement-rename-onto-holder",
         "rollback-same-id-recreate",
         "rollback-skip-delete-first",
         "schedule-group-rename-rollback",
