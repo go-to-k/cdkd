@@ -132,10 +132,10 @@ git reset --soft "$(git merge-base origin/main HEAD)"   # one commit
 # From another tree, `.claude/hooks/bughunt-clean-gate.sh` refuses `-C "$VAR"`
 # on a `git commit` / `gh pr create|merge` segment: use the LITERAL path, in this
 # line's `$(git -C <path> merge-base ...)` too.
-# Never the origin/main TIP: --soft onto it stages a revert of main's newer files.
+# Never the origin/main TIP (ANY worktree's fetch moves it): --soft stages a revert.
 # Message to a FILE named per BRANCH, never -m: inside -m "..." a backtick RUNS.
 # DERIVE, WRITE and COMMIT in ONE call: shell state dies between calls.
-MSGREF=$(git branch --show-current | tr / -); MSGREF=${MSGREF:-$$}   # empty when detached
+MSGREF=$(git branch --show-current | tr / -); MSGREF=${MSGREF:-$$}   # detached
 MSGFILE="${TMPDIR:-/tmp}/cdkd-squash-${MSGREF}.txt"
 cat > "$MSGFILE" <<'EOF'
 <the squashed message>

@@ -127,10 +127,6 @@ attribute) also heals, or compares around, the records written before it, in
 the SAME issue: old state keeps the bad value, and a no-change deploy re-reads
 nothing (#5737 needed #5749).
 
-**A second `trap ... EXIT` REPLACES the first** (in a fixture, the AWS
-teardown): work inside it, or re-install one calling the original
-(`tests/unit/scripts/integ-single-exit-trap.test.ts`).
-
 ### 5-d. Measurement audits
 
 **When the audit is a MEASUREMENT, the sample's shape is the finding** — run it
@@ -192,7 +188,9 @@ parser and fails CLOSED on anything unmodelled.
   derived from the DEFECT itself, from an OPTIONAL language feature, or from
   the pool it guards drops the subject out instead of failing: derive from a
   relation the write CANNOT omit, and take a count as a LITERAL the fence does
-  not read.
+  not read. Commit the fence's population function FIRST, generate lanes'
+  lists FROM it, then read each type EXCLUDED on one verb or prefix (#8118:
+  `s3` matched `s3tables`).
 - **A CLASSIFIER change cannot be fenced by hand-picked cases** — walk an
   enumerated input space against a transcription of the old implementation
   (`git show origin/main:<path>`), failing on any difference outside the
@@ -212,8 +210,7 @@ literals verbatim — a probe proves only the values it SENT (#5830), so a patte
 ANCHORS on AWS's documented constraint or ≥2 samples, `+` where no length is
 documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
-SHAPE — the FINAL report IS the deliverable, sent ONCE** (a measurement agent
-sent it 4 times, #7683 batch 8), since a lane's tool output
+SHAPE — the FINAL report IS the deliverable, sent ONCE** (#7683 batch 8), since a lane's tool output
 never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
 the empty `verify.md` §8-c grep ruling one out, and its §5-c class, a
 BEHAVIORAL one with its `specs/tla/` config pair (#7624). **Name the parent's `SendMessage` address, `main`**, and say a
@@ -239,10 +236,8 @@ A subagent's Bash bypasses the PreToolUse hooks.
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
   Remote `rx --vitest` runs the FULL suite (capped) whatever files follow:
   named files go `rx -- vp test run <files>` (#6928). **ONE rx per lane at a
-  time**: stop the previous sha's run before starting the next. rx FALLS BACK
-  to this Mac when a VM sends no report, so grep its log for `running this
-  shard locally`; on a hit, stop it, because it is the forbidden local suite
-  (#7006). **Stop a hung test by its process GROUP**, then check
+  time**: stop the previous sha's run before starting the next; never pass
+  `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
   tree.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
@@ -268,7 +263,9 @@ A subagent's Bash bypasses the PreToolUse hooks.
   rejected command, and `/run-integ` sets them on `verify.sh` alone. Make
   no account-level change, nor an out-of-stack one beyond the lane's own
   throwaway probe, not even as a CLEANUP workaround: if one seems needed, STOP
-  and report (#6628).
+  and report (#6628). Measuring a region-level SETTING: use a region at
+  defaults, save its FULL read to a file, restore from it — a CC delete
+  writes the handler's default, not the prior state (#8105).
 - Never force-push over a commit you did not author: `git fetch`, inspect, and
   STOP on work that is not yours. **Never a bare `git stash` / `pop`**: the
   stack is shared by every worktree and session, so a `pop` applies a PEER's
