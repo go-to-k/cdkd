@@ -316,9 +316,9 @@ export async function updateGraphQLApi(
   // fixes both at creation. `src/analyzer/replacement-rules.ts` classifies
   // them as replacement properties so the engine routes the change through
   // CREATE+DELETE; this is defense-in-depth for the direct-update path.
-  // A REMOVAL counts too (go-to-k/cdkd#8092): CloudFormation fails it
-  // ("Property Visibility can only be set when creating a GraphQL API"), and
-  // sending the rest would exit 0 while AWS keeps the old value.
+  // A REMOVAL counts too (go-to-k/cdkd#8092): with no member to send, an
+  // update would exit 0 while AWS keeps the value the API was created with
+  // (measured live), and the record would say the key is gone.
   const moved = firstImmutablePropertyChange(
     GRAPHQL_API_IMMUTABLE_PROPERTIES,
     properties,
