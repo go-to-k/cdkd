@@ -418,6 +418,28 @@ export async function send<T = unknown>(cfn: CloudFormationClient, command: obje
   }
 }
 
+/** Wait until a change set has left CREATE_PENDING / CREATE_IN_PROGRESS (or is gone), at most 5 minutes. */
+async function settledChangeSet(cfn: CloudFormationClient, stackName: string, name: string): Promise<void> {
+  const deadline = Date.now() + 5 * 60_000;
+  for (;;) {
+    let status: string | undefined;
+    try {
+      status = (
+        await send<DescribeChangeSetCommandOutput>(
+          cfn,
+          new DescribeChangeSetCommand({ StackName: stackName, ChangeSetName: name })
+        )
+      ).Status;
+    } catch (err) {
+      if ((err as Error).name === 'ChangeSetNotFoundException') return;
+      throw err;
+    }
+    if (status !== 'CREATE_PENDING' && status !== 'CREATE_IN_PROGRESS') return;
+    if (Date.now() > deadline) throw new Error(`change set ${name} still ${status} after 5 minutes`);
+    await sleep(3000);
+  }
+}
+
 /** Delete a change set; one a retried call already deleted is gone, as wanted. */
 async function deleteChangeSet(cfn: CloudFormationClient, stackName: string, name: string): Promise<void> {
   try {
@@ -452,6 +474,7 @@ export async function runChangeSet(
     // The name is taken: by this call's own retry after a dropped connection,
     // or by an older run's change set left under a reused MEASURE_TAG, whose
     // events would be another type's. Replace it either way.
+    await settledChangeSet(cfn, stackName, name);
     await deleteChangeSet(cfn, stackName, name);
     await send(
       cfn,
@@ -540,6 +563,8 @@ async function main(): Promise<void> {
     left: number;
     unrecognized: boolean;
     notValidated: boolean;
+    /** A stop left change sets of this type unsent: never written as measured. */
+    incomplete: boolean;
   }
   const state = new Map<string, TypeState>();
   const queue: Array<{ type: string; chunk: Chunk }> = [];
@@ -550,7 +575,7 @@ async function main(): Promise<void> {
       topRequired: (topRequired[type] ?? []).map((p) => p[0]!),
     };
     const [first, ...rest] = planChunks(sites);
-    state.set(type, { sites, results: [], first: first!, rest, left: 1, unrecognized: false, notValidated: false });
+    state.set(type, { sites, results: [], first: first!, rest, left: 1, unrecognized: false, notValidated: false, incomplete: false });
     queue.push({ type, chunk: first! });
   }
   const total = queue.length;
@@ -609,11 +634,13 @@ async function main(): Promise<void> {
               } else if (!stopped) {
                 st.left += st.rest.length;
                 queue.unshift(...st.rest.map((chunk) => ({ type: job.type, chunk })));
+              } else if (st.rest.length > 0) {
+                st.incomplete = true;
               }
             }
           }
         }
-        if (--st.left === 0) finish(job.type, st);
+        if (--st.left === 0 && !st.incomplete) finish(job.type, st);
         if (++done % 100 === 0) process.stderr.write(`change sets ${done}/${total}\n`);
       }
     } catch (err) {
