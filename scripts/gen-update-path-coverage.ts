@@ -75,7 +75,9 @@
  * `?:` (through `&&` / `||`) comparing `resourceType` with an `'AWS::X::Y'`
  * literal walks only the branches the type can take, an early `return` on
  * such a test ends that type's walk of the block, and `TABLE[resourceType]` /
- * `MAP.get(resourceType)` over a literal keyed table walks only the entry.
+ * `MAP.get(resourceType)` over a literal keyed table walks only the entry,
+ * and so does such a table referenced whole (#8040: the nested-stack update
+ * reaches the removal ledger a generic check looks a child's type up in).
  *
  * BOUNDS
  * ------
