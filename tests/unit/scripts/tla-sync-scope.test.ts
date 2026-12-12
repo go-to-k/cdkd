@@ -60,6 +60,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'journal/CdkdJournal.tla',
       'late-apply/CdkdLateApply.tla',
       'lock/CdkdLock.tla',
+      'managed-stack-settle/CdkdManagedStackSettle.tla',
       'observed-restore/CdkdObservedRestore.tla',
       'parent-slot/CdkdParentSlot.tla',
       'remnant-settle/CdkdRemnantSettle.tla',

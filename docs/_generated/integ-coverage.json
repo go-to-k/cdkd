@@ -7826,6 +7826,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "ec2-instance",
         "ec2-instance-fanout",
+        "elastic-beanstalk-environment-stack-failure",
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
@@ -7851,6 +7852,9 @@
           "l1"
         ],
         "ec2-instance-fanout": [
+          "l1"
+        ],
+        "elastic-beanstalk-environment-stack-failure": [
           "l1"
         ],
         "emr-cluster": [
@@ -8142,6 +8146,7 @@
         "ecs-bluegreen",
         "ecs-gateway-role-propagation",
         "ecs-service-gateway-connectors",
+        "elastic-beanstalk-environment-stack-failure",
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
@@ -8419,6 +8424,9 @@
           "literal"
         ],
         "ecs-service-gateway-connectors": [
+          "l2"
+        ],
+        "elastic-beanstalk-environment-stack-failure": [
           "l2"
         ],
         "emr-cluster": [
@@ -13961,6 +13969,9 @@
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",
     "AWS::ElastiCache::User",
+    "AWS::ElasticBeanstalk::Application",
+    "AWS::ElasticBeanstalk::ApplicationVersion",
+    "AWS::ElasticBeanstalk::Environment",
     "AWS::ElasticLoadBalancing::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::ElasticLoadBalancingV2::TrustStore",

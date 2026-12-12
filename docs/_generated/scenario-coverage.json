@@ -1597,6 +1597,11 @@
       "scenarios": []
     },
     {
+      "name": "elastic-beanstalk-environment-stack-failure",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "elasticache-replicationgroup-getatt",
       "annotated": true,
       "scenarios": [
@@ -4911,6 +4916,7 @@
     "ecs-service-gateway-connectors",
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",
+    "elastic-beanstalk-environment-stack-failure",
     "elasticache-snapshot-arns",
     "elb-classic-healthcheck-removal",
     "elb-classic-policy-detach",

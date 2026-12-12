@@ -1034,4 +1034,13 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#8040 (batch 1, SSM rows)',
     remeasure: 'a NewVersion Command document declaring VersionName / TargetType / DocumentFormat; remove one per update; expect UPDATE_FAILED "has the same metadata and content"',
   },
+  {
+    id: 'eb-environment-managed-stack-failed-create',
+    file: 'src/provisioning/cloud-control/managed-stack-settle.ts',
+    subject: 'an `AWS::ElasticBeanstalk::Environment` create whose Elastic Beanstalk stack (`awseb-<EnvironmentId>-stack`) ended failed while Cloud Control reported SUCCESS',
+    kind: 'runtime',
+    measuredOn: '2026-12-12',
+    evidence: '#8173',
+    remeasure: 'a single-instance environment whose OperationsRole holds only AWSElasticBeanstalkService + AWSElasticBeanstalkManagedUpdatesCustomerRolePolicy (no ec2:CreateTags); expect CREATE_FAILED "The stack ... associated with environment ... is in CREATE_FAILED state"',
+  },
 ];

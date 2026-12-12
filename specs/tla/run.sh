@@ -63,6 +63,9 @@ observed-restore/LL-prefix:RollbackRestoresPreDeploy"
 # late-apply/CdkdLateApply.tla (#8098).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA"
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores"
+# managed-stack-settle/CdkdManagedStackSettle.tla (#8173).
+CI_CONFIGS="$CI_CONFIGS managed-stack-settle/M"
+BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
 
 module_for() {
   case "$1" in
@@ -80,6 +83,7 @@ module_for() {
     parent-slot) echo CdkdParentSlot.tla ;;
     segments) echo CdkdSegments.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
+    managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }
