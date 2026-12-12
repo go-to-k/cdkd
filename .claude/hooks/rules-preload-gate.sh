@@ -18,7 +18,8 @@
 # git tree, no rules directory, unwritable state): the harm it prevents is an
 # uninformed edit, not an irreversible one, so it never blocks without being
 # able to record that it did -- a refusal it cannot remember would repeat
-# forever.
+# forever. The rules are recorded BEFORE the refusal prints, so a refusal
+# another gate in the same PreToolUse group pre-empts still counts as surfaced.
 
 set -u
 

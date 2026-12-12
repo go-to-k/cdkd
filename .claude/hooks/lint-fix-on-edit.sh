@@ -13,9 +13,13 @@ set -u
 
 input=$(cat 2>/dev/null || true)
 . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2>/dev/null || exit 0
-hook_edit_paths "$input" | grep -qE '\.(ts|tsx)$' || exit 0
+ts=$(hook_edit_paths "$input" | grep -E '\.(ts|tsx)$' | head -n 1)
+[ -n "$ts" ] || exit 0
 
-root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# Lint the tree the edited file lives in, not the hook's cwd.
+dir=$(dirname "$ts")
+while [ ! -d "$dir" ] && [ "$dir" != / ]; do dir=$(dirname "$dir"); done
+root=$(cd "$dir" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root" 2>/dev/null || exit 0
 vp run lint:fix >/dev/null 2>&1 || true
 exit 0

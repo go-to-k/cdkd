@@ -33,7 +33,10 @@ export function renderCodexAgent(markdown: string, file = '<input>'): { name: st
   const field = (key: string): string => {
     const f = new RegExp(`^${key}:[ \\t]*(.*)$`, 'm').exec(front);
     if (!f || !f[1]!.trim()) throw new Error(`${file}: frontmatter has no \`${key}\``);
-    return f[1]!.trim();
+    const v = f[1]!.trim();
+    // Only a plain YAML scalar is read; a quoted or block one would be copied raw.
+    if (/^['"|>]/.test(v)) throw new Error(`${file}: \`${key}\` must be a plain (unquoted, single-line) scalar`);
+    return v;
   };
   const name = field('name');
   if (!NAME.test(name)) throw new Error(`${file}: agent name \`${name}\` is not a valid Codex agent name`);

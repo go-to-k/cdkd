@@ -47,6 +47,10 @@ set -u
 
 OWNER_TTL_HOURS=${CDKD_WORKTREE_OWNER_TTL_HOURS:-12}
 
+# `--no-claim` is passed only by this hook's own apply_patch pass below.
+no_claim=0
+[ "${1:-}" = "--no-claim" ] && no_claim=1
+
 input=$(cat 2>/dev/null || true)
 
 session=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
@@ -67,13 +71,13 @@ file_path=$(printf '%s' "$input" | jq -r '
 # be judged, by re-running this hook on a one-path payload; the first refusal
 # wins. Falling back to the cwd instead would gate the wrong worktree when the
 # patch targets another one. Two passes: the first judges every path WITHOUT
-# claiming, so a refused patch claims (or takes over) nothing; the second
+# claiming (`--no-claim`), so a refused patch claims (or takes over) nothing; the second
 # claims. A missing helper fails open, like the rest.
 if [ -z "$file_path" ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2>/dev/null; then
   patch_paths=$(hook_edit_paths "$input")
   if [ -n "$patch_paths" ]; then
     one(){ printf '%s' "$input" | jq -c --arg p "$1" '.tool_input = {file_path: $p}' \
-      | _WOG_NO_CLAIM="$2" "${BASH:-bash}" "${BASH_SOURCE[0]}"; }
+      | "${BASH:-bash}" "${BASH_SOURCE[0]}" ${2:+--no-claim}; }
     while IFS= read -r p; do
       rc=0; one "$p" 1 2>/dev/null || rc=$?
       # Refused: print that path's message, still claiming nothing.
@@ -82,7 +86,8 @@ if [ -z "$file_path" ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2
 $patch_paths
 EOF
     while IFS= read -r p; do
-      one "$p" "" || exit $?
+      rc=0; one "$p" "" || rc=$?
+      [ "$rc" -eq 2 ] && exit 2
     done <<EOF
 $patch_paths
 EOF
@@ -149,7 +154,7 @@ sentinel="$git_dir/session-owner"
 worktree_name=$(basename "$git_dir")
 
 claim() {
-  [ -n "${_WOG_NO_CLAIM:-}" ] && return 0
+  [ "$no_claim" = 1 ] && return 0
   printf '%s %s\n' "$session" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$sentinel" 2>/dev/null || true
 }
 
