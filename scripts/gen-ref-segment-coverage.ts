@@ -65,7 +65,7 @@
  * Usage:
  *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts                        # write the matrix
  *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --check                # fail on a gap
- *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --refresh-identifiers  # re-capture the snapshot + create-handler verbs (network)
+ *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --refresh-identifiers  # re-capture the snapshot + create-handler verbs + delete-handler actions (network)
  */
 
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -83,6 +83,7 @@ const PROVIDER_COVERAGE_FILE = resolve(repoRoot, 'docs/_generated/provider-cover
 export const IDENTIFIERS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-primary-identifiers.json');
 /** go-to-k/cdkd#8105: captured beside the identifiers, read by `scripts/gen-held-key-creates.ts`. */
 export const CREATE_VERBS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-verbs.json');
+export const DELETE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-delete-handler-actions.json');
 const OUT_JSON = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.json');
 const OUT_MD = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.md');
 const PUBLIC_SCHEMA_ZIP_URL =
@@ -784,6 +785,58 @@ export function serializeCreateVerbSnapshot(s: CreateVerbSnapshot): string {
   );
 }
 
+/**
+ * go-to-k/cdkd#8172: a schema's delete-handler IAM actions, `namespace:Action`, sorted and
+ * de-duplicated; `undefined` when the schema has no delete handler. The full action, not its
+ * verb, so a reader sees what the delete sends (`cloudformation:SetTypeConfiguration`,
+ * `iam:DeactivateMFADevice`) and can tell a delete from a reset or a detach.
+ */
+export function deleteHandlerActions(schemaJson: string): string[] | undefined {
+  const schema = JSON.parse(schemaJson) as { handlers?: { delete?: { permissions?: unknown } } };
+  const permissions = schema.handlers?.delete?.permissions;
+  if (!Array.isArray(permissions)) return undefined;
+  const actions = new Set<string>();
+  for (const p of permissions) {
+    if (typeof p === 'string' && p.indexOf(':') > 0) actions.add(p);
+  }
+  return [...actions].sort();
+}
+
+export interface DeleteActionSnapshot {
+  readonly source: string;
+  readonly generatedAt: string;
+  /** Every Tier 1 / Tier 2 type with a delete handler: the IAM actions it declares. */
+  readonly deleteActions: Readonly<Record<string, readonly string[]>>;
+}
+
+export function buildDeleteActionSnapshot(
+  tiers: TierLists,
+  entries: ReadonlyMap<string, string>,
+  entryName: (type: string) => string,
+  generatedAt: string
+): DeleteActionSnapshot {
+  const deleteActions: Record<string, string[]> = {};
+  for (const t of [...new Set([...tiers.tier1, ...tiers.tier2])].sort()) {
+    const schema = entries.get(entryName(t));
+    const actions = schema === undefined ? undefined : deleteHandlerActions(schema);
+    if (actions !== undefined) deleteActions[t] = actions;
+  }
+  return { source: PUBLIC_SCHEMA_ZIP_URL, generatedAt, deleteActions };
+}
+
+export function serializeDeleteActionSnapshot(s: DeleteActionSnapshot): string {
+  const rows = Object.entries(s.deleteActions)
+    .map(([t, v]) => `    ${JSON.stringify(t)}: ${JSON.stringify(v)}`)
+    .join(',\n');
+  return (
+    '{\n' +
+    `  "source": ${JSON.stringify(s.source)},\n` +
+    `  "generatedAt": ${JSON.stringify(s.generatedAt)},\n` +
+    `  "deleteActions": {\n${rows}\n  }\n` +
+    '}\n'
+  );
+}
+
 /** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(s: IdentifierSnapshot): string {
   const ids = Object.entries(s.primaryIdentifiers)
@@ -816,10 +869,13 @@ async function refreshIdentifiers(): Promise<void> {
   atomicWrite(IDENTIFIERS_FILE, serializeSnapshot(snapshot));
   const verbs = buildCreateVerbSnapshot(tiers, entries, zipEntryName, generatedAt);
   atomicWrite(CREATE_VERBS_FILE, serializeCreateVerbSnapshot(verbs));
+  const deletes = buildDeleteActionSnapshot(tiers, entries, zipEntryName, generatedAt);
+  atomicWrite(DELETE_ACTIONS_FILE, serializeDeleteActionSnapshot(deletes));
   process.stderr.write(
     `ref-segment-coverage: wrote ${Object.keys(snapshot.primaryIdentifiers).length} identifiers ` +
-      `(${snapshot.absentFromBundle.length} type(s) absent from the bundle) and ` +
-      `${Object.keys(verbs.createVerbs).length} create-handler verb lists.\n`
+      `(${snapshot.absentFromBundle.length} type(s) absent from the bundle), ` +
+      `${Object.keys(verbs.createVerbs).length} create-handler verb lists and ` +
+      `${Object.keys(deletes.deleteActions).length} delete-handler action lists.\n`
   );
 }
 

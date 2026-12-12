@@ -8826,6 +8826,7 @@
       "resourceType": "AWS::IAM::User",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "cc-model-dependent-deletes",
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
         "drift-verbatim-readback",
@@ -8844,6 +8845,10 @@
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
           "l1"
+        ],
+        "cc-model-dependent-deletes": [
+          "l1",
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
@@ -13906,6 +13911,7 @@
     "AWS::Cassandra::Keyspace",
     "AWS::Cassandra::Table",
     "AWS::CloudFormation::CustomResource",
+    "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::Init",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
@@ -13987,6 +13993,7 @@
     "AWS::IAM::GroupPolicy",
     "AWS::IAM::RolePolicy",
     "AWS::IAM::UserPolicy",
+    "AWS::IAM::VirtualMFADevice",
     "AWS::ImageBuilder::InfrastructureConfiguration",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
