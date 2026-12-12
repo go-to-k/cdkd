@@ -169,13 +169,9 @@ describe('withUndeclaredEmptyMembersRemoved below an op (go-to-k/cdkd#8190)', ()
     // AWS holds the list reordered, A now non-empty: index 0's [] is B's.
     const live = { Rules: [{ Name: 'B', Values: [] }, { Name: 'A', Values: ['x'] }] };
     expect(withUndeclaredEmptyMembersRemoved([op], { Rules: rules }, live, ALL, true)).toEqual([op]);
-    // The same list in place: the undeclared empty members go.
+    // The same list in place is re-stated too (go-to-k/cdkd#8199): untouched.
     const same = { Rules: [{ Name: 'A', Values: [] }, { Name: 'B', Values: [] }] };
-    expect(withUndeclaredEmptyMembersRemoved([op], { Rules: rules }, same, ALL, true)).toEqual([
-      op,
-      { op: 'remove', path: '/Rules/0/Values' },
-      { op: 'remove', path: '/Rules/1/Values' },
-    ]);
+    expect(withUndeclaredEmptyMembersRemoved([op], { Rules: rules }, same, ALL, true)).toEqual([op]);
   });
 
   it('sends a template bag op value as written: a declared [] is the template (#8062)', () => {

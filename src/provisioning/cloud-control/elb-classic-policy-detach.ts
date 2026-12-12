@@ -9,6 +9,7 @@ import {
   switchLakeFormationOffServiceLinkedRole,
   type LakeFormationRoleSwitchInput,
 } from './lakeformation-role-switch.js';
+import { markCarriedFromLive } from '../cc-nested-create-only-patch.js';
 
 /**
  * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
@@ -468,7 +469,8 @@ export function keepUndeclaredLivePolicies(
   const index = out.findIndex((op) => op.path === '/Policies');
   if (index === -1) {
     if (live.length > 0) {
-      out.push({ op: 'add', path: '/Policies', value: live });
+      // go-to-k/cdkd#8199: the live entries, re-stated: never pruned.
+      out.push(markCarriedFromLive({ op: 'add', path: '/Policies', value: live }, [['Policies']]));
       kept.push(...named(live));
     }
   } else {
@@ -520,7 +522,13 @@ function namesIn(value: unknown): Set<string> {
 
 /** The op as an `add` of its value plus `entries` (a `remove` becomes an add of them alone). */
 function withEntries(op: PatchOp, path: string, entries: unknown[]): PatchOp {
-  return { op: 'add', path, value: [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...entries] };
+  const base = op.op === 'remove' ? [] : arrayOf(op.value);
+  // go-to-k/cdkd#8199: the appended entries are the live model's, re-stated.
+  const key = path.slice(1);
+  return markCarriedFromLive(
+    { op: 'add', path, value: [...base, ...entries] },
+    entries.map((_, i) => [key, String(base.length + i)])
+  );
 }
 
 const REFERENCE = 'Reference-Security-Policy';
