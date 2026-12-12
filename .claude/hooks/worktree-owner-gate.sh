@@ -76,7 +76,23 @@ file_path=$(printf '%s' "$input" | jq -r '
 if [ -z "$file_path" ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2>/dev/null; then
   patch_paths=$(hook_edit_paths "$input")
   if [ -n "$patch_paths" ]; then
-    one(){ printf '%s' "$input" | jq -c --arg p "$1" '.tool_input = {file_path: $p}' \
+    # One judgement per WORKTREE (ownership is per worktree), except the
+    # sentinel itself, whose path shapes the message; a path whose git dir
+    # cannot be read is kept for the child to decide. One git call per
+    # directory and a small payload per child keep a many-file patch inside
+    # the hook timeout.
+    patch_paths=$(printf '%s\n' "$patch_paths" | awk '
+      /\/worktrees\/[^\/]+\/session-owner$/ { print; next }
+      { d = $0; sub(/\/[^\/]*$/, "", d); if (!(d in seen)) { seen[d] = 1; print } }' |
+      while IFS= read -r p; do
+        case "$p" in (*/worktrees/*/session-owner) printf '%s\n' "$p"; continue ;; esac
+        d=$(dirname "$p")
+        while [ ! -d "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done
+        g=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null || echo "?$p")
+        printf '%s\t%s\n' "$g" "$p"
+      done | awk -F '\t' 'NF == 1 { print; next } !($1 in seen) { seen[$1] = 1; print $2 }')
+    one(){ jq -nc --arg s "$session" --arg c "$hook_cwd" --arg p "$1" \
+        '{session_id: $s, cwd: $c, tool_input: {file_path: $p}}' \
       | "${BASH:-bash}" "${BASH_SOURCE[0]}" ${2:+--no-claim}; }
     while IFS= read -r p; do
       rc=0; one "$p" 1 2>/dev/null || rc=$?
@@ -105,6 +121,11 @@ if [ -d "$target" ]; then
 else
   probe_dir=$(dirname "$target")
 fi
+# A write may create directories: judge the nearest EXISTING ancestor, or a
+# new directory inside a claimed worktree would pass unjudged.
+while [ ! -d "$probe_dir" ] && [ "$probe_dir" != / ] && [ "$probe_dir" != . ]; do
+  probe_dir=$(dirname "$probe_dir")
+done
 [ -d "$probe_dir" ] || exit 0
 
 git_dir=$(git -C "$probe_dir" rev-parse --absolute-git-dir 2>/dev/null || echo "")

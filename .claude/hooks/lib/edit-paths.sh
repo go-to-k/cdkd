@@ -18,30 +18,43 @@
 # bash 3.2 compatible (see .claude/rules/hooks.md).
 
 # Codex's patch parser is LENIENT: it trims marker lines and unwraps a
-# `<<'EOF' ... EOF` heredoc, so a header indented or wrapped still edits that
-# file. Reading only column-0 headers let such a patch name no path and pass the
-# gates, so every line is trimmed (CR included) before matching, and the patch
-# is recognised by a `*** Begin Patch` line ANYWHERE, not only first. Trimming
-# can also lift a hunk's context line into a header: that only ADDS a path to
-# judge, the safe direction.
+# `<<'EOF' ... EOF` heredoc, so an indented or wrapped header still edits that
+# file. So the patch is recognised by a `*** Begin Patch` line anywhere, CRs are
+# dropped, and a header may be indented -- EXCEPT inside an `*** Update File:`
+# section, where a line opening with a space is hunk CONTEXT: a Markdown file
+# quoting a patch must not name the paths it quotes (a false path would claim
+# another worktree, or lint a tree nobody edited). Add File content lines open
+# with `+`, so they never read as headers.
 #
-# `.` and `..` segments are folded lexically, so `src/../.claude/x` is judged as
-# `.claude/x` by a glob as well as by git.
+# Paths are normalised as the kernel would resolve them: `.`/`..` folded, and
+# an existing symlink (directory or file) followed, so `link/../f` is judged
+# where the write lands. A not-yet-existing tail is folded lexically.
 
-# hook_norm_path <absolute path> -> the same path with `.`, `..`, `//` folded.
+# hook_norm_path <absolute path> -> physical path; see above.
 hook_norm_path() {
-  local in="$1" out="" seg rest
-  rest="${in#/}"
+  local rest="${1#/}" out="" seg t hops=0
   while [ -n "$rest" ]; do
     case "$rest" in
       */*) seg="${rest%%/*}"; rest="${rest#*/}" ;;
       *) seg="$rest"; rest="" ;;
     esac
     case "$seg" in
-      ''|.) ;;
-      ..) out="${out%/*}" ;;
-      *) out="$out/$seg" ;;
+      ''|.) continue ;;
+      ..) out="${out%/*}"; continue ;;
     esac
+    out="$out/$seg"
+    # `out` was physical before this segment, so only the new one can be a
+    # link; its target restarts the walk with the remaining segments.
+    if [ -L "$out" ] && [ "$hops" -lt 40 ]; then
+      hops=$((hops + 1))
+      t=$(readlink "$out" 2>/dev/null) || break
+      case "$t" in
+        /*) ;;
+        *) t="${out%/*}/$t" ;;
+      esac
+      rest="${t#/}${rest:+/$rest}"
+      out=""
+    fi
   done
   printf '%s\n' "${out:-/}"
 }
@@ -61,7 +74,18 @@ hook_edit_paths() {
       then .tool_input.command else empty end
     ' 2>/dev/null |
       tr -d '\r' |
-      sed -n -E 's/^[[:space:]]*\*\*\* (Add File|Update File|Delete File|Move to):[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2/p'
+      awk '
+        {
+          line = $0; t = line
+          sub(/^[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t)
+          if (in_update && line ~ /^[ \t]/) next
+          if (t ~ /^\*\*\* (Add File|Update File|Delete File|Move to):/) {
+            p = t; sub(/^\*\*\* [A-Za-z ]+:[[:space:]]*/, "", p)
+            if (p != "") print p
+            if (t ~ /^\*\*\* Update File:/) in_update = 1
+            else if (t !~ /^\*\*\* Move to:/) in_update = 0
+          } else if (t ~ /^\*\*\* (Begin|End) Patch$/) in_update = 0
+        }'
   } | while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in
@@ -69,4 +93,12 @@ hook_edit_paths() {
       *) hook_norm_path "${cwd%/}/$p" ;;
     esac
   done
+}
+
+# hook_tree_of <absolute path> -> the git toplevel the path's nearest EXISTING
+# ancestor directory belongs to (a write may create directories), or nothing.
+hook_tree_of() {
+  local d="$1"
+  while [ ! -d "$d" ] && [ "$d" != / ] && [ -n "$d" ]; do d="${d%/*}"; [ -n "$d" ] || d=/; done
+  git -C "$d" rev-parse --show-toplevel 2>/dev/null || true
 }

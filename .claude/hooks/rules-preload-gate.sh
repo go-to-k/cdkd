@@ -33,32 +33,26 @@ paths=$(hook_edit_paths "$input")
 
 cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null || echo "")
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd=$PWD
-root=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || echo "")
-[ -n "$root" ] && [ -d "$root/.claude/rules" ] || exit 0
+here=$(hook_tree_of "$(cd "$cwd" 2>/dev/null && pwd -P)")
 
-# The payload cwd may be a LOGICAL spelling (`/tmp/...`) of the physical root
-# git prints (`/private/tmp/...`); strip whichever prefix a path carries.
-prefix=$(git -C "$cwd" rev-parse --show-prefix 2>/dev/null || echo "")
-lroot="${cwd%/}"
-pfx="${prefix%/}"
-[ -n "$pfx" ] && lroot="${lroot%/$pfx}"
-
-rels=""
+# Each path is matched against the rules of the tree it LIVES in (a patch from
+# the main checkout may edit a worktree under it, or a sibling one), relative
+# to that tree's root. Paths are physical, and so is git's toplevel.
+pairs=""
 while IFS= read -r p; do
-  case "$p" in
-    "$root"/*) rel="${p#"$root"/}" ;;
-    "$lroot"/*) rel="${p#"$lroot"/}" ;;
-    *) continue ;;
-  esac
-  rels="$rels$rel
+  tree=$(hook_tree_of "$p")
+  [ -n "$tree" ] && [ -d "$tree/.claude/rules" ] || continue
+  case "$p" in "$tree"/*) ;; *) continue ;; esac
+  pairs="$pairs$tree	${p#"$tree"/}
 "
 done <<EOF
 $paths
 EOF
-[ -n "$rels" ] || exit 0
+[ -n "$pairs" ] || exit 0
 
 # `<rule file>\t<first matching path>` for every rule some path matches.
-matches=$(RELS="$rels" ROOT="$root" awk '
+match_tree() { # <tree> <newline-separated rels> -> `<rule file>\t<path>` lines
+RELS="$2" awk '
   function glob2re(g,   r, i, c, n) {
     r = "^"; n = length(g)
     for (i = 1; i <= n; i++) {
@@ -89,14 +83,12 @@ matches=$(RELS="$rels" ROOT="$root" awk '
     next
   }
   /^[^[:space:]]/ { inpaths = 0 }
-  END {
-    for (f in hit) {
-      name = f
-      if (index(name, ENVIRON["ROOT"] "/") == 1) name = substr(name, length(ENVIRON["ROOT"]) + 2)
-      print name "\t" hit[f]
-    }
-  }
-' "$root"/.claude/rules/*.md 2>/dev/null | sort)
+  END { for (f in hit) print f "\t" hit[f] }
+' "$1"/.claude/rules/*.md 2>/dev/null
+}
+matches=$(printf '%s' "$pairs" | cut -f1 | sort -u | while IFS= read -r tree; do
+  match_tree "$tree" "$(printf '%s' "$pairs" | awk -F '\t' -v t="$tree" '$1 == t { print $2 }')"
+done | sort)
 [ -n "$matches" ] || exit 0
 
 state_dir="${TMPDIR:-/tmp}"
@@ -117,6 +109,7 @@ echo "Claude Code loads these automatically; Codex does not. Read each one now, 
 echo "the same patch -- it will pass (they are recorded as read for this session)." >&2
 echo "" >&2
 printf '%s\n' "$new" | while IFS="$(printf '\t')" read -r rule hitpath; do
+  [ -n "$here" ] && case "$rule" in "$here"/*) rule="${rule#"$here"/}" ;; esac
   printf '  %s   (matches %s)\n' "$rule" "$hitpath" >&2
 done
 exit 2

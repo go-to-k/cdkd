@@ -20,7 +20,7 @@ git -C "$tmp/repo" init -q -b main
 cat > "$tmp/bin/vp" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$tmp/vp.log"
-pwd -P > "$tmp/vp.pwd"
+pwd -P >> "$tmp/vp.pwd"
 echo "vp output that must not reach the hook's stdout"
 exit 1
 EOF
@@ -28,7 +28,7 @@ chmod +x "$tmp/bin/vp"
 
 # case <label> <want: run|skip> <json>
 case_(){
-  : > "$tmp/vp.log"
+  : > "$tmp/vp.log"; : > "$tmp/vp.pwd"
   out=$(printf '%s' "$3" | (cd "$tmp/repo" && PATH="$tmp/bin:$PATH" "$HOOK_RUNNER" "$HOOK"))
   rc=$?
   [ "$rc" = 0 ] || no "$1: exit $rc, want 0"
@@ -44,9 +44,9 @@ import json,sys
 print(json.dumps({'tool_name':'apply_patch','cwd':sys.argv[1],'tool_input':{'command':
   '*** Begin Patch\n'+''.join('*** Add File: %s\n+x\n' % p for p in sys.argv[2:])+'*** End Patch\n'}}))" "$@"; }
 
-case_ "Claude Edit of a .ts file" run '{"tool_name":"Edit","tool_input":{"file_path":"/x/src/a.ts"}}'
-case_ "Claude Write via tool_response.filePath" run '{"tool_name":"Write","tool_input":{},"tool_response":{"filePath":"/x/a.tsx"}}'
-case_ "Claude Edit of a .md file" skip '{"tool_name":"Edit","tool_input":{"file_path":"/x/README.md"}}'
+case_ "Claude Edit of a .ts file" run '{"tool_name":"Edit","tool_input":{"file_path":"'"$tmp/repo"'/src/a.ts"}}'
+case_ "Claude Write via tool_response.filePath" run '{"tool_name":"Write","tool_input":{},"tool_response":{"filePath":"'"$tmp/repo"'/a.tsx"}}'
+case_ "Claude Edit of a .md file" skip '{"tool_name":"Edit","tool_input":{"file_path":"'"$tmp/repo"'/README.md"}}'
 case_ "Codex apply_patch with a .ts path" run "$(patch "$tmp/repo" docs/a.md src/b.ts)"
 case_ "Codex apply_patch without one" skip "$(patch "$tmp/repo" docs/a.md)"
 case_ "Bash payload is not an edit" skip '{"tool_name":"Bash","tool_input":{"command":"*** Begin Patch\n*** Add File: a.ts\n*** End Patch"}}'
@@ -57,6 +57,19 @@ mkdir -p "$tmp/repoB/src"
 git -C "$tmp/repoB" init -q -b main
 case_ "edit in another tree" run "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$tmp/repoB/src/new/a.ts\"}}"
 [ "$(cat "$tmp/vp.pwd")" = "$(cd "$tmp/repoB" && pwd -P)" ] && ok "lint:fix ran in the edited file's tree" || no "lint:fix ran in $(cat "$tmp/vp.pwd")"
+
+case_ "a .ts path in no git tree" skip '{"tool_name":"Edit","tool_input":{"file_path":"/nonexistent-cdkd-x/a.ts"}}'
+
+# One patch spanning two trees lints each, once.
+case_ "patch spanning two trees" run "$(patch "$tmp/repo" src/c.ts src/d.ts "$tmp/repoB/src/e.ts")"
+[ "$(sort "$tmp/vp.pwd" | tr '\n' ' ')" = "$( (cd "$tmp/repo" && pwd -P; cd "$tmp/repoB" && pwd -P) | sort | tr '\n' ' ')" ] \
+  && ok "each edited tree linted exactly once" || no "linted: $(tr '\n' ' ' < "$tmp/vp.pwd")"
+
+# A Markdown file quoting a patch: its hunk CONTEXT names no edit target.
+case_ "quoted patch in hunk context" skip "$(python3 -c "
+import json,sys
+print(json.dumps({'tool_name':'apply_patch','cwd':sys.argv[1],'tool_input':{'command':
+  '*** Begin Patch\n*** Update File: doc.md\n@@\n *** Add File: other/a.ts\n-x\n+y\n*** End Patch\n'}}))" "$tmp/repo")"
 
 echo ""
 echo "lint-fix-on-edit.test: $pass passed, $fail failed"

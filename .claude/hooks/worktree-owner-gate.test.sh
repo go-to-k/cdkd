@@ -206,6 +206,26 @@ rm -f "$WGD2/session-owner"
 plcx sessB "$main" "$wt2/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "an allowed patch passes"
 grep -q sessB "$WGD2/session-owner" 2>/dev/null && ok "an allowed patch claims" || no "an allowed patch claimed nothing"
 
+echo "== cross-review cases (new dirs, quoted patches, symlinks, many files) =="
+printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
+pl sessB "$wt/new-dir/deeper/a.ts" file_path "$main" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "Write into a NEW directory of a claimed worktree is judged (nearest existing ancestor)"
+plcx sessB "$main" "$wt/new-dir/a.ts" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "apply_patch into a new directory of a claimed worktree BLOCKED"
+python3 -c "
+import json,sys
+print(json.dumps({'session_id':'sessB','tool_name':'apply_patch','cwd':sys.argv[1],'tool_input':{'command':
+  '*** Begin Patch\n*** Update File: f.txt\n@@\n *** Update File: %s/f.txt\n-a\n+b\n*** End Patch\n' % sys.argv[2]}}))" "$main" "$wt" \
+  | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "a hunk CONTEXT line quoting a header names no target"
+ln -s "$wt/sub" "$main/link-into-wt"; mkdir -p "$wt/sub"
+plcx sessB "$main" "link-into-wt/../f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "symlink then '..' is judged where the write lands (the claimed worktree)"
+rm -f "$main/link-into-wt"
+many=$(i=0; while [ $i -lt 300 ]; do printf '%s ' "$wt/d$((i % 3))/f$i.txt"; i=$((i+1)); done)
+start=$(date +%s)
+# shellcheck disable=SC2086
+plcx sessA "$main" $many | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; rc=$?
+elapsed=$(( $(date +%s) - start ))
+chk "$rc" 0 "the owner's 300-file patch passes (both passes run)"
+[ "$elapsed" -lt 8 ] && ok "a 300-file patch is judged in ${elapsed}s (< 8s, timeout 10s)" || no "a 300-file patch took ${elapsed}s"
+
 echo "== explicit bypass =="
 CDKD_SKIP_WORKTREE_OWNER_GATE=1 bash -c "printf '%s' '$(pl sessB "$wt/f.txt")' | '$HOOK_RUNNER' '$HOOK'" >/dev/null 2>&1
 chk $? 0 "CDKD_SKIP_WORKTREE_OWNER_GATE=1 bypasses"

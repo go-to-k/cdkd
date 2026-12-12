@@ -98,6 +98,15 @@ for v in indent crlf heredoc dotdot; do
   mk "$v" "sv-$v" "$repo" | run >/dev/null 2>&1; chk $? 2 "spelling '$v' still reaches the rule"
 done
 
+echo "== a path is matched against the rules of the tree it lives in =="
+git -C "$repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m i
+git -C "$repo" add -A >/dev/null 2>&1; git -C "$repo" -c user.email=t@t -c user.name=t commit -qm rules
+git -C "$repo" worktree add -q "$repo/.claude/worktrees/feat" -b feat >/dev/null 2>&1
+pl sw1 "$repo" apply_patch .claude/worktrees/feat/src/a/x.ts | run 2>"$tmp/err"; chk $? 2 "main-checkout cwd editing a nested worktree's file reaches that tree's rule"
+grep -q 'worktrees/feat/.claude/rules/alpha.md' "$tmp/err" && ok "names the worktree's own rule file" || no "rule file not the worktree's: $(cat "$tmp/err")"
+git -C "$repo" worktree add -q "$tmp/sibling" -b sib >/dev/null 2>&1
+pl sw2 "$repo" apply_patch "$tmp/sibling/tests/t.test.ts" | run >/dev/null 2>&1; chk $? 2 "a sibling worktree's file reaches its rule"
+
 echo "== fail-open =="
 pl "" "$repo" apply_patch src/a/x.ts | run >/dev/null 2>&1; chk $? 0 "no session_id => pass"
 pl s11 "$repo" Bash src/a/x.ts | run >/dev/null 2>&1; chk $? 0 "a Bash payload printing a patch is not an edit"
