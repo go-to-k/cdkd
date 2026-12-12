@@ -1677,6 +1677,15 @@ A row CloudFormation fails only beside a declared sibling carries
 refused only while that holds on this deploy (#8040); a row whose outcome
 depends on a sibling's VALUE (a policy type, a destination kind) is not
 recorded and stays in the baseline.
+A `refuse-cc-cannot` row is refused the same way where CloudFormation applies
+the removal but Cloud Control cannot (its handler sends nothing AWS acts on);
+`refusedWhenEmptied` also refuses an emptied list (CodeBuild Fleet `Tags`,
+#8169). A `kept-cfn-parity` row with `omitRemoval` is one CloudFormation
+completes with the value kept while Cloud Control rejects the `remove` (a
+schema-required key such as SSM Association `Name`, or an EKS nodegroup block
+the handler sends as an empty call): the Cloud Control update leaves the key
+out of both sides of its patch, so AWS keeps it and the record follows the
+template (#8169).
 A rollback revert never refuses one (#8039): toward a record lacking the
 property, it keeps the value AWS holds (the forward record's, or a readback
 on `--revert-failed`), records it and warns
