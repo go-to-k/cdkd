@@ -16,10 +16,8 @@ import {
   type ProtectionFlipRecord,
 } from '../providers/deletion-protection-compensation.js';
 import { deleteEc2VolumeDirect } from '../ec2-volume-delete.js';
-import {
-  directDeleteForWriteOnlyParameter,
-  directDeleteRegion,
-} from './write-only-delete-parameters.js';
+import { directDeleteRegion } from './write-only-delete-parameters.js';
+import { directDeleteFor } from './model-dependent-deletes.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isMarkedNotGone, markNotGone } from '../not-gone.js';
@@ -626,8 +624,9 @@ export async function deleteThroughCloudControl(
   // `RecursiveDeleteOption`) that `DeleteResource` cannot carry is sent with
   // the service's own delete call instead. Decided from the record alone, so
   // a record without one makes no extra call; its region, like the volume
-  // client's, is resolved outside the `try`.
-  const directDelete = directDeleteForWriteOnlyParameter(resourceType, properties);
+  // client's, is resolved outside the `try`. go-to-k/cdkd#8172: so is a type
+  // whose delete handler needs the previous model (`model-dependent-deletes.ts`).
+  const directDelete = directDeleteFor(resourceType, properties);
   const directRegion =
     directDelete !== undefined
       ? await directDeleteRegion(this.cloudControlClient, resourceType, logicalId, physicalId)
@@ -696,9 +695,7 @@ export async function deleteThroughCloudControl(
         if (outcome === 'use-cloud-control') {
           directDeclined = true;
         } else {
-          this.logger.debug(
-            safeMsg`Deleted resource ${logicalId} with its recorded delete parameter`
-          );
+          this.logger.debug(safeMsg`Deleted resource ${logicalId} with its direct delete`);
           return withIndeterminateGuard(undefined, indeterminateGuard);
         }
       }
