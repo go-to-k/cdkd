@@ -189,7 +189,7 @@ parser and fails CLOSED on anything unmodelled.
   the pool it guards drops the subject out instead of failing: derive from a
   relation the write CANNOT omit, and take a count as a LITERAL the fence does
   not read. Commit the fence's population function FIRST, generate lanes'
-  lists FROM it, then read each type EXCLUDED on one verb or prefix (#8118:
+  lists FROM it, then read each type excluded by a single verb or name-prefix rule (#8118:
   `s3` matched `s3tables`).
 - **A CLASSIFIER change cannot be fenced by hand-picked cases** — walk an
   enumerated input space against a transcription of the old implementation
