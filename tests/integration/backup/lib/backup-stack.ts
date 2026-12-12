@@ -42,6 +42,18 @@ export class BackupStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    // go-to-k/cdkd#8081 (Phases 1d/1e): a governance-mode vault lock (no
+    // ChangeableForDays, so it never turns into compliance mode and the empty
+    // vault still deletes). `LockConfiguration` holds a write-only member, so
+    // the Cloud Control update strips the whole key: its removal sends nothing
+    // and AWS keeps the lock, where CloudFormation's handler removes it. cdkd
+    // must refuse that removal before any AWS call.
+    if (process.env['CDKD_TEST_VAULT_LOCK'] === 'true') {
+      (vault.node.defaultChild as backup.CfnBackupVault).addPropertyOverride('LockConfiguration', {
+        MinRetentionDays: 1,
+      });
+    }
+
     const plan = new backup.BackupPlan(this, 'Plan', {
       backupPlanName: `${this.stackName.toLowerCase()}-plan`,
       backupVault: vault,

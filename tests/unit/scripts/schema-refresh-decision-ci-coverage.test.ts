@@ -314,6 +314,14 @@ const CI_COVERAGE: Record<
       'The refresh runs the sdk-wire suites by filter because it has no whole-suite run; CI ' +
       'reaches every one of them through the unfiltered unit suite (go-to-k/cdkd#3723).',
   },
+  'registry-population-tests': {
+    job: CI_UNIT_JOB,
+    command: 'vp run test',
+    covers: ['failedChecks'],
+    why:
+      'The refresh names the registry population suites by filter because it has no ' +
+      'whole-suite run; CI reaches them through the unfiltered unit suite (go-to-k/cdkd#8095).',
+  },
   'audit:nested-key-coverage:check': {
     job: CI_CHECK_JOB,
     command: 'vp run audit:nested-key-coverage:check',

@@ -1,0 +1,411 @@
+/**
+ * go-to-k/cdkd#8081: removing a write-only top-level property of a resource
+ * updated through Cloud Control is refused before any provider call. The
+ * update strips write-only keys, so the removal would send nothing while
+ * CloudFormation's handler acts on it (an `AWS::Cassandra::Table`'s
+ * `ReplicaSpecifications` reset to the table capacity; an
+ * `AWS::Backup::BackupVault`'s `LockConfiguration`, a key holding a nested
+ * write-only member, removed).
+ *
+ * Driven through `DeployEngine.deploy` with the REAL `DiffCalculator`, and
+ * through `cdkd diff`'s preview, which must block on the same rows.
+ *
+ * Both polarities: an SDK route, a delete parameter, a row #8040 measured, a
+ * still-declared or changed value, and an empty record all deploy.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
+import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { CC_WRITE_ONLY_REMOVAL_REFUSED } from '../../../src/provisioning/cc-write-only-removals.js';
+import { previewTypeAndServiceTokenRefusals } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import {
+  loadProviderClasses,
+  registerAllProviders,
+} from '../../../src/provisioning/register-providers.js';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+
+const renderer = {
+  start: vi.fn(),
+  stop: vi.fn(),
+  addTask: vi.fn(),
+  removeTask: vi.fn(),
+  updateTaskLabel: vi.fn(),
+  printAbove: (write: () => void) => write(),
+};
+vi.mock('../../../src/utils/live-renderer.js', () => ({ getLiveRenderer: () => renderer }));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudFormation: {
+      send: vi.fn(() =>
+        Promise.reject(
+          Object.assign(new Error('not authorized to perform: cloudformation:DescribeType'), {
+            name: 'AccessDeniedException',
+            $metadata: { httpStatusCode: 403 },
+          })
+        )
+      ),
+    },
+    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
+  }),
+}));
+
+vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+const providerClasses = await loadProviderClasses();
+
+const REGION = 'us-east-1';
+const STACK = 'cassandra-replica-stack';
+const TABLE = 'AWS::Cassandra::Table';
+const BASE = {
+  KeyspaceName: 'ks',
+  TableName: 't',
+  PartitionKeyColumns: [{ ColumnName: 'id', ColumnType: 'text' }],
+};
+const REPLICAS = [{ Region: 'us-west-2', ReadCapacityUnits: 6 }];
+
+type Provider = Record<string, ReturnType<typeof vi.fn>>;
+type Backend = { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
+
+function makeEngine(
+  provider: Provider,
+  stateBackend: Backend,
+  options: Record<string, unknown> = {},
+  provisionedBy: 'cc-api' | 'sdk' = 'cc-api'
+) {
+  const getProviderFor = vi.fn().mockReturnValue({ provider, provisionedBy });
+  const engine = new DeployEngine(
+    stateBackend as never,
+    {
+      acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      releaseLock: vi.fn().mockResolvedValue(undefined),
+    } as never,
+    new DagBuilder(),
+    new DiffCalculator(),
+    {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor,
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+      ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
+    } as never,
+    { dryRun: false, ...options },
+    REGION,
+    {
+      updateForStack: vi.fn().mockResolvedValue(undefined),
+      prefetch: vi.fn().mockResolvedValue(undefined),
+      lookup: vi.fn().mockResolvedValue(null),
+      patchEntry: vi.fn().mockResolvedValue(undefined),
+    } as never
+  );
+  return { engine, getProviderFor };
+}
+
+function provider(): Provider {
+  return {
+    create: vi.fn(),
+    delete: vi.fn().mockResolvedValue(undefined),
+    getAttribute: vi.fn(),
+    readCurrentState: vi.fn().mockResolvedValue(undefined),
+    update: vi.fn((_id: string, physicalId: string) =>
+      Promise.resolve({ physicalId, wasReplaced: false, attributes: {} })
+    ),
+  };
+}
+
+function record(type: string, props: Record<string, unknown>): ResourceState {
+  return {
+    physicalId: 'ks|t',
+    resourceType: type,
+    provisionedBy: 'cc-api',
+    properties: props,
+    attributes: {},
+    dependencies: [],
+  } as ResourceState;
+}
+
+function backend(resources: Record<string, ResourceState>): Backend {
+  const state: StackState = {
+    version: STATE_SCHEMA_VERSION_CURRENT,
+    region: REGION,
+    stackName: STACK,
+    outputs: {},
+    lastModified: 0,
+    resources,
+  };
+  return {
+    getState: vi.fn().mockResolvedValue({ state: structuredClone(state), etag: 'e' }),
+    saveState: vi.fn().mockResolvedValue('e2'),
+  };
+}
+
+const template = (type: string, props: Record<string, unknown>): CloudFormationTemplate => ({
+  Resources: { R: { Type: type, Properties: props } },
+});
+
+async function deployError(
+  engine: DeployEngine,
+  t: CloudFormationTemplate
+): Promise<Error & { code?: string }> {
+  try {
+    await engine.deploy(STACK, t);
+  } catch (error) {
+    return error as Error & { code?: string };
+  }
+  throw new Error('deploy resolved; expected a refusal');
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('DeployEngine - a write-only removal through Cloud Control (#8081)', () => {
+  it('refuses a ReplicaSpecifications removal before any provider call, with the measured cause', async () => {
+    const p = provider();
+    const stateBackend = backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) });
+    const { engine } = makeEngine(p, stateBackend);
+
+    const error = await deployError(engine, template(TABLE, BASE));
+
+    expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(error.message).toContain(
+      `Refusing to deploy ${STACK}: a write-only property removal cannot be applied.`
+    );
+    expect(error.message).toContain(`R (${TABLE}): ReplicaSpecifications is removed from the template`);
+    expect(error.message).toContain('CloudFormation resets each replica region');
+    expect(error.message).toContain('keep ReplicaSpecifications declared');
+    // Names the property, never its value.
+    expect(error.message).not.toContain('us-west-2');
+    expect(p['update']).not.toHaveBeenCalled();
+    expect(p['create']).not.toHaveBeenCalled();
+    expect(p['delete']).not.toHaveBeenCalled();
+    expect(stateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key holding only a nested write-only member (BackupVault LockConfiguration), with the class cause', async () => {
+    const p = provider();
+    const type = 'AWS::Backup::BackupVault';
+    const vault = { BackupVaultName: 'v' };
+    const { engine } = makeEngine(
+      p,
+      backend({ R: record(type, { ...vault, LockConfiguration: { MinRetentionDays: 1 } }) })
+    );
+    const error = await deployError(engine, template(type, vault));
+    expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+    expect(error.message).toContain('LockConfiguration is write-only, so Cloud Control never reads');
+    expect(error.message).toContain('--replace-resource R');
+    expect(p['update']).not.toHaveBeenCalled();
+  });
+
+  it('refuses under --dry-run too', async () => {
+    const { engine } = makeEngine(
+      provider(),
+      backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) }),
+      { dryRun: true }
+    );
+    expect((await deployError(engine, template(TABLE, BASE))).code).toBe(
+      CC_WRITE_ONLY_REMOVAL_REFUSED
+    );
+  });
+
+  it('asks the in-place route with the record (sticky provisionedBy, previous properties)', async () => {
+    const { engine, getProviderFor } = makeEngine(
+      provider(),
+      backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) })
+    );
+    await deployError(engine, template(TABLE, BASE));
+    expect(getProviderFor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceType: TABLE,
+        provisionedBy: 'cc-api',
+        previousProperties: expect.objectContaining({ ReplicaSpecifications: REPLICAS }),
+      })
+    );
+  });
+
+  it('does not refuse an update the route sends to an SDK provider', async () => {
+    const p = provider();
+    const { engine } = makeEngine(
+      p,
+      backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) }),
+      {},
+      'sdk'
+    );
+    await engine.deploy(STACK, template(TABLE, BASE));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refuse a write-only delete parameter (#7514), which the delete reads from the record', async () => {
+    const p = provider();
+    const type = 'AWS::Athena::WorkGroup';
+    const { engine } = makeEngine(
+      p,
+      backend({ R: record(type, { Name: 'wg', RecursiveDeleteOption: true }) })
+    );
+    await engine.deploy(STACK, template(type, { Name: 'wg' }));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a write-only row #8040 measured to that ledger (EC2 LaunchTemplate TagSpecifications: kept)', async () => {
+    const p = provider();
+    const type = 'AWS::EC2::LaunchTemplate';
+    const data = { LaunchTemplateData: { InstanceType: 't3.micro' } };
+    const { engine } = makeEngine(
+      p,
+      backend({
+        R: record(type, { ...data, TagSpecifications: [{ ResourceType: 'launch-template' }] }),
+      })
+    );
+    await engine.deploy(STACK, template(type, data));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates a changed or still-declared ReplicaSpecifications in place', async () => {
+    for (const desired of [
+      [{ Region: 'us-west-2', ReadCapacityUnits: 7 }],
+      REPLICAS, // unchanged, beside a sibling change
+    ]) {
+      const p = provider();
+      const { engine } = makeEngine(
+        p,
+        backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) })
+      );
+      await engine.deploy(
+        STACK,
+        template(TABLE, { ...BASE, ReplicaSpecifications: desired, DefaultTimeToLive: 60 })
+      );
+      expect(p['update']).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('does not refuse a --recreate-via-cc-api target, which is re-created rather than updated', async () => {
+    let caught: unknown;
+    try {
+      const { engine } = makeEngine(
+        provider(),
+        backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) }),
+        {
+          recreateTargets: {
+            stackName: STACK,
+            viaCcApi: new Set(['R']),
+            viaSdkProvider: new Set<string>(),
+          },
+        }
+      );
+      await engine.deploy(STACK, template(TABLE, BASE));
+    } catch (error) {
+      caught = error;
+    }
+    // The recreate path may fail on this test's provider double; not on this refusal.
+    expect((caught as { code?: string } | undefined)?.code).not.toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+  });
+
+  it('does not refuse when the record holds nothing to remove', async () => {
+    const p = provider();
+    const { engine } = makeEngine(
+      p,
+      backend({ R: record(TABLE, { ...BASE, ReplicaSpecifications: [], DefaultTimeToLive: 1 }) })
+    );
+    await engine.deploy(STACK, template(TABLE, { ...BASE, DefaultTimeToLive: 2 }));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("cdkd diff's preview blocks on the same rows (#8081)", () => {
+  const change = (overrides: Partial<ResourceChange> = {}): ResourceChange => ({
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: TABLE,
+    desiredProperties: BASE,
+    propertyChanges: [
+      {
+        path: 'ReplicaSpecifications',
+        oldValue: REPLICAS,
+        newValue: undefined,
+        requiresReplacement: false,
+      },
+    ],
+    ...overrides,
+  });
+  const records = { R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) };
+
+  it('adds one blocking reason on a Cloud Control route, asking it with the record', () => {
+    const route = vi.fn().mockReturnValue({ provisionedBy: 'cc-api' });
+    const { blocking } = previewTypeAndServiceTokenRefusals(
+      new Map([['R', change()]]),
+      records,
+      (t) => t,
+      route
+    );
+    expect(blocking).toHaveLength(1);
+    expect(blocking[0]).toContain(`R (${TABLE}): ReplicaSpecifications is removed from the template`);
+    expect(blocking[0]).toContain('cdkd deploy refuses this removal before any AWS call.');
+    expect(route).toHaveBeenCalledWith(
+      expect.objectContaining({ resourceType: TABLE, provisionedBy: 'cc-api' })
+    );
+  });
+
+  it('adds nothing on an SDK route, without a route, or for a replacement', () => {
+    const sdk = vi.fn().mockReturnValue({ provisionedBy: 'sdk' });
+    expect(
+      previewTypeAndServiceTokenRefusals(new Map([['R', change()]]), records, (t) => t, sdk)
+        .blocking
+    ).toEqual([]);
+    expect(
+      previewTypeAndServiceTokenRefusals(new Map([['R', change()]]), records, (t) => t).blocking
+    ).toEqual([]);
+    const replaced = change({
+      propertyChanges: [
+        ...change().propertyChanges!,
+        { path: 'TableName', oldValue: 't', newValue: 't2', requiresReplacement: true },
+      ],
+    });
+    const cc = vi.fn().mockReturnValue({ provisionedBy: 'cc-api' });
+    expect(
+      previewTypeAndServiceTokenRefusals(new Map([['R', replaced]]), records, (t) => t, cc).blocking
+    ).toEqual([]);
+  });
+});
+
+describe("cdkd diff's computeStackDiff hands its route to the preview (#8081)", () => {
+  it('blocks the removal through the real registry route, and not without a route', async () => {
+    const registry = new ProviderRegistry();
+    registerAllProviders(registry, providerClasses);
+    const state = {
+      stackName: STACK,
+      region: REGION,
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      outputs: {},
+      lastModified: 0,
+      resources: { R: record(TABLE, { ...BASE, ReplicaSpecifications: REPLICAS }) },
+    } as StackState;
+    const backendStub = { getState: async () => ({ state, etag: 'e' }) } as never;
+    const run = (createRouteOf?: unknown) =>
+      computeStackDiff(state, template(TABLE, BASE), REGION, STACK, backendStub, new DiffCalculator(), {
+        ...(createRouteOf !== undefined && { createRouteOf }),
+      } as never);
+    const routed = await run((input: never) => registry.getProviderFor(input));
+    expect(routed.blocking.join('\n')).toContain(
+      `R (${TABLE}): ReplicaSpecifications is removed from the template`
+    );
+    expect((await run()).blocking.join('\n')).not.toContain('ReplicaSpecifications');
+  });
+});

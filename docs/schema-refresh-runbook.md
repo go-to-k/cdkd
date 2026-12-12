@@ -247,6 +247,7 @@ through.
 | `audit:enrichment-coverage:check` | A new computed attribute on a Cloud-Control type that nothing populates on read |
 | `fixture-consumer-tests` | A unit test asserting something about a specific type's schema no longer matches the capture |
 | `sdk-wire-coverage` | A new nested key under a top-level an SDK provider handles, which no wire bag carries yet (the section lists the paths); or a changed `type` / `enum` that a wire bag's value no longer matches |
+| `registry-population-tests` | A registry capture changed under a measurement taken over it, or gained an optional name nobody has decided: see [A registry capture changed](#a-registry-capture-changed) |
 
 A fourth section, **"Fixtures this report could not read"**, means the
 comparison itself failed for those types — neither their removals nor their
@@ -378,6 +379,47 @@ The asymmetry matters more than the ambiguity: the silencing option
 (`bogusTolerated`, `NESTED_KEY_ALLOW_LIST`) is always available and always
 turns CI green. Anything choosing automatically under uncertainty converges on
 it, and that quietly disables the checks that exist to catch dropped values.
+
+### A registry capture changed
+
+Besides `tests/fixtures/cfn-schemas/`, the job rewrites and commits every
+capture listed in `scripts/refresh-registry-captures.ts`: the
+`tests/fixtures/cfn-registry-*.json` files read from the whole registry, and
+the reference's `cfn-docs-updates-not-supported.json`. A unit test keeps the
+workflow's lists equal to that file.
+
+Some captures have a **measurement** taken over them: AWS was asked, per
+type, whether CloudFormation refuses the shape the capture lists. A
+population test holds every type of the current capture to a measured row,
+so a new type, or a changed list, fails `registry-population-tests` until the
+measurement is re-run:
+
+| Capture changed | Re-run | Then | Failing suite |
+| --- | --- | --- | --- |
+| `cfn-registry-top-level-required.json` | `scripts/measure-top-level-required.ts` | `vp run gen:all-matrices` | `top-level-required-population` |
+| `cfn-registry-top-level-properties.json`, `cfn-registry-nested-required.json`, `cfn-registry-closed-objects.json` | `scripts/measure-undeclared-and-nested-required.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
+| `cfn-registry-property-shapes.json` | `scripts/measure-property-shape.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
+| `cfn-registry-optional-names.json` | no script: decide each new row, and create it once un-named | — | `cc-handler-name-first-letter-8086`, `cc-handler-un-named-create-8071` |
+
+Each measure script needs AWS credentials and runs against us-east-1:
+`AWS_REGION=us-east-1 node --experimental-strip-types <script>`. It creates
+CloudFormation change sets that are never executed, so no resource is
+created, and it deletes its stack shells at the end. Two of them take
+`MEASURE_TYPES=<type>,<type>` to measure only the changed types and print
+the rows without writing; the script headers say what each run writes.
+Run it on the refresh branch before merging. Merging the capture without
+it leaves `main` red.
+
+An optional-name row is decided in
+`tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts`: cdkd
+names the property, the handler was measured to pick a letter-first name, the
+value is not a generated name, or it is `open` with a filed issue. The frozen
+baseline never takes a new row. A row of a type cdkd leaves to the Cloud
+Control handler also needs the verdict of one live create that omitted it, in
+`tests/fixtures/cc-handler-un-named-create-ledger.json`
+(`tests/unit/provisioning/cc-handler-un-named-create-8071.test.ts` lists the
+verdicts): the handler may name it anew on each invocation, which fails every
+create (#8071).
 
 ## Running it by hand
 
