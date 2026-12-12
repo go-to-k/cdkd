@@ -146,7 +146,8 @@ describe('removal arm of the replacement decision (go-to-k/cdkd#8079)', () => {
     // CloudFormation fails this removal rather than replacing (#8079 A/B),
     // and Cloud Control refuses it the same way.
     expect(inPlace).toContain('AWS::EC2::Volume#KmsKeyId');
-    expect(inPlace).not.toContain('AWS::AppSync::GraphQLApi#Visibility');
+    expect(inPlace).toContain('AWS::AppSync::GraphQLApi#Visibility');
+    expect(inPlace).toContain('AWS::AppSync::GraphQLApi#ApiType');
     expect(inPlace).not.toContain('AWS::Events::Rule#EventBusName');
   });
 

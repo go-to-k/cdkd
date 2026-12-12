@@ -4,6 +4,7 @@ import {
   removeSignalReceiverNamed,
 } from '../../../deployment/deploy-engine/signal-receiver.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
+import { previousRunOutcome } from '../../../deployment/previous-run-outcome.js';
 import {
   refuseMalformedResourcePropertiesForExport,
   refuseMalformedResourcesForExport,
@@ -349,8 +350,10 @@ export async function exportCommand(
     const exportJournal = await stateBackend.loadRollbackJournal(resolvedStackName, targetRegion);
     if (exportJournal && exportJournal.segments.length > 0) {
       logger.warn(
-        `Stack ${quotedOrNotShown(resolvedStackName)} has a rollback journal — a previous deploy failed or was ` +
-          `interrupted and has not been reverted. Exporting this half-deployed state to ` +
+        // go-to-k/cdkd#8143: the outcome is what the journal's segments record.
+        `Stack ${quotedOrNotShown(resolvedStackName)} has a rollback journal — a previous deploy ` +
+          `${previousRunOutcome(exportJournal.segments)}, and cdkd rollback has not reverted what the ` +
+          `journal records. Exporting this state to ` +
           `CloudFormation is likely unintended; revert it first (or ${proseQuoted(cdkdRemedy('cdkd deploy'))} to fix ` +
           `forward).` +
           `\nRevert it with: ${

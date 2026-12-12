@@ -9,6 +9,7 @@ import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackScope } from '../../../provisioning/resource-name.js';
 import { revertFailedHasNothingToDo } from '../rollback/applied-nothing.js';
+import { previousRunOutcome } from '../../previous-run-outcome.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -171,9 +172,9 @@ export async function settleJournalAtStart(
     } else if (journal && journal.segments.length > 0) {
       // A journal whose every segment carries no completed ops is the
       // failed-only shape kept after a CLEAN automatic rollback (issue
-      // #1208) — the stack is already back at its pre-deploy baseline,
-      // so the generic "run cdkd rollback to revert" advice would be
-      // misleading (a plain rollback is a no-op replay there). Detected
+      // #1208), or left by a run whose every op failed — nothing completed
+      // is left to replay, so the generic "run cdkd rollback to revert"
+      // advice would be misleading (a plain rollback is a no-op replay there). Detected
       // structurally, not by reason, so mixed journals keep the generic
       // note.
       const failedOnly =
@@ -185,10 +186,14 @@ export async function settleJournalAtStart(
       const nothingToRevert =
         failedOnly &&
         journal.segments.every((s) => (s.failedOperations ?? []).every(revertFailedHasNothingToDo));
+      // go-to-k/cdkd#8143: the outcome is the segments' recorded reason, not
+      // the shape: a `--no-rollback` run whose every op failed is failed-only
+      // too, and nothing of it was rolled back.
+      const outcome = previousRunOutcome(journal.segments);
       if (!nothingToRevert)
         engine.logger.info(
           failedOnly
-            ? safeMsg`A previous deploy of ${displayStackName(stackName)} failed and was automatically rolled back. ` +
+            ? safeMsg`A previous deploy of ${displayStackName(stackName)} ${outcome}. ` +
                 `The failed resource may be partially applied — revert it, or continue ` +
                 safeMsg`deploying to fix forward (${
                   // Issue #3754: a nested child's journal is cleared by its
@@ -203,7 +208,7 @@ export async function settleJournalAtStart(
                     { literal: '--revert-failed' },
                   ]).command
                 }`
-            : safeMsg`A previous deploy of ${displayStackName(stackName)} failed or was interrupted. Revert it, ` +
+            : safeMsg`A previous deploy of ${displayStackName(stackName)} ${outcome}. Revert it, ` +
                 `or continue deploying to fix forward.` +
                 safeMsg`\nRevert it with: ${
                   pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command

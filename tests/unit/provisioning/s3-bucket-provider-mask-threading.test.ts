@@ -763,6 +763,26 @@ describe('S3BucketProvider masked log sinks (issue #2177)', () => {
       expect(text).toContain(SECRET_MASK);
     });
 
+    // go-to-k/cdkd#8092: a REMOVED BucketName is refused before any call, and
+    // the refusal names the physical id; a rotated secret's old plaintext is
+    // in no bag of this deploy, so only the derived-name needle masks it.
+    it('masks the recorded name in the BucketName-removal refusal (rotated secret)', async () => {
+      const error = (await provider
+        .update(
+          'Bucket',
+          OLD,
+          RESOURCE_TYPE,
+          { VersioningConfiguration: { Status: 'Enabled' } },
+          { BucketName: '{{resolve:secretsmanager:bucket-name}}' },
+          { maskSecrets }
+        )
+        .catch((e: unknown) => e)) as Error;
+
+      expect(error.message).toContain('was removed from the template');
+      expect(`${error.message}\n${transcript()}`).not.toContain(OLD);
+      expect(error.message).toContain(SECRET_MASK);
+    });
+
     it('masks a SHORT recorded name inside AWS text when the previous BucketName is that secret', async () => {
       // AWS quotes the name inside an ARN, where only the derived-name needle
       // (which has no length floor) can find a three-character secret: the
