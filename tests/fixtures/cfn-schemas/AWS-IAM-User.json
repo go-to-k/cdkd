@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::IAM::User",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-11",
   "properties": [
     "Arn",
     "Groups",
@@ -32,6 +32,7 @@
       "PolicyName"
     ],
     "LoginProfile": [
+      "MaxSigninSessionDuration",
       "Password",
       "PasswordResetRequired"
     ],
@@ -46,6 +47,7 @@
       "PolicyName"
     ],
     "LoginProfile": [
+      "MaxSigninSessionDuration",
       "Password",
       "PasswordResetRequired"
     ],
@@ -76,7 +78,8 @@
     },
     "LoginProfile": {
       "PasswordResetRequired": "scalar",
-      "Password": "scalar"
+      "Password": "scalar",
+      "MaxSigninSessionDuration": "scalar"
     }
   },
   "definitionRequired": {
@@ -119,6 +122,7 @@
     "Groups": "array",
     "Groups[]": "string",
     "LoginProfile": "object",
+    "LoginProfile.MaxSigninSessionDuration": "integer",
     "LoginProfile.Password": "string",
     "LoginProfile.PasswordResetRequired": "boolean",
     "ManagedPolicyArns": "array",
@@ -137,6 +141,7 @@
   },
   "closedObjectMembers": {
     "LoginProfile": [
+      "MaxSigninSessionDuration",
       "Password",
       "PasswordResetRequired"
     ],

@@ -977,6 +977,93 @@ describe('CognitoUserPoolProvider', () => {
       });
     });
 
+    // PR #8109, measured us-east-1 2026-12-12: a sent block REPLACES the live
+    // one (an unnamed level gets its default `urn:cognito:loa:<n>` name),
+    // omitting the member RESETS every custom level, and a LITE pool refuses
+    // any block naming a level, the default names included.
+    describe('AcrConfiguration', () => {
+      const DEFAULTS = {
+        Level1: { AcrValue: 'urn:cognito:loa:1' },
+        Level2: { AcrValue: 'urn:cognito:loa:2' },
+        Level3: { AcrValue: 'urn:cognito:loa:3' },
+        Level4: { AcrValue: 'urn:cognito:loa:4' },
+      };
+      const CUSTOM = {
+        Level1: { AcrValue: 'urn:example:l1' },
+        Level3: { AcrValue: 'urn:example:l3' },
+      };
+      const updateInput = async (
+        properties: Record<string, unknown>,
+        previous: Record<string, unknown>
+      ): Promise<Record<string, unknown>> => {
+        mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ UserPool: { Arn: 'arn' } });
+        await provider.update('Pool', 'us-east-1_acr', 'AWS::Cognito::UserPool', properties, previous);
+        return mockSend.mock.calls[0]![0].input;
+      };
+      const createInput = async (
+        properties: Record<string, unknown>
+      ): Promise<Record<string, unknown>> => {
+        mockSend.mockResolvedValueOnce({ UserPool: { Id: 'us-east-1_acr', Arn: 'arn' } });
+        await provider.create('Pool', 'AWS::Cognito::UserPool', properties);
+        return mockSend.mock.calls[0]![0].input;
+      };
+
+      it('forwards the custom levels to CreateUserPool', async () => {
+        expect((await createInput({ AcrConfiguration: CUSTOM })).AcrConfiguration).toEqual(CUSTOM);
+      });
+
+      it('drops default-named levels from CreateUserPool, and sends nothing when no level is custom', async () => {
+        const mixed = { ...DEFAULTS, Level3: { AcrValue: 'urn:example:l3' } };
+        expect((await createInput({ AcrConfiguration: mixed })).AcrConfiguration).toEqual({
+          Level3: { AcrValue: 'urn:example:l3' },
+        });
+        mockSend.mockClear();
+        expect(
+          await createInput({ UserPoolTier: 'LITE', AcrConfiguration: DEFAULTS })
+        ).not.toHaveProperty('AcrConfiguration');
+      });
+
+      it('forwards the custom levels to UpdateUserPool', async () => {
+        expect((await updateInput({ AcrConfiguration: CUSTOM }, {})).AcrConfiguration).toEqual(CUSTOM);
+      });
+
+      it('sends no AcrConfiguration when the template drops it: the omission resets every custom level', async () => {
+        const input = await updateInput(
+          { UserPoolName: 'p' },
+          { UserPoolName: 'p', AcrConfiguration: CUSTOM }
+        );
+        expect(input).not.toHaveProperty('AcrConfiguration');
+      });
+
+      // A revert / rollback sends the read-back shape (all four levels) back;
+      // on a LITE pool AWS refuses it even with every name at its default.
+      it('sends the read-back all-default shape as no AcrConfiguration, so a LITE pool accepts the write', async () => {
+        const input = await updateInput(
+          { UserPoolTier: 'LITE', AcrConfiguration: DEFAULTS },
+          { UserPoolTier: 'LITE', AcrConfiguration: DEFAULTS }
+        );
+        expect(input).not.toHaveProperty('AcrConfiguration');
+      });
+
+      it('sends only the still-custom level of a read-back shape', async () => {
+        const readBack = { ...DEFAULTS, Level2: { AcrValue: 'urn:example:l2' } };
+        const input = await updateInput({ AcrConfiguration: readBack }, { AcrConfiguration: CUSTOM });
+        expect(input.AcrConfiguration).toEqual({ Level2: { AcrValue: 'urn:example:l2' } });
+      });
+
+      it('is not create-only: a changed block updates in place', async () => {
+        mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ UserPool: { Arn: 'arn' } });
+        const result = await provider.update(
+          'Pool',
+          'us-east-1_acr',
+          'AWS::Cognito::UserPool',
+          { AcrConfiguration: { Level2: { AcrValue: 'urn:example:l2' } } },
+          { AcrConfiguration: CUSTOM }
+        );
+        expect(result.wasReplaced).toBe(false);
+      });
+    });
+
     describe('UserPoolTier', () => {
       it('rides on CreateUserPool', async () => {
         mockSend.mockResolvedValueOnce({
