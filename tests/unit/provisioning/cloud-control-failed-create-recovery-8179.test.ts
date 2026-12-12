@@ -1,0 +1,393 @@
+/**
+ * go-to-k/cdkd#8179: a Cloud Control CREATE of
+ * `AWS::CloudFormation::TypeActivation` whose handler activated the type and
+ * then reported FAILED with no identifier.
+ *
+ * The scripted shape is the measured one (us-east-1, 2026-12-12, CloudTrail
+ * beside the Cloud Control request status): `ActivateType` succeeded, the
+ * handler's `DescribeType` on the new type answered `TypeNotFoundException` in
+ * the same second, and the request ended `FAILED` / `InternalFailure` /
+ * "Resource Handler Internal Failure" with no `Identifier`. The type's
+ * `TimeCreated` read 2.0-2.6 s after the request's acceptance `EventTime`.
+ *
+ * Driven through `create()` with a mocked Cloud Control client and a mocked
+ * registry `DescribeType`, and the verdict alone over its whole input space.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import fc from 'fast-check';
+
+const mockCloudControlSend = vi.fn();
+const mockRegistrySend = vi.fn();
+const mockLoggerWarn = vi.fn();
+const mockLoggerInfo = vi.fn();
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudControl: {
+      send: mockCloudControlSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    },
+    cloudFormation: { send: vi.fn(() => Promise.reject(new Error('no schema in this test'))) },
+    lambda: { send: vi.fn() },
+  }),
+}));
+
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@aws-sdk/client-cloudformation')>();
+  class CloudFormationClient {
+    send(command: { input: unknown }): Promise<unknown> {
+      return mockRegistrySend(command.input);
+    }
+    destroy(): void {}
+  }
+  return { ...original, CloudFormationClient };
+});
+
+vi.mock('../../../src/utils/logger.js', () => ({
+  getLogger: () => {
+    const child = {
+      debug: vi.fn(),
+      info: mockLoggerInfo,
+      warn: mockLoggerWarn,
+      error: vi.fn(),
+      child: vi.fn(() => child),
+    };
+    return { child: () => child, debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  },
+}));
+
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
+import {
+  CLOCK_SKEW_MS,
+  FAILED_CREATE_RECOVERY_TYPES,
+  RECOVERY_BOUND_MS,
+  RECOVERY_POLL_MS,
+  activatedTypeName,
+  recoverFailedCreateIdentifier,
+  type RegistryTypeRead,
+} from '../../../src/provisioning/cloud-control/failed-create-recovery.js';
+import { setResolvedResourceTimeouts } from '../../../src/provisioning/resource-timeout-registry.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  resetInterruptWatchLatch,
+} from '../../../src/provisioning/interrupt-watch.js';
+
+const TYPE = 'AWS::CloudFormation::TypeActivation';
+const ALIAS = 'Cdkd::Integ8172::GuardHook';
+const TYPE_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:type/hook/Cdkd-Integ8172-GuardHook';
+const PROPS = {
+  PublicTypeArn: 'arn:aws:cloudformation:us-east-1::type/hook/aws-hooks/AWS-Hooks-GuardHook',
+  TypeNameAlias: ALIAS,
+  AutoUpdate: false,
+  ExecutionRoleArn: 'arn:aws:iam::123456789012:role/CdkdCcModelDependentDeletesExample-hookrole',
+};
+// The request's acceptance (its first progress event's EventTime).
+const ACCEPTED = new Date('2026-12-12T14:29:06.000Z');
+// Measured: TimeCreated read +2.0 s to +2.6 s after acceptance.
+const OURS = new Date(ACCEPTED.getTime() + 2_400);
+// An activation that pre-dates the request.
+const OLDER = new Date(ACCEPTED.getTime() - 60_000);
+
+type Outcome =
+  | { status: 'FAILED'; code: string; identifier?: string }
+  | { status: 'SUCCESS' };
+
+/** Cloud Control answering the CREATE with `outcome`, and every read-back with the activation. */
+function scriptCloudControl(outcome: Outcome): { creates: () => number; sent: () => string[] } {
+  const sent: string[] = [];
+  mockCloudControlSend.mockImplementation(
+    (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      const kind = command.constructor.name;
+      sent.push(kind);
+      if (kind === 'CreateResourceCommand') {
+        return Promise.resolve({
+          ProgressEvent: { RequestToken: 'create-token', OperationStatus: 'IN_PROGRESS', EventTime: ACCEPTED },
+        });
+      }
+      if (kind === 'GetResourceRequestStatusCommand') {
+        return Promise.resolve({
+          ProgressEvent:
+            outcome.status === 'SUCCESS'
+              ? { Operation: 'CREATE', OperationStatus: 'SUCCESS', Identifier: TYPE_ARN }
+              : {
+                  Operation: 'CREATE',
+                  OperationStatus: 'FAILED',
+                  ErrorCode: outcome.code,
+                  StatusMessage: 'Resource Handler Internal Failure',
+                  ...(outcome.identifier !== undefined && { Identifier: outcome.identifier }),
+                },
+        });
+      }
+      if (kind === 'GetResourceCommand') {
+        return Promise.resolve({
+          ResourceDescription: {
+            Identifier: TYPE_ARN,
+            Properties: JSON.stringify({ ...PROPS, Arn: TYPE_ARN }),
+          },
+        });
+      }
+      return Promise.resolve({});
+    }
+  );
+  return {
+    creates: () => sent.filter((k) => k === 'CreateResourceCommand').length,
+    sent: () => sent,
+  };
+}
+
+const notFound = (): Error =>
+  Object.assign(new Error(`The type '${ALIAS}' cannot be found.`), { name: 'TypeNotFoundException' });
+
+/** The registry answering each DescribeType with the next of `reads` (the last one repeats). */
+function scriptRegistry(reads: Array<Date | 'not-found'>): { calls: () => number } {
+  let calls = 0;
+  mockRegistrySend.mockImplementation((input: Record<string, unknown>) => {
+    if (input['Type'] !== 'HOOK' || input['TypeName'] !== ALIAS) {
+      return Promise.reject(new Error(`unexpected registry call ${JSON.stringify(input)}`));
+    }
+    const read = reads[Math.min(calls, reads.length - 1)]!;
+    calls++;
+    if (read === 'not-found') return Promise.reject(notFound());
+    return Promise.resolve({ Arn: TYPE_ARN, TypeName: ALIAS, TimeCreated: read });
+  });
+  return { calls: () => calls };
+}
+
+const warnings = (): string[] => mockLoggerWarn.mock.calls.map((c) => String(c[0]));
+
+describe('a TypeActivation create the handler failed after activating (#8179)', () => {
+  let provider: CloudControlProvider;
+  let sleeps: number[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    disarmInterruptWatchForTests();
+    resetInterruptWatchLatch();
+    setResolvedResourceTimeouts(undefined);
+    provider = new CloudControlProvider();
+    sleeps = [];
+    vi.spyOn(provider, 'sleep').mockImplementation((ms: number) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    });
+  });
+
+  afterEach(() => setResolvedResourceTimeouts(undefined));
+
+  it('adopts the activation this request made, once the registry shows it', async () => {
+    const cc = scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    // The handler's own read raced the registry; cdkd's first read can too.
+    const registry = scriptRegistry(['not-found', 'not-found', OURS]);
+    const result = await provider.create('HookActivation', TYPE, PROPS);
+    expect(result.physicalId).toBe(TYPE_ARN);
+    expect(registry.calls()).toBe(3);
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(2 * RECOVERY_POLL_MS);
+    // Never re-activated: one CreateResource, no other write.
+    expect(cc.creates()).toBe(1);
+    expect(cc.sent().filter((k) => /Delete|Update/.test(k))).toEqual([]);
+    expect(warnings().some((w) => w.includes(`this request activated HOOK ${ALIAS}`))).toBe(true);
+  });
+
+  it('records the same physical id the successful create records, so rollback and destroy delete it alike', async () => {
+    scriptCloudControl({ status: 'SUCCESS' });
+    const succeeded = await provider.create('HookActivation', TYPE, PROPS);
+    vi.clearAllMocks();
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    scriptRegistry([OURS]);
+    const adopted = await provider.create('HookActivation', TYPE, PROPS);
+    expect(adopted.physicalId).toBe(succeeded.physicalId);
+    expect(adopted.attributes?.['Arn']).toBe(succeeded.attributes?.['Arn']);
+  });
+
+  it('never adopts an activation older than the request: names it, leaves it, and fails', async () => {
+    const cc = scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    scriptRegistry([OLDER]);
+    const error = await provider.create('HookActivation', TYPE, PROPS).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(error?.message).toContain('Resource Handler Internal Failure');
+    const named = warnings().filter((w) => w.includes(`HOOK ${ALIAS} is activated in AWS, but not by this request`));
+    expect(named).toHaveLength(1);
+    expect(cc.creates()).toBe(1);
+    expect(cc.sent().filter((k) => /Delete|Update/.test(k))).toEqual([]);
+  });
+
+  it('names the type for a manual check when it never shows within the bound', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    const registry = scriptRegistry(['not-found']);
+    const error = await provider.create('HookActivation', TYPE, PROPS).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(error?.message).toContain('Resource Handler Internal Failure');
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(RECOVERY_BOUND_MS);
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBeLessThan(RECOVERY_BOUND_MS + RECOVERY_POLL_MS);
+    expect(registry.calls()).toBeGreaterThan(2);
+    const named = warnings().filter((w) =>
+      w.includes(`aws cloudformation describe-type --type HOOK --type-name ${ALIAS}`)
+    );
+    expect(named).toHaveLength(1);
+  });
+
+  it('bounds the poll by an explicit --resource-timeout (half of it)', async () => {
+    setResolvedResourceTimeouts({ perTypeMs: { [TYPE]: 10_000 } });
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    scriptRegistry(['not-found']);
+    await provider.create('HookActivation', TYPE, PROPS).catch(() => undefined);
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBe(5_000);
+  });
+
+  it('a Ctrl-C ends the poll and names the type for a manual check', async () => {
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    try {
+      scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+      const registry = scriptRegistry(['not-found']);
+      vi.spyOn(provider, 'sleep').mockImplementation((ms: number) => {
+        sleeps.push(ms);
+        if (sleeps.length === 1) process.emit('SIGINT');
+        return Promise.resolve();
+      });
+      await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow(
+        'Resource Handler Internal Failure'
+      );
+      expect(registry.calls()).toBe(1);
+      expect(warnings().filter((w) => w.includes('the wait for it was interrupted'))).toHaveLength(1);
+    } finally {
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+      disarmInterruptWatchForTests();
+      resetInterruptWatchLatch();
+    }
+  });
+
+  it('a registry read cdkd cannot make names the type and fails', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    mockRegistrySend.mockImplementation(() =>
+      Promise.reject(Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }))
+    );
+    await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow(
+      'Resource Handler Internal Failure'
+    );
+    expect(
+      warnings().filter((w) => w.includes('could not read it (AccessDeniedException)') && w.includes(ALIAS))
+    ).toHaveLength(1);
+  });
+
+  it.each(['InvalidRequest', 'AccessDenied', 'AlreadyExists', 'NotFound'])(
+    'a %s refusal (nothing was made) reads nothing',
+    async (code) => {
+      scriptCloudControl({ status: 'FAILED', code });
+      const registry = scriptRegistry([OURS]);
+      await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow();
+      expect(registry.calls()).toBe(0);
+    }
+  );
+});
+
+describe('activatedTypeName (#8179)', () => {
+  it.each([
+    [PROPS, { kind: 'HOOK', typeName: ALIAS }],
+    // Measured: no alias -> the public name, from the ARN's last segment.
+    [{ PublicTypeArn: PROPS.PublicTypeArn }, { kind: 'HOOK', typeName: 'AWS::Hooks::GuardHook' }],
+    [
+      { PublicTypeArn: 'arn:aws:cloudformation:us-east-1::type/resource/abc123/Org-Svc-Thing' },
+      { kind: 'RESOURCE', typeName: 'Org::Svc::Thing' },
+    ],
+    [{ PublisherId: 'abc123', TypeName: 'Org::Svc::Mod::MODULE', Type: 'MODULE' }, { kind: 'MODULE', typeName: 'Org::Svc::Mod::MODULE' }],
+    [{ TypeName: 'Org::Svc::Thing' }, undefined],
+  ] as const)('%j -> %j', (props, expected) => {
+    expect(activatedTypeName(props as Record<string, unknown>)).toEqual(expected);
+  });
+});
+
+/**
+ * The verdict over its whole input space: adopted iff the type recovers, the
+ * FAILED event named no identifier, the code leaves open that the handler
+ * acted, and the registry shows a type created no earlier than the request's
+ * acceptance (less the clock skew) within the bound.
+ */
+describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
+  const CODES = [
+    'InternalFailure',
+    'HandlerInternalFailure',
+    'ServiceInternalError',
+    'NetworkFailure',
+    'NotStabilized',
+    'ServiceTimeout',
+    'GeneralServiceException',
+    'Throttling',
+    'InvalidRequest',
+    'AccessDenied',
+    'AlreadyExists',
+    'NotFound',
+    'ResourceConflict',
+    'ServiceLimitExceeded',
+  ];
+  const AMBIGUOUS = new Set(CODES.slice(0, 8));
+
+  beforeEach(() => {
+    disarmInterruptWatchForTests();
+    resetInterruptWatchLatch();
+    setResolvedResourceTimeouts(undefined);
+  });
+
+  it('adopts exactly the activations this request made', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom(TYPE, 'AWS::CloudFormation::HookVersion', 'AWS::S3::Bucket'),
+        fc.constantFrom(...CODES),
+        fc.boolean(),
+        // TimeCreated relative to the acceptance, in ms.
+        fc.integer({ min: -600_000, max: 60_000 }),
+        // Reads before the type shows (beyond the bound: never).
+        fc.integer({ min: 0, max: 30 }),
+        async (resourceType, code, named, offsetMs, hiddenReads) => {
+          let clock = 0;
+          let reads = 0;
+          const reader = (): Promise<RegistryTypeRead | undefined> => {
+            reads++;
+            return Promise.resolve(
+              reads <= hiddenReads
+                ? undefined
+                : { arn: TYPE_ARN, timeCreated: new Date(ACCEPTED.getTime() + offsetMs) }
+            );
+          };
+          const adopted = await recoverFailedCreateIdentifier({
+            logicalId: 'HookActivation',
+            resourceType,
+            properties: PROPS,
+            error: new CloudControlOperationFailedError(
+              'CREATE failed for HookActivation: Resource Handler Internal Failure',
+              resourceType,
+              'HookActivation',
+              named ? TYPE_ARN : undefined,
+              code,
+              'CREATE'
+            ),
+            acceptedAt: ACCEPTED,
+            region: () => Promise.resolve('us-east-1'),
+            warn: () => undefined,
+            info: () => undefined,
+            sleep: (ms) => {
+              clock += ms;
+              return Promise.resolve();
+            },
+            reader,
+          });
+          const shows = hiddenReads * RECOVERY_POLL_MS <= RECOVERY_BOUND_MS;
+          const expected =
+            FAILED_CREATE_RECOVERY_TYPES.has(resourceType) &&
+            !named &&
+            AMBIGUOUS.has(code) &&
+            shows &&
+            offsetMs >= -CLOCK_SKEW_MS;
+          expect(adopted).toBe(expected ? TYPE_ARN : undefined);
+          expect(clock).toBeLessThanOrEqual(RECOVERY_BOUND_MS);
+        }
+      ),
+      { numRuns: 400 }
+    );
+  });
+});
