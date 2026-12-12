@@ -36,7 +36,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
-import { decideCcReadbackOmittedRemoval } from '../cc-readback-omitted-removals.js';
+import { decideCcReadbackOmittedRemovalOnLiveRead } from '../cc-readback-omitted-removals.js';
 
 /** `#: required key [K] not found`, top level only (`#/A: ...` is a member). */
 const REQUIRED_TOP_LEVEL_KEY = /(?:^|[^/\w])#: required key \[([A-Za-z0-9_]+)\] not found/g;
@@ -171,8 +171,8 @@ export function absentDeclaredKeyResendLine(logicalId: string, keys: readonly st
 /**
  * go-to-k/cdkd#8181: on `drift --revert`, which the deploy's plan checks never
  * see, a `remove` of a top-level key the live model lacks reaches nothing the
- * handler can act on. #8185's decision (with the live model as the observed
- * read, and no proof) says whether to warn. One warning per such key. Names
+ * handler can act on. #8185's decision on a live read (no proof) says
+ * whether to warn. One warning per such key. Names
  * keys only, never values.
  */
 export function revertAbsentRemovalWarnings(args: {
@@ -191,11 +191,7 @@ export function revertAbsentRemovalWarnings(args: {
     if (tokens?.length !== 1) continue;
     const key = tokens[0]!;
     if (Object.hasOwn(live, key)) continue;
-    const decision = decideCcReadbackOmittedRemoval(resourceType, key, {
-      provisionedBy: 'cc-api',
-      properties: { ...previous },
-      observedProperties: { ...live },
-    });
+    const decision = decideCcReadbackOmittedRemovalOnLiveRead(resourceType, key, previous[key]);
     if (!decision.warned) continue;
     const name = displayIdent(key);
     warnings.push(

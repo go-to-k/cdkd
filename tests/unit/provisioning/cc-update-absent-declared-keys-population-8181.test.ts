@@ -16,7 +16,15 @@ import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 import { absentDeclaredKeyResender } from '../../../src/provisioning/cloud-control/update-absent-declared-keys.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
-import { TOP_LEVEL_REQUIRED } from '../../../src/provisioning/top-level-required.generated.js';
+import {
+  TOP_LEVEL_DEFAULTS,
+  TOP_LEVEL_PROPERTIES,
+  TOP_LEVEL_REQUIRED,
+} from '../../../src/provisioning/top-level-required.generated.js';
+import {
+  decideCcReadbackOmittedRemoval,
+  decideCcReadbackOmittedRemovalOnLiveRead,
+} from '../../../src/provisioning/cc-readback-omitted-removals.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
@@ -98,5 +106,35 @@ describe('every Cloud Control type x top-level required key (go-to-k/cdkd#8181)'
       if (JSON.stringify(sent) !== JSON.stringify(expected)) wrong.push(`${row.type} ${row.key}`);
     }
     expect(wrong).toEqual([]);
+  });
+});
+
+describe('the live-read removal decision agrees with #8185 (go-to-k/cdkd#8181)', () => {
+  // Every Cloud Control type x top-level property, three recorded values: one
+  // no default spells, an empty one, and the schema default where one exists.
+  it('warns exactly where the plan-time decision warns on an observed bag lacking the key', () => {
+    const disagree: string[] = [];
+    let warned = 0;
+    for (const type of tier2) {
+      const defaults = TOP_LEVEL_DEFAULTS.get(type) ?? {};
+      for (const property of TOP_LEVEL_PROPERTIES.get(type) ?? []) {
+        const values: unknown[] = ['cdkd-8181-not-a-default', []];
+        if (Object.hasOwn(defaults, property)) values.push(defaults[property]);
+        for (const value of values) {
+          const planTime = decideCcReadbackOmittedRemoval(type, property, {
+            provisionedBy: 'cc-api',
+            properties: { [property]: value },
+            observedProperties: {},
+          });
+          const live = decideCcReadbackOmittedRemovalOnLiveRead(type, property, value);
+          if (planTime.warned) warned++;
+          if (planTime.warned !== live.warned || live.refused) {
+            disagree.push(`${type} ${property} ${JSON.stringify(value)}`);
+          }
+        }
+      }
+    }
+    expect(disagree).toEqual([]);
+    expect(warned).toBeGreaterThan(5000);
   });
 });
