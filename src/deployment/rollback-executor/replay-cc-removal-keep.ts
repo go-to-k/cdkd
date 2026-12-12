@@ -1,6 +1,7 @@
 /**
  * go-to-k/cdkd#8039: a rollback revert toward a record WITHOUT a
- * `refuse-cfn-fails` property of {@link CC_TOP_LEVEL_REMOVALS}.
+ * refusal property (`refuse-cfn-fails` or, go-to-k/cdkd#8169, `refuse-cc-cannot`)
+ * of {@link CC_TOP_LEVEL_REMOVALS}.
  *
  * A deploy refuses such a removal at plan time (#8037), but a rollback
  * replay never passes the plan checks, and a refusal there would strand the
@@ -13,7 +14,7 @@
  * template without the property meets #8037's refusal. A warning names the
  * cause and the next step, never a value.
  *
- * Every `refuse-cfn-fails` row is handled, so a row added to the table is
+ * Every refusal row is handled, so a row added to the table is
  * covered here with no further change, for a NON-SECRET value. A row counts
  * when the restored record lacks the property (absent, as the deploy's refusal
  * reads an `undefined` desired side) and the bag the revert would remove it
@@ -62,6 +63,7 @@ import type { ResourceState } from '../../types/state.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
   refusalAppliesBeside,
+  refusesRemoval,
   topLevelRequiredDecides,
   topLevelRequiredRemovalMeasurement,
   type CcRemovalMeasurement,
@@ -118,7 +120,7 @@ function markedSecret(records: MarkerRecords, property: string): boolean {
 }
 
 /**
- * The `refuse-cfn-fails` properties of `resourceType` that `restored` lacks
+ * The refusal-row properties of `resourceType` that `restored` lacks
  * while `removedFrom` holds a value, in table order, then, for a revert
  * through Cloud Control, the refused write-only ones (go-to-k/cdkd#8081) in
  * `removedFrom`'s order, then the ones whose read-model omission
@@ -148,13 +150,24 @@ export function classifyCcRemovals(
   const out = { keep, secret, readbackOmitted, unproven };
   const measured = table.get(resourceType) ?? {};
   if (removedFrom === undefined) return out;
+  // A `refusedWhenEmptied` row reads an emptied list as removed (#8169): the
+  // handler sends nothing for `[]` either, so AWS would keep the value.
+  const restoredHolds = (property: string): boolean => {
+    const value = restored?.[property];
+    if (value === undefined) return false;
+    return !(
+      measured[property]?.refusedWhenEmptied === true &&
+      Array.isArray(value) &&
+      value.length === 0
+    );
+  };
   const sort = (property: string): void => {
     const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
     (isSecret ? secret : keep).push(property);
   };
   for (const [property, measurement] of Object.entries(measured)) {
-    if (measurement.verdict !== 'refuse-cfn-fails') continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (!refusesRemoval(measurement)) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     // A row CloudFormation fails only beside (or only without) a sibling is
     // judged against the restored record, the revert's desired side (#8040).
@@ -172,7 +185,7 @@ export function classifyCcRemovals(
   for (const property of Object.keys(removedFrom)) {
     if (!topLevelRequiredDecides(resourceType, property)) continue;
     if (keep.includes(property) || secret.includes(property)) continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     sort(property);
   }
@@ -180,7 +193,7 @@ export function classifyCcRemovals(
     // The #8081 ledger's rows only: a #8040 `reset` row on a write-only key is one.
     if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) continue;
     if (keep.includes(property) || secret.includes(property)) continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     // A swap row is judged against the restored record, the revert's desired side.
     const declared = (sibling: string): boolean => swapKeyDeclared(restored, sibling);
@@ -196,7 +209,7 @@ export function classifyCcRemovals(
   if (provenance === undefined) return out;
   for (const property of Object.keys(removedFrom)) {
     if (keep.includes(property) || secret.includes(property)) continue;
-    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     if (provenance.properties?.[property] === undefined) continue;
     const decision = decideCcReadbackOmittedRemoval(resourceType, property, provenance);
@@ -259,7 +272,7 @@ function removalText(
     (topLevelRequiredDecides(resourceType, property)
       ? topLevelRequiredRemovalMeasurement(property)
       : undefined);
-  if (m?.verdict !== 'refuse-cfn-fails' && ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
+  if (!refusesRemoval(m) && ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
     return ccWriteOnlyRemovalText(logicalId, resourceType, property);
   }
   return {
@@ -485,7 +498,7 @@ export async function keepLiveCcRemovals(
   // A write-only key the top-level required pre-flight decides is no
   // ledger's (#8100), and its value is never in the readback either.
   const isWriteOnlyRow = (property: string): boolean =>
-    (table.get(resourceType)?.[property]?.verdict !== 'refuse-cfn-fails' &&
+    (!refusesRemoval(table.get(resourceType)?.[property]) &&
       ccWriteOnlyRemovalLedgerOwns(resourceType, property)) ||
     (snapshotWriteOnlyTopLevelKeys(resourceType).has(property) &&
       topLevelRequiredDecides(resourceType, property));

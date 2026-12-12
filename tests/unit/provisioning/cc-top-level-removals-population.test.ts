@@ -31,13 +31,17 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
   measuredTable,
+  refusesRemoval,
   topLevelRequiredDecides,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from '../../../src/provisioning/cc-top-level-removals-batch-3.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
-import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
+import {
+  TOP_LEVEL_PROPERTIES,
+  TOP_LEVEL_REQUIRED,
+} from '../../../src/provisioning/top-level-required.generated.js';
 import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
 import { topLevelRequiredBlockingReasons } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
@@ -324,13 +328,48 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(wrong).toEqual([]);
   });
 
+  it('flags schemaRequired on exactly the kept-cfn-parity rows of a schema-required property, each omitted from the patch (#8169)', () => {
+    // Cloud Control's model validation rejects a `remove` of a schema-required
+    // key, so a KEPT row on one is only reachable when the update leaves the
+    // key out of its patch (`omitRemoval`), and a RESET row on one cannot
+    // exist: a measured reset would contradict the rejection.
+    const omitted: string[] = [];
+    for (const { type, property, measurement } of rows) {
+      const label = `${type} ${property}`;
+      const required = TOP_LEVEL_REQUIRED.get(type)?.includes(property) === true;
+      if (measurement.omitRemoval !== undefined) omitted.push(label);
+      if (measurement.verdict === 'kept-cfn-parity') {
+        expect(measurement.schemaRequired === true, label).toBe(required);
+        if (required) expect(measurement.omitRemoval, label).toBeTruthy();
+      } else {
+        expect(measurement.schemaRequired, label).toBeUndefined();
+        expect(measurement.omitRemoval, label).toBeUndefined();
+        expect(measurement.verdict === 'reset' && required, label).toBe(false);
+      }
+      if (measurement.refusedWhenEmptied === true) {
+        expect(['refuse-cfn-fails', 'refuse-cc-cannot'], label).toContain(measurement.verdict);
+      }
+    }
+    expect(omitted).toEqual(
+      expect.arrayContaining([
+        'AWS::SSM::Association Name',
+        'AWS::EKS::Cluster KubernetesNetworkConfig',
+        'AWS::EKS::Nodegroup ReleaseVersion',
+        'AWS::EKS::Nodegroup ScalingConfig',
+        'AWS::EKS::Nodegroup UpdateConfig',
+        'AWS::EKS::Nodegroup WarmPoolConfig',
+      ])
+    );
+  });
+
   it('keeps the baseline sorted and rendered byte for byte', () => {
     const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
     const { keys, header, body } = parseBaseline(text);
     expect(header).toEqual(BASELINE_HEADER);
     // Write-only removals left the baseline in #8089 and gate-decided ones in
-    // #8100 (4,247 names remained); #8040's third batch measured 425 more.
-    expect(keys.size).toBeGreaterThanOrEqual(3800);
+    // #8100 (4,247 names remained); #8040's third batch measured 425 more,
+    // and #8169 recorded its EKS rows and three handed-over rows (3,791 left).
+    expect(keys.size).toBeGreaterThanOrEqual(3750);
     expect(body).toEqual(renderBaselineBody(keys));
     expect(text.endsWith('\n')).toBe(true);
   });
@@ -340,7 +379,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       const label = `${type} ${property}`;
       expect(measurement.measuredOn, label).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(measurement.evidence, label).toMatch(/^#\d+$/);
-      if (measurement.verdict === 'refuse-cfn-fails') {
+      if (measurement.verdict === 'refuse-cfn-fails' || measurement.verdict === 'refuse-cc-cannot') {
         expect(measurement.cause, label).toBeTruthy();
         expect(measurement.nextStep, label).toBeTruthy();
       }
@@ -407,8 +446,8 @@ describe('measuredTable (#8040)', () => {
   });
 });
 
-describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)', () => {
-  const refusedRows = rows.filter((r) => r.measurement.verdict === 'refuse-cfn-fails');
+describe('every refusal row is refused, and only on a removal (#8037, #8169)', () => {
+  const refusedRows = rows.filter((r) => refusesRemoval(r.measurement));
 
   // A row refused only beside a declared sibling is judged with that sibling recorded.
   const siblingsOf = (type: string, property: string): Record<string, unknown> =>
@@ -563,7 +602,7 @@ describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)',
     }
   });
 
-  it('refuses only refuse-cfn-fails rows of a table', () => {
+  it('refuses only refusal rows of a table', () => {
     const table = new Map([
       [
         'AWS::Test::Type',

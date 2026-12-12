@@ -18,6 +18,22 @@
  *
  * - `reset`: AWS cleared or defaulted the property; the plain `remove` is right.
  * - `kept-cfn-parity`: AWS keeps the old value, and CloudFormation keeps it too.
+ *   A row with `omitRemoval` is one whose `remove` Cloud Control cannot
+ *   apply although CloudFormation completes the update and AWS keeps the
+ *   value (go-to-k/cdkd#8169): a schema-required property (`schemaRequired`;
+ *   Cloud Control's model validation rejects the `remove`, while
+ *   CloudFormation only warns and its handler sends the update without the
+ *   key), or a handler that turns the `remove` into a call AWS refuses (an
+ *   empty EKS nodegroup config update, a patch dragging create-only members).
+ *   The Cloud Control update leaves such a key out of BOTH sides of the
+ *   patch ({@link ccKeptRemovalKeysToOmit}), so no op names it and AWS keeps
+ *   the value, as under CloudFormation. The record follows the template, as
+ *   for every other `kept-cfn-parity` row.
+ * - `refuse-cc-cannot`: CloudFormation applies the removal, but Cloud Control
+ *   cannot (its handler sends nothing AWS acts on, so the value stays while
+ *   cdkd would report it gone). Refused like `refuse-cfn-fails`, with its own
+ *   `cause` and `nextStep`; not a CloudFormation verdict, so never dated in
+ *   `scripts/cfn-verdicts.ts`.
  * - `refuse-cfn-fails`: AWS cannot apply the removal and CloudFormation fails
  *   the update. cdkd refuses it before any AWS call of the deploy
  *   ({@link findCcTopLevelRemovalRefusals}), naming the cause and the next
@@ -53,7 +69,16 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from './cc-top-level-removals-batch-3.j
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
-export type CcRemovalVerdict = 'reset' | 'kept-cfn-parity' | 'refuse-cfn-fails';
+export type CcRemovalVerdict =
+  | 'reset'
+  | 'kept-cfn-parity'
+  | 'refuse-cfn-fails'
+  | 'refuse-cc-cannot';
+
+/** Whether cdkd refuses a removal this row measured: `refuse-cfn-fails` or `refuse-cc-cannot`. */
+export function refusesRemoval(measurement: CcRemovalMeasurement | undefined): boolean {
+  return measurement?.verdict === 'refuse-cfn-fails' || measurement?.verdict === 'refuse-cc-cannot';
+}
 
 /** One measured (type, property) row. */
 export interface CcRemovalMeasurement {
@@ -62,9 +87,9 @@ export interface CcRemovalMeasurement {
   readonly measuredOn: string;
   /** The issue or PR carrying the measurement. */
   readonly evidence: string;
-  /** For `refuse-cfn-fails`: why the removal cannot be applied, for the refusal. */
+  /** For a refusal: why the removal cannot be applied, for the refusal. */
   readonly cause?: string;
-  /** For `refuse-cfn-fails`: what the user can do instead, for the refusal. */
+  /** For a refusal: what the user can do instead, for the refusal. */
   readonly nextStep?: string;
   /**
    * For `refuse-cfn-fails`: refused only while at least one of these sibling
@@ -80,6 +105,26 @@ export interface CcRemovalMeasurement {
    * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
    */
   readonly onlyWhileUndeclared?: readonly string[];
+  /**
+   * For `kept-cfn-parity`: the property is schema-required and the top-level
+   * required pre-flight does not enforce it, so Cloud Control's model
+   * validation rejects its `remove` (go-to-k/cdkd#8169). Such a row always
+   * carries {@link omitRemoval}.
+   */
+  readonly schemaRequired?: true;
+  /**
+   * For `kept-cfn-parity`: why Cloud Control cannot apply the `remove` that
+   * CloudFormation completes with the value kept (go-to-k/cdkd#8169). The
+   * Cloud Control update leaves the key out of its patch
+   * ({@link ccKeptRemovalKeysToOmit}).
+   */
+  readonly omitRemoval?: string;
+  /**
+   * For a refusal: also refused when the desired value is an empty array,
+   * which the handler sends as nothing too (go-to-k/cdkd#8169, CodeBuild
+   * Fleet `Tags`).
+   */
+  readonly refusedWhenEmptied?: true;
 }
 
 /** The live A/Bs of go-to-k/cdkd#8040's first batch. */
@@ -627,7 +672,7 @@ const BATCH_1_ROWS: ReadonlyArray<
 /**
  * The measured rows, by resource type then top-level property: batch 1 here,
  * batches 2 and 3 in `./cc-top-level-removals-batch-{2,3}.ts`. Add a row with its evidence
- * when a removal is measured; a `refuse-cfn-fails` row needs a `cause` and a
+ * when a removal is measured; a refusal row needs a `cause` and a
  * `nextStep`.
  */
 export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
@@ -676,12 +721,53 @@ export function measuredTable(
   return table;
 }
 
+/**
+ * The top-level keys a Cloud Control update leaves out of BOTH sides of its
+ * patch for `resourceType` (go-to-k/cdkd#8169): each `kept-cfn-parity` row
+ * with `omitRemoval` whose property the desired bag does not declare
+ * (absent or `null`, as the patch's null strip reads it) while the previous
+ * bag holds a value. CloudFormation completes such an update and AWS keeps
+ * the value; a Cloud Control `remove` of it fails instead. A desired value is a change and is sent as one;
+ * a previous side holding nothing has nothing to remove. Sorted; empty for a
+ * type with no such row.
+ */
+export function ccKeptRemovalKeysToOmit(
+  resourceType: string,
+  desired: Readonly<Record<string, unknown>> | undefined,
+  previous: Readonly<Record<string, unknown>> | undefined,
+  table: ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>> = CC_TOP_LEVEL_REMOVALS
+): ReadonlySet<string> {
+  const measured = table.get(resourceType);
+  if (measured === undefined || previous === undefined) return new Set();
+  const held = (bag: Readonly<Record<string, unknown>> | undefined, key: string): boolean =>
+    bag !== undefined && Object.hasOwn(bag, key) && bag[key] !== undefined && bag[key] !== null;
+  return new Set(
+    Object.entries(measured)
+      .filter(
+        ([property, measurement]) =>
+          measurement.verdict === 'kept-cfn-parity' &&
+          measurement.omitRemoval !== undefined &&
+          !held(desired, property) &&
+          held(previous, property)
+      )
+      .map(([property]) => property)
+      .sort()
+  );
+}
+
 /** One removal refused before any AWS call. */
 export interface CcTopLevelRemovalRefusal {
   readonly logicalId: string;
   readonly resourceType: string;
   readonly property: string;
   readonly measurement: CcRemovalMeasurement;
+  /** The desired value is an empty list (a `refusedWhenEmptied` row), not absent. */
+  readonly emptied?: true;
+}
+
+/** A desired empty array on a `refusedWhenEmptied` row: refused like a removal. */
+function emptiedAndRefused(measurement: CcRemovalMeasurement, desired: unknown): boolean {
+  return measurement.refusedWhenEmptied === true && Array.isArray(desired) && desired.length === 0;
 }
 
 /** A recorded value whose removal changes nothing: absent, null, or an empty array. */
@@ -724,7 +810,8 @@ function siblingDeclared(
 }
 
 /**
- * The plan's in-place updates that remove a `refuse-cfn-fails` property.
+ * The plan's in-place updates that remove a property a refusal row measured
+ * (`refusesRemoval`), or empty a `refusedWhenEmptied` one.
  *
  * A row is judged from the diff's own property change (its resolved desired
  * side is `undefined`, so a condition-collapsed `AWS::NoValue` counts) and
@@ -764,8 +851,8 @@ export function findCcTopLevelRemovalRefusals(input: {
     for (const pc of propertyChanges) {
       if (!Object.hasOwn(measured, pc.path)) continue;
       const measurement = measured[pc.path]!;
-      if (measurement.verdict !== 'refuse-cfn-fails') continue;
-      if (pc.newValue !== undefined) continue;
+      if (!refusesRemoval(measurement)) continue;
+      if (pc.newValue !== undefined && !emptiedAndRefused(measurement, pc.newValue)) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
       const declared = (sibling: string): boolean =>
         siblingDeclared(sibling, propertyChanges, record.properties);
@@ -775,6 +862,7 @@ export function findCcTopLevelRemovalRefusals(input: {
         resourceType: change.resourceType,
         property: pc.path,
         measurement,
+        ...(pc.newValue !== undefined ? { emptied: true } : {}),
       });
     }
   }
@@ -787,7 +875,7 @@ export const CC_TOP_LEVEL_REMOVAL_REFUSED = 'CC_TOP_LEVEL_REMOVAL_REFUSED';
 function rowText(refusal: CcTopLevelRemovalRefusal): string {
   return (
     `${displayIdent(refusal.logicalId)} (${displayIdent(refusal.resourceType)}): ` +
-    `${displayIdent(refusal.property)} is removed from the template, but ` +
+    `${displayIdent(refusal.property)} is ${refusal.emptied === true ? 'emptied in' : 'removed from'} the template, but ` +
     `${refusal.measurement.cause ?? 'AWS cannot apply the removal'}. ` +
     `Instead: ${refusal.measurement.nextStep ?? 'keep the property in the template'}.`
   );

@@ -27,6 +27,7 @@ import {
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
+  refusesRemoval,
   topLevelRequiredDecides,
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
@@ -52,11 +53,11 @@ const ASSOC = 'AWS::VpcLattice::ServiceNetworkVpcAssociation';
 const SG_FORWARD = 'sg-0forward00000000';
 const SG_LIVE = 'sg-0live0000000000';
 
-/** Every `refuse-cfn-fails` (type, property) of the shipped table. */
+/** Every refusal (type, property) of the shipped table (`refusesRemoval`, #8169). */
 const REFUSE_ROWS: Array<[string, string]> = [...CC_TOP_LEVEL_REMOVALS].flatMap(
   ([type, rows]) =>
     Object.entries(rows)
-      .filter(([, m]) => m.verdict === 'refuse-cfn-fails')
+      .filter(([, m]) => refusesRemoval(m))
       .map(([property]): [string, string] => [type, property])
 );
 
@@ -640,5 +641,85 @@ describe('a required property the top-level pre-flight decides is kept like a re
     expect(warn.mock.calls[0]![0]).toContain('Instead: keep Actions in the template.');
     expect(warn.mock.calls[0]![0]).not.toContain('fixed-response');
     expect(keptRemovalWarning('Rule', type, 'Actions')).toBe(warn.mock.calls[0]![0]);
+  });
+});
+
+describe('rollback revert toward a CodeBuild Fleet record without Tags (refuse-cc-cannot, go-to-k/cdkd#8169)', () => {
+  const FLEET = 'AWS::CodeBuild::Fleet';
+  const TAGS = [{ Key: 'team', Value: 'a' }];
+  const BASE = { BaseCapacity: 1, ComputeType: 'BUILD_GENERAL1_SMALL', EnvironmentType: 'LINUX_CONTAINER' };
+
+  it('the row is a refusal the keep path reads', () => {
+    expect(refusesRemoval(CC_TOP_LEVEL_REMOVALS.get(FLEET)?.['Tags'])).toBe(true);
+  });
+
+  it('a completed op revert keeps the forward record’s tags instead of sending remove /Tags', () => {
+    const warns: string[] = [];
+    const restored = res(FLEET, { ...BASE });
+    const kept = keepRecordedCcRemovals({
+      logicalId: 'Fleet',
+      resourceType: FLEET,
+      restored,
+      current: res(FLEET, { ...BASE, Tags: TAGS }),
+      warn: (m) => warns.push(m),
+    });
+    expect(kept.properties['Tags']).toEqual(TAGS);
+    expect(warns.join('\n')).toContain('Tags');
+  });
+
+  it('a completed op revert toward a record holding Tags: [] keeps the tags too (refusedWhenEmptied)', () => {
+    const restored = res(FLEET, { ...BASE, Tags: [] });
+    const kept = keepRecordedCcRemovals({
+      logicalId: 'Fleet',
+      resourceType: FLEET,
+      restored,
+      current: res(FLEET, { ...BASE, Tags: TAGS }),
+      warn: () => undefined,
+    });
+    expect(kept.properties['Tags']).toEqual(TAGS);
+  });
+
+  it('a failed op revert toward a record holding Tags: [] keeps the tags AWS reads back', async () => {
+    const restored = res(FLEET, { ...BASE, Tags: [] });
+    const out = await keepLiveCcRemovals(
+      { readCurrentState: async () => ({ ...BASE, Tags: TAGS }) } as never,
+      { logicalId: 'Fleet', resourceType: FLEET },
+      restored.physicalId,
+      restored,
+      { removedFrom: { ...BASE, Tags: TAGS }, warn: () => undefined }
+    );
+    expect(out.properties['Tags']).toEqual(TAGS);
+  });
+
+  it('an emptied list on a row without refusedWhenEmptied is sent as the record asks', () => {
+    const table = new Map([
+      [
+        FLEET,
+        {
+          Tags: {
+            verdict: 'refuse-cc-cannot' as const,
+            measuredOn: '2026-12-12',
+            evidence: '#8169',
+            cause: 'c',
+            nextStep: 'n',
+          },
+        },
+      ],
+    ]);
+    expect(classifyCcRemovals(FLEET, { ...BASE, Tags: [] }, { ...BASE, Tags: TAGS }, table).keep).toEqual([]);
+    expect(classifyCcRemovals(FLEET, { ...BASE }, { ...BASE, Tags: TAGS }, table).keep).toEqual(['Tags']);
+  });
+
+  it('a failed op revert keeps the tags AWS reads back', async () => {
+    const warns: string[] = [];
+    const restored = res(FLEET, { ...BASE });
+    const out = await keepLiveCcRemovals(
+      { readCurrentState: async () => ({ ...BASE, Tags: TAGS }) } as never,
+      { logicalId: 'Fleet', resourceType: FLEET },
+      restored.physicalId,
+      restored,
+      { removedFrom: { ...BASE, Tags: TAGS }, warn: (m) => warns.push(m) }
+    );
+    expect(out.properties['Tags']).toEqual(TAGS);
   });
 });

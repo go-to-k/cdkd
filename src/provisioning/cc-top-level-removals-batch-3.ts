@@ -23,6 +23,20 @@ const RESET: CcRemovalMeasurement = { ...BATCH_3, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
 
 /**
+ * CloudFormation completes the removal and AWS keeps the value, while Cloud
+ * Control's handler cannot apply the `remove` (go-to-k/cdkd#8169): the update
+ * leaves the key out of its patch. EKS rows: lane L13 of #8040's third batch.
+ */
+function omitted(reason: string): CcRemovalMeasurement {
+  return { ...BATCH_3, verdict: 'kept-cfn-parity', omitRemoval: reason };
+}
+
+/** The EKS nodegroup handler's reading of a removed config block (#8040 L13, CloudTrail). */
+const EMPTY_NODEGROUP_UPDATE =
+  'the handler sends an UpdateNodegroupConfig carrying only the nodegroup name, which EKS ' +
+  'refuses ("You cannot specify an empty request")';
+
+/**
  * A required property of the registry schema, removed: CloudFormation fails
  * the update, and Cloud Control rejects it ("Model validation failed (#:
  * required key [X] not found)"), measured per row. Only for a property the
@@ -32,7 +46,11 @@ const KEPT: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
  * does not check them (see the batch-1 helper in `./cc-top-level-removals.ts`,
  * go-to-k/cdkd#8100). `ECS::PrimaryTaskSet` `TaskSetId` has its own row
  * below: Cloud Control ACCEPTED that removal (cdkd exited 0 and the primary
- * task set stayed unchanged) while CloudFormation failed it.
+ * task set stayed unchanged) while CloudFormation failed it. Not every
+ * required property fails: CloudFormation keeps SSM Association `Name`
+ * (an `omitRemoval` row, go-to-k/cdkd#8169), so each is measured.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
  */
 function requiredProperty(property: string): CcRemovalMeasurement {
   return {
@@ -64,6 +82,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       BuildSpec: KEPT,
       CacheConfig: KEPT,
       ComputeRoleArn: KEPT,
+      // CloudFormation's request omits the key too (#8182's A/B).
+      CustomHeaders: { measuredOn: '2026-12-13', evidence: '#8182', verdict: 'kept-cfn-parity' },
       CustomRules: KEPT,
       Description: KEPT,
       EnableBranchAutoDeletion: KEPT,
@@ -393,6 +413,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       ImageId: KEPT,
       OverflowBehavior: KEPT,
       ScalingConfiguration: RESET,
+      // The read model holds Tags, but the handler sends UpdateFleet `tags:
+      // null` for `remove /Tags` and `add /Tags []` alike, so the fleet keeps
+      // its tags; CloudFormation removes them. A non-empty list is applied.
+      Tags: {
+        measuredOn: '2026-12-12',
+        evidence: '#8171',
+        verdict: 'refuse-cc-cannot',
+        refusedWhenEmptied: true,
+        cause:
+          'CloudFormation removes the tags, but the Cloud Control handler sends no tags for an ' +
+          'empty or removed list, so the fleet would keep them while the record drops them',
+        nextStep: 'keep at least one tag, or replace the fleet to create it without tags',
+      },
     },
   ],
   ['AWS::CodePipeline::Webhook', { Tags: RESET }],
@@ -471,6 +504,69 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     },
   ],
   ['AWS::ECS::TaskSet', { Scale: RESET, Tags: RESET }],
+  [
+    'AWS::EKS::AccessEntry',
+    { AccessPolicies: RESET, KubernetesGroups: RESET, Tags: RESET, Username: RESET },
+  ],
+  [
+    'AWS::EKS::Addon',
+    { AddonVersion: KEPT, ConfigurationValues: RESET, ServiceAccountRoleArn: RESET, Tags: RESET },
+  ],
+  ['AWS::EKS::Capability', { Configuration: KEPT, Tags: RESET }],
+  [
+    'AWS::EKS::Cluster',
+    {
+      // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
+      ComputeConfig: refused(
+        'the EKS handler requires every property of the previous template to stay declared ("property ComputeConfig missing"); Cloud Control and CloudFormation both fail this update',
+        'declare ComputeConfig with Enabled false (and the matching StorageConfig and load balancing disabled) instead of removing it'
+      ),
+      DeletionProtection: KEPT,
+      KubeApiServerConfig: KEPT,
+      KubernetesNetworkConfig: omitted(
+        'the remove patch drags the create-only IpFamily and ServiceIpv4Cidr, which Cloud Control refuses'
+      ),
+      Logging: refused(
+        'the EKS handler requires every property of the previous template to stay declared ("property Logging missing"); Cloud Control and CloudFormation both fail this update',
+        'declare Logging with every log type disabled instead of removing it'
+      ),
+      RemoteNetworkConfig: RESET,
+      StorageConfig: refused(
+        'the EKS handler requires every property of the previous template to stay declared ("property StorageConfig missing"); Cloud Control and CloudFormation both fail this update',
+        'declare StorageConfig with BlockStorage.Enabled false instead of removing it'
+      ),
+      Tags: RESET,
+      UpgradePolicy: KEPT,
+      Version: KEPT,
+      ZonalShiftConfig: refused(
+        'the EKS handler requires every property of the previous template to stay declared ("property ZonalShiftConfig missing"); Cloud Control and CloudFormation both fail this update',
+        'declare ZonalShiftConfig with Enabled false instead of removing it'
+      ),
+    },
+  ],
+  ['AWS::EKS::FargateProfile', { Tags: RESET }],
+  ['AWS::EKS::IdentityProviderConfig', { Tags: RESET }],
+  [
+    'AWS::EKS::Nodegroup',
+    {
+      LaunchTemplate: refused(
+        'EKS cannot remove a launch template from an existing nodegroup; Cloud Control and CloudFormation both fail this update',
+        'replace the nodegroup (a new NodegroupName) without the launch template'
+      ),
+      NodeRepairConfig: KEPT,
+      ReleaseVersion: omitted(
+        'the handler sends the removal with the other updates, which EKS refuses ("Version and release version updates cannot be combined with other updates")'
+      ),
+      ScalingConfig: omitted(EMPTY_NODEGROUP_UPDATE),
+      Taints: RESET,
+      UpdateConfig: omitted(EMPTY_NODEGROUP_UPDATE),
+      WarmPoolConfig: omitted(EMPTY_NODEGROUP_UPDATE),
+    },
+  ],
+  [
+    'AWS::EKS::PodIdentityAssociation',
+    { DisableSessionTags: KEPT, Policy: RESET, Tags: RESET, TargetRoleArn: RESET },
+  ],
   ['AWS::ElasticBeanstalk::Application', { Description: KEPT, ResourceLifecycleConfig: RESET }],
   ['AWS::ElasticBeanstalk::ApplicationVersion', { Description: KEPT }],
   ['AWS::ElasticBeanstalk::ConfigurationTemplate', { Description: KEPT, OptionSettings: RESET }],
@@ -766,6 +862,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       DocumentVersion: RESET,
       MaxConcurrency: KEPT,
       MaxErrors: KEPT,
+      // Schema-required: CloudFormation's change set passes, execution warns
+      // "required key [Name] not found" and the handler's UpdateAssociation
+      // omits `name` (CloudTrail), so SSM keeps the document; a Cloud Control
+      // `remove /Name` fails model validation. Re-measured in #8169.
+      Name: {
+        measuredOn: '2026-12-12',
+        evidence: '#8169',
+        verdict: 'kept-cfn-parity',
+        schemaRequired: true,
+        omitRemoval: 'Cloud Control model validation rejects removing a required key',
+      },
       OutputLocation: RESET,
       ScheduleOffset: KEPT,
       SyncCompliance: RESET,
