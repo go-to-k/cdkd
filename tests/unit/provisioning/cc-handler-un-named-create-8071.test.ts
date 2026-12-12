@@ -21,11 +21,13 @@ import { fallbackNameRuleTypes } from '../../../src/provisioning/resource-name.j
  * create that omitted it (`tests/fixtures/cc-handler-un-named-create-ledger.json`):
  *
  * - `handlerNamed`: the create succeeded under the handler's name (sample in `detail`).
+ * - `createdUnnamed`: the create succeeded and the resource has no name.
  * - `clientToken`: the #8063 failure. cdkd must name the type.
- * - `serviceRequiresName`: the handler fills no name and the service refuses
- *   the create. CloudFormation goes through the same handler, so its create
- *   fails the same (`cfnFailsTheSame`: measured with `create-stack`); cdkd
- *   keeps parity and names nothing.
+ * - `serviceRequiresName`: the create without the name failed, but not with
+ *   the client-token error: the handler fills no name and the service or the
+ *   handler refuses it. CloudFormation goes through the same handler; on the
+ *   rows marked `cfnFailsTheSame` its `create-stack` was measured failing the
+ *   same. cdkd names nothing, as CloudFormation does.
  * - `notGenerated`: no name the handler fills (a reference, a label, a default).
  * - `unmeasured`: not created (account-gated, costly, retired service), under a ceiling.
  *
@@ -33,6 +35,7 @@ import { fallbackNameRuleTypes } from '../../../src/provisioning/resource-name.j
  */
 type Verdict =
   | 'handlerNamed'
+  | 'createdUnnamed'
   | 'clientToken'
   | 'serviceRequiresName'
   | 'notGenerated'
@@ -86,7 +89,13 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
       'AWS::VpcLattice::Service.Name',
       'AWS::VpcLattice::TargetGroup.Name',
     ]);
+    const captured = new Set(
+      Object.entries(capture.types).flatMap(([type, rows]) =>
+        rows.map((row) => `${type}.${row.property}`)
+      )
+    );
     for (const [key] of clientToken) {
+      expect(captured.has(key), key).toBe(true);
       expect(ruledTypes.has(typeOf(key)), key).toBe(true);
       expect(sdkTypes.has(typeOf(key)), key).toBe(false);
     }
@@ -94,7 +103,7 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
 
   it('records where each measured row was created', () => {
     for (const [key, row] of entries) {
-      if (row.verdict === 'handlerNamed' || row.verdict === 'serviceRequiresName') {
+      if (row.verdict !== 'notGenerated' && row.verdict !== 'unmeasured') {
         expect(row.region, key).toMatch(/^[a-z]{2}(-[a-z]+)+-\d$/);
       }
       expect(row.detail, key).not.toBe('');
@@ -105,6 +114,6 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
     // A literal ceiling: a PR adding a capture row and an `unmeasured` verdict
     // together fails here. Lower it when a row is measured.
     const unmeasured = entries.filter(([, row]) => row.verdict === 'unmeasured');
-    expect(unmeasured.length).toBeLessThanOrEqual(115);
+    expect(unmeasured.length).toBeLessThanOrEqual(113);
   });
 });

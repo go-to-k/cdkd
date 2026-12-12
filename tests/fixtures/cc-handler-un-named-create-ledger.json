@@ -437,7 +437,7 @@
     },
     "AWS::Cloud9::EnvironmentEC2.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS VVnLq8GHNgWX8vbybTM0EXTOd-1Tv0vtpy7znG (CONNECT_SSH; first SSM attempt FAILED_OTHER: missing AWSCloud9SSMInstanceProfile)",
+      "detail": "VVnLq8GHNgWX8vbybTM0EXTOd-1Tv0vtpy7znG (CONNECT_SSH; first SSM attempt FAILED_OTHER: missing AWSCloud9SSMInstanceProfile)",
       "region": "eu-central-1"
     },
     "AWS::Cloud9::EnvironmentEC2.SubnetId": {
@@ -590,7 +590,7 @@
       "region": "ap-southeast-1"
     },
     "AWS::CodePipeline::Webhook.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name absent in read-back); Id aoEa0QQBwkOFWMuq1HUJaE54F-5tQ2pnTDEQbq",
       "region": "ap-southeast-1"
     },
@@ -700,7 +700,7 @@
       "detail": "needs migration project + instance profile (dms-vpc-role absent), serverless DMS cost"
     },
     "AWS::DMS::DataProvider.DataProviderIdentifier": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "DataProviderName=dp-3573023684567264798 (Identifier read back null)",
       "region": "ap-northeast-1"
     },
@@ -758,7 +758,7 @@
       "detail": "reference to existing bucket"
     },
     "AWS::DataSync::Task.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "handler left Name empty (not generated)",
       "region": "eu-north-1"
     },
@@ -967,7 +967,7 @@
       "detail": "reference to IPAM"
     },
     "AWS::EC2::InstanceEventWindow.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "Name not generated (read back null)",
       "region": "us-west-2"
     },
@@ -1123,12 +1123,13 @@
     },
     "AWS::ECS::CapacityProvider.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS xQHj2CvxTgAkQCeKU0CqAsKP8-aNstgZBMwlQR",
+      "detail": "xQHj2CvxTgAkQCeKU0CqAsKP8-aNstgZBMwlQR",
       "region": "eu-central-1"
     },
     "AWS::ECS::Daemon.DaemonName": {
-      "verdict": "unmeasured",
-      "detail": "needs cluster + daemon task def + managed-instances capacity provider (EC2 billing); empty create InternalFailure"
+      "verdict": "serviceRequiresName",
+      "detail": "A SUCCESS (no instances launched); B FAILED InternalFailure \"Resource Handler Internal Failure\" twice, no remnant; DaemonName is required...",
+      "region": "us-east-1"
     },
     "AWS::ECS::ExpressGatewayService.ServiceName": {
       "verdict": "unmeasured",
@@ -1187,7 +1188,7 @@
       "detail": "reference to existing security configuration"
     },
     "AWS::EMRServerless::Application.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name absent in read-back)",
       "region": "ap-southeast-1"
     },
@@ -1301,8 +1302,9 @@
       "region": "ap-northeast-2"
     },
     "AWS::Events::Endpoint.Name": {
-      "verdict": "unmeasured",
-      "detail": "IN_PROGRESS ~5 min then Internal Failure (no client-token message, no remnant); not retried"
+      "verdict": "handlerNamed",
+      "detail": "klmpMq2EmEyWq6FsP6veBL7Bs-nab3Hk2pXuYg (A with name also SUCCESS; both ~<40s)",
+      "region": "us-east-1"
     },
     "AWS::Events::EventBusPolicy.EventBusName": {
       "verdict": "notGenerated",
@@ -1353,7 +1355,7 @@
       "detail": "reference to KMS key"
     },
     "AWS::GameLift::Build.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name absent in read-back)",
       "region": "ap-southeast-1"
     },
@@ -1382,7 +1384,7 @@
       "detail": "references existing account/VPC/build/script"
     },
     "AWS::GameLift::Script.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name absent in read-back)",
       "region": "ap-southeast-1"
     },
@@ -1429,7 +1431,7 @@
       "detail": "reference to another resource or optional label with no service-generated default"
     },
     "AWS::GreengrassV2::Deployment.DeploymentName": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "not generated (read back null)",
       "region": "us-west-2"
     },
@@ -1505,22 +1507,22 @@
       "region": "us-east-2"
     },
     "AWS::IVS::AdConfiguration.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVS::Channel.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string, service allows unnamed",
       "region": "eu-west-1"
     },
     "AWS::IVS::EncoderConfiguration.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVS::IngestConfiguration.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
@@ -1529,42 +1531,42 @@
       "detail": "optional user attribute, empty default"
     },
     "AWS::IVS::PlaybackKeyPair.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVS::PlaybackRestrictionPolicy.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVS::PublicKey.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVS::RecordingConfiguration.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVS::Stage.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVS::StorageConfiguration.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string",
       "region": "eu-west-1"
     },
     "AWS::IVSChat::LoggingConfiguration.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string read back (no generated name)",
       "region": "ap-northeast-2"
     },
     "AWS::IVSChat::Room.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "empty string read back (no generated name)",
       "region": "ap-northeast-2"
     },
@@ -1589,12 +1591,14 @@
       "detail": "reference to KMS key"
     },
     "AWS::ImageBuilder::ContainerRecipe.Name": {
-      "verdict": "notGenerated",
-      "detail": "Name required by schema oneOf; CC rejects omission"
+      "verdict": "serviceRequiresName",
+      "detail": "Name required by schema oneOf; CC rejects omission",
+      "region": "us-west-2"
     },
     "AWS::ImageBuilder::ImagePipeline.Name": {
-      "verdict": "notGenerated",
-      "detail": "Name required by schema oneOf; CC rejects omission"
+      "verdict": "serviceRequiresName",
+      "detail": "Name required by schema oneOf; CC rejects omission",
+      "region": "us-west-2"
     },
     "AWS::ImageBuilder::InfrastructureConfiguration.SubnetId": {
       "verdict": "notGenerated",
@@ -1757,12 +1761,12 @@
       "region": "us-east-1"
     },
     "AWS::IoTSiteWise::Asset.AssetExternalId": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no external id generated; read-back omits it",
       "region": "ca-central-1"
     },
     "AWS::IoTSiteWise::AssetModel.AssetModelExternalId": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no external id generated; read-back omits it",
       "region": "ca-central-1"
     },
@@ -1788,17 +1792,17 @@
       "detail": "reference to parent entity"
     },
     "AWS::IoTWireless::DeviceProfile.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name absent in read-back)",
       "region": "us-east-1"
     },
     "AWS::IoTWireless::FuotaTask.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name null)",
       "region": "us-east-1"
     },
     "AWS::IoTWireless::MulticastGroup.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name null)",
       "region": "us-east-1"
     },
@@ -1807,22 +1811,22 @@
       "detail": "user-supplied Sidewalk partner account id; create-only identifier"
     },
     "AWS::IoTWireless::ServiceProfile.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name absent in read-back)",
       "region": "us-east-1"
     },
     "AWS::IoTWireless::TaskDefinition.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name null)",
       "region": "us-east-1"
     },
     "AWS::IoTWireless::WirelessDevice.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name null)",
       "region": "us-east-1"
     },
     "AWS::IoTWireless::WirelessGateway.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated (Name null)",
       "region": "us-east-1"
     },
@@ -1845,7 +1849,7 @@
     },
     "AWS::KinesisVideo::SignalingChannel.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS iQ06sUMn6PUIoz1tyBl30Cp4n-WLYtqMEbeAiD",
+      "detail": "iQ06sUMn6PUIoz1tyBl30Cp4n-WLYtqMEbeAiD",
       "region": "eu-central-1"
     },
     "AWS::KinesisVideo::Stream.DeviceName": {
@@ -1858,12 +1862,12 @@
     },
     "AWS::KinesisVideo::Stream.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS QOAzJRBORq3WUgbnp7JDAZBf6-x4aMxlWaNMEC",
+      "detail": "QOAzJRBORq3WUgbnp7JDAZBf6-x4aMxlWaNMEC",
       "region": "eu-central-1"
     },
     "AWS::Lambda::Layer.LayerName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS ZKkitGYrvA0TdMT2NGgOiNHmp-2tbobPfm0DT9",
+      "detail": "ZKkitGYrvA0TdMT2NGgOiNHmp-2tbobPfm0DT9",
       "region": "eu-central-1"
     },
     "AWS::Lambda::LayerVersionPermission.OrganizationId": {
@@ -2244,17 +2248,17 @@
       "detail": "account id reference"
     },
     "AWS::Omics::RunCache.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "not generated (read back null)",
       "region": "us-west-2"
     },
     "AWS::Omics::RunGroup.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "not generated (read back null)",
       "region": "us-west-2"
     },
     "AWS::Omics::Workflow.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "not generated (read back null)",
       "region": "us-west-2"
     },
@@ -2649,7 +2653,7 @@
     },
     "AWS::Rekognition::StreamProcessor.Name": {
       "verdict": "unmeasured",
-      "detail": "caller lacks Rekognition permissions (AccessDenied direct); CC create FAILED InternalFailure x2 no message, inconclusive"
+      "detail": "A with name fails AccessDenied from Rekognition CreateStreamProcessor (direct call also AccessDenied; account policy); B InternalFailure..."
     },
     "AWS::ResilienceHubV2::Policy.KmsKeyId": {
       "verdict": "notGenerated",
@@ -2751,7 +2755,7 @@
       "detail": "reference to VPC id"
     },
     "AWS::Route53Resolver::ResolverEndpoint.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "(absent, no name generated)",
       "region": "ap-southeast-2"
     },
@@ -2773,7 +2777,7 @@
       "detail": "user DNS domain, not generated"
     },
     "AWS::Route53Resolver::ResolverRule.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "(absent, no name generated)",
       "region": "ap-southeast-2"
     },
@@ -2782,7 +2786,7 @@
       "detail": "reference to endpoint"
     },
     "AWS::Route53Resolver::ResolverRuleAssociation.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "(absent, no name generated)",
       "region": "ap-southeast-2"
     },
@@ -2824,27 +2828,27 @@
     },
     "AWS::SES::ConfigurationSet.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS 06Hc097JkJNtONPFGNvEJxvyV-DejSgDorzXXm",
+      "detail": "06Hc097JkJNtONPFGNvEJxvyV-DejSgDorzXXm",
       "region": "eu-central-1"
     },
     "AWS::SES::ContactList.ContactListName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS K4ARpw42EErhiRQ6svqNF8b6J-Vr1M0Z35HVG9",
+      "detail": "K4ARpw42EErhiRQ6svqNF8b6J-Vr1M0Z35HVG9",
       "region": "eu-central-1"
     },
     "AWS::SES::DedicatedIpPool.PoolName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS 1jx9br0dembhzmlvmqf5yqbav-65t5ohxfvowh",
+      "detail": "1jx9br0dembhzmlvmqf5yqbav-65t5ohxfvowh",
       "region": "eu-central-1"
     },
     "AWS::SES::MailManagerAddressList.AddressListName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS ZDLBsRH4mIfEdlFnhAnL0X6tU-iqeEerhqAAVG",
+      "detail": "ZDLBsRH4mIfEdlFnhAnL0X6tU-iqeEerhqAAVG",
       "region": "eu-central-1"
     },
     "AWS::SES::MailManagerArchive.ArchiveName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS rZbP0JRTRKVccDaKhwwVqlIyw-Ppdemluq0qdS",
+      "detail": "rZbP0JRTRKVccDaKhwwVqlIyw-Ppdemluq0qdS",
       "region": "eu-central-1"
     },
     "AWS::SES::MailManagerIngressPoint.IngressPointName": {
@@ -2853,27 +2857,27 @@
     },
     "AWS::SES::MailManagerRelay.RelayName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS IAGmNJL9WiFb6eDRD6GhjQmK7-lzPz9DvccbCu",
+      "detail": "IAGmNJL9WiFb6eDRD6GhjQmK7-lzPz9DvccbCu",
       "region": "eu-central-1"
     },
     "AWS::SES::MailManagerRuleSet.RuleSetName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS ez6YXV2ouJmoW4LnEi3FwluF6-7eWDTd5OWgdZ",
+      "detail": "ez6YXV2ouJmoW4LnEi3FwluF6-7eWDTd5OWgdZ",
       "region": "eu-central-1"
     },
     "AWS::SES::MailManagerTrafficPolicy.TrafficPolicyName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS UP69vqbNi3qUc6vfvTBD1xbSy-Qozk4S9kPQt2",
+      "detail": "UP69vqbNi3qUc6vfvTBD1xbSy-Qozk4S9kPQt2",
       "region": "eu-central-1"
     },
     "AWS::SES::ReceiptRuleSet.RuleSetName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS aPd7nz0EFNTfsB1OANLrN4HZ1-l0ctpBiBlQZ5",
+      "detail": "aPd7nz0EFNTfsB1OANLrN4HZ1-l0ctpBiBlQZ5",
       "region": "eu-central-1"
     },
     "AWS::SMSVOICE::ConfigurationSet.ConfigurationSetName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS aYQXYpUTaeB3kW628pg7H6sRH-6lGKt1WGmDC0",
+      "detail": "aYQXYpUTaeB3kW628pg7H6sRH-6lGKt1WGmDC0",
       "region": "eu-central-1"
     },
     "AWS::SMSVOICE::ConfigurationSet.DefaultSenderId": {
@@ -2894,7 +2898,7 @@
     },
     "AWS::SMSVOICE::OptOutList.OptOutListName": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS mZIFgXGiswFFV7jqFmAezWt5w-aNfuoixr6o9V",
+      "detail": "mZIFgXGiswFFV7jqFmAezWt5w-aNfuoixr6o9V",
       "region": "eu-central-1"
     },
     "AWS::SMSVOICE::PhoneNumber.OptOutListName": {
@@ -2914,7 +2918,7 @@
       "detail": "reference to S3 bucket"
     },
     "AWS::SSM::Association.AssociationName": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated; read-back has no AssociationName",
       "region": "ca-central-1"
     },
@@ -2927,12 +2931,12 @@
       "detail": "reference to another resource or optional label with no service-generated default"
     },
     "AWS::SSM::MaintenanceWindowTarget.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated; read-back has no Name",
       "region": "ca-central-1"
     },
     "AWS::SSM::MaintenanceWindowTask.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "no name generated; read-back has no Name",
       "region": "ca-central-1"
     },
@@ -3237,12 +3241,12 @@
       "detail": "reference to named policy"
     },
     "AWS::VerifiedPermissions::Policy.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "created without Name; identifiers are service ids DNNu9RaNMe1Fz4dzcq1EYg (Name not a service field)",
       "region": "us-east-2"
     },
     "AWS::VerifiedPermissions::PolicyTemplate.Name": {
-      "verdict": "handlerNamed",
+      "verdict": "createdUnnamed",
       "detail": "created without Name; id TS9pLLDcgRfDfjGk2x2AFa",
       "region": "us-east-2"
     },
@@ -3252,7 +3256,7 @@
     },
     "AWS::VpcLattice::Listener.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS random-a5f7cd12-3efc-48cd-b12d-7970e2efd73f",
+      "detail": "random-a5f7cd12-3efc-48cd-b12d-7970e2efd73f",
       "region": "eu-central-1"
     },
     "AWS::VpcLattice::Listener.ServiceIdentifier": {
@@ -3277,7 +3281,7 @@
     },
     "AWS::VpcLattice::Rule.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS random-db2528c4-b583-4b48-b42d-f01749f4b93d",
+      "detail": "random-db2528c4-b583-4b48-b42d-f01749f4b93d",
       "region": "eu-central-1"
     },
     "AWS::VpcLattice::Rule.ServiceIdentifier": {
@@ -3291,7 +3295,7 @@
     },
     "AWS::VpcLattice::ServiceNetwork.Name": {
       "verdict": "handlerNamed",
-      "detail": "SUCCESS random-56cbdc61-04e6-463a-bc38-7de4663e0f7e",
+      "detail": "random-56cbdc61-04e6-463a-bc38-7de4663e0f7e",
       "region": "eu-central-1"
     },
     "AWS::VpcLattice::ServiceNetworkResourceAssociation.ResourceConfigurationId": {
