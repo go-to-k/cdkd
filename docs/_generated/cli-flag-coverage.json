@@ -784,6 +784,7 @@
         "alb",
         "appsync",
         "cc-late-apply-rollback",
+        "cc-readback-omitted-removal",
         "codedeploy-lambda-deployment-group",
         "created-before-failure-revert",
         "cross-backend-same-stack-migration",
