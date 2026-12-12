@@ -1708,6 +1708,16 @@ Cloud Control keeps the forward record's value, or warns on
 the Cloud Control types to be decided, an unmeasured one named in
 `scripts/cc-write-only-removal-refused-baseline.txt`.
 
+**So is a removal of a key the read model omits though the schema does not
+mark it write-only (#8171).** The same finder refuses it by provenance: the
+record (provisioned through Cloud Control) holds the key and its last Cloud
+Control read-back (`observedProperties`) lacks it, so the `remove` patch
+reaches nothing (a Service Catalog provisioned product's or a virtual MFA
+device's `Tags`). Not refused: a record without that read-back, a recorded
+value equal to the schema `default` (`TOP_LEVEL_DEFAULTS`, which a read model
+may leave out), and a key a write-only, required or `CC_TOP_LEVEL_REMOVALS`
+row decides (`src/provisioning/cc-readback-omitted-removals.ts`).
+
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object
 without it, a patch leaving the object out fails model validation, so the

@@ -7,7 +7,9 @@ import {
   buildClosedObjectsSnapshot,
   buildNestedRequiredSnapshot,
   buildTopLevelPropertiesSnapshot,
+  buildTopLevelDefaultsSnapshot,
   buildTopLevelRequiredSnapshot,
+  extractTopLevelDefaults,
   extractNestedRequiredOrNull,
   extractTopLevelRequiredPaths,
 } from '../../../scripts/refresh-registry-create-only-paths.ts';
@@ -84,5 +86,36 @@ describe('the #8099 captures (top-level properties, nested required, closed obje
     });
     expect(extractNestedRequiredOrNull(conditional)).toBeNull();
     expect(extractNestedRequiredOrNull(rich('AWS::X::Y'))).toEqual({ A: ['N'] });
+  });
+});
+
+describe('extractTopLevelDefaults (#8171)', () => {
+  it("reads each top-level property's own default, falsy ones included, never a $ref's", () => {
+    const json = JSON.stringify({
+      typeName: 'AWS::X::Y',
+      properties: {
+        Zed: { type: 'boolean', default: false },
+        Arr: { type: 'array', default: [] },
+        Nul: { default: null },
+        Ref: { $ref: '#/definitions/D' },
+        Plain: { type: 'string' },
+      },
+      definitions: { D: { type: 'string', default: 'from-def' } },
+    });
+    expect(extractTopLevelDefaults(json)).toEqual({ Arr: [], Nul: null, Zed: false });
+    expect(extractTopLevelDefaults(JSON.stringify({ typeName: 'AWS::X::Y' }))).toEqual({});
+  });
+
+  it('captures every type through the shared capture, empty where none is declared', () => {
+    const entries = new Map<string, string>();
+    for (let i = 0; i < 1500; i++) {
+      entries.set(
+        `t${i}`,
+        JSON.stringify({ typeName: `AWS::T::N${i}`, properties: i === 0 ? { A: { default: 3 } } : {} })
+      );
+    }
+    const snapshot = buildTopLevelDefaultsSnapshot(entries);
+    expect(snapshot.types['AWS::T::N0']).toEqual({ A: 3 });
+    expect(snapshot.types['AWS::T::N1']).toEqual({});
   });
 });

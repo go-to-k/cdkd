@@ -8,6 +8,7 @@ import {
   collectRefusedTopLevelRequired,
   collectRefusedUndeclaredTypes,
   collectRegistryTopLevelRequired,
+  collectTopLevelDefaults,
   collectTopLevelProperties,
 } from '../../../scripts/gen-top-level-required.ts';
 
@@ -85,5 +86,25 @@ describe('collectRefusedUndeclaredTypes (#8099)', () => {
         },
       })
     ).toEqual(['AWS::B::T', 'AWS::Z::T']);
+  });
+});
+
+describe('collectTopLevelDefaults (#8171)', () => {
+  it('keeps types with a default, sorting types and properties, skipping malformed rows', () => {
+    expect(
+      collectTopLevelDefaults({
+        types: {
+          'AWS::Z::T': { B: false, A: 'x' },
+          'AWS::A::T': {},
+          'AWS::N::T': ['x'],
+          'AWS::M::T': null,
+          'AWS::B::T': { L: [], O: { V: 'AUTOMATIC' }, N: null },
+        },
+      })
+    ).toEqual([
+      ['AWS::B::T', { L: [], N: null, O: { V: 'AUTOMATIC' } }],
+      ['AWS::Z::T', { A: 'x', B: false }],
+    ]);
+    expect(Object.keys(collectTopLevelDefaults({ types: { 'AWS::Z::T': { B: 1, A: 2 } } })[0]![1])).toEqual(['A', 'B']);
   });
 });

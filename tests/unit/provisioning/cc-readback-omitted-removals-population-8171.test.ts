@@ -1,0 +1,188 @@
+/**
+ * go-to-k/cdkd#8171: the removal of a top-level property Cloud Control's read
+ * model omits is refused by PROVENANCE (the record holds it, the record's last
+ * Cloud Control read-back lacks it), over the whole Cloud Control population,
+ * not for the measured types alone.
+ *
+ * The population is derived from committed snapshots, as #8037's: every
+ * Cloud Control-routed type (`docs/_generated/provider-coverage.json` tier 2)
+ * × every top-level property its schema declares (`TOP_LEVEL_PROPERTIES`),
+ * minus the top-level create-only and read-only ones. Each row is driven
+ * through the deploy's finder (`findCcWriteOnlyRemovalRefusals`), which the
+ * deploy plan check and `cdkd diff`'s preview both call.
+ */
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, it, expect } from 'vite-plus/test';
+import {
+  findCcWriteOnlyRemovalRefusals,
+  snapshotWriteOnlyTopLevelKeys,
+} from '../../../src/provisioning/cc-write-only-removals.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  topLevelRequiredDecides,
+} from '../../../src/provisioning/cc-top-level-removals.js';
+import {
+  TOP_LEVEL_DEFAULTS,
+  TOP_LEVEL_PROPERTIES,
+} from '../../../src/provisioning/top-level-required.generated.js';
+import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+
+const ROOT = resolve(__dirname, '../../..');
+const readJson = (path: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, unknown>;
+type Paths = Record<string, ReadonlyArray<readonly string[]>>;
+
+const tier2 = (readJson('docs/_generated/provider-coverage.json')['tier2'] as unknown[]).map((t) =>
+  typeof t === 'string' ? t : (t as { type: string }).type
+);
+const pathSets = (file: string): Paths => readJson(`tests/fixtures/${file}`)['types'] as Paths;
+const createOnly = pathSets('cfn-registry-create-only-paths.json');
+const readOnly = pathSets('cfn-registry-read-only-paths.json');
+const topLevelOnly = (paths: ReadonlyArray<readonly string[]> | undefined): Set<string> =>
+  new Set((paths ?? []).filter((p) => p.length === 1).map((p) => p[0]!));
+
+/** Per Cloud Control type, its updatable top-level properties. */
+const population: Array<{ type: string; property: string }> = [];
+for (const type of tier2) {
+  const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
+  for (const property of TOP_LEVEL_PROPERTIES.get(type) ?? []) {
+    if (!fixed.has(property)) population.push({ type, property });
+  }
+}
+
+/** Which mechanism owns the row's removal, by the same rules as the module. */
+function owner(type: string, property: string): 'write-only' | 'ledger' | 'required' | 'provenance' {
+  if (snapshotWriteOnlyTopLevelKeys(type).has(property)) return 'write-only';
+  if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined) return 'ledger';
+  if (topLevelRequiredDecides(type, property)) return 'required';
+  return 'provenance';
+}
+
+/** A recorded value no schema default spells. */
+const VALUE = 'cdkd-8171-not-a-default';
+
+function refusals(
+  type: string,
+  property: string,
+  record: Partial<ResourceState> & { properties: Record<string, unknown> }
+) {
+  const change: ResourceChange = {
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: type,
+    propertyChanges: [
+      {
+        path: property,
+        oldValue: record.properties[property],
+        newValue: undefined,
+        requiresReplacement: false,
+      },
+    ],
+  };
+  return findCcWriteOnlyRemovalRefusals({
+    changes: new Map([['R', change]]),
+    stateResources: {
+      R: { physicalId: 'p', resourceType: type, attributes: {}, dependencies: [], ...record },
+    },
+    routesToCloudControl: () => true,
+  });
+}
+
+describe('Cloud Control read-back-omitted removal population (#8171)', () => {
+  it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
+    expect(tier2.length).toBeGreaterThanOrEqual(1500);
+    expect(population.length).toBeGreaterThanOrEqual(6500);
+    const provenance = population.filter(({ type, property }) => owner(type, property) === 'provenance');
+    expect(provenance.length).toBeGreaterThanOrEqual(4000);
+    // Both measured sites are in it.
+    expect(owner('AWS::ServiceCatalog::CloudFormationProvisionedProduct', 'Tags')).toBe('provenance');
+    expect(owner('AWS::IAM::VirtualMFADevice', 'Tags')).toBe('provenance');
+  });
+
+  it('refuses every provenance row whose read-back lacks the key, and no row whose read-back holds it', () => {
+    const missed: string[] = [];
+    const wrong: string[] = [];
+    for (const { type, property } of population) {
+      if (owner(type, property) !== 'provenance') continue;
+      const omitted = refusals(type, property, {
+        provisionedBy: 'cc-api',
+        properties: { [property]: VALUE },
+        observedProperties: { SomethingElse: 1 },
+      });
+      if (omitted.length !== 1 || omitted[0]!.readbackOmitted !== true) {
+        missed.push(`${type}.${property}`);
+      }
+      const held = refusals(type, property, {
+        provisionedBy: 'cc-api',
+        properties: { [property]: VALUE },
+        observedProperties: { [property]: VALUE },
+      });
+      if (held.length !== 0) wrong.push(`${type}.${property}`);
+    }
+    expect(missed, 'a removal the read model never saw sends nothing: refuse it').toEqual([]);
+    expect(wrong, 'a key the read model holds is removed by the plain patch').toEqual([]);
+  });
+
+  it('refuses nothing without a Cloud Control read-back to prove the omission', () => {
+    const refused: string[] = [];
+    for (const { type, property } of population) {
+      if (owner(type, property) !== 'provenance') continue;
+      const cases: Array<Partial<ResourceState>> = [
+        { provisionedBy: 'sdk', observedProperties: {} },
+        { provisionedBy: undefined, observedProperties: {} },
+        { provisionedBy: 'cc-api' },
+      ];
+      for (const extra of cases) {
+        const hit = refusals(type, property, { ...extra, properties: { [property]: VALUE } });
+        if (hit.length > 0) refused.push(`${type}.${property} ${JSON.stringify(extra)}`);
+      }
+    }
+    expect(refused).toEqual([]);
+  });
+
+  it('refuses no removal of a value equal to the schema default, spelled as JSON or as text', () => {
+    let checked = 0;
+    const refused: string[] = [];
+    for (const { type, property } of population) {
+      if (owner(type, property) !== 'provenance') continue;
+      const defaults = TOP_LEVEL_DEFAULTS.get(type);
+      if (defaults === undefined || !Object.hasOwn(defaults, property)) continue;
+      const fallback = defaults[property];
+      const spellings = [fallback];
+      if (['string', 'number', 'boolean'].includes(typeof fallback)) spellings.push(String(fallback));
+      for (const value of spellings) {
+        if (value === null || (Array.isArray(value) && value.length === 0)) continue;
+        checked++;
+        const hit = refusals(type, property, {
+          provisionedBy: 'cc-api',
+          properties: { [property]: value },
+          observedProperties: {},
+        });
+        if (hit.length > 0) refused.push(`${type}.${property}=${JSON.stringify(value)}`);
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(80);
+    expect(refused).toEqual([]);
+  });
+
+  it('leaves every row another mechanism owns to it: never a read-back-omitted refusal', () => {
+    const counts = { 'write-only': 0, ledger: 0, required: 0 };
+    const taken: string[] = [];
+    for (const { type, property } of population) {
+      const by = owner(type, property);
+      if (by === 'provenance') continue;
+      counts[by]++;
+      const hit = refusals(type, property, {
+        provisionedBy: 'cc-api',
+        properties: { [property]: VALUE },
+        observedProperties: {},
+      });
+      if (hit.some((refusal) => refusal.readbackOmitted === true)) taken.push(`${type}.${property}`);
+    }
+    expect(taken).toEqual([]);
+    expect(counts['write-only']).toBeGreaterThanOrEqual(100);
+    expect(counts.ledger).toBeGreaterThanOrEqual(500);
+    expect(counts.required).toBeGreaterThanOrEqual(1);
+  });
+});
