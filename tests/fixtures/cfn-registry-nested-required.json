@@ -1353,6 +1353,7 @@
     "AWS::Notifications::OrganizationalUnitAssociation": {},
     "AWS::NotificationsContacts::EmailContact": {"EmailContact":["Address","Arn","CreationTime","Name","Status","UpdateTime"],"Tags":["Key","Value"]},
     "AWS::NovaAct::WorkflowDefinition": {"ExportConfig":["S3BucketName"]},
+    "AWS::ODB::AutonomousDatabase": {"AdminPasswordSourceConfiguration":["SecretArn"],"ScheduledOperations":["DayOfWeek"],"SourceConfiguration.CloneToRefreshable":["SourceAutonomousDatabaseId"],"SourceConfiguration.CrossRegionDataGuard":["SourceAutonomousDatabaseArn"],"SourceConfiguration.CrossRegionDisasterRecovery":["RemoteDisasterRecoveryType","SourceAutonomousDatabaseArn"],"SourceConfiguration.DatabaseClone":["CloneType","SourceAutonomousDatabaseId"],"SourceConfiguration.PointInTimeRestore":["CloneType","SourceAutonomousDatabaseId"],"SourceConfiguration.RestoreFromBackup":["AutonomousDatabaseBackupId","CloneType"],"Tags":["Key","Value"]},
     "AWS::ODB::CloudAutonomousVmCluster": {"Tags":["Key"]},
     "AWS::ODB::CloudExadataInfrastructure": {"Tags":["Key"]},
     "AWS::ODB::CloudVmCluster": {"DbNodes":["DbServerId"],"DbNodes.Tags":["Key"],"Tags":["Key"]},

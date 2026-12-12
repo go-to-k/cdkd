@@ -2538,6 +2538,16 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::ObservabilityAdmin::TelemetryEnrichment', []],
   ['AWS::ObservabilityAdmin::TelemetryPipelines', []],
   ['AWS::ObservabilityAdmin::TelemetryRule', [['Rule', 'Regions']]],
+  [
+    'AWS::ODB::AutonomousDatabase',
+    [
+      ['AdminPasswordSourceConfiguration'],
+      ['EncryptionKeyConfiguration'],
+      ['EncryptionKeyProvider'],
+      ['Source'],
+      ['SourceConfiguration'],
+    ],
+  ],
   ['AWS::ODB::CloudAutonomousVmCluster', []],
   ['AWS::ODB::CloudExadataInfrastructure', []],
   ['AWS::ODB::CloudVmCluster', [['ScanListenerPortTcp']]],
@@ -3943,6 +3953,7 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::NetworkManager::ConnectPeer', [['BgpOptions'], ['CoreNetworkAddress'], ['SubnetArn']]],
   ['AWS::NetworkManager::SseConnect', [['SseLicenseModel']]],
   ['AWS::Oam::Link', [['LabelTemplate']]],
+  ['AWS::ODB::AutonomousDatabase', [['Source'], ['SourceConfiguration']]],
   ['AWS::ODB::CloudVmCluster', [['ScanListenerPortTcp']]],
   ['AWS::ODB::OdbNetwork', [['DefaultDnsPrefix']]],
   [
