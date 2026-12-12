@@ -48,13 +48,16 @@ import { companionFiles } from '../../../scripts/provider-companion-files.ts';
  *     secret-free — the previously named
  *     `migrate-from-bare-cfn-codegen-only/template-fixture.json` was retired
  *     with `cdkd migrate`, issue #2572), which these patterns never read. But being written
- *     in TypeScript is NOT the same as being covered: every pattern below keys
- *     on an L2 construct prop, so an L1 or an escape hatch slips straight
- *     through -- `new CfnSecret({ secretString: 'x' })` (the pattern requires
- *     the `Value` / `Beta1` suffix), `addPropertyOverride('MasterUserPassword',
- *     ...)`, or a plain literal in a Lambda `environment`. Zero fixtures do this
- *     today, so nothing here is quietly load-bearing -- but do not read "it is
- *     .ts" as "it is scanned".
+ *     in TypeScript is NOT the same as being covered: most patterns below key
+ *     on an L2 construct prop (the user-password list is the one L1 key), so
+ *     an L1 or an escape hatch mostly slips straight through --
+ *     `new CfnSecret({ secretString: 'x' })` (the pattern requires the
+ *     `Value` / `Beta1` suffix), `addPropertyOverride('MasterUserPassword',
+ *     ...)`, a DMS `password`, a Glue connection `PASSWORD`, or a plain
+ *     literal in a Lambda `environment`. Fixtures that do (glue-update-hardening,
+ *     drift-revert-firehose) seed only public placeholder strings, so nothing
+ *     here is quietly load-bearing -- but do not read "it is .ts" as "it is
+ *     scanned".
  *  2. Secrets seeded by the SCRIPT rather than the app. `dynamic-ref-cross-region`
  *     writes a SecureString plaintext straight into a state.json with
  *     `aws s3 cp` to simulate a pre-GHSA record. No token in its `lib/*.ts`
@@ -221,9 +224,10 @@ const SECRET_MATERIAL: readonly Pattern[] = [
     what: 'an ElastiCache / MemoryDB user password list -- a literal user credential in the template',
     // `elasticache.CfnUser` `passwords: [...]` and `memorydb.CfnUser`
     // `authenticationMode: { Type: 'password', Passwords: [...] }` (#8085's
-    // fixture). Not a bare `password:` key: Cognito's `authFlows` /
+    // fixture), whatever the value's spelling (a list literal, a variable, an
+    // override path). Not the singular `password`: Cognito's `authFlows` /
     // `allowedFirstAuthFactors` spell `password: true` without any secret.
-    re: /\b[Pp]asswords:\s*\[/,
+    re: /\b[Pp]asswords\b/,
     floor: 1,
     sample: "authenticationMode: { Type: 'password', Passwords: [password] },",
   },
