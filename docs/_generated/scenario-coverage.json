@@ -1594,6 +1594,11 @@
       "scenarios": []
     },
     {
+      "name": "elb-classic-healthcheck-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "elbv2-same-name-replacement",
       "annotated": false,
       "scenarios": []
@@ -4879,6 +4884,7 @@
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",
     "elasticache-snapshot-arns",
+    "elb-classic-healthcheck-removal",
     "elbv2-same-name-replacement",
     "esm-replacement-rollback",
     "eventbridge-api-destination",
