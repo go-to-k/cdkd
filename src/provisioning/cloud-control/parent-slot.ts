@@ -24,7 +24,7 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
  *   itself; cdkd checks it too, so the guarantee does not rest on a handler.
  *
  * Only these types pay the extra read; every other type sends nothing more.
- * `scripts/held-key-creates.ts` classifies the population: every
+ * `scripts/parent-slot-classification.ts` classifies the population: every
  * `overwrites-slot` row there needs an entry here, and the reverse.
  */
 export interface ParentSlotType {
