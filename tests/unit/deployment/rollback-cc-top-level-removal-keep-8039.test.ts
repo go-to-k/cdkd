@@ -393,16 +393,20 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     });
 
     it('nothing to remove: nothing kept', async () => {
+      // A removed sibling no ledger keeps: not write-only (the #8081 keep
+      // rightly keeps Glue CustomEntityType `Tags`).
+      const sibling = ['Tags', 'ContextWords', 'Description'].find(
+        (key) => key !== property && !snapshotWriteOnlyTopLevelKeys(type).has(key)
+      );
+      expect(sibling, type).toBeDefined();
       const run = await runArm('revert', {
         type,
         restored: { ...base },
-        current: { ...base, Tags: [{ Key: 'k', Value: 'v' }] },
+        current: { ...base, [sibling!]: [{ Key: 'k', Value: 'v' }] },
       });
       expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
-      // Only this row's property: another ledger may keep the removed `Tags`
-      // (write-only on Glue CustomEntityType, #8081).
-      expect(warned(run)).not.toContain(`${property} is kept, not removed`);
+      expect(warned(run)).not.toContain('kept, not removed');
     });
   });
 

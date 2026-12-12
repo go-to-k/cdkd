@@ -508,6 +508,37 @@ describe('gen-update-path-coverage: a resource-type-keyed table referenced whole
     ]);
   });
 
+  it("a lookup by a literal type key walks THAT type's entry", () => {
+    const rows = classify({
+      types: ['AWS::Fake::One', 'AWS::Fake::Two'],
+      handled: ['A', 'B', 'C'],
+      prelude: `
+        const MAP = new Map([['AWS::Fake::One', ['A']], ['AWS::Fake::Two', ['B']]]);
+        const OBJ = { 'AWS::Fake::One': ['A'], 'AWS::Fake::Two': ['C'] };`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ m: MAP.get('AWS::Fake::Two'), o: OBJ['AWS::Fake::Two'], v: properties }));
+        }`,
+    });
+    // Both types read the Two entries (B, C); neither reads One's A.
+    for (const type of ['AWS::Fake::One', 'AWS::Fake::Two']) {
+      expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, type)), type).toEqual(['gap', 'update', 'update']);
+    }
+  });
+
+  it('walks whole an object table with a key that is not a type', () => {
+    const rows = classify({
+      handled: ['A', 'B'],
+      prelude: `const MIXED_OBJ = { 'AWS::Other::Type': ['A'], shared: ['B'] };`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ t: MIXED_OBJ, v: properties }));
+        }`,
+    });
+    expect(statusOf(rows, 'A', 'AWS::Fake::Thing')).toBe('update');
+    expect(statusOf(rows, 'B', 'AWS::Fake::Thing')).toBe('update');
+  });
+
   it('still walks whole a table whose rows are not plain [type, value] pairs', () => {
     const rows = classify({
       handled: ['A', 'B', 'C'],

@@ -30,8 +30,9 @@ const KEPT: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
  * `Properties: {}` change set named no required property of these types
  * (`tests/fixtures/cfn-top-level-required-measured.json`), so the pre-flight
  * does not check them (see the batch-1 helper in `./cc-top-level-removals.ts`,
- * go-to-k/cdkd#8100). Before this row, cdkd accepted the `ECS::PrimaryTaskSet`
- * `TaskSetId` removal, exited 0 and left the primary task set unchanged.
+ * go-to-k/cdkd#8100). `ECS::PrimaryTaskSet` `TaskSetId` has its own row
+ * below: Cloud Control ACCEPTED that removal (cdkd exited 0 and the primary
+ * task set stayed unchanged) while CloudFormation failed it.
  */
 function requiredProperty(property: string): CcRemovalMeasurement {
   return {
@@ -459,7 +460,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   ['AWS::ECS::Daemon', { Tags: RESET }],
   ['AWS::ECS::DaemonTaskDefinition', { Tags: RESET }],
   ['AWS::ECS::Gateway', { DeletionProtection: RESET, PropagateTags: KEPT, Tags: RESET }],
-  ['AWS::ECS::PrimaryTaskSet', { TaskSetId: requiredProperty('TaskSetId') }],
+  [
+    'AWS::ECS::PrimaryTaskSet',
+    {
+      // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
+      TaskSetId: refused(
+        'TaskSetId is a required property: CloudFormation fails the update, and Cloud Control accepts it while leaving the primary task set unchanged',
+        'keep TaskSetId in the template'
+      ),
+    },
+  ],
   ['AWS::ECS::TaskSet', { Scale: RESET, Tags: RESET }],
   ['AWS::ElasticBeanstalk::Application', { Description: KEPT, ResourceLifecycleConfig: RESET }],
   ['AWS::ElasticBeanstalk::ApplicationVersion', { Description: KEPT }],
@@ -496,6 +506,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::Glue::Classifier',
     {
+      // Measured on a classifier declaring its block's create-only Name, where
+      // cdkd REPLACES on the removal and findCcTopLevelRemovalRefusals skips
+      // the row; it fires only when that Name is not declared.
       CsvClassifier: refused(
         'a classifier must declare one of its four classifier blocks (registry schema oneOf); Cloud Control and CloudFormation both reject the update',
         'keep CsvClassifier, or replace the classifier to change its type',
@@ -524,7 +537,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     {
       ContextWords: RESET,
       RegexString: refused(
-        'the handler re-creates the entity on update and Glue requires a regex ("Member must not be null"), so the update fails after the old entity is deleted: under both Cloud Control and CloudFormation the entity is left gone from AWS',
+        'the handler re-creates the entity on update and Glue requires a regex ("Member must not be null"), so the update fails after the old entity is deleted: cdkd then read the entity as no longer existing, and CloudFormation\'s rollback failed',
         'keep RegexString, changing its value instead'
       ),
     },
@@ -721,6 +734,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::SES::Template',
     {
+      // Measured with the create-only Template.TemplateName declared, where
+      // cdkd REPLACES and the row is skipped; it fires only without that name.
       Tags: RESET,
       Template: refused(
         'the SES handler dereferences Template.TemplateName, so an update without the Template block fails; Cloud Control and CloudFormation both fail this update',
