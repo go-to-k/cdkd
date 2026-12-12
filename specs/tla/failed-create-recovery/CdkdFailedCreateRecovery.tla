@@ -46,9 +46,10 @@
      - No other writer upserts the same alias after acceptance: the
        timestamp rule cannot tell that writer from this request, and the
        successful create's upsert has the same exposure.
-     - A code the engine replays (handler Throttling,
-       failed-create-recovery.ts:190) is outside the model: one read, and
-       the replay's upsert records the type.
+     - A code the engine replays (handler Throttling, or an ambiguous code
+       whose text matches a retry pattern; failed-create-recovery.ts:190)
+       is outside the model: one read, a warning naming the type, and a
+       successful replay's upsert records it.
 
    Recover = FALSE is main before #8179: the FAILED create is surfaced and
    nothing is recorded or named.  PollOnOlder = FALSE is this PR's first
