@@ -408,7 +408,7 @@ local-start-service-watch-fast	2026-11-12T13:54:58Z	PASS	50	verify.sh	cdk-local 
 local-start-web-function	2026-11-10T16:12:55Z	PASS	20	verify.sh	rc ok, docker clean, orph clean
 local-start-web-function-from-state	2026-11-29T12:44:43Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 log-pipeline	2026-11-29T11:42:17Z	PASS	132	standard	rc ok, orph clean; #7208 full sweep
-loggroup-class-guard	2026-12-12T04:46:49Z	PASS	121	verify.sh	rc ok, orph clean (#8122 b1)
+loggroup-class-guard	2026-12-12T09:52:05Z	PASS	120	verify.sh	rc ok, orph clean; #8125 plan-replace hint, sha d01c9b2e2
 loggroup-kms-associate	2026-11-29T13:00:29Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 loggroup-never-expire-guard	2026-12-09T00:57:14Z	PASS	141	verify.sh	rc ok, orph clean; #7896 string retention recorded as number
 logs-delivery	2026-12-03T13:10:28Z	PASS	130	verify.sh	rc ok, orph clean (#7640 b3)
@@ -507,7 +507,7 @@ replaced-delete-failed-rollback	2026-11-29T11:27:59Z	PASS	212	verify.sh	rc ok, o
 replaced-queue-topic-failed-rollback	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
-replacement-immutable-name	2026-12-10T01:37:23Z	PASS	145	verify.sh	rc ok, orph clean; #7963 Phase 1b plan-time refusal, sha e75385e36
+replacement-immutable-name	2026-12-12T09:52:05Z	PASS	145	verify.sh	rc ok, orph clean; #8125 plan-replace hint, sha d01c9b2e2
 replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
 require-approval-broadening	2026-12-07T05:20:23Z	PASS	115	verify.sh	rc ok, orph clean; #7804 queue-rename arm
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean
