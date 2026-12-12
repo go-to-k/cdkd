@@ -158,11 +158,24 @@ LB="$(jq -r '.resources.Lb.physicalId' <<<"${STATE_JSON}")"
 expect_attachments "pp|st|pp|st=60" "Phase 1"
 
 echo "==> Phase 1b: a failing update after the detach, then rollback --revert-failed"
+BAD_LOG="$(mktemp)"
 if CDKD_TEST_PHASE=bad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" --yes; then
+  --region "${REGION}" --yes >"${BAD_LOG}" 2>&1; then
+  sed 's/^/    | /' "${BAD_LOG}"
   echo "FAIL: Phase 1b: deploy of CDKD_TEST_PHASE=bad succeeded; it must fail on NoSuchPolicyType" >&2
   exit 1
 fi
+sed 's/^/    | /' "${BAD_LOG}"
+for needle in "detaching Classic ELB policy pp from backend port 80" "NoSuchPolicyType"; do
+  if ! grep -qF "${needle}" "${BAD_LOG}"; then
+    echo "FAIL: Phase 1b: the failed deploy's output lacks '${needle}'" >&2
+    exit 1
+  fi
+done
+rm -f "${BAD_LOG}"
+# Measured: the handler deleted the detached pp and detached st before it
+# refused the nonexistent type.
+expect_attachments "|||st=60" "Phase 1b (after the failed update)"
 node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 expect_attachments "pp|st|pp|st=60" "Phase 1b"
 

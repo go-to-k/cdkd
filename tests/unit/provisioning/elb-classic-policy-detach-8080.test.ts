@@ -370,6 +370,20 @@ describe('recreatedPolicies (go-to-k/cdkd#8080)', () => {
 });
 
 describe('drift --revert of a record whose baseline is the template (go-to-k/cdkd#8080)', () => {
+  it('never detaches a declared, unported backend policy whose definition changed (portedOnly)', () => {
+    const previous = { Listeners: [LISTENER_80], Policies: [OTHER_RM] };
+    const desired = {
+      Listeners: [LISTENER_80],
+      Policies: [{ ...OTHER_RM, Attributes: [{ Name: 'PublicKeyPolicyName', Value: 'k2' }] }],
+    };
+    const attached = live({ '80': ['oob'] }, {});
+    expect(planClassicElbDetaches(previous, desired, attached, { desiredFromAwsReadback: true })).toEqual([]);
+    // A forward deploy of the same change detaches it: the handler re-creates it.
+    expect(planClassicElbDetaches(previous, desired, attached)).toEqual([
+      { kind: 'backend', port: '80', keep: [], drop: ['oob'] },
+    ]);
+  });
+
   it('detaches a ported backend policy the handler re-creates, since it re-attaches it from those ports', () => {
     const readModel = { Listeners: [LISTENER_80], Policies: [{ ...PP, InstancePorts: [] }, OTHER_RM] };
     const desired = { Listeners: [LISTENER_80], Policies: [PP] };
