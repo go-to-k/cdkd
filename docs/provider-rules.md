@@ -274,7 +274,10 @@ implementation. Three details are worth copying:
     absent side is compared like any value, normalised by the guard's
     `awsDefault` where AWS documents one. On a replay or a read-back revert an
     absent key can mean "not read back", so only two declared values are
-    compared. Export the guard's table and add a row to
+    compared; wrap `update()` in `keepImmutablesOnStateReplay` so a key the
+    stored record omits while the previous side holds it is warned about and
+    recorded at the value AWS keeps (issue
+    [#8115](https://github.com/go-to-k/cdkd/issues/8115)). Export the guard's table and add a row to
     `tests/unit/provisioning/immutable-property-removal-guards.test.ts`; its
     source scan refuses the old shape outside a reasoned allowlist.
     Separately, a create-only
