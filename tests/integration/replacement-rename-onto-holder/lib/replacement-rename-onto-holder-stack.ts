@@ -139,7 +139,7 @@ export class ReplacementRenameOntoHolderStack extends cdk.Stack {
     repo.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     cdk.Tags.of(repo).add('cdkd:integ-fixture', 'replacement-rename-onto-holder');
 
-    // go-to-k/cdkd#8124: a named stateful vault replaced UNDER ITS OWN NAME.
+    // go-to-k/cdkd#8124 (coverage): a named stateful vault replaced UNDER ITS OWN NAME.
     // `VAULT_NAME` empty leaves it out (every phase before G); `VAULT_KEY_ARN`
     // adds the create-only `EncryptionKeyArn`, a replacement that keeps the
     // name, so the create-first attempt collides with the vault itself.

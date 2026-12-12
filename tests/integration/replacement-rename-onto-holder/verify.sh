@@ -68,12 +68,16 @@
 #      deploy SUCCEEDED and recorded NEWQ_HELD as the stack's queue.
 #   C5. CONTROL for B5: add NewQueue under the free NEWQ_FREE. It is created
 #      and recorded.
+#   G. (#8124) A named Backup vault: a create-only change keeping its name is
+#      refused as the proven holder without --replace, then --replace deletes
+#      it first and re-creates it under the same name.
 #   F. Destroy; every queue, topic, cluster, repository, target group, load
-#      balancer and the state file are gone.
+#      balancer, the vault and the state file are gone.
 #
 # After a run killed with SIGKILL (no trap runs), clear by hand the queues,
 # topics, ECS clusters, ECR repositories, ELBv2 load balancers and target groups
-# whose names start `cdkd-integ-rroh-`, plus the target group A8 created
+# whose names start `cdkd-integ-rroh-` (the backup vault `cdkd-integ-rroh-vault`
+# included), plus the target group A8 created
 # under the prefix flag (named `CdkdReplacementRenam...-<hash>`, in the
 # stack's VPC), then that VPC (CIDR 10.88.0.0/24) — the out-of-band holders
 # carry a per-run suffix after `cdkd-integ-rroh-*-held-` (`-lbh-` / `-tgh-` /
@@ -470,7 +474,15 @@ for l in ${ALL_LBS}; do
     exit 1
   fi
 done
-if ! gone_probe aws backup describe-backup-vault --backup-vault-name "${VAULT}" --region "${REGION}"; then
+# Backup answers DescribeBackupVault on a MISSING vault with AccessDenied, which
+# gone_probe rightly refuses to read as "gone": absence is read off a listing,
+# and a failed listing fails hard.
+vault_listed() { # usage: vault_listed — prints the vault name when it exists, nothing when not
+  aws backup list-backup-vaults --region "${REGION}" \
+    --query "BackupVaultList[?BackupVaultName=='${VAULT}'].BackupVaultName" --output text
+}
+VAULT_LISTED="$(vault_listed)" || { echo "[verify] FAIL: could not list backup vaults" >&2; rm -rf "${LOG_DIR}"; exit 1; }
+if [ -n "${VAULT_LISTED}" ]; then
   echo "[verify] FAIL: backup vault ${VAULT} already exists before the run — nothing was touched; remove it if it is a leftover (or wait for a concurrent run to finish)" >&2
   rm -rf "${LOG_DIR}"
   exit 1
@@ -1045,11 +1057,14 @@ echo "[verify] phase C5 ok: NewQueue created as ${NEWQ_FREE}"
 
 # ---------------------------------------------------------------------------
 # PHASE G (go-to-k/cdkd#8124): a named stateful vault replaced under its OWN
-# name. Its create-first attempt collides with the vault itself; the holder
-# proof (a measured name key for AWS::Backup::BackupVault) shows that, so the
-# refusal offers --replace, and --replace deletes the old vault first and
-# re-creates it under the same name. Pre-fix the type had no name key: the
-# holder stayed unproven, and --replace refused the same way.
+# name, end to end on a cheap measured type. Its create-first attempt collides
+# with the vault itself; the holder proof (now the measured name key for
+# AWS::Backup::BackupVault) shows that, so the refusal offers --replace, and
+# --replace deletes the old vault first and re-creates it under the same name.
+# A COVERAGE arm, not the fix's discrimination proof: before the fix the
+# deploy side's identity fallback already proved a `...Name` key. The proof is
+# elasticache-replicationgroup-getatt's Steps 2d/2e (`ReplicationGroupId`
+# matched no fallback).
 # ---------------------------------------------------------------------------
 vault_created_at() { # usage: vault_created_at — the vault's CreationDate, or a hard failure
   aws backup describe-backup-vault --backup-vault-name "${VAULT}" --region "${REGION}" \
@@ -1083,7 +1098,7 @@ if [ "${G2_RC}" -eq 0 ]; then
   exit 1
 fi
 if ! grep -qF 'requires replacement, but the create-first attempt collided with the existing resource' "${LOG_DIR}/g2.log"; then
-  echo "[verify] FAIL: phase G2 failed without the proven-holder refusal (pre-fix #8124: 'cdkd has no name property to compare', and --replace would refuse too)" >&2
+  echo "[verify] FAIL: phase G2 failed without the proven-holder refusal" >&2
   exit 1
 fi
 if [ "$(vault_created_at)" != "${VAULT_CREATED}" ]; then
@@ -1095,7 +1110,7 @@ echo "[verify] phase G2 ok: refused as the proven holder, ${VAULT} untouched"
 echo "[verify] phase G3: the same change with --replace (MUST SUCCEED: delete first, re-create under the same name)"
 deploy "${LOG_DIR}/g3.log" "${QUEUE_FREE}" "${TOPIC_FREE}" "${CLUSTER_A}" "${REPO_FREE}" \
   --force-stateful-recreation --replace \
-  || { sed 's/^/  /' "${LOG_DIR}/g3.log"; echo "[verify] FAIL: --replace refused the vault's same-name replacement (pre-fix #8124: no name key proved the holder)" >&2; exit 1; }
+  || { sed 's/^/  /' "${LOG_DIR}/g3.log"; echo "[verify] FAIL: --replace refused the vault's same-name replacement" >&2; exit 1; }
 VAULT_RECREATED="$(vault_created_at)"
 if [ "${VAULT_RECREATED}" = "${VAULT_CREATED}" ]; then
   echo "[verify] FAIL: phase G3 exited 0 but ${VAULT} is the original vault (created ${VAULT_CREATED})" >&2
@@ -1134,8 +1149,11 @@ assert_elbv2_gone target-groups "${TG_FREE}" "target group ${TG_FREE} still exis
 assert_elbv2_gone target-groups "${FLAG_TG}" "target group ${FLAG_TG} still exists after destroy"
 assert_elbv2_gone target-groups "${NTG_FREE}" "target group ${NTG_FREE} still exists after destroy"
 assert_elbv2_gone load-balancers "${LB_FREE}" "load balancer ${LB_FREE} still exists after destroy"
-assert_gone "backup vault ${VAULT} still exists after destroy" \
-  aws backup describe-backup-vault --backup-vault-name "${VAULT}" --region "${REGION}"
+VAULT_LISTED="$(vault_listed)" || { echo "[verify] FAIL: could not list backup vaults after destroy" >&2; exit 1; }
+if [ -n "${VAULT_LISTED}" ]; then
+  echo "[verify] FAIL: backup vault ${VAULT} still exists after destroy" >&2
+  exit 1
+fi
 assert_gone "subnet ${SUBNET_ID} still exists after destroy" \
   aws ec2 describe-subnets --subnet-ids "${SUBNET_ID}" --region "${REGION}"
 assert_gone "VPC ${VPC_ID} still exists after destroy" \

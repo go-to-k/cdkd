@@ -230,7 +230,10 @@ describe('every stateful type x {named, unnamed, renamed}', () => {
 
   it('--replace covers both sides', () => {
     expect(replaceFreesKeptName('AWS::RDS::DBInstance')).toBe(true);
-    expect(replaceFreesKeptName('AWS::ElastiCache::ReplicationGroup')).toBe(false);
+    // go-to-k/cdkd#8124 keyed the replication group on a measured name key.
+    expect(replaceFreesKeptName('AWS::ElastiCache::ReplicationGroup')).toBe(true);
+    // A stateful type left without a measured key still cannot be freed.
+    expect(replaceFreesKeptName('AWS::Timestream::Database')).toBe(false);
   });
 
   it('a measured kept-name row keeps its own sentence, not the declared-name arm', () => {
