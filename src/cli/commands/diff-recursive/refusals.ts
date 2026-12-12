@@ -324,7 +324,7 @@ export function topLevelRequiredBlockingReasons(
     reasons.push(
       `${displayIdent(logicalId)} (${displayIdent(change.resourceType)}): missing required ` +
         `${violation.missing.length === 1 ? 'property' : 'properties'} ` +
-        `${violation.missing.map(displayIdent).join(', ')}. CloudFormation refuses the same ` +
+        `${violation.missing.map((name) => displayIdent(name)).join(', ')}. CloudFormation refuses the same ` +
         `template, and cdkd deploy refuses it before any AWS call; declare the property.`
     );
   }
