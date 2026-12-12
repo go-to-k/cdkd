@@ -601,7 +601,7 @@ describe('IAM / Budgets / network connector thrown wraps keep the caller identit
 
       expect(failure.message).toBe(
         'Failed to update Lambda network connector Res: Lambda network connector Res update ' +
-          'failed: SubnetGone'
+          'failed: code:SubnetGone (AWS returned no message).'
       );
       expect(hasRedactedCause(failure)).toBe(false);
     });

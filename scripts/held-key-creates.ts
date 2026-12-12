@@ -377,89 +377,15 @@ export const CLOUD_CONTROL_MEASURED: ReadonlyArray<readonly [string, HeldKeyVerd
 ];
 
 /**
- * go-to-k/cdkd#8076: what a Cloud Control create of a parent-slot shaped type
- * does on a parent another record of the stack already holds a value in. The
- * population is every registry type with no SDK provider whose primary
- * identifier is COMPOSITE (`tests/fixtures/cfn-primary-identifiers.json`)
- * and whose name ends in `Association(s)` or `Attachment`: only a composite
- * identifier can name the value as well as the parent, so only there can a
- * replacement put a SECOND record, under a different identifier, on one
- * slot. A single-key identifier is #7372's same-id case (the delete's holder
- * check), and a minted one is never shared.
- *
- *   - `overwrites-slot` — the create replaces the parent's one value under a
- *                         new identifier; the type needs an entry in
- *                         `PARENT_SLOT_TYPES`
- *                         (`src/provisioning/cloud-control/parent-slot.ts`),
- *                         which checks the slot before the delete and in the
- *                         rollback's survivor probe.
- *   - `refuses`         — a create on an occupied parent is refused.
- *   - `member`          — the parent holds many; each record names its own.
- *   - `same-id`         — the identifier is the slot key alone, so two
- *                         records on one slot carry one identifier.
- *   - `minted-id`       — the identifier carries an AWS-minted id.
- *
- * Each row names its evidence: measured, documented (the service API
- * reference), or inferred (the identifier and the call's documented shape).
- * BOUND: the name filter decides the population; a slot type named otherwise
- * is not caught.
+ * go-to-k/cdkd#8076 / #8105: the Cloud Control parent-slot classification lives in
+ * `scripts/parent-slot-classification.ts`, re-exported here for the generator.
  */
-export type ParentSlotVerdict = 'overwrites-slot' | 'refuses' | 'member' | 'same-id' | 'minted-id';
-
-export const PARENT_SLOT_NAME = /(?:Association|Associations|Attachment)$/;
-
-export const CLOUD_CONTROL_SLOTS: Readonly<Record<string, readonly [ParentSlotVerdict, string]>> = {
-  'AWS::AppStream::ApplicationEntitlementAssociation': ['member', 'Id is the full tuple; each record names its own member (inferred)'],
-  'AWS::AppStream::ApplicationFleetAssociation': ['member', 'Id is the full tuple (fleet, application); many per fleet (inferred)'],
-  'AWS::AppStream::StackFleetAssociation': ['member', 'Id is the full tuple (fleet, stack); many stacks per fleet (inferred)'],
-  'AWS::AppStream::StackUserAssociation': ['member', 'Id is the full tuple (stack, user, auth type) (inferred)'],
-  'AWS::CleanRooms::ConfiguredTableAssociation': ['member', 'Id plus membership; many table associations per membership (inferred)'],
-  'AWS::CleanRooms::IdNamespaceAssociation': ['member', 'Id plus membership; many per membership (inferred)'],
-  'AWS::Cognito::UserPoolClientSessionConfigurationAttachment': ['same-id', 'Id is pool id plus client id (the slot key); settings update in place (inferred)'],
-  'AWS::Cognito::UserPoolRiskConfigurationAttachment': ['same-id', 'Id is pool id plus client id (slot key); config updates in place (inferred)'],
-  'AWS::Cognito::UserPoolUICustomizationAttachment': ['same-id', 'Id is pool id plus client id (slot key); CSS updates in place (inferred)'],
-  'AWS::Cognito::UserPoolUserToGroupAttachment': ['member', 'Id is (pool, group, user); a pool holds many memberships (inferred)'],
-  'AWS::Connect::DataLakeAssociation': ['member', 'Id is (instance, dataset, target account); many per instance (inferred)'],
-  'AWS::Connect::IntegrationAssociation': ['member', 'Id is (instance, type, integration ARN); many per instance (inferred)'],
-  'AWS::Deadline::QueueFleetAssociation': ['member', 'Id is (farm, fleet, queue); many per queue (inferred)'],
-  'AWS::Deadline::QueueLimitAssociation': ['member', 'Id is (farm, limit, queue); many per queue (inferred)'],
-  'AWS::DevOpsAgent::Association': ['minted-id', 'AssociationId minted within an agent space; many per space (inferred)'],
-  'AWS::EC2::ClientVpnTargetNetworkAssociation': ['minted-id', 'AssociationId minted; a second association for the same AZ/subnet refuses (DuplicateSubnet/limit) (inferred)'],
-  'AWS::EC2::EnclaveCertificateIamRoleAssociation': ['member', 'Id is (certificate ARN, role ARN); a cert holds many role associations (inferred)'],
-  'AWS::EC2::RouteServerAssociation': ['member', 'Id is (route server, VPC); the VPC key is part of the id (inferred)'],
-  'AWS::EC2::SecurityGroupVpcAssociation': ['member', 'Id is (group, VPC); a group associates with many VPCs (inferred)'],
-  'AWS::EC2::TransitGatewayMulticastDomainAssociation': ['member', 'Id is (domain, attachment, subnet); many subnets per domain (inferred)'],
-  'AWS::EC2::TransitGatewayPolicyTableAssociation': ['refuses', 'Analogue of the RT association: attachment holds one policy table; id includes both (not read from API doc) (inferred)'],
-  'AWS::EC2::TransitGatewayRouteTableAssociation': ['refuses', 'API doc: "You can associate only one route table with an attachment"; id is (RT, attachment) so second create is refused, error code not documented (documented)'],
-  'AWS::EC2::VPCDHCPOptionsAssociation': ['overwrites-slot', 'AssociateDhcpOptions replaces the one options set of the VPC; the delete of the old identifier puts the VPC on default (measured, #8076)'],
-  'AWS::EC2::VolumeAttachment': ['refuses', 'Id is (volume, instance); non-multi-attach volume in use is refused (VolumeInUse); instance holds many volumes (inferred)'],
-  'AWS::ECS::GatewayClusterAssociations': ['member', 'Id is (gateway, cluster) (inferred)'],
-  'AWS::GuardDuty::CustomDetectionRuleAssociation': ['minted-id', 'AssociationId minted within a rule (inferred)'],
-  'AWS::IoT::PolicyPrincipalAttachment': ['member', 'Id is (policy, principal); many principals per policy (inferred)'],
-  'AWS::IoT::ThingPrincipalAttachment': ['member', 'Id is (thing, principal); many principals per thing (inferred)'],
-  'AWS::LakeFormation::TagAssociation': ['member', 'Id is (resource, tags); a resource holds many LF-tags (inferred)'],
-  'AWS::NetworkManager::ContextStoreAssociation': ['member', 'Id is (context store, resource ARN) (inferred)'],
-  'AWS::NetworkManager::CoreNetworkPrefixListAssociation': ['member', 'Id is (core network, prefix list ARN) (inferred)'],
-  'AWS::NetworkManager::CustomerGatewayAssociation': ['same-id', 'Id is (global network, customer gateway ARN); DeviceId (the slot value) is not in the id (inferred)'],
-  'AWS::NetworkManager::LinkAssociation': ['member', 'Id is (global network, device, link) (inferred)'],
-  'AWS::Notifications::ChannelAssociation': ['member', 'Id is (channel ARN, configuration ARN); many per configuration (inferred)'],
-  'AWS::Notifications::ManagedNotificationAccountContactAssociation': ['member', 'Id is (configuration ARN, contact identifier) (inferred)'],
-  'AWS::Notifications::ManagedNotificationAdditionalChannelAssociation': ['member', 'Id is (channel ARN, configuration ARN) (inferred)'],
-  'AWS::Notifications::OrganizationalUnitAssociation': ['member', 'Id is (configuration ARN, OU id) (inferred)'],
-  'AWS::RAM::PermissionAssociation': ['member', 'Id is (share ARN, permission ARN); a share holds one permission per resource type but the permission is in the id (inferred)'],
-  'AWS::RAM::PrincipalAssociation': ['member', 'Id is (share ARN, principal) (inferred)'],
-  'AWS::RAM::ResourceAssociation': ['member', 'Id is (share ARN, resource ARN) (inferred)'],
-  'AWS::RAM::SourceAssociation': ['member', 'Id is (share ARN, source id) (inferred)'],
-  'AWS::ServiceCatalog::PortfolioPrincipalAssociation': ['member', 'Id is (portfolio, principal ARN) (inferred)'],
-  'AWS::ServiceCatalog::PortfolioProductAssociation': ['member', 'Id is (portfolio, product) (inferred)'],
-  'AWS::ServiceCatalog::ServiceActionAssociation': ['member', 'Id is (product, artifact, service action) (inferred)'],
-  'AWS::ServiceCatalog::TagOptionAssociation': ['member', 'Id is (tag option, resource) (inferred)'],
-  'AWS::ServiceCatalogAppRegistry::AttributeGroupAssociation': ['member', 'Id is (application ARN, attribute group ARN) (inferred)'],
-  'AWS::ServiceCatalogAppRegistry::ResourceAssociation': ['member', 'Id is (application ARN, resource ARN, type) (inferred)'],
-  'AWS::WAFv2::WebACLAssociation': ['overwrites-slot', 'AssociateWebACL replaces the one web ACL of the resource; a read of the old identifier still answers, its delete answers NotFound (measured, #8076)'],
-  'AWS::Wisdom::AssistantAssociation': ['minted-id', 'Id minted within an assistant (inferred)'],
-  'AWS::WorkspacesInstances::VolumeAssociation': ['member', 'Id is (instance, volume, device) (inferred)'],
-};
+export {
+  CLOUD_CONTROL_SLOTS,
+  CREATE_FAMILY_VERBS,
+  SERVICE_NAMESPACES,
+  type ParentSlotVerdict,
+} from './parent-slot-classification.ts';
 
 /**
  * go-to-k/cdkd#7433: what CloudFormation does when the key an `adopts-same-id`

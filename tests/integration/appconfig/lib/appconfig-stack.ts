@@ -88,11 +88,18 @@ export class AppConfigStack extends cdk.Stack {
     deployment.addDependency(version);
 
     const flagsType = process.env.CDKD_TEST_PROFILE_TYPE_CHANGE === 'true';
+    // go-to-k/cdkd#8079: `Type` removed from the template. CloudFormation
+    // updates the profile in place and AWS keeps the type.
+    const flagsTypeRemoved = process.env.CDKD_TEST_PROFILE_TYPE_REMOVED === 'true';
     const flagsProfile = new appconfig.CfnConfigurationProfile(this, 'FlagsProfile', {
       applicationId: app.ref,
       name: `${id}-flags-${flagsType ? 'ff' : 'free'}`,
       locationUri: 'hosted',
-      type: flagsType ? 'AWS.AppConfig.FeatureFlags' : 'AWS.Freeform',
+      type: flagsTypeRemoved
+        ? undefined
+        : flagsType
+          ? 'AWS.AppConfig.FeatureFlags'
+          : 'AWS.Freeform',
     });
     new ssm.CfnParameter(this, 'FlagsProfileIdParam', {
       name: `/${id}/flags-profile-id`,

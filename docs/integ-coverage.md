@@ -284,6 +284,7 @@ These resource types appear in integ fixtures but no SDK Provider is registered 
 - `AWS::ElastiCache::ParameterGroup`
 - `AWS::ElastiCache::ReplicationGroup`
 - `AWS::ElastiCache::ServerlessCache`
+- `AWS::ElasticLoadBalancing::LoadBalancer`
 - `AWS::ElasticLoadBalancingV2::ListenerRule`
 - `AWS::ElasticLoadBalancingV2::TrustStore`
 - `AWS::EventSchemas::Discoverer`

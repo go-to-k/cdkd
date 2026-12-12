@@ -754,7 +754,8 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-held-key-creates.ts --check',
         cache: false,
       },
-      // Re-captures tests/fixtures/cfn-primary-identifiers.json from AWS's
+      // Re-captures tests/fixtures/cfn-primary-identifiers.json (and, for #8105,
+      // cfn-create-handler-verbs.json) from AWS's
       // public schema bundle (network, no AWS identity). NOT in CI or
       // gen:all-matrices: the capture is the oracle the critic reads.
       'gen:ref-segment-identifiers': {
