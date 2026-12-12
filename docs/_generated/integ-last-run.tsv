@@ -129,7 +129,7 @@ custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc 
 custom-resource-noecho-nested	2026-12-04T19:47:19Z	PASS	1513	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-01T18:37:47Z	PASS	166	verify.sh	rc ok, orph clean, own bucket (#7532)
-custom-resource-provider	2026-12-11T16:01:37Z	PASS	296	verify.sh	rc ok, orph clean; #8070 4d060f5
+custom-resource-provider	2026-12-12T04:43:24Z	PASS	255	verify.sh	rc ok, orph clean, alone
 custom-resource-resolved-secret	2026-11-29T10:29:03Z	PASS	343	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -215,7 +215,7 @@ ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-08T18:05:51Z	PASS	491	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; rebased sha
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
 ecs-fargate	2026-12-09T19:44:25Z	PASS	456	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
-ecs-gateway-role-propagation	2026-12-12T02:52:30Z	PASS	100	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
+ecs-gateway-role-propagation	2026-12-12T04:43:24Z	PASS	95	verify.sh	rc ok, orph clean
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
 ecs-service-default-desired-count	2026-11-30T08:06:53Z	PASS	411	verify.sh	rc ok, orph clean
@@ -445,6 +445,7 @@ nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 
 noecho-named-producer	2026-11-29T12:42:58Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-parameter-masking	2026-12-07T17:49:27Z	PASS	1318	verify.sh	rc ok, orph clean, own bucket (#7847 review round 1)
 noecho-restapi-body-mac	2026-12-11T01:01:50Z	PASS	124	verify.sh	rc ok, orph clean; #8019 07f4601d5
+opaque-fresh-role	2026-12-12T04:43:24Z	PASS	95	verify.sh	rc ok, orph clean, fresh-role retry #8106
 opensearch-domain-getatt	2026-11-28T21:12:32Z	PASS	2010	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 orphan-getatt-takeover	2026-11-29T11:20:49Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
 orphan-resource	2026-11-29T12:45:19Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
