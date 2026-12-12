@@ -205,9 +205,10 @@ export async function updateUser(
       );
     const duration =
       newLoginProfile && maxSigninSessionDurationToSend(newLoginProfile, oldLoginProfile);
+    // `null` is a drift readback's "no profile", as absent.
     const passwordChanged =
-      newLoginProfile !== undefined &&
-      oldLoginProfile !== undefined &&
+      newLoginProfile != null &&
+      oldLoginProfile != null &&
       loginPasswordChanged(newLoginProfile, oldLoginProfile, changedProperties);
     if (newLoginProfile && !oldLoginProfile) {
       await this.iamClient.send(

@@ -47,6 +47,10 @@ cd "$(dirname "$0")"
 STACK="CdkdCcToSdkRerouteCommonTypes2Example"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+# RerouteUser's password resolves a secret dynamic reference (go-to-k/cdkd#8111),
+# so every state version this run writes is swept (issue #2096).
+. ../s3-versions.sh
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 # The resources under test, by the logical ids the stack fixes with
@@ -250,6 +254,9 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
+  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
+  # be the only record of what is still standing. The success path sweeps all.
+  s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   set -eu
 }
 trap cleanup EXIT
@@ -577,5 +584,7 @@ done
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-to-sdk-reroute-common-types-2 state teardown"
 
 echo "[verify] PASS -- cc-to-sdk-reroute-common-types-2 (physicalId parity observed on ${#SUBJECTS[@]} live resources)"
