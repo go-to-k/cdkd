@@ -8110,7 +8110,6 @@
         "budgets-action",
         "cc-api-fallback",
         "cc-getatt-readback",
-        "cc-model-dependent-deletes",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
         "cc-to-sdk-reroute-common-types",
@@ -8308,10 +8307,6 @@
         ],
         "cc-getatt-readback": [
           "l2"
-        ],
-        "cc-model-dependent-deletes": [
-          "l1",
-          "literal"
         ],
         "cc-protection-flip-eks": [
           "l2"
@@ -13918,7 +13913,6 @@
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::Init",
-    "AWS::CloudFormation::TypeActivation",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
     "AWS::CloudWatch::CompositeAlarm",
