@@ -8,7 +8,8 @@
  * Generated over the tree: every `src/` file that assigns `observedProperties`
  * must carry a decision below, so a NEW writer fails until someone decides
  * what it means for the key list; and `ccReadModelOmittedKeys` may be assigned only
- * in the own-write capture.
+ * in the own-write capture, or CARRIED by the rollback keep (go-to-k/cdkd#8184:
+ * the forward record's entry for the same kept value, never minted).
  */
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -78,9 +79,14 @@ describe('who writes the own-write key list (#8171)', () => {
     );
   });
 
-  it('lets only the own-write capture assign ccReadModelOmittedKeys', () => {
-    const writers = [...code].filter(([, t]) => WRITES_KEYS.test(t)).map(([f]) => f);
-    expect(writers).toEqual(['src/deployment/deploy-engine/observed-capture.ts']);
+  it('lets only the own-write capture assign ccReadModelOmittedKeys, and the rollback keep carry it', () => {
+    const writers = [...code].filter(([, t]) => WRITES_KEYS.test(t)).map(([f]) => f).sort();
+    expect(writers).toEqual([
+      'src/deployment/deploy-engine/observed-capture.ts',
+      // go-to-k/cdkd#8184: `withCarriedReadbackProof` copies the forward
+      // record's entry for a kept key holding the same value; it mints none.
+      'src/deployment/rollback-executor/replay-cc-removal-keep.ts',
+    ]);
   });
 
   it("drops the key list wherever a record drops a deleted copy's stale observed bag", () => {
