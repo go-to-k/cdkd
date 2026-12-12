@@ -85,9 +85,6 @@ export const MEASURED_STATEFUL_NAME_KEYS: Readonly<Record<string, MeasuredNameKe
       '2026-12-12 us-east-1: AlreadyExists "Cluster already exists with name: <name>" (EKS 409); ' +
       'a case-only variant created a second cluster (case-sensitive)',
   },
-  // The two domain types share one name space (an Elasticsearch create of an
-  // OpenSearch domain's name failed `AlreadyExists` too); a `Type` change
-  // between them still refuses, as `SHARED_NAME_SPACES` does not list them.
   // The identifier is stored lower-cased (Cloud Control reads it back as
   // `l8124arg...` for a create of `L8124aRg...`), and a create of the
   // lower-cased spelling collided too: a case-insensitive name space.
@@ -104,6 +101,9 @@ export const MEASURED_STATEFUL_NAME_KEYS: Readonly<Record<string, MeasuredNameKe
       '2026-12-12 us-east-1: AlreadyExists "Serverless Cache already exists"; the lower-cased ' +
       'spelling collided too (case-insensitive)',
   },
+  // The two domain types share one name space (an Elasticsearch create of an
+  // OpenSearch domain's name failed `AlreadyExists` too); a `Type` change
+  // between them still refuses, as `SHARED_NAME_SPACES` does not list them.
   'AWS::Elasticsearch::Domain': {
     property: 'DomainName',
     evidence:
@@ -160,8 +160,8 @@ export const MEASURED_STATEFUL_NAME_KEYS: Readonly<Record<string, MeasuredNameKe
     scope: 'NamespaceName',
     evidence:
       '2026-12-12 us-east-1: AlreadyExists "Cannot create the snapshot because a snapshot with ' +
-      'the same identifier <name> already exists."; the pattern refuses upper case (measured ' +
-      'within one namespace only, hence the scope)',
+      'the same identifier <name> already exists."; the pattern refuses upper case; measured ' +
+      'within one NamespaceName only, hence the scope',
   },
   'AWS::Rekognition::Collection': {
     property: 'CollectionId',

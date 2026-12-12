@@ -106,6 +106,10 @@ describe('every measured row matches its schema and cites its measurement', () =
         ? { name: [[row.property]] }
         : { name: [[row.property]], scope: [[row.scope]] }
     );
+    // A measurement made under one parent only keys the name under that parent:
+    // the evidence names the scope, and the row carries exactly it.
+    const within = /measured within one (\w+) only/.exec(row.evidence)?.[1];
+    expect(row.scope).toBe(within);
     // A scope is a create-only property of the type, or it places nothing.
     if (row.scope !== undefined) {
       expect(CREATE_ONLY[type]).toContainEqual([row.scope]);
@@ -125,8 +129,11 @@ describe('every measured row matches its schema and cites its measurement', () =
     );
   });
 
-  it('is never empty', () => {
+  it('is never empty, and the snapshot measured in one namespace stays scoped by it', () => {
     expect(rows.length).toBeGreaterThanOrEqual(18);
+    expect(MEASURED_STATEFUL_NAME_KEYS['AWS::RedshiftServerless::Snapshot']?.scope).toBe(
+      'NamespaceName'
+    );
   });
 });
 
