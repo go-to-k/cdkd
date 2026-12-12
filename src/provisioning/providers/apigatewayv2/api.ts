@@ -24,6 +24,11 @@ import {
 } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
   CreateContext,
@@ -44,6 +49,15 @@ import { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 import { createApiLatch, apisCreatedByThisProcess, ORPHAN_LIST_PAGE_SIZE } from './shared.js';
 
 // ─── AWS::ApiGatewayV2::Api ───────────────────────────────────────
+
+/**
+ * `ProtocolType` is fixed at creation; an API imported from `Body` /
+ * `BodyS3Location` without one is HTTP (go-to-k/cdkd#8092).
+ */
+export const APIGWV2_API_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  { key: 'ProtocolType', awsDefault: 'HTTP' },
+];
+
 /**
  * `createApi()`'s pre-flight: every check it makes on the bag before any AWS
  * call. It makes no call, so a destroy-then-create replacement runs it BEFORE
@@ -399,12 +413,52 @@ export async function updateApi(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
-  restoreFromAws = false
+  restoreFromAws = false,
+  /** The rollback revert's state-record bag (`UpdateContext.replayingState`). */
+  replayingState = false
 ): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting ProtocolType.
+  return warnImmutablesKeptOnRevert(
+    APIGWV2_API_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    { desiredFromAwsReadback: restoreFromAws, replayingState },
+    { resourceType, logicalId, logger: log },
+    () =>
+      updateApiInPlace.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        log,
+        restoreFromAws,
+        replayingState
+      )
+  );
+}
+
+async function updateApiInPlace(
+  this: ApiGatewayV2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  log: MaskedLogSinks,
+  restoreFromAws: boolean,
+  replayingState: boolean
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8092: a removed or newly declared ProtocolType moves it too.
+  // An API imported from `Body` / `BodyS3Location` without one is HTTP.
+  // On the `drift --revert` read-back (`restoreFromAws`) or a rollback
+  // revert's state record, an absent key can mean "not read back".
   if (
-    properties['ProtocolType'] !== undefined &&
-    previousProperties['ProtocolType'] !== undefined &&
-    properties['ProtocolType'] !== previousProperties['ProtocolType']
+    immutablePropertyChange(APIGWV2_API_IMMUTABLE_PROPERTIES[0]!, properties, previousProperties, {
+      desiredFromAwsReadback: restoreFromAws,
+      replayingState,
+    }) !== undefined
   ) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,

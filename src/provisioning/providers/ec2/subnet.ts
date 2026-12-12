@@ -14,6 +14,11 @@ import {
 } from '../../../utils/error-handler.js';
 import { coerceCfnBoolean, configBooleanRefusal, configStringRefusal } from '../../config-shape.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import { replayedSendWindow } from '../ambiguous-create.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type {
@@ -459,7 +464,52 @@ export async function createSubnet(
   }
 }
 
+/**
+ * The Subnet's create-only inputs as `update()` guards them (go-to-k/cdkd#8092):
+ * `SUBNET_CREATE_ONLY_SENT`, then `Ipv6Native` (AWS default `false`), LAST.
+ */
+export const SUBNET_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  ...SUBNET_CREATE_ONLY_SENT.map((key): ImmutableProperty => ({
+    key,
+    same: (a, b) => sameCreateOnlySent(key, a, b),
+  })),
+  {
+    key: 'Ipv6Native',
+    awsDefault: false,
+    same: (a, b) => coerceCfnBoolean(a) === coerceCfnBoolean(b),
+  },
+];
+
 export async function updateSubnet(
+  this: EC2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context?: UpdateContext
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting a create-only input.
+  return warnImmutablesKeptOnRevert(
+    SUBNET_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    context,
+    { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+    () =>
+      updateSubnetInPlace.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        context
+      )
+  );
+}
+
+async function updateSubnetInPlace(
   this: EC2Provider,
   logicalId: string,
   physicalId: string,
@@ -486,12 +536,13 @@ export async function updateSubnet(
     // change on them to replacement (hand rule in `replacement-rules.ts` +
     // the registry-schema createOnly fallback), but `cdkd drift --revert`
     // calls `update()` without that classification, so guard here too
-    // rather than silently no-op'ing. Compared only when both sides carry
-    // the key: neither pool id has a readback.
-    for (const createOnly of SUBNET_CREATE_ONLY_SENT) {
-      const next = properties[createOnly];
-      const prev = previousProperties[createOnly];
-      if (next !== undefined && prev !== undefined && !sameCreateOnlySent(createOnly, next, prev)) {
+    // rather than silently no-op'ing. A template-path REMOVAL or addition
+    // moves the key too (go-to-k/cdkd#8092); a state-borne bag compares only
+    // when both sides carry the key: neither pool id has a readback.
+    for (const spec of SUBNET_IMMUTABLE_PROPERTIES.slice(0, -1)) {
+      const createOnly = spec.key;
+      const moved = immutablePropertyChange(spec, properties, previousProperties, context);
+      if (moved !== undefined) {
         throw new ResourceUpdateNotSupportedError(
           resourceType,
           logicalId,
@@ -500,9 +551,17 @@ export async function updateSubnet(
       }
     }
     // go-to-k/cdkd#5632: compared as booleans, since CFn spells one either way.
+    // go-to-k/cdkd#8092: an absent key is AWS's default, `false`.
     const nextNative = coerceCfnBoolean(prepared['Ipv6Native']);
     const prevNative = coerceCfnBoolean(previousProperties['Ipv6Native']);
-    if (nextNative !== undefined && prevNative !== undefined && nextNative !== prevNative) {
+    if (
+      immutablePropertyChange(
+        SUBNET_IMMUTABLE_PROPERTIES[SUBNET_IMMUTABLE_PROPERTIES.length - 1]!,
+        { Ipv6Native: nextNative },
+        { Ipv6Native: prevNative },
+        context
+      ) !== undefined
+    ) {
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,

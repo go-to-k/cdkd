@@ -265,6 +265,20 @@ implementation. Three details are worth copying:
     "A list whose removals are the gap between the two sides is the
     exception" above, #3948): warning and reading it as empty would remove
     everything the record holds.
+    A guard on a property AWS fixes at creation compares through
+    `immutablePropertyChange` (`src/provisioning/immutable-property-guard.ts`,
+    issue [#8092](https://github.com/go-to-k/cdkd/issues/8092)), never
+    through `next !== undefined && prev !== undefined && next !== prev`. That
+    shape skips a REMOVAL or ADDITION, so `update()` would exit 0 while AWS
+    kept the created value and the record dropped it. On the template path an
+    absent side is compared like any value, normalised by the guard's
+    `awsDefault` where AWS documents one. On a replay or a read-back revert an
+    absent key can mean "not read back", so only two declared values are
+    compared; wrap `update()` in `warnImmutablesKeptOnRevert` so a
+    `drift --revert` baseline omitting a key AWS holds warns that it cannot be
+    reset (issue [#8115](https://github.com/go-to-k/cdkd/issues/8115)). Export the guard's table and add a row to
+    `tests/unit/provisioning/immutable-property-removal-guards.test.ts`; its
+    source scan refuses the old shape outside a reasoned allowlist.
     Separately, a create-only
     value such as `AWS::RDS::DBProxyTargetGroup` `TargetGroupName` or
     `AWS::Lambda::EventInvokeConfig` `Qualifier` keeps the warning on purpose,
@@ -1671,6 +1685,10 @@ on `--revert-failed`), records it and warns
 committed registry snapshots and requires every unmeasured row to be named
 in `scripts/cc-top-level-removal-unmeasured-baseline.txt`: a measurement
 drops its name, and a row a snapshot refresh adds fails until it is named.
+A removal the top-level required pre-flight decides (`top-level-required.ts`)
+is in neither this table nor the write-only ledger below: the deploy refuses
+it first, `cdkd diff` blocks on it, and a rollback revert keeps it as it keeps
+a refused row (#8100).
 
 **A write-only top-level removal has its own ledger (#8081).** The update
 strips write-only keys from the previous side (Cloud Control's read model

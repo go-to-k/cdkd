@@ -4,6 +4,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import type { ProgressEvent } from '@aws-sdk/client-cloudcontrol';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
+import type { UpdateLiveModel } from './update-live-read.js';
 import {
   switchLakeFormationOffServiceLinkedRole,
   type LakeFormationRoleSwitchInput,
@@ -44,20 +45,42 @@ import {
  * handler leaves its own partial writes; `cdkd rollback --revert-failed`
  * replays the template's side and so re-attaches them (measured).
  *
- * A policy attached to a listener only through `Listeners[].PolicyNames` is
- * never detached nor deleted here: the handler re-attaches only from a
- * policy's own ports, and `Listeners` is absent from a patch that does not
- * change it, so a detach would stay (a silent loss, e.g. an SSL negotiation
- * policy). Changing such a policy still fails as before (go-to-k/cdkd#8138).
+ * A policy attached to a listener only through `Listeners[].PolicyNames`
+ * (go-to-k/cdkd#8138). The handler's last step sets each listener's policies
+ * from its desired model's `Listeners[].PolicyNames`, and a patch that does
+ * not change `Listeners` leaves that list as the model read when Cloud Control
+ * applies it (measured, CloudTrail). So a listed policy the handler re-creates
+ * (an SSL negotiation policy whose attributes change) is detached by the
+ * handler and re-attached from the live list, and is left alone here; a
+ * listed stickiness policy this step deletes is detached from the listener
+ * first, and nothing would re-attach it. {@link prepareClassicElbUpdate}
+ * therefore re-attaches, once the update succeeds, every desired listener
+ * whose live list lacks a name the template attaches there. A patch carrying
+ * `Listeners` instead is no way out: on a `Listeners` change the handler
+ * deletes and re-creates every listener (measured).
+ *
+ * The default SSL policy (go-to-k/cdkd#8138). A listener on HTTPS or SSL
+ * always has one SSL negotiation policy: Elastic Load Balancing creates
+ * `ELBSecurityPolicy-2016-08` (today's default) with the listener, and
+ * re-attaches it whenever the listener's list is set empty (measured). Cloud
+ * Control's read model lists it in `Policies`, so a patch replacing `Policies`
+ * with the template's had the handler delete it; the handler empties the
+ * listener first, which re-attached it, and the delete was refused (409, the
+ * update fails and leaves the listener on the default, measured on main).
+ * CloudFormation never deletes it: its handler compares the previous template,
+ * which never declared it. {@link keepUndeclaredLivePolicies} keeps every live
+ * `Policies` entry neither side of the update declares out of the handler's
+ * delete set the same way.
  *
  * A cookie-stickiness policy declared in `Policies` (`LBCookieStickinessPolicyType`,
  * `AppCookieStickinessPolicyType`) is one the handler never deletes: its read
  * model lists it under `LBCookieStickinessPolicy` / `AppCookieStickinessPolicy`,
  * not `Policies` (measured). Removed or renamed, it stayed behind; with changed
  * `Attributes` the handler's create refused it ("Policy Name [st] already
- * exists", 400; measured). This step deletes such a policy after detaching it,
- * so the handler creates the changed one afresh and attaches it from
- * `LoadBalancerPorts` (measured on a rename).
+ * exists", 400; measured, also when a listener lists it). This step deletes
+ * such a policy after detaching it, so the handler creates the changed one
+ * afresh and attaches it from `LoadBalancerPorts` (measured on a rename), or
+ * the re-attach does from `Listeners[].PolicyNames`.
  *
  * The plan is decided against the LIVE attachments, so `drift --revert`
  * (whose previous side is the read model) and the rollback replay (whose
@@ -251,12 +274,10 @@ export function stickinessPoliciesToDelete(
   const after = declaredPolicies(desired);
   const changed = changedPolicies(before, after);
   const stillNamed = managedNames(desired);
-  const listed = new Set([...listenerPolicyNames(desired).values()].flatMap((set) => [...set]));
   const out: string[] = [];
   for (const [name, policy] of before) {
     if (!STICKINESS_TYPES.has(String(policy['PolicyType']))) continue;
-    // Attached through `Listeners[].PolicyNames`: nothing would re-attach it.
-    if (listed.has(name)) continue;
+    // A listener listing it gets it back after the update (go-to-k/cdkd#8138).
     if (!(live.stickiness?.has(name) ?? false)) continue;
     if (changed.has(name) || !stillNamed.has(name)) out.push(name);
   }
@@ -303,7 +324,8 @@ export function recreatedPolicies(
  * (`stickinessPoliciesToDelete`).
  *
  * A listener attachment the desired side lists in `Listeners[].PolicyNames`
- * is always kept (see the module comment).
+ * is kept unless this step deletes the policy; the re-attach after the update
+ * puts it back (see the module comment).
  *
  * `desiredFromAwsReadback` (`cdkd drift --revert`): the previous side is the
  * read model, and the desired side is the record's baseline, usually the read
@@ -330,26 +352,175 @@ export function planClassicElbDetaches(
   const recreated = recreatedPolicies(previous, desired, { portedOnly: readback });
   const named = listenerPolicyNames(desired);
   const deleted = new Set(stickinessPoliciesToDelete(previous, desired, live, options));
+  // A `Listeners` change: the handler deletes and re-creates every listener
+  // from the desired lists, so a listener holds nothing it would trip on.
+  // Detaching there emptied an HTTPS listener, whose default SSL policy the
+  // handler then deleted while attached (409, measured; go-to-k/cdkd#8138).
+  const listenersRecreated = !sameCanonical(previous['Listeners'], desired['Listeners']);
   const plan: ClassicElbDetach[] = [];
   for (const kind of ['backend', 'listener'] as const) {
     for (const [port, attached] of live[kind]) {
       const keep: string[] = [];
       const drop: string[] = [];
       for (const name of attached) {
+        // A listed name stays unless this step deletes it: the handler
+        // detaches and re-attaches the ones it re-creates (go-to-k/cdkd#8138).
+        const listed = kind === 'listener' && (named.get(port)?.has(name) ?? false);
         const dropped =
           managed.has(name) &&
-          !(kind === 'listener' && (named.get(port)?.has(name) ?? false)) &&
           (deleted.has(name) ||
-            recreated.has(name) ||
-            (kind === 'backend' && readback
-              ? !after.has(name)
-              : !(wanted[kind].get(port)?.has(name) ?? false)));
+            (!listed &&
+              !(kind === 'listener' && listenersRecreated) &&
+              (recreated.has(name) ||
+                (kind === 'backend' && readback
+                  ? !after.has(name)
+                  : !(wanted[kind].get(port)?.has(name) ?? false)))));
         (dropped ? drop : keep).push(name);
       }
       if (drop.length > 0) plan.push({ kind, port, keep, drop });
     }
   }
   return plan;
+}
+
+/**
+ * The listener re-attaches to make once the update succeeded
+ * (go-to-k/cdkd#8138): each desired listener, live on the load balancer,
+ * whose live list lacks a name the desired side attaches there
+ * (`Listeners[].PolicyNames` or a policy's `LoadBalancerPorts`), set to the
+ * desired names, as the handler sets a listener CloudFormation updates. A
+ * listener the desired side attaches nothing to is left alone: an HTTPS
+ * listener's default SSL policy, which Elastic Load Balancing attaches, stays.
+ */
+export function planListenerReattaches(
+  desired: Bag,
+  live: ClassicElbAttachments
+): { port: string; policyNames: string[] }[] {
+  const out: { port: string; policyNames: string[] }[] = [];
+  for (const [port, names] of desiredAttachments(desired).listener) {
+    const attached = live.listener.get(port);
+    if (attached === undefined) continue;
+    if ([...names].every((name) => attached.includes(name))) continue;
+    out.push({ port, policyNames: [...names] });
+  }
+  return out;
+}
+
+type PatchOp = { op: string; path: string; value?: unknown };
+
+/**
+ * The default SSL policy Elastic Load Balancing creates with an HTTPS
+ * listener: an SSL negotiation policy named after the reference policy it
+ * holds (`ELBSecurityPolicy-2016-08` referencing itself, measured).
+ */
+function isDefaultSslPolicy(entry: unknown): boolean {
+  if (!isObject(entry) || entry['PolicyType'] !== 'SSLNegotiationPolicyType') return false;
+  return arrayOf(entry['Attributes']).some(
+    (attribute) =>
+      isObject(attribute) &&
+      attribute['Name'] === 'Reference-Security-Policy' &&
+      attribute['Value'] === entry['PolicyName']
+  );
+}
+
+/**
+ * The patch with the live `Policies` entries the handler must not delete
+ * (go-to-k/cdkd#8138), or `undefined` when it needs no change. The entries are
+ * sent exactly as the read model spells them, so the handler finds them
+ * unchanged.
+ *
+ * - A patch carrying `Policies`: every live entry neither side declares is
+ *   added to it. Cloud Control applies the patch to its read model and the
+ *   handler deletes every read-model entry the result lacks; CloudFormation's
+ *   handler compares the previous template instead, so it never deletes a
+ *   policy no template declared: the default SSL policy Elastic Load
+ *   Balancing created with an HTTPS listener (see the module comment), or one
+ *   attached out of band. On a `drift --revert` (`readback`), whose previous
+ *   side is the read model itself, only the default SSL policy the desired
+ *   side lacks (a record whose baseline is the template): a revert deletes an
+ *   out-of-band policy (#8080).
+ * - A patch without `Policies`, whatever it changes: the live `Policies`,
+ *   whole. Measured, without it the handler deleted the read model's
+ *   policies: on a `Listeners` change an attached backend proxy-protocol
+ *   policy (409), the default SSL policy (409), and, on a `drift --revert` of
+ *   listener drift, the declared SSL policy before that 409; on a
+ *   `LBCookieStickinessPolicy` change or a `HealthCheck` change alone, an
+ *   attached backend policy (409).
+ * - A patch carrying `LBCookieStickinessPolicy` / `AppCookieStickinessPolicy`:
+ *   the read model lists every stickiness policy there, the ones declared in
+ *   `Policies` included, and the handler deleted one the patched key lacked
+ *   (a listed `stl` while the template changed only another cookie policy:
+ *   409, measured). Every live entry neither side declares under that key is
+ *   added to it; on a `drift --revert`, only the ones the desired side
+ *   declares in `Policies`.
+ */
+export function keepUndeclaredLivePolicies(
+  patch: readonly PatchOp[],
+  previous: Bag,
+  desired: Bag,
+  liveModel: Bag,
+  options: { readback?: boolean } = {}
+): { patch: PatchOp[]; kept: string[] } | undefined {
+  const out = [...patch];
+  const kept: string[] = [];
+  const named = (entries: unknown[]) => entries.map((entry) => policyName(entry)!);
+  const live = arrayOf(liveModel['Policies']).filter((entry) => policyName(entry) !== undefined);
+  const index = out.findIndex((op) => op.path === '/Policies');
+  if (index === -1) {
+    if (live.length > 0) {
+      out.push({ op: 'add', path: '/Policies', value: live });
+      kept.push(...named(live));
+    }
+  } else {
+    const declared = new Set([
+      ...declaredPolicies(previous).keys(),
+      ...declaredPolicies(desired).keys(),
+    ]);
+    const keep = live.filter((entry) =>
+      options.readback === true
+        ? !declaredPolicies(desired).has(policyName(entry)!) && isDefaultSslPolicy(entry)
+        : !declared.has(policyName(entry)!)
+    );
+    if (keep.length > 0) {
+      out[index] = withEntries(out[index]!, '/Policies', keep);
+      kept.push(...named(keep));
+    }
+  }
+  // The stickiness properties: the read model lists every stickiness policy
+  // there, those declared in `Policies` included, and the handler deleted one
+  // the patched key lacked (409 on an attached one, measured).
+  for (const key of STICKINESS_KEYS) {
+    const at = out.findIndex((op) => op.path === `/${key}`);
+    if (at === -1) continue;
+    const declaredHere = new Set([...namesIn(previous[key]), ...namesIn(desired[key])]);
+    const inPolicies = new Set(declaredPolicies(desired).keys());
+    const keep = arrayOf(liveModel[key]).filter((entry) => {
+      const name = policyName(entry);
+      if (name === undefined || namesIn(desired[key]).has(name)) return false;
+      return options.readback === true ? inPolicies.has(name) : !declaredHere.has(name);
+    });
+    if (keep.length > 0) {
+      out[at] = withEntries(out[at]!, `/${key}`, keep);
+      kept.push(...named(keep));
+    }
+  }
+  return kept.length === 0 ? undefined : { patch: out, kept };
+}
+
+const STICKINESS_KEYS = ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] as const;
+
+function namesIn(value: unknown): Set<string> {
+  const out = new Set<string>();
+  for (const entry of arrayOf(value)) {
+    const name = policyName(entry);
+    if (name !== undefined) out.add(name);
+  }
+  return out;
+}
+
+/** The op as an `add` of its value plus `entries` (a `remove` becomes an add of them alone). */
+function withEntries(op: PatchOp, path: string, entries: unknown[]): PatchOp {
+  return { op: 'add', path, value: [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...entries] };
 }
 
 /** The ELB calls this step makes, behind a seam the tests replace. */
@@ -460,32 +631,98 @@ export interface ClassicElbDetachInput {
   /** `UpdateContext.desiredFromAwsReadback`: the desired side is the read model. */
   desiredFromAwsReadback?: boolean | undefined;
   log: IdLogSink;
+  /**
+   * The patch about to be sent, rewritten in place to keep the live
+   * `Policies` entries no template declares (go-to-k/cdkd#8138). Absent: no
+   * rewrite.
+   */
+  patch?: PatchOp[] | undefined;
+  /** The update's shared live model read (`update-live-read.ts`). */
+  live?: UpdateLiveModel | undefined;
+}
+
+/** What {@link prepareClassicElbUpdate} leaves for after the update. */
+export interface ClassicElbUpdateFinish {
+  /** The detaches made before the update. */
+  plan: ClassicElbDetach[];
+  /** Re-attach the desired listener policies; call once the update succeeded. */
+  reattach(): Promise<void>;
+  destroy(): void;
 }
 
 /**
- * Detach, before the Cloud Control update, every attachment the update drops
- * (see the module comment). Makes no call for another type, nor when no
- * policy-bearing key changed. Returns the detaches made.
+ * Before the Cloud Control update: detach every attachment the update drops,
+ * delete the stickiness policies the handler cannot, and keep the live
+ * `Policies` entries no template declares in the patch (see the module
+ * comment). Makes no call for another type, nor when no policy-bearing key
+ * changed (`undefined`). The caller runs `reattach` after a successful update
+ * and `destroy` in every case.
  */
-export async function detachDroppedClassicElbPolicies(
+export async function prepareClassicElbUpdate(
   provider: { cloudControlClient: { config: { region: () => Promise<string | undefined> } } },
   input: ClassicElbDetachInput,
   buildClient: (
     regionOf: () => Promise<string | undefined>
   ) => Promise<ClassicElbPolicyClient> = buildClassicElbPolicyClient
-): Promise<ClassicElbDetach[]> {
+): Promise<ClassicElbUpdateFinish | undefined> {
   const { logicalId, physicalId, resourceType, properties, previousProperties, log } = input;
-  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return [];
-  if (!touchesPolicies(previousProperties, properties)) return [];
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
+  const { patch, live: liveModel } = input;
+  const purpose =
+    'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)';
+  // Every update of this type: a patch without `Policies` had the handler
+  // delete the read model's policies, whatever else it changed (a
+  // `HealthCheck` alone included; measured, see keepUndeclaredLivePolicies).
+  const keepLive = async (wrote: boolean): Promise<void> => {
+    if (patch === undefined || liveModel === undefined || patch.length === 0) return;
+    // The model Cloud Control reads next: after this step's writes (an
+    // emptied HTTPS listener gets the default SSL policy, created if absent).
+    if (wrote) liveModel.invalidate();
+    const model = await liveModel.readRequired(purpose);
+    const rewritten =
+      model === undefined
+        ? undefined
+        : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
+            readback: input.desiredFromAwsReadback === true,
+          });
+    if (rewritten === undefined) return;
+    log.info(
+      `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's patch, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
+    );
+    patch.splice(0, patch.length, ...rewritten.patch);
+  };
+  // A still-throttled read refuses the update before any write below.
+  if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
+    await liveModel.readRequired(purpose);
+  }
+  if (!touchesPolicies(previousProperties, properties)) {
+    await keepLive(false);
+    return undefined;
+  }
   const client = await buildClient(() => provider.cloudControlClient.config.region());
+  const finish: ClassicElbUpdateFinish = {
+    plan: [],
+    async reattach() {
+      const after = await client.describe(physicalId);
+      if (after === undefined) return;
+      for (const step of planListenerReattaches(properties, after)) {
+        log.info(
+          `${logicalId}: re-attaching Classic ELB ${step.policyNames.length === 1 ? 'policy' : 'policies'} ${step.policyNames.join(', ')} to listener port ${step.port} after the update (go-to-k/cdkd#8138)`
+        );
+        await client.setListener(physicalId, step.port, step.policyNames);
+      }
+    },
+    destroy() {
+      client.destroy();
+    },
+  };
   try {
     const live = await client.describe(physicalId);
     // A load balancer already gone: the update reports that itself.
-    if (live === undefined) return [];
-    const plan = planClassicElbDetaches(previousProperties, properties, live, {
-      desiredFromAwsReadback: input.desiredFromAwsReadback,
-    });
-    for (const step of plan) {
+    if (live === undefined) return finish;
+    const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
+    finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
+    for (const step of finish.plan) {
       const where = step.kind === 'backend' ? 'backend port' : 'listener port';
       log.info(
         `${logicalId}: detaching Classic ELB ${step.drop.length === 1 ? 'policy' : 'policies'} ${step.drop.join(', ')} from ${where} ${step.port} before the update (go-to-k/cdkd#8080)`
@@ -493,31 +730,48 @@ export async function detachDroppedClassicElbPolicies(
       if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
       else await client.setListener(physicalId, step.port, step.keep);
     }
-    for (const name of stickinessPoliciesToDelete(previousProperties, properties, live, {
-      desiredFromAwsReadback: input.desiredFromAwsReadback,
-    })) {
+    const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
+    for (const name of deleted) {
       log.info(
         `${logicalId}: deleting Classic ELB stickiness policy ${name}, which the update drops or changes, before the update (go-to-k/cdkd#8080)`
       );
       await client.deletePolicy(physicalId, name);
     }
-    return plan;
-  } finally {
+    await keepLive(finish.plan.length > 0 || deleted.length > 0);
+    return finish;
+  } catch (error) {
     client.destroy();
+    throw error;
   }
 }
 
 /**
- * The type-specific steps `update()` runs just before it sends the Cloud
- * Control update, in order: this module's detach (go-to-k/cdkd#8080), then the
+ * The type-specific steps around `update()`'s Cloud Control send, in order:
+ * this module's detach and patch rewrite (go-to-k/cdkd#8080, #8138), then the
  * Lake Formation re-registration (go-to-k/cdkd#7121), whose create's event,
- * when it ran, takes the update's place. One call site keeps `update.ts`
- * within its size cap.
+ * when it ran, takes the update's place; otherwise `send`. Once it succeeded,
+ * the Classic ELB listener re-attach (go-to-k/cdkd#8138). A failed update
+ * re-attaches nothing: the handler's partial writes stay, as before, and
+ * `cdkd rollback --revert-failed` replays the previous side through these same
+ * steps. One call site keeps `update.ts` within its size cap.
  */
-export async function runPreUpdateSteps(
+export async function runUpdateSteps(
   provider: CloudControlProvider,
-  input: LakeFormationRoleSwitchInput & { desiredFromAwsReadback?: boolean | undefined }
+  input: LakeFormationRoleSwitchInput & {
+    desiredFromAwsReadback?: boolean | undefined;
+    patch?: PatchOp[] | undefined;
+    live?: UpdateLiveModel | undefined;
+  },
+  send: () => Promise<ProgressEvent | undefined>,
+  buildClient?: (regionOf: () => Promise<string | undefined>) => Promise<ClassicElbPolicyClient>
 ): Promise<ProgressEvent | undefined> {
-  await detachDroppedClassicElbPolicies(provider, input);
-  return switchLakeFormationOffServiceLinkedRole(provider, input);
+  const elb = await prepareClassicElbUpdate(provider, input, buildClient);
+  try {
+    const event =
+      (await switchLakeFormationOffServiceLinkedRole(provider, input)) ?? (await send());
+    await elb?.reattach();
+    return event;
+  } finally {
+    elb?.destroy();
+  }
 }

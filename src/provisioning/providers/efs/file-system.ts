@@ -36,6 +36,19 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import { waitForBackupPolicySettled } from './settle-waits.js';
+import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
+
+/**
+ * The FileSystem properties `UpdateFileSystem` cannot change, with the value
+ * AWS holds when none is sent (`Encrypted` false, `PerformanceMode`
+ * `generalPurpose`, per the EFS CreateFileSystem reference).
+ */
+export const EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  { key: 'Encrypted', awsDefault: false, same: (a, b) => String(a) === String(b) },
+  { key: 'KmsKeyId' },
+  { key: 'PerformanceMode', awsDefault: 'generalPurpose' },
+  { key: 'AvailabilityZoneName' },
+];
 
 export async function updateFileSystem(
   this: EFSProvider,
@@ -52,16 +65,17 @@ export async function updateFileSystem(
   // layer should have routed this through DELETE+CREATE — if we reach
   // here with an Encrypted / KmsKeyId / PerformanceMode / AvailabilityZoneName
   // change, refuse to silently apply a partial update.
-  const immutableKeys = [
-    'Encrypted',
-    'KmsKeyId',
-    'PerformanceMode',
-    'AvailabilityZoneName',
-  ] as const;
-  for (const key of immutableKeys) {
-    const next = properties[key];
-    const prev = previousProperties[key];
-    if (next !== undefined && prev !== undefined && JSON.stringify(next) !== JSON.stringify(prev)) {
+  // A REMOVED or newly declared key moves it too (go-to-k/cdkd#8092), unless
+  // the other side holds the value AWS uses when none is sent.
+  for (const spec of EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES) {
+    const { key } = spec;
+    const moved = immutablePropertyChange(
+      spec,
+      properties,
+      previousProperties,
+      stateBorneDesired ? { replayingState: true } : undefined
+    );
+    if (moved !== undefined) {
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,

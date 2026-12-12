@@ -11,7 +11,8 @@
  *   member included), minus the top-level create-only and read-only ones.
  * - Every row is a write-only delete parameter, a measured row of
  *   `CC_WRITE_ONLY_REMOVALS` or of #8040's `CC_TOP_LEVEL_REMOVALS` (which then
- *   decides it), or named in {@link BASELINE_FILE} (refused,
+ *   decides it), a removal the top-level required pre-flight decides
+ *   (go-to-k/cdkd#8100), or named in {@link BASELINE_FILE} (refused,
  *   unmeasured), and nothing else is named there. A write-only property a
  *   snapshot refresh adds fails, naming the exact `<Type>.<Property>`, until
  *   it is decided.
@@ -32,7 +33,10 @@ import {
   renderCcWriteOnlyRemovalRefusal,
   swapKeyDeclared,
 } from '../../../src/provisioning/cc-write-only-removals.js';
-import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  topLevelRequiredDecides,
+} from '../../../src/provisioning/cc-top-level-removals.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -115,11 +119,12 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       const [type, property] = split(key);
       const decision = decideCcWriteOnlyRemoval(type, property);
       const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
-      const byTopLevelLedger = row !== undefined && row.verdict !== 'reset';
-      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(!byTopLevelLedger);
+      const byOtherLedger =
+        (row !== undefined && row.verdict !== 'reset') || topLevelRequiredDecides(type, property);
+      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(!byOtherLedger);
       const measured = CC_WRITE_ONLY_REMOVALS.get(type)?.[property] !== undefined;
       if (decision.refused && !measured) refusedUnmeasured.add(key);
-      else if (!decision.refused && decision.why === 'not-owned' && !byTopLevelLedger) {
+      else if (!decision.refused && decision.why === 'not-owned' && !byOtherLedger) {
         undecided.push(key);
       }
     }
@@ -134,7 +139,8 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toEqual([]);
     expect(stale, `${BASELINE_FILE} names rows that are decided otherwise or gone:`).toEqual([]);
     // Most rows are refused; a few are delete parameters or measured.
-    expect(refusedUnmeasured.size).toBeGreaterThanOrEqual(500);
+    // 499 on 2026-12-12, after the top-level required pre-flight took 31 (#8100).
+    expect(refusedUnmeasured.size).toBeGreaterThanOrEqual(450);
     expect(population.length - refusedUnmeasured.size).toBeGreaterThanOrEqual(15);
   });
 
@@ -171,6 +177,23 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       // A `reset` row rests on a `remove` cdkd never sends for a write-only key: moved here.
       expect(verdict).not.toBe('reset');
       expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(false);
+    }
+  });
+
+  it('leaves a required row the top-level pre-flight decides to it, never to a ledger (#8100)', () => {
+    const decided = population.filter((key) => topLevelRequiredDecides(...split(key)));
+    // The two write-only rows #8040 had recorded as required, now folded.
+    expect(decided).toEqual(
+      expect.arrayContaining([
+        'AWS::EC2::LaunchTemplate.LaunchTemplateData',
+        'AWS::ElasticLoadBalancingV2::ListenerRule.Actions',
+      ])
+    );
+    for (const key of decided) {
+      const [type, property] = split(key);
+      expect(ccWriteOnlyRemovalLedgerOwns(type, property), key).toBe(false);
+      expect(CC_TOP_LEVEL_REMOVALS.get(type)?.[property], key).toBeUndefined();
+      expect(refusedByFinder(type, property, true), key).toBe(false);
     }
   });
 

@@ -63,7 +63,22 @@ import {
   requiresParameter,
 } from './ssm-document/shape.js';
 
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../immutable-property-guard.js';
+
 const RESOURCE_TYPE = 'AWS::SSM::Document';
+
+/**
+ * The document properties AWS fixes at creation (go-to-k/cdkd#8092). A
+ * document created without a `DocumentType` is a `Command` document.
+ */
+export const SSM_DOCUMENT_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  { key: 'Name' },
+  { key: 'DocumentType', awsDefault: 'Command' },
+];
 
 /** A document name as CreateDocument takes one (the schema's `Name` pattern). */
 const DOCUMENT_NAME = /^[a-zA-Z0-9_\-.]{3,128}$/;
@@ -495,6 +510,33 @@ export class SSMDocumentProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
+    // go-to-k/cdkd#8115: a drift --revert baseline omitting Name / DocumentType.
+    return warnImmutablesKeptOnRevert(
+      SSM_DOCUMENT_IMMUTABLE_PROPERTIES,
+      properties,
+      previousProperties,
+      context,
+      { resourceType, logicalId, logger: this.logger, maskSecrets: context?.maskSecrets },
+      () =>
+        this.updateDocument(
+          logicalId,
+          physicalId,
+          resourceType,
+          properties,
+          previousProperties,
+          context
+        )
+    );
+  }
+
+  private async updateDocument(
+    logicalId: string,
+    physicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
+    context?: UpdateContext
+  ): Promise<ResourceUpdateResult> {
     // The physical id is the document NAME: a client in another region than
     // the state record would update a same-named document cdkd does not
     // manage (go-to-k/cdkd#2613). Refused before any call.
@@ -520,9 +562,16 @@ export class SSMDocumentProvider implements ResourceProvider {
 
     // Name and DocumentType are create-only: the diff replaces the document
     // on their change, so one reaching here is a caller's mistake.
-    const createOnly = ['Name', 'DocumentType'].filter(
-      (key) => properties[key] !== undefined && changed(key)
-    );
+    // A REMOVED one moves too on the template path (go-to-k/cdkd#8092): a
+    // generated name is another document, and a removed DocumentType is
+    // `Command`. A state-borne bag may simply not carry the key.
+    // Two declared values go through `changed` (a secret-fed name is no
+    // change); one absent side goes through the shared guard.
+    const createOnly = SSM_DOCUMENT_IMMUTABLE_PROPERTIES.filter((spec) =>
+      properties[spec.key] !== undefined && previousProperties[spec.key] !== undefined
+        ? changed(spec.key)
+        : immutablePropertyChange(spec, properties, previousProperties, context) !== undefined
+    ).map((spec) => spec.key);
     const newVersion = isNewVersionUpdate(properties);
     const versionChanges = (newVersion ? NEW_VERSION_PROPERTIES : REPLACE_METHOD_PROPERTIES).filter(
       changed

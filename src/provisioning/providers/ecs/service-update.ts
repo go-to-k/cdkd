@@ -21,6 +21,11 @@ import { markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
+import {
+  immutablePropertyChange,
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { readConfigString } from '../../config-shape.js';
 import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
@@ -33,7 +38,57 @@ import {
   capacityProviderStrategyChanged,
 } from './shared.js';
 
+/**
+ * The service properties fixed at creation whose removal moves them
+ * (go-to-k/cdkd#8092). `LaunchType` is not here: a removal keeps the live
+ * value, as CloudFormation does (see its arm below).
+ */
+export const ECS_SERVICE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  { key: 'ServiceName' },
+];
+
 export async function updateService(
+  this: ECSProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  log: MaskedLogSinks,
+  /** `cdkd drift --revert` (`UpdateContext.desiredFromAwsReadback`). */
+  desiredFromAwsReadback: boolean,
+  /** The rollback executor's revert arms (`UpdateContext.replayingState`). */
+  replayingState: boolean,
+  /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
+  restoredObservedProperties?: Readonly<Record<string, unknown>>,
+  /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
+  referents?: ServiceRemovedReferents
+): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting ServiceName.
+  return warnImmutablesKeptOnRevert(
+    ECS_SERVICE_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    { replayingState, desiredFromAwsReadback },
+    { resourceType, logicalId, logger: log },
+    () =>
+      updateServiceInPlace.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        log,
+        desiredFromAwsReadback,
+        replayingState,
+        restoredObservedProperties,
+        referents
+      )
+  );
+}
+
+async function updateServiceInPlace(
   this: ECSProvider,
   logicalId: string,
   physicalId: string,
@@ -78,17 +133,25 @@ export async function updateService(
   // (go-to-k/cdkd#4263).
   const newServiceName = properties['ServiceName'] as string | undefined;
   const oldServiceName = previousProperties['ServiceName'] as string | undefined;
+  // go-to-k/cdkd#8092: a REMOVED or newly declared ServiceName moves it too
+  // (a generated name is another service); only a change between two
+  // declared names consults the secret reference.
+  const serviceNameMove = immutablePropertyChange(
+    ECS_SERVICE_IMMUTABLE_PROPERTIES[0]!,
+    properties,
+    previousProperties,
+    { replayingState, desiredFromAwsReadback }
+  );
   if (
-    newServiceName &&
-    oldServiceName &&
-    newServiceName !== oldServiceName &&
-    !(await unchangedBehindSecretReference({
-      resourceType,
-      key: 'ServiceName',
-      desired: newServiceName,
-      previous: oldServiceName,
-      physicalName: recordedServiceNames(physicalId).service,
-    }))
+    serviceNameMove !== undefined &&
+    (serviceNameMove !== 'change' ||
+      !(await unchangedBehindSecretReference({
+        resourceType,
+        key: 'ServiceName',
+        desired: newServiceName,
+        previous: oldServiceName,
+        physicalName: recordedServiceNames(physicalId).service,
+      })))
   ) {
     throw new ProvisioningError(
       `Cannot update ServiceName for ECS service ${logicalId} (immutable property, requires replacement)`,
