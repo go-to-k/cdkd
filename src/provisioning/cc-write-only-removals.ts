@@ -28,6 +28,12 @@
  *
  * A measured row may also be a refusal with its own cause and next step.
  *
+ * Nor is a SUPERSEDED removal refused (go-to-k/cdkd#8196): one whose
+ * alternative sibling (`Body` / `BodyS3Location`, see
+ * `cc-write-only-alternatives.ts`) the same update declares with a new value,
+ * which carries the whole new definition to the handler. A bare removal
+ * still is.
+ *
  * Which properties are write-only comes from cdkd's committed registry
  * snapshot (`write-only-snapshot.generated.ts`), the plan having no
  * DescribeType answer; whether the update goes through Cloud Control comes
@@ -49,6 +55,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { coerceCfnBoolean } from './config-shape.js';
+import { supersedingAlternative } from './cc-write-only-alternatives.js';
 import {
   ccReadbackOmittedRemovalText,
   decideCcReadbackOmittedRemoval,
@@ -269,6 +276,19 @@ function siblingDeclared(sibling: string, change: ResourceChange, record: Resour
 }
 
 /**
+ * Whether this update sends a new value for the top-level `sibling`: its diff
+ * row declares one, and so does the change's resolved desired bag when the
+ * diff carries it (go-to-k/cdkd#8196). An unchanged sibling sends nothing a
+ * handler can act on, so it supersedes no removal.
+ */
+function siblingSent(sibling: string, change: ResourceChange): boolean {
+  const pc = change.propertyChanges?.find((row) => row.path === sibling);
+  if (pc === undefined || pc.newValue === undefined || pc.newValue === null) return false;
+  const desired = change.desiredProperties;
+  return desired === undefined || (desired[sibling] !== undefined && desired[sibling] !== null);
+}
+
+/**
  * Whether `bag` declares the swap key at `path` (dot-separated, a nested
  * member such as `PostgreSqlSettings.SecretsManagerSecretId`): a value other
  * than absent, null or `false` (a managed-password flag set to false is no
@@ -359,6 +379,9 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     for (const pc of propertyChanges) {
       if (pc.newValue !== undefined) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
+      // go-to-k/cdkd#8196: a declared alternative carries the new definition.
+      const sent = (sibling: string): boolean => siblingSent(sibling, change);
+      if (supersedingAlternative(change.resourceType, pc.path, sent) !== undefined) continue;
       const decision = decideCcWriteOnlyRemoval(
         change.resourceType,
         pc.path,
