@@ -132,7 +132,9 @@ export function classifyCcRemovals(
   }
   if (!viaCloudControl) return { keep, secret };
   for (const property of Object.keys(removedFrom)) {
-    if (Object.hasOwn(measured, property)) continue;
+    // The #8081 ledger's rows only: a #8040 `reset` row on a write-only key is one.
+    if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) continue;
+    if (keep.includes(property) || secret.includes(property)) continue;
     if (restored !== undefined && restored[property] !== undefined) continue;
     if (holdsNothing(removedFrom[property])) continue;
     // A swap row is judged against the restored record, the revert's desired side.
@@ -182,7 +184,7 @@ function removalText(
   verb: 'keep' | 'declare'
 ): { cause: string; nextStep: string } {
   const m = table.get(resourceType)?.[property];
-  if (m === undefined && ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
+  if (m?.verdict !== 'refuse-cfn-fails' && ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
     return ccWriteOnlyRemovalText(logicalId, resourceType, property);
   }
   return {
@@ -299,7 +301,7 @@ export async function keepLiveCcRemovals(
   // A write-only value is never in the readback, so whether the failed update
   // applied it is unknown: warned, never sent (#8081).
   const isWriteOnlyRow = (property: string): boolean =>
-    table.get(resourceType)?.[property] === undefined &&
+    table.get(resourceType)?.[property]?.verdict !== 'refuse-cfn-fails' &&
     ccWriteOnlyRemovalLedgerOwns(resourceType, property);
   for (const property of classified.keep.filter(isWriteOnlyRow)) {
     options.warn(mayKeepWarning(logicalId, resourceType, property, WRITE_ONLY_WHY, table));

@@ -241,7 +241,7 @@ AWS::RAM::ResourceShare PermissionArns Principals ResourceArns Sources
 AWS::RDS::DBShardGroup MinACU
 AWS::RTBFabric::Link HttpResponderAllowed ModuleConfigurationList
 AWS::Rbin::Rule LockConfiguration
-AWS::Redshift::Cluster Classic DeferMaintenance DeferMaintenanceDuration ManageMasterPassword MasterUserPassword
+AWS::Redshift::Cluster Classic DeferMaintenance DeferMaintenanceDuration ManageMasterPassword
 AWS::Redshift::RedshiftIdcApplication ServiceIntegrations
 AWS::RedshiftServerless::ExpressConfiguration LoggingConfiguration
 AWS::RedshiftServerless::Namespace ManageAdminPassword RedshiftIdcApplicationArn

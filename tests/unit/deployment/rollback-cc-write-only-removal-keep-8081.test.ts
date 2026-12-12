@@ -162,6 +162,17 @@ describe('completed op revert: what is not kept (#8081)', () => {
   });
 });
 
+describe('a #8040 reset row on a write-only key is this ledger\'s on rollback too (#8081)', () => {
+  it('LaunchTemplate VersionDescription is kept via Cloud Control, and not via an SDK route', () => {
+    const type = 'AWS::EC2::LaunchTemplate';
+    const removedFrom = { VersionDescription: 'v2' };
+    expect(classifyCcRemovals(type, {}, removedFrom, undefined, [], true).keep).toEqual([
+      'VersionDescription',
+    ]);
+    expect(classifyCcRemovals(type, {}, removedFrom, undefined, [], false).keep).toEqual([]);
+  });
+});
+
 describe("the write-only arm keeps #8039's secret gates (#8081)", () => {
   const TOKEN = 'AWS::ElastiCache::ReplicationGroup';
   it.each([

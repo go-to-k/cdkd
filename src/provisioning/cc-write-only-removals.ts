@@ -48,7 +48,6 @@ import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.j
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS } from './cc-top-level-removals.js';
-import { STATEFUL_TYPES } from './stateful-types.js';
 
 /** A measured write-only removal. */
 export type CcWriteOnlyRemovalMeasurement =
@@ -114,6 +113,22 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
           'keep AuthToken declared, or replace the replication group to create it without one',
       },
     },
+  ],
+  [
+    // A type with an SDK provider: these rows apply to a record on the Cloud
+    // Control route (`provisionedBy: 'cc-api'`, `--pin-cc-api`), as measured.
+    'AWS::RDS::DBInstance',
+    {
+      // Both arms end with a managed master user secret (`describe-db-instances`).
+      MasterUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageMasterUserPassword'] },
+      // A request flag: the engine version stays, beside a tag change, on both arms.
+      AllowMajorVersionUpgrade: MEASURED,
+    },
+  ],
+  [
+    'AWS::Redshift::Cluster',
+    // Both arms end with a managed master password secret (`describe-clusters`).
+    { MasterUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageMasterPassword'] } },
   ],
   [
     'AWS::RedshiftServerless::Namespace',
@@ -241,7 +256,12 @@ export function swapKeyDeclared(bag: Record<string, unknown> | undefined, path: 
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
     value = Object.hasOwn(value, segment) ? (value as Record<string, unknown>)[segment] : undefined;
   }
-  return value !== undefined && value !== null && value !== false && value !== 'false';
+  return (
+    value !== undefined &&
+    value !== null &&
+    value !== false &&
+    !(typeof value === 'string' && value.toLowerCase() === 'false')
+  );
 }
 
 /** Whether a removal of `property` of `resourceType` is refused, and the measured row if any. */
@@ -360,9 +380,8 @@ export function ccWriteOnlyRemovalText(
     nextStep:
       measured?.nextStep ??
       `keep ${name} declared with the value AWS should hold, or replace the resource ` +
-        `(--replace-resource ${displayIdent(logicalId)}` +
-        (STATEFUL_TYPES.has(resourceType) ? ' --force-stateful-recreation' : '') +
-        `) to create it without ${name}`,
+        `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation ` +
+        `where cdkd refuses that as stateful) to create it without ${name}`,
   };
 }
 

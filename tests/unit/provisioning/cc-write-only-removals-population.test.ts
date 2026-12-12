@@ -149,12 +149,14 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('holds every measured row inside the population', () => {
+  it('holds every measured row to a key this ledger owns (a tier-1 type on a cc-api record included)', () => {
     const rows = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
-      Object.keys(props).map((property) => `${type}.${property}`)
+      Object.keys(props).map((property) => [type, property] as const)
     );
-    expect(rows.length).toBeGreaterThanOrEqual(1);
-    expect(rows.filter((key) => !population.includes(key))).toEqual([]);
+    expect(rows.length).toBeGreaterThanOrEqual(12);
+    expect(
+      rows.filter(([type, property]) => !ccWriteOnlyRemovalLedgerOwns(type, property))
+    ).toEqual([]);
   });
 
   it('leaves a write-only row #8040 measured as kept or refused to #8040 (one ledger per row)', () => {
@@ -321,6 +323,7 @@ describe('swapKeyDeclared (#8081)', () => {
     [{ ManageAdminPassword: true }, 'ManageAdminPassword', true],
     [{ ManageAdminPassword: false }, 'ManageAdminPassword', false],
     [{ ManageAdminPassword: 'false' }, 'ManageAdminPassword', false],
+    [{ ManageAdminPassword: 'False' }, 'ManageAdminPassword', false],
     [{ ManageAdminPassword: null }, 'ManageAdminPassword', false],
     [{}, 'ManageAdminPassword', false],
     [{ PostgreSqlSettings: { SecretsManagerSecretId: 'arn' } }, 'PostgreSqlSettings.SecretsManagerSecretId', true],
