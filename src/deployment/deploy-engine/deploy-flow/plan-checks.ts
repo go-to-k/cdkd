@@ -363,7 +363,7 @@ export function findStatefulTemplateReplacementRefusals(input: {
    * arm as the resource-level guard does. `cdkd diff` takes no `--replace`,
    * so its preview passes `false`.
    */
-  replace?: boolean;
+  replace: boolean;
   exempt?: ReadonlySet<string>;
 }): string[] {
   const refusals: string[] = [];
@@ -394,7 +394,7 @@ export function findStatefulTemplateReplacementRefusals(input: {
       refuseStatefulPropertyReplacement(
         {
           forceStatefulRecreation: false,
-          replace: input.replace === true,
+          replace: input.replace,
           stackRegion: input.stackRegion,
         },
         {

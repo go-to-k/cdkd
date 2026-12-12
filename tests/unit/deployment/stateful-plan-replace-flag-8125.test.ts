@@ -5,7 +5,7 @@
  * proof keys the name (`replaceFreesKeptName`), so the collision the arm
  * names cannot happen there.
  *
- * Three layers: the parameter is REQUIRED at each refusal (a type-level fence,
+ * Three layers: the parameter is REQUIRED at each of the three refusals (a type-level fence,
  * checked by `typecheck:test`), the deploy plan passes the engine's flag
  * (driven through `DeployEngine.deploy`), and the plan's finder words every
  * named stateful type exactly as the resource's guard does under either value.
@@ -63,6 +63,7 @@ describe('the refusals take --replace as a required parameter', () => {
   it('types', () => {
     expectTypeOf<Parameters<typeof refuseStatefulPropertyReplacement>[0]['replace']>().toEqualTypeOf<boolean>();
     expectTypeOf<Parameters<typeof refuseStatefulReplaceResourceTargets>[0]['replace']>().toEqualTypeOf<boolean>();
+    expectTypeOf<Parameters<typeof findStatefulTemplateReplacementRefusals>[0]['replace']>().toEqualTypeOf<boolean>();
   });
 });
 

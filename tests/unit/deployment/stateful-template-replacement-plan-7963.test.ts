@@ -399,6 +399,7 @@ describe('findStatefulTemplateReplacementRefusals - population (go-to-k/cdkd#796
                 },
               },
               stackRegion: REGION,
+              replace: false,
               ...(exempt && { exempt: new Set(['R']) }),
             });
             const expected = CERTAIN.has(shape) && !retain && !exempt && guardRefuses(change, record);
@@ -424,6 +425,7 @@ describe('findStatefulTemplateReplacementRefusals - accepted create-only drops (
       state: { resources: { R: record } },
       template: { Resources: { R: { Type: TABLE_TYPE } } },
       stackRegion: REGION,
+      replace: false,
     });
 
   it('leaves a record with accepted drops to the resource, where #2790 refuses it first', () => {
