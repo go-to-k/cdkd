@@ -199,7 +199,7 @@ const ROWS: GuardRow[] = [
       Ipv4NetmaskLength: [24, 25],
       Ipv6IpamPoolId: ['ipam-pool-0c', 'ipam-pool-0d'],
       Ipv6NetmaskLength: [64, 60],
-      Ipv6Native: [true, true],
+      Ipv6Native: [true, false],
     },
     refusal: /\w+ is immutable in AWS/,
   },
@@ -211,7 +211,7 @@ const ROWS: GuardRow[] = [
     base: {},
     specs: EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES,
     samples: {
-      Encrypted: [true, true],
+      Encrypted: [true, false],
       KmsKeyId: ['arn:aws:kms:us-east-1:123456789012:key/a', 'arn:aws:kms:us-east-1:123456789012:key/b'],
       PerformanceMode: ['maxIO', 'maxIO2'],
       AvailabilityZoneName: ['us-east-1a', 'us-east-1b'],
@@ -267,7 +267,10 @@ async function refused(
 }
 
 const READBACK: UpdateContext = { desiredFromAwsReadback: true };
-const REPLAY: UpdateContext = { replayingState: true };
+const PATHS: { name: string; context: UpdateContext }[] = [
+  { name: 'drift --revert read-back', context: READBACK },
+  { name: 'rollback revert', context: { replayingState: true } },
+];
 
 beforeEach(() => {
   mockSend.mockReset();
@@ -307,33 +310,36 @@ describe.each(ROWS)('$type immutable guards (go-to-k/cdkd#8092)', (row) => {
     ).toBe(false);
   });
 
-  it.each(cases)(
-    'passes a $spec.key removal on a drift --revert read-back (an absent key can mean "not read back")',
-    async ({ spec, a }) => {
-      expect(await refused(row, { ...row.base }, { ...row.base, [spec.key]: a }, READBACK)).toBe(
-        false
-      );
+  // The state-borne paths: `drift --revert` (`desiredFromAwsReadback`) and a
+  // rollback revert (`replayingState`). Each flag must reach the guard
+  // through the provider's own dispatch (go-to-k/cdkd#8092: ApiGatewayV2 Api's
+  // dropped `replayingState`), where an absent key can mean "not read back".
+  const stateBorne = PATHS.flatMap((path) =>
+    cases.flatMap((c) => [
+      { ...c, path, move: 'removal' as const },
+      { ...c, path, move: 'addition' as const },
+    ])
+  );
+  it.each(stateBorne)(
+    'passes a $spec.key $move on the $path.name path',
+    async ({ spec, a, path, move }) => {
+      const withKey = { ...row.base, [spec.key]: a };
+      const desired = move === 'removal' ? { ...row.base } : withKey;
+      const previous = move === 'removal' ? withKey : { ...row.base };
+      expect(await refused(row, desired, previous, path.context)).toBe(false);
     }
   );
 
-  // The rollback revert's bag is a state record. `apigatewayv2/api.ts`
-  // receives only the read-back flag from its dispatcher, so it refuses here
-  // (a revert can only carry a removal a forward update applied, which the
-  // guard now refuses).
-  it.each(cases)('on a rollback revert, a $spec.key removal', async ({ spec, a }) => {
-    const out = await refused(row, { ...row.base }, { ...row.base, [spec.key]: a }, REPLAY);
-    expect(out).toBe(row.source === 'apigatewayv2/api.ts');
+  it.each(
+    PATHS.flatMap((path) =>
+      cases.filter(({ a, b }) => JSON.stringify(a) !== JSON.stringify(b)).map((c) => ({ ...c, path }))
+    )
+  )('refuses a CHANGE of $spec.key on the $path.name path too', async ({ spec, a, b, path }) => {
+    if (row.removalOnly?.has(spec.key)) return;
+    const desired = { ...row.base, [spec.key]: b };
+    const previous = { ...row.base, [spec.key]: a };
+    expect(await refused(row, desired, previous, path.context)).toBe(true);
   });
-
-  it.each(cases.filter(({ a, b }) => JSON.stringify(a) !== JSON.stringify(b)))(
-    'refuses a CHANGE of $spec.key on a state-borne bag too',
-    async ({ spec, a, b }) => {
-      if (row.removalOnly?.has(spec.key)) return;
-      const desired = { ...row.base, [spec.key]: b };
-      const previous = { ...row.base, [spec.key]: a };
-      expect(await refused(row, desired, previous, READBACK)).toBe(true);
-    }
-  );
 
   const defaulted = cases.filter(({ spec }) => spec.awsDefault !== undefined);
   if (defaulted.length > 0) {
@@ -356,19 +362,24 @@ describe.each(ROWS)('$type immutable guards (go-to-k/cdkd#8092)', (row) => {
  * plan (a removal-arm change, go-to-k/cdkd#8079) fails here, so its guard's
  * refusal becomes the deploy's outcome on purpose, not by accident.
  */
-describe('diff plan for each guarded removal (go-to-k/cdkd#8092)', () => {
+describe('diff plan for each guarded removal and addition (go-to-k/cdkd#8092)', () => {
   const cases = ROWS.flatMap((row) =>
     row.specs.map((spec) => ({ row, key: spec.key, a: row.samples[spec.key]![0] }))
   );
 
   /**
-   * Removals the diff plans IN PLACE, so the provider's refusal is the
+   * Moves the diff plans IN PLACE, so the provider's refusal is the
    * deploy's outcome. `KeySchema` is required by CloudFormation's GlobalTable
    * documentation, so a template without it is not one CloudFormation runs.
    */
   const IN_PLACE = new Set(['AWS::DynamoDB::GlobalTable#KeySchema']);
 
-  it.each(cases)('$row.type removal of $key: the plan', async ({ row, key, a }) => {
+  const planOf = async (
+    row: GuardRow,
+    recorded: Record<string, unknown>,
+    declared: Record<string, unknown>,
+    key: string
+  ): Promise<boolean | undefined> => {
     const state = {
       version: 16,
       stackName: 'S',
@@ -377,7 +388,7 @@ describe('diff plan for each guarded removal (go-to-k/cdkd#8092)', () => {
         R: {
           physicalId: row.physicalId,
           resourceType: row.type,
-          properties: { ...row.base, [key]: a },
+          properties: recorded,
           attributes: {},
           dependencies: [],
         },
@@ -386,15 +397,24 @@ describe('diff plan for each guarded removal (go-to-k/cdkd#8092)', () => {
       lastModified: 0,
     } as StackState;
     const template = {
-      Resources: { R: { Type: row.type, Properties: { ...row.base } } },
+      Resources: { R: { Type: row.type, Properties: declared } },
     } as CloudFormationTemplate;
     const changes = await new DiffCalculator().calculateDiff(state, template, (v: unknown) =>
       Promise.resolve(v)
     );
     const change = changes.get('R');
     expect(change?.changeType).toBe('UPDATE');
-    const row_ = change?.propertyChanges?.find((pc) => pc.path === key);
-    expect(row_?.requiresReplacement).toBe(!IN_PLACE.has(`${row.type}#${key}`));
+    return change?.propertyChanges?.find((pc) => pc.path === key)?.requiresReplacement;
+  };
+
+  it.each(cases)('$row.type removal of $key: the plan', async ({ row, key, a }) => {
+    const replaces = await planOf(row, { ...row.base, [key]: a }, { ...row.base }, key);
+    expect(replaces).toBe(!IN_PLACE.has(`${row.type}#${key}`));
+  });
+
+  it.each(cases)('$row.type addition of $key: the plan', async ({ row, key, a }) => {
+    const replaces = await planOf(row, { ...row.base }, { ...row.base, [key]: a }, key);
+    expect(replaces).toBe(!IN_PLACE.has(`${row.type}#${key}`));
   });
 });
 
@@ -416,29 +436,55 @@ describe('population (go-to-k/cdkd#8092)', () => {
   });
 
   /**
-   * The defect's commonest spelling, `if (a !== undefined && b !== undefined &&
-   * ...) { throw ...`, in front of a refusal: a new guard written that way
-   * skips a removal. Each remaining site is one a template cannot reach with
-   * a removal (a REQUIRED property) or one that is not an immutable-property
-   * guard. Calibrated on the pre-fix tree, where it also listed the AppSync,
-   * ApiGatewayV2 Api, GlobalTable KeySchema, Subnet (2) and EFS guards.
+   * The defect's spellings in front of a refusal, any of which skips a
+   * removal: `a !== undefined && b !== undefined && ...`, the truthy
+   * `a && b && a !== b`, and an `a === undefined || b === undefined` escape.
+   * Each remaining hit is a REQUIRED property, not a create-only guard, or
+   * explained below. Calibrated on the pre-fix tree, where they also listed
+   * the AppSync, ApiGatewayV2 Api, GlobalTable KeySchema, Subnet (2), EFS and
+   * ECS ServiceName guards.
    */
-  const BOTH_SIDES_ONLY_ALLOWED: Record<string, string> = {
-    'apigatewayv2/authorizer.ts': 'ApiId is required',
-    'apigatewayv2/integration.ts': 'ApiId is required',
-    'apigatewayv2/route.ts': 'ApiId is required',
-    'apigatewayv2/stage.ts': 'ApiId is required',
-    'dynamodb-table/table-settings.ts': 'a TTL attribute rename while enabled, not a create-only key',
-    'ec2/igw-eip.ts': 'RouteTable / NetworkAcl VpcId is required',
+  const BOTH_SIDES_ONLY_ALLOWED: Record<string, { hits: number; reason: string }> = {
+    'apigatewayv2/authorizer.ts': { hits: 1, reason: 'ApiId is required' },
+    'apigatewayv2/integration.ts': { hits: 1, reason: 'ApiId is required' },
+    'apigatewayv2/route.ts': { hits: 1, reason: 'ApiId is required' },
+    'apigatewayv2/stage.ts': { hits: 1, reason: 'ApiId is required' },
+    'dynamodb-table/table-settings.ts': {
+      hits: 1,
+      reason: 'a TTL attribute rename while enabled, not a create-only key',
+    },
+    'ec2/igw-eip.ts': { hits: 1, reason: 'RouteTable / NetworkAcl VpcId is required' },
+    'ec2/vpc.ts': {
+      hits: 1,
+      reason:
+        'Ipv4IpamPoolId has no readback; removing the pool also removes Ipv4NetmaskLength, which the same guard compares on every path',
+    },
+    'firehose/update.ts': {
+      hits: 1,
+      reason: 'a destination-type switch, not a create-only key: a removed destination block is refused before it',
+    },
   };
 
   it('no other refusal compares only when both sides declare the key', () => {
-    const shape =
-      /if \(\s*[^()]*? !== undefined &&\s*[^()]*? !== undefined &&[^{]*?\{\s*throw new (?:ResourceUpdateNotSupportedError|ProvisioningError)\(/s;
-    const hits = walk(root)
-      .filter((path) => shape.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(root, path))
-      .sort();
-    expect(hits).toEqual(Object.keys(BOTH_SIDES_ONLY_ALLOWED).sort());
+    const refusal = String.raw`throw new (?:ResourceUpdateNotSupportedError|ProvisioningError)\(`;
+    const shapes = [
+      String.raw`if \(\s*[^()]*? !== undefined &&\s*[^()]*? !== undefined &&[^{]*?\{\s*`,
+      String.raw`if \(\s*(\w+) &&\s*(\w+) &&\s*\1 !== \2[\s\S]{0,400}?\)\s*\{\s*`,
+      String.raw`\S+ === undefined \|\|\s*\S+ === undefined\)[\s\S]{0,400}?`,
+    ].map((shape) => new RegExp(shape + refusal, 'g'));
+    const hits = Object.fromEntries(
+      walk(root)
+        .map((path): [string, number] => {
+          const text = readFileSync(path, 'utf8');
+          const n = shapes.reduce((sum, shape) => sum + [...text.matchAll(shape)].length, 0);
+          return [relative(root, path), n];
+        })
+        .filter(([, n]) => n > 0)
+    );
+    expect(hits).toEqual(
+      Object.fromEntries(
+        Object.entries(BOTH_SIDES_ONLY_ALLOWED).map(([file, { hits: n }]) => [file, n])
+      )
+    );
   });
 });

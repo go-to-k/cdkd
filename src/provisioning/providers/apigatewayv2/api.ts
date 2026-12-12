@@ -409,15 +409,18 @@ export async function updateApi(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
-  restoreFromAws = false
+  restoreFromAws = false,
+  /** The rollback revert's state-record bag (`UpdateContext.replayingState`). */
+  replayingState = false
 ): Promise<ResourceUpdateResult> {
   // go-to-k/cdkd#8092: a removed or newly declared ProtocolType moves it too.
   // An API imported from `Body` / `BodyS3Location` without one is HTTP.
-  // `restoreFromAws` is the `drift --revert` read-back, where an absent key
-  // can mean "not read back".
+  // On the `drift --revert` read-back (`restoreFromAws`) or a rollback
+  // revert's state record, an absent key can mean "not read back".
   if (
     immutablePropertyChange(APIGWV2_API_IMMUTABLE_PROPERTIES[0]!, properties, previousProperties, {
       desiredFromAwsReadback: restoreFromAws,
+      replayingState,
     }) !== undefined
   ) {
     throw new ResourceUpdateNotSupportedError(
