@@ -140,7 +140,7 @@ echo "    OK: drift --revert re-enabled the configuration"
 expect_clean "drift clean after --revert"
 
 echo "==> Destroy and verify the configuration, the bucket and the state are gone"
-BUCKET=$(state_json | jq -r --arg p "${STACK}/Bucket" '.resources | to_entries[] | select(.value.constructPath == $p) | .value.physicalId')
+BUCKET=$(state_json | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::S3::Bucket") | .value.physicalId')
 [ -n "${BUCKET}" ] || { echo "FAIL: no Bucket record in state" >&2; exit 1; }
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
 assert_gone "Storage Lens configuration ${LENS_ID} still exists" \

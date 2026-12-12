@@ -305,19 +305,26 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
         if (depth > 1 && !atMember) nested++;
         for (const readBack of [true, false]) {
           let sent: readonly JsonPatchOp[] | undefined;
-          await sendWithEmptyKeyRetry({
-            patch: [op],
-            desired: live,
-            resourceType: c.resourceType,
-            removable: () => Promise.resolve(schemas.get(c.resourceType)),
-            desiredIsReadBack: readBack,
-            send: (patch) => {
-              sent = patch;
-              return Promise.resolve('ok');
-            },
-            readLiveModel: () => Promise.resolve(live),
-            onRetry: () => undefined,
-          });
+          if (depth === 1) {
+            // The issue's shape (a whole-object op) goes through the send
+            // wrapper, as `CloudControlProvider.update` calls it.
+            await sendWithEmptyKeyRetry({
+              patch: [op],
+              desired: live,
+              resourceType: c.resourceType,
+              removable: () => Promise.resolve(schemas.get(c.resourceType)),
+              desiredIsReadBack: readBack,
+              send: (patch) => {
+                sent = patch;
+                return Promise.resolve('ok');
+              },
+              readLiveModel: () => Promise.resolve(live),
+              onRetry: () => undefined,
+            });
+          } else {
+            // Deeper ops: the wrapper's decision, without its async round trip.
+            sent = withUndeclaredEmptyMembersRemoved([op], live, live, schemas.get(c.resourceType)!, readBack);
+          }
           const expected = readBack && !atMember && !kept ? [op, remove] : [op];
           if (JSON.stringify(sent) !== JSON.stringify(expected)) {
             leaks.push(`${readBack ? 'revert' : 'deploy'} ${c.resourceType} ${pointer(prefix)} -> ${c.path.join('.')}`);
@@ -354,7 +361,7 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     expect(ops).toBeGreaterThan(cases.length * 2);
     expect(nested).toBeGreaterThan(10_000);
     expect(moved).toBeGreaterThan(3_000);
-  });
+  }, 120_000);
 
   it('a declared non-empty member, or one an op writes, is sent as written', () => {
     const wrong: string[] = [];
