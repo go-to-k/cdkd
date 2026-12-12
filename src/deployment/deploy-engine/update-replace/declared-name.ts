@@ -2,56 +2,87 @@ import {
   alternateNamePropertiesFor,
   explicitNamePropertyFor,
 } from '../../../provisioning/resource-name.js';
-import type { ResourceChange } from '../../../types/state.js';
+import { reverseReplacementNameKeyKind } from '../../replacement-name-holder/holder-probe.js';
+import { CASE_INSENSITIVE_NAME_TYPES } from '../../replacement-name-holder/name-keys.js';
+import type { PropertyChange } from '../../../types/state.js';
 
 /**
- * go-to-k/cdkd#8122: which property, when a template declares it, fixes a
- * STATEFUL type's physical name. Read ONLY to word the stateful replacement
- * refusal's next step (`preflight.ts`): a wrong row changes a sentence, never
- * what cdkd creates, deletes or proves. It is NOT the name-holder proof's
- * table (`replacement-name-holder/name-keys.ts`, which licenses `--replace`'s
- * delete-first and rollback deletes) nor the adoption table
- * (`explicitNamePropertyFor`), and neither may read it:
- * `stateful-declared-name-8122.test.ts` fails on any importer but
- * `preflight.ts`.
+ * Where a type's physical name sits: `name` is its path (top level, or nested
+ * under a container), `scope` the create-only properties that place it (a
+ * Timestream table lives in its database): moving the scope moves the name.
+ */
+interface DeclaredName {
+  readonly name: readonly string[];
+  readonly scope?: readonly string[];
+}
+
+/**
+ * go-to-k/cdkd#8122: where a STATEFUL type's physical name sits when a
+ * template declares it, for the types `explicitNamePropertyFor` misses. Read
+ * ONLY to word the stateful replacement refusals' next step: a wrong row
+ * changes a sentence, never what cdkd creates, deletes or proves. It is NOT
+ * the name-holder proof's table (`replacement-name-holder/name-keys.ts`, which
+ * licenses `--replace`'s delete-first and rollback deletes) nor the adoption
+ * table (`explicitNamePropertyFor`), and neither may read it:
+ * `stateful-declared-name-8122.test.ts` pins its importers.
  *
  * Rows: the type's registry primary identifier when that is one create-only,
  * settable property (the declared value is then the physical id, unique per
- * account and region), plus two unique names behind an ARN identifier. The
- * test derives the primary-identifier population from the committed schema
- * fixtures and fails on a stateful type it names that this table and
- * `explicitNamePropertyFor` both miss.
+ * account and region), then names AWS keeps unique behind an id or ARN
+ * identifier. The test derives the primary-identifier population from the
+ * committed schema fixtures and fails on a stateful type it names that no row
+ * covers.
  */
-const STATEFUL_NAME_PROPERTIES: Readonly<Record<string, string>> = {
-  'AWS::Backup::BackupVault': 'BackupVaultName',
-  'AWS::Backup::LogicallyAirGappedBackupVault': 'BackupVaultName',
-  'AWS::CloudFront::KeyValueStore': 'Name',
-  'AWS::CustomerProfiles::Domain': 'DomainName',
-  'AWS::ECR::PublicPremiumRepository': 'RepositoryName',
-  'AWS::ECR::PublicRepository': 'RepositoryName',
-  'AWS::EKS::Cluster': 'Name',
-  'AWS::ElastiCache::ReplicationGroup': 'ReplicationGroupId',
-  'AWS::ElastiCache::ServerlessCache': 'ServerlessCacheName',
-  'AWS::Elasticsearch::Domain': 'DomainName',
-  'AWS::Events::Archive': 'ArchiveName',
-  'AWS::Glue::Database': 'DatabaseName',
-  'AWS::IoTAnalytics::Channel': 'ChannelName',
-  'AWS::IoTAnalytics::Datastore': 'DatastoreName',
-  'AWS::IoTAnalytics::Dataset': 'DatasetName',
-  'AWS::KinesisVideo::Stream': 'Name',
-  'AWS::Lightsail::Bucket': 'BucketName',
-  'AWS::Lightsail::Database': 'RelationalDatabaseName',
-  'AWS::Location::GeofenceCollection': 'CollectionName',
-  'AWS::MemoryDB::Cluster': 'ClusterName',
-  'AWS::OpenSearchService::Domain': 'DomainName',
-  'AWS::Redshift::Cluster': 'ClusterIdentifier',
-  'AWS::RedshiftServerless::Namespace': 'NamespaceName',
-  'AWS::RedshiftServerless::Snapshot': 'SnapshotName',
-  'AWS::Rekognition::Collection': 'CollectionId',
-  'AWS::Timestream::Database': 'DatabaseName',
-  // Unique names behind an ARN primary identifier.
-  'AWS::S3Tables::TableBucket': 'TableBucketName',
-  'AWS::S3Vectors::VectorBucket': 'VectorBucketName',
+const STATEFUL_NAMES: Readonly<Record<string, DeclaredName>> = {
+  'AWS::Backup::BackupVault': { name: ['BackupVaultName'] },
+  'AWS::Backup::LogicallyAirGappedBackupVault': { name: ['BackupVaultName'] },
+  'AWS::CloudFront::KeyValueStore': { name: ['Name'] },
+  'AWS::CustomerProfiles::Domain': { name: ['DomainName'] },
+  'AWS::ECR::PublicPremiumRepository': { name: ['RepositoryName'] },
+  'AWS::ECR::PublicRepository': { name: ['RepositoryName'] },
+  'AWS::EKS::Cluster': { name: ['Name'] },
+  'AWS::ElastiCache::ReplicationGroup': { name: ['ReplicationGroupId'] },
+  'AWS::ElastiCache::ServerlessCache': { name: ['ServerlessCacheName'] },
+  'AWS::Elasticsearch::Domain': { name: ['DomainName'] },
+  'AWS::Events::Archive': { name: ['ArchiveName'] },
+  'AWS::Glue::Database': { name: ['DatabaseName'] },
+  'AWS::IoTAnalytics::Channel': { name: ['ChannelName'] },
+  'AWS::IoTAnalytics::Datastore': { name: ['DatastoreName'] },
+  'AWS::IoTAnalytics::Dataset': { name: ['DatasetName'] },
+  'AWS::KinesisVideo::Stream': { name: ['Name'] },
+  'AWS::Lightsail::Bucket': { name: ['BucketName'] },
+  'AWS::Lightsail::Database': { name: ['RelationalDatabaseName'] },
+  'AWS::Location::GeofenceCollection': { name: ['CollectionName'] },
+  'AWS::MemoryDB::Cluster': { name: ['ClusterName'] },
+  'AWS::OpenSearchService::Domain': { name: ['DomainName'] },
+  'AWS::Redshift::Cluster': { name: ['ClusterIdentifier'] },
+  'AWS::RedshiftServerless::Namespace': { name: ['NamespaceName'] },
+  'AWS::RedshiftServerless::Snapshot': { name: ['SnapshotName'] },
+  'AWS::Rekognition::Collection': { name: ['CollectionId'] },
+  'AWS::Timestream::Database': { name: ['DatabaseName'] },
+  // Unique names behind an id or ARN primary identifier.
+  'AWS::AmazonMQ::Broker': { name: ['BrokerName'] },
+  'AWS::CodeArtifact::Domain': { name: ['DomainName'] },
+  'AWS::CodeArtifact::Repository': { name: ['RepositoryName'], scope: ['DomainName'] },
+  'AWS::DocDBElastic::Cluster': { name: ['ClusterName'] },
+  'AWS::OpenSearchServerless::Collection': { name: ['Name'] },
+  'AWS::S3Tables::TableBucket': { name: ['TableBucketName'] },
+  'AWS::S3Vectors::VectorBucket': { name: ['VectorBucketName'] },
+  'AWS::SageMaker::NotebookInstance': { name: ['NotebookInstanceName'] },
+  'AWS::Timestream::Table': { name: ['TableName'], scope: ['DatabaseName'] },
+};
+
+/**
+ * Names a template may set NESTED, which the CDK constructs emit: the Glue
+ * alpha `Database` sets `DatabaseInput.Name`, and a table's name is
+ * `TableInput.Name` (the providers read `nested ?? top-level`).
+ */
+const NESTED_NAMES: Readonly<Record<string, readonly DeclaredName[]>> = {
+  'AWS::Glue::Database': [{ name: ['DatabaseInput', 'Name'] }],
+  'AWS::Glue::Table': [
+    { name: ['TableInput', 'Name'], scope: ['DatabaseName', 'CatalogId'] },
+    { name: ['Name'], scope: ['DatabaseName', 'CatalogId'] },
+  ],
 };
 
 /**
@@ -61,37 +92,86 @@ const STATEFUL_NAME_PROPERTIES: Readonly<Record<string, string>> = {
  */
 const NON_UNIQUE_NAME_TYPES: ReadonlySet<string> = new Set(['AWS::Cognito::UserPool']);
 
-/** The property naming `resourceType`'s physical name, for the refusal text only. */
-export function declaredNamePropertyFor(resourceType: string): string | undefined {
-  if (NON_UNIQUE_NAME_TYPES.has(resourceType)) return undefined;
-  return explicitNamePropertyFor(resourceType) ?? STATEFUL_NAME_PROPERTIES[resourceType];
+/** Every place `resourceType`'s physical name may be declared, nested ones first. */
+export function declaredNamesFor(resourceType: string): readonly DeclaredName[] {
+  if (NON_UNIQUE_NAME_TYPES.has(resourceType)) return [];
+  const top = explicitNamePropertyFor(resourceType);
+  const primary = top === undefined ? STATEFUL_NAMES[resourceType] : { name: [top] };
+  return [
+    ...(NESTED_NAMES[resourceType] ?? []),
+    ...(primary === undefined ? [] : [primary]),
+    // `BucketNamePrefix` fixes a bucket's name as `BucketName` does.
+    ...alternateNamePropertiesFor(resourceType).map((p) => ({ name: [p] })),
+  ];
 }
 
+/** The top-level declared-name property of `resourceType`, for the test. */
+export function declaredNamePropertyFor(resourceType: string): string | undefined {
+  const names = declaredNamesFor(resourceType).filter((n) => n.name.length === 1);
+  return names[0]?.name[0];
+}
+
+function valueAt(bag: unknown, path: readonly string[]): unknown {
+  return path.reduce<unknown>(
+    (v, k) =>
+      typeof v === 'object' && v !== null && !Array.isArray(v) && Object.hasOwn(v, k)
+        ? (v as Record<string, unknown>)[k]
+        : undefined,
+    bag
+  );
+}
+
+const declared = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
+
 /**
- * The name property a replacement of `change` keeps: declared in the template
- * and not changed by this deploy. The replacement is created before the old
+ * The name a replacement keeps, rendered as its path (`ReplicationGroupId`,
+ * `DatabaseInput.Name`): declared in the template, with neither it nor its
+ * scope changed by this deploy. The replacement is created before the old
  * resource is deleted, so it asks AWS for the name the old resource still
- * holds and the create collides, as CloudFormation refuses to replace a
- * custom-named resource. `undefined` across a Type change (two name spaces),
- * for an undeclared name (cdkd's generated name moves with the replacement's
- * name generation), and for a name this deploy changes.
+ * holds and the create collides, the shape CloudFormation stops at for a
+ * custom-named resource. A case-only change on a type whose name space folds
+ * case is no change. `undefined` across a Type change (two name spaces), for
+ * an undeclared name (cdkd's generated name moves with the replacement's name
+ * generation), and for a name or scope this deploy moves.
  */
 export function keptDeclaredName(
-  change: Pick<ResourceChange, 'desiredProperties' | 'propertyChanges'>,
+  change: {
+    desiredProperties?: Record<string, unknown>;
+    propertyChanges?: readonly Pick<PropertyChange, 'path' | 'oldValue' | 'newValue'>[];
+  },
   oldResourceType: string,
   resourceType: string
 ): string | undefined {
   if (oldResourceType !== resourceType) return undefined;
-  const primary = declaredNamePropertyFor(resourceType);
-  if (primary === undefined) return undefined;
-  // `BucketNamePrefix` fixes a bucket's name as `BucketName` does.
-  const properties = [primary, ...alternateNamePropertiesFor(resourceType)];
-  const desired = change.desiredProperties ?? {};
-  const changed = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
-  // A rename of either one gives the replacement a new name.
-  if (properties.some((p) => changed.has(p))) return undefined;
-  return properties.find((p) => {
-    const value = Object.hasOwn(desired, p) ? desired[p] : undefined;
-    return value !== undefined && value !== null && value !== '';
-  });
+  const fold = CASE_INSENSITIVE_NAME_TYPES.has(resourceType);
+  const same = (a: unknown, b: unknown): boolean =>
+    a === b ||
+    (fold && typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase());
+  // A path moves when the property holding it changed and the value at the
+  // path differs (a nested name beside another member's change stays put).
+  const moved = (path: readonly string[]): boolean =>
+    (change.propertyChanges ?? []).some(
+      (pc) =>
+        pc.path === path[0] &&
+        !same(valueAt(pc.oldValue, path.slice(1)), valueAt(pc.newValue, path.slice(1)))
+    );
+  const names = declaredNamesFor(resourceType);
+  // Any declared name moving gives the replacement a new name.
+  if (names.some((n) => moved(n.name))) return undefined;
+  const kept = names.find(
+    (n) =>
+      declared(valueAt(change.desiredProperties, n.name)) &&
+      !(n.scope ?? []).some((s) => moved([s]))
+  );
+  return kept?.name.join('.');
+}
+
+/**
+ * `--replace` frees a kept name only where the holder proof can show the old
+ * resource holds it (`create-first.ts`'s #3979 check, which keys on
+ * `nameKeyFor`): elsewhere the delete-first retry is refused too, so the
+ * named next step stands under `--replace` as well. Read, never written.
+ */
+export function replaceFreesKeptName(resourceType: string): boolean {
+  return reverseReplacementNameKeyKind(resourceType) === 'keyed';
 }

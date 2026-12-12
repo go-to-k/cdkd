@@ -16,7 +16,7 @@ import {
   SPEC_REPLACEMENT_CFN_MEASURED,
 } from '../../../analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { keptDeclaredName } from './declared-name.js';
+import { keptDeclaredName, replaceFreesKeptName } from './declared-name.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 
@@ -273,10 +273,11 @@ export function refuseStatefulPropertyReplacement(
     // go-to-k/cdkd#8122: the template declares the physical name and this
     // deploy keeps it, so the create-first replacement the flag confirms
     // collides on it (`NAMED_REPLACEMENT_COLLISION`) and the advised re-run
-    // fails a second time. Not under `--replace`, which deletes first, nor
+    // fails a second time. Not under `--replace` where its delete-first
+    // retry can free the name (the holder proof knows the type's name), nor
     // beside a measured kept name, whose sentence already says so.
     const declaredName =
-      deps.replace === true || keptNames.length > 0
+      (deps.replace === true && replaceFreesKeptName(resourceType)) || keptNames.length > 0
         ? undefined
         : keptDeclaredName(change, oldResourceType, resourceType);
     const leftovers = STATEFUL_REPLACE_LEFTOVERS.get(oldResourceType);
@@ -325,8 +326,8 @@ export function refuseStatefulPropertyReplacement(
                   safeMsg`--force-stateful-recreation alone cannot replace it: the template ` +
                   safeMsg`declares ${declaredName}, and the replacement, created before the old ` +
                   safeMsg`resource is deleted, would ask for the same ${declaredName} and collide ` +
-                  `with the old one, as CloudFormation refuses to replace a custom-named ` +
-                  safeMsg`resource. Change or remove ${declaredName} as well and re-run with ` +
+                  `with the old one, the same shape CloudFormation stops at for a ` +
+                  safeMsg`custom-named resource. Change or remove ${declaredName} as well and re-run with ` +
                   `--force-stateful-recreation to confirm the data loss, or change the ` +
                   `resource definition to avoid the immutable-property change.`
                 : keptNames.length > 0

@@ -18,10 +18,17 @@ import { refuseStatefulPropertyReplacement } from '../../../src/deployment/deplo
 import {
   declaredNamePropertyFor,
   keptDeclaredName,
+  replaceFreesKeptName,
 } from '../../../src/deployment/deploy-engine/update-replace/declared-name.js';
 import { STATEFUL_TYPES } from '../../../src/provisioning/stateful-types.js';
 import { CdkdError } from '../../../src/utils/error-handler.js';
-import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+import type {
+  PropertyChange,
+  ResourceChange,
+  ResourceState,
+  StackState,
+} from '../../../src/types/state.js';
+import { refuseStatefulReplaceResourceTargets } from '../../../src/deployment/replace-resource-targets.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const fixture = (name: string): Record<string, unknown> =>
@@ -88,7 +95,7 @@ describe('the hint table covers every stateful type the schema names', () => {
 });
 
 describe('the hint table never decides a refusal, proof or deletion', () => {
-  it('is imported by preflight.ts alone', () => {
+  it('is imported by the two refusals alone', () => {
     const importers: string[] = [];
     const walk = (dir: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -103,7 +110,10 @@ describe('the hint table never decides a refusal, proof or deletion', () => {
       }
     };
     walk(join(repoRoot, 'src'));
-    expect(importers).toEqual([join('src', 'deployment', 'deploy-engine', 'update-replace', 'preflight.ts')]);
+    expect(importers.sort()).toEqual([
+      join('src', 'deployment', 'deploy-engine', 'update-replace', 'preflight.ts'),
+      join('src', 'deployment', 'replace-resource-targets.ts'),
+    ]);
   });
 });
 
@@ -124,6 +134,7 @@ function refusal(input: {
   renamed?: string;
   replace?: boolean;
   currentProps?: Record<string, unknown>;
+  replacing?: string;
 }): string | undefined {
   const change: ResourceChange = {
     logicalId: 'Res',
@@ -131,7 +142,7 @@ function refusal(input: {
     resourceType: input.resourceType,
     desiredProperties: input.desired,
     propertyChanges: [
-      { path: IMMUTABLE, oldValue: 'a', newValue: 'b', requiresReplacement: true },
+      { path: input.replacing ?? IMMUTABLE, oldValue: 'a', newValue: 'b', requiresReplacement: true },
       ...(input.renamed === undefined
         ? []
         : [{ path: input.renamed, oldValue: 'old-name', newValue: 'new-name', requiresReplacement: true }]),
@@ -165,7 +176,8 @@ describe('every stateful type x {named, unnamed, renamed}', () => {
   const named = rows.filter((row): row is readonly [string, string] => row[1] !== undefined);
 
   it('covers a real population (floor)', () => {
-    expect(named.length).toBeGreaterThanOrEqual(45);
+    // 2026-12-12: 54.
+    expect(named.length).toBeGreaterThanOrEqual(50);
   });
 
   it.each(named)('%s with %s declared and kept: names the collision', (resourceType, property) => {
@@ -199,7 +211,8 @@ describe('every stateful type x {named, unnamed, renamed}', () => {
     expect(message).toContain(BARE_FLAG);
   });
 
-  it.each(named)('%s under --replace (delete first): advises the flag', (resourceType, property) => {
+  // `--replace` deletes first only where the holder proof knows the name.
+  it.each(named)('%s under --replace: the flag only where the delete-first retry frees the name', (resourceType, property) => {
     const message = refusal({
       resourceType,
       desired: { [property]: 'kept-name', [IMMUTABLE]: 'b' },
@@ -207,8 +220,27 @@ describe('every stateful type x {named, unnamed, renamed}', () => {
     });
     expect(message).toBeDefined();
     if (message!.includes('it replaces only when the name changes too')) return;
-    expect(message).not.toContain(NAMED_ARM);
-    expect(message).toContain(BARE_FLAG);
+    if (replaceFreesKeptName(resourceType)) {
+      expect(message).not.toContain(NAMED_ARM);
+      expect(message).toContain(BARE_FLAG);
+    } else {
+      expect(message).toContain(NAMED_ARM);
+    }
+  });
+
+  it('--replace covers both sides', () => {
+    expect(replaceFreesKeptName('AWS::RDS::DBInstance')).toBe(true);
+    expect(replaceFreesKeptName('AWS::ElastiCache::ReplicationGroup')).toBe(false);
+  });
+
+  it('a measured kept-name row keeps its own sentence, not the declared-name arm', () => {
+    const message = refusal({
+      resourceType: 'AWS::CloudFront::KeyValueStore',
+      desired: { Name: 'kvs', ImportSource: { SourceType: 'S3', SourceArn: 'arn' } },
+      replacing: 'ImportSource',
+    });
+    expect(message).toContain('it replaces only when the name changes too');
+    expect(message).not.toContain('declares Name');
   });
 });
 
@@ -219,7 +251,7 @@ describe('keptDeclaredName', () => {
       changeType: 'UPDATE',
       resourceType: 'AWS::S3::Bucket',
       desiredProperties: desired,
-      propertyChanges: paths.map((path) => ({ path, requiresReplacement: true })),
+      propertyChanges: paths.map((path) => ({ path, oldValue: 'a', newValue: 'b', requiresReplacement: true })),
     }) as ResourceChange;
 
   it('reads BucketNamePrefix as a declared bucket name', () => {
@@ -240,6 +272,47 @@ describe('keptDeclaredName', () => {
     }
   });
 
+  it('reads a nested Glue name, and a nested change beside it keeps it', () => {
+    const glue = (desired: Record<string, unknown>, pcs: PropertyChange[] = []) =>
+      keptDeclaredName({ desiredProperties: desired, propertyChanges: pcs }, 'AWS::Glue::Database', 'AWS::Glue::Database');
+    expect(glue({ DatabaseInput: { Name: 'db' } })).toBe('DatabaseInput.Name');
+    expect(
+      glue({ DatabaseInput: { Name: 'db', LocationUri: 's3://b' } }, [
+        { path: 'DatabaseInput', oldValue: { Name: 'db' }, newValue: { Name: 'db', LocationUri: 's3://b' } } as PropertyChange,
+      ])
+    ).toBe('DatabaseInput.Name');
+    expect(
+      glue({ DatabaseInput: { Name: 'db2' } }, [
+        { path: 'DatabaseInput', oldValue: { Name: 'db' }, newValue: { Name: 'db2' } } as PropertyChange,
+      ])
+    ).toBeUndefined();
+  });
+
+  it('a scope move gives the name a new place (Timestream table in another database)', () => {
+    const table = (pcs: PropertyChange[]) =>
+      keptDeclaredName(
+        { desiredProperties: { TableName: 't', DatabaseName: 'd2' }, propertyChanges: pcs },
+        'AWS::Timestream::Table',
+        'AWS::Timestream::Table'
+      );
+    expect(table([])).toBe('TableName');
+    expect(table([{ path: 'DatabaseName', oldValue: 'd1', newValue: 'd2' } as PropertyChange])).toBeUndefined();
+  });
+
+  it('a case-only rename on a case-folding type keeps the name', () => {
+    const rds = (oldValue: string, newValue: string) =>
+      keptDeclaredName(
+        {
+          desiredProperties: { DBInstanceIdentifier: newValue },
+          propertyChanges: [{ path: 'DBInstanceIdentifier', oldValue, newValue } as PropertyChange],
+        },
+        'AWS::RDS::DBInstance',
+        'AWS::RDS::DBInstance'
+      );
+    expect(rds('mydb', 'MyDb')).toBe('DBInstanceIdentifier');
+    expect(rds('mydb', 'otherdb')).toBeUndefined();
+  });
+
   it('a Type change keeps no name (two name spaces)', () => {
     expect(
       keptDeclaredName(change({ BucketName: 'b' }), 'AWS::S3Express::DirectoryBucket', 'AWS::S3::Bucket')
@@ -255,5 +328,37 @@ describe('the recorded-protection arm', () => {
       currentProps: { DeletionProtection: true },
     });
     expect(message).toContain('The template also declares DBInstanceIdentifier');
+  });
+});
+
+describe('the --replace-resource pre-flight (create-first too)', () => {
+  const run = (properties: Record<string, unknown>, recorded: Record<string, unknown>): string => {
+    try {
+      refuseStatefulReplaceResourceTargets({
+        targetIds: ['Group'],
+        state: {
+          resources: {
+            Group: { physicalId: 'g', resourceType: 'AWS::ElastiCache::ReplicationGroup', properties: recorded },
+          },
+        } as unknown as StackState,
+        template: { Resources: { Group: { Type: 'AWS::ElastiCache::ReplicationGroup', Properties: properties } } },
+        forceStatefulRecreation: false,
+      });
+    } catch (error) {
+      if (error instanceof CdkdError && error.code === 'STATEFUL_REPLACE_BLOCKED') return error.message;
+      throw error;
+    }
+    return '';
+  };
+
+  it('names a declared, kept name', () => {
+    expect(run({ ReplicationGroupId: 'g' }, { ReplicationGroupId: 'g' })).toContain(
+      'the template declares ReplicationGroupId'
+    );
+  });
+
+  it('says nothing more for an undeclared or renamed one', () => {
+    expect(run({}, {})).not.toContain('the template declares');
+    expect(run({ ReplicationGroupId: 'g2' }, { ReplicationGroupId: 'g' })).not.toContain('the template declares');
   });
 });
