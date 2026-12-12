@@ -197,10 +197,32 @@ describe('every blocking source of cdkd diff x a condition it could or could not
 
   it('a hedged --replace-resource target promotes no reader and is not shown replaced', async () => {
     const source = SOURCES.find((s) => s.site === 'planned')!;
-    const { changes } = await diff(source, false);
-    const row = changes.get('R');
-    expect(row?.changeType).toBe('NO_CHANGE');
-    expect((row?.propertyChanges ?? []).some((pc) => pc.requiresReplacement)).toBe(false);
+    const { state, template } = caseOf(source, false);
+    // A reader whose create-only FunctionName reads the target: the diff
+    // promotes it to a replacement while the target is planned as replaced.
+    const perm = { Action: 'lambda:InvokeFunction', Principal: 'sns.amazonaws.com' };
+    template.Resources['Perm'] = {
+      Type: 'AWS::Lambda::Permission',
+      Properties: { ...perm, FunctionName: { Ref: 'R' } },
+    };
+    state.resources['Perm'] = {
+      ...rec('AWS::Lambda::Permission', { ...perm, FunctionName: 'p-AWS::SSM::Parameter' }),
+      dependencies: ['R'],
+    } as ResourceState;
+    const backend = { getState: async () => ({ state, etag: 'e' }) } as unknown as S3StateBackend;
+    const { changes, blocking } = await computeStackDiff(
+      structuredClone(state),
+      template,
+      REGION,
+      STACK,
+      backend,
+      new DiffCalculator(),
+      source.options
+    );
+    expect(blocking).toEqual([]);
+    for (const id of ['R', 'Perm']) {
+      expect(changes.get(id)?.changeType).toBe('NO_CHANGE');
+    }
   });
 });
 
