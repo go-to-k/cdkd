@@ -17,6 +17,35 @@
 #
 # bash 3.2 compatible (see .claude/rules/hooks.md).
 
+# Codex's patch parser is LENIENT: it trims marker lines and unwraps a
+# `<<'EOF' ... EOF` heredoc, so a header indented or wrapped still edits that
+# file. Reading only column-0 headers let such a patch name no path and pass the
+# gates, so every line is trimmed (CR included) before matching, and the patch
+# is recognised by a `*** Begin Patch` line ANYWHERE, not only first. Trimming
+# can also lift a hunk's context line into a header: that only ADDS a path to
+# judge, the safe direction.
+#
+# `.` and `..` segments are folded lexically, so `src/../.claude/x` is judged as
+# `.claude/x` by a glob as well as by git.
+
+# hook_norm_path <absolute path> -> the same path with `.`, `..`, `//` folded.
+hook_norm_path() {
+  local in="$1" out="" seg rest
+  rest="${in#/}"
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      */*) seg="${rest%%/*}"; rest="${rest#*/}" ;;
+      *) seg="$rest"; rest="" ;;
+    esac
+    case "$seg" in
+      ''|.) ;;
+      ..) out="${out%/*}" ;;
+      *) out="$out/$seg" ;;
+    esac
+  done
+  printf '%s\n' "${out:-/}"
+}
+
 hook_edit_paths() {
   local json="$1" cwd p
   cwd=$(printf '%s' "$json" | jq -r '.cwd // ""' 2>/dev/null || echo "")
@@ -28,15 +57,16 @@ hook_edit_paths() {
     printf '%s' "$json" | jq -r '
       if (.tool_name // "") != "Bash"
         and ((.tool_input.command // "") | type) == "string"
-        and ((.tool_input.command // "") | test("^\\s*\\*\\*\\* Begin Patch"))
+        and ((.tool_input.command // "") | test("(^|\\n)[ \\t]*\\*\\*\\* Begin Patch[ \\t\\r]*(\\n|$)"))
       then .tool_input.command else empty end
     ' 2>/dev/null |
-      sed -n -E 's/^\*\*\* (Add File|Update File|Delete File|Move to): (.*[^[:space:]])[[:space:]]*$/\2/p'
+      tr -d '\r' |
+      sed -n -E 's/^[[:space:]]*\*\*\* (Add File|Update File|Delete File|Move to):[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2/p'
   } | while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in
-      /*) printf '%s\n' "$p" ;;
-      *) printf '%s/%s\n' "${cwd%/}" "$p" ;;
+      /*) hook_norm_path "$p" ;;
+      *) hook_norm_path "${cwd%/}/$p" ;;
     esac
   done
 }

@@ -84,6 +84,20 @@ pl s9 "$repo" apply_patch "$repo/src/a/x.ts" | run >/dev/null 2>&1; chk $? 2 "an
 phys=$(cd "$repo" && pwd -P)
 pl s10 "$phys" apply_patch src/a/x.ts | run >/dev/null 2>&1; chk $? 2 "a physical-path cwd is read"
 
+echo "== lenient patch spellings =="
+mk(){ python3 -c "
+import json,sys
+v,s,cwd=sys.argv[1:4]
+core='*** Begin Patch\n*** Update File: src/a/x.ts\n@@\n-a\n+b\n*** End Patch\n'
+text={'indent':core.replace('*** Update','  *** Update'),
+      'crlf':core.replace('\n','\r\n'),
+      'heredoc':\"apply_patch <<'EOF'\n\"+core+'EOF\n',
+      'dotdot':core.replace('src/a/x.ts','other/../src/a/x.ts')}[v]
+print(json.dumps({'session_id':s,'tool_name':'apply_patch','cwd':cwd,'tool_input':{'command':text}}))" "$@"; }
+for v in indent crlf heredoc dotdot; do
+  mk "$v" "sv-$v" "$repo" | run >/dev/null 2>&1; chk $? 2 "spelling '$v' still reaches the rule"
+done
+
 echo "== fail-open =="
 pl "" "$repo" apply_patch src/a/x.ts | run >/dev/null 2>&1; chk $? 0 "no session_id => pass"
 pl s11 "$repo" Bash src/a/x.ts | run >/dev/null 2>&1; chk $? 0 "a Bash payload printing a patch is not an edit"

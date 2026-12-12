@@ -66,15 +66,23 @@ file_path=$(printf '%s' "$input" | jq -r '
 # carries no `file_path`. Judge each named path exactly as an Edit of it would
 # be judged, by re-running this hook on a one-path payload; the first refusal
 # wins. Falling back to the cwd instead would gate the wrong worktree when the
-# patch targets another one. A missing helper fails open, like the rest.
+# patch targets another one. Two passes: the first judges every path WITHOUT
+# claiming, so a refused patch claims (or takes over) nothing; the second
+# claims. A missing helper fails open, like the rest.
 if [ -z "$file_path" ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2>/dev/null; then
   patch_paths=$(hook_edit_paths "$input")
   if [ -n "$patch_paths" ]; then
+    one(){ printf '%s' "$input" | jq -c --arg p "$1" '.tool_input = {file_path: $p}' \
+      | _WOG_NO_CLAIM="$2" "${BASH:-bash}" "${BASH_SOURCE[0]}"; }
     while IFS= read -r p; do
-      rc=0
-      printf '%s' "$input" | jq -c --arg p "$p" '.tool_input = {file_path: $p}' \
-        | "${BASH:-bash}" "${BASH_SOURCE[0]}" || rc=$?
-      [ "$rc" -eq 2 ] && exit 2
+      rc=0; one "$p" 1 2>/dev/null || rc=$?
+      # Refused: print that path's message, still claiming nothing.
+      [ "$rc" -eq 2 ] && { one "$p" 1; exit 2; }
+    done <<EOF
+$patch_paths
+EOF
+    while IFS= read -r p; do
+      one "$p" "" || exit $?
     done <<EOF
 $patch_paths
 EOF
@@ -141,6 +149,7 @@ sentinel="$git_dir/session-owner"
 worktree_name=$(basename "$git_dir")
 
 claim() {
+  [ -n "${_WOG_NO_CLAIM:-}" ] && return 0
   printf '%s %s\n' "$session" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$sentinel" 2>/dev/null || true
 }
 

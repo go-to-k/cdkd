@@ -173,6 +173,39 @@ plcx sessB "$wt" "f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "app
 grep -q sessB "$WGD/session-owner" 2>/dev/null && ok "apply_patch claim recorded" || no "apply_patch claimed nothing"
 printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
 
+# Codex's lenient patch parser also accepts indented headers, CRLF line ends and
+# a heredoc-wrapped patch; each spelling must still name the path to judge.
+plvar(){ # <variant> <session> <cwd> <path>
+  python3 -c "
+import json,sys
+v,s,cwd,p=sys.argv[1:5]
+core='*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch\n' % p
+text={'indent':core.replace('*** Update','   *** Update'),
+      'crlf':core.replace('\n','\r\n'),
+      'heredoc':\"apply_patch <<'EOF'\n\"+core+'EOF\n',
+      'dotdot':core.replace(p, p.replace('/f.txt','/sub/../f.txt'))}[v]
+print(json.dumps({'session_id':s,'turn_id':'t1','tool_name':'apply_patch','cwd':cwd,'tool_input':{'command':text}}))" "$@"; }
+for v in indent crlf heredoc dotdot; do
+  plvar "$v" sessB "$main" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "apply_patch spelling '$v' is still judged (foreign session BLOCKED)"
+done
+
+echo "== a refused patch claims nothing =="
+# Two worktrees: wt2 unclaimed, wt owned by sessA. A patch touching wt2 FIRST
+# and wt second is refused; it must not have claimed wt2 on the way.
+wt2="$tmp/wt2"
+git -C "$main" worktree add -q "$wt2" -b feat/y >/dev/null 2>&1
+WGD2=$(git -C "$wt2" rev-parse --absolute-git-dir)
+rm -f "$WGD2/session-owner"
+plcx sessB "$main" "$wt2/f.txt" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" 2>"$tmp/err"; chk $? 2 "patch reaching a claimed worktree is refused"
+grep -q "sessA" "$tmp/err" && ok "the refusal message is printed" || no "refusal message missing"
+[ -f "$WGD2/session-owner" ] && no "refused patch claimed the other worktree" || ok "refused patch claimed nothing"
+printf 'sessOLD 2020-01-01T00:00:00Z\n' > "$WGD2/session-owner"
+plcx sessB "$main" "$wt2/f.txt" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1
+grep -q sessOLD "$WGD2/session-owner" && ok "refused patch took over no stale claim" || no "refused patch took over a stale claim"
+rm -f "$WGD2/session-owner"
+plcx sessB "$main" "$wt2/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "an allowed patch passes"
+grep -q sessB "$WGD2/session-owner" 2>/dev/null && ok "an allowed patch claims" || no "an allowed patch claimed nothing"
+
 echo "== explicit bypass =="
 CDKD_SKIP_WORKTREE_OWNER_GATE=1 bash -c "printf '%s' '$(pl sessB "$wt/f.txt")' | '$HOOK_RUNNER' '$HOOK'" >/dev/null 2>&1
 chk $? 0 "CDKD_SKIP_WORKTREE_OWNER_GATE=1 bypasses"
