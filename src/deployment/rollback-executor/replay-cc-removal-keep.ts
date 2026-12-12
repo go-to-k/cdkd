@@ -42,7 +42,19 @@
  * recorded value, as above; a failed op's revert cannot read a write-only
  * value back, so it only warns that AWS may keep the value the failed update
  * sent.
+ *
+ * go-to-k/cdkd#8184: a revert through Cloud Control toward a record without a
+ * top-level property the type's read model omits (#8171,
+ * `cc-readback-omitted-removals.ts`) is the same no-op: the `remove` patch
+ * reaches nothing the handler acts on. Judged by #8171's provenance on the
+ * record the revert removes the property from: a `'proven'` omission is kept
+ * on a completed op's revert, from the forward record, together with that
+ * record's proof for the key, so the next deploy without it is refused as
+ * #8171 refuses it; a failed op's revert cannot read such a key back, so it
+ * only warns. An `'unproven'` omission is never kept, only warned about, as
+ * the deploy warns.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { ResourceProvider } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -60,6 +72,11 @@ import {
   decideCcWriteOnlyRemoval,
   swapKeyDeclared,
 } from '../../provisioning/cc-write-only-removals.js';
+import {
+  ccReadbackOmittedRemovalText,
+  decideCcReadbackOmittedRemoval,
+  type ReadbackRecord,
+} from '../../provisioning/cc-readback-omitted-removals.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import {
@@ -103,8 +120,11 @@ function markedSecret(records: MarkerRecords, property: string): boolean {
  * The `refuse-cfn-fails` properties of `resourceType` that `restored` lacks
  * while `removedFrom` holds a value, in table order, then, for a revert
  * through Cloud Control, the refused write-only ones (go-to-k/cdkd#8081) in
- * `removedFrom`'s order: `keep` when the value is safe to copy, `secret` when
- * it is {@link secretShaped} or any of `markers` marks it ({@link markedSecret}).
+ * `removedFrom`'s order, then the ones whose read-model omission
+ * `provenance` proves (go-to-k/cdkd#8184, also named in `readbackOmitted`):
+ * `keep` when the value is safe to copy, `secret` when it is
+ * {@link secretShaped} or any of `markers` marks it ({@link markedSecret}).
+ * `unproven` lists the removals #8171 only warns about: never kept.
  */
 export function classifyCcRemovals(
   resourceType: string,
@@ -112,12 +132,17 @@ export function classifyCcRemovals(
   removedFrom: Record<string, unknown> | undefined,
   table: RemovalTable = CC_TOP_LEVEL_REMOVALS,
   markers: MarkerRecords = [],
-  viaCloudControl = false
-): { keep: string[]; secret: string[] } {
+  viaCloudControl = false,
+  /** The record `removedFrom` belongs to: its read-back provenance (#8171). */
+  provenance?: Omit<ReadbackRecord, 'properties'>
+): { keep: string[]; secret: string[]; readbackOmitted: string[]; unproven: string[] } {
   const keep: string[] = [];
   const secret: string[] = [];
+  const readbackOmitted: string[] = [];
+  const unproven: string[] = [];
+  const out = { keep, secret, readbackOmitted, unproven };
   const measured = table.get(resourceType) ?? {};
-  if (removedFrom === undefined) return { keep, secret };
+  if (removedFrom === undefined) return out;
   const sort = (property: string): void => {
     const isSecret = secretShaped(removedFrom[property]) || markedSecret(markers, property);
     (isSecret ? secret : keep).push(property);
@@ -133,7 +158,7 @@ export function classifyCcRemovals(
     if (!refusalAppliesBeside(measurement, declared)) continue;
     sort(property);
   }
-  if (!viaCloudControl) return { keep, secret };
+  if (!viaCloudControl) return out;
   // go-to-k/cdkd#8100: a required property the top-level pre-flight decides
   // is no row of the table (its `requiredProperty` rows were folded into the
   // pre-flight), but its revert ends the same way: AWS keeps the value
@@ -157,7 +182,24 @@ export function classifyCcRemovals(
     if (!decideCcWriteOnlyRemoval(resourceType, property, undefined, declared).refused) continue;
     sort(property);
   }
-  return { keep, secret };
+  // go-to-k/cdkd#8184: a key the type's read model omits, by #8171's
+  // provenance on the record the revert removes it from. The decision skips
+  // write-only, measured and required-decided keys itself.
+  if (provenance === undefined) return out;
+  const record: ReadbackRecord = { ...provenance, properties: removedFrom };
+  for (const property of Object.keys(removedFrom)) {
+    if (keep.includes(property) || secret.includes(property)) continue;
+    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    const decision = decideCcReadbackOmittedRemoval(resourceType, property, record);
+    if (decision.refused) {
+      readbackOmitted.push(property);
+      sort(property);
+    } else if (decision.warned) {
+      unproven.push(property);
+    }
+  }
+  return out;
 }
 
 /** {@link classifyCcRemovals}' copyable properties. */
@@ -176,9 +218,10 @@ function mayKeepWarning(
   resourceType: string,
   property: string,
   why: string,
-  table: RemovalTable
+  table: RemovalTable,
+  readbackOmitted = false
 ): string {
-  const t = removalText(table, logicalId, resourceType, property, 'declare');
+  const t = removalText(table, logicalId, resourceType, property, 'declare', readbackOmitted);
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): AWS may keep the ` +
     `${safe(property)} the reverted update sent, which the restored record lacks: ` +
@@ -190,14 +233,19 @@ function mayKeepWarning(
 
 const SECRET_WHY = 'Its value is a secret reference or masked, which cdkd does not copy';
 
-/** Why the removal cannot be applied and what to do: the #8040 row, else the #8081 ledger's. */
+/**
+ * Why the removal cannot be applied and what to do: #8171's text for a proven
+ * read-model omission (#8184), else the #8040 row, else the #8081 ledger's.
+ */
 function removalText(
   table: RemovalTable,
   logicalId: string,
   resourceType: string,
   property: string,
-  verb: 'keep' | 'declare'
+  verb: 'keep' | 'declare',
+  readbackOmitted = false
 ): { cause: string; nextStep: string } {
+  if (readbackOmitted) return ccReadbackOmittedRemovalText(logicalId, resourceType, property);
   const m =
     table.get(resourceType)?.[property] ??
     (topLevelRequiredDecides(resourceType, property)
@@ -215,17 +263,47 @@ function removalText(
 /** A write-only value a failed op's revert cannot read back (go-to-k/cdkd#8081). */
 const WRITE_ONLY_WHY = 'Cloud Control never reads a write-only value back';
 
+/** A key whose read-model omission a failed op's revert cannot read back (go-to-k/cdkd#8184). */
+const READBACK_OMITTED_WHY = "Cloud Control's read model of this resource never returns it";
+
+/**
+ * The warning for a removal #8171 only warns about (an `'unproven'`
+ * omission): the revert sends it, and AWS may keep the value. Names no value.
+ */
+function unprovenOmissionWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string
+): string {
+  const name = safe(property);
+  return (
+    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): the revert removes ${name}, but ` +
+    `this resource's recorded AWS read-back lacks ${name}, so Cloud Control's read model may ` +
+    `never return it and AWS may keep the value (go-to-k/cdkd#8171). Check ${name} in AWS ` +
+    `afterwards; if it stayed, declare it in the template or replace the resource ` +
+    `(--replace-resource ${safe(logicalId)}, with --force-stateful-recreation where cdkd ` +
+    `refuses that as stateful) to create it without ${name}.`
+  );
+}
+
 /** The replay's warning for one kept property. Names no value. */
 export function keptRemovalWarning(
   logicalId: string,
   resourceType: string,
   property: string,
-  table: RemovalTable = CC_TOP_LEVEL_REMOVALS
+  table: RemovalTable = CC_TOP_LEVEL_REMOVALS,
+  /** A proven read-model omission (go-to-k/cdkd#8184): #8171's words. */
+  readbackOmitted = false
 ): string {
-  const t = removalText(table, logicalId, resourceType, property, 'keep');
+  const t = removalText(table, logicalId, resourceType, property, 'keep', readbackOmitted);
+  // A read-model omission proves Cloud Control cannot read the key back, not
+  // that the forward update applied it: AWS MAY hold the value (#8184).
+  const holds = readbackOmitted
+    ? 'The restored record holds the value the reverted update sent, which AWS may hold and Cloud Control cannot read back'
+    : 'The restored record holds the value AWS keeps';
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
-    `${t.cause}. The restored record holds the value AWS keeps, ` +
+    `${t.cause}. ${holds}, ` +
     `so a deploy of a template without ${safe(property)} is refused. ` +
     `Instead: ${t.nextStep}.`
   );
@@ -258,22 +336,67 @@ export function keepRecordedCcRemovals(input: {
 }): ResourceState {
   const table = input.table ?? CC_TOP_LEVEL_REMOVALS;
   const currentProps = input.current.properties;
-  const { keep: kept, secret } = classifyCcRemovals(
+  const {
+    keep: kept,
+    secret,
+    readbackOmitted,
+    unproven,
+  } = classifyCcRemovals(
     input.resourceType,
     input.restored.properties,
     currentProps,
     table,
     [input.restored, input.current],
-    input.viaCloudControl === true
+    input.viaCloudControl === true,
+    input.current
   );
+  const omitted = (property: string): boolean => readbackOmitted.includes(property);
   for (const property of secret) {
-    input.warn(mayKeepWarning(input.logicalId, input.resourceType, property, SECRET_WHY, table));
+    input.warn(
+      mayKeepWarning(
+        input.logicalId,
+        input.resourceType,
+        property,
+        SECRET_WHY,
+        table,
+        omitted(property)
+      )
+    );
+  }
+  for (const property of unproven) {
+    input.warn(unprovenOmissionWarning(input.logicalId, input.resourceType, property));
   }
   if (kept.length === 0) return input.restored;
   for (const property of kept) {
-    input.warn(keptRemovalWarning(input.logicalId, input.resourceType, property, table));
+    input.warn(
+      keptRemovalWarning(input.logicalId, input.resourceType, property, table, omitted(property))
+    );
   }
-  return withProperties(input.restored, new Map(kept.map((p) => [p, currentProps![p]])));
+  const withKept = withProperties(input.restored, new Map(kept.map((p) => [p, currentProps![p]])));
+  return withCarriedReadbackProof(withKept, input.current, kept.filter(omitted));
+}
+
+/**
+ * go-to-k/cdkd#8184: `restored` with the forward record's read-model proof
+ * (`ccReadModelOmittedKeys`) for each kept key whose value it now holds
+ * unchanged from that record, so the next deploy without the key is refused
+ * as #8171 refuses it. Never minted: a key the forward record does not prove,
+ * or a value that differs from the proven record's, carries nothing.
+ */
+export function withCarriedReadbackProof(
+  restored: ResourceState,
+  forward: Pick<ResourceState, 'properties' | 'ccReadModelOmittedKeys'>,
+  keys: readonly string[]
+): ResourceState {
+  const carried = keys.filter(
+    (key) =>
+      forward.ccReadModelOmittedKeys?.includes(key) === true &&
+      restored.properties?.[key] !== undefined &&
+      isDeepStrictEqual(restored.properties[key], forward.properties?.[key])
+  );
+  if (carried.length === 0) return restored;
+  const proof = [...new Set([...(restored.ccReadModelOmittedKeys ?? []), ...carried])].sort();
+  return { ...restored, ccReadModelOmittedKeys: proof };
 }
 
 /**
@@ -310,12 +433,29 @@ export async function keepLiveCcRemovals(
     options.removedFrom,
     table,
     [restored, options.current],
-    viaCloudControl
+    viaCloudControl,
+    // go-to-k/cdkd#8184: the attempted bag carries no provenance of its own;
+    // the record the revert addresses holds the read-back proof.
+    options.current
   );
+  const omitted = (property: string): boolean => classified.readbackOmitted.includes(property);
   // The readback is plaintext: a secret-shaped attempted value is never read
   // into the record.
   for (const property of classified.secret) {
-    options.warn(mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table));
+    options.warn(
+      mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table, omitted(property))
+    );
+  }
+  for (const property of classified.unproven) {
+    options.warn(unprovenOmissionWarning(logicalId, resourceType, property));
+  }
+  // go-to-k/cdkd#8184: a key the read model omits is never in the readback
+  // either, so whether the failed update applied it is unknown: warned, never
+  // sent, as a write-only one is.
+  for (const property of classified.keep.filter(omitted)) {
+    options.warn(
+      mayKeepWarning(logicalId, resourceType, property, READBACK_OMITTED_WHY, table, true)
+    );
   }
   // A write-only value is never in the readback, so whether the failed update
   // applied it is unknown: warned, never sent (#8081).
@@ -329,7 +469,9 @@ export async function keepLiveCcRemovals(
   for (const property of classified.keep.filter(isWriteOnlyRow)) {
     options.warn(mayKeepWarning(logicalId, resourceType, property, WRITE_ONLY_WHY, table));
   }
-  const candidates = classified.keep.filter((property) => !isWriteOnlyRow(property));
+  const candidates = classified.keep.filter(
+    (property) => !isWriteOnlyRow(property) && !omitted(property)
+  );
   if (candidates.length === 0) return restored;
   let live: Record<string, unknown> | undefined;
   try {

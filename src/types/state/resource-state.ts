@@ -81,8 +81,12 @@ export interface ResourceState {
    * in-place update carries earlier entries the read still lacks. The one proof
    * that the type's read model omits a key
    * (`provisioning/cc-readback-omitted-removals.ts`): a removal of such a key is
-   * refused, unless a later read holds it. Written ONLY by that capture
-   * (`deploy-engine/observed-capture.ts`); every other writer of
+   * refused, unless a later read holds it. Written by that capture
+   * (`deploy-engine/observed-capture.ts`), or carried by a rollback keep
+   * (`rollback-executor/replay-cc-removal-keep.ts`, go-to-k/cdkd#8184): a
+   * completed op's revert that keeps a key the forward record proves omitted
+   * copies that record's entry for the key, only while the restored record
+   * holds the SAME value; never minted. Every other writer of
    * `observedProperties` leaves it, and a rebuilt or re-created record drops it.
    * Key names only, never values. No schema bump: an older binary drops it, and
    * a key no entry names only warns.
