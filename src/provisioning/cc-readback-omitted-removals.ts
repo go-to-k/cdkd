@@ -13,13 +13,17 @@
  * whose read models never hold `Tags`.
  *
  * So the removal is decided by PROVENANCE, not by a list of types: the record
- * holds the property, and the record's last Cloud Control read-back
- * (`observedProperties`: the `GetResource` model's keys as read, values
- * redacted, captured after each create and update) lacks it. Not refused:
+ * (provisioned through Cloud Control) holds the property, and the key list of
+ * the Cloud Control model read right after cdkd's OWN last create or update
+ * (`ResourceState.ccReadModelKeys`, written only by that capture) lacks it:
+ * refused. A record without that list (older than #8171, or a failed
+ * capture) whose `observedProperties` lacks the key is only WARNED about:
+ * that bag may come from a read that followed no write of cdkd's (a refresh,
+ * a drift accept, an import), where AWS may simply hold no value, a removal
+ * CloudFormation accepts as a no-op. Neither refused nor warned:
  *
- * - a record without that read-back, or one not provisioned through Cloud
- *   Control (`provisionedBy` other than `cc-api`): an SDK provider's read-back
- *   is not Cloud Control's model, and no read-back proves nothing;
+ * - a record not provisioned through Cloud Control (`provisionedBy` other than
+ *   `cc-api`), or with neither list;
  * - a recorded value equal to the property's schema `default`
  *   (`TOP_LEVEL_DEFAULTS`): a read model may leave a default out, and the
  *   removal then changes nothing under CloudFormation either;
@@ -38,7 +42,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ResourceState } from '../types/state.js';
 import { displayIdent } from '../utils/display-safe.js';
-import { pasteableCommand } from '../utils/pasteable-command.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from './top-level-required.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
@@ -132,42 +135,61 @@ export function equalsSchemaDefault(
   return scalar(recorded) && scalar(fallback) && String(recorded) === String(fallback);
 }
 
+/** The record fields the provenance reads. */
+export type ReadbackRecord = Pick<
+  ResourceState,
+  'provisionedBy' | 'properties' | 'observedProperties' | 'ccReadModelKeys'
+>;
+
 /**
- * Whether the record proves the type's read model omits `property`: the record
- * was provisioned through Cloud Control, holds a non-default value there, and
- * its last Cloud Control read-back lacks the key.
+ * Whether the record says the type's read model omits `property`, and how
+ * firmly. The record must be provisioned through Cloud Control and hold a
+ * non-empty, non-default value there. Then:
+ *
+ * - `'proven'`: the key list Cloud Control's model held right after cdkd's own
+ *   last create / update (`ccReadModelKeys`) lacks it;
+ * - `'unproven'`: no such list (a record older than #8171, or a failed
+ *   capture), and the record's `observedProperties` lacks it. That bag may come
+ *   from a read that followed no write of cdkd's (the state refresh-observed
+ *   command, a drift accept, an import), where AWS may simply hold no value;
+ * - `false`: either list holds the key, or nothing says.
  */
 export function readModelOmits(
   resourceType: string,
   property: string,
-  record: Pick<ResourceState, 'provisionedBy' | 'properties' | 'observedProperties'>
-): boolean {
+  record: ReadbackRecord
+): 'proven' | 'unproven' | false {
   if (record.provisionedBy !== 'cc-api') return false;
-  const observed = record.observedProperties;
-  if (observed === null || typeof observed !== 'object' || Array.isArray(observed)) return false;
-  if (Object.hasOwn(observed, property)) return false;
   const recorded = record.properties?.[property];
   if (nothingRecorded(recorded)) return false;
-  return !equalsSchemaDefault(resourceType, property, recorded);
+  if (equalsSchemaDefault(resourceType, property, recorded)) return false;
+  if (Array.isArray(record.ccReadModelKeys)) {
+    return record.ccReadModelKeys.includes(property) ? false : 'proven';
+  }
+  const observed = record.observedProperties;
+  if (observed === null || typeof observed !== 'object' || Array.isArray(observed)) return false;
+  return Object.hasOwn(observed, property) ? false : 'unproven';
 }
 
 /**
- * Whether a removal of `property` of `resourceType` is refused. The refusal's
- * words come from {@link ccReadbackOmittedRemovalText}, the one reader of the
- * measured rows.
+ * Whether a removal of `property` of `resourceType` is refused (a `'proven'`
+ * omission) or warned about (an `'unproven'` one). The words come from
+ * {@link ccReadbackOmittedRemovalText}, the one reader of the measured rows.
  */
 export function decideCcReadbackOmittedRemoval(
   resourceType: string,
   property: string,
-  record: Pick<ResourceState, 'provisionedBy' | 'properties' | 'observedProperties'>
-): { refused: boolean } {
+  record: ReadbackRecord
+): { refused: boolean; warned: boolean } {
+  const neither = { refused: false, warned: false };
   const writeOnly = (WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).some(
     (path) => path[0] === property
   );
-  if (writeOnly) return { refused: false };
-  if (CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] !== undefined) return { refused: false };
-  if (topLevelRequiredDecides(resourceType, property)) return { refused: false };
-  return { refused: readModelOmits(resourceType, property, record) };
+  if (writeOnly) return neither;
+  if (CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] !== undefined) return neither;
+  if (topLevelRequiredDecides(resourceType, property)) return neither;
+  const omits = readModelOmits(resourceType, property, record);
+  return { refused: omits === 'proven', warned: omits === 'unproven' };
 }
 
 /**
@@ -189,13 +211,30 @@ export function ccReadbackOmittedRemovalText(
   }
   return {
     cause:
-      `Cloud Control's last read-back of this resource lacks ${name}, so its read model never ` +
-      `returns it and a removal reaches nothing the handler can act on: AWS would keep the ` +
-      `value while the record drops it, where CloudFormation hands the handler the previous value`,
+      `Cloud Control's model of this resource, read right after cdkd last wrote it, lacks ` +
+      `${name}, so a removal reaches nothing the handler can act on: AWS would keep the value ` +
+      `while the record drops it, where CloudFormation hands the handler the previous value`,
     nextStep:
       `keep ${name} declared with the value AWS should hold, or replace the resource ` +
-      `(${replace}) to create it without ${name}; if the resource took ${name} after that ` +
-      `read-back, run ${pasteableCommand('cdkd state refresh-observed', [{ hole: 'stack' }]).command} ` +
-      `and deploy again`,
+      `(${replace}) to create it without ${name}`,
   };
+}
+
+/**
+ * The warning for an `'unproven'` omission: the removal deploys, but AWS may
+ * keep the value. Names the property, never its value.
+ */
+export function ccReadbackOmittedRemovalWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string
+): string {
+  const name = displayIdent(property);
+  return (
+    `${displayIdent(logicalId)} (${displayIdent(resourceType)}): ${name} is removed from the ` +
+    `template, but this resource's recorded AWS read-back lacks ${name}, so Cloud Control's ` +
+    `read model may never return it and AWS may keep the value after this deploy ` +
+    `(go-to-k/cdkd#8171). Check ${name} in AWS afterwards; if it stayed, replace the resource ` +
+    `(--replace-resource ${displayIdent(logicalId)}) to create it without ${name}.`
+  );
 }

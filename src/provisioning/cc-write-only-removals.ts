@@ -339,6 +339,11 @@ export function findCcWriteOnlyRemovalRefusals(input: {
   recreateTargetIds?: ReadonlySet<string> | undefined;
   /** The measured rows; tests pass their own. */
   table?: ReadonlyMap<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>;
+  /**
+   * go-to-k/cdkd#8171: receives each removal whose read-back omission is
+   * UNPROVEN (`cc-readback-omitted-removals.ts`): it deploys, with a warning.
+   */
+  onUnprovenReadbackOmission?: (row: CcWriteOnlyRemovalRefusal) => void;
 }): CcWriteOnlyRemovalRefusal[] {
   const refused: CcWriteOnlyRemovalRefusal[] = [];
   for (const [logicalId, change] of input.changes) {
@@ -350,6 +355,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     const propertyChanges: readonly PropertyChange[] = change.propertyChanges ?? [];
     if (propertyChanges.some(isCertainReplacement)) continue;
     const candidates: CcWriteOnlyRemovalRefusal[] = [];
+    const warned: CcWriteOnlyRemovalRefusal[] = [];
     for (const pc of propertyChanges) {
       if (pc.newValue !== undefined) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
@@ -362,16 +368,16 @@ export function findCcWriteOnlyRemovalRefusals(input: {
       if (!decision.refused) {
         // go-to-k/cdkd#8171: not schema write-only, but the record's last
         // Cloud Control read-back lacks it; see the module.
-        if (
-          decision.why === 'not-owned' &&
-          decideCcReadbackOmittedRemoval(change.resourceType, pc.path, record).refused
-        ) {
-          candidates.push({
+        if (decision.why === 'not-owned') {
+          const omitted = decideCcReadbackOmittedRemoval(change.resourceType, pc.path, record);
+          const row = {
             logicalId,
             resourceType: change.resourceType,
             property: pc.path,
-            readbackOmitted: true,
-          });
+            readbackOmitted: true as const,
+          };
+          if (omitted.refused) candidates.push(row);
+          else if (omitted.warned) warned.push(row);
         }
         continue;
       }
@@ -382,9 +388,10 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         ...(decision.measurement !== undefined && { measurement: decision.measurement }),
       });
     }
-    if (candidates.length === 0) continue;
+    if (candidates.length === 0 && warned.length === 0) continue;
     if (!input.routesToCloudControl(logicalId, change, record)) continue;
     refused.push(...candidates);
+    for (const row of warned) input.onUnprovenReadbackOmission?.(row);
   }
   return refused;
 }

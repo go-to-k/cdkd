@@ -89,7 +89,7 @@ const TAGS = [{ Key: 'team', Value: 'secret-team-name' }];
 type Provider = Record<string, ReturnType<typeof vi.fn>>;
 type Backend = { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
 
-function makeEngine(provider: Provider, stateBackend: Backend) {
+function makeEngine(provider: Provider, stateBackend: Backend, options: Record<string, unknown> = {}) {
   const engine = new DeployEngine(
     stateBackend as never,
     {
@@ -106,7 +106,7 @@ function makeEngine(provider: Provider, stateBackend: Backend) {
       validateResourceProperties: vi.fn(),
       ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
     } as never,
-    { dryRun: false },
+    { dryRun: false, ...options },
     REGION,
     {
       updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -183,7 +183,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
   it('refuses a provisioned product Tags removal before any provider call, with the measured cause', async () => {
     const p = provider();
     const stateBackend = backend({
-      R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK }),
+      R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelKeys: Object.keys(PP_READBACK) }),
     });
     const error = await deployError(makeEngine(p, stateBackend), template(PP, PP_BASE));
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
@@ -203,7 +203,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
   it('refuses a virtual MFA device Tags removal, naming that CloudFormation fails it too', async () => {
     const p = provider();
     const stateBackend = backend({
-      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }),
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelKeys: Object.keys(MFA_READBACK) }),
     });
     const error = await deployError(makeEngine(p, stateBackend), template(MFA, MFA_BASE));
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
@@ -211,28 +211,43 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
     expect(p['update']).not.toHaveBeenCalled();
   });
 
-  it('refuses an unmeasured type by the class cause, pointing at a stale read-back', async () => {
+  it('refuses an unmeasured type by the class cause', async () => {
     const type = 'AWS::Example::Unmeasured';
     const p = provider();
     const error = await deployError(
-      makeEngine(p, backend({ R: record(type, { Name: 'n', Flavor: 'x' }, { observedProperties: { Name: 'n' } }) })),
+      makeEngine(p, backend({ R: record(type, { Name: 'n', Flavor: 'x' }, { observedProperties: { Name: 'n' }, ccReadModelKeys: ['Name'] }) })),
       template(type, { Name: 'n' })
     );
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
-    expect(error.message).toContain("Cloud Control's last read-back of this resource lacks Flavor");
-    expect(error.message).toContain('cdkd state refresh-observed');
+    expect(error.message).toContain("read right after cdkd last wrote it, lacks Flavor");
     expect(p['update']).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['the read-back holds Tags', { observedProperties: { ...PP_READBACK, Tags: TAGS } }],
+    ['the own-write read-back holds Tags', { ccReadModelKeys: [...Object.keys(PP_READBACK), 'Tags'] }],
     ['the record has no read-back', {}],
-    ['the record is an SDK provider', { provisionedBy: 'sdk' as const, observedProperties: PP_READBACK }],
+    ['the record is an SDK provider', { provisionedBy: 'sdk' as const, ccReadModelKeys: Object.keys(PP_READBACK) }],
   ])('deploys the removal when %s', async (_name, extra) => {
     const p = provider();
     const engine = makeEngine(p, backend({ R: record(PP, { ...PP_BASE, Tags: TAGS }, extra) }));
     await engine.deploy(STACK, template(PP, PP_BASE));
     expect(p['update']).toHaveBeenCalledTimes(1);
+  });
+
+  it('deploys with a warning when only an observed bag of unknown provenance lacks the key', async () => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = getLogger().warn as ReturnType<typeof vi.fn>;
+    const p = provider();
+    // A refreshed / drift-accepted / imported read-back: no own-write key list.
+    const engine = makeEngine(
+      p,
+      backend({ R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK }) })
+    );
+    await engine.deploy(STACK, template(PP, PP_BASE));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    const lines = warn.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((l) => l.includes(`R (${PP}): Tags is removed from the template`) && l.includes('go-to-k/cdkd#8171'))).toBe(true);
+    expect(lines.join('\n')).not.toContain('secret-team-name');
   });
 
   it('deploys the removal of a value equal to the schema default the read model left out', async () => {
@@ -242,7 +257,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
       const p = provider();
       const engine = makeEngine(
         p,
-        backend({ R: record(type, { AutoEnableMembers: value }, { observedProperties: {} }) })
+        backend({ R: record(type, { AutoEnableMembers: value }, { observedProperties: {}, ccReadModelKeys: [] }) })
       );
       try {
         await engine.deploy(STACK, template(type, {}));
@@ -260,7 +275,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
 
 describe("cdkd diff blocks on the same rows (#8171)", () => {
   const records = {
-    R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK }),
+    R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelKeys: Object.keys(PP_READBACK) }),
   };
   const change: ResourceChange = {
     logicalId: 'R',
@@ -281,6 +296,18 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
     expect(blocking).toHaveLength(1);
     expect(blocking[0]).toContain(`R (${PP}): Tags is removed from the template`);
     expect(blocking[0]).toContain('cdkd deploy refuses this removal before any AWS call.');
+  });
+
+  it('warns, never blocks, in the preview when only an unstamped observed bag lacks the key', () => {
+    const route = vi.fn().mockReturnValue({ provisionedBy: 'cc-api' });
+    const { blocking, warnings } = previewTypeAndServiceTokenRefusals(
+      new Map([['R', change]]),
+      { R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK }) },
+      (t) => t,
+      route
+    );
+    expect(blocking).toEqual([]);
+    expect(warnings.join('\n')).toContain(`R (${PP}): Tags is removed from the template`);
   });
 
   it('blocks through computeStackDiff and the real registry route', async () => {
@@ -305,5 +332,87 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
       { createRouteOf: (input: never) => registry.getProviderFor(input) } as never
     );
     expect(result.blocking.join('\n')).toContain(`R (${PP}): Tags is removed from the template`);
+  });
+});
+
+describe('the own-write read-back key list (ccReadModelKeys, #8171)', () => {
+  const savedRecord = (b: Backend): ResourceState => {
+    for (const call of b.saveState.mock.calls.slice().reverse()) {
+      for (const arg of call) {
+        const r = (arg as { resources?: Record<string, ResourceState> })?.resources?.['R'];
+        if (r !== undefined) return r;
+      }
+    }
+    throw new Error('no saved record R');
+  };
+
+  it('is written by the capture right after a CREATE, from the Cloud Control model, keys sorted', async () => {
+    const p = provider();
+    p['create'] = vi.fn(() => Promise.resolve({ physicalId: 'arn:mfa', attributes: {} }));
+    p['readCurrentState'] = vi.fn().mockResolvedValue({ VirtualMfaDeviceName: 'mfa', Path: '/', SerialNumber: 'arn:mfa' });
+    const b = backend({});
+    await makeEngine(p, b, { captureObservedState: true }).deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
+    expect(savedRecord(b).ccReadModelKeys).toEqual(['Path', 'SerialNumber', 'VirtualMfaDeviceName']);
+  });
+
+  it('is rewritten by the capture right after an in-place UPDATE', async () => {
+    const p = provider();
+    p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, Users: ['u2'] });
+    const b = backend({
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelKeys: ['Path'] }),
+    });
+    await makeEngine(p, b, { captureObservedState: true }).deploy(
+      STACK,
+      template(MFA, { ...MFA_BASE, Users: ['u2'], Tags: TAGS })
+    );
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    expect(savedRecord(b).ccReadModelKeys).toEqual(['Path', 'SerialNumber', 'Users', 'VirtualMfaDeviceName']);
+  });
+
+  it('is never written by the deploy-start refresh of an unchanged record (no own write)', async () => {
+    const p = provider();
+    p['readCurrentState'] = vi.fn().mockResolvedValue(MFA_READBACK);
+    // No observedProperties, so the deploy-start refresh reads it back.
+    const b = backend({ R: record(MFA, { ...MFA_BASE, Tags: TAGS }) });
+    await makeEngine(p, b, { captureObservedState: true }).deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
+    expect(p['update']).not.toHaveBeenCalled();
+    expect(p['readCurrentState']).toHaveBeenCalled();
+    const r = savedRecord(b);
+    expect(r.observedProperties).toBeDefined();
+    expect(r.ccReadModelKeys).toBeUndefined();
+  });
+
+  it('is not written on an SDK-provider record', async () => {
+    const p = provider();
+    p['create'] = vi.fn(() => Promise.resolve({ physicalId: 'arn:mfa', attributes: {} }));
+    p['readCurrentState'] = vi.fn().mockResolvedValue(MFA_READBACK);
+    const b = backend({});
+    const engine = new DeployEngine(
+      b as never,
+      {
+        acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        releaseLock: vi.fn().mockResolvedValue(undefined),
+      } as never,
+      new DagBuilder(),
+      new DiffCalculator(),
+      {
+        getProvider: vi.fn().mockReturnValue(p),
+        getProviderFor: vi.fn().mockReturnValue({ provider: p, provisionedBy: 'sdk' }),
+        getRegisteredTypes: vi.fn().mockReturnValue([]),
+        validateResourceTypes: vi.fn(),
+        validateResourceProperties: vi.fn(),
+        ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
+      } as never,
+      { dryRun: false, captureObservedState: true },
+      REGION,
+      {
+        updateForStack: vi.fn().mockResolvedValue(undefined),
+        prefetch: vi.fn().mockResolvedValue(undefined),
+        lookup: vi.fn().mockResolvedValue(null),
+        patchEntry: vi.fn().mockResolvedValue(undefined),
+      } as never
+    );
+    await engine.deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
+    expect(savedRecord(b).ccReadModelKeys).toBeUndefined();
   });
 });

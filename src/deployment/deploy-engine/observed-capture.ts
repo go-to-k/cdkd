@@ -109,6 +109,13 @@ export class ObservedCapture {
     new Map();
 
   /**
+   * go-to-k/cdkd#8171: the logical ids whose pending capture is the read right
+   * after cdkd's own create / update (`context.afterOwnWrite`). Only such a
+   * capture writes `ResourceState.ccReadModelKeys`.
+   */
+  readonly ownWriteCaptures: Set<string> = new Set();
+
+  /**
    * The bags a masked-baseline re-capture produced (issue #3595). Each is the
    * PREVIOUS baseline with some masks replaced, already redacted, so
    * `drainObservedCaptures` installs it as it is rather than marking it as a
@@ -163,6 +170,7 @@ export class ObservedCapture {
     // for this id (issue #3595 review): the record was just rebuilt, and a
     // readback of what it replaced must not be installed over it.
     this.observedCaptureTasks.delete(logicalId);
+    this.ownWriteCaptures.delete(logicalId);
     if (!provider.readCurrentState) return;
 
     const readCurrentState = provider.readCurrentState.bind(provider);
@@ -200,6 +208,7 @@ export class ObservedCapture {
     // secret-derived name) is sink-masked too, not only the provider's own lines.
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
+    if (context?.afterOwnWrite === true) this.ownWriteCaptures.add(logicalId);
   }
 
   /**
@@ -226,6 +235,8 @@ export class ObservedCapture {
     if (this.observedCaptureTasks.size === 0) return captured;
     const entries = Array.from(this.observedCaptureTasks.entries());
     this.observedCaptureTasks.clear();
+    const ownWrites = new Set(this.ownWriteCaptures);
+    this.ownWriteCaptures.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
     let installed = 0;
     for (let i = 0; i < entries.length; i++) {
@@ -282,6 +293,12 @@ export class ObservedCapture {
         // bag that reaches here.
         target.observedProperties =
           recapturedFrom !== undefined ? observed : markSameGenerationBag({ ...observed });
+        // go-to-k/cdkd#8171: the key list of Cloud Control's model right after
+        // cdkd's own write, the proof a read model omits a key; no other
+        // capture writes it (see `ResourceState.ccReadModelKeys`).
+        if (ownWrites.has(logicalId) && target.provisionedBy === 'cc-api') {
+          target.ccReadModelKeys = Object.keys(observed).sort();
+        }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was
         // written at this line first and is UNREACHABLE: the only two ways a
@@ -602,6 +619,7 @@ export class ObservedCapture {
       return undefined;
     });
     this.observedCaptureTasks.set(logicalId, task);
+    this.ownWriteCaptures.delete(logicalId);
   }
 }
 

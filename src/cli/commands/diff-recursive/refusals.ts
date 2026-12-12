@@ -31,6 +31,7 @@ import {
   ccWriteOnlyRemovalBlockingReason,
   findCcWriteOnlyRemovalRefusals,
 } from '../../../provisioning/cc-write-only-removals.js';
+import { ccReadbackOmittedRemovalWarning } from '../../../provisioning/cc-readback-omitted-removals.js';
 import {
   ccUpdateRefusedMemberBlockingReason,
   ccUpdateResentMemberWarning,
@@ -524,9 +525,16 @@ export function previewTypeAndServiceTokenRefusals(
         provisionedBy: record.provisionedBy,
       }).provisionedBy !== 'sdk';
     refused.push(
-      ...findCcWriteOnlyRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
-        (refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const
-      )
+      ...findCcWriteOnlyRemovalRefusals({
+        changes,
+        stateResources,
+        routesToCloudControl,
+        // go-to-k/cdkd#8171: the deploy warns on an unproven read-back omission.
+        onUnprovenReadbackOmission: (row) =>
+          resentWarnings.push(
+            ccReadbackOmittedRemovalWarning(row.logicalId, row.resourceType, row.property)
+          ),
+      }).map((refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const)
     );
     // go-to-k/cdkd#8140: the deploy's plan-time refusal of an update Cloud
     // Control cannot apply (no flag lifts it, so it blocks), and its warning

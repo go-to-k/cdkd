@@ -286,6 +286,8 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
     // go-to-k/cdkd#7158: the positions name the dropped baseline only.
     observedMaskedLeaves: _staleMaskedLeaves,
     noEchoValueMacs: _staleMacs,
+    // go-to-k/cdkd#8171: the key list read after the deleted copy's own write.
+    ccReadModelKeys: _staleReadModelKeys,
     ...prevRecord
   } = prev;
   const restoredProperties =
