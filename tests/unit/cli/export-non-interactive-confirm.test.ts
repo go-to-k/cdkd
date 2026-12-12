@@ -131,6 +131,8 @@ const createInterfaceMock = vi.hoisted(() =>
 vi.mock('node:readline/promises', () => ({ createInterface: createInterfaceMock }));
 
 import { createExportCommand } from '../../../src/cli/commands/export.js';
+import { PREVIOUS_RUN_OUTCOME } from '../../../src/deployment/previous-run-outcome.js';
+import type { RollbackSegmentReason } from '../../../src/types/rollback-journal.js';
 
 const STACK = 'Exported';
 const REGION = 'us-east-1';
@@ -280,6 +282,24 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(readlineQuestion).toHaveBeenCalledWith('Export anyway? [y/N] ');
       expect(mockAcquireLock).not.toHaveBeenCalled();
     });
+
+    // go-to-k/cdkd#8143: the warning names what the journal records.
+    it.each(Object.keys(PREVIOUS_RUN_OUTCOME) as RollbackSegmentReason[])(
+      'names the recorded outcome of a %s segment',
+      async (reason) => {
+        mockLoadRollbackJournal.mockResolvedValue({
+          journalVersion: 1,
+          stackName: STACK,
+          region: REGION,
+          segments: [{ timestamp: 1, reason, initialDeploy: false, operations: [] }],
+        });
+        readlineQuestion.mockResolvedValue('n');
+        await runExport(baseArgs());
+        const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+        expect(warned).toContain(`a previous deploy ${PREVIOUS_RUN_OUTCOME[reason]},`);
+        expect(warned.includes('automatically rolled back')).toBe(reason === 'auto-rollback-clean');
+      }
+    );
   });
 
   describe('the single-stack migration confirm', () => {
