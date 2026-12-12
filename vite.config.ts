@@ -677,20 +677,20 @@ export default defineConfig({
       },
       // go-to-k/cdkd#7061 slice (c): every type's write-only and secret-named
       // property paths, read OFFLINE by the schema redaction invariant.
-      // Network-only, refreshed weekly beside the create-only snapshot.
+      // Network-only, refreshed daily beside the create-only snapshot.
       'gen:cfn-registry-secret-paths': {
         command: 'node --experimental-strip-types scripts/refresh-registry-secret-paths.ts',
         cache: false,
       },
       // go-to-k/cdkd#7271: every type's `insertionOrder: false` array paths,
-      // rendered by `gen:unordered-paths`. Network-only, refreshed weekly
+      // rendered by `gen:unordered-paths`. Network-only, refreshed daily
       // beside the create-only snapshot.
       'gen:cfn-registry-unordered-paths': {
         command: 'node --experimental-strip-types scripts/refresh-registry-unordered-paths.ts',
         cache: false,
       },
       // go-to-k/cdkd#7896: every type's single-scalar property paths, rendered
-      // by `gen:property-scalar-types`. Network-only, refreshed weekly beside
+      // by `gen:property-scalar-types`. Network-only, refreshed daily beside
       // the create-only snapshot.
       'gen:cfn-registry-scalar-types': {
         command: 'node --experimental-strip-types scripts/refresh-registry-scalar-types.ts',
