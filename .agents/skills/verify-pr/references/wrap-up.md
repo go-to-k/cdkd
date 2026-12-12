@@ -23,7 +23,7 @@ taxonomy):
 - (a) **Fixed in this PR** — point at the fix commit / file:line.
 - (b) **TODO (issue #N)** — an issue exists AND the PR body references it. The
   issue body carries the four classification lines, one field per line, spelled
-  exactly as [../../../rules/session-report.md](../../../rules/session-report.md)
+  exactly as [../../../rules/session-report.md](../../../../.claude/rules/session-report.md)
   gives them.
 
   **Reviewers grade on a DIFFERENT scale — translate, do not copy**: `nit` →

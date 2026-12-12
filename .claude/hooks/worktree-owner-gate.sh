@@ -20,7 +20,8 @@
 # resumes, or has its cwd silently reset) inside an existing worktree
 # has no signal that it is trespassing.
 #
-# Scope: file-writing tools only (Edit / Write / NotebookEdit). Bash is
+# Scope: file-writing tools only (Edit / Write / NotebookEdit; Codex's
+# apply_patch, registered in .codex/hooks.json). Bash is
 # deliberately NOT gated — a shell command's write targets cannot be
 # resolved statically, and the read-only commands that dominate Bash
 # usage (git status, ls, grep) must never be blocked.
@@ -60,6 +61,26 @@ file_path=$(printf '%s' "$input" | jq -r '
 
 # Escape hatch for a deliberate hand-off.
 [ "${CDKD_SKIP_WORKTREE_OWNER_GATE:-}" = "1" ] && exit 0
+
+# Codex edits through ONE `apply_patch` call that may name several files and
+# carries no `file_path`. Judge each named path exactly as an Edit of it would
+# be judged, by re-running this hook on a one-path payload; the first refusal
+# wins. Falling back to the cwd instead would gate the wrong worktree when the
+# patch targets another one. A missing helper fails open, like the rest.
+if [ -z "$file_path" ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2>/dev/null; then
+  patch_paths=$(hook_edit_paths "$input")
+  if [ -n "$patch_paths" ]; then
+    while IFS= read -r p; do
+      rc=0
+      printf '%s' "$input" | jq -c --arg p "$p" '.tool_input = {file_path: $p}' \
+        | "${BASH:-bash}" "${BASH_SOURCE[0]}" || rc=$?
+      [ "$rc" -eq 2 ] && exit 2
+    done <<EOF
+$patch_paths
+EOF
+    exit 0
+  fi
+fi
 
 target="${file_path:-$hook_cwd}"
 [ -n "$target" ] || exit 0

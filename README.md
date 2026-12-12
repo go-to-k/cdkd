@@ -114,7 +114,7 @@ npx skills add go-to-k/cdkd --skill cdkd
 
 To test the current checkout against another CDK project, clone this
 repository and add it to a Claude Code session — the project-scoped
-[`/use-cdkd`](.claude/skills/use-cdkd/SKILL.md) skill covers building and
+[`/use-cdkd`](.agents/skills/use-cdkd/SKILL.md) skill covers building and
 linking the checkout:
 
 ```bash

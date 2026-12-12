@@ -3,6 +3,7 @@ description: cdkd hooks — when one may block, the roster, authoring invariants
 paths:
   - '.claude/hooks/**'
   - '.claude/settings.json'
+  - '.codex/hooks.json'
   - '.markgate.yml'
 ---
 
@@ -112,10 +113,31 @@ refused for any commit**, and a merge waits on the six contexts.
 - **`broad-process-kill-gate.sh`** — blocks a machine-wide `pkill` / `killall`,
   which reaches other agents' processes.
 
+## Edit-time helpers (non-blocking or Codex-only)
+
+- **`lint-fix-on-edit.sh`** — PostToolUse, never blocks: `vp run lint:fix`
+  after an edit touched a `.ts` / `.tsx` file.
+- **`rules-preload-gate.sh`** — Codex only. Refuses ONCE per session per rule
+  the first `apply_patch` touching a `paths:` glob of `.claude/rules/*.md`,
+  naming the rules; the retry passes. It stands in for Claude Code's automatic
+  rule loading, so Claude Code does not register it.
+
 **Repo opt-in.** `worktree-owner-gate.sh` and the markgate-backed gates fire
 ONLY in a repo carrying `.markgate.yml` at its root.
 
 # Authoring a hook
+
+**Both clients run the same scripts.** `.claude/settings.json` (Claude Code)
+and `.codex/hooks.json` (Codex) register every hook alike, except the
+Claude-only `PreCompact` note (it names Claude's TodoWrite) and the Codex-only
+`rules-preload-gate`; `tests/unit/scripts/codex-parity.test.ts` holds both
+lists. Under Codex: there is no `CLAUDE_PROJECT_DIR`, so the command roots at
+`git rev-parse --show-toplevel`; the shell tool is `Bash` but every file edit
+is ONE `apply_patch` call whose paths sit in the patch text, so an edit gate
+reads them through `lib/edit-paths.sh`; and `permissionDecision: "ask"` is
+unsupported (the hook counts as failed and the call runs), so a gate refuses
+with exit 2. Codex runs project hooks only after the user trusts each one in
+`/hooks`.
 
 **Every Bash-targeting `PreToolUse` entry uses the coarse `Bash` matcher and no
 per-hook `if:` condition.** The absent `if:` is the load-bearing half: each gate

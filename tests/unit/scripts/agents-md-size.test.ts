@@ -40,7 +40,7 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..', '..');
 
-const MAX_AGENTS_MD_BYTES = 11_992;
+const MAX_AGENTS_MD_BYTES = 11_972;
 // A maintainer-set line cap beside the byte ceiling; down-only like it.
 const MAX_AGENTS_MD_LINES = 200;
 

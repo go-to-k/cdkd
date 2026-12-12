@@ -151,6 +151,28 @@ pl sessB "$wt/f.ipynb" none | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "
 pl sessB "$wt/f.ipynb" none "$main" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "neither key, cwd = the main tree => judged against the cwd, passes"
 printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
 
+echo "== Codex apply_patch: every patched path is judged =="
+# Codex sends ONE `apply_patch` call with no `file_path`; its paths live in the
+# patch text (`.tool_input.command`). The cwd is the MAIN tree in each case, so
+# a hook that ignored the patch and fell back to the cwd would pass them all.
+plcx(){ # <session> <cwd> <path>...
+  python3 -c "
+import json,sys
+s,cwd=sys.argv[1],sys.argv[2]
+body=''.join('*** Update File: %s\n@@\n-a\n+b\n' % p for p in sys.argv[3:])
+print(json.dumps({'session_id':s,'turn_id':'t1','tool_name':'apply_patch','cwd':cwd,
+  'tool_input':{'command':'*** Begin Patch\n'+body+'*** End Patch\n'}}))" "$@"; }
+printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
+plcx sessB "$main" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" 2>"$tmp/err"; chk $? 2 "foreign apply_patch on a worktree file (absolute path) BLOCKED"
+grep -q "sessA" "$tmp/err" && ok "apply_patch refusal names the owner" || no "apply_patch refusal did not name the owner"
+plcx sessB "$main" "f.txt" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "multi-file patch: a LATER path in a claimed worktree still blocks"
+plcx sessB "$wt" "../main/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "relative path resolves against the payload cwd (main tree => pass, though the cwd is the worktree)"
+plcx sessA "$main" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "the owner's apply_patch passes"
+rm -f "$WGD/session-owner"
+plcx sessB "$wt" "f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "apply_patch on an unclaimed worktree claims it"
+grep -q sessB "$WGD/session-owner" 2>/dev/null && ok "apply_patch claim recorded" || no "apply_patch claimed nothing"
+printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
+
 echo "== explicit bypass =="
 CDKD_SKIP_WORKTREE_OWNER_GATE=1 bash -c "printf '%s' '$(pl sessB "$wt/f.txt")' | '$HOOK_RUNNER' '$HOOK'" >/dev/null 2>&1
 chk $? 0 "CDKD_SKIP_WORKTREE_OWNER_GATE=1 bypasses"

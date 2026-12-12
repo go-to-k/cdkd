@@ -80,9 +80,15 @@ ng() { fail=$((fail + 1)); fail_log+="FAIL $1\n"; printf 'FAIL %s\n' "$1"; }
 # hook whose FILE is missing would silently shrink the population, and a hook
 # file nobody registered is dead code that must not be mistaken for coverage.
 HOOKS=()
-REGISTERED=$(python3 - "$HOOKS_DIR/../settings.json" <<'PY' 2>/dev/null
-import json,sys,re
-d=json.load(open(sys.argv[1]))
+REGISTERED=$(python3 - "$HOOKS_DIR/../settings.json" "$HOOKS_DIR/../../.codex/hooks.json" <<'PY' 2>/dev/null
+import json,sys,re,os
+# Claude Code's settings.json, plus .codex/hooks.json: a Codex-only hook
+# (rules-preload-gate) is registered only there, and runs all the same.
+d={'hooks':{}}
+for f in sys.argv[1:]:
+    if not os.path.exists(f): continue
+    for ev,entries in json.load(open(f)).get('hooks',{}).items():
+        d['hooks'].setdefault(ev,[]).extend(entries)
 seen=[]
 for entries in d.get('hooks',{}).values():
     for e in entries:
@@ -100,7 +106,11 @@ for entries in d.get('hooks',{}).values():
             # filter is widened in the same change as this line).
             # The optional prefix must be LAZY and end in `/`: a greedy one
             # eats through `.claude/hooks/` itself and the group never binds.
-            m=re.match(r'^(?:[^\s]*?/)?(\.claude/hooks/[A-Za-z0-9._-]+\.sh)\b',c)
+            # Codex has no CLAUDE_PROJECT_DIR, so .codex/hooks.json roots the
+            # path at `"$(git rev-parse --show-toplevel ...)"/` -- a prefix
+            # with spaces, hence the second, quote-anchored alternative.
+            m=(re.match(r'^(?:[^\s]*?/)?(\.claude/hooks/[A-Za-z0-9._-]+\.sh)\b',c)
+               or re.match(r'^"\$\(git rev-parse --show-toplevel[^"]*\)"/(\.claude/hooks/[A-Za-z0-9._-]+\.sh)\b',c))
             if m and m.group(1) not in seen: seen.append(m.group(1))
 print("\n".join(seen))
 PY
@@ -614,7 +624,9 @@ fi
 #
 DECLARED_UNEXERCISED='
 broad-process-kill-gate           gates pkill / killall, not a git/gh verb
+lint-fix-on-edit                  PostToolUse formatter, non-blocking, no Bash command
 restore-backup                    non-blocking by design (it snapshots, never refuses)
+rules-preload-gate                Codex apply_patch matcher, no Bash command
 worktree-owner-gate               Edit|Write|NotebookEdit matcher, no Bash command
 '
 unpartitioned=""

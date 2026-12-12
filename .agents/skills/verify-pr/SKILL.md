@@ -6,6 +6,8 @@ argument-hint: "[PR-number]"
 
 # PR Readiness Verification
 
+**Under Codex**: `AskUserQuestion` is `request_user_input_async`.
+
 Heavy pre-merge check, before creating or merging a PR — NOT before every commit
 (that is `/check`). No hook or marker enforces it; the checklist still applies in
 full and is the recommended procedure before `gh pr create` / `gh pr merge`.
@@ -143,7 +145,7 @@ Present results as a table:
 
 If all pass, confirm "PR is ready to merge." If any fail, list the issues.
 
-Read [../../rules/session-report.md](../../rules/session-report.md) before
+Read [../../rules/session-report.md](../../../.claude/rules/session-report.md) before
 writing the report — its `paths:` glob matches only `AGENTS.md`, which the
 harness injects rather than reads, so it never auto-loads.
 

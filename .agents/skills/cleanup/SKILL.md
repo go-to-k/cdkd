@@ -6,6 +6,8 @@ argument-hint: "[stack-name-prefix] [--detect-only]"
 
 # Leftover Resource Cleanup
 
+**Under Codex**: `AskUserQuestion` is `request_user_input_async`.
+
 Detect and optionally delete AWS resources left behind by cdkd integration tests.
 
 ## Safety
