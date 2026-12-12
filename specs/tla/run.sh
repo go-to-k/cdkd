@@ -68,7 +68,7 @@ CI_CONFIGS="$CI_CONFIGS managed-stack-settle/M"
 BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
 # failed-create-recovery/CdkdFailedCreateRecovery.tla (#8179).
 CI_CONFIGS="$CI_CONFIGS failed-create-recovery/F"
-BUG_CONFIGS="$BUG_CONFIGS failed-create-recovery/F-prefix:NeverUntracked"
+BUG_CONFIGS="$BUG_CONFIGS failed-create-recovery/F-prefix:NeverUntracked failed-create-recovery/F-older-prefix:NeverUntracked"
 
 module_for() {
   case "$1" in

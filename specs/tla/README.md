@@ -129,8 +129,9 @@ the model changed so that an invariant that held on main no longer does.
 | `late-apply/LA-confirm-prefix` | as LA with `Confirm = FALSE`: the revert sent while the forward write is pending is a handler no-op and is reported restored (found by the fixture's first run) | RollbackRestores | **violated: #8098**, a partial fix's witness |
 | `managed-stack-settle/M` | `Bound = 3` ticks of the stack in progress, `WaitBudget = 4` polls, `Confirm = TRUE` (main) | NoFailedStackRecorded, DeleteOnlyOnReadFailure, HealthyNeverFailed | holds (CI) — #8173 fixed |
 | `managed-stack-settle/M-prefix` | as M with `Confirm = FALSE` (main before #8173: the handler's SUCCESS was recorded as created) | NoFailedStackRecorded | **violated: #8173**, pre-fix witness |
-| `failed-create-recovery/F` | `LagBound = 3` reads that miss the new type, `Budget = 4` polls, `Recover = TRUE` (main) | NeverUntracked, AdoptOnlyOurs | holds (CI) — #8179 fixed |
+| `failed-create-recovery/F` | `LagBound = 3` reads that miss the new type, `Budget = 4` polls, `Recover = TRUE`, `PollOnOlder = TRUE` (main) | NeverUntracked, AdoptOnlyOurs | holds (CI) — #8179 fixed |
 | `failed-create-recovery/F-prefix` | as F with `Recover = FALSE` (main before #8179: the FAILED create was surfaced, nothing recorded or named) | NeverUntracked | **violated: #8179**, pre-fix witness |
+| `failed-create-recovery/F-older-prefix` | as F with `PollOnOlder = FALSE` (this PR's first revision: the first read showing an older activation named it as not this request's, while this request's upsert was still invisible) | NeverUntracked | **violated: #8179 review**, witness |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

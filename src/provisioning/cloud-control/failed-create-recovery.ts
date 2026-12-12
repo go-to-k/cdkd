@@ -20,13 +20,26 @@
  * type's `TimeCreated`, measured), so a `TimeCreated` at or after the moment
  * Cloud Control accepted the request is this request's activation. Measured
  * gap from that moment to `TimeCreated`: +2.0 s to +2.6 s (6 requests), never
- * negative; {@link CLOCK_SKEW_MS} only absorbs the two AWS clocks. An older
- * activation is someone else's: it is named, never adopted and never touched.
- * One still not found when the bounded poll ends is named for a manual check.
- * Nothing here re-activates.
+ * negative; {@link CLOCK_SKEW_MS} only absorbs the two AWS clocks. A read
+ * showing an OLDER activation is not final: this request's upsert may not be
+ * visible yet, so it is polled like a miss. What is still unattributed when
+ * the bounded poll ends is named with the rule to check it by, never adopted
+ * and never touched. Nothing here re-activates.
+ *
+ * A code the engine replays (`isRetryableTransientError`: a handler
+ * `Throttling`) gets one read and no advice: the replay's upsert records the
+ * type when it succeeds.
+ *
+ * Limit: the provenance rule cannot tell this request's activation from
+ * another writer's upsert of the same name after the request was accepted.
+ * The successful create has the same exposure (its upsert takes the name over).
  */
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
-import { isAmbiguousCcHandlerErrorCode } from '../../deployment/retryable-errors.js';
+import {
+  isAmbiguousCcHandlerErrorCode,
+  isRetryableTransientError,
+  retryClassificationText,
+} from '../../deployment/retryable-errors.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import {
   enclosingDeadlineExpired,
@@ -107,7 +120,7 @@ export const RECOVERY_BOUND_MS = 30_000;
 
 /**
  * Every Cloud Control type cdkd recovers an identifier for after a FAILED
- * create that named none. `failed-create-unlocatable-population-8179.test.ts`
+ * create that named none. `cc-failed-create-unlocatable-population-8179.test.ts`
  * holds the rest of the population (types whose primary identifier is all
  * read-only) to its unreviewed baseline.
  */
@@ -160,9 +173,7 @@ export async function recoverFailedCreateIdentifier(
     );
     return undefined;
   }
-  const check =
-    `aws cloudformation describe-type --type ${name.kind} --type-name ${name.typeName}${regionFlag}` +
-    ` (deactivate-type with the same arguments removes it)`;
+  const check = `aws cloudformation describe-type --type ${name.kind} --type-name ${name.typeName}${regionFlag}`;
   if (input.acceptedAt === undefined) {
     input.warn(
       `${subject}: the failed create may have activated ${name.kind} ${name.typeName} in AWS, and ` +
@@ -170,21 +181,29 @@ export async function recoverFailedCreateIdentifier(
     );
     return undefined;
   }
+  const accepted = input.acceptedAt;
+  const notBefore = accepted.getTime() - CLOCK_SKEW_MS;
+  // The engine replays this failure: one read, adopted when it is already
+  // ours, else the replay's upsert records the type. No advice either way.
+  const replayed = isRetryableTransientError(error, retryClassificationText(error));
 
   const reader = input.reader ?? describeRegistryType;
   const explicit = resolvedResourceTimeoutMs(input.resourceType);
-  const boundMs = Math.min(
-    explicit === undefined
-      ? RECOVERY_BOUND_MS
-      : Math.min(RECOVERY_BOUND_MS, Math.floor(explicit / 2)),
-    enclosingDeadlineRemainingMs()
-  );
-  const notBefore = input.acceptedAt.getTime() - CLOCK_SKEW_MS;
+  const boundMs = replayed
+    ? 0
+    : Math.min(
+        explicit === undefined
+          ? RECOVERY_BOUND_MS
+          : Math.min(RECOVERY_BOUND_MS, Math.floor(explicit / 2)),
+        enclosingDeadlineRemainingMs()
+      );
   // The bound counts the pauses between reads (each read is one call, under
   // the SDK's own bounded retries), so it holds whatever the clock does.
   let waited = 0;
   let reads = 0;
   let interrupted = false;
+  // The last read that found an activation this request cannot be shown to own.
+  let lastOlder: RegistryTypeRead | undefined;
   input.info(
     `${subject}: Cloud Control reported ${error.ccErrorCode} with no identifier; checking whether ` +
       `${name.kind} ${name.typeName} was activated by this request`
@@ -195,10 +214,11 @@ export async function recoverFailedCreateIdentifier(
       reads++;
       read = await reader(name.kind, name.typeName, region);
     } catch (readError) {
+      if (replayed) return undefined;
       const text = (readError as { name?: string } | undefined)?.name ?? 'Error';
       input.warn(
         `${subject}: the failed create may have activated ${name.kind} ${name.typeName} in AWS, and ` +
-          `cdkd could not read it (${text}); check: ${check}.`
+          `cdkd could not read it (${text}); ${checkAdvice(check, accepted)}`
       );
       return undefined;
     }
@@ -211,15 +231,13 @@ export async function recoverFailedCreateIdentifier(
         );
         return read.arn;
       }
-      // A handler that failed before acting (a code the engine retries) can
-      // meet an older activation too, so this says only what THIS attempt did.
-      const when =
-        read.timeCreated === undefined
-          ? 'its activation time is not reported, so cdkd cannot attribute it to this attempt'
-          : `activated ${read.timeCreated.toISOString()}, before this attempt was accepted`;
-      input.warn(
-        `${subject}: ${name.kind} ${name.typeName} is activated in AWS, but this attempt did not ` +
-          `activate it (${when}); cdkd does not touch it or record it from this attempt.`
+      // Possibly this request's upsert, not visible yet: polled like a miss.
+      lastOlder = read;
+    }
+    if (replayed) {
+      input.info(
+        `${subject}: ${name.kind} ${name.typeName} was not shown as activated by this attempt; ` +
+          `the create is retried, and a retry that succeeds records it.`
       );
       return undefined;
     }
@@ -238,10 +256,24 @@ export async function recoverFailedCreateIdentifier(
   }
   const why = interrupted
     ? 'the wait for it was interrupted'
-    : `${reads} read(s) over ${Math.round(waited / 1000)}s did not find it`;
+    : `${reads} read(s) over ${Math.round(waited / 1000)}s did not attribute it to this request`;
+  const last =
+    lastOlder === undefined
+      ? 'not found'
+      : `activated, TimeCreated ${lastOlder.timeCreated?.toISOString() ?? 'not reported'}`;
   input.warn(
-    `${subject}: the failed create may have activated ${name.kind} ${name.typeName} in AWS, and ` +
-      `${why}; check: ${check}.`
+    `${subject}: ${name.kind} ${name.typeName} may have been activated by the failed create, and ` +
+      `it is not attributable to this attempt (${why}; last read: ${last}). cdkd leaves it ` +
+      `as it is; ${checkAdvice(check, accepted)}`
   );
   return undefined;
+}
+
+/** How to tell, by hand, whether this deploy activated the type. */
+function checkAdvice(check: string, accepted: Date): string {
+  return (
+    `check: ${check}. A TimeCreated at or after ${accepted.toISOString()} means this deploy ` +
+    `activated it (deactivate-type with the same arguments removes it); an earlier one is not ` +
+    `this deploy's.`
+  );
 }

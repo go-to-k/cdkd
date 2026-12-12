@@ -68,6 +68,7 @@ import {
   type RegistryTypeRead,
 } from '../../../src/provisioning/cloud-control/failed-create-recovery.js';
 import { setResolvedResourceTimeouts } from '../../../src/provisioning/resource-timeout-registry.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import {
   disarmInterruptWatchForTests,
   interruptWatchTestSeam,
@@ -98,7 +99,7 @@ const OURS = new Date(ACCEPTED.getTime() + 2_400);
 const OLDER = new Date(ACCEPTED.getTime() - 60_000);
 
 type Outcome =
-  | { status: 'FAILED'; code: string; identifier?: string }
+  | { status: 'FAILED'; code: string; identifier?: string; noEventTime?: boolean }
   | { status: 'SUCCESS' };
 
 /** Cloud Control answering the CREATE with `outcome`, and every read-back with the activation. */
@@ -110,7 +111,11 @@ function scriptCloudControl(outcome: Outcome): { creates: () => number; sent: ()
       sent.push(kind);
       if (kind === 'CreateResourceCommand') {
         return Promise.resolve({
-          ProgressEvent: { RequestToken: 'create-token', OperationStatus: 'IN_PROGRESS', EventTime: ACCEPTED },
+          ProgressEvent: {
+            RequestToken: 'create-token',
+            OperationStatus: 'IN_PROGRESS',
+            ...(!(outcome.status === 'FAILED' && outcome.noEventTime === true) && { EventTime: ACCEPTED }),
+          },
         });
       }
       if (kind === 'GetResourceRequestStatusCommand') {
@@ -208,18 +213,92 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
     expect(adopted.attributes?.['Arn']).toBe(succeeded.attributes?.['Arn']);
   });
 
-  it('never adopts an activation older than the request: names it, leaves it, and fails', async () => {
+  it('never adopts an activation that stays older than the request: polls to the bound, names it as unattributed, leaves it', async () => {
     const cc = scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
-    scriptRegistry([OLDER]);
+    const registry = scriptRegistry([OLDER]);
     const error = await provider.create('HookActivation', TYPE, PROPS).then(
       () => undefined,
       (e: unknown) => e as Error
     );
     expect(error?.message).toContain('Resource Handler Internal Failure');
-    const named = warnings().filter((w) => w.includes(`HOOK ${ALIAS} is activated in AWS, but this attempt did not activate it`));
+    expect(registry.calls()).toBeGreaterThan(2);
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(RECOVERY_BOUND_MS);
+    const named = warnings().filter(
+      (w) =>
+        w.includes(`HOOK ${ALIAS} may have been activated by the failed create`) &&
+        w.includes('not attributable to this attempt') &&
+        w.includes(`last read: activated, TimeCreated ${OLDER.toISOString()}`)
+    );
     expect(named).toHaveLength(1);
+    expect(warnings().some((w) => w.includes('did not activate it'))).toBe(false);
     expect(cc.creates()).toBe(1);
     expect(cc.sent().filter((k) => /Delete|Update/.test(k))).toEqual([]);
+  });
+
+  it("adopts this request's upsert of an existing alias once the registry stops showing the old TimeCreated", async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    const registry = scriptRegistry([OLDER, OLDER, OURS]);
+    const result = await provider.create('HookActivation', TYPE, PROPS);
+    expect(result.physicalId).toBe(TYPE_ARN);
+    expect(registry.calls()).toBe(3);
+  });
+
+  it('a read reporting no TimeCreated is never adopted, and is named', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    mockRegistrySend.mockImplementation(() => Promise.resolve({ Arn: DESCRIBE_TYPE_ARN, TypeName: ALIAS }));
+    await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow(
+      'Resource Handler Internal Failure'
+    );
+    expect(
+      warnings().filter((w) => w.includes('last read: activated, TimeCreated not reported'))
+    ).toHaveLength(1);
+  });
+
+  it('a request with no acceptance time surfaces the failure and names the type', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure', noEventTime: true });
+    const registry = scriptRegistry([OURS]);
+    await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow(
+      'Resource Handler Internal Failure'
+    );
+    expect(registry.calls()).toBe(0);
+    expect(warnings().filter((w) => w.includes('reported no acceptance time') && w.includes(ALIAS))).toHaveLength(1);
+  });
+
+  it('a name the template does not let cdkd derive surfaces the failure and points at list-types', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    const registry = scriptRegistry([OURS]);
+    await expect(
+      provider.create('HookActivation', TYPE, { TypeName: 'Org::Svc::Thing', ExecutionRoleArn: PROPS.ExecutionRoleArn })
+    ).rejects.toThrow('Resource Handler Internal Failure');
+    expect(registry.calls()).toBe(0);
+    expect(
+      warnings().filter((w) => w.includes('list-types --visibility PRIVATE --region us-east-1'))
+    ).toHaveLength(1);
+  });
+
+  it('a throttled attempt the engine replays reads once, gives no deactivate advice, and the replay records the type', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'Throttling' });
+    const registry = scriptRegistry(['not-found']);
+    await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow();
+    expect(registry.calls()).toBe(1);
+    expect(sleeps).toEqual([]);
+    // The replay (withRetry re-invokes create) succeeds through the upsert.
+    scriptCloudControl({ status: 'SUCCESS' });
+    const replay = await provider.create('HookActivation', TYPE, PROPS);
+    expect(replay.physicalId).toBe(TYPE_ARN);
+    expect(warnings().filter((w) => w.includes('deactivate-type') || w.includes(ALIAS))).toEqual([]);
+  });
+
+  it('never polls past the enclosing resource deadline', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    scriptRegistry(['not-found']);
+    await withResourceDeadline(
+      () => provider.create('HookActivation', TYPE, PROPS).catch(() => undefined),
+      { warnAfterMs: 6_000, timeoutMs: 7_000, onTimeout: () => new Error('deadline') }
+    );
+    const slept = sleeps.reduce((a, b) => a + b, 0);
+    expect(slept).toBeGreaterThan(0);
+    expect(slept).toBeLessThanOrEqual(7_000);
   });
 
   it('names the type for a manual check when it never shows within the bound', async () => {
@@ -262,6 +341,9 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
       );
       expect(registry.calls()).toBe(1);
       expect(warnings().filter((w) => w.includes('the wait for it was interrupted'))).toHaveLength(1);
+      expect(warnings().filter((w) => w.includes('the wait for it was interrupted'))[0]).toContain(
+        `TimeCreated at or after ${ACCEPTED.toISOString()} means this deploy activated it`
+      );
     } finally {
       delete interruptWatchTestSeam.commandOwnsInterrupts;
       disarmInterruptWatchForTests();
@@ -333,6 +415,7 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
     'ServiceLimitExceeded',
   ];
   const AMBIGUOUS = new Set(CODES.slice(0, 8));
+  const REPLAYED = new Set(['Throttling']);
 
   beforeEach(() => {
     disarmInterruptWatchForTests();
@@ -361,6 +444,27 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
     expect(result).toBe(adopted ? TYPE_ARN : undefined);
   });
 
+  it.each(['UPDATE', 'DELETE'])('a FAILED %s reads nothing', async (op) => {
+    let reads = 0;
+    const result = await recoverFailedCreateIdentifier({
+      logicalId: 'HookActivation',
+      resourceType: TYPE,
+      properties: PROPS,
+      error: new CloudControlOperationFailedError('x', TYPE, 'HookActivation', undefined, 'InternalFailure', op),
+      acceptedAt: ACCEPTED,
+      region: () => Promise.resolve('us-east-1'),
+      warn: () => undefined,
+      info: () => undefined,
+      sleep: () => Promise.resolve(),
+      reader: () => {
+        reads++;
+        return Promise.resolve({ arn: TYPE_ARN, timeCreated: OURS });
+      },
+    });
+    expect(result).toBeUndefined();
+    expect(reads).toBe(0);
+  });
+
   it('adopts exactly the activations this request made', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -376,14 +480,18 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
         ),
         // Reads before the type shows (beyond the bound: never).
         fc.integer({ min: 0, max: 30 }),
-        async (resourceType, code, named, offsetMs, hiddenReads) => {
+        // During those reads: not found, or an older activation (an upsert not yet visible).
+        fc.boolean(),
+        async (resourceType, code, named, offsetMs, hiddenReads, staleOlder) => {
           let clock = 0;
           let reads = 0;
           const reader = (): Promise<RegistryTypeRead | undefined> => {
             reads++;
             return Promise.resolve(
               reads <= hiddenReads
-                ? undefined
+                ? staleOlder
+                  ? { arn: TYPE_ARN, timeCreated: OLDER }
+                  : undefined
                 : { arn: TYPE_ARN, timeCreated: new Date(ACCEPTED.getTime() + offsetMs) }
             );
           };
@@ -409,7 +517,10 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
             },
             reader,
           });
-          const shows = hiddenReads * RECOVERY_POLL_MS <= RECOVERY_BOUND_MS;
+          // The engine replays a handler Throttling: one read, no poll.
+          const shows = REPLAYED.has(code)
+            ? hiddenReads === 0
+            : hiddenReads * RECOVERY_POLL_MS <= RECOVERY_BOUND_MS;
           const expected =
             FAILED_CREATE_RECOVERY_TYPES.has(resourceType) &&
             !named &&
@@ -417,7 +528,7 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
             shows &&
             offsetMs >= -CLOCK_SKEW_MS;
           expect(adopted).toBe(expected ? TYPE_ARN : undefined);
-          expect(clock).toBeLessThanOrEqual(RECOVERY_BOUND_MS);
+          expect(clock).toBeLessThanOrEqual(REPLAYED.has(code) ? 0 : RECOVERY_BOUND_MS);
         }
       ),
       { numRuns: 400 }

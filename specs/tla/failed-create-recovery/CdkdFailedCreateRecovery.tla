@@ -19,15 +19,16 @@
      Handler  create.ts:126 waitForOperation; its FAILED event with no
               identifier is caught at create.ts:136
               recoverFailedCreateIdentifier (Recover = TRUE)
-     Gate     failed-create-recovery.ts:148 only a code that leaves open
+     Gate     failed-create-recovery.ts:161 only a code that leaves open
               that the handler acted is read
-     Read     failed-create-recovery.ts:196 one DescribeType per poll;
-              :212 a TimeCreated at or after acceptance (less the clock
-              skew, :182) is adopted; :221 an older one is named, never
-              adopted or touched
-     Wait     failed-create-recovery.ts:226 the bound (Budget polls) and
-              :228 one pause between reads; at the bound or on a Ctrl-C the
-              type is named for a manual check
+     Read     failed-create-recovery.ts:215 one DescribeType per poll;
+              :232 a TimeCreated at or after acceptance (less the clock
+              skew, :185) is adopted; :235 an older one is polled like a
+              miss (PollOnOlder = TRUE)
+     Wait     failed-create-recovery.ts:244 the bound (Budget polls) and
+              :246 one pause between reads; at the bound or on a Ctrl-C the
+              type is named as possibly this request's, with the rule to
+              check it by (:265)
 
    AWS traits (per run):
      acted     the handler's ActivateType succeeded before it failed
@@ -36,14 +37,25 @@
                or the older one when there is one
      fails     the handler's own read raced the lag (it reports FAILED)
 
-   No action re-activates: the recovery only reads (the code never sends
-   ActivateType), so a re-activation is not in the model's vocabulary.
+   Limits (not modelled):
+     - No action re-activates: the recovery only reads.
+     - The TimeCreated / clock-skew comparison is abstracted to "the read
+       shows this request's activation" (acted /\ lag = 0), so AdoptOnlyOurs
+       holds by construction; the timestamp rule is pinned by the unit
+       property test instead.
+     - No other writer upserts the same alias after acceptance: the
+       timestamp rule cannot tell that writer from this request, and the
+       successful create's upsert has the same exposure.
+     - A code the engine replays (handler Throttling, failed-create-
+       recovery.ts:188) is outside the model: one read, and the replay's
+       upsert records the type.
 
    Recover = FALSE is main before #8179: the FAILED create is surfaced and
-   nothing is recorded or named. *)
+   nothing is recorded or named.  PollOnOlder = FALSE is this PR's first
+   revision: the first older read named the type as not this request's. *)
 EXTENDS Naturals
 
-CONSTANTS LagBound, Budget, Recover
+CONSTANTS LagBound, Budget, Recover, PollOnOlder
 
 VARIABLES acted, older, lag, fails, owner, phase, polls, result, named
 
@@ -58,7 +70,7 @@ Init ==
   \* A handler that did not act always fails (it never reports SUCCESS).
   /\ (~acted) => fails
   /\ owner = Owner(acted, older)
-  /\ phase = "create" /\ polls = 0 /\ result = "none" /\ named = FALSE
+  /\ phase = "create" /\ polls = 0 /\ result = "none" /\ named = "none"
 
 \* The handler's verdict.
 Handler ==
@@ -71,7 +83,9 @@ Handler ==
   /\ UNCHANGED <<acted, older, lag, fails, owner, polls, named>>
 
 \* One registry read and its verdict.  During the lag the read misses this
-\* request's activation: not found, or the older one.
+\* request's activation: not found, or the older one.  `named` records how a
+\* warning names the type: "maybe-ours" (with the rule to check it by) or
+\* "other" (as not this request's).
 Read ==
   /\ phase = "read"
   /\ LET sees == IF acted /\ lag = 0 THEN "us"
@@ -79,13 +93,13 @@ Read ==
                  ELSE "none"
      IN IF sees = "us"
           THEN /\ phase' = "done" /\ result' = "created" /\ UNCHANGED <<named, polls, lag>>
-          ELSE IF sees = "other"
-            THEN /\ phase' = "done" /\ result' = "failed" /\ named' = TRUE
+          ELSE IF sees = "other" /\ ~PollOnOlder
+            THEN /\ phase' = "done" /\ result' = "failed" /\ named' = "other"
                  /\ UNCHANGED <<polls, lag>>
             ELSE IF polls < Budget
               THEN /\ phase' = "wait" /\ polls' = polls + 1
                    /\ UNCHANGED <<result, named, lag>>
-              ELSE /\ phase' = "done" /\ result' = "failed" /\ named' = TRUE
+              ELSE /\ phase' = "done" /\ result' = "failed" /\ named' = "maybe-ours"
                    /\ UNCHANGED <<polls, lag>>
   /\ UNCHANGED <<acted, older, fails, owner>>
 
@@ -99,7 +113,7 @@ Wait ==
 \* A Ctrl-C during the pause: the type is named for a manual check.
 Interrupt ==
   /\ phase = "wait"
-  /\ phase' = "done" /\ result' = "failed" /\ named' = TRUE
+  /\ phase' = "done" /\ result' = "failed" /\ named' = "maybe-ours"
   /\ UNCHANGED <<acted, older, lag, fails, owner, polls>>
 
 Done == phase = "done" /\ UNCHANGED vars
@@ -114,13 +128,13 @@ TypeOK ==
   /\ phase \in {"create", "read", "wait", "done"}
   /\ polls \in 0..Budget
   /\ result \in {"none", "created", "failed"}
-  /\ named \in BOOLEAN
+  /\ named \in {"none", "maybe-ours", "other"}
 
 \* An activation this request made is never left untracked: it is recorded,
-\* or named in a warning.
+\* or named as possibly this request's (never as someone else's).
 NeverUntracked ==
-  (phase = "done" /\ owner = "us") => (result = "created" \/ named)
-\* cdkd records only an activation this request made: an older one is never
-\* adopted.
+  (phase = "done" /\ owner = "us") => (result = "created" \/ named = "maybe-ours")
+\* cdkd records only an activation this request made (by construction here;
+\* see Limits).
 AdoptOnlyOurs == result = "created" => owner = "us"
 =============================================================================
