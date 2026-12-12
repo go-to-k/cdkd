@@ -8107,6 +8107,7 @@
         "cc-api-fallback",
         "cc-getatt-readback",
         "cc-protection-flip-eks",
+        "cc-read-back-empty-lists",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -8304,6 +8305,9 @@
         ],
         "cc-protection-flip-eks": [
           "l2"
+        ],
+        "cc-read-back-empty-lists": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -11002,6 +11006,7 @@
         "bucket-deployment",
         "cc-getatt-readback",
         "cc-handler-default-name",
+        "cc-read-back-empty-lists",
         "cc-to-sdk-reroute-common-types-4",
         "ci-cd",
         "cloudtrail-trail",
@@ -11108,6 +11113,9 @@
         ],
         "cc-handler-default-name": [
           "l2"
+        ],
+        "cc-read-back-empty-lists": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-4": [
           "l1"
@@ -13878,6 +13886,8 @@
     "AWS::BedrockAgentCore::Gateway",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
+    "AWS::Cassandra::Keyspace",
+    "AWS::Cassandra::Table",
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::Init",
     "AWS::CloudFront::Function",
@@ -13890,6 +13900,7 @@
     "AWS::CodeDeploy::DeploymentGroup",
     "AWS::CodePipeline::CustomActionType",
     "AWS::CodePipeline::Pipeline",
+    "AWS::CodeStarConnections::Connection",
     "AWS::Cognito::IdentityPool",
     "AWS::Cognito::ManagedLoginBranding",
     "AWS::Cognito::UserPoolClient",

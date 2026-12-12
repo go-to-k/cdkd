@@ -3574,7 +3574,7 @@ describe('CloudControlProvider update: an AWS-defaulted nested create-only membe
     expect(readsBeforeUpdate()).toBe(1);
   });
 
-  it('keeps a declared create-only member as the template wrote it, and reads nothing', async () => {
+  it('keeps a declared create-only member as the template wrote it, reading only for the pre-send pass', async () => {
     await provider.update(
       'Hc',
       'hc-1',
@@ -3592,7 +3592,8 @@ describe('CloudControlProvider update: an AWS-defaulted nested create-only membe
         },
       ],
     ]);
-    expect(readsBeforeUpdate()).toBe(0);
+    // The one read is the undeclared-empty pass (go-to-k/cdkd#8078), not the carry.
+    expect(readsBeforeUpdate()).toBe(1);
   });
 
   it('sends the template object unchanged when the live read is refused', async () => {

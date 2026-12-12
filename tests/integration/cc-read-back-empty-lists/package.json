@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-cc-read-back-empty-lists",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd Cloud Control update of a V2 CodePipeline whose read model holds undeclared empty lists (issue #8078)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.269.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}
