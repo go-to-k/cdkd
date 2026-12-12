@@ -163,7 +163,8 @@ function settledFailure(
 ): Error {
   const text = describeAwsStatusReason(reason, '');
   if (text.redacted) opts.debug(opts.maskSecrets(`${head}: ${text.detail}`));
-  return new Error(opts.maskSecrets(text.redacted ? `${head}. ${text.summary}` : head));
+  // Unredacted, `summary` is a code with no message (go-to-k/cdkd#8094), or ''.
+  return new Error(opts.maskSecrets(text.summary === '' ? head : `${head}. ${text.summary}`));
 }
 
 /**

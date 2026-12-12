@@ -461,6 +461,36 @@ export function describeAwsFailure(error: unknown): AwsFailureText {
 }
 
 /**
+ * The reason text for a failure AWS reported with a machine code but NO
+ * message (go-to-k/cdkd#8094): `ErrorCode:InternalFailure (the Cloud Control
+ * handler returned no message).` The ONE wording every such reader uses --
+ * Cloud Control's FAILED progress event and {@link describeAwsStatusReason} --
+ * so a failure never prints a bare `Unknown error` that hides the code.
+ *
+ * `undefined` unless the code is one printable-ASCII token: the text lands in
+ * a persisted message, and this is a leaf module (no `displaySafe`), so a
+ * code carrying a space, a control or a non-ASCII character is not printed;
+ * each caller then keeps its own no-reason text.
+ *
+ * The colon glued to the code is load-bearing: the retry and name-collision
+ * classifiers read the message by substring, and `isNameCollisionError`'s
+ * `AlreadyExists` needle skips a token right after a `:`. With a space there,
+ * a code-only `AlreadyExists` failure newly classified as a collision the old
+ * `Unknown error` text never was.
+ * `tests/unit/utils/aws-failure-text-code-without-message-8094.test.ts` walks
+ * every Cloud Control handler code through every message classifier.
+ */
+export function failureCodeWithoutMessage(
+  code: string | undefined,
+  source: string,
+  field: string = 'code'
+): string | undefined {
+  const token = code?.trim();
+  if (token === undefined || !/^[!-~]+$/.test(token)) return undefined;
+  return `${field}:${token} (${source} returned no message).`;
+}
+
+/**
  * Describe an AWS STATUS REASON — text a SUCCESSFUL Describe reports about the
  * resource (EMR `Status.StateChangeReason`, FSx `FailureDetails`) — for a
  * thrown message (issue [#2319](https://github.com/go-to-k/cdkd/issues/2319)).
@@ -471,17 +501,23 @@ export function describeAwsFailure(error: unknown): AwsFailureText {
  * the reason's machine `code` (when the service reports one) plus
  * {@link VERBOSE_POINTER}; `detail` is AWS's text, for the `debug` log and for
  * a `cause` the retry classifiers can read. An absent or empty `message` has
- * nothing to withhold: both halves are `fallback`, unredacted.
+ * nothing to withhold: both halves are {@link failureCodeWithoutMessage}'s
+ * text when there is a `code`, else `fallback`; unredacted either way.
  */
 export function describeAwsStatusReason(
   reason: { code?: string | undefined; message?: string | undefined } | undefined,
   fallback: string
 ): AwsFailureText {
   const message = reason?.message;
+  const code = reason?.code;
   if (message === undefined || message === '') {
+    // A code with no message (go-to-k/cdkd#8094): the code is all AWS said,
+    // so it replaces the fallback. Unredacted, since nothing is withheld:
+    // no caller stamps `markRedactedCause` over it.
+    const text = failureCodeWithoutMessage(code, 'AWS');
+    if (text !== undefined) return { summary: text, detail: text, redacted: false };
     return { summary: fallback, detail: fallback, redacted: false };
   }
-  const code = reason?.code;
   return {
     summary: code
       ? withVerbosePointer(code)
