@@ -260,11 +260,16 @@ function desiredBag(change: ResourceChange, record: ResourceState): Record<strin
  * a mask or a dynamic reference (a secret the record keeps as its reference).
  */
 function mayResolveUnchanged(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
-  // Two different references on both sides, neither masked, are a change.
+  // Two different reference strings, neither masked, are a change. A value
+  // holding a reference inside an object stays a possible no-op: another leaf
+  // may differ only as reference against resolved value.
   const sides = [pc.oldValue, pc.newValue];
   if (
-    sides.every((value) => valueMentionsDynamicReference(value) && !mentionsMask(value)) &&
-    JSON.stringify(pc.oldValue) !== JSON.stringify(pc.newValue)
+    sides.every(
+      (value) =>
+        typeof value === 'string' && valueMentionsDynamicReference(value) && !mentionsMask(value)
+    ) &&
+    pc.oldValue !== pc.newValue
   ) {
     return false;
   }
