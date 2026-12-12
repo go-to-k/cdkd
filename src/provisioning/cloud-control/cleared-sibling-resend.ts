@@ -1,0 +1,131 @@
+import type { JsonPatchOp } from '../json-patch-generator.js';
+import { sameUncutValue } from './unapplied-update.js';
+
+/**
+ * go-to-k/cdkd#8175: an update whose AWS side effect CLEARS a declared
+ * property the template did not change.
+ *
+ * Measured in us-east-1 on 2026-12-12 (`AWS::CloudFormation::StackSet`,
+ * SELF_MANAGED): removing `ManagedExecution` makes the handler call
+ * `UpdateStackSet` with no `Description`, and AWS clears it. This happens
+ * under CloudFormation and Cloud Control alike, since both run the same
+ * handler. The engines then diverge. CloudFormation hands the handler the
+ * TEMPLATE model, so its next update that goes through the handler's full
+ * path (a `Tags` or `Parameters` change) sends `Description` again. Cloud
+ * Control applies cdkd's patch onto the LIVE read model, which lacks it, so
+ * no later update sends it: the description stays empty for good. The record
+ * keeps the template's value, and the observed snapshot captured after the
+ * update holds the empty one, so `cdkd diff` and `cdkd drift` both show
+ * nothing.
+ *
+ * The check is provenance, never a list of types: a key is proven cleared
+ * only when ALL of these hold:
+ *  - the template declares it, with a value that is not empty, unchanged
+ *    since the previous deploy;
+ *  - this update's patch did not write it, and it is not write-only;
+ *  - the record does not prove the type's read model omits it
+ *    (`ResourceState.ccReadModelOmittedKeys`, go-to-k/cdkd#8171);
+ *  - the snapshot read after the previous deploy (`observedProperties`)
+ *    held the declared value, so the read model does return it;
+ *  - the read-back after this update lacks it.
+ *
+ * A successful update therefore sends nothing more unless the read-back
+ * proves the loss (the go-to-k/cdkd#8128 lesson). For each proven key,
+ * cdkd sends one more update that `add`s the declared value back. A key still
+ * missing after that is left unsettled, so the next deploy sends it again
+ * (`resender`, go-to-k/cdkd#8098).
+ */
+
+/** The stable, greppable prefix of every report this module drives. */
+export const CC_CLEARED_SIBLING_TAG = '[cc-cleared-sibling]';
+
+export interface ClearedSiblingInput {
+  /** The previous template values, cleaned as the patch generator saw them. */
+  previous: Readonly<Record<string, unknown>>;
+  /** The desired template values, cleaned as the patch generator saw them. */
+  desired: Readonly<Record<string, unknown>>;
+  /**
+   * The record's `observedProperties`: what AWS held after the previous
+   * deploy. Undefined when the record has none, and then nothing is proven.
+   */
+  observedBefore: Readonly<Record<string, unknown>> | undefined;
+  /** The read model after this update succeeded. */
+  live: Readonly<Record<string, unknown>> | undefined;
+  /** The top-level keys this update's patch wrote. */
+  sent: Iterable<string>;
+  writeOnly: ReadonlySet<string>;
+  /** `ResourceState.ccReadModelOmittedKeys`. */
+  readModelOmitted?: readonly string[] | undefined;
+}
+
+/** The top-level keys the update provably cleared, sorted. */
+export function provenClearedSiblings(input: ClearedSiblingInput): string[] {
+  const { previous, desired, observedBefore, live } = input;
+  if (observedBefore === undefined || live === undefined) return [];
+  const sent = new Set(input.sent);
+  const omitted = new Set(input.readModelOmitted ?? []);
+  const out: string[] = [];
+  for (const key of Object.keys(desired)) {
+    const declared = desired[key];
+    if (isEmpty(declared)) continue;
+    if (sent.has(key) || input.writeOnly.has(key) || omitted.has(key)) continue;
+    if (!Object.hasOwn(previous, key) || !sameUncutValue(previous[key], declared)) continue;
+    if (!Object.hasOwn(observedBefore, key)) continue;
+    if (!sameUncutValue(observedBefore[key], declared)) continue;
+    if (!isEmpty(live[key])) continue;
+    out.push(key);
+  }
+  return out.sort();
+}
+
+/** One `add` per key, carrying the declared value. */
+export function clearedSiblingPatch(
+  keys: readonly string[],
+  desired: Readonly<Record<string, unknown>>
+): JsonPatchOp[] {
+  return keys.map((key) => ({
+    op: 'add',
+    path: `/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`,
+    value: desired[key],
+  }));
+}
+
+/**
+ * Send the proven keys back in ONE update, and return the keys the read model
+ * after it still lacks. `send` performs the update and returns the read model
+ * after it (undefined when none could be read: every key counts as still
+ * lost, so the next deploy sends it again).
+ */
+export async function resendClearedSiblings(
+  keys: readonly string[],
+  desired: Readonly<Record<string, unknown>>,
+  send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>
+): Promise<{ stillLost: string[]; live: Readonly<Record<string, unknown>> | undefined }> {
+  if (keys.length === 0) return { stillLost: [], live: undefined };
+  const live = await send(clearedSiblingPatch(keys, desired));
+  if (live === undefined) return { stillLost: [...keys], live };
+  return { stillLost: keys.filter((key) => isEmpty(live[key])), live };
+}
+
+export function clearedSiblingResentMessage(
+  logicalId: string,
+  resourceType: string,
+  keys: readonly string[]
+): string {
+  return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): the update cleared ${keys.join(', ')} in AWS, though the template did not change ${keys.length === 1 ? 'it' : 'them'}; sent the template's value again (go-to-k/cdkd#8175).`;
+}
+
+export function clearedSiblingStillLostMessage(
+  logicalId: string,
+  resourceType: string,
+  keys: readonly string[]
+): string {
+  return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): the update cleared ${keys.join(', ')} in AWS, though the template did not change ${keys.length === 1 ? 'it' : 'them'}, and sending the template's value again did not restore ${keys.length === 1 ? 'it' : 'them'}; the record marks ${keys.length === 1 ? 'it' : 'them'} unsettled, so the next deploy sends ${keys.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8175).`;
+}
+
+function isEmpty(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value).length === 0;
+  return false;
+}
