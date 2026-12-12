@@ -251,7 +251,7 @@ if [ "${NAMED_RC}" -eq 0 ]; then
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-if ! grep -qF 'requires replacement, but the create-first attempt collided' "${DEPLOY_LOG}"; then
+if ! grep -qF 'create-first attempt collided with the existing resource' "${DEPLOY_LOG}"; then
   echo "FAIL: #8116: the deploy exited ${NAMED_RC} without the named-replacement collision refusal" >&2
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
