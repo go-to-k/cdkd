@@ -107,6 +107,42 @@ export async function resendClearedSiblings(
   return { stillLost: keys.filter((key) => isEmpty(live[key])), live };
 }
 
+/**
+ * The whole check for one successful update: prove, send once, report. Never
+ * runs for a `cdkd drift --revert` (its desired bag is a read-back) nor a
+ * rollback replay (a recorded template): only the deploy's in-place update
+ * hands `observedBefore`, and these flags are checked again here. Returns the
+ * keys still lost (for `leftUnsettled`), the keys the extra send wrote (for
+ * the written-keys list), and the read model after it, if any.
+ */
+export async function settleClearedSiblings(
+  input: ClearedSiblingInput & {
+    logicalId: string;
+    resourceType: string;
+    desiredFromAwsReadback?: boolean | undefined;
+    replayingState?: boolean | undefined;
+    send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
+    warn: (message: string) => void;
+    info: (message: string) => void;
+  }
+): Promise<{
+  resent: string[];
+  stillLost: string[];
+  live: Readonly<Record<string, unknown>> | undefined;
+}> {
+  const none = { resent: [], stillLost: [], live: undefined };
+  if (input.desiredFromAwsReadback === true || input.replayingState === true) return none;
+  const keys = provenClearedSiblings(input);
+  if (keys.length === 0) return none;
+  const { stillLost, live } = await resendClearedSiblings(keys, input.desired, input.send);
+  const restored = keys.filter((key) => !stillLost.includes(key));
+  if (restored.length > 0)
+    input.info(clearedSiblingResentMessage(input.logicalId, input.resourceType, restored));
+  if (stillLost.length > 0)
+    input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, stillLost));
+  return { resent: keys, stillLost, live };
+}
+
 export function clearedSiblingResentMessage(
   logicalId: string,
   resourceType: string,

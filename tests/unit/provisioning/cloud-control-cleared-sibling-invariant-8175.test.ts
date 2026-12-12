@@ -3,6 +3,7 @@ import {
   clearedSiblingPatch,
   provenClearedSiblings,
   resendClearedSiblings,
+  settleClearedSiblings,
 } from '../../../src/provisioning/cloud-control/cleared-sibling-resend.js';
 import { recordObservedContext } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -176,6 +177,48 @@ describe('resendClearedSiblings (#8175)', () => {
     expect(clearedSiblingPatch(['a~b'], { 'a~b': 1 })).toEqual([
       { op: 'add', path: '/a~0b', value: 1 },
     ]);
+  });
+});
+
+describe('settleClearedSiblings (#8175)', () => {
+  const base = {
+    logicalId: 'SS',
+    resourceType: 'AWS::CloudFormation::StackSet',
+    previous: { Description: DECLARED, ManagedExecution: { Active: true } },
+    desired: { Description: DECLARED },
+    observedBefore: { Description: DECLARED, ManagedExecution: { Active: true } },
+    live: { ManagedExecution: { Active: false } },
+    sent: ['ManagedExecution'],
+    writeOnly: new Set<string>(),
+  };
+
+  it('sends the measured StackSet case back once, and reports it restored', async () => {
+    const send = vi.fn().mockResolvedValue({ Description: DECLARED });
+    const warn = vi.fn();
+    const info = vi.fn();
+    const out = await settleClearedSiblings({ ...base, send, warn, info });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith([{ op: 'add', path: '/Description', value: DECLARED }]);
+    expect(out).toMatchObject({ resent: ['Description'], stillLost: [] });
+    expect(warn).not.toHaveBeenCalled();
+    expect(info.mock.calls[0]?.[0]).toContain('[cc-cleared-sibling]');
+  });
+
+  it('warns and returns a key still lost, for leftUnsettled', async () => {
+    const send = vi.fn().mockResolvedValue({});
+    const warn = vi.fn();
+    const out = await settleClearedSiblings({ ...base, send, warn, info: vi.fn() });
+    expect(out.stillLost).toEqual(['Description']);
+    expect(warn.mock.calls[0]?.[0]).toContain('unsettled');
+  });
+
+  it('never sends on a drift --revert or a rollback replay', async () => {
+    for (const flag of [{ desiredFromAwsReadback: true }, { replayingState: true }]) {
+      const send = vi.fn();
+      const out = await settleClearedSiblings({ ...base, ...flag, send, warn: vi.fn(), info: vi.fn() });
+      expect(send).not.toHaveBeenCalled();
+      expect(out.resent).toEqual([]);
+    }
   });
 });
 
