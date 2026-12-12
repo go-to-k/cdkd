@@ -8,6 +8,12 @@ import {
 import { refuseStatefulReplacedReaders } from '../../../deployment/recreate-target-readers.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
+import {
+  type ConditionScope,
+  type KeyedRefusal,
+  partitionByCondition,
+  STATEFUL_REFUSAL_LEAD_IN,
+} from './refusals.js';
 
 /**
  * go-to-k/cdkd#7089: `cdkd diff --replace-resource`, the preview of the plan
@@ -24,8 +30,15 @@ import type { ConsoleLogger } from '../../../utils/logger.js';
  * WARNINGS: a stack always deployed with that flag would otherwise exit 3 on
  * every diff (the reason `findUnwrittenCreateOnlyRefusals` warns).
  *
+ * Each target is judged on its own, so every refused target is named (the
+ * deploy stops at the first), and each refusal goes through
+ * `partitionByCondition` (go-to-k/cdkd#8152): a target on a condition this
+ * diff could not settle is pruned by the deploy when it is false (a DELETE,
+ * which the deploy only warns it does not replace), so its refusal is a
+ * hedged warning and the plan goes on without it.
+ *
  * Mutates `changes` in place, as the deploy's plan does, and only when no
- * target is refused.
+ * target blocks.
  */
 export async function previewReplaceResourceTargets(input: {
   changes: Map<string, ResourceChange>;
@@ -35,33 +48,42 @@ export async function previewReplaceResourceTargets(input: {
   template: CloudFormationTemplate;
   /** The condition verdicts this diff knows; an unknown one reads both `Fn::If` arms. */
   conditions: Readonly<Record<string, boolean>>;
+  /** Where each target's `Condition` is read, and whether this diff settled it. */
+  scope: ConditionScope;
   warn: (message: string) => void;
-}): Promise<string[]> {
-  if (input.targetIds === undefined || input.targetIds.size === 0) return [];
-  let replaced: string[];
-  try {
-    // Planned on a copy: a refusal of a later target must not leave the
-    // earlier ones shown as replacements, as the deploy shows no plan then.
-    const draft = new Map([...input.changes].map(([id, change]) => [id, { ...change }]));
-    const plan = planReplaceResourceTargets(draft, input.targetIds);
-    replaced = plan.replaced;
-    for (const id of replaced) input.changes.set(id, draft.get(id)!);
-    for (const target of plan.unreplaced)
-      input.warn(renderUnreplacedTarget(input.stackName, target));
-  } catch (error) {
-    if (error instanceof CdkdError && error.code === 'REPLACE_RESOURCE_REFUSED') {
-      return [error.message];
+}): Promise<{ blocking: string[]; hedged: string[] }> {
+  if (input.targetIds === undefined || input.targetIds.size === 0)
+    return { blocking: [], hedged: [] };
+  const copy = () => new Map([...input.changes].map(([id, change]) => [id, { ...change }]));
+  const refused: KeyedRefusal[] = [];
+  for (const id of input.targetIds) {
+    try {
+      planReplaceResourceTargets(copy(), new Set([id]));
+    } catch (error) {
+      if (!(error instanceof CdkdError && error.code === 'REPLACE_RESOURCE_REFUSED')) throw error;
+      refused.push([id, error.message]);
     }
-    throw error;
   }
+  const { blocking, warnings } = partitionByCondition(refused, input.scope);
+  for (const warning of warnings) input.warn(warning);
+  // A blocking target leaves every target unplanned, as the deploy shows no plan then.
+  if (blocking.length > 0) return { blocking, hedged: [] };
+  const hedged = refused.map(([id]) => id!);
+  // Planned on a copy: a throw must not leave an earlier target shown replaced.
+  const draft = copy();
+  const plan = planReplaceResourceTargets(
+    draft,
+    new Set([...input.targetIds].filter((id) => !hedged.includes(id)))
+  );
+  const replaced = plan.replaced;
+  for (const id of replaced) input.changes.set(id, draft.get(id)!);
+  for (const target of plan.unreplaced) input.warn(renderUnreplacedTarget(input.stackName, target));
   const stateful = async (check: () => void | Promise<void>): Promise<void> => {
     try {
       await check();
     } catch (error) {
       if (!(error instanceof CdkdError && error.code === 'STATEFUL_REPLACE_BLOCKED')) throw error;
-      input.warn(
-        `cdkd deploy refuses this plan unless --force-stateful-recreation is passed:\n${error.message}`
-      );
+      input.warn(`${STATEFUL_REFUSAL_LEAD_IN}\n${error.message}`);
     }
   };
   await stateful(() =>
@@ -84,7 +106,7 @@ export async function previewReplaceResourceTargets(input: {
       targetFlag: '--replace-resource',
     })
   );
-  return [];
+  return { blocking: [], hedged };
 }
 
 /**
@@ -93,8 +115,11 @@ export async function previewReplaceResourceTargets(input: {
  * (`forcedReplacements`), as the deploy's does. When a target is refused the
  * deploy shows no plan at all, so the rows are diffed again UNSEEDED: no
  * reader is left shown as a replacement the deploy never plans. The verdict
- * itself is the seeded diff's, as the deploy's is. The second pass prints no
- * warning: the first printed each already.
+ * itself is the seeded diff's, as the deploy's is. When a target is only
+ * HEDGED (refused on a condition this diff could not settle, go-to-k/cdkd#8152)
+ * the rows are diffed again seeded with the other targets, so none of its
+ * readers is shown replaced. A second pass prints no warning: the first
+ * printed each already.
  */
 export async function previewReplaceResourcePlan<T>(
   input: Omit<Parameters<typeof previewReplaceResourceTargets>[0], 'changes'> & {
@@ -108,10 +133,24 @@ export async function previewReplaceResourcePlan<T>(
   const { diff, settle, ...plan } = input;
   const changes = await diff(plan.targetIds);
   const settled = await settle(changes);
-  const blocking = await previewReplaceResourceTargets({ ...plan, changes });
-  if (blocking.length === 0 || plan.targetIds === undefined) return { changes, settled, blocking };
-  const unseeded = await diff(undefined, true);
-  return { changes: unseeded, settled: await settle(unseeded), blocking };
+  const { blocking, hedged } = await previewReplaceResourceTargets({ ...plan, changes });
+  if (plan.targetIds === undefined || (blocking.length === 0 && hedged.length === 0)) {
+    return { changes, settled, blocking };
+  }
+  if (blocking.length > 0) {
+    const unseeded = await diff(undefined, true);
+    return { changes: unseeded, settled: await settle(unseeded), blocking };
+  }
+  const kept = new Set([...plan.targetIds].filter((id) => !hedged.includes(id)));
+  const reseeded = await diff(kept.size > 0 ? kept : undefined, true);
+  const reSettled = await settle(reseeded);
+  const again = await previewReplaceResourceTargets({
+    ...plan,
+    targetIds: kept,
+    changes: reseeded,
+    warn: () => undefined,
+  });
+  return { changes: reseeded, settled: reSettled, blocking: again.blocking };
 }
 
 /** `calculator` with its warnings dropped, for a pass repeating one already printed. */

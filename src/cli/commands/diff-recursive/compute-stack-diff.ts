@@ -1,10 +1,6 @@
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { stripControlChars, stripForDisplay } from '../../../utils/regexp.js';
-import {
-  findUpdatePolicyReplacementRefusals,
-  replacementCreateRoutesToCloudControl,
-} from '../../../deployment/deploy-engine/update-policy.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
@@ -63,7 +59,13 @@ import {
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
-import { previewTypeAndServiceTokenRefusals, deployRefusalWarnings } from './refusals.js';
+import {
+  type ConditionScope,
+  conditionSettledIn,
+  deployRefusalWarnings,
+  previewTypeAndServiceTokenRefusals,
+  previewUpdatePolicyRefusals,
+} from './refusals.js';
 import {
   standInTokensOf,
   credentialAttributeNeedles,
@@ -424,6 +426,9 @@ export async function computeStackDiff(
       });
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
+  // Every preview of a deploy refusal partitions by this (go-to-k/cdkd#8152):
+  // a row on a condition the diff could not settle only warns.
+  const conditionScope: ConditionScope = { template: effectiveTemplate, conditions, stillUnknown };
   const orphanSplice = await previewOrphanSplice({
     currentState,
     options,
@@ -435,6 +440,7 @@ export async function computeStackDiff(
     setHealResources: (resources) => {
       healResources = resources;
     },
+    scope: conditionScope,
   });
   const { adoptedOrphans, adoptedRecords, deployRefusals, unreadableOrphans } = orphanSplice;
   // go-to-k/cdkd#7057: the deploy's zone heal, before the diff it changes.
@@ -446,6 +452,7 @@ export async function computeStackDiff(
   );
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
+  for (const warning of orphanSplice.refusalWarnings) logger.warn(printing.mask(warning));
 
   // go-to-k/cdkd#4543: the deploy's input fingerprint, recomputed from this
   // node's parameters, verdicts and state, through the same classification
@@ -579,6 +586,7 @@ export async function computeStackDiff(
     state: stateForDiff,
     template: effectiveTemplate,
     conditions: namingConditions ?? {},
+    scope: conditionScope,
     warn: (message) => logger.warn(printing.mask(message)),
   });
   const { changes, settled: childStackTags } = planned;
@@ -644,10 +652,20 @@ export async function computeStackDiff(
     stateForDiff.resources,
     maskForLog,
     options.createRouteOf,
-    { template: effectiveTemplate, conditions, stillUnknown }
+    conditionScope
   );
   blocking = [...blocking, ...previewed.blocking];
   for (const warning of previewed.warnings) logger.warn(printing.mask(warning));
+  // go-to-k/cdkd#6437: `cdkd deploy --update-policy`'s plan refusals.
+  const updatePolicy = previewUpdatePolicyRefusals(
+    changes,
+    stateForDiff.resources,
+    stateForDiff.stackInstanceId !== undefined,
+    options.createRouteOf,
+    conditionScope
+  );
+  blocking = [...blocking, ...updatePolicy.blocking];
+  for (const warning of updatePolicy.warnings) logger.warn(printing.mask(warning));
 
   // The deploy's create-only drop refusal (issue #2790), through the SAME
   // predicate the engine refuses on, over this diff's rows and records. The
@@ -659,31 +677,10 @@ export async function computeStackDiff(
   // otherwise exit 3 on every `cdkd diff`. A key the SDK provider now writes
   // (#5572) is refused under any flag, but still only at the resource, after
   // other rows may have changed, so it is a warning too.
-  // go-to-k/cdkd#6437: `cdkd deploy --update-policy` refuses, at its plan,
-  // an `AutoScalingReplacingUpdate` replacement it cannot make, so it blocks.
-  // Only a diff run with the flag marks such a replacement.
-  blocking = [
-    ...blocking,
-    ...findUpdatePolicyReplacementRefusals(
-      changes,
-      effectiveTemplate,
-      stateForDiff.stackInstanceId !== undefined,
-      // The deploy's own route decision, through the same registry call.
-      options.createRouteOf === undefined
-        ? undefined
-        : (logicalId, change) =>
-            replacementCreateRoutesToCloudControl(
-              options.createRouteOf!,
-              change,
-              stateForDiff.resources[logicalId]?.properties
-            )
-    ),
-  ];
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     template: effectiveTemplate,
     ccRouteUnavailableReason,
-    conditionSettled: (name) =>
-      conditions !== undefined && Object.hasOwn(conditions, name) && !stillUnknown.includes(name),
+    conditionSettled: conditionSettledIn(conditions, stillUnknown),
     scalarConversion,
     stackRegion: region,
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
