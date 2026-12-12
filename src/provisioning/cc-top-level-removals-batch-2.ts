@@ -21,10 +21,11 @@ const RESET: CcRemovalMeasurement = { ...BATCH_2, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_2, verdict: 'kept-cfn-parity' };
 
 /**
- * A required property of the registry schema, removed: CloudFormation rejects
- * the template in early validation ("Required property [X] not found"), and
- * Cloud Control rejects the update ("Model validation failed (#: required key
- * [X] not found)"), measured per row.
+ * A required property of the registry schema, removed: CloudFormation fails
+ * the update, and Cloud Control rejects it ("Model validation failed (#:
+ * required key [X] not found)"), measured per row. Only for a property the
+ * top-level required pre-flight does not enforce (see the batch-1 helper in
+ * `./cc-top-level-removals.ts`, go-to-k/cdkd#8100).
  */
 function requiredProperty(property: string): CcRemovalMeasurement {
   return {
@@ -50,18 +51,13 @@ function refused(
 export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
-  ['AWS::ApiGateway::VpcLink', { Description: KEPT, Name: requiredProperty('Name'), Tags: RESET }],
-  ['AWS::ApiGatewayV2::VpcLink', { Name: requiredProperty('Name') }],
-  [
-    'AWS::AppConfig::Application',
-    { Description: KEPT, Name: requiredProperty('Name'), Tags: RESET },
-  ],
+  ['AWS::ApiGateway::VpcLink', { Description: KEPT, Tags: RESET }],
+  ['AWS::AppConfig::Application', { Description: KEPT, Tags: RESET }],
   [
     'AWS::AppConfig::ConfigurationProfile',
     {
       Description: KEPT,
       KmsKeyIdentifier: KEPT,
-      Name: requiredProperty('Name'),
       RetrievalRoleArn: KEPT,
       Tags: RESET,
       Validators: RESET,
@@ -70,18 +66,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::AppConfig::DeploymentStrategy',
     {
-      DeploymentDurationInMinutes: requiredProperty('DeploymentDurationInMinutes'),
       Description: KEPT,
       FinalBakeTimeInMinutes: KEPT,
-      GrowthFactor: requiredProperty('GrowthFactor'),
       GrowthType: KEPT,
       Tags: RESET,
     },
   ],
-  [
-    'AWS::AppConfig::Extension',
-    { Actions: requiredProperty('Actions'), Description: KEPT, Tags: RESET },
-  ],
+  ['AWS::AppConfig::Extension', { Description: KEPT, Tags: RESET }],
   ['AWS::AppConfig::ExtensionAssociation', { Tags: RESET }],
   [
     'AWS::AppSync::Api',
@@ -90,7 +81,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         'the AppSync API requires an event configuration on every Event API update ("Member must not be null"); Cloud Control and CloudFormation both fail this update',
         'keep EventConfig in the template'
       ),
-      Name: requiredProperty('Name'),
       OwnerContact: RESET,
       Tags: RESET,
     },
@@ -108,10 +98,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::AppSync::FunctionConfiguration',
     {
-      DataSourceName: requiredProperty('DataSourceName'),
       Description: RESET,
       MaxBatchSize: RESET,
-      Name: requiredProperty('Name'),
       SyncConfig: RESET,
     },
   ],
@@ -125,7 +113,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       ),
     },
   ],
-  ['AWS::Backup::BackupPlan', { BackupPlan: requiredProperty('BackupPlan') }],
   ['AWS::Backup::BackupVault', { Notifications: RESET }],
   [
     'AWS::Batch::ComputeEnvironment',
@@ -141,7 +128,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       UnmanagedvCpus: KEPT,
     },
   ],
-  ['AWS::Batch::ConsumableResource', { TotalQuantity: requiredProperty('TotalQuantity') }],
   [
     'AWS::Batch::JobDefinition',
     {
@@ -165,7 +151,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       RetryStrategy: RESET,
       SchedulingPriority: RESET,
       Timeout: RESET,
-      Type: requiredProperty('Type'),
     },
   ],
   [
@@ -177,7 +162,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         { onlyWhileUndeclared: ['ServiceEnvironmentOrder'] }
       ),
       JobStateTimeLimitActions: RESET,
-      Priority: requiredProperty('Priority'),
       SchedulingPolicyArn: KEPT,
       State: KEPT,
     },
@@ -208,7 +192,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         'the CloudWatch handler fails on a mute rule update without MuteTargets; Cloud Control and CloudFormation both fail this update',
         'keep MuteTargets in the template'
       ),
-      Rule: requiredProperty('Rule'),
       StartDate: RESET,
       Tags: RESET,
     },
@@ -218,7 +201,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::CodeArtifact::Repository',
     { Description: KEPT, ExternalConnections: RESET, Tags: RESET, Upstreams: RESET },
   ],
-  ['AWS::CodeBuild::ReportGroup', { ExportConfig: requiredProperty('ExportConfig'), Tags: RESET }],
+  ['AWS::CodeBuild::ReportGroup', { Tags: RESET }],
   ['AWS::CodeDeploy::Application', { Tags: RESET }],
   [
     'AWS::CodeDeploy::DeploymentGroup',
@@ -245,7 +228,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       OnPremisesInstanceTagFilters: RESET,
       OnPremisesTagSet: RESET,
       OutdatedInstancesStrategy: KEPT,
-      ServiceRoleArn: requiredProperty('ServiceRoleArn'),
       Tags: RESET,
       TerminationHookEnabled: KEPT,
       TriggerConfigurations: RESET,
@@ -270,8 +252,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         { onlyWhileUndeclared: ['ArtifactStore'] }
       ),
       DisableInboundStageTransitions: RESET,
-      RoleArn: requiredProperty('RoleArn'),
-      Stages: requiredProperty('Stages'),
       Tags: RESET,
       Triggers: KEPT,
     },
@@ -280,11 +260,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::CodeStarNotifications::NotificationRule',
     {
       CreatedBy: KEPT,
-      DetailType: requiredProperty('DetailType'),
-      EventTypeIds: requiredProperty('EventTypeIds'),
-      Name: requiredProperty('Name'),
       Status: KEPT,
-      Targets: requiredProperty('Targets'),
     },
   ],
   ['AWS::Cognito::UserPoolIdentityProvider', { AcrMapping: RESET, IdpIdentifiers: KEPT }],
@@ -313,7 +289,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       ProfileConfiguration: KEPT,
       ProjectName: KEPT,
       Recipe: KEPT,
-      RoleArn: requiredProperty('RoleArn'),
       Tags: RESET,
       Timeout: RESET,
       ValidationConfigurations: RESET,
@@ -322,17 +297,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::DataBrew::Project',
     {
-      DatasetName: requiredProperty('DatasetName'),
-      RecipeName: requiredProperty('RecipeName'),
-      RoleArn: requiredProperty('RoleArn'),
       Sample: RESET,
       Tags: RESET,
     },
   ],
-  [
-    'AWS::DataBrew::Schedule',
-    { CronExpression: requiredProperty('CronExpression'), JobNames: RESET, Tags: RESET },
-  ],
+  ['AWS::DataBrew::Schedule', { JobNames: RESET, Tags: RESET }],
   ['AWS::DocDB::DBClusterParameterGroup', { Tags: RESET }],
   [
     'AWS::EC2::VPCEndpointService',
@@ -353,7 +322,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::EC2::VPNConnection',
     {
-      CustomerGatewayId: requiredProperty('CustomerGatewayId'),
       Tags: RESET,
       TransitGatewayId: KEPT,
       VpnGatewayId: KEPT,
@@ -425,7 +393,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::ECS::ClusterCapacityProviderAssociations',
     {
       CapacityProviders: RESET,
-      DefaultCapacityProviderStrategy: requiredProperty('DefaultCapacityProviderStrategy'),
     },
   ],
   [
@@ -433,7 +400,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     {
       AccessString: KEPT,
       AuthenticationMode: KEPT,
-      Engine: requiredProperty('Engine'),
       NoPasswordRequired: KEPT,
       Passwords: KEPT,
       Tags: RESET,
@@ -454,7 +420,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       CrossZone: RESET,
       Instances: RESET,
       LBCookieStickinessPolicy: RESET,
-      Listeners: requiredProperty('Listeners'),
       SecurityGroups: RESET,
       Subnets: refused(
         'a Classic Load Balancer needs AvailabilityZones or Subnets: without either, Cloud Control and CloudFormation both fail this update ("Either AvailabilityZones or SubnetIds must be specified")',
@@ -467,9 +432,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::ElasticLoadBalancingV2::ListenerRule',
     {
-      Actions: requiredProperty('Actions'),
-      Conditions: requiredProperty('Conditions'),
-      Priority: requiredProperty('Priority'),
       Tags: RESET,
       Transforms: RESET,
     },
@@ -549,8 +511,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::IoT::Stream',
     {
       Description: KEPT,
-      Files: requiredProperty('Files'),
-      RoleArn: requiredProperty('RoleArn'),
       Tags: RESET,
     },
   ],
@@ -560,8 +520,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       ApplicationConfiguration: KEPT,
       ApplicationDescription: KEPT,
       ApplicationMaintenanceConfiguration: KEPT,
-      RuntimeEnvironment: requiredProperty('RuntimeEnvironment'),
-      ServiceExecutionRole: requiredProperty('ServiceExecutionRole'),
       Tags: RESET,
     },
   ],
@@ -595,7 +553,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Description: RESET,
       ExcludeResourceTags: RESET,
       ResourceTags: RESET,
-      RetentionPeriod: requiredProperty('RetentionPeriod'),
       Tags: RESET,
     },
   ],
@@ -627,10 +584,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     },
   ],
   [
-    'AWS::SES::ConfigurationSetEventDestination',
-    { EventDestination: requiredProperty('EventDestination') },
-  ],
-  [
     'AWS::SES::EmailIdentity',
     {
       ConfigurationSetAttributes: RESET,
@@ -640,19 +593,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::SES::ReceiptRule', { Rule: requiredProperty('Rule') }],
   ['AWS::SecretsManager::RotationSchedule', { RotationLambdaARN: KEPT, RotationRules: KEPT }],
-  [
-    'AWS::SecretsManager::SecretTargetAttachment',
-    { TargetId: requiredProperty('TargetId'), TargetType: requiredProperty('TargetType') },
-  ],
   [
     'AWS::ServiceCatalog::CloudFormationProduct',
     {
       Description: KEPT,
       Distributor: KEPT,
-      Name: requiredProperty('Name'),
-      Owner: requiredProperty('Owner'),
       ProvisioningArtifactParameters: refused(
         'Service Catalog needs the provisioning artifacts on every product update; CloudFormation and its handler both fail it ("The property {/ProvisioningArtifactParameters} is required"), and through Cloud Control the update would report success while AWS keeps the old artifacts',
         'keep ProvisioningArtifactParameters in the template'
@@ -663,10 +609,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  [
-    'AWS::ServiceCatalog::LaunchNotificationConstraint',
-    { Description: KEPT, NotificationArns: requiredProperty('NotificationArns') },
-  ],
+  ['AWS::ServiceCatalog::LaunchNotificationConstraint', { Description: KEPT }],
   [
     'AWS::ServiceCatalog::LaunchRoleConstraint',
     {
@@ -683,16 +626,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       ),
     },
   ],
-  [
-    'AWS::ServiceCatalog::LaunchTemplateConstraint',
-    { Description: KEPT, Rules: requiredProperty('Rules') },
-  ],
+  ['AWS::ServiceCatalog::LaunchTemplateConstraint', { Description: KEPT }],
   [
     'AWS::ServiceCatalog::Portfolio',
     {
       Description: KEPT,
-      DisplayName: requiredProperty('DisplayName'),
-      ProviderName: requiredProperty('ProviderName'),
       Tags: RESET,
     },
   ],
@@ -701,20 +639,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::ServiceCatalog::ResourceUpdateConstraint',
     {
       Description: KEPT,
-      TagUpdateOnProvisionedProduct: requiredProperty('TagUpdateOnProvisionedProduct'),
     },
   ],
-  [
-    'AWS::ServiceCatalog::StackSetConstraint',
-    {
-      AccountList: requiredProperty('AccountList'),
-      AdminRole: requiredProperty('AdminRole'),
-      Description: requiredProperty('Description'),
-      ExecutionRole: requiredProperty('ExecutionRole'),
-      RegionList: requiredProperty('RegionList'),
-      StackInstanceControl: requiredProperty('StackInstanceControl'),
-    },
-  ],
+  ['AWS::ServiceCatalog::StackSetConstraint', {}],
   [
     'AWS::ServiceCatalog::TagOption',
     {
@@ -752,17 +679,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Description: KEPT,
       InactiveDate: KEPT,
       Tags: RESET,
-      Usage: requiredProperty('Usage'),
     },
   ],
   ['AWS::Transfer::Workflow', { Tags: RESET }],
-  ['AWS::VpcLattice::Listener', { DefaultAction: requiredProperty('DefaultAction'), Tags: RESET }],
+  ['AWS::VpcLattice::Listener', { Tags: RESET }],
   [
     'AWS::VpcLattice::Rule',
     {
-      Action: requiredProperty('Action'),
-      Match: requiredProperty('Match'),
-      Priority: requiredProperty('Priority'),
       Tags: RESET,
     },
   ],
@@ -775,10 +698,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         'the X-Ray API refuses a group update without a filter expression; Cloud Control and CloudFormation both fail this update, also with InsightsConfiguration removed',
         'keep FilterExpression in the template'
       ),
-      GroupName: requiredProperty('GroupName'),
       InsightsConfiguration: KEPT,
       Tags: RESET,
     },
   ],
-  ['AWS::XRay::ResourcePolicy', { PolicyDocument: requiredProperty('PolicyDocument') }],
 ];

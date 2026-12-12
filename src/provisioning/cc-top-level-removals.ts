@@ -23,6 +23,11 @@
  *   ({@link findCcTopLevelRemovalRefusals}), naming the cause and the next
  *   step, rather than reporting a removal AWS did not apply.
  *
+ * A removal of a property the top-level required pre-flight enforces
+ * (`./top-level-required.ts`, registry-wide since go-to-k/cdkd#8082) is
+ * decided there, before this table is read, and is never a row here
+ * (go-to-k/cdkd#8100).
+ *
  * Every other (type, property) of the Cloud Control population is
  * UNMEASURED. `tests/unit/provisioning/cc-top-level-removals-population.test.ts`
  * derives that population from the committed registry snapshots and requires
@@ -81,10 +86,15 @@ const RESET: CcRemovalMeasurement = { ...BATCH_1, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_1, verdict: 'kept-cfn-parity' };
 
 /**
- * A required property of the registry schema, removed: CloudFormation rejects
- * the template before the update (`AWS::EarlyValidation::PropertyValidation`)
- * or fails it, and Cloud Control rejects the update ("Model validation failed
- * (#: required key [X] not found)"). Measured per row in #8040.
+ * A required property of the registry schema, removed: CloudFormation fails
+ * the update, and Cloud Control rejects it ("Model validation failed (#:
+ * required key [X] not found)"). Measured per row in #8040.
+ *
+ * Only for a property the top-level required pre-flight does NOT enforce
+ * (`enforcedTopLevelRequired` in `./top-level-required.ts`: CloudFormation's
+ * `Properties: {}` change set did not name it, go-to-k/cdkd#8082). A removal
+ * of an enforced one is refused by that pre-flight, so it is decided there
+ * and never listed here (go-to-k/cdkd#8100; the population test fences it).
  *
  * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
  */
@@ -155,21 +165,17 @@ const BATCH_1_ROWS: ReadonlyArray<
     {
       ContentType: KEPT,
       Description: KEPT,
-      Name: requiredProperty('Name'),
     },
   ],
   [
     'AWS::ApiGatewayV2::RouteResponse',
     {
       ModelSelectionExpression: KEPT,
-      RouteResponseKey: requiredProperty('RouteResponseKey'),
     },
   ],
   [
     'AWS::ApplicationAutoScaling::ScalableTarget',
     {
-      MaxCapacity: requiredProperty('MaxCapacity'),
-      MinCapacity: requiredProperty('MinCapacity'),
       ScheduledActions: RESET,
       SuspendedState: KEPT,
       Tags: RESET,
@@ -178,7 +184,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::ApplicationAutoScaling::ScalingPolicy',
     {
-      PolicyType: requiredProperty('PolicyType'),
       StepScalingPolicyConfiguration: KEPT,
       TargetTrackingScalingPolicyConfiguration: KEPT,
     },
@@ -188,7 +193,6 @@ const BATCH_1_ROWS: ReadonlyArray<
     {
       DefaultResult: KEPT,
       HeartbeatTimeout: KEPT,
-      LifecycleTransition: requiredProperty('LifecycleTransition'),
       NotificationMetadata: KEPT,
       NotificationTargetARN: KEPT,
       RoleARN: {
@@ -241,17 +245,10 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::CloudFront::Function',
     {
       AutoPublish: KEPT,
-      FunctionCode: requiredProperty('FunctionCode'),
-      FunctionConfig: requiredProperty('FunctionConfig'),
       Tags: RESET,
     },
   ],
-  [
-    'AWS::CloudFront::KeyGroup',
-    {
-      KeyGroupConfig: requiredProperty('KeyGroupConfig'),
-    },
-  ],
+  ['AWS::CloudFront::KeyGroup', {}],
   [
     'AWS::CloudFront::KeyValueStore',
     {
@@ -265,12 +262,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       OriginRequestPolicyConfig: requiredProperty('OriginRequestPolicyConfig'),
     },
   ],
-  [
-    'AWS::CloudFront::PublicKey',
-    {
-      PublicKeyConfig: requiredProperty('PublicKeyConfig'),
-    },
-  ],
+  ['AWS::CloudFront::PublicKey', {}],
   [
     'AWS::CloudFront::RealtimeLogConfig',
     {
@@ -279,12 +271,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       SamplingRate: requiredProperty('SamplingRate'),
     },
   ],
-  [
-    'AWS::CloudFront::ResponseHeadersPolicy',
-    {
-      ResponseHeadersPolicyConfig: requiredProperty('ResponseHeadersPolicyConfig'),
-    },
-  ],
+  ['AWS::CloudFront::ResponseHeadersPolicy', {}],
   [
     'AWS::CloudWatch::CompositeAlarm',
     {
@@ -331,7 +318,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::CloudWatch::Dashboard',
     {
-      DashboardBody: requiredProperty('DashboardBody'),
       Tags: RESET,
     },
   ],
@@ -339,7 +325,6 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::Cognito::IdentityPool',
     {
       AllowClassicFlow: KEPT,
-      AllowUnauthenticatedIdentities: requiredProperty('AllowUnauthenticatedIdentities'),
       CognitoIdentityProviders: RESET,
       DeveloperProviderName: KEPT,
       IdentityPoolName: KEPT,
@@ -394,7 +379,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::Cognito::UserPoolResourceServer',
     {
-      Name: requiredProperty('Name'),
       Scopes: RESET,
     },
   ],
@@ -419,7 +403,6 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::EC2::LaunchTemplate',
     {
-      LaunchTemplateData: requiredProperty('LaunchTemplateData'),
       TagSpecifications: KEPT,
       VersionDescription: RESET,
     },
@@ -456,10 +439,7 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::Events::ApiDestination',
     {
-      ConnectionArn: requiredProperty('ConnectionArn'),
       Description: KEPT,
-      HttpMethod: requiredProperty('HttpMethod'),
-      InvocationEndpoint: requiredProperty('InvocationEndpoint'),
       InvocationRateLimitPerSecond: KEPT,
     },
   ],
@@ -513,7 +493,6 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::Lambda::Alias',
     {
       Description: KEPT,
-      FunctionVersion: requiredProperty('FunctionVersion'),
       ProvisionedConcurrencyConfig: RESET,
       RoutingConfig: RESET,
     },
@@ -531,9 +510,7 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::Logs::Destination',
     {
       DestinationPolicy: KEPT,
-      RoleArn: requiredProperty('RoleArn'),
       Tags: RESET,
-      TargetArn: requiredProperty('TargetArn'),
     },
   ],
   [
@@ -542,37 +519,26 @@ const BATCH_1_ROWS: ReadonlyArray<
       ApplyOnTransformedLogs: RESET,
       EmitSystemFieldDimensions: RESET,
       FieldSelectionCriteria: RESET,
-      FilterPattern: requiredProperty('FilterPattern'),
-      MetricTransformations: requiredProperty('MetricTransformations'),
     },
   ],
   [
     'AWS::Logs::QueryDefinition',
     {
       LogGroupNames: RESET,
-      Name: requiredProperty('Name'),
       Parameters: RESET,
       QueryLanguage: RESET,
-      QueryString: requiredProperty('QueryString'),
     },
   ],
   [
     'AWS::Logs::SubscriptionFilter',
     {
       ApplyOnTransformedLogs: RESET,
-      DestinationArn: requiredProperty('DestinationArn'),
       Distribution: RESET,
       EmitSystemFields: RESET,
       FieldSelectionCriteria: RESET,
-      FilterPattern: requiredProperty('FilterPattern'),
     },
   ],
-  [
-    'AWS::Logs::Transformer',
-    {
-      TransformerConfig: requiredProperty('TransformerConfig'),
-    },
-  ],
+  ['AWS::Logs::Transformer', {}],
   [
     'AWS::Route53::HealthCheck',
     {
