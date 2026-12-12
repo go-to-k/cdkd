@@ -107,10 +107,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::ApiGateway::DomainName',
     {
-      EndpointConfiguration: refused(
-        'removing it resets the endpoint type, which API Gateway will not change in place ("Unable to update the endpoint type"); Cloud Control and CloudFormation both fail this update in every combination measured',
-        'keep EndpointConfiguration; to change the endpoint type, replace the domain name'
-      ),
       RegionalCertificateArn: refused(
         'a REGIONAL domain name needs a regional certificate ("A certificate was not provided for the endpoint type REGIONAL"); Cloud Control and CloudFormation both fail this update',
         'keep RegionalCertificateArn in the template'
@@ -147,8 +143,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       // Measured with Integration declared: removing Route resets it on both engines.
       // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
       Route: refused(
-        "once every override is cleared the handler cannot read the overrides back (NotFound); Cloud Control and CloudFormation both fail this update, and CloudFormation's rollback fails too",
-        'keep a Route override, or remove the whole ApiGatewayManagedOverrides resource',
+        "once the Route and Integration overrides are both cleared the handler cannot read the overrides back (NotFound); Cloud Control and CloudFormation both fail this update, and CloudFormation's rollback fails too",
+        'keep a Route override, declare an Integration override in the same deploy, or remove the whole ApiGatewayManagedOverrides resource',
         { onlyWhileUndeclared: ['Integration'] }
       ),
       Stage: KEPT,
@@ -288,10 +284,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::CloudFormation::StackSet',
     {
-      AdministrationRoleARN: refused(
-        'without it the update falls back to the default AWSCloudFormationStackSetAdministrationRole ("You must provide an administration role ARN"), which the measured account lacked; Cloud Control and CloudFormation both fail this update',
-        'keep AdministrationRoleARN in the template'
-      ),
       Capabilities: KEPT,
       Description: RESET,
       ExecutionRoleName: KEPT,
@@ -661,18 +653,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::RDS::DBClusterEndpoint',
     {
-      // Swapping one member list for the other completes on both engines.
-      // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
-      ExcludedMembers: refused(
-        "RDS cannot remove a custom endpoint's member list in place; Cloud Control fails this update, and CloudFormation fails it as a replacement of a custom-named endpoint",
-        'declare StaticMembers in the same deploy, keep ExcludedMembers, or rename DBClusterEndpointIdentifier',
-        { onlyWhileUndeclared: ['StaticMembers'] }
-      ),
-      StaticMembers: refused(
-        "RDS cannot remove a custom endpoint's member list in place; Cloud Control fails this update, and CloudFormation fails it as a replacement of a custom-named endpoint",
-        'declare ExcludedMembers in the same deploy, keep StaticMembers, or rename DBClusterEndpointIdentifier',
-        { onlyWhileUndeclared: ['ExcludedMembers'] }
-      ),
       Tags: RESET,
     },
   ],
@@ -696,10 +676,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     'AWS::RDS::GlobalCluster',
     {
       DeletionProtection: KEPT,
-      EngineLifecycleSupport: refused(
-        'RDS does not allow changing a global cluster\'s engine lifecycle support ("EngineLifecycleSupport cannot be modified"); Cloud Control and CloudFormation both fail this update',
-        'keep EngineLifecycleSupport; to change it, replace the global cluster'
-      ),
       EngineVersion: KEPT,
       Tags: RESET,
     },
@@ -717,10 +693,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::SES::DedicatedIpPool',
     {
-      ScalingMode: refused(
-        'the removal sends the STANDARD default, and SES will not switch a pool from MANAGED back to STANDARD; Cloud Control and CloudFormation both fail this update',
-        'keep ScalingMode, or create a new pool'
-      ),
       Tags: RESET,
     },
   ],

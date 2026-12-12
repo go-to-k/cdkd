@@ -473,6 +473,55 @@ describe('gen-update-path-coverage: resourceType-keyed tables', () => {
   });
 });
 
+describe('gen-update-path-coverage: a resource-type-keyed table referenced whole (#8040)', () => {
+  const types = ['AWS::Fake::One', 'AWS::Fake::Two'];
+
+  // The Cloud Control removal ledger's shape: batches of `['AWS::X::Y', rows]`
+  // tuples merged by a call, then looked up by a CHILD resource's type in a
+  // generic check a nested-stack update reaches. A sibling literal in another
+  // type's row (`onlyWhileUndeclared: ['TemplateURL']` on StackSet) once
+  // counted as a read of `AWS::CloudFormation::Stack#TemplateURL`.
+  it("walks only this type's entry, so another type's row names none of its properties", () => {
+    const rows = classify({
+      types,
+      handled: ['A', 'B', 'C'],
+      prelude: `
+        const BATCH_1 = [['AWS::Fake::Two', { X: { onlyWhileUndeclared: ['A'] } }]];
+        const BATCH_2 = [['AWS::Fake::One', { Y: { onlyWhileUndeclared: ['B'] } }]];
+        const MAP = new Map([['AWS::Fake::Two', ['C']]]);
+        function merge(...batches) { return new Map(batches.flat()); }
+        const TABLE = merge(BATCH_1, BATCH_2);`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ table: TABLE, more: MAP, v: properties }));
+        }`,
+    });
+    expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, 'AWS::Fake::One'))).toEqual([
+      'gap',
+      'update',
+      'gap',
+    ]);
+    expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, 'AWS::Fake::Two'))).toEqual([
+      'update',
+      'gap',
+      'update',
+    ]);
+  });
+
+  it('still walks a table with an entry not keyed by a type whole', () => {
+    const rows = classify({
+      handled: ['A', 'B'],
+      prelude: `const MIXED = [['AWS::Other::Type', ['A']], ['NotAType', ['B']]];`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ table: MIXED, v: properties }));
+        }`,
+    });
+    expect(statusOf(rows, 'A', 'AWS::Fake::Thing')).toBe('update');
+    expect(statusOf(rows, 'B', 'AWS::Fake::Thing')).toBe('update');
+  });
+});
+
 describe('gen-update-path-coverage: per-type narrowing', () => {
   const types = ['AWS::Fake::One', 'AWS::Fake::Two'];
 

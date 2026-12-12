@@ -42,7 +42,7 @@ AWS::AmplifyGen3::NetworkConnector Tags
 AWS::AmplifyUIBuilder::Component Children ComponentType Name SchemaVersion SourceId
 AWS::AmplifyUIBuilder::Form Cta DataType FormActionType LabelDecorator Name SchemaVersion Style
 AWS::AmplifyUIBuilder::Theme Name Overrides Values
-AWS::ApiGateway::DomainName CertificateArn EndpointAccessMode MutualTlsAuthentication OwnershipVerificationCertificateArn
+AWS::ApiGateway::DomainName CertificateArn EndpointAccessMode EndpointConfiguration MutualTlsAuthentication OwnershipVerificationCertificateArn
 AWS::ApiGatewayV2::ApiMapping ApiMappingKey
 AWS::ApiGatewayV2::DomainName DomainNameConfigurations MutualTlsAuthentication RoutingMode
 AWS::AppFabric::AppAuthorization Tags
@@ -182,7 +182,7 @@ AWS::CloudExtensions::Profile Description Tags
 AWS::CloudExtensions::ProfileEntry Approve Description ExecutionRole Name Tags VersionPolicy
 AWS::CloudFormation::HookDefaultVersion TypeName TypeVersionArn VersionId
 AWS::CloudFormation::ResourceDefaultVersion TypeName TypeVersionArn VersionId
-AWS::CloudFormation::StackSet AutoDeployment
+AWS::CloudFormation::StackSet AdministrationRoleARN AutoDeployment
 AWS::CloudFront::AnycastIpList IpAddressType
 AWS::CloudFront::ConnectionGroup AnycastIpListId ViewerFallback
 AWS::CloudFront::DistributionTenant ConnectionGroupId Customizations DomainMappings Enabled Parameters Tags
@@ -887,7 +887,9 @@ AWS::QuickSight::TopicV2 CustomInstructions DataSetRelations DataSets Descriptio
 AWS::QuickSight::VPCConnection AvailabilityStatus DnsResolvers Name RoleArn SecurityGroupIds Tags
 AWS::RAM::ResourceShare ResourceShareConfiguration
 AWS::RDS::CustomDBEngineVersion Description Status Tags
+AWS::RDS::DBClusterEndpoint ExcludedMembers StaticMembers
 AWS::RDS::DBShardGroup ComputeRedundancy Tags
+AWS::RDS::GlobalCluster EngineLifecycleSupport
 AWS::RDS::Integration DataRules
 AWS::RTBFabric::InboundExternalLink LinkAttributes Tags
 AWS::RTBFabric::Link LinkAttributes Tags
@@ -980,6 +982,7 @@ AWS::SCN::Namespace Description Tags
 AWS::SDB::Domain Description
 AWS::SES::ConfigurationSet TrackingOptions
 AWS::SES::CustomVerificationEmailTemplate Tags
+AWS::SES::DedicatedIpPool ScalingMode
 AWS::SES::MailManagerAddonInstance Tags
 AWS::SES::MailManagerAddonSubscription Tags
 AWS::SES::VdmAttributes DashboardAttributes GuardianAttributes

@@ -160,16 +160,20 @@ describe('Cloud Control top-level removal population (#8037)', () => {
   });
 
   it('names only real top-level properties of the type as a row condition (#8040)', () => {
-    const known = (type: string): Set<string> =>
-      new Set([
+    // Every schema key a template can declare: a free-form JSON one such as
+    // Cognito ManagedLoginBranding `Settings` (#8040 batch 3) included, a
+    // read-only one never (a condition on it would never, or always, hold).
+    const known = (type: string): Set<string> => {
+      const declarable = new Set([
         ...Object.keys(scalarTypes[type] ?? {}),
         ...firstSegments(unordered[type]),
         ...firstSegments(secret[type]?.writeOnly),
         ...topLevelOnly(createOnly[type]),
-        // Every schema key, a free-form JSON one such as Cognito
-        // ManagedLoginBranding `Settings` (#8040 batch 3) included.
         ...(TOP_LEVEL_PROPERTIES.get(type) ?? []),
       ]);
+      for (const key of topLevelOnly(readOnly[type])) declarable.delete(key);
+      return declarable;
+    };
     const conditioned = rows.filter(
       ({ measurement }) =>
         measurement.onlyWhileDeclared !== undefined || measurement.onlyWhileUndeclared !== undefined
@@ -372,7 +376,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     const refused = CC_TOP_LEVEL_REMOVALS_BATCH_3.flatMap(([, props]) =>
       Object.values(props).filter((m) => m.verdict === 'refuse-cfn-fails')
     );
-    expect(refused.length).toBeGreaterThanOrEqual(45);
+    expect(refused.length).toBeGreaterThanOrEqual(40);
     const oldest = refused.map((m) => m.measuredOn).sort()[0];
     const row = CFN_VERDICTS.find((v) => v.id === 'cc-top-level-removal-refusals-batch-3');
     expect(row?.file).toBe('src/provisioning/cc-top-level-removals-batch-3.ts');
