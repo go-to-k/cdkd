@@ -523,6 +523,92 @@ function withEntries(op: PatchOp, path: string, entries: unknown[]): PatchOp {
   return { op: 'add', path, value: [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...entries] };
 }
 
+const REFERENCE = 'Reference-Security-Policy';
+
+function referenceOf(policy: Bag): string | undefined {
+  if (policy['PolicyType'] !== 'SSLNegotiationPolicyType') return undefined;
+  const attributes = arrayOf(policy['Attributes']);
+  if (attributes.length < 2) return undefined;
+  const reference = attributes.find((a) => isObject(a) && a['Name'] === REFERENCE) as
+    | Bag
+    | undefined;
+  return typeof reference?.['Value'] === 'string' ? reference['Value'] : undefined;
+}
+
+/**
+ * go-to-k/cdkd#8146: the `/Policies` entries the handler is about to create
+ * that are spelled as the read model spells an SSL negotiation policy: its
+ * `Reference-Security-Policy` beside the protocol and cipher attributes
+ * Elastic Load Balancing expanded from it. `CreateLoadBalancerPolicy` refuses
+ * the reference with any other attribute (400, measured); a template names
+ * the reference alone. Such an entry reaches a patch through a desired side
+ * that is a read model: the `drift --revert` baseline, or a record whose
+ * properties were written from one (`drift --accept`, a rollback replay of
+ * such a record). An entry the live model already holds with the same
+ * definition is never created, so it is left as it is (the handler finds it
+ * unchanged). Returns each candidate's name and reference.
+ */
+export function sslPoliciesSpelledAsReadModel(
+  patch: readonly PatchOp[],
+  liveModel: Bag
+): { name: string; reference: string }[] {
+  const op = patch.find((o) => o.path === '/Policies' && o.op !== 'remove');
+  if (op === undefined) return [];
+  const live = declaredPolicies(liveModel);
+  const out: { name: string; reference: string }[] = [];
+  for (const entry of arrayOf(op.value)) {
+    const name = policyName(entry);
+    if (name === undefined) continue;
+    const reference = referenceOf(entry as Bag);
+    if (reference === undefined) continue;
+    const held = live.get(name);
+    if (held !== undefined && definitionOf(held) === definitionOf(entry as Bag)) continue;
+    out.push({ name, reference });
+  }
+  return out;
+}
+
+/**
+ * The patch with each candidate ({@link sslPoliciesSpelledAsReadModel}) sent
+ * as the reference alone, when every other attribute it carries agrees with
+ * what the reference policy expands to (`expansions`: reference -> attribute
+ * name -> value, from `DescribeLoadBalancerPolicies`). Then the reference
+ * alone creates exactly the policy the entry describes, and its read-back
+ * equals the entry. An entry carrying any attribute the reference does not
+ * expand to (a template mixing the two, which CloudFormation's create refuses
+ * too), or whose reference could not be described, is sent as it is.
+ */
+export function respellSslPolicies(
+  patch: readonly PatchOp[],
+  candidates: readonly { name: string; reference: string }[],
+  expansions: ReadonlyMap<string, ReadonlyMap<string, string> | undefined>
+): { patch: PatchOp[]; respelled: string[] } | undefined {
+  const names = new Set(candidates.map((c) => c.name));
+  const respelled: string[] = [];
+  const out = patch.map((op) => {
+    if (op.path !== '/Policies' || op.op === 'remove') return op;
+    const value = arrayOf(op.value).map((entry) => {
+      const name = policyName(entry);
+      if (name === undefined || !names.has(name)) return entry;
+      const policy = entry as Bag;
+      const reference = referenceOf(policy);
+      const expansion = reference === undefined ? undefined : expansions.get(reference);
+      if (expansion === undefined) return entry;
+      const agrees = arrayOf(policy['Attributes']).every(
+        (a) =>
+          isObject(a) &&
+          (a['Name'] === REFERENCE ||
+            (typeof a['Name'] === 'string' && expansion.get(a['Name']) === a['Value']))
+      );
+      if (!agrees) return entry;
+      respelled.push(name);
+      return { ...policy, Attributes: [{ Name: REFERENCE, Value: reference }] };
+    });
+    return { ...op, value };
+  });
+  return respelled.length === 0 ? undefined : { patch: out, respelled };
+}
+
 /** The ELB calls this step makes, behind a seam the tests replace. */
 export interface ClassicElbPolicyClient {
   /** The live attachments, or `undefined` when the load balancer is gone. */
@@ -530,6 +616,11 @@ export interface ClassicElbPolicyClient {
   setBackend(loadBalancerName: string, port: string, policyNames: string[]): Promise<void>;
   setListener(loadBalancerName: string, port: string, policyNames: string[]): Promise<void>;
   deletePolicy(loadBalancerName: string, policyName: string): Promise<void>;
+  /**
+   * A predefined SSL policy's attributes (name -> value), or `undefined` when
+   * Elastic Load Balancing names no such policy (go-to-k/cdkd#8146).
+   */
+  referencePolicyAttributes(reference: string): Promise<Map<string, string> | undefined>;
   destroy(): void;
 }
 
@@ -556,6 +647,7 @@ export async function buildClassicElbPolicyClient(
     SetLoadBalancerPoliciesForBackendServerCommand,
     SetLoadBalancerPoliciesOfListenerCommand,
     DeleteLoadBalancerPolicyCommand,
+    DescribeLoadBalancerPoliciesCommand,
   } = await import('@aws-sdk/client-elastic-load-balancing');
   const client = new ElasticLoadBalancingClient({ ...ambientClientDefaults(), region });
   return {
@@ -615,6 +707,27 @@ export async function buildClassicElbPolicyClient(
         new DeleteLoadBalancerPolicyCommand({ LoadBalancerName: name, PolicyName: policyName })
       );
     },
+    async referencePolicyAttributes(reference) {
+      let response;
+      try {
+        // No load balancer name: the predefined policies.
+        response = await client.send(
+          new DescribeLoadBalancerPoliciesCommand({ PolicyNames: [reference] })
+        );
+      } catch (error) {
+        if ((error as { name?: unknown }).name === 'PolicyNotFoundException') return undefined;
+        throw error;
+      }
+      const description = response.PolicyDescriptions?.[0];
+      if (description === undefined) return undefined;
+      const out = new Map<string, string>();
+      for (const attribute of description.PolicyAttributeDescriptions ?? []) {
+        if (attribute.AttributeName !== undefined && attribute.AttributeValue !== undefined) {
+          out.set(attribute.AttributeName, attribute.AttributeValue);
+        }
+      }
+      return out;
+    },
     destroy() {
       client.destroy();
     },
@@ -673,8 +786,8 @@ export async function prepareClassicElbUpdate(
   // Every update of this type: a patch without `Policies` had the handler
   // delete the read model's policies, whatever else it changed (a
   // `HealthCheck` alone included; measured, see keepUndeclaredLivePolicies).
-  const keepLive = async (wrote: boolean): Promise<void> => {
-    if (patch === undefined || liveModel === undefined || patch.length === 0) return;
+  const keepLive = async (wrote: boolean): Promise<Bag | undefined> => {
+    if (patch === undefined || liveModel === undefined || patch.length === 0) return undefined;
     // The model Cloud Control reads next: after this step's writes (an
     // emptied HTTPS listener gets the default SSL policy, created if absent).
     if (wrote) liveModel.invalidate();
@@ -685,11 +798,12 @@ export async function prepareClassicElbUpdate(
         : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
             readback: input.desiredFromAwsReadback === true,
           });
-    if (rewritten === undefined) return;
+    if (rewritten === undefined) return model;
     log.info(
       `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's patch, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
     );
     patch.splice(0, patch.length, ...rewritten.patch);
+    return model;
   };
   // A still-throttled read refuses the update before any write below.
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
@@ -737,12 +851,43 @@ export async function prepareClassicElbUpdate(
       );
       await client.deletePolicy(physicalId, name);
     }
-    await keepLive(finish.plan.length > 0 || deleted.length > 0);
+    const model = await keepLive(finish.plan.length > 0 || deleted.length > 0);
+    if (model !== undefined) await respellReadModelSslPolicies(input, model, client);
     return finish;
   } catch (error) {
     client.destroy();
     throw error;
   }
+}
+
+/**
+ * go-to-k/cdkd#8146: rewrite the patch so each SSL negotiation policy the
+ * handler is about to create from a read-model spelling goes as its
+ * `Reference-Security-Policy` alone ({@link respellSslPolicies}). Needs the
+ * live model (which entries the handler creates); without one the patch goes
+ * as it is, as before.
+ */
+async function respellReadModelSslPolicies(
+  input: ClassicElbDetachInput,
+  model: Bag,
+  client: ClassicElbPolicyClient
+): Promise<void> {
+  const { patch, log, logicalId } = input;
+  if (patch === undefined) return;
+  const candidates = sslPoliciesSpelledAsReadModel(patch, model);
+  if (candidates.length === 0) return;
+  const expansions = new Map<string, Map<string, string> | undefined>();
+  for (const { reference } of candidates) {
+    if (!expansions.has(reference)) {
+      expansions.set(reference, await client.referencePolicyAttributes(reference));
+    }
+  }
+  const rewritten = respellSslPolicies(patch, candidates, expansions);
+  if (rewritten === undefined) return;
+  log.info(
+    `${logicalId}: sending Classic ELB SSL ${rewritten.respelled.length === 1 ? 'policy' : 'policies'} ${rewritten.respelled.join(', ')} as ${rewritten.respelled.length === 1 ? 'its' : 'their'} Reference-Security-Policy alone, which Elastic Load Balancing accepts on create (go-to-k/cdkd#8146)`
+  );
+  patch.splice(0, patch.length, ...rewritten.patch);
 }
 
 /**

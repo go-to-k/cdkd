@@ -269,6 +269,7 @@ function fakeClient(before: ClassicElbAttachments | undefined, afterUpdate?: Cla
     deletePolicy: vi.fn(async (_n: string, name: string) => {
       calls.push(`delete ${name}`);
     }),
+    referencePolicyAttributes: vi.fn(async () => undefined),
     destroy: vi.fn(() => {
       calls.push('destroy');
     }),
@@ -708,6 +709,7 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
         definitions.delete(name);
         deleteds.push(name);
       },
+      referencePolicyAttributes: async () => undefined,
       destroy: () => {},
     };
     // The patch as cdkd generates it (top-level add / remove).
