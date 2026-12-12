@@ -717,15 +717,15 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
    * `deployments/{runId}.jsonl`, so the message carries the reason's machine
    * code plus the `--verbose` pointer; AWS's text goes to `debug` and rides on
    * a `cause` stamped `markRedactedCause`, so the retry classifiers still read
-   * it. With no reason text, the code (or `no reason given`) is the whole
-   * message, unredacted, as before.
+   * it. With no reason text, `describeAwsStatusReason` names the code
+   * (go-to-k/cdkd#8094), or `no reason given`, unredacted.
    */
   private wrapStatusReasonError(
     prefix: string,
     reason: { code?: string | undefined; message?: string | undefined },
     build: (message: string, options?: ErrorOptions) => Error
   ): Error {
-    const text = describeAwsStatusReason(reason, reason.code || 'no reason given');
+    const text = describeAwsStatusReason(reason, 'no reason given');
     if (!text.redacted) return build(`${prefix}: ${text.detail}`);
     this.logger.debug(safeMsg`${prefix}: ${text.detail}`);
     return markRedactedCause(
