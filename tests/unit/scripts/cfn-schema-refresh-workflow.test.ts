@@ -939,7 +939,7 @@ describe('cfn-schema-refresh workflow (issue #2718)', () => {
       // The same three paths `Publish the refresh` commits, or the probe grades
       // a different tree than the one the PR carries.
       expect(mark).toContain(
-        'regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json)'
+        'regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)'
       );
       const publish = shellOf('Publish the refresh');
       for (const path of [
@@ -949,10 +949,16 @@ describe('cfn-schema-refresh workflow (issue #2718)', () => {
         'tests/fixtures/cfn-schemas/',
         'tests/fixtures/cfn-registry-create-only-paths.json',
         'tests/fixtures/cfn-registry-read-only-paths.json',
+        'tests/fixtures/cfn-registry-top-level-required.json',
+        'tests/fixtures/cfn-registry-top-level-properties.json',
+        'tests/fixtures/cfn-registry-nested-required.json',
+        'tests/fixtures/cfn-registry-closed-objects.json',
+        'tests/fixtures/cfn-registry-property-shapes.json',
         'tests/fixtures/cfn-registry-secret-paths.json',
         'tests/fixtures/cfn-registry-unordered-paths.json',
         'tests/fixtures/cfn-registry-positional-set-paths.json',
         'tests/fixtures/cfn-registry-scalar-types.json',
+        'tests/fixtures/cfn-registry-optional-names.json',
       ]) {
         expect(publish, `${path} is no longer committed — the clean-tree probe is now wrong`).toContain(
           path
@@ -968,7 +974,7 @@ describe('cfn-schema-refresh workflow (issue #2718)', () => {
       // could not fail. What is falsifiable is the probe being INSIDE the arm
       // and running `git status` over the regenerated paths.
       expect(noPublish, 'the clean-tree probe escaped its no-publish guard').toContain(
-        'git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json'
+        'git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json'
       );
       const dirty = guardArm(mark, 'if [ -n "${regen}" ]; then');
       expect(dirty, 'a dirty tree still gets its marking cleared').toContain('exit 0');

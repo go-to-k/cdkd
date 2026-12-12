@@ -696,6 +696,13 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/refresh-registry-scalar-types.ts',
         cache: false,
       },
+      // go-to-k/cdkd#8095: every type's optional, writable top-level name
+      // properties, the rows cc-handler-name-first-letter-8086.test.ts decides.
+      // Network-only, run by the daily schema-refresh job.
+      'gen:cfn-registry-optional-names': {
+        command: 'node --experimental-strip-types scripts/refresh-registry-optional-names.ts',
+        cache: false,
+      },
       // go-to-k/cdkd#8047: every property the CloudFormation reference marks
       // "Updates are not supported", a spec-replacement candidate source the
       // spec drops. Network-only, refreshed by the schema-refresh job on

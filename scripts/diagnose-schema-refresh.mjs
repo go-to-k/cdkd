@@ -1024,6 +1024,28 @@ export const CHECK_GUIDANCE = {
     '`src/provisioning/sdk-unmodelled-nested-paths.ts` instead: a template carrying',
     'it then routes through Cloud Control, which delivers it.',
   ],
+  'registry-population-tests': [
+    'A registry capture (`tests/fixtures/cfn-registry-*.json`) changed under a',
+    'measurement or a decision taken over it. These suites hold each type of the',
+    'CURRENT capture to a measured row, so a new type or a changed list fails',
+    'until it is measured again (go-to-k/cdkd#8095).',
+    '',
+    '```bash',
+    'vp test run \\',
+    '  top-level-required-population \\',
+    '  undeclared-and-nested-required-population \\',
+    '  cc-handler-name-first-letter-8086',
+    '```',
+    '',
+    'Re-run the measure script the failing suite names (AWS credentials, us-east-1;',
+    'change sets only, nothing is created), then `vp run gen:all-matrices`:',
+    '`scripts/measure-top-level-required.ts` for the top-level required list,',
+    '`scripts/measure-undeclared-and-nested-required.ts` for top-level properties,',
+    'nested required lists and closed objects, `scripts/measure-property-shape.ts`',
+    'for property shapes. A new optional-name row is decided in',
+    '`cc-handler-name-first-letter-8086.test.ts` instead. Which capture each',
+    'script reads: `docs/schema-refresh-runbook.md`, "A registry capture changed".',
+  ],
 };
 
 
