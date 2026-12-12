@@ -37,6 +37,14 @@ const LISTENER_80 = { LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTT
 const LISTENER_81 = { LoadBalancerPort: '81', InstancePort: '81', Protocol: 'HTTP' };
 
 const V1 = { Listeners: [LISTENER_80], Policies: [PP, ST] };
+/** An out-of-band policy as the read model lists it (ports read back empty). */
+const OTHER_RM = {
+  PolicyName: 'oob',
+  PolicyType: 'BackendServerAuthenticationPolicyType',
+  Attributes: [],
+  InstancePorts: [],
+  LoadBalancerPorts: [],
+};
 
 function live(
   backend: Record<string, string[]>,
@@ -306,6 +314,80 @@ describe('planClassicElbDetaches (go-to-k/cdkd#8080), one case per path that dro
     };
     expect(touchesPolicies(previous, desired)).toBe(false);
     expect(planClassicElbDetaches(previous, desired, live({ '80': ['pp'] }, {}))).toEqual([]);
+  });
+});
+
+describe('a policy attached only through Listeners[].PolicyNames (go-to-k/cdkd#8080)', () => {
+  const SSL = {
+    PolicyName: 'ssl',
+    PolicyType: 'SSLNegotiationPolicyType',
+    Attributes: [{ Name: 'Reference-Security-Policy', Value: 'ELBSecurityPolicy-TLS-1-2-2017-01' }],
+  };
+  const HTTPS = { LoadBalancerPort: '443', InstancePort: '80', Protocol: 'HTTPS', PolicyNames: ['ssl'] };
+
+  it('is never detached when its definition changes: nothing would re-attach it', () => {
+    const previous = { Listeners: [HTTPS], Policies: [SSL] };
+    const desired = {
+      Listeners: [HTTPS],
+      Policies: [{ ...SSL, Attributes: [{ Name: 'Reference-Security-Policy', Value: 'ELBSecurityPolicy-TLS13-1-2-2021-06' }] }],
+    };
+    // The handler does re-create it (a changed definition) ...
+    expect([...recreatedPolicies(previous, desired)]).toEqual(['ssl']);
+    // ... but detaching it would lose the attachment, so it stays (and the update fails as before).
+    expect(planClassicElbDetaches(previous, desired, live({}, { '443': ['ssl'] }))).toEqual([]);
+  });
+
+  it('is detached when the listener stops listing it', () => {
+    const previous = { Listeners: [HTTPS], Policies: [SSL] };
+    const desired = { Listeners: [{ ...HTTPS, PolicyNames: [] }], Policies: [SSL] };
+    expect(planClassicElbDetaches(previous, desired, live({}, { '443': ['ssl'] }))).toEqual([
+      { kind: 'listener', port: '443', keep: [], drop: ['ssl'] },
+    ]);
+  });
+
+  it('a stickiness policy it lists is never deleted, changed or not', () => {
+    const ck = { ...ST, PolicyName: 'ck', LoadBalancerPorts: [] };
+    const listener = { ...LISTENER_80, PolicyNames: ['ck'] };
+    const previous = { Listeners: [listener], Policies: [ck] };
+    const desired = {
+      Listeners: [listener],
+      Policies: [{ ...ck, Attributes: [{ Name: 'CookieExpirationPeriod', Value: '90' }] }],
+    };
+    const attached = live({}, { '80': ['ck'] }, ['ck']);
+    expect(stickinessPoliciesToDelete(previous, desired, attached)).toEqual([]);
+    expect(planClassicElbDetaches(previous, desired, attached)).toEqual([]);
+  });
+});
+
+describe('recreatedPolicies (go-to-k/cdkd#8080)', () => {
+  it('names an unported policy whose definition changed, except for a revert (portedOnly)', () => {
+    const unported = { ...PP, PolicyName: 'u', InstancePorts: [] };
+    const previous = { Policies: [unported] };
+    const desired = { Policies: [{ ...unported, Attributes: [{ Name: 'ProxyProtocol', Value: 'false' }] }] };
+    expect([...recreatedPolicies(previous, desired)]).toEqual(['u']);
+    expect([...recreatedPolicies(previous, desired, { portedOnly: true })]).toEqual([]);
+  });
+});
+
+describe('drift --revert of a record whose baseline is the template (go-to-k/cdkd#8080)', () => {
+  it('detaches a ported backend policy the handler re-creates, since it re-attaches it from those ports', () => {
+    const readModel = { Listeners: [LISTENER_80], Policies: [{ ...PP, InstancePorts: [] }, OTHER_RM] };
+    const desired = { Listeners: [LISTENER_80], Policies: [PP] };
+    expect(
+      planClassicElbDetaches(readModel, desired, live({ '80': ['pp'] }, {}), { desiredFromAwsReadback: true })
+    ).toEqual([{ kind: 'backend', port: '80', keep: [], drop: ['pp'] }]);
+  });
+
+  it('never deletes a stickiness policy, even one the previous side declares in Policies', () => {
+    const previous = { Listeners: [LISTENER_80], Policies: [ST] };
+    expect(
+      stickinessPoliciesToDelete(previous, { Listeners: [LISTENER_80] }, live({}, {}, ['st']), {
+        desiredFromAwsReadback: true,
+      })
+    ).toEqual([]);
+    expect(stickinessPoliciesToDelete(previous, { Listeners: [LISTENER_80] }, live({}, {}, ['st']))).toEqual([
+      'st',
+    ]);
   });
 });
 

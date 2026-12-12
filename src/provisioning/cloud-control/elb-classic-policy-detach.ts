@@ -39,8 +39,16 @@ import {
  *
  * With the detach, each applies as CloudFormation does: the handler deletes a
  * dropped policy and re-creates and re-attaches the rest (measured: it
- * attaches every desired `InstancePorts` port the model lacks, which is also
- * how a rollback replay re-attaches what this step detached).
+ * attaches every desired `InstancePorts` / `LoadBalancerPorts` port the model
+ * lacks). A failed update leaves this step's detaches applied, as the
+ * handler leaves its own partial writes; `cdkd rollback --revert-failed`
+ * replays the template's side and so re-attaches them (measured).
+ *
+ * A policy attached to a listener only through `Listeners[].PolicyNames` is
+ * never detached nor deleted here: the handler re-attaches only from a
+ * policy's own ports, and `Listeners` is absent from a patch that does not
+ * change it, so a detach would stay (a silent loss, e.g. an SSL negotiation
+ * policy). Changing such a policy still fails as before (go-to-k/cdkd#8138).
  *
  * A cookie-stickiness policy declared in `Policies` (`LBCookieStickinessPolicyType`,
  * `AppCookieStickinessPolicyType`) is one the handler never deletes: its read
@@ -161,6 +169,20 @@ function addTo(map: Map<string, Set<string>>, port: string, name: string): void 
   set.add(name);
 }
 
+/** The names each desired listener lists in its own `PolicyNames`, by port. */
+function listenerPolicyNames(desired: Bag): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const entry of arrayOf(desired['Listeners'])) {
+    if (!isObject(entry)) continue;
+    const key = portKey(entry['LoadBalancerPort']);
+    if (key === undefined) continue;
+    for (const name of arrayOf(entry['PolicyNames'])) {
+      if (typeof name === 'string' && name !== '') addTo(out, key, name);
+    }
+  }
+  return out;
+}
+
 /** The attachments the desired side asks for, per kind. */
 function desiredAttachments(desired: Bag): {
   backend: Map<string, Set<string>>;
@@ -229,9 +251,12 @@ export function stickinessPoliciesToDelete(
   const after = declaredPolicies(desired);
   const changed = changedPolicies(before, after);
   const stillNamed = managedNames(desired);
+  const listed = new Set([...listenerPolicyNames(desired).values()].flatMap((set) => [...set]));
   const out: string[] = [];
   for (const [name, policy] of before) {
     if (!STICKINESS_TYPES.has(String(policy['PolicyType']))) continue;
+    // Attached through `Listeners[].PolicyNames`: nothing would re-attach it.
+    if (listed.has(name)) continue;
     if (!(live.stickiness?.has(name) ?? false)) continue;
     if (changed.has(name) || !stillNamed.has(name)) out.push(name);
   }
@@ -246,8 +271,14 @@ export function stickinessPoliciesToDelete(
  * attribute deleted the unchanged, attached proxy-protocol policy, 409). So
  * when `Policies` changed: every desired non-stickiness entry with a port, or
  * with a changed definition. The handler re-attaches each from its ports.
+ * `portedOnly` (a revert) leaves out the unported, changed ones: nothing
+ * would re-attach them.
  */
-export function recreatedPolicies(previous: Bag, desired: Bag): Set<string> {
+export function recreatedPolicies(
+  previous: Bag,
+  desired: Bag,
+  options: { portedOnly?: boolean } = {}
+): Set<string> {
   const out = new Set<string>();
   if (sameCanonical(previous['Policies'], desired['Policies'])) return out;
   const before = declaredPolicies(previous);
@@ -257,7 +288,7 @@ export function recreatedPolicies(previous: Bag, desired: Bag): Set<string> {
     const ported =
       arrayOf(policy['InstancePorts']).length > 0 ||
       arrayOf(policy['LoadBalancerPorts']).length > 0;
-    if (ported || changed.has(name)) out.add(name);
+    if (ported || (options.portedOnly !== true && changed.has(name))) out.add(name);
   }
   return out;
 }
@@ -271,13 +302,19 @@ export function recreatedPolicies(previous: Bag, desired: Bag): Set<string> {
  * re-attaches it from the desired ports), or when this step deletes it
  * (`stickinessPoliciesToDelete`).
  *
- * `desiredFromAwsReadback` (`cdkd drift --revert`): the desired side is the
- * read model, whose ports are always `[]`, so it says nothing about the
- * backend attachments the template wants, and the handler re-creates nothing
- * (desired and model agree). A backend attachment is then dropped only for a
- * policy the desired side no longer declares at all (the handler is about to
- * delete it); a declared one is never detached, since the handler would not
- * re-attach it. The listener rule is unchanged: the read model holds
+ * A listener attachment the desired side lists in `Listeners[].PolicyNames`
+ * is always kept (see the module comment).
+ *
+ * `desiredFromAwsReadback` (`cdkd drift --revert`): the previous side is the
+ * read model, and the desired side is the record's baseline, usually the read
+ * model too (ports `[]`), so it cannot say which backend ports the template
+ * attaches. A backend attachment is then dropped only for a policy the
+ * desired side no longer declares at all (the handler is about to delete it),
+ * or one the handler re-creates from ports the desired side does declare (a
+ * record with no observed baseline carries the template's ports; the handler
+ * re-attaches it from them). A declared, unported one is never detached: the
+ * handler would not re-attach it, so an out-of-band attribute change to it
+ * still fails as before. The listener rule is unchanged: the read model holds
  * `Listeners[].PolicyNames`.
  */
 export function planClassicElbDetaches(
@@ -290,7 +327,8 @@ export function planClassicElbDetaches(
   const managed = new Set([...managedNames(previous), ...managedNames(desired)]);
   const wanted = desiredAttachments(desired);
   const after = declaredPolicies(desired);
-  const recreated = readback ? new Set<string>() : recreatedPolicies(previous, desired);
+  const recreated = recreatedPolicies(previous, desired, { portedOnly: readback });
+  const named = listenerPolicyNames(desired);
   const deleted = new Set(stickinessPoliciesToDelete(previous, desired, live, options));
   const plan: ClassicElbDetach[] = [];
   for (const kind of ['backend', 'listener'] as const) {
@@ -300,6 +338,7 @@ export function planClassicElbDetaches(
       for (const name of attached) {
         const dropped =
           managed.has(name) &&
+          !(kind === 'listener' && (named.get(port)?.has(name) ?? false)) &&
           (deleted.has(name) ||
             recreated.has(name) ||
             (kind === 'backend' && readback

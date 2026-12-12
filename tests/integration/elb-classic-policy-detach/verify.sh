@@ -13,6 +13,9 @@
 #   1. Deploy v1: `pp` (proxy protocol) on backend port 80, `st` (cookie
 #      stickiness) on listener 80. Premise: the record is Cloud Control
 #      provisioned and both are attached.
+#   1b. Deploy `bad` (v1 plus a policy of a nonexistent type) fails after
+#      cdkd detached pp; `cdkd rollback --revert-failed` restores v1: pp and
+#      st attached again (the detach is undone by the replay).
 #   2. Deploy `add` (an unattached `extra` added) exits 0; pp stays attached.
 #      Cloud Control's handler re-creates every `Policies` entry, so before
 #      the fix this unrelated change failed on pp with the same 409.
@@ -153,6 +156,15 @@ if [ "$(jq -r '.resources.Lb.provisionedBy // empty' <<<"${STATE_JSON}")" != "cc
 fi
 LB="$(jq -r '.resources.Lb.physicalId' <<<"${STATE_JSON}")"
 expect_attachments "pp|st|pp|st=60" "Phase 1"
+
+echo "==> Phase 1b: a failing update after the detach, then rollback --revert-failed"
+if CDKD_TEST_PHASE=bad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes; then
+  echo "FAIL: Phase 1b: deploy of CDKD_TEST_PHASE=bad succeeded; it must fail on NoSuchPolicyType" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+expect_attachments "pp|st|pp|st=60" "Phase 1b"
 
 echo "==> Phase 2: an unattached policy added"
 deploy_phase add

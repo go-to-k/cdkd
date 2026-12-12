@@ -14,6 +14,8 @@ import type { Construct } from 'constructs';
  *
  * - `v1` (default): a proxy-protocol policy `pp` on backend port 80 and a
  *   cookie-stickiness policy `st` on listener 80;
+ * - `bad`: v1 plus a policy of a type that does not exist, so the update
+ *   fails after cdkd detached `pp` (the handler re-creates it);
  * - `add`: an unattached policy `extra` added (the handler re-creates every
  *   entry, so the attached `pp` too);
  * - `attr`: `pp`'s attribute changed, `extra` gone;
@@ -44,6 +46,11 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
     const extra = { ...proxy('extra', 'true'), instancePorts: [] };
     const policies: Record<string, elb.CfnLoadBalancer.PoliciesProperty[] | undefined> = {
       v1: [proxy('pp', 'true'), sticky('st')],
+      bad: [
+        proxy('pp', 'true'),
+        sticky('st'),
+        { policyName: 'bogus', policyType: 'NoSuchPolicyType', attributes: [], instancePorts: [] },
+      ],
       add: [proxy('pp', 'true'), sticky('st'), extra],
       attr: [proxy('pp', 'false'), sticky('st')],
       attrst: [proxy('pp', 'false'), sticky('st', '90')],
