@@ -1,8 +1,11 @@
 /**
  * go-to-k/cdkd#8095: the optional-name capture's refresh
  * (`scripts/refresh-registry-optional-names.ts`). Over a pinned sample of real
- * registry schemas, the script's rows must equal the committed capture's, so
- * the daily refresh rewrites the capture only where AWS moved.
+ * registry schemas, the script's rows must equal the rows the first, hand-run
+ * capture recorded for those types (pinned beside them, so a refresh that
+ * changes one of them reddens only the #8086 decisions, not this test). The
+ * committed capture must also re-serialize byte for byte, so a refresh of an
+ * unchanged bundle writes nothing.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
@@ -24,7 +27,7 @@ const committed = JSON.parse(committedText) as {
 };
 const sample = JSON.parse(
   readFileSync(join(process.cwd(), 'tests/unit/scripts/fixtures/registry-optional-names-sample.json'), 'utf8')
-) as { schemas: Record<string, unknown> };
+) as { expected: Record<string, OptionalNameRow[]>; schemas: Record<string, unknown> };
 
 const schema = (typeName: string, extra: Record<string, unknown> = {}): string =>
   JSON.stringify({
@@ -53,16 +56,17 @@ describe('extractOptionalNames', () => {
     ]);
   });
 
-  it('equals the committed rows for every type of the pinned real-schema sample', () => {
+  it('reproduces the hand-run capture for every type of the pinned real-schema sample', () => {
     const types = Object.keys(sample.schemas);
     expect(types.length).toBeGreaterThanOrEqual(9);
+    expect(Object.keys(sample.expected).sort()).toEqual([...types].sort());
     for (const type of types) {
-      expect(extractOptionalNames(JSON.stringify(sample.schemas[type])), type).toEqual(committed.types[type]);
+      expect(extractOptionalNames(JSON.stringify(sample.schemas[type])), type).toEqual(sample.expected[type]);
     }
     // The sample reaches every arm of the selection: a pattern-only and a
     // description-only letter-first row, the "can only begin" non-requirement,
     // a row with neither, and a non-ASCII pattern the serializer escapes.
-    const rows = types.flatMap((t) => committed.types[t]!.map((r) => [t, r] as const));
+    const rows = types.flatMap((t) => sample.expected[t]!.map((r) => [t, r] as const));
     const find = (t: string, p: string) => rows.find(([type, r]) => type === t && r.property === p)?.[1];
     expect(find('AWS::Backup::ReportPlan', 'ReportPlanName')?.letterFirstBySchema).toBe(true);
     expect(find('AWS::DMS::Endpoint', 'EndpointIdentifier')).toEqual({

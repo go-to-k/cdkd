@@ -60,14 +60,24 @@ export interface RefreshCapture {
   readonly step: string;
   /** Measure scripts whose committed measurement was taken over this capture. */
   readonly remeasure: readonly string[];
+  /** Measure scripts that read this capture but whose rows do not depend on it. */
+  readonly alsoReadBy?: readonly string[];
 }
 
 const registry = (
   path: string,
   task: string,
   script: string,
-  remeasure: readonly string[] = []
-): RefreshCapture => ({ path: rel(path), task, script, step: REGISTRY_REFRESH_STEP, remeasure });
+  remeasure: readonly string[] = [],
+  alsoReadBy: readonly string[] = []
+): RefreshCapture => ({
+  path: rel(path),
+  task,
+  script,
+  step: REGISTRY_REFRESH_STEP,
+  remeasure,
+  ...(alsoReadBy.length > 0 ? { alsoReadBy } : {}),
+});
 
 const CREATE_ONLY_TASK = 'gen:cfn-registry-create-only-paths';
 const CREATE_ONLY_SCRIPT = 'scripts/refresh-registry-create-only-paths.ts';
@@ -78,11 +88,15 @@ const MEASURE_PROPERTY_SHAPE = 'scripts/measure-property-shape.ts';
 export const REFRESH_CAPTURES: readonly RefreshCapture[] = [
   registry(CREATE_ONLY_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
   registry(READ_ONLY_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
-  // The undeclared measurement reads this list to leave required members in.
-  registry(TOP_LEVEL_REQUIRED_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT, [
-    MEASURE_TOP_LEVEL_REQUIRED,
-    MEASURE_UNDECLARED,
-  ]),
+  // The undeclared measurement reads this list only to budget the validation
+  // errors a change set predicts (`planChunks`), never as a measured value.
+  registry(
+    TOP_LEVEL_REQUIRED_SNAPSHOT_PATH,
+    CREATE_ONLY_TASK,
+    CREATE_ONLY_SCRIPT,
+    [MEASURE_TOP_LEVEL_REQUIRED],
+    [MEASURE_UNDECLARED]
+  ),
   registry(TOP_LEVEL_PROPERTIES_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT, [MEASURE_UNDECLARED]),
   registry(NESTED_REQUIRED_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT, [MEASURE_UNDECLARED]),
   registry(CLOSED_OBJECTS_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT, [MEASURE_UNDECLARED]),

@@ -1,11 +1,165 @@
 {
  "_about": [
-  "Excerpts of AWS public CloudFormation registry schemas (us-east-1 bundle), pinned for",
-  "tests/unit/scripts/refresh-registry-optional-names.test.ts (go-to-k/cdkd#8095): typeName,",
-  "properties (description kept only on *Name / *Identifier / *Id), required and",
-  "readOnlyProperties, verbatim. Each type's extraction must equal its committed rows in",
-  "tests/fixtures/cfn-registry-optional-names.json."
+  "Excerpts of AWS public CloudFormation registry schemas (us-east-1 bundle, go-to-k/cdkd#8095):",
+  "typeName, properties (description kept only on *Name / *Identifier / *Id), required and",
+  "readOnlyProperties, verbatim. `expected` holds the rows the first, hand-run capture of",
+  "tests/fixtures/cfn-registry-optional-names.json recorded for each type; the refresh script",
+  "must reproduce them from `schemas`. Pinned here, not read from the capture, so a refresh",
+  "that changes one of these types does not redden the script test."
  ],
+ "expected": {
+  "AWS::AgentRegistry::RegistryRecord": [
+   {
+    "maxLength": 2048,
+    "pattern": "^(arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/)?[a-zA-Z0-9]{12,16}$",
+    "property": "RegistryId"
+   },
+   {
+    "maxLength": 255,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::AmplifyUIBuilder::Component": [
+   {
+    "property": "AppId"
+   },
+   {
+    "property": "EnvironmentName"
+   },
+   {
+    "maxLength": 255,
+    "property": "Name"
+   },
+   {
+    "property": "SourceId"
+   }
+  ],
+  "AWS::Backup::ReportPlan": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 256,
+    "pattern": "[a-zA-Z][_a-zA-Z0-9]*",
+    "property": "ReportPlanName"
+   }
+  ],
+  "AWS::DMS::Endpoint": [
+   {
+    "property": "DatabaseName"
+   },
+   {
+    "letterFirstBySchema": true,
+    "property": "EndpointIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "ResourceIdentifier"
+   },
+   {
+    "property": "ServerName"
+   }
+  ],
+  "AWS::DMS::ReplicationInstance": [
+   {
+    "letterFirstBySchema": true,
+    "property": "ReplicationInstanceIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "ReplicationSubnetGroupIdentifier"
+   },
+   {
+    "property": "ResourceIdentifier"
+   }
+  ],
+  "AWS::DocDB::DBClusterParameterGroup": [
+   {
+    "maxLength": 255,
+    "pattern": "[a-zA-Z0-9-]*",
+    "property": "Name"
+   }
+  ],
+  "AWS::ECR::Repository": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 256,
+    "pattern": "^(?=.{2,256}$)([a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(\\/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*)$",
+    "property": "RepositoryName"
+   }
+  ],
+  "AWS::RDS::DBInstance": [
+   {
+    "property": "AutomaticBackupReplicationKmsKeyId"
+   },
+   {
+    "property": "CACertificateIdentifier"
+   },
+   {
+    "property": "CharacterSetName"
+   },
+   {
+    "property": "DBClusterIdentifier"
+   },
+   {
+    "property": "DBClusterSnapshotIdentifier"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^$|^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+    "property": "DBInstanceIdentifier"
+   },
+   {
+    "letterFirstBySchema": true,
+    "property": "DBName"
+   },
+   {
+    "property": "DBParameterGroupName"
+   },
+   {
+    "property": "DBSnapshotIdentifier"
+   },
+   {
+    "property": "DBSubnetGroupName"
+   },
+   {
+    "property": "DBSystemId"
+   },
+   {
+    "property": "DomainIAMRoleName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "NcharCharacterSetName"
+   },
+   {
+    "property": "OptionGroupName"
+   },
+   {
+    "property": "PerformanceInsightsKMSKeyId"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   },
+   {
+    "property": "SourceDbiResourceId"
+   },
+   {
+    "property": "SourceDBInstanceIdentifier"
+   }
+  ],
+  "AWS::SCN::Instance": [
+   {
+    "maxLength": 63,
+    "pattern": "^(?![ _\u02bc'%-])[a-zA-Z0-9 _\u02bc'%-]{0,62}[a-zA-Z0-9]$",
+    "property": "InstanceName"
+   }
+  ]
+ },
  "schemas": {
   "AWS::AgentRegistry::RegistryRecord": {
    "typeName": "AWS::AgentRegistry::RegistryRecord",

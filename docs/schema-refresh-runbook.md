@@ -396,7 +396,7 @@ measurement is re-run:
 
 | Capture changed | Re-run | Then | Failing suite |
 | --- | --- | --- | --- |
-| `cfn-registry-top-level-required.json` | `scripts/measure-top-level-required.ts` and `scripts/measure-undeclared-and-nested-required.ts` | `vp run gen:all-matrices` | `top-level-required-population`, `undeclared-and-nested-required-population` |
+| `cfn-registry-top-level-required.json` | `scripts/measure-top-level-required.ts` | `vp run gen:all-matrices` | `top-level-required-population` |
 | `cfn-registry-top-level-properties.json`, `cfn-registry-nested-required.json`, `cfn-registry-closed-objects.json` | `scripts/measure-undeclared-and-nested-required.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
 | `cfn-registry-property-shapes.json` | `scripts/measure-property-shape.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
 | `cfn-registry-optional-names.json` | nothing to measure: decide each new row | — | `cc-handler-name-first-letter-8086` |
