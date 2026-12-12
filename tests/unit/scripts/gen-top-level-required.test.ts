@@ -1,10 +1,12 @@
 /**
  * The codegen (`collectTopLevelRequired`) behind the top-level `required`
- * pre-flight (issues #7571, #8082).
+ * pre-flight (issues #7571, #8082), and the undeclared-property tables it
+ * also writes (#7573, #8099).
  */
 import { describe, it, expect } from 'vite-plus/test';
 import {
   collectRefusedTopLevelRequired,
+  collectRefusedUndeclaredTypes,
   collectRegistryTopLevelRequired,
   collectTopLevelProperties,
 } from '../../../scripts/gen-top-level-required.ts';
@@ -52,20 +54,36 @@ describe('collectRefusedTopLevelRequired (#8082)', () => {
   });
 });
 
-describe('collectTopLevelProperties', () => {
-  it('reads properties, sorts types and members, skips absent, empty or typeless entries', () => {
+describe('collectTopLevelProperties (#8099)', () => {
+  it('reads the registry capture: one-segment paths, types and members sorted, empty or malformed skipped', () => {
     expect(
-      collectTopLevelProperties([
-        { resourceType: 'AWS::Z::T', properties: ['b', 'a', 3] },
-        { resourceType: 'AWS::A::T' },
-        { resourceType: 'AWS::E::T', properties: [] },
-        { resourceType: 'AWS::N::T', properties: 'a' },
-        { properties: ['q'] },
-        { resourceType: 'AWS::B::T', properties: ['q'] },
-      ])
+      collectTopLevelProperties({
+        types: {
+          'AWS::Z::T': [['b'], ['a'], [3]],
+          'AWS::A::T': [],
+          'AWS::N::T': 'a',
+          'AWS::B::T': [['q'], ['x', 'y']],
+        },
+      })
     ).toEqual([
       ['AWS::B::T', ['q']],
       ['AWS::Z::T', ['a', 'b']],
     ]);
+  });
+});
+
+describe('collectRefusedUndeclaredTypes (#8099)', () => {
+  it('keeps only rows measured `refused: true`, sorted', () => {
+    expect(
+      collectRefusedUndeclaredTypes({
+        types: {
+          'AWS::Z::T': { refused: true },
+          'AWS::A::T': { refused: false },
+          'AWS::U::T': { unrecognized: true },
+          'AWS::B::T': { refused: true, nested: { refused: [], accepted: ['X'] } },
+          'AWS::S::T': { refused: 'true' },
+        },
+      })
+    ).toEqual(['AWS::B::T', 'AWS::Z::T']);
   });
 });

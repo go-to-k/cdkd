@@ -26,6 +26,21 @@
  * property as a one-segment path: `scripts/gen-top-level-required.ts` reads
  * it so the top-level required pre-flight covers the whole population, not
  * only the types with a schema fixture.
+ *
+ * The same run writes three more captures for the undeclared-property and
+ * nested-required pre-flights (go-to-k/cdkd#8099), so they too cover the
+ * whole population:
+ * - `tests/fixtures/cfn-registry-top-level-properties.json`: every type's
+ *   top-level property names (`extractTopLevelProperties`), one-segment paths;
+ * - `tests/fixtures/cfn-registry-nested-required.json`: per nested path, the
+ *   members its object requires (`extractNestedRequired`), `null` for a
+ *   schema the walk refuses to model (a conditional `dependencies` schema);
+ * - `tests/fixtures/cfn-registry-closed-objects.json`: per CLOSED nested
+ *   object path, the members it may carry (`extractClosedObjectMembers`, the
+ *   live confirmation's own parse);
+ * - `tests/fixtures/cfn-registry-property-shapes.json`: per property path, the
+ *   one JSON kind (`array` / `object`) its schema admits
+ *   (`extractPropertyShapes`), for the property-shape pre-flight.
  */
 
 import { renameSync, writeFileSync } from 'node:fs';
@@ -35,9 +50,13 @@ import {
   downloadSchemaBundle,
   extractCreateOnlyPropertyPaths,
   extractDefinitionRequired,
+  extractNestedRequired,
+  extractPropertyShapes,
   extractReadOnlyPropertyPaths,
+  extractTopLevelProperties,
   readSchemaBundle,
 } from './refresh-cfn-schemas.mjs';
+import { extractClosedObjectMembers } from '../src/provisioning/closed-object-members.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-create-only-paths.json');
@@ -48,6 +67,22 @@ export const READ_ONLY_SNAPSHOT_PATH = resolve(
 export const TOP_LEVEL_REQUIRED_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-top-level-required.json'
+);
+export const TOP_LEVEL_PROPERTIES_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-top-level-properties.json'
+);
+export const NESTED_REQUIRED_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-nested-required.json'
+);
+export const PROPERTY_SHAPES_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-property-shapes.json'
+);
+export const CLOSED_OBJECTS_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-closed-objects.json'
 );
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
@@ -60,14 +95,17 @@ export const FALLBACK_REGIONS = ['us-west-2', 'eu-west-1', 'eu-central-1', 'ap-n
 /** Fewer types than this is a truncated or replaced bundle, never a refresh. */
 const MIN_TYPES = 1500;
 
-export interface RegistryCreateOnlySnapshot {
+export interface RegistryCapture<T> {
   readonly _comment: readonly string[];
   readonly source: string;
   /** A type absent from us-east-1 -> the fallback region its schema came from. */
   readonly homeRegions: Readonly<Record<string, string>>;
-  /** Resource type -> its create-only paths (segments after `/properties/`). */
-  readonly types: Readonly<Record<string, readonly (readonly string[])[]>>;
+  /** Resource type -> what the capture extracted from its schema. */
+  readonly types: Readonly<Record<string, T>>;
 }
+
+/** Resource type -> its create-only paths (segments after `/properties/`). */
+export type RegistryCreateOnlySnapshot = RegistryCapture<readonly (readonly string[])[]>;
 
 /**
  * Build the snapshot from bundle entries (entry name -> schema JSON): the
@@ -128,13 +166,97 @@ export function buildTopLevelRequiredSnapshot(
   ]);
 }
 
-function buildCapture(
+/**
+ * The top-level property-name twin of {@link buildSnapshot} (go-to-k/cdkd#8099):
+ * every property the schema declares, read-only ones included, one-segment
+ * paths. The source of TOP_LEVEL_PROPERTIES (`scripts/gen-top-level-required.ts`).
+ */
+export function buildTopLevelPropertiesSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCreateOnlySnapshot {
+  return buildCapture(
+    entries,
+    fallbacks,
+    (schemaJson) => extractTopLevelProperties(schemaJson).map((p) => [p]),
+    [
+      'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+      `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with every top-level property its schema`,
+      'declares, each a one-segment path. The source of TOP_LEVEL_PROPERTIES',
+      '(scripts/gen-top-level-required.ts, go-to-k/cdkd#8099). Refresh:',
+      '`vp run gen:cfn-registry-create-only-paths` (network).',
+    ]
+  );
+}
+
+/**
+ * A schema's nested `required` lists ({@link extractNestedRequired}), or `null`
+ * when the walk refuses to model the schema (a conditional keyword): such a
+ * type is never gated from the registry (go-to-k/cdkd#8099).
+ */
+export function extractNestedRequiredOrNull(schemaJson: string): Record<string, string[]> | null {
+  try {
+    return extractNestedRequired(schemaJson);
+  } catch {
+    return null;
+  }
+}
+
+/** The nested `required` twin of {@link buildSnapshot} (go-to-k/cdkd#8099). */
+export function buildNestedRequiredSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<Record<string, string[]> | null> {
+  return buildCapture(entries, fallbacks, extractNestedRequiredOrNull, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with, per nested property path (dotted,`,
+    'arrays transparent), the members its object requires (extractNestedRequired); null where',
+    'the walk refuses a conditional schema. The source of CFN_REFUSED_NESTED_REQUIRED',
+    '(scripts/gen-nested-required.ts, go-to-k/cdkd#8099). Refresh:',
+    '`vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
+/** The closed nested object twin of {@link buildSnapshot} (go-to-k/cdkd#8099). */
+export function buildClosedObjectsSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<Record<string, string[]>> {
+  return buildCapture(
+    entries,
+    fallbacks,
+    (schemaJson) => extractClosedObjectMembers(JSON.parse(schemaJson)) ?? {},
+    [
+      'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+      `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with, per CLOSED nested object path`,
+      '(dotted, arrays transparent), the members it may carry (extractClosedObjectMembers). The',
+      'source of CFN_REFUSED_CLOSED_OBJECT_MEMBERS (scripts/gen-closed-object-members.ts,',
+      'go-to-k/cdkd#8099). Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
+    ]
+  );
+}
+
+/** The property-shape twin of {@link buildSnapshot} (go-to-k/cdkd#8099). */
+export function buildPropertyShapesSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<Record<string, string>> {
+  return buildCapture(entries, fallbacks, extractPropertyShapes, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with, per property path (dotted, \`[]\` for`,
+    'an array element), the one JSON kind its schema admits (extractPropertyShapes). The source of',
+    'CFN_REFUSED_PROPERTY_SHAPES (scripts/gen-property-shape.ts, go-to-k/cdkd#8099). Refresh:',
+    '`vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
+function buildCapture<T>(
   entries: ReadonlyMap<string, string>,
   fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]>,
-  extract: (schemaJson: string) => string[][],
+  extract: (schemaJson: string) => T,
   comment: readonly string[]
-): RegistryCreateOnlySnapshot {
-  const types: Record<string, string[][]> = {};
+): RegistryCapture<T> {
+  const types: Record<string, T> = {};
   const homeRegions: Record<string, string> = {};
   const read = (bundle: ReadonlyMap<string, string>, region?: string): void => {
     for (const schemaJson of bundle.values()) {
@@ -151,7 +273,7 @@ function buildCapture(
     );
   }
   for (const [region, bundle] of fallbacks) read(bundle, region);
-  const sorted: Record<string, string[][]> = {};
+  const sorted: Record<string, T> = {};
   for (const type of Object.keys(types).sort()) sorted[type] = types[type]!;
   const sortedHome: Record<string, string> = {};
   for (const type of Object.keys(homeRegions).sort()) sortedHome[type] = homeRegions[type]!;
@@ -164,7 +286,7 @@ function buildCapture(
 }
 
 /** One type per line, so a refresh diffs per type. */
-export function serializeSnapshot(snapshot: RegistryCreateOnlySnapshot): string {
+export function serializeSnapshot(snapshot: RegistryCapture<unknown>): string {
   const lines = [
     '{',
     `  "_comment": ${JSON.stringify(snapshot._comment)},`,
@@ -190,18 +312,23 @@ async function main(): Promise<void> {
   const snapshot = buildSnapshot(entries, fallbacks);
   const readOnly = buildReadOnlySnapshot(entries, fallbacks);
   const required = buildTopLevelRequiredSnapshot(entries, fallbacks);
-  for (const [path, capture] of [
+  const captures: ReadonlyArray<readonly [string, RegistryCapture<unknown>]> = [
     [SNAPSHOT_PATH, snapshot],
     [READ_ONLY_SNAPSHOT_PATH, readOnly],
     [TOP_LEVEL_REQUIRED_SNAPSHOT_PATH, required],
-  ] as const) {
+    [TOP_LEVEL_PROPERTIES_SNAPSHOT_PATH, buildTopLevelPropertiesSnapshot(entries, fallbacks)],
+    [NESTED_REQUIRED_SNAPSHOT_PATH, buildNestedRequiredSnapshot(entries, fallbacks)],
+    [CLOSED_OBJECTS_SNAPSHOT_PATH, buildClosedObjectsSnapshot(entries, fallbacks)],
+    [PROPERTY_SHAPES_SNAPSHOT_PATH, buildPropertyShapesSnapshot(entries, fallbacks)],
+  ];
+  for (const [path, capture] of captures) {
     const tmp = `${path}.tmp`;
     writeFileSync(tmp, serializeSnapshot(capture));
     renameSync(tmp, path);
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, read-only and top-level required captures)\n`
+      `(create-only, read-only, top-level required and properties, nested required, closed-object and property-shape captures)\n`
   );
 }
 
