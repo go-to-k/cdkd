@@ -89,6 +89,11 @@ const MARKER_REACH = 20;
  * file fails until it is marked or the count is raised on purpose.
  */
 const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly reason: string }>> = {
+  'src/cli/commands/diff-recursive/refusals.ts': {
+    hits: 1,
+    reason:
+      "`cdkd diff`'s preview of the deploy's top-level required refusal, dated at its verdict (validate-required-top-level).",
+  },
   'src/provisioning/async-operation-waits.ts': {
     hits: 1,
     reason: 'Describes what CloudFormation also does (it does not wait either), not a refusal.',

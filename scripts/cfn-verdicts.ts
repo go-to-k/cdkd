@@ -108,9 +108,10 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/provisioning/top-level-required.ts',
     subject: '`CFN_ENFORCED_TOP_LEVEL_TYPES`: a schema-required top-level property missing',
     kind: 'plan-time',
-    measuredOn: '2026-12-02',
-    evidence: '#7571',
-    remeasure: 'per type, a CREATE change set omitting one required top-level property',
+    measuredOn: '2026-12-11',
+    evidence: '#8082',
+    remeasure:
+      'scripts/measure-top-level-required.ts (a CREATE change set of `Properties: {}` per registry type); for EXECUTION_ENFORCED_TOP_LEVEL_TYPES (#7571, #7538), an UPDATE removing one required property, executed',
   },
   {
     id: 'undeclared-top-level-types',

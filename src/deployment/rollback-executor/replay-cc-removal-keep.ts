@@ -49,11 +49,14 @@ import type { ResourceState } from '../../types/state.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
   refusalAppliesBeside,
+  topLevelRequiredDecides,
+  topLevelRequiredRemovalMeasurement,
   type CcRemovalMeasurement,
 } from '../../provisioning/cc-top-level-removals.js';
 import {
   ccWriteOnlyRemovalLedgerOwns,
   ccWriteOnlyRemovalText,
+  snapshotWriteOnlyTopLevelKeys,
   decideCcWriteOnlyRemoval,
   swapKeyDeclared,
 } from '../../provisioning/cc-write-only-removals.js';
@@ -131,6 +134,18 @@ export function classifyCcRemovals(
     sort(property);
   }
   if (!viaCloudControl) return { keep, secret };
+  // go-to-k/cdkd#8100: a required property the top-level pre-flight decides
+  // is no row of the table (its `requiredProperty` rows were folded into the
+  // pre-flight), but its revert ends the same way: AWS keeps the value
+  // (Cloud Control refuses the update, or the handler keeps it, #8082). A
+  // record written before #8082 may lack it.
+  for (const property of Object.keys(removedFrom)) {
+    if (!topLevelRequiredDecides(resourceType, property)) continue;
+    if (keep.includes(property) || secret.includes(property)) continue;
+    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    sort(property);
+  }
   for (const property of Object.keys(removedFrom)) {
     // The #8081 ledger's rows only: a #8040 `reset` row on a write-only key is one.
     if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) continue;
@@ -183,7 +198,11 @@ function removalText(
   property: string,
   verb: 'keep' | 'declare'
 ): { cause: string; nextStep: string } {
-  const m = table.get(resourceType)?.[property];
+  const m =
+    table.get(resourceType)?.[property] ??
+    (topLevelRequiredDecides(resourceType, property)
+      ? topLevelRequiredRemovalMeasurement(property)
+      : undefined);
   if (m?.verdict !== 'refuse-cfn-fails' && ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
     return ccWriteOnlyRemovalText(logicalId, resourceType, property);
   }
@@ -300,9 +319,13 @@ export async function keepLiveCcRemovals(
   }
   // A write-only value is never in the readback, so whether the failed update
   // applied it is unknown: warned, never sent (#8081).
+  // A write-only key the top-level required pre-flight decides is no
+  // ledger's (#8100), and its value is never in the readback either.
   const isWriteOnlyRow = (property: string): boolean =>
-    table.get(resourceType)?.[property]?.verdict !== 'refuse-cfn-fails' &&
-    ccWriteOnlyRemovalLedgerOwns(resourceType, property);
+    (table.get(resourceType)?.[property]?.verdict !== 'refuse-cfn-fails' &&
+      ccWriteOnlyRemovalLedgerOwns(resourceType, property)) ||
+    (snapshotWriteOnlyTopLevelKeys(resourceType).has(property) &&
+      topLevelRequiredDecides(resourceType, property));
   for (const property of classified.keep.filter(isWriteOnlyRow)) {
     options.warn(mayKeepWarning(logicalId, resourceType, property, WRITE_ONLY_WHY, table));
   }
