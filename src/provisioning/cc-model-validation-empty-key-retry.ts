@@ -565,7 +565,9 @@ export function schemaRemovableMembers(resourceType: string): Promise<RemovableM
     .then(() => describeTypeWithThrottleRetry(resourceType))
     .then((response) => {
       const schema: unknown = response?.Schema;
-      return typeof schema === 'string' ? removableMembersOf(JSON.parse(schema) as unknown) : undefined;
+      return typeof schema === 'string'
+        ? removableMembersOf(JSON.parse(schema) as unknown)
+        : undefined;
     })
     .catch(() => undefined);
   // Only a schema that was read is kept: a failed lookup is retried next time.
@@ -688,10 +690,15 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   let patch = [...args.patch];
   // The schema is looked up only when something could be removed. Without a
   // type, or without its schema, nothing is.
-  if (withUndeclaredEmptyMembersRemoved(patch, args.desired, preRead, () => true).length > patch.length) {
+  if (
+    withUndeclaredEmptyMembersRemoved(patch, args.desired, preRead, () => true).length >
+    patch.length
+  ) {
     const lookup =
       args.removable ??
-      (args.resourceType === undefined ? undefined : () => schemaRemovableMembers(args.resourceType!));
+      (args.resourceType === undefined
+        ? undefined
+        : () => schemaRemovableMembers(args.resourceType!));
     const removable = lookup === undefined ? undefined : await lookup();
     if (removable !== undefined) {
       patch = withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead, removable);
