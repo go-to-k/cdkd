@@ -150,7 +150,9 @@ export async function previewReplaceResourcePlan<T>(
     changes: reseeded,
     warn: () => undefined,
   });
-  return { changes: reseeded, settled: reSettled, blocking: again.blocking };
+  if (again.blocking.length === 0) return { changes: reseeded, settled: reSettled, blocking: [] };
+  const unseeded = await diff(undefined, true);
+  return { changes: unseeded, settled: await settle(unseeded), blocking: again.blocking };
 }
 
 /** `calculator` with its warnings dropped, for a pass repeating one already printed. */

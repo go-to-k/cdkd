@@ -235,7 +235,20 @@ export async function previewOrphanSplice({
         // reaches the deploy on an unchanged child (it does not; that child is
         // skipped there too), but because it predates this issue and narrowing
         // it is a change to go-to-k/cdkd#2943's contract, not to this one.
-        deployRefusals.push(deployRefusesPropertiesReason(tornAdopted));
+        // go-to-k/cdkd#8152: a record on a condition this diff could not
+        // settle is adopted only when it holds, so its refusal is hedged.
+        const settledTorn = tornAdopted.filter(
+          (id) => unsettledConditionOf(scope, id) === undefined
+        );
+        if (settledTorn.length > 0) deployRefusals.push(deployRefusesPropertiesReason(settledTorn));
+        refusalWarnings.push(
+          ...partitionByCondition(
+            tornAdopted
+              .filter((id) => !settledTorn.includes(id))
+              .map((id) => [id, deployRefusesPropertiesReason([id])] as const),
+            scope
+          ).warnings
+        );
       }
       // Over the spliced records too, once their maps are repaired: an
       // adopted record's name can be what another record stores, and an

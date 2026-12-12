@@ -526,6 +526,10 @@ async function runDiff(
     // The deploy SPLICES and then THROWS on a refusal; here the caller keeps
     // both halves and renders them. `planOrphanAdoption` itself performs
     // neither, so no behaviour is duplicated to keep in step.
+    // One sibling-claim read per stack and region, shared by every planner
+    // call: `cdkd diff` plans a record on an unsettled condition alone
+    // (go-to-k/cdkd#8152), and each read lists every sibling stack's state.
+    const siblingClaims = new Map<string, Promise<ReadonlySet<string>>>();
     const previewOrphanAdoption = async (
       state: StackState,
       effectiveTemplate: CloudFormationTemplate,
@@ -552,12 +556,22 @@ async function runDiff(
               const property = explicitNamePropertyFor(resourceType);
               return property ? [property] : [];
             },
-            readSiblingClaims: makeSiblingClaimReader({
-              stateBackend,
-              selfStackName: orphanStackName,
-              selfRegion: orphanRegion,
-              logger,
-            }),
+            readSiblingClaims: () => {
+              const key = JSON.stringify([orphanStackName, orphanRegion]);
+              let read = siblingClaims.get(key);
+              if (read === undefined) {
+                read = makeSiblingClaimReader({
+                  stateBackend,
+                  selfStackName: orphanStackName,
+                  selfRegion: orphanRegion,
+                  logger,
+                })();
+                // A failed read is not cached: the next call reads again.
+                read.catch(() => siblingClaims.delete(key));
+                siblingClaims.set(key, read);
+              }
+              return read;
+            },
             logger,
             newScheme: state.stackInstanceId !== undefined,
           })

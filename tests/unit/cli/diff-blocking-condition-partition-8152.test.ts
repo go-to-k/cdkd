@@ -226,6 +226,41 @@ describe('every blocking source of cdkd diff x a condition it could or could not
   });
 });
 
+describe("an adopted record's torn properties map on an unsettled condition (go-to-k/cdkd#8152 review)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ['settled: blocks', true],
+    ['unsettled: only warns, hedged', false],
+  ])('%s', async (_label, settled) => {
+    const torn = { ...rec('AWS::S3::Bucket', {}), properties: 'torn' } as unknown as ResourceState;
+    const source: Source = {
+      ...SOURCES.find((s) => s.site === 'orphanSplice')!,
+      orphan: rec('AWS::S3::Bucket', { BucketName: 'kept' }),
+      options: { previewOrphanAdoption: async () => ({ adopted: { R: torn }, refusals: [] }) },
+    };
+    const { state, template } = caseOf(source, settled);
+    const backend = { getState: async () => ({ state, etag: 'e' }) } as unknown as S3StateBackend;
+    const result = await computeStackDiff(
+      structuredClone(state),
+      template,
+      REGION,
+      STACK,
+      backend,
+      new DiffCalculator(),
+      source.options
+    );
+    const needle = "hold a 'properties' map that cannot be read";
+    // A top-level-only refusal (`deployRefusals`, which `buildDiffTree` gates).
+    expect(result.deployRefusals.some((b) => b.includes(needle))).toBe(settled);
+    expect(
+      warns().some((w) => w.startsWith('If condition Gate holds on deploy:') && w.includes(needle))
+    ).toBe(!settled);
+  });
+});
+
 describe('the table drives every blocking source compute-stack-diff.ts has', () => {
   const source = readFileSync(
     new URL('../../../src/cli/commands/diff-recursive/compute-stack-diff.ts', import.meta.url),
