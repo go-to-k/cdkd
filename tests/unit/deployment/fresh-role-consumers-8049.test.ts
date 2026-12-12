@@ -3,6 +3,7 @@ import { withRetry } from '../../../src/deployment/retry.js';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FRESH_PRINCIPAL_OPAQUE_WINDOW_MS } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
 import {
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
@@ -62,6 +63,13 @@ interface MeasuredConsumer {
    * the fresh-role refusal shapes must retry it on the dense grid.
    */
   readonly refusals?: readonly string[];
+  /**
+   * go-to-k/cdkd#8106: a Cloud Control handler failure whose text names
+   * nothing (its `ErrorCode` and `StatusMessage`, verbatim). No wording can
+   * be retried; the create is retried on PROVENANCE: it references a
+   * principal this deploy wrote seconds earlier.
+   */
+  readonly opaque?: { readonly code: string; readonly text: string };
 }
 
 const ARN = 'arn:aws:iam::111122223333:role/Stack-Role-1A2B3C4D';
@@ -407,6 +415,9 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::MediaLive::Cluster', paths: 'InstanceRoleArn' },
   { type: 'AWS::MediaLive::Input', paths: 'RoleArn' },
   { type: 'AWS::MediaPackage::OriginEndpoint', paths: 'Authorization.SecretsRoleArn CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn', refusals: [`authorization.secretsRoleArn The secret could not be accessed using the given role (Service: MediaPackage, Status Code: 422)`] },
+  // #8106 (us-east-1, 2026-12-12, fixed build): each failed its fresh create once, opaque, and deployed after one 5 s provenance retry.
+  { type: 'AWS::MediaPackage::PackagingConfiguration', paths: 'CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn', opaque: { code: 'GeneralServiceException', text: `Error occurred during operation 'AWS::MediaPackage::PackagingConfiguration'.` } },
+  { type: 'AWS::MediaPackage::PackagingGroup', paths: 'Authorization.SecretsRoleArn', opaque: { code: 'GeneralServiceException', text: `Error occurred during operation 'AWS::MediaPackage::PackagingGroup'.` } },
   { type: 'AWS::MediaPackageV2::OriginEndpoint', paths: 'Segment.Encryption.SpekeKeyProvider.RoleArn' },
   { type: 'AWS::MediaPackageV2::OriginEndpointPolicy', paths: 'CdnAuthConfiguration.SecretsRoleArn' },
   { type: 'AWS::Neptune::DBCluster', paths: 'AssociatedRoles[].RoleArn' },
@@ -446,6 +457,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::SageMaker::EndpointConfig', paths: 'ExecutionRoleArn' },
   { type: 'AWS::SageMaker::FeatureGroup', paths: 'RoleArn' },
   { type: 'AWS::SageMaker::MlflowApp', paths: 'RoleArn', refusals: [`SageMaker is unable to perform: sts:AssumeRole on the role. Check if you have a trust relationship for 'sagemaker.amazonaws.com' to assume the role. (Service: SageMaker, Status Code: 400)`] },
+  { type: 'AWS::SageMaker::Image', paths: 'ImageRoleArn', opaque: { code: 'GeneralServiceException', text: `Error occurred during operation 'AWS::SageMaker::Image [arn:aws:sagemaker:us-east-1:111122223333:image/l8106b-img] failed to create.'.` } },
+  { type: 'AWS::SageMaker::ProcessingJob', paths: 'ProcessingInputs[].DatasetDefinition.RedshiftDatasetDefinition.ClusterRoleArn RoleArn', opaque: { code: 'InvalidRequest', text: 'Invalid request provided: CREATE' } },
   { type: 'AWS::SageMaker::MlflowTrackingServer', paths: 'RoleArn' },
   { type: 'AWS::SageMaker::Model', paths: 'ExecutionRoleArn' },
   { type: 'AWS::SageMaker::ModelPackage', paths: 'ValidationSpecification.ValidationRole' },
@@ -675,6 +688,38 @@ describe('fresh-role consumer ledger (#8049)', () => {
     await expect(withRetry(op, 'R', { logger, sleep: () => Promise.resolve() })).resolves.toBe('created');
     expect(op).toHaveBeenCalledTimes(3);
     expect(String(logger.debug.mock.calls[0]?.[0])).toContain('0.25s backoff through this attempt');
+  });
+
+  const opaque = MEASURED.flatMap((row) => (row.opaque === undefined ? [] : [[row.type, row.opaque] as const]));
+
+  it('carries the #8106 opaque rows', () => {
+    expect(opaque.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // go-to-k/cdkd#8106: retried on provenance alone. A fresh principal retries
+  // the measured failure until the create succeeds; an older one, or none,
+  // fails on the first attempt.
+  const ccFailure = (code: string, text: string): Error =>
+    Object.assign(new Error(`CREATE failed for R: ${text}`), { ccOperation: 'CREATE', ccErrorCode: code });
+  it.each(opaque)('%s: an opaque failure is retried only against a fresh principal', async (_type, row) => {
+    const attempt = async (writtenAtMs: number | undefined): Promise<number> => {
+      let calls = 0;
+      const op = vi.fn().mockImplementation(async () => {
+        calls++;
+        if (calls < 2) throw ccFailure(row.code, row.text);
+        return 'created';
+      });
+      await withRetry(op, 'R', {
+        ...(writtenAtMs !== undefined && { freshPrincipalWrittenAtMs: writtenAtMs }),
+        now: () => 1_000_000,
+        sleep: () => Promise.resolve(),
+      }).catch(() => undefined);
+      return calls;
+    };
+    expect(isRetryableTransientError(ccFailure(row.code, row.text), `CREATE failed for R: ${row.text}`)).toBe(false);
+    expect(await attempt(999_000)).toBe(2);
+    expect(await attempt(1_000_000 - FRESH_PRINCIPAL_OPAQUE_WINDOW_MS)).toBe(1);
+    expect(await attempt(undefined)).toBe(1);
   });
 
   it('records, for each type that names no IAM role, exactly its registry paths', () => {
