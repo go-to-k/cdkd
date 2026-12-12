@@ -76,6 +76,17 @@ export type CcWriteOnlyRemovalMeasurement =
     };
 
 /**
+ * A removal measured in go-to-k/cdkd#8081 to end in the same AWS state under
+ * CloudFormation and under cdkd, which sends nothing for it (a CFn A/B
+ * against a Cloud Control deploy of the same two templates).
+ */
+const MEASURED = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-12',
+  evidence: '#8081',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+/**
  * The measured rows, by resource type then top-level property. A row moves
  * its property out of the refused baseline.
  */
@@ -83,6 +94,31 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
 > = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
+  [
+    'AWS::AppSync::FunctionConfiguration',
+    // Both arms end with the inline code (`get-function`).
+    { CodeS3Location: { ...MEASURED, onlyWhileDeclared: ['Code'] } },
+  ],
+  [
+    'AWS::Synthetics::Canary',
+    // Neither arm resets the timeout, memory or environment (`get-canary`).
+    { RunConfig: MEASURED },
+  ],
+  [
+    'AWS::CodePipeline::Pipeline',
+    // A request flag: both arms apply the update beside it alike.
+    { RestartExecutionOnUpdate: MEASURED },
+  ],
+  [
+    'AWS::SecretsManager::RotationSchedule',
+    // Removed from `false`: both arms fall back to rotating on the update.
+    { RotateImmediatelyOnUpdate: MEASURED },
+  ],
+  [
+    'AWS::ServiceCatalog::Portfolio',
+    // A request flag: `describe-portfolio` is the same on both arms.
+    { AcceptLanguage: MEASURED },
+  ],
   [
     'AWS::Cassandra::Table',
     {

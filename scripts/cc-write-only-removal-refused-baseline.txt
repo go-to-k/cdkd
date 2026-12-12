@@ -28,7 +28,7 @@ AWS::AppStream::DirectoryConfig ServiceAccountCredentials
 AWS::AppStream::Fleet AttributesToDelete
 AWS::AppStream::Stack AttributesToDelete DeleteStorageConnectors
 AWS::AppSync::ChannelNamespace CodeS3Location
-AWS::AppSync::FunctionConfiguration CodeS3Location RequestMappingTemplateS3Location ResponseMappingTemplateS3Location
+AWS::AppSync::FunctionConfiguration RequestMappingTemplateS3Location ResponseMappingTemplateS3Location
 AWS::ApplicationAutoScaling::ScalableTarget RoleARN
 AWS::ApplicationInsights::Application AttachMissingPermission ComponentMonitoringSettings CustomComponents LogPatternSets OpsItemSNSTopicArn SNSNotificationArn
 AWS::Athena::WorkGroup WorkGroupConfiguration WorkGroupConfigurationUpdates
@@ -64,7 +64,6 @@ AWS::CloudFront::KeyValueStore ImportSource
 AWS::CloudFront::TrustStore CaCertificatesBundleSource
 AWS::CloudWatch::Integration Credential
 AWS::CodeBuild::SourceCredential Token Username
-AWS::CodePipeline::Pipeline RestartExecutionOnUpdate
 AWS::CodePipeline::Webhook AuthenticationConfiguration RegisterWithThirdParty TargetPipelineVersion
 AWS::CodeStarNotifications::NotificationRule EventTypeId TargetAddress
 AWS::Cognito::CIMDPolicy ClientId
@@ -269,7 +268,7 @@ AWS::SageMaker::PartnerApp ClientToken
 AWS::SageMaker::Space SpaceSettings
 AWS::SageMaker::Workforce OidcConfig
 AWS::SecretsManager::ResourcePolicy BlockPublicPolicy
-AWS::SecretsManager::RotationSchedule HostedRotationLambda RotateImmediatelyOnUpdate
+AWS::SecretsManager::RotationSchedule HostedRotationLambda
 AWS::SecurityAgent::Pentest Assets CiCdConfiguration ReportDestination ReportFilters
 AWS::SecurityAgent::PrivateConnection Certificate
 AWS::SecurityHub::Hub EnableDefaultStandards
@@ -280,14 +279,13 @@ AWS::ServiceCatalog::CloudFormationProduct AcceptLanguage ProvisioningArtifactPa
 AWS::ServiceCatalog::LaunchNotificationConstraint AcceptLanguage
 AWS::ServiceCatalog::LaunchRoleConstraint AcceptLanguage
 AWS::ServiceCatalog::LaunchTemplateConstraint AcceptLanguage
-AWS::ServiceCatalog::Portfolio AcceptLanguage
 AWS::ServiceCatalog::PortfolioShare AcceptLanguage
 AWS::ServiceCatalog::ResourceUpdateConstraint AcceptLanguage
 AWS::ServiceCatalog::ServiceAction AcceptLanguage
 AWS::ServiceCatalog::StackSetConstraint AcceptLanguage
 AWS::StepFunctions::StateMachineAlias DeploymentPreference
 AWS::SupportApp::SlackWorkspaceConfiguration VersionId
-AWS::Synthetics::Canary Code DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags RunConfig StartCanaryAfterCreation VisualReference VisualReferences
+AWS::Synthetics::Canary Code DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags StartCanaryAfterCreation VisualReference VisualReferences
 AWS::Timestream::ScheduledQuery ClientToken
 AWS::Transcribe::MedicalVocabulary VocabularyFileUri
 AWS::Transcribe::Vocabulary DataAccessRoleArn Phrases VocabularyFileUri
