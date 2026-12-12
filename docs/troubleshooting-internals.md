@@ -157,6 +157,7 @@ schedule is chosen per error class.
 | Throttling and transient | `1s, 2s, 4s, 8s, 8s, 8s, 8s, 8s` | 8 | 47s |
 | IAM propagation | `0.25s, 0.5s, 1s, 2s, 2s, ...` | 26 | 47.75s |
 | Name cooldown | `2s, 4s, 8s, 10s, 10s, 10s, 10s, 10s` | 8 | 64s |
+| Opaque failure against a fresh principal | `5s, 10s, 20s, 20s, 20s, 20s` | 6 | 95s |
 
 **Throttling and transient** covers rate limits, a resource still leaving
 `Pending`, an async delete releasing a dependency, and HTTP 500 / 502 / 503 /
@@ -194,6 +195,19 @@ schedule stops recovering.
 A few of these patterns are also emitted for permanent problems. On those the
 budget is spent and the permanent failure surfaces afterwards. The Step
 Functions log-destination rejection is the main example.
+
+**Opaque failure against a fresh principal**
+([#8106](https://github.com/go-to-k/cdkd/issues/8106)) is decided on where the
+role came from, not on wording: some Cloud Control handlers refuse a
+seconds-old role with a sentence that names nothing (`Error occurred during
+operation 'AWS::MediaPackage::PackagingGroup'.`, `Invalid request provided:
+CREATE`). A Cloud Control create or update whose failure text explains nothing
+(an `ErrorCode` such as `GeneralServiceException` or `InvalidRequest`, and no
+word beyond the operation, the type and its identifier) is retried when its
+template properties reference an IAM role, instance profile or role policy
+this deploy created or updated less than 120 seconds earlier. No retry starts
+once that principal is older. It runs only inside `cdkd deploy`: deletes,
+`cdkd destroy` and rollback replays do not get it.
 
 **Name cooldown** covers `QueueDeletedRecently`, Step Functions'
 `StateMachineDeleting` and S3's `conflicting conditional operation`. It is a

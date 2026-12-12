@@ -398,6 +398,9 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       // go-to-k/cdkd#6499: an `unsafePlainText` EventBridge connection API key,
       // which the state records carry; the fixture sweeps the prefix.
       'drift-revert-nested-write-only',
+      // Issue #8116: AuthToken from a generated secret through a dynamic
+      // reference; the fixture sweeps the state prefix.
+      'elasticache-replicationgroup-getatt',
       'eventbridge-api-destination',
       // go-to-k/cdkd#7515: a generated MySQL master password, resolved through
       // a dynamic reference into the replica's source; the fixture sweeps the

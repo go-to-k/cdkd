@@ -4,7 +4,7 @@
 # that population is a MEASURED row there or a line here. A measurement removes its line;
 # a type a registry refresh adds is added here by name until it is measured.
 # The #8059 batch (us-east-1, 2026-12-12) could not measure the lines below; the
-# comment above each says why (OPAQUE: #8106; no comment: not attempted).
+# comment above each says why (no comment: not attempted). The OPAQUE lines were measured by #8106.
 # EXTERNAL: RoleArn is read-only; RoleConfiguration Source/TargetRoleArn are cross-account roles; source needs an EKS/V...
 AWS::APS::Scraper RoleArn RoleConfiguration.SourceRoleArn RoleConfiguration.TargetRoleArn
 # EXTERNAL: needs an IAM Identity Center application and principal
@@ -222,10 +222,6 @@ AWS::Macie::Session ServiceRole
 AWS::MediaConnect::FlowVpcInterface RoleArn
 # TEMPLATE: CREATE failed for A: Error occurred during operation (AWS::MediaPackage::Asset) also with a ~45s-old probe...
 AWS::MediaPackage::Asset SourceRoleArn
-# OPAQUE: CREATE failed for C: Error occurred during operation (AWS::MediaPackage::PackagingConfiguration). [CloudCon...
-AWS::MediaPackage::PackagingConfiguration CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn
-# OPAQUE: CREATE failed for G: Error occurred during operation (AWS::MediaPackage::PackagingGroup). [CloudControl rou...
-AWS::MediaPackage::PackagingGroup Authorization.SecretsRoleArn
 # UNAVAILABLE: cloudformation describe-type: TypeNotFoundException (service discontinued)
 AWS::NimbleStudio::Studio AdminRoleArn UserRoleArn
 # COST: Oracle Exadata infrastructure prerequisite, far above $2
@@ -288,8 +284,6 @@ AWS::SageMaker::Cluster ClusterRole InstanceGroups[].ExecutionRole RestrictedIns
 AWS::SageMaker::DataQualityJobDefinition RoleArn
 # UNAVAILABLE: CreateDeviceFleet always returns ThrottlingException "Rate exceeded" (also via direct aws cli; Edge Manager...
 AWS::SageMaker::DeviceFleet RoleArn
-# OPAQUE: CC: Error occurred during operation AWS::SageMaker::Image [arn...image/NAME] failed to create. (opaque; fre...
-AWS::SageMaker::Image ImageRoleArn
 # TEMPLATE: needs a live InService endpoint (model artifacts + ~10 min + hourly instance); not attempted
 AWS::SageMaker::InferenceExperiment RoleArn
 # UNAVAILABLE: same maintenance-mode message
@@ -302,8 +296,6 @@ AWS::SageMaker::ModelQualityJobDefinition RoleArn
 AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig.MonitoringJobDefinition.RoleArn
 # EXTERNAL: partner (Marketplace) application subscription/license
 AWS::SageMaker::PartnerApp ExecutionRoleArn
-# OPAQUE: CC route: CREATE failed: Invalid request provided: CREATE (opaque; fresh 3/3 fail across smProc/smPJ/mlfa-s...
-AWS::SageMaker::ProcessingJob ProcessingInputs[].DatasetDefinition.RedshiftDatasetDefinition.ClusterRoleArn RoleArn
 # TEMPLATE: "To use the HostedRotationLambda property, you must use the AWS::SecretsManager transform" (cdkd has no tra...
 AWS::SecretsManager::RotationSchedule ExternalSecretRotationRoleArn HostedRotationLambda.RoleArn
 # EXTERNAL: "The endpoint domain isn't registered as a target domain in this account. Register the domain and complete...

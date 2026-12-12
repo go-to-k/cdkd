@@ -16,6 +16,7 @@ import {
   SPEC_REPLACEMENT_CFN_MEASURED,
 } from '../../../analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import { CdkdError } from '../../../utils/error-handler.js';
+import { keptDeclaredName, replaceFreesKeptName } from './declared-name.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 
@@ -132,6 +133,7 @@ export function refuseUnsafeReplacement(
     refuseStatefulPropertyReplacement(
       {
         forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
+        replace: engine.options.replace === true,
         stackRegion: engine.stackRegion,
       },
       {
@@ -195,7 +197,16 @@ export function refuseUnsafeReplacement(
  * read one verdict and one message. Reads only the state record: no AWS call.
  */
 export function refuseStatefulPropertyReplacement(
-  deps: { forceStatefulRecreation: boolean; stackRegion: string },
+  deps: {
+    forceStatefulRecreation: boolean;
+    /**
+     * `--replace` is set: the replacement deletes the old resource first, so
+     * a declared name it keeps is freed before the create. Absent (the plan
+     * check) words the named arm for a run without it.
+     */
+    replace?: boolean;
+    stackRegion: string;
+  },
   {
     change,
     currentProps,
@@ -259,6 +270,16 @@ export function refuseStatefulPropertyReplacement(
         : [{ path: pc.path, name }];
     });
     const keptNameList = [...new Set(keptNames.map((k) => k.name))].join(' / ');
+    // go-to-k/cdkd#8122: the template declares the physical name and this
+    // deploy keeps it, so the create-first replacement the flag confirms
+    // collides on it (`NAMED_REPLACEMENT_COLLISION`) and the advised re-run
+    // fails a second time. Not under `--replace` where its delete-first
+    // retry can free the name (the holder proof knows the type's name), nor
+    // beside a measured kept name, whose sentence already says so.
+    const declaredName =
+      (deps.replace === true && replaceFreesKeptName(resourceType)) || keptNames.length > 0
+        ? undefined
+        : keptDeclaredName(change, oldResourceType, resourceType);
     const leftovers = STATEFUL_REPLACE_LEFTOVERS.get(oldResourceType);
     // `markNonRetryable`: the verdict is computed from a CLI flag and
     // a state-recorded property bag, neither of which a retry can
@@ -294,19 +315,32 @@ export function refuseStatefulPropertyReplacement(
             // go-to-k/cdkd#7126: what the replacement's delete leaves behind.
             (leftovers !== undefined ? safeMsg`On a replacement, ${leftovers}. ` : '') +
             (protection
-              ? safeMsg`${recordedProtectionNote(protection, '--force-stateful-recreation')} Or change ` +
-                `the resource's definition to avoid the immutable-property change.`
-              : keptNames.length > 0
-                ? // The flag alone cannot replace it: the create-first
-                  // replacement collides on the kept name, as CloudFormation's does.
-                  safeMsg`--force-stateful-recreation alone cannot replace it: the new resource ` +
-                  safeMsg`would keep the same ${keptNameList} and ` +
-                  `collide with the old one (AlreadyExists). Change ` +
-                  safeMsg`${keptNameList} as well and re-run ` +
-                  `with --force-stateful-recreation to confirm the data loss, or change the ` +
+              ? safeMsg`${recordedProtectionNote(protection, '--force-stateful-recreation')} ` +
+                (declaredName !== undefined
+                  ? safeMsg`The template also declares ${declaredName}, which the replacement ` +
+                    `would reuse and collide on: change or remove it as well. `
+                  : '') +
+                `Or change the resource's definition to avoid the immutable-property change.`
+              : declaredName !== undefined
+                ? // go-to-k/cdkd#8122: the flag alone meets the name collision.
+                  safeMsg`--force-stateful-recreation alone cannot replace it: the template ` +
+                  safeMsg`declares ${declaredName}, and the replacement, created before the old ` +
+                  safeMsg`resource is deleted, would ask for the same ${declaredName} and collide ` +
+                  `with the old one, the same shape CloudFormation stops at for a ` +
+                  safeMsg`custom-named resource. Change or remove ${declaredName} as well and re-run with ` +
+                  `--force-stateful-recreation to confirm the data loss, or change the ` +
                   `resource definition to avoid the immutable-property change.`
-                : `Re-run with --force-stateful-recreation to confirm the data loss, or change the ` +
-                  `resource definition to avoid the immutable-property change.`),
+                : keptNames.length > 0
+                  ? // The flag alone cannot replace it: the create-first
+                    // replacement collides on the kept name, as CloudFormation's does.
+                    safeMsg`--force-stateful-recreation alone cannot replace it: the new resource ` +
+                    safeMsg`would keep the same ${keptNameList} and ` +
+                    `collide with the old one (AlreadyExists). Change ` +
+                    safeMsg`${keptNameList} as well and re-run ` +
+                    `with --force-stateful-recreation to confirm the data loss, or change the ` +
+                    `resource definition to avoid the immutable-property change.`
+                  : `Re-run with --force-stateful-recreation to confirm the data loss, or change the ` +
+                    `resource definition to avoid the immutable-property change.`),
           'STATEFUL_REPLACE_BLOCKED'
         )
       )
