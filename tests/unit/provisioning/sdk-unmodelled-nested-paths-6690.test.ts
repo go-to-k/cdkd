@@ -203,37 +203,44 @@ describe('routing', () => {
   });
 });
 
-describe('a user setting LoginProfile.MaxSigninSessionDuration', () => {
+// go-to-k/cdkd#8111: the SDK provider sends the member, so a user setting it
+// no longer routes through Cloud Control, whose handler re-sends the password
+// (resetting PasswordResetRequired) on every update.
+describe('a user setting LoginProfile.MaxSigninSessionDuration (go-to-k/cdkd#8111)', () => {
   const USER = 'AWS::IAM::User';
   const profile = (extra: Record<string, unknown>): Record<string, unknown> => ({
     UserName: 'u',
     LoginProfile: { Password: 'pw-1', PasswordResetRequired: true, ...extra },
   });
 
-  it('routes through Cloud Control, and a profile without it stays on the SDK provider', () => {
+  it('is never declared', () => {
+    expect(SDK_UNMODELLED_NESTED_PATHS[USER]).toBeUndefined();
+  });
+
+  it('stays on the SDK provider', () => {
     const r = new ProviderRegistry();
     r.register(USER, new IAMUserGroupProvider());
-    const routed = r.getProviderFor({
-      resourceType: USER,
-      properties: profile({ MaxSigninSessionDuration: 3600 }),
-    });
-    expect(routed.provisionedBy).toBe('cc-api');
-    expect(r.getProviderFor({ resourceType: USER, properties: profile({}) }).provisionedBy).toBe('sdk');
     expect(
-      r.getProviderFor({
-        resourceType: USER,
-        properties: profile({ MaxSigninSessionDuration: null }),
-      }).provisionedBy
+      r.getProviderFor({ resourceType: USER, properties: profile({ MaxSigninSessionDuration: 3600 }) })
+        .provisionedBy
     ).toBe('sdk');
   });
 
-  it('keeps a Cloud-Control-recorded user there until BOTH bags drop the member', () => {
+  it('returns a user Cloud Control recorded with the member to the SDK provider, on both bags', () => {
     const set = profile({ MaxSigninSessionDuration: 3600 });
     const back = (desired: Record<string, unknown>, previous: Record<string, unknown>): boolean =>
       wouldReturnToSdkProvider({ resourceType: USER, desiredProperties: desired, previousProperties: previous });
-    expect(back(set, set)).toBe(false);
-    expect(back(profile({}), set)).toBe(false);
-    expect(back(profile({}), profile({}))).toBe(true);
+    expect(back(set, set)).toBe(true);
+    expect(back(profile({}), set)).toBe(true);
+    const r = new ProviderRegistry();
+    r.register(USER, new IAMUserGroupProvider());
+    const decision = r.getProviderFor({
+      resourceType: USER,
+      properties: set,
+      previousProperties: set,
+      provisionedBy: 'cc-api',
+    });
+    expect(decision).toMatchObject({ provisionedBy: 'sdk', sdkMigration: true });
   });
 });
 

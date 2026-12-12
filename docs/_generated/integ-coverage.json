@@ -13497,6 +13497,7 @@
         "cc-final-snapshot-handlers",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
+        "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-secret-version",
         "composite-stack",
         "cross-stack-secret-import",
@@ -13543,6 +13544,9 @@
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-11": [
+          "l2"
+        ],
+        "cc-to-sdk-reroute-common-types-2": [
           "l2"
         ],
         "cc-write-only-secret-version": [

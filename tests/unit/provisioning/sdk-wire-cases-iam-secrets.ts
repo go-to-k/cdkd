@@ -95,7 +95,11 @@ export const CASES_IAM_SECRETS: TypeCase[] = [
           UserName: 'u',
           Path: '/p/',
           PermissionsBoundary: `arn:aws:iam::${ACCOUNT}:policy/boundary`,
-          LoginProfile: { Password: 'pw-1', PasswordResetRequired: true },
+          LoginProfile: {
+            Password: 'pw-1',
+            PasswordResetRequired: true,
+            MaxSigninSessionDuration: 7200,
+          },
           ManagedPolicyArns: [
             `arn:aws:iam::${ACCOUNT}:policy/m1`,
             `arn:aws:iam::${ACCOUNT}:policy/m2`,
