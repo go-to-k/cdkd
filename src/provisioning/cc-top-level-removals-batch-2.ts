@@ -19,6 +19,10 @@ import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 const BATCH_2 = { measuredOn: '2026-12-11', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_2, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_2, verdict: 'kept-cfn-parity' };
+/** Rows of batch-2 types measured in #8040's third batch, after their bugs' fixes (2026-12-12). */
+const BATCH_3 = { measuredOn: '2026-12-12', evidence: '#8040' } as const;
+const RESET_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'reset' };
+const KEPT_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
 
 /**
  * A required property of the registry schema, removed: CloudFormation fails
@@ -60,6 +64,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       KmsKeyIdentifier: KEPT,
       RetrievalRoleArn: KEPT,
       Tags: RESET,
+      Type: KEPT_3,
       Validators: RESET,
     },
   ],
@@ -171,6 +176,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::Cassandra::Table',
     {
       AutoScalingSpecifications: KEPT,
+      BillingMode: RESET_3,
       CdcSpecification: RESET,
       DefaultTimeToLive: RESET,
       EncryptionSpecification: RESET,
@@ -252,8 +258,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         { onlyWhileUndeclared: ['ArtifactStore'] }
       ),
       DisableInboundStageTransitions: RESET,
+      ExecutionMode: RESET_3,
+      PipelineType: KEPT_3,
       Tags: RESET,
       Triggers: KEPT,
+      Variables: RESET_3,
     },
   ],
   [
@@ -420,6 +429,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       CrossZone: RESET,
       Instances: RESET,
       LBCookieStickinessPolicy: RESET,
+      Policies: RESET_3,
       SecurityGroups: RESET,
       Subnets: refused(
         'a Classic Load Balancer needs AvailabilityZones or Subnets: without either, Cloud Control and CloudFormation both fail this update ("Either AvailabilityZones or SubnetIds must be specified")',
@@ -541,7 +551,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     'AWS::MediaConvert::Queue',
     { ConcurrentJobs: KEPT, Description: RESET, MaximumConcurrentFeeds: KEPT, Status: RESET },
   ],
-  ['AWS::MemoryDB::User', { AccessString: KEPT }],
+  ['AWS::MemoryDB::User', { AccessString: KEPT, Tags: RESET_3 }],
   ['AWS::Neptune::DBClusterParameterGroup', { Tags: RESET }],
   ['AWS::Neptune::DBParameterGroup', { Tags: RESET }],
   ['AWS::RDS::DBClusterParameterGroup', { Tags: RESET }],

@@ -75,7 +75,9 @@
  * `?:` (through `&&` / `||`) comparing `resourceType` with an `'AWS::X::Y'`
  * literal walks only the branches the type can take, an early `return` on
  * such a test ends that type's walk of the block, and `TABLE[resourceType]` /
- * `MAP.get(resourceType)` over a literal keyed table walks only the entry.
+ * `MAP.get(resourceType)` over a literal keyed table walks only the entry,
+ * and so does such a table referenced whole (#8040: the nested-stack update
+ * reaches the removal ledger a generic check looks a child's type up in).
  *
  * BOUNDS
  * ------
@@ -625,6 +627,32 @@ function mutatedRoot(n: ts.CallExpression): string | null {
   return null;
 }
 
+/** A resource type key (`'AWS::X::Y'`); a `Type#Path` or `AWS::Region` key is not one. */
+const TYPE_KEY = /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/;
+
+/**
+ * The literal key `n` is indexed by, when it is the table of `n['<key>']`,
+ * `n.get('<key>')` or `n.has('<key>')`; else `null` (a whole reference, or a
+ * computed key).
+ */
+function literalTableKey(n: ts.Identifier): string | null {
+  const p = n.parent;
+  if (ts.isElementAccessExpression(p) && p.expression === n) {
+    return ts.isStringLiteralLike(p.argumentExpression) ? p.argumentExpression.text : null;
+  }
+  if (
+    ts.isPropertyAccessExpression(p) &&
+    p.expression === n &&
+    (p.name.text === 'get' || p.name.text === 'has') &&
+    ts.isCallExpression(p.parent) &&
+    p.parent.expression === p
+  ) {
+    const key = p.parent.arguments[0];
+    return key && ts.isStringLiteralLike(key) ? key.text : null;
+  }
+  return null;
+}
+
 /** Walk `update()` of one class for one resource type. */
 export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutput {
   const { cls, file, companions, index } = input;
@@ -1111,9 +1139,29 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
           if (collect && eff) consumed.add(n.text);
           if (!collect) {
             const target = resolveTarget(n, rootFile);
+            // A table keyed by resource type, referenced whole (a ledger a
+            // generic check looks a CHILD resource's type up in, #8040): an
+            // entry of another type names that type's properties, never this
+            // one's, so only this type's entry is walked. A lookup by a literal
+            // key (`T.get('AWS::Other::Type')`) walks that key's entry, none for a
+            // key no type spells (`'AWS::Region'`, `'Type#Path'`).
+            const entryFor = target ? typeKeyedTable(target.node) : null;
+            const key = entryFor ? literalTableKey(n) : null;
+            const walked =
+              target && entryFor
+                ? {
+                    node:
+                      key === null
+                        ? entryFor(resourceType)
+                        : TYPE_KEY.test(key)
+                          ? entryFor(key)
+                          : ts.factory.createNull(),
+                    file: target.file,
+                  }
+                : target;
             // A table under a negation in a guard (`!MUTABLE.has(key)`) names the
             // properties the guarded refusal EXEMPTS, which is no read of them.
-            if (target) walkUnit(target.node, target.file, eff && !(cond && neg) ? 'effect' : 'plain');
+            if (walked) walkUnit(walked.node, walked.file, eff && !(cond && neg) ? 'effect' : 'plain');
           }
         } else if (ts.isPropertyAccessExpression(n)) {
           if (!collect && eff) reads.add(n.name.text);
@@ -1200,19 +1248,37 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     return { consumed, settle, run };
   }
 
-  /** `TABLE[resourceType]` / `TABLE.get(resourceType)` on a literal keyed table -> the entry. */
-  const keyedEntry = (
-    table: ts.Expression,
-    key: ts.Expression,
-    nodeFile: string
-  ): { node: ts.Node; file: string } | null => {
-    if (!isResourceTypeOperand(key) || !ts.isIdentifier(table)) return null;
-    const hit = resolveTarget(table, nodeFile);
-    if (!hit || !ts.isVariableDeclaration(hit.node) || !hit.node.initializer) return null;
-    let init: ts.Expression = hit.node.initializer;
+  /**
+   * A module-level table keyed by resource type, as `[keys, entryFor]`: a
+   * `new Map([['AWS::X::Y', value], ...])`, an array of such
+   * `['AWS::X::Y', value]` tuples (a `measuredTable(...)` batch), or an
+   * object literal keyed by `'AWS::X::Y'`. Every entry must be keyed, or it is
+   * not one. `entryFor` answers this walk's type's entry, or an empty node.
+   */
+  const typeKeyedTable = (decl: ts.Node): ((type: string) => ts.Node) | null => {
+    // (TYPE_KEY: a `Type#Path` or `AWS::Region` key is not a resource type.)
+    if (!ts.isVariableDeclaration(decl) || !decl.initializer) return null;
+    let init: ts.Expression = decl.initializer;
     while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) {
       init = init.expression;
     }
+    const tuples = (list: ts.ArrayLiteralExpression): ((type: string) => ts.Node) | null => {
+      // Exactly `[type, value]` pairs with distinct keys: a longer row can name
+      // another type past its key, and a repeated key holds two entries.
+      const keyed = list.elements.filter(
+        (e): e is ts.ArrayLiteralExpression =>
+          ts.isArrayLiteralExpression(e) &&
+          e.elements.length === 2 &&
+          ts.isStringLiteralLike(e.elements[0]!) &&
+          TYPE_KEY.test((e.elements[0] as ts.StringLiteralLike).text)
+      );
+      if (keyed.length === 0 || keyed.length !== list.elements.length) return null;
+      const keys = keyed.map((e) => (e.elements[0] as ts.StringLiteralLike).text);
+      if (new Set(keys).size !== keys.length) return null;
+      return (type) =>
+        keyed.find((e) => (e.elements[0] as ts.StringLiteralLike).text === type)?.elements[1] ??
+        ts.factory.createNull();
+    };
     // `new Map([['AWS::X::Y', value], ...])`.
     if (
       ts.isNewExpression(init) &&
@@ -1221,31 +1287,39 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
       init.arguments?.[0] &&
       ts.isArrayLiteralExpression(init.arguments[0])
     ) {
-      const entries = init.arguments[0].elements.filter(ts.isArrayLiteralExpression);
-      const keyed = entries.filter(
-        (e) => e.elements[0] && ts.isStringLiteralLike(e.elements[0]) && /^AWS::/.test(e.elements[0].text)
-      );
-      if (keyed.length === 0 || keyed.length !== entries.length) return null;
-      const match = keyed.find((e) => (e.elements[0] as ts.StringLiteralLike).text === resourceType);
-      return { node: match?.elements[1] ?? ts.factory.createNull(), file: hit.file };
+      return tuples(init.arguments[0]);
     }
+    // `[['AWS::X::Y', value], ...]`.
+    if (ts.isArrayLiteralExpression(init)) return tuples(init);
     if (ts.isObjectLiteralExpression(init)) {
-      for (const p of init.properties) {
-        if (
-          ts.isPropertyAssignment(p) &&
-          (ts.isStringLiteralLike(p.name) || ts.isIdentifier(p.name)) &&
-          p.name.text === resourceType
-        ) {
-          return { node: p.initializer, file: hit.file };
-        }
-      }
-      return /^AWS::/.test(
-        init.properties.map((p) => (p.name && ts.isStringLiteralLike(p.name) ? p.name.text : '')).join('')
-      )
-        ? { node: ts.factory.createNull(), file: hit.file }
-        : null;
+      // A spread holds entries this walk cannot see.
+      if (init.properties.some(ts.isSpreadAssignment)) return null;
+      // Every key a distinct `'AWS::X::Y'` literal, as in the tuple form: a
+      // non-type key (`shared: [...]`) is read by every type.
+      const entries = init.properties.filter(
+        (p): p is ts.PropertyAssignment =>
+          ts.isPropertyAssignment(p) && ts.isStringLiteralLike(p.name) && TYPE_KEY.test(p.name.text)
+      );
+      if (entries.length === 0 || entries.length !== init.properties.length) return null;
+      const keys = entries.map((p) => (p.name as ts.StringLiteralLike).text);
+      if (new Set(keys).size !== keys.length) return null;
+      return (type) =>
+        entries.find((p) => (p.name as ts.StringLiteralLike).text === type)?.initializer ??
+        ts.factory.createNull();
     }
     return null;
+  };
+
+  /** `TABLE[resourceType]` / `TABLE.get(resourceType)` on a literal keyed table -> the entry. */
+  const keyedEntry = (
+    table: ts.Expression,
+    key: ts.Expression,
+    nodeFile: string
+  ): { node: ts.Node; file: string } | null => {
+    if (!isResourceTypeOperand(key) || !ts.isIdentifier(table)) return null;
+    const hit = resolveTarget(table, nodeFile);
+    const entryFor = hit ? typeKeyedTable(hit.node) : null;
+    return hit && entryFor ? { node: entryFor(resourceType), file: hit.file } : null;
   };
 
   walkUnit(update.node, update.file, 'plain');

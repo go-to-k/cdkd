@@ -473,6 +473,117 @@ describe('gen-update-path-coverage: resourceType-keyed tables', () => {
   });
 });
 
+describe('gen-update-path-coverage: a resource-type-keyed table referenced whole (#8040)', () => {
+  const types = ['AWS::Fake::One', 'AWS::Fake::Two'];
+
+  // The Cloud Control removal ledger's shape: batches of `['AWS::X::Y', rows]`
+  // tuples merged by a call, then looked up by a CHILD resource's type in a
+  // generic check a nested-stack update reaches. A sibling literal in another
+  // type's row (`onlyWhileUndeclared: ['TemplateURL']` on StackSet) once
+  // counted as a read of `AWS::CloudFormation::Stack#TemplateURL`.
+  it("walks only this type's entry, so another type's row names none of its properties", () => {
+    const rows = classify({
+      types,
+      handled: ['A', 'B', 'C'],
+      prelude: `
+        const BATCH_1 = [['AWS::Fake::Two', { X: { onlyWhileUndeclared: ['A'] } }]];
+        const BATCH_2 = [['AWS::Fake::One', { Y: { onlyWhileUndeclared: ['B'] } }]];
+        const MAP = new Map([['AWS::Fake::Two', ['C']]]);
+        function merge(...batches) { return new Map(batches.flat()); }
+        const TABLE = merge(BATCH_1, BATCH_2);`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ table: TABLE, more: MAP, v: properties }));
+        }`,
+    });
+    expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, 'AWS::Fake::One'))).toEqual([
+      'gap',
+      'update',
+      'gap',
+    ]);
+    expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, 'AWS::Fake::Two'))).toEqual([
+      'update',
+      'gap',
+      'update',
+    ]);
+  });
+
+  it("a lookup by a literal type key walks THAT type's entry", () => {
+    const rows = classify({
+      types: ['AWS::Fake::One', 'AWS::Fake::Two'],
+      handled: ['A', 'B', 'C'],
+      prelude: `
+        const MAP = new Map([['AWS::Fake::One', ['A']], ['AWS::Fake::Two', ['B']]]);
+        const OBJ = { 'AWS::Fake::One': ['A'], 'AWS::Fake::Two': ['C'] };`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ m: MAP.get('AWS::Fake::Two'), o: OBJ['AWS::Fake::Two'], v: properties }));
+        }`,
+    });
+    // Both types read the Two entries (B, C); neither reads One's A.
+    for (const type of ['AWS::Fake::One', 'AWS::Fake::Two']) {
+      expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, type)), type).toEqual(['gap', 'update', 'update']);
+    }
+  });
+
+  it('a lookup by a literal key no type spells walks no entry', () => {
+    const rows = classify({
+      handled: ['A'],
+      prelude: `const BYTYPE = new Map([['AWS::Fake::Thing', ['A']]]);`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ m: BYTYPE.get('AWS::Fake::Thing#Path'), v: properties }));
+        }`,
+    });
+    expect(statusOf(rows, 'A', 'AWS::Fake::Thing')).toBe('gap');
+  });
+
+  it('walks whole an object table with a key that is not a type', () => {
+    const rows = classify({
+      handled: ['A', 'B'],
+      prelude: `const MIXED_OBJ = { 'AWS::Other::Type': ['A'], shared: ['B'] };`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ t: MIXED_OBJ, v: properties }));
+        }`,
+    });
+    expect(statusOf(rows, 'A', 'AWS::Fake::Thing')).toBe('update');
+    expect(statusOf(rows, 'B', 'AWS::Fake::Thing')).toBe('update');
+  });
+
+  it('still walks whole a table whose rows are not plain [type, value] pairs', () => {
+    const rows = classify({
+      handled: ['A', 'B', 'C'],
+      prelude: `
+        const WIDE = [['AWS::Other::Type', 'x', 'AWS::Fake::Thing', 'A']];
+        const PATHS = [['AWS::Other::Type#B', ['B']]];
+        const DUP = [['AWS::Other::Type', ['C']], ['AWS::Other::Type', ['x']]];`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ w: WIDE, p: PATHS, d: DUP, v: properties }));
+        }`,
+    });
+    expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, 'AWS::Fake::Thing'))).toEqual([
+      'update',
+      'update',
+      'update',
+    ]);
+  });
+
+  it('still walks a table with an entry not keyed by a type whole', () => {
+    const rows = classify({
+      handled: ['A', 'B'],
+      prelude: `const MIXED = [['AWS::Other::Type', ['A']], ['NotAType', ['B']]];`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ table: MIXED, v: properties }));
+        }`,
+    });
+    expect(statusOf(rows, 'A', 'AWS::Fake::Thing')).toBe('update');
+    expect(statusOf(rows, 'B', 'AWS::Fake::Thing')).toBe('update');
+  });
+});
+
 describe('gen-update-path-coverage: per-type narrowing', () => {
   const types = ['AWS::Fake::One', 'AWS::Fake::Two'];
 

@@ -159,6 +159,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'per row, deploy the type with the property set, then UPDATE removing it; expect UPDATE_FAILED',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-3',
+    file: 'src/provisioning/cc-top-level-removals-batch-3.ts',
+    subject: 'the third #8040 batch of `CC_TOP_LEVEL_REMOVALS` `refuse-cfn-fails` rows',
+    kind: 'plan-time',
+    measuredOn: '2026-12-12',
+    evidence: '#8040',
+    remeasure: 'per row, deploy the type with the property set, then UPDATE removing it; expect UPDATE_FAILED',
+  },
+  {
     id: 'cc-write-only-removal-rows',
     file: 'src/provisioning/cc-write-only-removals.ts',
     subject:
