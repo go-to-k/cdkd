@@ -5,9 +5,10 @@ import {
 } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import {
   carriedLivePaths,
+  markCarriedFromLive,
   withCarriedCreateOnlyMembers,
 } from '../../../src/provisioning/cc-nested-create-only-patch.js';
-import { keepUndeclaredLivePolicies } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { keepUndeclaredLivePolicies, respellSslPolicies } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
 // go-to-k/cdkd#8199 (a regression of #8193): a `drift --revert` pruned the
@@ -65,6 +66,16 @@ describe('drift --revert of a Classic ELB re-states the live policies byte for b
     const kept = keepUndeclaredLivePolicies(patch, observed, observed, live, { readback: true })!;
     const op = kept.patch.find((o) => o.path === '/Policies')!;
     expect(carriedLivePaths(op)).toEqual([['Policies', '2']]);
+    // The #8146 SSL respell that runs after the keep rebuilds the op: the marks stay.
+    const ref = 'ELBSecurityPolicy-TLS-1-2-2017-01';
+    const expanded = { ...op, value: [{ ...SSL, Attributes: [...SSL.Attributes, { Name: 'Protocol-TLSv1.2', Value: 'true' }] }, DEFAULT_RM] };
+    const respelled = respellSslPolicies(
+      [markCarriedFromLive(expanded, carriedLivePaths(op))],
+      [{ name: 'ssl', reference: ref }],
+      new Map([[ref, new Map([['Protocol-TLSv1.2', 'true']])]])
+    )!;
+    expect(respelled.respelled).toEqual(['ssl']);
+    expect(carriedLivePaths(respelled.patch[0]!)).toEqual([['Policies', '2']]);
     const none = keepUndeclaredLivePolicies([{ op: 'remove', path: '/Policies' }], observed, {}, live)!;
     // A removal becomes an add of the undeclared live entries alone.
     expect(carriedLivePaths(none.patch[0]!)).toEqual([['Policies', '0']]);

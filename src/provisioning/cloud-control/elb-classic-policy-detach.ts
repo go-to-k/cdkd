@@ -10,7 +10,7 @@ import {
   type LakeFormationRoleSwitchInput,
 } from './lakeformation-role-switch.js';
 import { applyProvisionedProductTags } from './sc-provisioned-product-tags.js';
-import { markCarriedFromLive } from '../cc-nested-create-only-patch.js';
+import { carriedLivePaths, markCarriedFromLive } from '../cc-nested-create-only-patch.js';
 
 /**
  * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
@@ -620,7 +620,8 @@ export function respellSslPolicies(
       respelled.push(name);
       return { ...policy, Attributes: [{ Name: REFERENCE, Value: reference }] };
     });
-    return { ...op, value };
+    // go-to-k/cdkd#8199: the kept live entries stay marked as re-stated.
+    return markCarriedFromLive({ ...op, value }, carriedLivePaths(op));
   });
   return respelled.length === 0 ? undefined : { patch: out, respelled };
 }
