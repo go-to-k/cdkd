@@ -17,9 +17,9 @@
  *
  * ## Refuse only what CloudFormation refuses
  *
- * - A key is DECLARED when the type's schema snapshot lists it
- *   (`TOP_LEVEL_PROPERTIES`, read-only properties included: CloudFormation
- *   ignores those).
+ * - A key is DECLARED when the type's registry snapshot lists it
+ *   (`TOP_LEVEL_PROPERTIES`, every registry type since #8099, read-only
+ *   properties included: CloudFormation ignores those).
  * - An undeclared key whose value resolves to `AWS::NoValue` on this deploy
  *   (directly or through an `Fn::If`) is ABSENT, as CloudFormation resolves
  *   it before validating; any other value, intrinsics included, is present.
@@ -34,9 +34,12 @@
  *   resource that still routes through Cloud Control (another SDK-unwired
  *   key, a sticky `cc-api` record) sends the flagged key there, which
  *   rejects it mid-deploy, as before this check.
- * - Custom resources and types without a schema fixture have no table entry
- *   and are never checked; {@link CFN_ENFORCED_UNDECLARED_TYPES} gates the
- *   rest.
+ * - A type is checked only when CloudFormation was MEASURED to refuse an
+ *   undeclared key on it ({@link isUndeclaredTopLevelEnforced}): the hand
+ *   list {@link CFN_ENFORCED_UNDECLARED_TYPES} (#7573, execution-measured
+ *   types included) or a CREATE change set over the whole registry
+ *   (`CFN_REFUSED_UNDECLARED_TYPES`, #8099). Custom resources have no table
+ *   entry and are never checked.
  *
  * ## A stale snapshot never refuses a property AWS has published
  *
@@ -61,7 +64,10 @@ import { getLogger } from '../utils/logger.js';
 import { describeTypeWithThrottleRetry } from './describe-type.js';
 import { getPropertyCoverage } from './property-coverage.js';
 import { resolvesToNoValue } from './top-level-required.js';
-import { TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
+import {
+  CFN_REFUSED_UNDECLARED_TYPES,
+  TOP_LEVEL_PROPERTIES,
+} from './top-level-required.generated.js';
 import {
   CFN_ACCEPTED_UNDECLARED,
   CFN_ENFORCED_UNDECLARED_TYPES,
@@ -76,6 +82,19 @@ import {
 } from './nested-undeclared-properties.js';
 
 export { CFN_ACCEPTED_UNDECLARED, CFN_ENFORCED_UNDECLARED_TYPES };
+
+/**
+ * True when CloudFormation was measured to refuse an undeclared top-level key
+ * on `resourceType`: listed by hand (#7573, #7949) or refused by the
+ * registry-wide change-set measurement (#8099,
+ * `tests/fixtures/cfn-undeclared-measured.json`).
+ */
+export function isUndeclaredTopLevelEnforced(resourceType: string): boolean {
+  return (
+    CFN_ENFORCED_UNDECLARED_TYPES.has(resourceType) ||
+    CFN_REFUSED_UNDECLARED_TYPES.has(resourceType)
+  );
+}
 
 /** One resource declaring one or more properties its type lacks. */
 export interface UndeclaredPropertyViolation {
@@ -100,7 +119,7 @@ function isIntrinsicBag(value: object): boolean {
 /**
  * The top-level keys of `templateProperties` the type's schema snapshot does
  * not declare, sorted; `[]` for an unchecked type. `declared` defaults to the
- * generated list gated by {@link CFN_ENFORCED_UNDECLARED_TYPES}; tests pass
+ * generated list gated by {@link isUndeclaredTopLevelEnforced}; tests pass
  * their own to reach every shape. `allowedKeys` is the `--prefer-sdk-route`
  * set (`<Type>:<Property>` tokens).
  */
@@ -109,7 +128,7 @@ export function findUndeclaredProperties(
   templateProperties: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined,
   allowedKeys: ReadonlySet<string> = new Set(),
-  declared: readonly string[] | undefined = CFN_ENFORCED_UNDECLARED_TYPES.has(resourceType)
+  declared: readonly string[] | undefined = isUndeclaredTopLevelEnforced(resourceType)
     ? TOP_LEVEL_PROPERTIES.get(resourceType)
     : undefined
 ): string[] {

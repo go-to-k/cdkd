@@ -829,6 +829,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-write-only-kept-beside",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-write-only-secret-version",
       "annotated": false,
       "scenarios": []
@@ -1595,6 +1600,11 @@
     },
     {
       "name": "elasticache-snapshot-arns",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "elb-classic-healthcheck-removal",
       "annotated": false,
       "scenarios": []
     },
@@ -2838,6 +2848,11 @@
     },
     {
       "name": "noecho-restapi-body-mac",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "opaque-fresh-role",
       "annotated": false,
       "scenarios": []
     },
@@ -4796,6 +4811,7 @@
     "cc-to-sdk-reroute-rest-api",
     "cc-to-sdk-reroute-vpc-endpoint",
     "cc-write-only-create-only",
+    "cc-write-only-kept-beside",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
     "cloudtrail-trail",
@@ -4885,6 +4901,7 @@
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",
     "elasticache-snapshot-arns",
+    "elb-classic-healthcheck-removal",
     "elbv2-same-name-replacement",
     "esm-replacement-rollback",
     "eventbridge-api-destination",
@@ -5011,6 +5028,7 @@
     "noecho-named-producer",
     "noecho-parameter-masking",
     "noecho-restapi-body-mac",
+    "opaque-fresh-role",
     "orphan-getatt-takeover",
     "partial-create-handback",
     "perf-cross-backend-check",

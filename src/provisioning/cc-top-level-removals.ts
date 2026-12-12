@@ -43,6 +43,7 @@
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from './cc-top-level-removals-batch-2.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
 export type CcRemovalVerdict = 'reset' | 'kept-cfn-parity' | 'refuse-cfn-fails';
@@ -98,15 +99,10 @@ function requiredProperty(property: string): CcRemovalMeasurement {
   };
 }
 
-/**
- * The measured rows, by resource type then top-level property. Add a row with
- * its evidence when a removal is measured; a `refuse-cfn-fails` row needs a
- * `cause` and a `nextStep`.
- */
-export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
-  string,
-  Readonly<Record<string, CcRemovalMeasurement>>
-> = new Map<string, Readonly<Record<string, CcRemovalMeasurement>>>([
+/** Batch 1's rows (2026-12-11), by resource type then top-level property. */
+const BATCH_1_ROWS: ReadonlyArray<
+  readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
+> = [
   [
     'AWS::ApiGateway::ApiKey',
     {
@@ -635,7 +631,36 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
       },
     },
   ],
-]);
+];
+
+/**
+ * The measured rows, by resource type then top-level property: batch 1 here,
+ * batch 2 in `./cc-top-level-removals-batch-2.ts`. Add a row with its evidence
+ * when a removal is measured; a `refuse-cfn-fails` row needs a `cause` and a
+ * `nextStep`.
+ */
+export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
+  string,
+  Readonly<Record<string, CcRemovalMeasurement>>
+> = measuredTable(BATCH_1_ROWS, CC_TOP_LEVEL_REMOVALS_BATCH_2);
+
+/**
+ * One table from the batches' rows. A type measured in two batches would let
+ * the later batch's rows silently replace the earlier ones', so it throws:
+ * merge such rows into one batch instead.
+ */
+export function measuredTable(
+  ...batches: ReadonlyArray<
+    ReadonlyArray<readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]>
+  >
+): ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>> {
+  const table = new Map<string, Readonly<Record<string, CcRemovalMeasurement>>>();
+  for (const [type, rows] of batches.flat()) {
+    if (table.has(type)) throw new Error(`CC_TOP_LEVEL_REMOVALS: ${type} is listed in two batches`);
+    table.set(type, rows);
+  }
+  return table;
+}
 
 /** One removal refused before any AWS call. */
 export interface CcTopLevelRemovalRefusal {

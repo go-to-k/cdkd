@@ -3,382 +3,328 @@
 # item. Checked by tests/unit/deployment/fresh-role-consumers-8049.test.ts: every type of
 # that population is a MEASURED row there or a line here. A measurement removes its line;
 # a type a registry refresh adds is added here by name until it is measured.
-AWS::AIOps::InvestigationGroup CrossAccountConfigurations[].SourceRoleArn RoleArn
+# The #8059 batch (us-east-1, 2026-12-12) could not measure the lines below; the
+# comment above each says why (no comment: not attempted). The OPAQUE lines were measured by #8106.
+# EXTERNAL: RoleArn is read-only; RoleConfiguration Source/TargetRoleArn are cross-account roles; source needs an EKS/V...
 AWS::APS::Scraper RoleArn RoleConfiguration.SourceRoleArn RoleConfiguration.TargetRoleArn
-AWS::ARCRegionSwitch::Plan ExecutionRole Workflows[].Steps[].ExecutionBlockConfiguration.ArcRoutingControlConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.AuroraProvisionedScalingConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.AuroraServerlessScalingConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.CustomActionLambdaConfig.Lambdas[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.DocumentDbConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.Ec2AsgCapacityIncreaseConfig.Asgs[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.EcsCapacityIncreaseConfig.Services[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.EksResourceScalingConfig.EksClusters[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.ExecutionApprovalConfig.ApprovalRole Workflows[].Steps[].ExecutionBlockConfiguration.GlobalAuroraConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.NeptuneGlobalDatabaseConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsCreateCrossRegionReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsPromoteReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsSwitchoverReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RegionSwitchPlanConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.Route53HealthCheckConfig.CrossAccountRole
+# EXTERNAL: needs an IAM Identity Center application and principal
 AWS::AccountAccess::Entitlement Entitlement.PrincipalRole.RoleArn
+# EXTERNAL: descriptors are fetched FromUrl from an external MCP/A2A/skill endpoint
 AWS::AgentRegistry::RegistryRecord Descriptors.A2aAgentCard.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn Descriptors.AgentSkillsDefinition.AdditionalData.SkillMd.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn Descriptors.AgentSkillsDefinition.AdditionalData.SkillPackage.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn Descriptors.McpServer.Source.FromUrl.CredentialProviderConfigurations[].CredentialProvider.IamCredentialProvider.RoleArn
-AWS::Amplify::App ComputeRoleArn IAMServiceRole
-AWS::Amplify::Branch ComputeRoleArn
+# EXTERNAL: needs a verified owned domain
 AWS::Amplify::Domain AutoSubDomainIAMRole
-AWS::AmplifyGen3::App PreviewEnvironment.EnvironmentRoleArn ProductionEnvironment.EnvironmentRoleArn
+# UNAVAILABLE: CREATE failed for E: You have reached the maximum number of environments for this app ... ServiceQuotaExcee...
 AWS::AmplifyGen3::Environment EnvironmentRoleArn
+# TEMPLATE: The service is unable to assume the provided NetworkConnectorOperatorRole. Please verify the trust policy o...
 AWS::AmplifyGen3::NetworkConnector NetworkConnectorRoleArn
+# ACCOUNT-LEVEL: (account singleton)
 AWS::ApiGateway::Account CloudWatchRoleArn
-AWS::ApiGateway::Authorizer AuthorizerCredentials
-AWS::ApiGateway::Method Integration.Credentials
-AWS::ApiGatewayV2::Api CredentialsArn
-AWS::ApiGatewayV2::Authorizer AuthorizerCredentialsArn
-AWS::ApiGatewayV2::Integration CredentialsArn
-AWS::AppConfig::ConfigurationProfile RetrievalRoleArn
-AWS::AppConfig::Environment Monitors[].AlarmRoleArn
+# EXTERNAL: needs Salesforce/Pardot/Redshift connector credentials
 AWS::AppFlow::ConnectorProfile ConnectorProfileConfig.ConnectorProfileCredentials.Pardot.ClientCredentialsArn ConnectorProfileConfig.ConnectorProfileCredentials.Salesforce.ClientCredentialsArn ConnectorProfileConfig.ConnectorProfileProperties.Redshift.DataApiRoleArn ConnectorProfileConfig.ConnectorProfileProperties.Redshift.RoleArn CredentialsArn
-AWS::AppFlow::Flow MetadataCatalogConfig.GlueDataCatalog.RoleArn
+# UNAVAILABLE: Account <id> can't create new App Runner services. (Service: AppRunner, Status Code: 400)
 AWS::AppRunner::Service InstanceConfiguration.InstanceRoleArn SourceConfiguration.AuthenticationConfiguration.AccessRoleArn
+# ACCOUNT-LEVEL: needs account singleton service role AmazonAppStreamServiceAccess (CREATE failed: WorkSpaces Applications ....
 AWS::AppStream::AppBlockBuilder IamRoleArn
+# ACCOUNT-LEVEL: needs account singleton service role AmazonAppStreamServiceAccess (CREATE failed: WorkSpaces Applications ....
 AWS::AppStream::Fleet IamRoleArn
+# ACCOUNT-LEVEL: needs account singleton service role AmazonAppStreamServiceAccess (CREATE failed: WorkSpaces Applications ....
 AWS::AppStream::ImageBuilder IamRoleArn
-AWS::AppSync::Api EventConfig.LogConfig.CloudWatchLogsRoleArn
-AWS::AppSync::DataSource ServiceRoleArn
-AWS::AppSync::GraphQLApi LogConfig.CloudWatchLogsRoleArn MergedApiExecutionRoleArn
-AWS::ApplicationAutoScaling::ScalableTarget RoleARN
-AWS::Assurance::Environment IdentityStore.IdentityCenterRole OperatorRole ServiceRole
-AWS::Athena::WorkGroup WorkGroupConfiguration.ExecutionRole WorkGroupConfigurationUpdates.ExecutionRole
+# ACCOUNT-LEVEL: needs Audit Manager account enablement/framework and delegations
 AWS::AuditManager::Assessment Delegations[].RoleArn Roles[].RoleArn
-AWS::BCM::ScheduledReport ScheduledReportExecutionRoleArn
-AWS::Backup::BackupPlan BackupPlan.ScanSettings[].ScannerRoleArn
-AWS::Backup::BackupSelection BackupSelection.IamRoleArn
-AWS::Backup::RestoreTestingSelection IamRoleArn
+# EXTERNAL: physical/virtual on-prem backup appliance
 AWS::BackupExternal::Appliance ApplianceIamRoleArn
-AWS::Batch::ComputeEnvironment ComputeResources.InstanceRole ComputeResources.ManagedInstancesProvider.InfrastructureRoleArn ComputeResources.SpotIamFleetRole ServiceRole
-AWS::Batch::JobDefinition ContainerProperties.ExecutionRoleArn ContainerProperties.JobRoleArn EcsProperties.TaskProperties[].ExecutionRoleArn EcsProperties.TaskProperties[].TaskRoleArn NodeProperties.NodeRangeProperties[].Container.ExecutionRoleArn NodeProperties.NodeRangeProperties[].Container.JobRoleArn NodeProperties.NodeRangeProperties[].EcsProperties.TaskProperties[].ExecutionRoleArn NodeProperties.NodeRangeProperties[].EcsProperties.TaskProperties[].TaskRoleArn
+# UNAVAILABLE: AccessDeniedException: Bedrock Agents is in Maintenance Mode. New agent creation is not available for accou...
 AWS::Bedrock::Agent AgentResourceRoleArn
-AWS::Bedrock::Flow ExecutionRoleArn
-AWS::Bedrock::FlowVersion ExecutionRoleArn
-AWS::Bedrock::KnowledgeBase RoleArn
-AWS::Bedrock::Prompt Variants[].TemplateConfiguration.Chat.Messages[].Role
-AWS::Bedrock::PromptVersion Variants[].TemplateConfiguration.Chat.Messages[].Role
-AWS::BedrockAgentCore::BrowserCustom ExecutionRoleArn
-AWS::BedrockAgentCore::CapacityProvider PermissionsConfiguration.CapacityProviderOperatorRoleArn
-AWS::BedrockAgentCore::CodeInterpreterCustom ExecutionRoleArn
+# EXTERNAL: needs an AgentCore OAuth credential provider (external IdP client credentials) and a gateway source
 AWS::BedrockAgentCore::ConsentPortal ExecutionRoleArn
-AWS::BedrockAgentCore::Gateway RoleArn
-AWS::BedrockAgentCore::Harness ExecutionRoleArn
-AWS::BedrockAgentCore::Memory MemoryExecutionRoleArn
-AWS::BedrockAgentCore::OnlineEvaluationConfig EvaluationExecutionRoleArn
+# TEMPLATE: AwsBillingIamRoleArn is documented as set by the service (not caller-supplied); other connector types need...
 AWS::BedrockAgentCore::PaymentConnector AwsBillingIamRoleArn
-AWS::BedrockAgentCore::PaymentManager RoleArn
-AWS::BedrockAgentCore::Runtime RoleArn
+# EXTERNAL: (not attempted): needs an ACME endpoint ARN
 AWS::CertificateManager::AcmeExternalAccountBinding RoleArn
+# EXTERNAL: (not attempted): needs a Teams tenant/channel
 AWS::Chatbot::MicrosoftTeamsChannelConfiguration IamRoleArn
+# EXTERNAL: (not attempted): needs an authorized Slack workspace
 AWS::Chatbot::SlackChannelConfiguration IamRoleArn
-AWS::Chime::MediaInsightsPipelineConfiguration Elements[].AmazonTranscribeCallAnalyticsProcessorConfiguration.PostCallAnalyticsSettings.DataAccessRoleArn ResourceAccessRoleArn
+# EXTERNAL: (not attempted): needs a collaboration membership with a second invited party
 AWS::CleanRooms::AnalysisTemplate Source.Artifacts.RoleArn
+# EXTERNAL: (not attempted): needs a collaboration membership with a second invited party
 AWS::CleanRooms::ConfiguredTableAssociation RoleArn
+# EXTERNAL: (not attempted): needs a collaboration invitation from another account
 AWS::CleanRooms::Membership DefaultJobResultConfiguration.RoleArn DefaultResultConfiguration.RoleArn
-AWS::CleanRoomsML::ConfiguredModelAlgorithm RoleArn
-AWS::CleanRoomsML::TrainingDataset RoleArn
-AWS::CloudExtensions::Profile ExtensionDefaults.ExecutionRole
+# EXTERNAL: (not attempted): needs a published extension id
 AWS::CloudExtensions::ProfileEntry ExecutionRole Inherited.ExecutionRole
-AWS::CloudFormation::ChangeSet RoleARN
-AWS::CloudFormation::GuardHook ExecutionRole
+# EXTERNAL: (not attempted): needs a built handler package
 AWS::CloudFormation::HookVersion ExecutionRoleArn LoggingConfig.LogRoleArn
-AWS::CloudFormation::LambdaHook ExecutionRole LoggingConfig.LogRoleArn
+# EXTERNAL: (not attempted): needs a built handler package
 AWS::CloudFormation::ResourceVersion ExecutionRoleArn LoggingConfig.LogRoleArn
+# TEMPLATE: cdkd deploys a nested stack only from an asset template (no Metadata aws:asset:path in harness app): 'has n...
 AWS::CloudFormation::Stack RoleARN
-AWS::CloudFormation::StackSet AdministrationRoleARN
+# ACCOUNT-LEVEL: (not attempted): activates a public extension in the account
 AWS::CloudFormation::TypeActivation ExecutionRoleArn LoggingConfig.LogRoleArn
-AWS::CloudFront::RealtimeLogConfig EndPoints[].KinesisStreamConfig.RoleArn
+# ACCOUNT-LEVEL: (not attempted): FederationRoleArn path enables Lake Formation/Glue federation
 AWS::CloudTrail::EventDataStore FederationRoleArn
+# ACCOUNT-LEVEL: (not attempted): organization management account domain
 AWS::CloudWatch::DomainForOrganization DomainAccessRoleArn
+# EXTERNAL: (not attempted): needs a dataset/agent target
 AWS::CloudWatch::Experiment ExperimentConfig.Dataset.ExecutionRoleArn
-AWS::CloudWatch::Integration RoleArn
-AWS::CloudWatch::LogAlarm ActionLogLineRoleArn ScheduledQueryConfiguration.ScheduledQueryRoleARN
-AWS::CloudWatch::MetricStream RoleArn
+# ACCOUNT-LEVEL: (not attempted): needs a CloudWatch domain (DomainId)
 AWS::CloudWatch::Space AgentCoreEvaluationRoleArn DataAccessRoleArn
-AWS::CodeBuild::Fleet FleetServiceRole
-AWS::CodePipeline::Pipeline RoleArn Stages[].Actions[].RoleArn Stages[].BeforeEntry.Conditions[].Rules[].RoleArn Stages[].OnFailure.Conditions[].Rules[].RoleArn Stages[].OnSuccess.Conditions[].Rules[].RoleArn
+# EXTERNAL: (not attempted): needs an authorized GitHub connection and repo
 AWS::CodeStarConnections::SyncConfiguration RoleArn
+# UNAVAILABLE: CognitoStreams path: Amazon Cognito Sync is no longer accepting new customers (CognitoSync 403)
 AWS::Cognito::IdentityPool CognitoStreams.RoleArn PushSync.RoleArn
-AWS::Cognito::UserPoolClient AnalyticsConfiguration.RoleArn
-AWS::Cognito::UserPoolGroup RoleArn
+# TEMPLATE: 'Replica not found in the requested region' (CognitoIdentityProvider 400) - needs a multi-region user pool...
 AWS::Cognito::UserPoolRegionalConfigurationAttachment SmsConfiguration.EumsSms.CallerArn SmsConfiguration.SnsCallerArn
-AWS::Comprehend::DocumentClassifier DataAccessRoleArn
-AWS::Comprehend::EntityRecognizer DataAccessRoleArn
+# SLOW: (not attempted): needs a trained model (>25 min) and bills hourly
 AWS::Comprehend::EntityRecognizerEndpoint DataAccessRoleArn
-AWS::Comprehend::Flywheel DataAccessRoleArn
+# ACCOUNT-LEVEL: (not attempted): organization aggregation source
 AWS::Config::ConfigurationAggregator OrganizationAggregationSource.RoleArn
+# ACCOUNT-LEVEL: (not attempted): per-account recorder singleton
 AWS::Config::ConfigurationRecorder RoleARN
+# TEMPLATE: ServiceRole is a read-only (output) property in the schema; cannot be set to a new role
 AWS::Connect::Instance ServiceRole
+# ACCOUNT-LEVEL: (not attempted): onboards an Amazon Connect instance via a service-linked role
 AWS::ConnectCampaignsV2::InstanceOnboarding ServiceLinkedRoleArn
-AWS::DAX::Cluster IAMRoleARN
+# COST: /TEMPLATE: needs migration project + replication instance profile (not attempted)
 AWS::DMS::DataMigration ServiceAccessRoleArn
-AWS::DMS::DataProvider Settings.MicrosoftSqlServerSettings.S3AccessRoleArn Settings.OracleSettings.S3AccessRoleArn Settings.OracleSettings.SecretsManagerOracleAsmAccessRoleArn Settings.OracleSettings.SecretsManagerSecurityDbEncryptionAccessRoleArn
-AWS::DMS::Endpoint DocDbSettings.SecretsManagerAccessRoleArn DynamoDbSettings.ServiceAccessRoleArn ElasticsearchSettings.ServiceAccessRoleArn GcpMySQLSettings.SecretsManagerAccessRoleArn IbmDb2Settings.SecretsManagerAccessRoleArn KinesisSettings.ServiceAccessRoleArn MicrosoftSqlServerSettings.SecretsManagerAccessRoleArn MongoDbSettings.SecretsManagerAccessRoleArn MySqlSettings.SecretsManagerAccessRoleArn NeptuneSettings.ServiceAccessRoleArn OracleSettings.SecretsManagerAccessRoleArn OracleSettings.SecretsManagerOracleAsmAccessRoleArn PostgreSqlSettings.SecretsManagerAccessRoleArn RedshiftSettings.SecretsManagerAccessRoleArn RedshiftSettings.ServiceAccessRoleArn S3Settings.ServiceAccessRoleArn SybaseSettings.SecretsManagerAccessRoleArn
+# COST: /TEMPLATE: needs instance profile + data providers (not attempted)
 AWS::DMS::MigrationProject SchemaConversionApplicationAttributes.S3BucketRoleArn SourceDataProviderDescriptors[].SecretsManagerAccessRoleArn TargetDataProviderDescriptors[].SecretsManagerAccessRoleArn
-AWS::DSQL::Stream TargetDefinition.Kinesis.RoleArn
-AWS::DataBrew::Job RoleArn
-AWS::DataBrew::Project RoleArn
+# EXTERNAL: (not attempted): needs a DataSync agent and Azure blob
 AWS::DataSync::LocationAzureBlob CustomSecretConfig.SecretAccessRoleArn FederatedIdentity.AwsIamRole
+# TEMPLATE: CreateLocationEfs with FileSystemAccessRoleArn fails persistently, even with a 10-min-old role holding elas...
 AWS::DataSync::LocationEFS FileSystemAccessRoleArn
+# EXTERNAL: (not attempted): needs an FSx ONTAP file system (COST/SLOW)
 AWS::DataSync::LocationFSxONTAP Protocol.SMB.CustomSecretConfig.SecretAccessRoleArn
+# EXTERNAL: (not attempted): needs an FSx Windows file system (COST/SLOW)
 AWS::DataSync::LocationFSxWindows CustomSecretConfig.SecretAccessRoleArn
+# EXTERNAL: (not attempted): needs a DataSync agent and HDFS cluster
 AWS::DataSync::LocationHDFS CustomSecretConfig.SecretAccessRoleArn
+# EXTERNAL: needs agent / on-prem object storage; CustomSecretConfig create: 'AccessKey need to be provided with Custom...
 AWS::DataSync::LocationObjectStorage CustomSecretConfig.SecretAccessRoleArn FederatedIdentity.AwsIamRole
+# EXTERNAL: (not attempted): needs a DataSync agent and SMB server
 AWS::DataSync::LocationSMB CustomSecretConfig.SecretAccessRoleArn
-AWS::DataSync::Task ManifestConfig.Source.S3.BucketAccessRoleArn TaskReportConfig.Destination.S3.BucketAccessRoleArn
-AWS::DataZone::Connection AwsLocation.AccessRole EnvironmentUserRole Props.IamProperties.RoleArn Props.SparkEmrProperties.RuntimeRole
+# TEMPLATE: not attempted; needs a DataZone project/environment (V2 domain probe had no blueprints listed)
+AWS::DataZone::Connection AwsLocation.AccessRole EnvironmentUserRole Props.IamProperties.RoleArn Props.SparkEmrProperties.InstanceProfileArn Props.SparkEmrProperties.RuntimeRole
+# TEMPLATE: not attempted; needs project+environment+Glue/Redshift connection
 AWS::DataZone::DataSource Configuration.GlueRunConfiguration.DataAccessRole Configuration.RedshiftRunConfiguration.DataAccessRole
-AWS::DataZone::Domain DomainExecutionRole ServiceRole
+# TEMPLATE: not attempted; needs project+blueprint (none listed in probe domain)
 AWS::DataZone::Environment EnvironmentRoleArn
+# TEMPLATE: not attempted; no blueprint ids listed in probe V2 domain
 AWS::DataZone::EnvironmentBlueprintConfiguration ManageAccessRoleArn ProvisioningConfigurations[].LakeFormationConfiguration.LocationRegistrationRole ProvisioningRoleArn
+# TEMPLATE: not attempted; needs IAM-role principal in an IAM domain
 AWS::DataZone::GroupProfile RolePrincipalArn
-AWS::DataZone::Project ProjectExecutionRole
+# TEMPLATE: not attempted; needs environment
 AWS::DataZone::SubscriptionTarget ManageAccessRole
-AWS::Deadline::Fleet RoleArn
+# EXTERNAL: needs IAM Identity Center instance
 AWS::Deadline::Monitor RoleArn
-AWS::Deadline::Queue RoleArn
-AWS::DevOpsAgent::AgentSpace OperatorApp.Iam.OperatorAppRoleArn OperatorApp.Idc.OperatorAppRoleArn OperatorApp.Idp.OperatorAppRoleArn
+# EXTERNAL: needs registered service + assumable role in monitored account (not attempted)
 AWS::DevOpsAgent::Association Configuration.Aws.AgentElevatedRoleArn Configuration.Aws.AssumableRoleArn Configuration.ReleaseManagement.NetworkAccess.PrivateAccess.RuntimeRoleArn Configuration.Slack.Bidirectional.RoleArn Configuration.SourceAws.AgentElevatedRoleArn Configuration.SourceAws.AssumableRoleArn
+# EXTERNAL: needs Azure/MCP server credentials
 AWS::DevOpsAgent::Service AdditionalServiceDetails.AzureIdentity.WebIdentityRoleArn AdditionalServiceDetails.MCPServerSigV4.McpRoleArn AdditionalServiceDetails.MCPServerSigV4.RoleArn ServiceDetails.AzureIdentity.WebIdentityRoleArn ServiceDetails.MCPServerSigV4.AuthorizationConfig.McpRoleArn ServiceDetails.MCPServerSigV4.AuthorizationConfig.RoleArn
+# UNAVAILABLE: Resource type AWS::DeviceFarm::Project is not supported by Cloud Control API and no SDK provider is registe...
 AWS::DeviceFarm::Project ExecutionRoleArn
+# EXTERNAL: needs a Direct Connect gateway association proposal from another account
 AWS::DirectConnect::DirectConnectGatewayAssociation AcceptDirectConnectGatewayAssociationProposalRoleArn
+# EXTERNAL: needs a physical Direct Connect connection
 AWS::DirectConnect::PrivateVirtualInterface AllocatePrivateVirtualInterfaceRoleArn
+# EXTERNAL: needs a physical Direct Connect connection
 AWS::DirectConnect::PublicVirtualInterface AllocatePublicVirtualInterfaceRoleArn
+# EXTERNAL: needs a physical Direct Connect connection
 AWS::DirectConnect::TransitVirtualInterface AllocateTransitVirtualInterfaceRoleArn
+# EXTERNAL: needs an ACM certificate (public needs DNS validation) (not attempted)
 AWS::EC2::EnclaveCertificateIamRoleAssociation RoleArn
+# EXTERNAL: DeliverCrossAccountRole needs a cross-account role (s3: 'not applicable for s3 delivery'; cloud-watch-logs:...
 AWS::EC2::FlowLog DeliverCrossAccountRole
-AWS::EC2::SpotFleet SpotFleetRequestConfigData.IamFleetRole
-AWS::EC2::SqlHaStandbyDetectedInstance SqlServerCredentials
+# EXTERNAL: PeerRoleArn is a cross-account role in the peer account
 AWS::EC2::VPCPeeringConnection PeerRoleArn
+# EXTERNAL: needs a genuine upstream registry (same-account ecr upstream: 'Upstream registry URL cannot be the same as...
 AWS::ECR::PullThroughCacheRule CustomRoleArn UpstreamRoleArn
-AWS::ECR::RepositoryCreationTemplate CustomRoleArn
-AWS::ECS::DaemonTaskDefinition ExecutionRoleArn TaskRoleArn
-AWS::ECS::ExpressGatewayService ActiveConfigurations[].ExecutionRoleArn ActiveConfigurations[].TaskRoleArn ExecutionRoleArn InfrastructureRoleArn TaskRoleArn
-AWS::ECS::Service DeploymentConfiguration.LifecycleHooks[].RoleArn LoadBalancers[].AdvancedConfiguration.RoleArn Role ServiceConnectConfiguration.Services[].Tls.RoleArn VolumeConfigurations[].ManagedEBSVolume.RoleArn VpcLatticeConfigurations[].RoleArn
-AWS::ECS::TaskDefinition ExecutionRoleArn TaskRoleArn
-AWS::EFS::FileSystem ReplicationConfiguration.Destinations[].RoleArn
-AWS::EKS::Addon PodIdentityAssociations[].RoleArn ServiceAccountRoleArn
+# EXTERNAL: ArgoCD needs IAM Identity Center
 AWS::EKS::Capability Configuration.ArgoCd.RbacRoleMappings[].Role RoleArn
-AWS::EKS::Cluster ComputeConfig.NodeRoleArn RoleArn
-AWS::EKS::FargateProfile PodExecutionRoleArn
-AWS::EKS::Nodegroup NodeRole
-AWS::EKS::PodIdentityAssociation RoleArn TargetRoleArn
-AWS::EMR::InstanceGroupConfig InstanceRole
-AWS::EMR::Studio ServiceRole UserRole
+# EXTERNAL: needs an EKS cluster with worker capacity, a registered virtual cluster/namespace and an ACM certificate (n...
 AWS::EMRContainers::Endpoint ExecutionRoleArn
-AWS::EMRContainers::JobTemplate JobTemplateData.ExecutionRoleArn
+# EXTERNAL: requires identityCenterConfiguration (IAM Identity Center); Request is missing required parameter securityC...
 AWS::EMRContainers::SecurityConfiguration SecurityConfigurationData.AuthenticationConfiguration.IAMConfiguration.SystemRole SecurityConfigurationData.AuthorizationConfiguration.LakeFormationConfiguration.QueryEngineRoleArn
-AWS::ElastiCache::GlobalReplicationGroup Members[].Role
-AWS::ElasticBeanstalk::Application ResourceLifecycleConfig.ServiceRole
+# TEMPLATE: not attempted; needs source bundle + CodeBuild; also account lacks default EB S3 bucket permission
 AWS::ElasticBeanstalk::ApplicationVersion BuildConfiguration.CodeBuildServiceRole ImageConfiguration.Build.CodeBuildServiceRole
-AWS::ElasticBeanstalk::Environment OperationsRole
-AWS::ElasticLoadBalancingProxy::Proxy RoleArn
-AWS::Elasticsearch::Domain CognitoOptions.RoleArn
-AWS::ElementalInference::Feed AccessRoleArn
-AWS::EntityResolution::IdMappingWorkflow RoleArn
-AWS::EntityResolution::IdNamespace RoleArn
-AWS::EntityResolution::MatchingWorkflow RoleArn
-AWS::Events::Endpoint RoleArn
-AWS::Events::Rule RoleArn Targets[].RoleArn
-AWS::EventsV2::EventSource Configuration.WebhookEventsConfiguration.RoleArn
-AWS::EventsV2::Subscriber InvokeConfiguration.RoleArn
-AWS::FIS::ExperimentTemplate RoleArn
-AWS::FIS::TargetAccountConfiguration RoleArn
+# UNAVAILABLE: Amazon Forecast is no longer available to new customers. (Service: Forecast, 400)
 AWS::Forecast::Dataset EncryptionConfig.RoleArn
-AWS::GameLift::Build StorageLocation.RoleArn
+# EXTERNAL: needs a ContainerGroupDefinition backed by a container image in private ECR plus GameLift fleet roles (cust...
 AWS::GameLift::ContainerFleet FleetRoleArn
-AWS::GameLift::Fleet InstanceRoleARN
-AWS::GameLift::GameServerGroup RoleArn
-AWS::GameLift::Script StorageLocation.RoleArn
+# EXTERNAL: Create glue native catalog is not supported (needs a federated external catalog/connection)
 AWS::Glue::Catalog CatalogProperties.DataLakeAccessProperties.DataTransferRole FederatedCatalog.SyncConfiguration.RoleArn
+# ACCOUNT-LEVEL: per-account Data Catalog encryption setting
 AWS::Glue::DataCatalogEncryptionSettings DataCatalogEncryptionSettings.EncryptionAtRest.CatalogEncryptionServiceRole
-AWS::Glue::IntegrationResourceProperty SourceProcessingProperties.RoleArn TargetProcessingProperties.RoleArn
-AWS::Glue::MLTransform Role
-AWS::Glue::Session Role
-AWS::Glue::TableOptimizer TableOptimizerConfiguration.RoleArn
-AWS::Grafana::Workspace RoleArn SamlConfiguration.AssertionAttributes.Role
-AWS::GroundStation::Config ConfigData.S3RecordingConfig.RoleArn ConfigData.TelemetrySinkConfig.TelemetrySinkData.KinesisDataStreamData.KinesisRoleArn
-AWS::GroundStation::DataflowEndpointGroup EndpointDetails[].SecurityDetails.RoleArn
-AWS::GroundStation::MissionProfile StreamsKmsRole
+# ACCOUNT-LEVEL: needs a GuardDuty detector (none exists in us-east-1; enabling GuardDuty is an account-level enablement)
 AWS::GuardDuty::MalwareProtectionPlan Role
-AWS::IAM::InstanceProfile Roles[]
-AWS::IAM::ManagedPolicy Roles[]
-AWS::IAM::Policy Roles[]
+# SLOW: build still IN_PROGRESS after 28 min (>25); no role-related refusal logged: create call accepted ExecutionR...
 AWS::ImageBuilder::Image DeletionSettings.ExecutionRole ExecutionRole
-AWS::ImageBuilder::ImagePipeline ExecutionRole
 AWS::ImageBuilder::LifecyclePolicy ExecutionRole
+# ACCOUNT-LEVEL: account-wide Device Defender audit settings
 AWS::IoT::AccountAuditConfiguration AuditNotificationTargetConfigurations.Sns.RoleArn RoleArn
-AWS::IoT::CACertificate RegistrationConfig.RoleArn
+# TEMPLATE: Namespace AWS-IoT rejects RoleArn ("AWS-IoT namespace does not support roleArn option"); AWS-IoT-FleetWise:...
 AWS::IoT::Command RoleArn
+# ACCOUNT-LEVEL: account-wide IoT encryption setting
 AWS::IoT::EncryptionConfiguration KmsAccessRoleArn
-AWS::IoT::Job PresignedUrlConfig.RoleArn
-AWS::IoT::JobTemplate PresignedUrlConfig.RoleArn
+# ACCOUNT-LEVEL: account-wide IoT logging options singleton
 AWS::IoT::Logging RoleArn
-AWS::IoT::MitigationAction RoleArn
+# TEMPLATE: CreateOTAUpdate fails on caller permission even with an aged (>10 min) role: User ... is not authorized to...
 AWS::IoT::OTAUpdate RoleArn
-AWS::IoT::ProvisioningTemplate ProvisioningRoleArn
-AWS::IoT::RoleAlias RoleAliasArn RoleArn
+# UNAVAILABLE: This feature is no longer available to new customers. (Service: Iot, 401)
 AWS::IoT::SecurityProfile MetricsExportConfig.RoleArn
-AWS::IoT::Stream RoleArn
-AWS::IoT::TopicRuleDestination VpcProperties.RoleArn
+# UNAVAILABLE: Received an UnknownHostException when attempting to interact with a service (iotanalytics endpoint does not...
 AWS::IoTAnalytics::Channel ChannelStorage.CustomerManagedS3.RoleArn
+# UNAVAILABLE: same UnknownHostException (service endpoint)
 AWS::IoTAnalytics::Dataset Actions[].ContainerAction.ExecutionRoleArn ContentDeliveryRules[].Destination.IotEventsDestinationConfiguration.RoleArn ContentDeliveryRules[].Destination.S3DestinationConfiguration.RoleArn
+# UNAVAILABLE: same UnknownHostException
 AWS::IoTAnalytics::Datastore DatastoreStorage.CustomerManagedS3.RoleArn
+# UNAVAILABLE: same UnknownHostException (iotanalytics endpoint does not resolve; Datastore create in l8059-m5-iota2 same)
 AWS::IoTAnalytics::Pipeline PipelineActivities[].DeviceRegistryEnrich.RoleArn PipelineActivities[].DeviceShadowEnrich.RoleArn
-AWS::IoTCoreDeviceAdvisor::SuiteDefinition SuiteDefinitionConfiguration.DevicePermissionRoleArn
+# UNAVAILABLE: prerequisite AWS::IoTFleetWise::SignalCatalog create: Service returned error code AccessDeniedException (Se...
 AWS::IoTFleetWise::Campaign DataDestinationConfigs[].MqttTopicConfig.ExecutionRoleArn DataDestinationConfigs[].TimestreamConfig.ExecutionRoleArn
+# UNAVAILABLE: TypeNotFoundException: The type AWS::IoTManagedIntegrations::ManagedThing cannot be found (DescribeType us-...
 AWS::IoTManagedIntegrations::ManagedThing Role
+# UNAVAILABLE: only role property is under the Kendra source (Kendra: no longer accepting new customers)
 AWS::IoTSiteWise::Dataset DatasetSource.SourceDetail.Kendra.RoleArn
+# UNAVAILABLE: Forbidden CreatePortal: AWS IoT SiteWise Monitor feature will no longer be open to new customers starting o...
 AWS::IoTSiteWise::Portal Alarms.AlarmRoleArn RoleArn
+# UNAVAILABLE: prerequisite AWS::IoTSiteWise::Workspace create fails: This feature is not supported yet (Service: IoTSiteW...
 AWS::IoTSiteWise::Task TaskConfiguration.ContainerTaskConfiguration.TaskExecutionRole
-AWS::IoTTwinMaker::SyncJob SyncRole
-AWS::IoTTwinMaker::Workspace Role
-AWS::IoTWireless::Destination RoleArn
-AWS::IoTWireless::FuotaTask FirmwareUpdateRole
-AWS::IoTWireless::TaskDefinition Update.UpdateDataRole
-AWS::IoTWireless::WirelessDeviceImportTask Sidewalk.Role
+# EXTERNAL: needs an MSK cluster (provisioned, >25 min, hourly billing) plus a custom connector plugin JAR; not attempted
 AWS::KafkaConnect::Connector ServiceExecutionRoleArn
+# UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
 AWS::Kendra::DataSource CustomDocumentEnrichmentConfiguration.RoleArn DataSourceConfiguration.WebCrawlerConfiguration.AuthenticationConfiguration.BasicAuthentication[].Credentials DataSourceConfiguration.WebCrawlerConfiguration.ProxyConfiguration.Credentials RoleArn
+# UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
 AWS::Kendra::Faq RoleArn
+# UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
 AWS::Kendra::Index RoleArn
+# UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
 AWS::Kendra::QuerySuggestionsBlockList RoleArn
+# UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
 AWS::Kendra::Thesaurus RoleArn
-AWS::Kinesis::Channel ServiceExecutionRoleARN
-AWS::KinesisAnalyticsV2::Application ServiceExecutionRole
+# EXTERNAL: ImportRoleArn imports a snapshot exported from a prior running Flink application; no such artifact availabl...
 AWS::KinesisAnalyticsV2::Snapshot ImportSourceConfiguration.ImportRoleArn
-AWS::LakeFormation::Resource RoleArn
+# TEMPLATE: BaseImageArn must be an AWS-managed VMI whose ARN is not discoverable (no CLI/list API): Failed to create M...
 AWS::Lambda::MicrovmImage BuildRoleArn
-AWS::Lambda::WebFunctionRevision ServiceConfig.ExecutionRoleArn
-AWS::Lex::Bot RoleArn
-AWS::Logs::Destination RoleArn
-AWS::Logs::Integration ResourceConfig.OpenSearchResourceConfig.DataSourceRoleArn
-AWS::Logs::ScheduledQuery DestinationConfiguration.S3Configuration.RoleArn ExecutionRoleArn
+# UNAVAILABLE: aws lookoutequipment list-datasets returns no response (endpoint unreachable, hung >2 min); also needs a tr...
 AWS::LookoutEquipment::InferenceScheduler RoleArn
+# UNAVAILABLE: AccessDeniedException calling CreateApplication ("Unable to determine service/operation name to be authoriz...
 AWS::M2::Application RoleArn
+# COST: requires an existing MSK cluster ClusterArn (SLOW + cost)
 AWS::MSK::Channel IcebergDestinationConfiguration.ServiceExecutionRoleArn S3DestinationConfiguration.ServiceExecutionRoleArn
+# COST: needs two MSK clusters (SLOW + cost)
 AWS::MSK::Replicator ServiceExecutionRoleArn
+# SLOW: MWAA env creation typically 25-35 min
 AWS::MWAA::Environment ExecutionRoleArn
-AWS::MWAAServerless::Workflow RoleArn
+# ACCOUNT-LEVEL: Macie session enables Macie account-wide (ServiceRole is the service-linked role; not a user-supplied role)
 AWS::Macie::Session ServiceRole
-AWS::MediaConnect::Flow Source.Decryption.RoleArn Source.RouterIntegrationTransitDecryption.EncryptionKeyConfiguration.SecretsManager.RoleArn VpcInterfaces[].RoleArn
-AWS::MediaConnect::FlowEntitlement Encryption.RoleArn
-AWS::MediaConnect::FlowOutput Encryption.RoleArn RouterIntegrationTransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn
-AWS::MediaConnect::FlowSource Decryption.RoleArn
+# TEMPLATE: the fresh role lacked the ec2 network-interface actions the refusal names; re-measure with them
 AWS::MediaConnect::FlowVpcInterface RoleArn
-AWS::MediaConnect::RouterInput Configuration.Failover.ProtocolConfigurations[].SrtCaller.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Failover.ProtocolConfigurations[].SrtListener.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.MediaConnectFlow.SourceTransitDecryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.MediaLiveChannel.SourceTransitDecryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.Merge.ProtocolConfigurations[].SrtCaller.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Merge.ProtocolConfigurations[].SrtListener.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Standard.ProtocolConfiguration.SrtCaller.DecryptionConfiguration.EncryptionKey.RoleArn Configuration.Standard.ProtocolConfiguration.SrtListener.DecryptionConfiguration.EncryptionKey.RoleArn TransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn
-AWS::MediaConnect::RouterOutput Configuration.MediaConnectFlow.DestinationTransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.MediaLiveInput.DestinationTransitEncryption.EncryptionKeyConfiguration.SecretsManager.RoleArn Configuration.Standard.ProtocolConfiguration.SrtCaller.EncryptionConfiguration.EncryptionKey.RoleArn Configuration.Standard.ProtocolConfiguration.SrtListener.EncryptionConfiguration.EncryptionKey.RoleArn
-AWS::MediaLive::Cluster InstanceRoleArn
-AWS::MediaLive::Input RoleArn
-AWS::MediaLive::Node Role
+# TEMPLATE: CREATE failed for A: Error occurred during operation (AWS::MediaPackage::Asset) also with a ~45s-old probe...
 AWS::MediaPackage::Asset SourceRoleArn
-AWS::MediaPackage::OriginEndpoint Authorization.SecretsRoleArn CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn
-AWS::MediaPackage::PackagingConfiguration CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn
-AWS::MediaPackage::PackagingGroup Authorization.SecretsRoleArn
-AWS::MediaPackageV2::OriginEndpoint Segment.Encryption.SpekeKeyProvider.RoleArn
-AWS::MediaPackageV2::OriginEndpointPolicy CdnAuthConfiguration.SecretsRoleArn
-AWS::Neptune::DBCluster AssociatedRoles[].RoleArn
-AWS::NeptuneGraph::Graph ImportTask.RoleArn
+# UNAVAILABLE: cloudformation describe-type: TypeNotFoundException (service discontinued)
 AWS::NimbleStudio::Studio AdminRoleArn UserRoleArn
+# COST: Oracle Exadata infrastructure prerequisite, far above $2
 AWS::ODB::CloudAutonomousVmCluster IamRoles[].IamRoleArn
+# COST: Oracle Exadata infrastructure prerequisite, far above $2
 AWS::ODB::CloudVmCluster IamRoles[].IamRoleArn
-AWS::OSIS::Pipeline PipelineRoleArn
+# EXTERNAL: ConnectorConfiguration Provider is AZURE only (needs Azure tenant)
 AWS::ObservabilityAdmin::Connector RoleArn
+# ACCOUNT-LEVEL: per-account/region singleton enabling telemetry forwarding
 AWS::ObservabilityAdmin::DatasetIntegration RoleArn
+# ACCOUNT-LEVEL: needs AWS Organizations management/delegated admin account
 AWS::ObservabilityAdmin::OrganizationCentralizationRule Rule.Destination.DestinationLogsConfiguration.TagPropagationConfiguration.DestinationRoleArn
-AWS::ObservabilityAdmin::S3TableIntegration RoleArn
-AWS::OpenSearch::DataSource DataSourceType.S3GlueDataCatalog.RoleArn
+# EXTERNAL: IamIdentityCenterOptions needs an IAM Identity Center instance (account-level, none provisioned)
 AWS::OpenSearchService::Application IamIdentityCenterOptions.IamRoleForIdentityCenterApplicationArn
-AWS::OpenSearchService::Domain AdvancedSecurityOptions.SAMLOptions.MasterBackendRole CognitoOptions.RoleArn
+# COST: needs two OpenSearch domains (SLOW, 2x domain cost) plus cross-domain setup; PeerRole/Role are read-only ou...
 AWS::OpenSearchService::ReplicationPeer PeerRole Role
+# TEMPLATE: not attempted: needs PCS cluster + launch template + PCS AMI (SLOW prerequisites), not completed within lan...
+AWS::PCS::ComputeNodeGroup IamInstanceProfileArn
+# EXTERNAL: needs a physical Panorama appliance + packaged application manifest
 AWS::Panorama::ApplicationInstance RuntimeRoleArn
-AWS::Personalize::Dataset DatasetImportJob.RoleArn
-AWS::Personalize::DatasetGroup RoleArn
-AWS::Personalize::MetricAttribution MetricsOutputConfig.RoleArn
-AWS::Pipes::Pipe RoleArn TargetParameters.EcsTaskParameters.Overrides.ExecutionRoleArn TargetParameters.EcsTaskParameters.Overrides.TaskRoleArn
+# TEMPLATE: AccessDeniedException (Service: Proton, 400) with fresh AND 60s-old roles x2 (needs a real management-accou...
 AWS::Proton::EnvironmentAccountConnection CodebuildRoleArn ComponentRoleArn RoleArn
-AWS::QBusiness::Application RoleArn
-AWS::QBusiness::DataSource DocumentEnrichmentConfiguration.PostExtractionHookConfiguration.RoleArn DocumentEnrichmentConfiguration.PreExtractionHookConfiguration.RoleArn RoleArn
-AWS::QBusiness::Plugin AuthConfiguration.BasicAuthConfiguration.RoleArn AuthConfiguration.OAuth2ClientCredentialConfiguration.RoleArn
-AWS::QBusiness::Retriever RoleArn
-AWS::QBusiness::WebExperience IdentityProviderConfiguration.OpenIDConnectConfiguration.SecretsRole RoleArn
+# UNAVAILABLE: AWS::QLDB::Ledger NON_PROVISIONABLE (QLDB discontinued), no ledger possible
 AWS::QLDB::Stream RoleArn
+# ACCOUNT-LEVEL: no QuickSight account subscription (describe-account-subscription: "The account does not exist"); subscribi...
 AWS::QuickSight::ActionConnector AuthenticationConfig.AuthenticationMetadata.IamConnectionMetadata.RoleArn
-AWS::QuickSight::Analysis Definition.ColumnConfigurations[].Role Definition.Sheets[].Visuals[].PivotTableVisual.ConditionalFormatting.ConditionalFormattingOptions[].Cell.Scope.Role
-AWS::QuickSight::Dashboard Definition.ColumnConfigurations[].Role Definition.Sheets[].Visuals[].PivotTableVisual.ConditionalFormatting.ConditionalFormattingOptions[].Cell.Scope.Role
+# ACCOUNT-LEVEL: no QuickSight account subscription (describe-account-subscription: "The account does not exist"); subscribi...
 AWS::QuickSight::DataSource AlternateDataSourceParameters[].AthenaParameters.ConsumerAccountRoleArn AlternateDataSourceParameters[].AthenaParameters.RoleArn AlternateDataSourceParameters[].RedshiftParameters.IAMParameters.RoleArn AlternateDataSourceParameters[].S3Parameters.RoleArn AlternateDataSourceParameters[].SnowflakeParameters.DatabaseAccessControlRole AlternateDataSourceParameters[].StarburstParameters.DatabaseAccessControlRole Credentials.CredentialPair.AlternateDataSourceParameters[].AthenaParameters.ConsumerAccountRoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].AthenaParameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].RedshiftParameters.IAMParameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].S3Parameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].SnowflakeParameters.DatabaseAccessControlRole Credentials.CredentialPair.AlternateDataSourceParameters[].StarburstParameters.DatabaseAccessControlRole DataSourceParameters.AthenaParameters.ConsumerAccountRoleArn DataSourceParameters.AthenaParameters.RoleArn DataSourceParameters.RedshiftParameters.IAMParameters.RoleArn DataSourceParameters.S3Parameters.RoleArn DataSourceParameters.SnowflakeParameters.DatabaseAccessControlRole DataSourceParameters.StarburstParameters.DatabaseAccessControlRole
-AWS::QuickSight::Template Definition.ColumnConfigurations[].Role Definition.DataSetConfigurations[].DataSetSchema.ColumnSchemaList[].GeographicRole Definition.Sheets[].Visuals[].PivotTableVisual.ConditionalFormatting.ConditionalFormattingOptions[].Cell.Scope.Role Definition.TopicConfigurations[].DataSetSchema.ColumnSchemaList[].GeographicRole Version.DataSetConfigurations[].DataSetSchema.ColumnSchemaList[].GeographicRole
-AWS::QuickSight::Topic DataSets[].CalculatedFields[].ColumnDataRole DataSets[].Columns[].ColumnDataRole DataSets[].NamedEntities[].Definition[].PropertyRole
+# ACCOUNT-LEVEL: no QuickSight account subscription (describe-account-subscription: "The account does not exist"); subscribi...
 AWS::QuickSight::VPCConnection RoleArn
-AWS::RDS::DBCluster AssociatedRoles[].RoleArn MonitoringRoleArn
-AWS::RDS::DBProxy RoleArn
-AWS::RDS::DBProxyEndpoint TargetRole
+# EXTERNAL: "Domain name 'l8059m7.example.com' for managed endpoint not allowlisted." (earlier: "Missing domain name.")
 AWS::RTBFabric::ResponderGateway ManagedEndpointConfiguration.AutoScalingGroupsConfiguration.RoleArn ManagedEndpointConfiguration.EksEndpointsConfiguration.RoleArn
-AWS::RUM::AppMonitor AppMonitorConfiguration.GuestRoleArn AppMonitorConfiguration.MetricDestinations[].IamRoleArn
-AWS::Redshift::Cluster IamRoles[]
+# EXTERNAL: no IAM Identity Center instance in account (sso-admin list-instances empty)
 AWS::Redshift::RedshiftIdcApplication IamRoleArn
-AWS::Redshift::ScheduledAction IamRole
-AWS::RedshiftServerless::Namespace DefaultIamRoleArn IamRoles[] Namespace.DefaultIamRoleArn Namespace.IamRoles[]
+# UNAVAILABLE: CC: "Unknown error"; CLI create/list-stream-processors AccessDeniedException for this principal (old role too)
 AWS::Rekognition::StreamProcessor RoleArn
-AWS::ResilienceHub::App PermissionModel.CrossAccountRoleArns[]
+# EXTERNAL: CrossAccountRoleArns needs a role from ANOTHER account: "Cannot provide cross account role from primary acc...
 AWS::ResilienceHubV2::Service PermissionModel.CrossAccountRoleArns[].CrossAccountRoleArn
+# UNAVAILABLE: needs an application group; AppRegistry Application create refused: "AWS Service Catalog AppRegistry is in...
 AWS::ResourceGroups::TagSyncTask RoleArn
-AWS::RolesAnywhere::Profile RoleArns[]
+# ACCOUNT-LEVEL: needs the per-region AccessGrantsInstance singleton (none exists in account)
 AWS::S3::AccessGrantsLocation IamRoleArn
-AWS::S3::Bucket MetadataConfiguration.AnnotationTableConfiguration.Role ReplicationConfiguration.Role
-AWS::S3Files::FileSystem RoleArn
-AWS::S3Tables::TableBucket ReplicationConfiguration.Role
-AWS::SES::ConfigurationSetEventDestination EventDestination.KinesisFirehoseDestination.IAMRoleARN
-AWS::SES::MailManagerRuleSet Rules[].Actions[].Bounce.RoleArn Rules[].Actions[].DeliverToMailbox.RoleArn Rules[].Actions[].DeliverToQBusiness.RoleArn Rules[].Actions[].InvokeLambda.RoleArn Rules[].Actions[].PublishToSns.RoleArn Rules[].Actions[].Send.RoleArn Rules[].Actions[].WriteToS3.RoleArn
-AWS::SES::ReceiptRule Rule.Actions[].ConnectAction.IAMRoleARN Rule.Actions[].S3Action.IamRoleArn
-AWS::SMSVOICE::ConfigurationSet EventDestinations[].CloudWatchLogsDestination.IamRoleArn EventDestinations[].KinesisFirehoseDestination.IamRoleArn
+# EXTERNAL: real phone number procurement (TwoWay.ChannelRole), monthly fee
 AWS::SMSVOICE::PhoneNumber TwoWay.ChannelRole
+# EXTERNAL: needs an origination identity (phone number) to create a pool
 AWS::SMSVOICE::Pool TwoWay.ChannelRole
+# EXTERNAL: RCS agent registration with carrier/partner
 AWS::SMSVOICE::RcsAgent TwoWayChannelRole TwoWayMediaS3Role
-AWS::SNS::Subscription SubscriptionRoleArn
-AWS::SSM::Association AssociationDispatchAssumeRole
+# EXTERNAL: requires ConfigConnectorArn (AWS Config connector to an external cloud provider)
 AWS::SSM::CloudConnector RoleArn
+# ACCOUNT-LEVEL: account/region singleton setting
 AWS::SSM::DefaultHostManagementConfiguration CustomerManagedRoleArn RoleArn
-AWS::SSM::MaintenanceWindowTask ServiceRoleArn TaskInvocationParameters.MaintenanceWindowRunCommandParameters.ServiceRoleArn
+# ACCOUNT-LEVEL: requires an SSM Incident Manager ReplicationSet (account singleton, none exists)
 AWS::SSMIncidents::ResponsePlan Actions[].SsmAutomation.RoleArn
+# TEMPLATE: 3 attempts; role was used (stack set deployed) but ChangeCalendarDocument SSM doc rejected iCalendar "Inval...
 AWS::SSMQuickSetup::ConfigurationManager ConfigurationDefinitions[].LocalDeploymentAdministrationRoleArn
+# COST: HyperPod cluster needs GPU/ml.* instance groups with lifecycle scripts and quota; not attempted
 AWS::SageMaker::Cluster ClusterRole InstanceGroups[].ExecutionRole RestrictedInstanceGroups[].ExecutionRole
+# UNAVAILABLE: Invalid request provided: This operation is in maintenance mode and is not available to new customers. Exis...
 AWS::SageMaker::DataQualityJobDefinition RoleArn
+# UNAVAILABLE: CreateDeviceFleet always returns ThrottlingException "Rate exceeded" (also via direct aws cli; Edge Manager...
 AWS::SageMaker::DeviceFleet RoleArn
-AWS::SageMaker::Domain DefaultSpaceSettings.ExecutionRole DefaultUserSettings.ExecutionRole DomainSettings.RStudioServerProDomainSettings.DomainExecutionRoleArn
-AWS::SageMaker::EndpointConfig ExecutionRoleArn
-AWS::SageMaker::FeatureGroup RoleArn
-AWS::SageMaker::Image ImageRoleArn
+# TEMPLATE: needs a live InService endpoint (model artifacts + ~10 min + hourly instance); not attempted
 AWS::SageMaker::InferenceExperiment RoleArn
-AWS::SageMaker::MlflowApp RoleArn
-AWS::SageMaker::MlflowTrackingServer RoleArn
-AWS::SageMaker::Model ExecutionRoleArn
+# UNAVAILABLE: same maintenance-mode message
 AWS::SageMaker::ModelBiasJobDefinition RoleArn
+# UNAVAILABLE: same maintenance-mode message
 AWS::SageMaker::ModelExplainabilityJobDefinition RoleArn
-AWS::SageMaker::ModelPackage ValidationSpecification.ValidationRole
+# UNAVAILABLE: same maintenance-mode message
 AWS::SageMaker::ModelQualityJobDefinition RoleArn
+# TEMPLATE: CC create fails with opaque "Error occurred during operation CREATE" even with an old role (needs a real In...
 AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig.MonitoringJobDefinition.RoleArn
-AWS::SageMaker::NotebookInstance RoleArn
+# EXTERNAL: partner (Marketplace) application subscription/license
 AWS::SageMaker::PartnerApp ExecutionRoleArn
-AWS::SageMaker::Pipeline RoleArn
-AWS::SageMaker::ProcessingJob ProcessingInputs[].DatasetDefinition.RedshiftDatasetDefinition.ClusterRoleArn RoleArn
-AWS::SageMaker::Project TemplateProviderDetails[].CfnTemplateProviderDetail.RoleARN
-AWS::SageMaker::UserProfile UserSettings.ExecutionRole UserSettings.JupyterLabAppSettings.EmrSettings.AssumableRoleArns[] UserSettings.JupyterLabAppSettings.EmrSettings.ExecutionRoleArns[]
-AWS::Scheduler::Schedule Target.RoleArn
+# TEMPLATE: "To use the HostedRotationLambda property, you must use the AWS::SecretsManager transform" (cdkd has no tra...
 AWS::SecretsManager::RotationSchedule ExternalSecretRotationRoleArn HostedRotationLambda.RoleArn
-AWS::SecurityAgent::AgentSpace AwsResources.IamRoles[]
-AWS::SecurityAgent::Application RoleArn
+# EXTERNAL: "The endpoint domain isn't registered as a target domain in this account. Register the domain and complete...
 AWS::SecurityAgent::Pentest ServiceRole
+# ACCOUNT-LEVEL: enables Security Lake account-wide
 AWS::SecurityLake::DataLake MetaStoreManagerRoleArn ReplicationConfiguration.RoleArn
+# ACCOUNT-LEVEL: requires the Security Lake data lake (account enablement)
 AWS::SecurityLake::Subscriber SubscriberRoleArn
+# ACCOUNT-LEVEL: requires Security Lake data lake + subscriber
 AWS::SecurityLake::SubscriberNotification NotificationConfiguration.HttpsNotificationConfiguration.TargetRoleArn
-AWS::ServiceCatalog::LaunchRoleConstraint RoleArn
-AWS::ServiceCatalog::StackSetConstraint AdminRole ExecutionRole
+# ACCOUNT-LEVEL: account-wide DRT access grant (needs Shield Advanced subscription)
 AWS::Shield::DRTAccess RoleArn
+# UNAVAILABLE: IAM refuses principal simspaceweaver.amazonaws.com ("Invalid principal in policy") -- service unavailable (...
 AWS::SimSpaceWeaver::Simulation RoleArn
+# EXTERNAL: requires an activated gateway (EC2/VM appliance activation key)
 AWS::StorageGateway::NFSFileShare Role
+# EXTERNAL: requires an activated gateway (+ AD/guest auth)
 AWS::StorageGateway::SMBFileShare Role
+# EXTERNAL: requires an authorized Slack workspace and channel
 AWS::SupportApp::SlackChannelConfiguration ChannelRoleArn
-AWS::Synthetics::Canary ExecutionRoleArn
+# UNAVAILABLE: Only existing Timestream for LiveAnalytics customers can access the service (403 AccessDeniedException on T...
 AWS::Timestream::ScheduledQuery SQScheduledQueryExecutionRoleArn ScheduledQueryExecutionRoleArn
-AWS::Transcribe::CallAnalyticsCategory Rules[].InterruptionFilter.ParticipantRole Rules[].SentimentFilter.ParticipantRole Rules[].TranscriptFilter.ParticipantRole
-AWS::Transcribe::Vocabulary DataAccessRoleArn
-AWS::Transcribe::VocabularyFilter DataAccessRoleArn
-AWS::Transfer::Agreement AccessRole
-AWS::Transfer::Connector AccessRole LoggingRole
-AWS::Transfer::Server IdentityProviderDetails.InvocationRole LoggingRole WorkflowDetails.OnPartialUpload[].ExecutionRole WorkflowDetails.OnUpload[].ExecutionRole
-AWS::Transfer::User Role
+# EXTERNAL: requires an IAM Identity Center instance (none in account)
 AWS::Transfer::WebApp IdentityProviderDetails.Role
+# UNAVAILABLE: This feature is not available with this account current support plan. A Business+, Enterprise, or Unified O...
 AWS::WellArchitected::AgentProfile AggregationConfiguration[].AccessRoleArn ExecutionRoleArn
+# EXTERNAL: requires an external Bedrock knowledge base
 AWS::Wisdom::AssistantAssociation Association.ExternalBedrockKnowledgeBaseConfig.AccessRoleArn
+# EXTERNAL: requires a registered directory (AD/Simple AD, hourly cost)
 AWS::WorkSpaces::Directory WorkspaceCreationProperties.InstanceIamRoleArn
+# ACCOUNT-LEVEL: Service-linked role is required to perform this operation (needs account SLR; not created)
+AWS::WorkspacesInstances::WorkspaceInstance ManagedInstance.IamInstanceProfile.Arn ManagedInstance.IamInstanceProfile.Name

@@ -16,6 +16,11 @@
  * - Only array-versus-object is refused. A scalar where an object or list is
  *   wanted (or the reverse) is not refused here: a legacy `Json` property
  *   takes a string, so the check is kept to array-versus-object.
+ * - The table covers the 154 schema-fixture types (#4357) and, since #8099,
+ *   every other registry type on which a CREATE change set (never executed)
+ *   was MEASURED to refuse the wrong kind (`CFN_REFUSED_PROPERTY_SHAPES`):
+ *   CloudFormation does not validate every type early, e.g. `AWS::Lex::Bot`
+ *   accepted a change set with an object where its schema wants a list.
  * - The table lists a path only where the schema admits EXACTLY one of the two
  *   kinds (`scripts/refresh-cfn-schemas.mjs`'s `extractPropertyShapes` holds the
  *   rules), so a type list, a combinator whose arms disagree, a legacy type
@@ -36,7 +41,8 @@
  * Map lookup. No AWS call.
  */
 import { displayIdent } from '../utils/display-safe.js';
-import { PROPERTY_SHAPES } from './property-shape.generated.js';
+import { CFN_REFUSED_PROPERTY_SHAPES, PROPERTY_SHAPES } from './property-shape.generated.js';
+import { decodePathTrie } from './path-trie.js';
 
 /** The kind a path requires, and what the schema says sits below it. */
 export interface ShapeNode {
@@ -82,9 +88,16 @@ export function buildShapeTree(rows: Readonly<Record<string, 'array' | 'object'>
 function treeFor(resourceType: string): ShapeNode | undefined {
   const cached = treeCache.get(resourceType);
   if (cached) return cached;
-  const rows = PROPERTY_SHAPES.get(resourceType);
-  if (rows === undefined) return undefined;
-  const tree = buildShapeTree(JSON.parse(rows) as Record<string, 'array' | 'object'>);
+  // A schema-fixture type keeps its table (#4357); any other registry type is
+  // checked only where a CREATE change set refused the wrong kind (#8099).
+  const fixture = PROPERTY_SHAPES.get(resourceType);
+  const measured = CFN_REFUSED_PROPERTY_SHAPES.get(resourceType);
+  let rows: Record<string, 'array' | 'object'>;
+  if (fixture !== undefined) rows = JSON.parse(fixture) as Record<string, 'array' | 'object'>;
+  else if (measured !== undefined) {
+    rows = Object.fromEntries(decodePathTrie<'array' | 'object'>(measured));
+  } else return undefined;
+  const tree = buildShapeTree(rows);
   treeCache.set(resourceType, tree);
   return tree;
 }

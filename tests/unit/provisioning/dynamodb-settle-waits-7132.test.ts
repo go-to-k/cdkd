@@ -89,6 +89,21 @@ describe('waitForContributorInsightsSettled (#7132)', () => {
     expect(send).toHaveBeenCalledTimes(SETTLE_STALE_READ_GRACE_POLLS + 1);
   });
 
+  it('names the FailureException code when AWS gives no description (go-to-k/cdkd#8094)', async () => {
+    insights('ENABLING', ...Array(SETTLE_STALE_READ_GRACE_POLLS).fill({ status: 'FAILED', desc: '' }));
+    const err = await waitForContributorInsightsSettled(
+      client,
+      't',
+      undefined,
+      'ENABLE',
+      'table t',
+      opts
+    ).catch((e: unknown) => e as Error);
+    expect((err as Error).message).toMatch(
+      /failed \(status FAILED, expected ENABLED\)\. code:AccessDenied \(AWS returned no message\)\.$/
+    );
+  });
+
   it('after a call that answered ENABLING, a first ENABLED read (a Mode change on an enabled table) is not the result', async () => {
     insights('ENABLED', 'ENABLING', 'ENABLED');
     await waitForContributorInsightsSettled(client, 't', undefined, 'ENABLE', 'table t', {

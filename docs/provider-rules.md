@@ -2100,9 +2100,12 @@ Checklist when writing or reviewing an `update()`:
   the shape the way CFn does? For a PRESENT block missing a required member,
   the answer is the pre-flight in `src/provisioning/nested-required.ts`, which
   reads the fixtures' per-PATH `nestedRequired` section (inline nested objects
-  included) and refuses only for its measured `CFN_ENFORCED_TYPES`, or the
+  included) and refuses for its measured `CFN_ENFORCED_TYPES`, or the
   single measured paths of `CFN_ENFORCED_PATHS` where CloudFormation enforces
-  some paths of a type and not others (issue #7908). A struct the schema
+  some paths of a type and not others (issue #7908); and, for every registry
+  type, the members a CREATE change set named as missing per path
+  (`CFN_REFUSED_NESTED_REQUIRED`, from `tests/fixtures/cfn-registry-nested-required.json`
+  and `tests/fixtures/cfn-nested-required-measured.json`, issue #8099). A struct the schema
   reaches only through a combinator arm, or under a definition no property
   reaches, is captured into the `combinatorNestedRequired` /
   `orphanNestedRequired` sections and refused only at the paths measured in
@@ -2116,12 +2119,17 @@ Checklist when writing or reviewing an `update()`:
   to refuse (`tests/fixtures/cfn-top-level-required-measured.json`), plus the
   whole list of the types measured to refuse at execution
   (`EXECUTION_ENFORCED_TOP_LEVEL_TYPES`); a top-level key the type does NOT have, by
-  `src/provisioning/undeclared-properties.ts` (issue #7573), which confirms
-  each hit against the live `DescribeType` schema before refusing; a NESTED
+  `src/provisioning/undeclared-properties.ts` (issue #7573), from every
+  registry type's property list, for the hand-measured
+  `CFN_ENFORCED_UNDECLARED_TYPES` and the types a CREATE change set measured
+  refusing one (`CFN_REFUSED_UNDECLARED_TYPES`, issue #8099), confirming each
+  hit against the live `DescribeType` schema before refusing; a NESTED
   member a closed schema object (fixed member list, never a map or free-form
   object) does not have, by `src/provisioning/nested-undeclared-properties.ts`
-  (issue #7944), from each fixture's `closedObjectMembers` section, for its
-  measured `CFN_ENFORCED_NESTED_UNDECLARED_TYPES`, confirmed the same way. A provider
+  (issue #7944), from each fixture's `closedObjectMembers` section for its
+  measured `CFN_ENFORCED_NESTED_UNDECLARED_TYPES`, and for every registry type
+  at the closed paths a change set measured refusing one
+  (`CFN_REFUSED_CLOSED_OBJECT_MEMBERS`, issue #8099), confirmed the same way. A provider
   writing a property the schema lacks fails `undeclared-properties.test.ts`
   until CloudFormation's verdict on it is measured.
   Answering the second question no longer needs a live `describe-type`: since
