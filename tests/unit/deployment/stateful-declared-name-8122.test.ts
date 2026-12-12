@@ -313,6 +313,16 @@ describe('keptDeclaredName', () => {
     expect(rds('mydb', 'otherdb')).toBeUndefined();
   });
 
+  it('a name change carrying no values reads as moved', () => {
+    expect(
+      keptDeclaredName(
+        { desiredProperties: { BucketName: 'b' }, propertyChanges: [{ path: 'BucketName' } as PropertyChange] },
+        'AWS::S3::Bucket',
+        'AWS::S3::Bucket'
+      )
+    ).toBeUndefined();
+  });
+
   it('a Type change keeps no name (two name spaces)', () => {
     expect(
       keptDeclaredName(change({ BucketName: 'b' }), 'AWS::S3Express::DirectoryBucket', 'AWS::S3::Bucket')

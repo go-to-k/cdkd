@@ -149,12 +149,17 @@ export function keptDeclaredName(
     (fold && typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase());
   // A path moves when the property holding it changed and the value at the
   // path differs (a nested name beside another member's change stays put).
+  // A change to a top-level name moves it unless both sides read as one name
+  // (one carrying no values reads as moved, the plain advice).
   const moved = (path: readonly string[]): boolean =>
-    (change.propertyChanges ?? []).some(
-      (pc) =>
-        pc.path === path[0] &&
-        !same(valueAt(pc.oldValue, path.slice(1)), valueAt(pc.newValue, path.slice(1)))
-    );
+    (change.propertyChanges ?? []).some((pc) => {
+      if (pc.path !== path[0]) return false;
+      const before = valueAt(pc.oldValue, path.slice(1));
+      const after = valueAt(pc.newValue, path.slice(1));
+      return path.length === 1
+        ? before === undefined || !same(before, after)
+        : !same(before, after);
+    });
   const names = declaredNamesFor(resourceType);
   // Any declared name moving gives the replacement a new name.
   if (names.some((n) => moved(n.name))) return undefined;
