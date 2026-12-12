@@ -151,6 +151,95 @@ pl sessB "$wt/f.ipynb" none | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "
 pl sessB "$wt/f.ipynb" none "$main" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "neither key, cwd = the main tree => judged against the cwd, passes"
 printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
 
+echo "== Codex apply_patch: every patched path is judged =="
+# Codex sends ONE `apply_patch` call with no `file_path`; its paths live in the
+# patch text (`.tool_input.command`). The cwd is the MAIN tree in each case, so
+# a hook that ignored the patch and fell back to the cwd would pass them all.
+plcx(){ # <session> <cwd> <path>...
+  python3 -c "
+import json,sys
+s,cwd=sys.argv[1],sys.argv[2]
+body=''.join('*** Update File: %s\n@@\n-a\n+b\n' % p for p in sys.argv[3:])
+print(json.dumps({'session_id':s,'turn_id':'t1','tool_name':'apply_patch','cwd':cwd,
+  'tool_input':{'command':'*** Begin Patch\n'+body+'*** End Patch\n'}}))" "$@"; }
+printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
+plcx sessB "$main" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" 2>"$tmp/err"; chk $? 2 "foreign apply_patch on a worktree file (absolute path) BLOCKED"
+grep -q "sessA" "$tmp/err" && ok "apply_patch refusal names the owner" || no "apply_patch refusal did not name the owner"
+plcx sessB "$main" "f.txt" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "multi-file patch: a LATER path in a claimed worktree still blocks"
+plcx sessB "$wt" "../main/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "relative path resolves against the payload cwd (main tree => pass, though the cwd is the worktree)"
+plcx sessA "$main" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "the owner's apply_patch passes"
+rm -f "$WGD/session-owner"
+plcx sessB "$wt" "f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "apply_patch on an unclaimed worktree claims it"
+grep -q sessB "$WGD/session-owner" 2>/dev/null && ok "apply_patch claim recorded" || no "apply_patch claimed nothing"
+printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
+
+# Codex's lenient patch parser also accepts indented headers, CRLF line ends and
+# a heredoc-wrapped patch; each spelling must still name the path to judge.
+plvar(){ # <variant> <session> <cwd> <path>
+  python3 -c "
+import json,sys
+v,s,cwd,p=sys.argv[1:5]
+core='*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch\n' % p
+text={'indent':core.replace('*** Update','   *** Update'),
+      'crlf':core.replace('\n','\r\n'),
+      'heredoc':\"apply_patch <<'EOF'\n\"+core+'EOF\n',
+      'dotdot':core.replace(p, p.replace('/f.txt','/sub/../f.txt'))}[v]
+print(json.dumps({'session_id':s,'turn_id':'t1','tool_name':'apply_patch','cwd':cwd,'tool_input':{'command':text}}))" "$@"; }
+for v in indent crlf heredoc dotdot; do
+  plvar "$v" sessB "$main" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "apply_patch spelling '$v' is still judged (foreign session BLOCKED)"
+done
+
+echo "== a refused patch claims nothing =="
+# Two worktrees: wt2 unclaimed, wt owned by sessA. A patch touching wt2 FIRST
+# and wt second is refused; it must not have claimed wt2 on the way.
+wt2="$tmp/wt2"
+git -C "$main" worktree add -q "$wt2" -b feat/y >/dev/null 2>&1
+WGD2=$(git -C "$wt2" rev-parse --absolute-git-dir)
+rm -f "$WGD2/session-owner"
+plcx sessB "$main" "$wt2/f.txt" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" 2>"$tmp/err"; chk $? 2 "patch reaching a claimed worktree is refused"
+grep -q "sessA" "$tmp/err" && ok "the refusal message is printed" || no "refusal message missing"
+[ -f "$WGD2/session-owner" ] && no "refused patch claimed the other worktree" || ok "refused patch claimed nothing"
+printf 'sessOLD 2020-01-01T00:00:00Z\n' > "$WGD2/session-owner"
+plcx sessB "$main" "$wt2/f.txt" "$wt/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1
+grep -q sessOLD "$WGD2/session-owner" && ok "refused patch took over no stale claim" || no "refused patch took over a stale claim"
+rm -f "$WGD2/session-owner"
+plcx sessB "$main" "$wt2/f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "an allowed patch passes"
+grep -q sessB "$WGD2/session-owner" 2>/dev/null && ok "an allowed patch claims" || no "an allowed patch claimed nothing"
+
+echo "== cross-review cases (new dirs, quoted patches, symlinks, many files) =="
+printf 'sessA %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WGD/session-owner"
+pl sessB "$wt/new-dir/deeper/a.ts" file_path "$main" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "Write into a NEW directory of a claimed worktree is judged (nearest existing ancestor)"
+plcx sessB "$main" "$wt/new-dir/a.ts" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "apply_patch into a new directory of a claimed worktree BLOCKED"
+python3 -c "
+import json,sys
+print(json.dumps({'session_id':'sessB','tool_name':'apply_patch','cwd':sys.argv[1],'tool_input':{'command':
+  '*** Begin Patch\n*** Update File: f.txt\n@@\n *** Update File: %s/f.txt\n-a\n+b\n*** End Patch\n' % sys.argv[2]}}))" "$main" "$wt" \
+  | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 0 "a hunk CONTEXT line quoting a header names no target"
+ln -s "$wt/sub" "$main/link-into-wt"; mkdir -p "$wt/sub"
+plcx sessB "$main" "link-into-wt/../f.txt" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "symlink then '..' is judged where the write lands (the claimed worktree)"
+rm -f "$main/link-into-wt"
+# A link INSIDE the claimed worktree pointing at the main tree: Delete removes
+# the link itself (in the worktree), so the worktree is judged too.
+ln -s "$main/f.txt" "$wt/link-to-main"
+python3 -c "
+import json,sys
+print(json.dumps({'session_id':'sessB','tool_name':'apply_patch','cwd':sys.argv[1],'tool_input':{'command':
+  '*** Begin Patch\n*** Delete File: %s/link-to-main\n*** End Patch\n' % sys.argv[2]}}))" "$main" "$wt" \
+  | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "deleting a symlink in a claimed worktree is judged where the LINK lives"
+rm -f "$wt/link-to-main"
+# Claude Code's Edit of a symlink writes its TARGET: a link in the main tree
+# pointing into the claimed worktree is judged there.
+ln -s "$wt/f.txt" "$main/link-to-wt"
+pl sessB "$main/link-to-wt" file_path "$main" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "Claude Edit through a symlink into a claimed worktree BLOCKED"
+rm -f "$main/link-to-wt"
+many=$(i=0; while [ $i -lt 300 ]; do printf '%s ' "$wt/d$((i % 3))/f$i.txt"; i=$((i+1)); done)
+start=$(date +%s)
+# shellcheck disable=SC2086
+plcx sessA "$main" $many | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; rc=$?
+elapsed=$(( $(date +%s) - start ))
+chk "$rc" 0 "the owner's 300-file patch passes (both passes run)"
+[ "$elapsed" -lt 8 ] && ok "a 300-file patch is judged in ${elapsed}s (< 8s, timeout 10s)" || no "a 300-file patch took ${elapsed}s"
+
 echo "== explicit bypass =="
 CDKD_SKIP_WORKTREE_OWNER_GATE=1 bash -c "printf '%s' '$(pl sessB "$wt/f.txt")' | '$HOOK_RUNNER' '$HOOK'" >/dev/null 2>&1
 chk $? 0 "CDKD_SKIP_WORKTREE_OWNER_GATE=1 bypasses"

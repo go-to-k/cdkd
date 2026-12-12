@@ -6,6 +6,10 @@ argument-hint: "<test-name|all> [--synth-only] [--no-destroy]"
 
 # Integration Test Runner
 
+**Under Codex**: `AskUserQuestion` is Codex's `request_user_input` tool where
+offered, else numbered options ending the turn, then wait for the answer; run
+the integ as a long-running exec session and poll it.
+
 Run integration tests against a real AWS account: deploy actual resources,
 verify, clean up.
 
@@ -433,7 +437,7 @@ Which fixture to run is a coverage judgement, not a marker lookup.
 - **A fixture that discards the CLI's stderr cannot report its own failure.**
   `RESULT=$(${CDKD} ... 2>/dev/null | tail -1)` under `set -euo pipefail` prints
   the arm header and exits 1 with NO error text. The shape is banned
-  ([../../rules/abort-capture.md](../../rules/abort-capture.md)); a failing
+  ([../../rules/abort-capture.md](../../../.claude/rules/abort-capture.md)); a failing
   fenced invoke prints `[verify] command exited N` plus the stderr tail, so a log
   ending at a bare arm header is an unfenced fixture — re-run that command with
   stderr attached BEFORE concluding anything.

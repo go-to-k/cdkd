@@ -26,12 +26,14 @@ on:
       # running this workflow; the breakage only surfaced on the next
       # unrelated hooks PR, 2026-08-29.
       - '.claude/settings.json'
+      - '.codex/hooks.json'
       - '.github/workflows/hooks.yml'
   pull_request:
     branches: [main]
     paths:
       - '.claude/hooks/**'
       - '.claude/settings.json'
+      - '.codex/hooks.json'
       - '.github/workflows/hooks.yml'
 
 # Deny by default, then grant per job — see the same block in `ci.yml`. These

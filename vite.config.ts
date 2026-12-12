@@ -521,6 +521,12 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/normalize-integ-ledger.ts',
         cache: false,
       },
+      // `.codex/agents/*.toml` from the canonical `.claude/agents/*.md`; drift fails
+      // tests/unit/scripts/codex-parity.test.ts.
+      'gen:codex-agents': {
+        command: 'node --experimental-strip-types scripts/gen-codex-agents.ts',
+        cache: false,
+      },
       'gen:unsupported-types': {
         command: 'node --experimental-strip-types scripts/gen-unsupported-types.ts',
         cache: false,
