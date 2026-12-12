@@ -80,6 +80,11 @@ import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-igno
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
+import {
+  absentDeclaredKeyResendLine,
+  absentDeclaredKeyResender,
+  revertAbsentRemovalWarnings,
+} from './update-absent-declared-keys.js';
 
 // The ReimportApi half (go-to-k/cdkd#5260), split out for the size cap.
 export {
@@ -554,6 +559,17 @@ export async function updateInIdLogScope(
       )}`
     );
 
+    // go-to-k/cdkd#8181: a revert's removal of a key the live model lacks; see the helper.
+    if (context?.desiredFromAwsReadback === true && patch.some((op) => op.op === 'remove')) {
+      const removalWarnings = revertAbsentRemovalWarnings({
+        logicalId,
+        resourceType,
+        patch,
+        previous: cleanPreviousProperties,
+        live: await readLiveModel(),
+      });
+      for (const warning of removalWarnings) idLog.warn(warning);
+    }
     // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
     const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
     const stepUnapplied: string[][] = []; // #8180: what a step left as AWS holds it.
@@ -585,35 +601,52 @@ export async function updateInIdLogScope(
           // go-to-k/cdkd#8165: a template bag, so a member it lacks is AWS-filled.
           retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
           readLiveModel,
-          send: async (ops) => {
-            // A retry reads afresh (a write before a failure; a failed pre-read).
-            live.invalidate();
-            sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
-            const updateResponse = await this.cloudControlClient.send(
-              new UpdateResourceCommand({
-                TypeName: resourceType,
-                Identifier: physicalId,
-                PatchDocument: JSON.stringify(ops),
-              })
-            );
-            if (!updateResponse.ProgressEvent?.RequestToken) {
-              throw new ProvisioningError(
-                `Failed to update resource ${logicalId}: No request token received`,
-                resourceType,
-                logicalId,
-                physicalId
+          // go-to-k/cdkd#8181: innermost, so its one re-send precedes the retries above.
+          send: absentDeclaredKeyResender({
+            desired: cleanProperties,
+            previous: cleanPreviousProperties,
+            writeOnly: writeOnlyProperties,
+            schema: async () => {
+              const [createOnly, readOnly] = await Promise.all([
+                getCreateOnlyPropertyPaths(resourceType),
+                getReadOnlyPropertyPaths(resourceType),
+              ]);
+              return readOnly === undefined
+                ? undefined
+                : { createOnly, readOnly: readOnly.map((path) => path.split('.')) };
+            },
+            readLiveModel,
+            onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
+            send: async (ops) => {
+              // A retry reads afresh (a write before a failure; a failed pre-read).
+              live.invalidate();
+              sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
+              const updateResponse = await this.cloudControlClient.send(
+                new UpdateResourceCommand({
+                  TypeName: resourceType,
+                  Identifier: physicalId,
+                  PatchDocument: JSON.stringify(ops),
+                })
               );
-            }
-            this.logger.debug(
-              `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
-            );
-            return this.waitForOperation(
-              updateResponse.ProgressEvent.RequestToken,
-              logicalId,
-              'UPDATE',
-              resourceType
-            );
-          },
+              if (!updateResponse.ProgressEvent?.RequestToken) {
+                throw new ProvisioningError(
+                  `Failed to update resource ${logicalId}: No request token received`,
+                  resourceType,
+                  logicalId,
+                  physicalId
+                );
+              }
+              this.logger.debug(
+                `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
+              );
+              return this.waitForOperation(
+                updateResponse.ProgressEvent.RequestToken,
+                logicalId,
+                'UPDATE',
+                resourceType
+              );
+            },
+          }),
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
         });
       }
