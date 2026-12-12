@@ -3637,6 +3637,11 @@
       "scenarios": []
     },
     {
+      "name": "servicecatalog-provisioned-product-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "servicediscovery",
       "annotated": false,
       "scenarios": []
@@ -5156,6 +5161,7 @@
     "secretsmanager-update-value-source",
     "select-out-of-bounds",
     "servicecatalog-product-stack",
+    "servicecatalog-provisioned-product-tags",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
     "sg-ingress-secret-source",

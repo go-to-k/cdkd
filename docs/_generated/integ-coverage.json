@@ -11690,6 +11690,7 @@
         "schema-v15-to-v16-migration",
         "secret-derived-immutable-names",
         "serverless-api",
+        "servicecatalog-provisioned-product-tags",
         "sns-event-source",
         "sns-inline-subscription",
         "sns-pending-subscription",
@@ -11906,6 +11907,9 @@
         ],
         "serverless-api": [
           "l2"
+        ],
+        "servicecatalog-provisioned-product-tags": [
+          "l1"
         ],
         "sns-event-source": [
           "l2"
@@ -14067,8 +14071,11 @@
     "AWS::SecretsManager::RotationSchedule",
     "AWS::Serverless::Function",
     "AWS::ServiceCatalog::CloudFormationProduct",
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
     "AWS::ServiceCatalog::Portfolio",
+    "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
     "AWS::ServiceCatalog::PortfolioProductAssociation",
+    "AWS::ServiceCatalog::ResourceUpdateConstraint",
     "AWS::Signer::SigningProfile",
     "AWS::StepFunctions::Activity",
     "AWS::VerifiedPermissions::PolicyStore",

@@ -110,6 +110,7 @@
     "@aws-sdk/client-s3vectors": "^3.1178.0",
     "@aws-sdk/client-scheduler": "^3.1178.0",
     "@aws-sdk/client-secrets-manager": "^3.1178.0",
+    "@aws-sdk/client-service-catalog": "^3.1178.0",
     "@aws-sdk/client-servicediscovery": "^3.1178.0",
     "@aws-sdk/client-sfn": "^3.1178.0",
     "@aws-sdk/client-sns": "^3.1178.0",

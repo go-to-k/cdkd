@@ -163,6 +163,26 @@ export function withPreviousAtPaths(
 }
 
 /**
+ * go-to-k/cdkd#8180: the record keeps the PREVIOUS value at each path a
+ * post-update step (`runUpdateSteps`) left as AWS holds it, so the next deploy
+ * plans the change again. Never marked unsettled: these keys are absent from
+ * the read model, so #8098's read-back confirmation could never see them held.
+ */
+export function keepStepUnapplied(
+  result: { effectiveProperties?: Record<string, unknown> | undefined },
+  properties: Readonly<Record<string, unknown>>,
+  previous: Readonly<Record<string, unknown>>,
+  paths: readonly UnappliedPath[]
+): void {
+  if (paths.length === 0) return;
+  result.effectiveProperties = withPreviousAtPaths(
+    result.effectiveProperties ?? properties,
+    previous,
+    paths
+  );
+}
+
+/**
  * go-to-k/cdkd#8098: the top-level names of the detector's paths, for the
  * update result's `leftUnsettled`. A member path names its top-level key: the
  * record holds names only, and a later re-send of the whole key carries the

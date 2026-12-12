@@ -614,6 +614,7 @@
         "secretsmanager-update-value-source",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-namespaces",
         "ses-identity",
@@ -738,6 +739,12 @@
       "integs": [
         "ecs-fargate",
         "route53"
+      ]
+    },
+    {
+      "flag": "--ignore-errors",
+      "integs": [
+        "servicecatalog-provisioned-product-tags"
       ]
     },
     {
@@ -1385,6 +1392,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -2079,6 +2087,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -2857,6 +2866,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -3595,6 +3605,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -3656,7 +3667,6 @@
     "--asset-publish-concurrency",
     "--context",
     "--emulate-role-via",
-    "--ignore-errors",
     "--image-build-concurrency",
     "--lookups",
     "--no-aggressive-vpc-parallel",
@@ -4194,6 +4204,7 @@
     "--prefix-list-ids",
     "--prefixes",
     "--principal",
+    "--principal-arn",
     "--priority",
     "--private-key",
     "--product-id",
@@ -4202,6 +4213,7 @@
     "--protocol",
     "--provenance",
     "--provider",
+    "--provisioned-product-name",
     "--provisioned-throughput",
     "--provisioning-artifact-id",
     "--proxy-port",

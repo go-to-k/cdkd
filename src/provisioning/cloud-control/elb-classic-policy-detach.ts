@@ -9,6 +9,7 @@ import {
   switchLakeFormationOffServiceLinkedRole,
   type LakeFormationRoleSwitchInput,
 } from './lakeformation-role-switch.js';
+import { applyProvisionedProductTags } from './sc-provisioned-product-tags.js';
 
 /**
  * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
@@ -902,7 +903,8 @@ async function respellReadModelSslPolicies(
  * this module's detach and patch rewrite (go-to-k/cdkd#8080, #8138), then the
  * Lake Formation re-registration (go-to-k/cdkd#7121), whose create's event,
  * when it ran, takes the update's place; otherwise `send`. Once it succeeded,
- * the Classic ELB listener re-attach (go-to-k/cdkd#8138). A failed update
+ * the Classic ELB listener re-attach (go-to-k/cdkd#8138) and the Service
+ * Catalog provisioned product's `Tags` (go-to-k/cdkd#8180). A failed update
  * re-attaches nothing: the handler's partial writes stay, as before, and
  * `cdkd rollback --revert-failed` replays the previous side through these same
  * steps. One call site keeps `update.ts` within its size cap.
@@ -913,6 +915,11 @@ export async function runUpdateSteps(
     desiredFromAwsReadback?: boolean | undefined;
     patch?: PatchOp[] | undefined;
     live?: UpdateLiveModel | undefined;
+    /**
+     * Collects the top-level paths a step left unapplied in AWS
+     * (go-to-k/cdkd#8180's refused Tags), which the caller records as unapplied.
+     */
+    stepUnapplied?: string[][] | undefined;
   },
   send: () => Promise<ProgressEvent | undefined>,
   buildClient?: (regionOf: () => Promise<string | undefined>) => Promise<ClassicElbPolicyClient>
@@ -922,6 +929,10 @@ export async function runUpdateSteps(
     const event =
       (await switchLakeFormationOffServiceLinkedRole(provider, input)) ?? (await send());
     await elb?.reattach();
+    await applyProvisionedProductTags(provider, {
+      ...input,
+      reportUnapplied: (path) => input.stepUnapplied?.push(path),
+    });
     return event;
   } finally {
     elb?.destroy();
