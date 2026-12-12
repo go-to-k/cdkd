@@ -49,6 +49,7 @@ import type { PropertyChange, ResourceChange, ResourceState } from '../types/sta
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from './cc-top-level-removals-batch-2.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from './cc-top-level-removals-batch-3.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -85,6 +86,10 @@ export interface CcRemovalMeasurement {
 const BATCH_1 = { measuredOn: '2026-12-11', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_1, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_1, verdict: 'kept-cfn-parity' };
+/** Rows of batch-1 types measured in #8040's third batch (2026-12-12). */
+const BATCH_3 = { measuredOn: '2026-12-12', evidence: '#8040' } as const;
+const RESET_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'reset' };
+const KEPT_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
 
 /**
  * A required property of the registry schema, removed: CloudFormation fails
@@ -246,6 +251,7 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::CloudFront::Function',
     {
       AutoPublish: KEPT,
+      FunctionMetadata: KEPT_3,
       Tags: RESET,
     },
   ],
@@ -355,6 +361,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       IdTokenValidity: KEPT,
       LogoutURLs: RESET,
       PreventUserExistenceErrors: KEPT,
+      PublishSecretsInAWSSecretsManager: RESET_3,
       ReadAttributes: RESET,
       RefreshTokenRotation: KEPT,
       RefreshTokenValidity: KEPT,
@@ -472,6 +479,7 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::IAM::OIDCProvider',
     {
       ClientIdList: RESET,
+      ContextProvider: RESET_3,
       Tags: RESET,
       // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
       ThumbprintList: {
@@ -487,6 +495,7 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::IAM::SAMLProvider',
     {
       AssertionEncryptionMode: KEPT,
+      ContextProvider: RESET_3,
       SamlMetadataDocument: KEPT,
       Tags: RESET,
     },
@@ -577,6 +586,19 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::VpcLattice::ServiceNetworkVpcAssociation',
     {
+      DnsOptions: KEPT_3,
+      // Measured in #8040's third batch: with DnsOptions declared, VPC Lattice
+      // requires PrivateDnsEnabled; removing both together completes on both
+      // engines.
+      // cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
+      PrivateDnsEnabled: {
+        ...BATCH_3,
+        verdict: 'refuse-cfn-fails',
+        onlyWhileDeclared: ['DnsOptions'],
+        cause:
+          'VPC Lattice requires PrivateDnsEnabled whenever DnsOptions is declared ("PrivateDnsEnabled is required when DnsOptions is provided"); Cloud Control and CloudFormation both fail this update',
+        nextStep: 'remove DnsOptions in the same deploy, or keep PrivateDnsEnabled',
+      },
       // Measured on a template declaring neither SecurityGroupIds nor
       // PrivateDnsEnabled (#8037): CloudFormation fails. With
       // PrivateDnsEnabled still declared, CloudFormation completes the update
@@ -597,20 +619,21 @@ const BATCH_1_ROWS: ReadonlyArray<
           'keep at least one security group in SecurityGroupIds, or remove the association from ' +
           'the template and deploy, then add it back without SecurityGroupIds',
       },
+      Tags: RESET_3,
     },
   ],
 ];
 
 /**
  * The measured rows, by resource type then top-level property: batch 1 here,
- * batch 2 in `./cc-top-level-removals-batch-2.ts`. Add a row with its evidence
+ * batches 2 and 3 in `./cc-top-level-removals-batch-{2,3}.ts`. Add a row with its evidence
  * when a removal is measured; a `refuse-cfn-fails` row needs a `cause` and a
  * `nextStep`.
  */
 export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcRemovalMeasurement>>
-> = measuredTable(BATCH_1_ROWS, CC_TOP_LEVEL_REMOVALS_BATCH_2);
+> = measuredTable(BATCH_1_ROWS, CC_TOP_LEVEL_REMOVALS_BATCH_2, CC_TOP_LEVEL_REMOVALS_BATCH_3);
 
 /**
  * Whether the top-level required pre-flight (`./top-level-required.ts`)

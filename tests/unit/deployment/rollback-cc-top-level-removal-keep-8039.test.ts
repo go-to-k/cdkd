@@ -396,7 +396,9 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       const run = await runArm('revert', {
         type,
         restored: { ...base },
-        current: { ...base, Tags: [{ Key: 'k', Value: 'v' }] },
+        // An unrelated removal on a key no schema names, so no ledger
+        // (write-only #8081 included: Glue CustomEntityType `Tags`) keeps it.
+        current: { ...base, Unrelated8039: [{ Key: 'k', Value: 'v' }] },
       });
       expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
