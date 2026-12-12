@@ -8,6 +8,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import {
   CC_SILENT_NOOP_TAG,
   failsOnUnappliedUpdate,
+  keepStepUnapplied,
   formatUnappliedPath,
   resender,
   unappliedTopLevelNames,
@@ -556,10 +557,9 @@ export async function updateInIdLogScope(
       )}`
     );
 
-    // The type-specific steps around the send (#8080/#8138 Classic ELB, #7121's
-    // Lake Formation event standing in for it; see the helper). A reimport that
-    // left Cloud Control nothing to apply skips the send; the tail still runs.
+    // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
     const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
+    const stepUnapplied: string[][] = []; // #8180: what a step left as AWS holds it.
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -572,6 +572,7 @@ export async function updateInIdLogScope(
         log: idLog,
         patch,
         live,
+        stepUnapplied,
       },
       async () => {
         if (reimported && patch.length === 0) return undefined;
@@ -641,10 +642,9 @@ export async function updateInIdLogScope(
       idLog
     );
 
-    // go-to-k/cdkd#7099: a SUCCESS whose read model still holds the previous
-    // value. The model is the one already read above (the event's, or the
-    // sparse read-back's GetResource), so this costs no call. Skipped when
-    // nothing was sent to Cloud Control (a reimport-only update).
+    // go-to-k/cdkd#7099: a SUCCESS whose read model still holds the previous value. The model is
+    // the one already read above (the event's, or the sparse read-back's GetResource): no call.
+    // Skipped when nothing was sent to Cloud Control (a reimport-only update).
     if (progressEvent !== undefined) {
       let unapplied = unappliedUpdatePaths({
         previous: cleanPreviousProperties,
@@ -711,6 +711,7 @@ export async function updateInIdLogScope(
         result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
     }
+    keepStepUnapplied(result, properties, previousProperties, stepUnapplied);
 
     // See `create()`: only the MODEL keys are narrowed (issue #2925).
     const modelKeys = Object.keys(result.attributes);
