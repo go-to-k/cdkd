@@ -109,9 +109,17 @@ const RESOLVERS: Record<string, Row> = {
       'removability needs the FULL schema (maps, required members), which no committed snapshot ' +
       'carries; undefined removes nothing, so a failed lookup sends the patch as before (#8078)',
   },
+  'provisioning/cc-model-validation-empty-key-retry.ts#schemaNamedRemovableMembers': {
+    kind: 'no-snapshot',
+    reason:
+      'the same FULL-schema guard as schemaRemovableMembers, any optional member; undefined ' +
+      're-sends nothing, so a failed lookup propagates the refusal as before (#8165)',
+  },
   'provisioning/cc-model-validation-empty-key-retry.ts#sendWithEmptyKeyRetry': {
     kind: 'no-snapshot',
-    reason: 'reaches DescribeType only through schemaRemovableMembers (#8078)',
+    reason:
+      'reaches DescribeType only through schemaRemovableMembers (#8078) and ' +
+      'schemaNamedRemovableMembers (#8165)',
   },
   'provisioning/read-only-properties.ts#getReadOnlyPropertyPaths': {
     kind: 'snapshot',

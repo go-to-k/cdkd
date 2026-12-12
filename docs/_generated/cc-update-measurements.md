@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **236**
-- clean: **171**
-- refuses: **23**
+- clean: **170**
+- refuses: **24**
 - no-mutable-property: **42**
 - not-measured: **0**
 
@@ -79,7 +79,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::Backup::BackupVault | clean | AccessPolicy statement Action (PutBackupVaultAccessPolicy) |  | #6676 | 2026-11-20 |  |
 | AWS::Batch::ComputeEnvironment | refuses | ComputeResources.MaxvCpus on the FARGATE shape only, EC2 not measured (deploy and drift --revert) (UpdateComputeEnvironment) | not a read-model value: drift --revert re-sent the write-only ReplaceComputeEnvironment, which a Fargate environment refuses; the revert now omits it by the rule a deploy follows (write-only-properties.ts, getWriteOnlyKeysKeptWhenOmittedOnRevert; #6822) | #7239 | 2026-11-29 | update-resource bisection: read-back InstanceTypes [] / Ec2Configuration [] and UpdatePolicy {} were accepted |
 | AWS::Batch::ConsumableResource | clean | TotalQuantity (UpdateConsumableResource) |  | #7213 | 2026-11-29 |  |
-| AWS::Batch::JobDefinition | clean | RetryStrategy.Attempts (RegisterJobDefinition, a new revision) |  | #7213 | 2026-11-29 |  |
+| AWS::Batch::JobDefinition | refuses | PlatformCapabilities removed, FARGATE -> EC2 (RegisterJobDefinition, a new revision) | `cc-read-back-default-paths` | #8165 | 2026-12-12 | read-back ContainerProperties.FargatePlatformConfiguration / EcsProperties.TaskProperties[].PlatformVersion {LATEST} filled from the FARGATE platform the template omits; Batch refuses it on the EC2 revision ("fargatePlatformConfiguration not applicable for EC2", "platformVersion not applicable for EC2"); CloudFormation completes. A still-FARGATE update without the member reads LATEST back (both shapes measured). A RetryStrategy.Attempts update was measured clean (#7213, 2026-11-29) |
 | AWS::Batch::JobQueue | clean | State (UpdateJobQueue) |  | #7213 | 2026-11-29 |  |
 | AWS::Batch::SchedulingPolicy | clean | FairsharePolicy.ComputeReservation (UpdateSchedulingPolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::Bedrock::Flow | refuses | DefinitionString / DefinitionSubstitutions / DefinitionS3Location (UpdateFlow) | `cc-read-back-exclusive-keys` | #6819 | 2026-11-22 | read-back Definition sent beside the declared DefinitionString or DefinitionS3Location |

@@ -3,6 +3,21 @@ import type { JsonPatchOp } from './json-patch-generator.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { describeTypeWithThrottleRetry, hasNoRegistrySchema } from './describe-type.js';
 import { immutablePathsBeyondSchema } from './cc-update-immutable-paths.js';
+import {
+  appliedModel,
+  isPlainObject,
+  isPrefix,
+  parsePointer,
+  schemaMemberGuard,
+  toPointer,
+  valueAtIndexed,
+  type Json,
+} from './cc-patch-model.js';
+import {
+  isContentRefusalCode,
+  nameSpelledIn,
+  namedMemberRetryPatch,
+} from './cc-named-member-retry.js';
 
 /**
  * go-to-k/cdkd#7799, go-to-k/cdkd#8033: an update refused over a member the
@@ -199,12 +214,6 @@ function errorFields(error: unknown): {
   return { name, ccOperation, message: typeof message === 'string' ? message : undefined };
 }
 
-type Json = Record<string, unknown>;
-
-function isPlainObject(value: unknown): value is Json {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function isEmptyAs(shape: Exclude<EmptyShape, 'null'>, value: unknown): boolean {
   switch (shape) {
     case 'list':
@@ -214,59 +223,6 @@ function isEmptyAs(shape: Exclude<EmptyShape, 'null'>, value: unknown): boolean 
     case 'string':
       return value === '';
   }
-}
-
-function parsePointer(path: string): string[] | undefined {
-  if (path === '') return [];
-  if (!path.startsWith('/')) return undefined;
-  return path
-    .slice(1)
-    .split('/')
-    .map((t) => t.replace(/~1/g, '/').replace(/~0/g, '~'));
-}
-
-function toPointer(tokens: readonly string[]): string {
-  return tokens.map((t) => `/${t.replace(/~/g, '~0').replace(/\//g, '~1')}`).join('');
-}
-
-/**
- * The model Cloud Control validated: `patch` applied to a copy of `live`.
- * Supports `add` / `replace` / `remove` on object members and array indices;
- * `undefined` when an op's parent is missing or an index is out of range (the
- * refusal is then not explainable from the request, so nothing is retried).
- */
-function appliedModel(live: Json, patch: readonly JsonPatchOp[]): Json | undefined {
-  const root = structuredClone(live);
-  for (const op of patch) {
-    const tokens = parsePointer(op.path);
-    if (tokens === undefined || tokens.length === 0) return undefined;
-    if (op.op !== 'add' && op.op !== 'replace' && op.op !== 'remove') return undefined;
-    let parent: unknown = root;
-    for (const token of tokens.slice(0, -1)) {
-      if (Array.isArray(parent) && /^\d+$/.test(token)) parent = parent[Number(token)];
-      else if (isPlainObject(parent) && Object.hasOwn(parent, token)) parent = parent[token];
-      else return undefined;
-    }
-    const last = tokens[tokens.length - 1]!;
-    const value = structuredClone(op.value);
-    if (Array.isArray(parent)) {
-      const index = last === '-' && op.op === 'add' ? parent.length : Number(last);
-      if (!/^\d+$/.test(last) && last !== '-') return undefined;
-      if (index > parent.length || (op.op !== 'add' && index >= parent.length)) return undefined;
-      if (op.op === 'add') parent.splice(index, 0, value);
-      else if (op.op === 'replace') parent[index] = value;
-      else parent.splice(index, 1);
-    } else if (isPlainObject(parent)) {
-      // A member op is applied even where the read model lacks the member:
-      // Cloud Control got as far as validating the request, so its model
-      // held what it needed; only the refused member's value is decided on.
-      if (op.op === 'remove') delete parent[last];
-      else parent[last] = value;
-    } else {
-      return undefined;
-    }
-  }
-  return root;
 }
 
 /**
@@ -313,9 +269,6 @@ function valueAt(root: unknown, tokens: readonly string[]): unknown {
   }
   return node;
 }
-
-const isPrefix = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length <= b.length && a.every((t, i) => t === b[i]);
 
 /**
  * The patch to re-send once for `refusals`, or `undefined` when the refusal
@@ -449,13 +402,19 @@ export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
   );
 }
 
-/** {@link sendWithEmptyKeyRetry}'s two retry callbacks, each writing one debug line to `log`. */
+/**
+ * {@link sendWithEmptyKeyRetry}'s retry callbacks, each writing one line: to
+ * `log` (debug), except the named-member retry, which removes NON-empty values
+ * and so goes to `warn` when given (go-to-k/cdkd#8165 review).
+ */
 export function retryDebugLogs(
   logicalId: string,
-  log: (line: string) => void
+  log: (line: string) => void,
+  warn: (line: string) => void = log
 ): {
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
   onRemovalRefused: (paths: readonly string[]) => void;
+  onNamedMemberRetry: (paths: readonly string[]) => void;
 } {
   return {
     onRetry: (refusals) =>
@@ -467,42 +426,17 @@ export function retryDebugLogs(
       log(
         `${logicalId}: the update was refused over the removal of undeclared read-back empty ${paths.map((p) => displayIdent(p)).join(', ')}; re-sending it with those members kept (go-to-k/cdkd#8145)`
       ),
+    // go-to-k/cdkd#8165: the refusal named members AWS filled in.
+    onNamedMemberRetry: (paths) =>
+      warn(
+        `${logicalId}: the update was refused naming ${paths.map((p) => displayIdent(p)).join(', ')}, which the template does not declare (AWS filled them in, or they were set outside cdkd); re-sending it once with those members removed, as CloudFormation's template-only request omits them (go-to-k/cdkd#8165)`
+      ),
   };
 }
 
 /** An empty list or string: what a read model spells for "not set". */
 function isUndeclarableEmpty(value: unknown): boolean {
   return value === '' || (Array.isArray(value) && value.length === 0);
-}
-
-/**
- * The value at `tokens` in `root`, through object members AND array indices;
- * `undefined` when the path does not exist, `null` when an ancestor is a
- * scalar (something is declared there, just not this shape).
- */
-function valueAtIndexed(root: unknown, tokens: readonly string[]): unknown {
-  let node = root;
-  for (const token of tokens) {
-    if (node === undefined) return undefined;
-    if (Array.isArray(node)) {
-      node = /^\d+$/.test(token) ? node[Number(token)] : undefined;
-    } else if (isPlainObject(node)) {
-      node = Object.hasOwn(node, token) ? node[token] : undefined;
-    } else {
-      return null;
-    }
-  }
-  return node;
-}
-
-/** A schema path (`*` = any array index) and a model path, one a prefix of the other. */
-function schemaPathOverlaps(schema: readonly string[], at: readonly string[]): boolean {
-  const n = Math.min(schema.length, at.length);
-  for (let i = 0; i < n; i++) {
-    const s = schema[i]!;
-    if (s !== at[i] && !(s === '*' && /^\d+$/.test(at[i]!))) return false;
-  }
-  return true;
 }
 
 /** Whether the type's schema lets {@link withUndeclaredEmptyMembersRemoved} remove the member at a path. */
@@ -533,78 +467,38 @@ export function removableMembersOf(
   schema: unknown,
   immutable: ReadonlyArray<readonly string[]> = []
 ): RemovableMember {
-  const root = isPlainObject(schema) ? schema : {};
-  const definitions = isPlainObject(root['definitions']) ? root['definitions'] : {};
-  const pointers = (key: string): string[][] =>
-    (Array.isArray(root[key]) ? (root[key] as unknown[]) : [])
-      .filter((p): p is string => typeof p === 'string' && p.startsWith('/properties/'))
-      .map((p) => parsePointer(p.slice('/properties'.length))!);
-  const guarded: ReadonlyArray<readonly string[]> = [
-    ...pointers('createOnlyProperties'),
-    ...pointers('readOnlyProperties'),
-    ...immutable,
-  ];
-  const resolve = (node: unknown): unknown => {
-    for (let hops = 0; hops < 32 && isPlainObject(node); hops++) {
-      const ref = node['$ref'];
-      if (typeof ref !== 'string' || !ref.startsWith('#/definitions/')) return node;
-      node = definitions[ref.slice('#/definitions/'.length)];
-    }
-    return node;
-  };
-  const isType = (node: unknown, type: string): boolean =>
-    isPlainObject(node) &&
-    (node['type'] === type || (Array.isArray(node['type']) && node['type'].includes(type)));
-  return (tokens) => {
-    if (tokens.length === 0 || guarded.some((p) => schemaPathOverlaps(p, tokens))) return false;
-    let node: unknown = { properties: root['properties'], required: root['required'] };
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i]!;
-      if (!isPlainObject(node)) return false;
-      if (/^\d+$/.test(token) && isType(node, 'array')) {
-        if (i === tokens.length - 1) return false; // an element, never a member
-        node = resolve(node['items']);
-        continue;
-      }
-      const properties = node['properties'];
-      if (!isPlainObject(properties) || !Object.hasOwn(properties, token)) return false;
-      if (i === tokens.length - 1) {
-        const required = Array.isArray(node['required']) && node['required'].includes(token);
-        const leaf = resolve(properties[token]);
-        return !required && (isType(leaf, 'array') || isType(leaf, 'string'));
-      }
-      node = resolve(properties[token]);
-    }
-    return false;
-  };
+  return schemaMemberGuard(schema, immutable, ['array', 'string']);
 }
 
-const removableCache = new Map<string, Promise<RemovableMember | undefined>>();
+interface SchemaGuards {
+  /** {@link removableMembersOf}: optional list / string members. */
+  readonly empty: RemovableMember;
+  /** Any optional member (go-to-k/cdkd#8165's named-member retry). */
+  readonly named: RemovableMember;
+}
+
+const removableCache = new Map<string, Promise<SchemaGuards | undefined>>();
 
 /** Test-only: forget the cached schemas. */
 export function clearRemovableMembersCache(): void {
   removableCache.clear();
 }
 
-/**
- * {@link removableMembersOf} over `resourceType`'s registry schema
- * (`DescribeType`, throttles retried), cached per type once it succeeds.
- * `undefined` when the schema cannot be read: the caller removes nothing.
- */
-export function schemaRemovableMembers(resourceType: string): Promise<RemovableMember | undefined> {
+function schemaGuards(resourceType: string): Promise<SchemaGuards | undefined> {
   if (hasNoRegistrySchema(resourceType)) return Promise.resolve(undefined);
   const cached = removableCache.get(resourceType);
   if (cached !== undefined) return cached;
   const lookup = Promise.resolve()
     .then(() => describeTypeWithThrottleRetry(resourceType))
-    .then((response) => {
+    .then((response): SchemaGuards | undefined => {
       const schema: unknown = response?.Schema;
-      return typeof schema === 'string'
-        ? removableMembersOf(
-            JSON.parse(schema) as unknown,
-            immutablePathsBeyondSchema(resourceType)
-          )
-        : undefined;
+      if (typeof schema !== 'string') return undefined;
+      const parsed = JSON.parse(schema) as unknown;
+      const immutable = immutablePathsBeyondSchema(resourceType);
+      return {
+        empty: removableMembersOf(parsed, immutable),
+        named: schemaMemberGuard(parsed, immutable),
+      };
     })
     .catch(() => undefined);
   // Only a schema that was read is kept: a failed lookup is retried next time.
@@ -613,6 +507,26 @@ export function schemaRemovableMembers(resourceType: string): Promise<RemovableM
     if (found === undefined) removableCache.delete(resourceType);
   });
   return lookup;
+}
+
+/**
+ * {@link removableMembersOf} over `resourceType`'s registry schema
+ * (`DescribeType`, throttles retried), cached per type once it succeeds.
+ * `undefined` when the schema cannot be read: the caller removes nothing.
+ */
+export function schemaRemovableMembers(resourceType: string): Promise<RemovableMember | undefined> {
+  return schemaGuards(resourceType).then((guards) => guards?.empty);
+}
+
+/**
+ * go-to-k/cdkd#8165: `schemaMemberGuard` (any optional member, never a
+ * required, create-only, read-only or map-entry one) over the same cached
+ * schema. `undefined` when the schema cannot be read: nothing is removed.
+ */
+export function schemaNamedRemovableMembers(
+  resourceType: string
+): Promise<RemovableMember | undefined> {
+  return schemaGuards(resourceType).then((guards) => guards?.named);
 }
 
 /**
@@ -728,6 +642,17 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
   /** A refusal named these up-front removals; the update is re-sent without them. */
   onRemovalRefused?: (paths: readonly string[]) => void;
+  /**
+   * go-to-k/cdkd#8165: `desired` is the template's properties (a deploy or a
+   * rollback replay), so a member it lacks is AWS-filled, and a refusal that
+   * NAMES such a member is re-sent once without it. A `drift --revert` bag
+   * (`desiredIsReadBack`) and a protection flip's `{}` never do.
+   */
+  retryNamedUndeclaredMembers?: boolean;
+  /** Overrides {@link schemaNamedRemovableMembers} (tests). */
+  namedRemovable?: () => Promise<RemovableMember | undefined>;
+  /** The update is re-sent once without these named, undeclared members. */
+  onNamedMemberRetry?: (paths: readonly string[]) => void;
 }): Promise<T> {
   let preRead: Record<string, unknown> | undefined;
   try {
@@ -808,34 +733,27 @@ function removalsNamedIn(error: unknown, candidates: readonly JsonPatchOp[]): Js
   return candidates.filter((op) => {
     const tokens = parsePointer(op.path) ?? [];
     const name = [...tokens].reverse().find((t) => !/^\d+$/.test(t));
-    if (name === undefined || name === '') return false;
-    // `IPAddress` is `ipAddress` in a service API, `AliasAttributes` `aliasAttributes`.
-    const leadingCaps = /^[A-Z]+(?=[A-Z][a-z])/.exec(name)?.[0] ?? '';
-    const spellings = new Set([
-      name,
-      name.charAt(0).toLowerCase() + name.slice(1),
-      leadingCaps.toLowerCase() + name.slice(leadingCaps.length),
-    ]);
-    return [...spellings].some((s) =>
-      new RegExp(
-        `(?<![A-Za-z0-9_])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`
-      ).test(message)
-    );
+    return name !== undefined && nameSpelledIn(name, message);
   });
 }
 
 async function retryEmptyMemberRefusal<T>(
   args: {
     desired: Record<string, unknown>;
+    resourceType?: string;
+    desiredIsReadBack?: boolean;
     send: (patch: readonly JsonPatchOp[]) => Promise<T>;
     readLiveModel: () => Promise<Record<string, unknown> | undefined>;
     onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
+    retryNamedUndeclaredMembers?: boolean;
+    namedRemovable?: () => Promise<RemovableMember | undefined>;
+    onNamedMemberRetry?: (paths: readonly string[]) => void;
   },
   patch: readonly JsonPatchOp[],
   error: unknown
 ): Promise<T> {
   const refusals = parseEmptyMemberRefusals(error);
-  if (refusals === undefined) throw error;
+  if (refusals === undefined) return retryNamedMemberRefusal(args, patch, error);
   let liveModel: Record<string, unknown> | undefined;
   try {
     liveModel = await args.readLiveModel();
@@ -843,7 +761,9 @@ async function retryEmptyMemberRefusal<T>(
     throw error;
   }
   const decision = decideEmptyMemberRetry(patch, args.desired, liveModel, refusals);
-  if (decision === undefined) throw error;
+  // The empty-value shape matched, but the member holds a non-empty value (or
+  // maps nowhere): the named-member retry, gated by its own (a)-(d), decides.
+  if (decision === undefined) return retryNamedMemberRefusal(args, patch, error);
   if ('declaredEmpty' in decision) {
     // AWS's text stays first and whole; the same error object keeps its
     // name, fields and cause for every classifier downstream.
@@ -856,4 +776,67 @@ async function retryEmptyMemberRefusal<T>(
   }
   args.onRetry(refusals);
   return args.send(decision.retry);
+}
+
+/**
+ * go-to-k/cdkd#8165: re-send ONCE without the undeclared, non-empty members
+ * the refusal names ({@link namedMemberRetryPatch}), on the same refusal gate
+ * as go-to-k/cdkd#8145 ({@link refusalText}: a synchronous
+ * `ValidationException` or the update's `FAILED` event, never a timeout or an
+ * interrupted wait). Only for a template bag (`retryNamedUndeclaredMembers`,
+ * never `desiredIsReadBack`); the read model is read afresh (the failed
+ * attempt may have written), and a failed read, an unreadable schema, or no
+ * qualifying member propagates the refusal as it was. The re-send's own
+ * refusal propagates: one retry, never a loop.
+ */
+async function retryNamedMemberRefusal<T>(
+  args: {
+    desired: Record<string, unknown>;
+    resourceType?: string;
+    desiredIsReadBack?: boolean;
+    send: (patch: readonly JsonPatchOp[]) => Promise<T>;
+    readLiveModel: () => Promise<Record<string, unknown> | undefined>;
+    retryNamedUndeclaredMembers?: boolean;
+    namedRemovable?: () => Promise<RemovableMember | undefined>;
+    onNamedMemberRetry?: (paths: readonly string[]) => void;
+  },
+  patch: readonly JsonPatchOp[],
+  error: unknown
+): Promise<T> {
+  if (args.retryNamedUndeclaredMembers !== true || args.desiredIsReadBack === true) throw error;
+  const message = refusalText(error);
+  if (message === undefined) throw error;
+  // Only a refusal of a value: never a denial, throttle, timeout or fault.
+  if (!isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode)) throw error;
+  let liveModel: Record<string, unknown> | undefined;
+  try {
+    liveModel = await args.readLiveModel();
+  } catch {
+    throw error;
+  }
+  const lookup =
+    args.namedRemovable ??
+    (args.resourceType === undefined
+      ? undefined
+      : () => schemaNamedRemovableMembers(args.resourceType!));
+  const removable = lookup === undefined ? undefined : await lookup();
+  if (removable === undefined) throw error;
+  const retry = namedMemberRetryPatch(patch, args.desired, liveModel, message, removable);
+  if (retry === undefined) throw error;
+  const removed = retry.slice(patch.length).map((op) => op.path);
+  args.onNamedMemberRetry?.(removed);
+  try {
+    return await args.send(retry);
+  } catch (retryError) {
+    // The re-send's refusal propagates, carrying the first one: a coincidental
+    // name match must not hide the original cause.
+    try {
+      (retryError as { message: string }).message +=
+        `\ncdkd: this was a re-send without ${removed.map((p) => displayIdent(p)).join(', ')} ` +
+        `(go-to-k/cdkd#8165); the first attempt was refused: ${message}`;
+    } catch {
+      // A frozen error: propagate it as AWS sent it.
+    }
+    throw retryError;
+  }
 }

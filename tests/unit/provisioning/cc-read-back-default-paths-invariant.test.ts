@@ -9,7 +9,9 @@
  *
  * The read model is derived from the table itself, so a new entry, or two
  * entries on an ancestor and its descendant (an undeclared `DnsOptions` and
- * its domains), is covered without a hand-written case.
+ * its domains), is covered without a hand-written case. A `*` segment (every
+ * array element, go-to-k/cdkd#8165) is modelled as a TWO-element array, so an
+ * index past the first is decided too.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { isDeepStrictEqual } from 'node:util';
@@ -33,22 +35,39 @@ function isObject(v: unknown): v is Bag {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+const WILDCARD_ELEMENTS = 2;
+
 function setAt(bag: Bag, path: readonly string[], value: unknown): void {
-  let cur = bag;
-  for (const seg of path.slice(0, -1)) {
-    if (!isObject(cur[seg])) cur[seg] = {};
-    cur = cur[seg] as Bag;
+  const [seg, ...rest] = path as [string, ...string[]];
+  if (rest.length === 0) {
+    bag[seg] = clone(value);
+    return;
   }
-  cur[path[path.length - 1]!] = value;
+  if (rest[0] === '*') {
+    if (!Array.isArray(bag[seg])) {
+      bag[seg] = Array.from({ length: WILDCARD_ELEMENTS }, () => ({}));
+    }
+    for (const element of bag[seg] as Bag[]) {
+      if (rest.length === 1) throw new Error('a `*` must not end a path');
+      setAt(element, rest.slice(1), value);
+    }
+    return;
+  }
+  if (!isObject(bag[seg])) bag[seg] = {};
+  setAt(bag[seg] as Bag, rest, value);
+}
+
+/** Every value at `path` (`*` = each array element); none where it is missing. */
+function valuesAt(bag: unknown, path: readonly string[]): unknown[] {
+  if (path.length === 0) return [bag];
+  const [seg, ...rest] = path as [string, ...string[]];
+  if (seg === '*') return Array.isArray(bag) ? bag.flatMap((e) => valuesAt(e, rest)) : [];
+  if (!isObject(bag) || !Object.prototype.hasOwnProperty.call(bag, seg)) return [];
+  return valuesAt(bag[seg], rest);
 }
 
 function hasPath(bag: unknown, path: readonly string[]): boolean {
-  let cur = bag;
-  for (const seg of path) {
-    if (!isObject(cur) || !Object.prototype.hasOwnProperty.call(cur, seg)) return false;
-    cur = cur[seg];
-  }
-  return true;
+  return valuesAt(bag, path).length > 0;
 }
 
 function isPrefix(a: readonly string[], b: readonly string[]): boolean {
@@ -83,6 +102,10 @@ function applyPatch(model: Bag, patch: readonly JsonPatchOp[]): Bag {
     const last = segs.pop()!;
     let parent: unknown = doc;
     for (const s of segs) {
+      if (Array.isArray(parent) && /^\d+$/.test(s) && Number(s) < parent.length) {
+        parent = parent[Number(s)];
+        continue;
+      }
       if (!isObject(parent) || !Object.prototype.hasOwnProperty.call(parent, s)) {
         throw new Error(`${op.op} ${op.path}: missing parent`);
       }
@@ -108,12 +131,17 @@ function applyPatch(model: Bag, patch: readonly JsonPatchOp[]): Bag {
 /** The desired bag minus `path` (a template not declaring that member). */
 function without(bag: Bag, path: readonly string[]): Bag {
   const out = clone(bag);
-  let cur: unknown = out;
-  for (const seg of path.slice(0, -1)) {
-    if (!isObject(cur)) return out;
-    cur = cur[seg];
-  }
-  if (isObject(cur)) delete cur[path[path.length - 1]!];
+  const drop = (node: unknown, rest: readonly string[]): void => {
+    const [seg, ...tail] = rest as [string, ...string[]];
+    if (seg === '*') {
+      if (Array.isArray(node)) for (const e of node) drop(e, tail);
+      return;
+    }
+    if (!isObject(node)) return;
+    if (tail.length === 0) delete node[seg];
+    else drop(node[seg], tail);
+  };
+  drop(out, path);
   return out;
 }
 
@@ -123,7 +151,20 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
   it('reads a table, not an empty one', () => {
     // A literal floor the walk below cannot lower: an emptied table would
     // pass every case vacuously.
-    expect(TYPES.length).toBeGreaterThanOrEqual(7);
+    expect(TYPES.length).toBeGreaterThanOrEqual(8);
+    // The `*` arm is exercised (go-to-k/cdkd#8165).
+    const wildcards = TYPES.flatMap((t) =>
+      CC_READ_BACK_DEFAULT_PATHS[t]!.filter((e) => e.path.includes('*'))
+    );
+    expect(wildcards.length).toBeGreaterThanOrEqual(1);
+    // The one shape a `*` row may take: the helper never prunes from inside
+    // an array, so an ancestor op must decide it (anyValueWhenUndeclared) and
+    // no revert rule may need the pruning.
+    for (const e of wildcards) {
+      expect(e.anyValueWhenUndeclared, e.path.join('.')).toBe(true);
+      expect(e.revertRefusedUnless, e.path.join('.')).toBeUndefined();
+      expect(e.path[e.path.length - 1], e.path.join('.')).not.toBe('*');
+    }
   });
 
   for (const type of TYPES) {
@@ -220,17 +261,11 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
         // A revert-only entry (no value, no anyValueWhenUndeclared) is sent on
         // a deploy by design: the template's replace decides it.
         if (e.value === undefined && !e.anyValueWhenUndeclared) continue;
-        const reached =
-          hasPath(sent, e.path) &&
-          (e.anyValueWhenUndeclared || isDeepStrictEqual(sentAt(sent, e.path), e.value));
+        const reached = valuesAt(sent, e.path).some(
+          (v) => e.anyValueWhenUndeclared === true || isDeepStrictEqual(v, e.value)
+        );
         expect(reached, `${e.path.join('.')} still sent`).toBe(false);
       }
     });
   }
 });
-
-function sentAt(bag: Bag, path: readonly string[]): unknown {
-  let cur: unknown = bag;
-  for (const s of path) cur = (cur as Bag)[s];
-  return cur;
-}

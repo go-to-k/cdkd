@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as batch from 'aws-cdk-lib/aws-batch';
 import * as cassandra from 'aws-cdk-lib/aws-cassandra';
 import * as codepipeline from 'aws-cdk-lib/aws-codepipeline';
 import * as codestarconnections from 'aws-cdk-lib/aws-codestarconnections';
@@ -42,6 +43,15 @@ import type { Construct } from 'constructs';
  *   that empty list back beside the unset `SourceType` was refused ("If
  *   SourceType is null, Categories must also be null").
  *
+ * - `JdCont` / `JdEcs`, FARGATE job definitions (one with
+ *   `ContainerProperties`, one with `EcsProperties`) that declare no platform
+ *   version (issue #8165). Their read models hold the AWS-filled
+ *   `ContainerProperties.FargatePlatformConfiguration` /
+ *   `EcsProperties.TaskProperties[0].PlatformVersion` (`LATEST`). The update
+ *   removes `PlatformCapabilities` (FARGATE -> EC2), which Batch refused while
+ *   the read-back value rode along ("... not applicable for EC2").
+ *
+ * covers: AWS::Batch::JobDefinition
  * covers: AWS::Cassandra::Keyspace
  * covers: AWS::Cassandra::Table
  * covers: AWS::CodePipeline::Pipeline
@@ -200,6 +210,57 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'DmsSubName', { value: dmsSub.ref });
     new cdk.CfnOutput(this, 'DocDbSubName', { value: docDbSub.ref });
+
+    // FARGATE job definitions declaring no platform version (#8165). The
+    // update drops PlatformCapabilities (FARGATE -> EC2).
+    const execRole = new iam.CfnRole(this, 'JdExecRole', {
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'ecs-tasks.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      },
+      tags: [{ key: 'cdkd-integ', value: this.stackName }],
+    });
+    const image = 'public.ecr.aws/amazonlinux/amazonlinux:latest';
+    const resources = [
+      { type: 'VCPU', value: '1' },
+      { type: 'MEMORY', value: '2048' },
+    ];
+    const platform = updated ? {} : { platformCapabilities: ['FARGATE'] };
+    const jdCont = new batch.CfnJobDefinition(this, 'JdCont', {
+      jobDefinitionName: `${this.stackName}-cont`,
+      type: 'container',
+      ...platform,
+      containerProperties: {
+        image,
+        executionRoleArn: execRole.attrArn,
+        resourceRequirements: resources,
+      },
+      tags: { 'cdkd-integ': this.stackName },
+    });
+    const jdEcs = new batch.CfnJobDefinition(this, 'JdEcs', {
+      jobDefinitionName: `${this.stackName}-ecs`,
+      type: 'container',
+      ...platform,
+      ecsProperties: {
+        taskProperties: [
+          {
+            executionRoleArn: execRole.attrArn,
+            containers: [
+              { name: 'main', essential: true, image, resourceRequirements: resources },
+            ],
+          },
+        ],
+      },
+      tags: { 'cdkd-integ': this.stackName },
+    });
+    new cdk.CfnOutput(this, 'JdContName', { value: jdCont.ref });
+    new cdk.CfnOutput(this, 'JdEcsName', { value: jdEcs.ref });
 
     const trig = pipeline('Trig1', true);
     const noTrig = pipeline('NoTrig', false);

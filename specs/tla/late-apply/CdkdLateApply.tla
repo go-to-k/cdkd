@@ -37,12 +37,12 @@
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it (resender, unapplied-update.ts:189,
          update.ts:211).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:647) may lag
+       - the read-back right after the call (update.ts:649) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
          unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:709), and the record marks it
+         names P (`leftUnsettled`, update.ts:711), and the record marks it
          (update-in-place.ts:700, :903; replay-retry.ts:568).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:272;
@@ -97,7 +97,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:691) instead of keeping it. *)
+         unapplied member (update.ts:693) instead of keeping it. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm

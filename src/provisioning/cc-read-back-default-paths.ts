@@ -3,7 +3,14 @@ import type { JsonPatchOp } from './json-patch-generator.js';
 
 /** One measured read-back default: where it sits and the exact value refused. */
 export interface CcReadBackDefault {
-  /** Property path segments, from the top-level key down. */
+  /**
+   * Property path segments, from the top-level key down. `*` is every element
+   * of the array there (go-to-k/cdkd#8165: `EcsProperties.TaskProperties[*]`);
+   * each element the read model holds is decided on its own. A `*` row is
+   * `anyValueWhenUndeclared` with no `revertRefusedUnless`, so an ancestor op
+   * always decides it and nothing is pruned from inside an array (the
+   * invariant test holds every row to that).
+   */
   readonly path: readonly string[];
   /** The exact value seen refused. */
   readonly value?: unknown;
@@ -124,6 +131,17 @@ export interface CcReadBackDefault {
  *   than on-demand default (12000)"), measured twice; CloudFormation's update
  *   completes (on-demand), go-to-k/cdkd#8078. An undeclared one is removed, and
  *   AWS recomputes it.
+ * - `AWS::Batch::JobDefinition`: a job definition declaring
+ *   `PlatformCapabilities: [FARGATE]` and no `FargatePlatformConfiguration`
+ *   reads back `ContainerProperties.FargatePlatformConfiguration:
+ *   { PlatformVersion: "LATEST" }`. Removing `PlatformCapabilities` (FARGATE
+ *   -> EC2) re-sent it, and Batch refused the new revision
+ *   ("fargatePlatformConfiguration not applicable for EC2"); CloudFormation's
+ *   update registers an EC2 revision, go-to-k/cdkd#8165. An undeclared one is
+ *   removed: the same removal beside a FARGATE revision reads back `LATEST`
+ *   again (all measured). An `EcsProperties` job definition reads back
+ *   `TaskProperties[0].PlatformVersion: "LATEST"` the same way, refused as
+ *   "platformVersion not applicable for EC2" (measured).
  *
  * A path joins by measurement, never by reading its schema, with the exact
  * value seen refused: a different value is something the user or AWS chose,
@@ -147,6 +165,13 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
     value: {},
     pruneWhateverLive: true as const,
   })),
+  'AWS::Batch::JobDefinition': [
+    { path: ['ContainerProperties', 'FargatePlatformConfiguration'], anyValueWhenUndeclared: true },
+    {
+      path: ['EcsProperties', 'TaskProperties', '*', 'PlatformVersion'],
+      anyValueWhenUndeclared: true,
+    },
+  ],
   'AWS::Cassandra::Table': [{ path: ['WarmThroughput'], anyValueWhenUndeclared: true }],
   'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
   'AWS::EC2::Volume': [
@@ -218,14 +243,36 @@ export function hasCcReadBackDefaultPaths(resourceType: string): boolean {
 
 const ABSENT = Symbol('absent');
 
+/** The value at a CONCRETE path (array elements by index), or `ABSENT`. */
 function valueAt(bag: unknown, path: readonly string[]): unknown {
   let cur: unknown = bag;
   for (const segment of path) {
-    if (cur === null || typeof cur !== 'object' || Array.isArray(cur)) return ABSENT;
+    if (Array.isArray(cur)) {
+      if (!/^\d+$/.test(segment) || Number(segment) >= cur.length) return ABSENT;
+      cur = cur[Number(segment)];
+      continue;
+    }
+    if (cur === null || typeof cur !== 'object') return ABSENT;
     if (!Object.prototype.hasOwnProperty.call(cur, segment)) return ABSENT;
     cur = (cur as Record<string, unknown>)[segment];
   }
   return cur;
+}
+
+/**
+ * `path` with each `*` replaced by every index the array at that point of
+ * `model` holds; a path without `*` is returned alone. A `*` where `model`
+ * holds no array yields nothing below it.
+ */
+function concretePaths(path: readonly string[], model: unknown): string[][] {
+  const star = path.indexOf('*');
+  if (star === -1) return [[...path]];
+  const head = path.slice(0, star);
+  const array = valueAt(model, head);
+  if (!Array.isArray(array)) return [];
+  return array.flatMap((_, index) =>
+    concretePaths([...head, String(index), ...path.slice(star + 1)], model)
+  );
 }
 
 /**
@@ -274,50 +321,52 @@ export function withCcReadBackDefaultRemovals(
   if (defaults.length === 0 || patch.length === 0 || liveModel === undefined) return patch;
   let out = patch;
   const extra: JsonPatchOp[] = [];
-  for (const entry of defaults) {
-    const { path } = entry;
-    const pointer = `/${path.map(escapeJsonPointer).join('/')}`;
-    // An earlier entry already removes this path or an ancestor of it (an
-    // undeclared `DnsOptions` and its domains, go-to-k/cdkd#8055): a second
-    // `remove` under it would fail the whole patch (RFC 6902).
-    if (extra.some((op) => op.path === pointer || pointer.startsWith(`${op.path}/`))) continue;
-    const ancestor = out.findIndex((op) => pointer.startsWith(`${op.path}/`));
-    if (ancestor === -1 && desiredFromAwsReadback && refusedBeside(entry, desired)) {
-      const kept = out.filter((op) => op.path !== pointer && !op.path.startsWith(`${pointer}/`));
-      if (kept.length !== out.length) out = kept;
-      if (valueAt(liveModel, path) !== ABSENT) extra.push({ op: 'remove', path: pointer });
-      continue;
-    }
-    if (ancestor !== -1) {
-      const op = out[ancestor]!;
-      if (op.op !== 'add' && op.op !== 'replace') continue;
-      const rest = path.slice(pointerSegments(op.path).length);
-      if (desiredFromAwsReadback && refusedBeside(entry, desired)) {
-        if (valueAt(op.value, rest) === ABSENT) continue;
+  for (const listed of defaults) {
+    for (const path of concretePaths(listed.path, liveModel)) {
+      const entry: CcReadBackDefault = { ...listed, path };
+      const pointer = `/${path.map(escapeJsonPointer).join('/')}`;
+      // An earlier entry already removes this path or an ancestor of it (an
+      // undeclared `DnsOptions` and its domains, go-to-k/cdkd#8055): a second
+      // `remove` under it would fail the whole patch (RFC 6902).
+      if (extra.some((op) => op.path === pointer || pointer.startsWith(`${op.path}/`))) continue;
+      const ancestor = out.findIndex((op) => pointer.startsWith(`${op.path}/`));
+      if (ancestor === -1 && desiredFromAwsReadback && refusedBeside(entry, desired)) {
+        const kept = out.filter((op) => op.path !== pointer && !op.path.startsWith(`${pointer}/`));
+        if (kept.length !== out.length) out = kept;
+        if (valueAt(liveModel, path) !== ABSENT) extra.push({ op: 'remove', path: pointer });
+        continue;
+      }
+      if (ancestor !== -1) {
+        const op = out[ancestor]!;
+        if (op.op !== 'add' && op.op !== 'replace') continue;
+        const rest = path.slice(pointerSegments(op.path).length);
+        if (desiredFromAwsReadback && refusedBeside(entry, desired)) {
+          if (valueAt(op.value, rest) === ABSENT) continue;
+          const pruned: JsonPatchOp = { ...op, value: withoutPath(op.value, rest) };
+          out = out.map((o, i) => (i === ancestor ? pruned : o));
+          continue;
+        }
+        if (entry.anyValueWhenUndeclared) continue;
+        if (!isDeepStrictEqual(valueAt(op.value, rest), entry.value)) continue;
+        if (!entry.pruneWhateverLive && !isDeepStrictEqual(valueAt(liveModel, path), entry.value)) {
+          continue;
+        }
         const pruned: JsonPatchOp = { ...op, value: withoutPath(op.value, rest) };
         out = out.map((o, i) => (i === ancestor ? pruned : o));
         continue;
       }
-      if (entry.anyValueWhenUndeclared) continue;
-      if (!isDeepStrictEqual(valueAt(op.value, rest), entry.value)) continue;
-      if (!entry.pruneWhateverLive && !isDeepStrictEqual(valueAt(liveModel, path), entry.value)) {
+      if (out.some((op) => op.path === pointer || op.path.startsWith(`${pointer}/`))) continue;
+      const live = valueAt(liveModel, path);
+      if (live === ABSENT) continue;
+      if (!entry.anyValueWhenUndeclared && !isDeepStrictEqual(live, entry.value)) continue;
+      const declared = valueAt(desired, path);
+      if (entry.anyValueWhenUndeclared) {
+        if (declared !== ABSENT) continue;
+      } else if (declared !== ABSENT && !isDeepStrictEqual(declared, entry.value)) {
         continue;
       }
-      const pruned: JsonPatchOp = { ...op, value: withoutPath(op.value, rest) };
-      out = out.map((o, i) => (i === ancestor ? pruned : o));
-      continue;
+      extra.push({ op: 'remove', path: pointer });
     }
-    if (out.some((op) => op.path === pointer || op.path.startsWith(`${pointer}/`))) continue;
-    const live = valueAt(liveModel, path);
-    if (live === ABSENT) continue;
-    if (!entry.anyValueWhenUndeclared && !isDeepStrictEqual(live, entry.value)) continue;
-    const declared = valueAt(desired, path);
-    if (entry.anyValueWhenUndeclared) {
-      if (declared !== ABSENT) continue;
-    } else if (declared !== ABSENT && !isDeepStrictEqual(declared, entry.value)) {
-      continue;
-    }
-    extra.push({ op: 'remove', path: pointer });
   }
   return extra.length === 0 && out === patch ? patch : [...out, ...extra];
 }

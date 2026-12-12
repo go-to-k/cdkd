@@ -21,6 +21,10 @@
 #      Also `DmsSub` / `DocDbSub`, event subscriptions with only SnsTopicArn
 #      and `Enabled: false` (issue #8093): assert each read model holds
 #      `EventCategories: []` (the premise).
+#      Also `JdCont` / `JdEcs`, FARGATE job definitions declaring no platform
+#      version (issue #8165): assert each read model holds the AWS-filled
+#      `LATEST` (`ContainerProperties.FargatePlatformConfiguration` /
+#      `EcsProperties.TaskProperties[0].PlatformVersion`; the premise).
 #   2. UPDATE (CDKD_TEST_UPDATE=true): only the variable default x -> y.
 #      Assert both pipelines report `y`, keep the trigger (push to main), and
 #      the pipeline names are unchanged, and each keeps its empty-value tag
@@ -29,6 +33,9 @@
 #      refused beside it before the fix). `DmsSub` / `DocDbSub` flip
 #      `Enabled` to true: assert AWS reports it (before #8128, re-sending the
 #      read-back `EventCategories: []` beside the unset SourceType was refused).
+#      `JdCont` / `JdEcs` drop `PlatformCapabilities`: assert Batch's latest
+#      ACTIVE revision of each is an EC2 one (before #8165's fix the read-back
+#      FARGATE platform version rode along and Batch refused it).
 #   3. drift --revert: set Trig1's default to `z` out of band, run
 #      `cdkd drift --revert`, assert it reports the revert and AWS holds `y`.
 #   4. Destroy. Assert the pipelines, the connection and the state are gone.
@@ -150,6 +157,29 @@ cleanup() {
           echo "WARN: could not list ${svc} event subscriptions: ${SUBS}" >&2
         fi
       done
+      # The IAM roles by their stack-prefixed names (the pipeline role carries
+      # no tag): inline / managed policies first, then the role.
+      if ROLES="$(aws iam list-roles --query "Roles[?starts_with(RoleName, '${STACK}-')].RoleName" --output text 2>&1)"; then
+        for role in ${ROLES}; do
+          [ "${role}" = "None" ] && continue
+          if [ "${PRE_RUN}" = "1" ]; then
+            LEFT_BEHIND="${LEFT_BEHIND} role:${role}"
+            continue
+          fi
+          for pol in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames' --output text 2>/dev/null); do
+            [ "${pol}" = "None" ] && continue
+            aws iam delete-role-policy --role-name "${role}" --policy-name "${pol}" >/dev/null 2>&1 || true
+          done
+          for arn in $(aws iam list-attached-role-policies --role-name "${role}" --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
+            [ "${arn}" = "None" ] && continue
+            aws iam detach-role-policy --role-name "${role}" --policy-arn "${arn}" >/dev/null 2>&1 || true
+          done
+          aws iam delete-role --role-name "${role}" >/dev/null 2>&1 ||
+            echo "WARN: could not delete role ${role}" >&2
+        done
+      else
+        echo "WARN: could not list roles named ${STACK}-*: ${ROLES}" >&2
+      fi
       if TAGGED="$(aws resourcegroupstaggingapi get-resources --region "${REGION}" \
         --tag-filters "Key=cdkd-integ,Values=${STACK}" \
         --query 'ResourceTagMappingList[].ResourceARN' --output text 2>&1)"; then
@@ -172,6 +202,19 @@ cleanup() {
               else
                 aws keyspaces delete-keyspace --keyspace-name "${ks}" --region "${REGION}" >/dev/null 2>&1 ||
                   echo "WARN: could not delete keyspace ${ks}" >&2
+              fi
+              ;;
+            arn:aws:batch:*:job-definition/*)
+              # A deregistered revision stays (INACTIVE) with its tags; only an
+              # ACTIVE one is a leftover.
+              jd_status="$(aws batch describe-job-definitions --job-definitions "${arn}" --region "${REGION}" \
+                --query 'jobDefinitions[0].status' --output text 2>&1)" || jd_status="UNKNOWN"
+              [ "${jd_status}" = "INACTIVE" ] && continue
+              if [ "${PRE_RUN}" = "1" ]; then
+                LEFT_BEHIND="${LEFT_BEHIND} job-definition:${arn##*/}"
+              else
+                aws batch deregister-job-definition --job-definition "${arn}" --region "${REGION}" >/dev/null 2>&1 ||
+                  echo "WARN: could not deregister job definition ${arn}" >&2
               fi
               ;;
             arn:aws:sns:*)
@@ -307,12 +350,38 @@ for pair in "AWS::DMS::EventSubscription DmsSub ${DMS_SUB} dms" "AWS::DocDB::Eve
   echo "    ${logical} (${name}) disabled; its read model holds EventCategories: []"
 done
 
+# FARGATE job definitions declaring no platform version (#8165).
+latest_jd() { # $1 = job definition name; the newest ACTIVE revision as JSON, strict
+  aws batch describe-job-definitions --job-definition-name "$1" --status ACTIVE --region "${REGION}" \
+    --query 'jobDefinitions' --output json |
+    python3 -c "import json, sys; d = json.load(sys.stdin); print(json.dumps(max(d, key=lambda j: j['revision']) if d else None))"
+}
+for pair in "JdCont ${STACK}-cont" "JdEcs ${STACK}-ecs"; do
+  read -r logical name <<<"${pair}"
+  route="$(read_state "s['resources']['${logical}'].get('provisionedBy', '')")"
+  [ "${route}" = "cc-api" ] ||
+    { echo "FAIL: ${logical} provisionedBy='${route}', expected cc-api (the path #8165 is about)" >&2; exit 1; }
+  version="$(aws cloudcontrol get-resource --type-name AWS::Batch::JobDefinition --identifier "${name}" --region "${REGION}" \
+    --query ResourceDescription.Properties --output text |
+    python3 -c "
+import json, sys
+m = json.load(sys.stdin)
+if '${logical}' == 'JdCont':
+    print((m.get('ContainerProperties', {}).get('FargatePlatformConfiguration') or {}).get('PlatformVersion'))
+else:
+    print(m.get('EcsProperties', {}).get('TaskProperties', [{}])[0].get('PlatformVersion'))
+")"
+  [ "${version}" = "LATEST" ] ||
+    { echo "FAIL [premise]: ${logical}'s read model platform version is '${version}', expected the AWS-filled LATEST, so this fixture no longer exercises #8165" >&2; exit 1; }
+  echo "    ${logical} (${name}) FARGATE; its read model holds the AWS-filled platform version LATEST"
+done
+
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
 # --- Phase 2: UPDATE --------------------------------------------------------
-echo "==> Phase 2: update (V1 x -> y, subscriptions Enabled false -> true)"
+echo "==> Phase 2: update (V1 x -> y, subscriptions Enabled false -> true, job definitions FARGATE -> EC2)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
-  { echo "FAIL [#8078/#8093]: the update failed (V2 pipelines' variables, the event subscriptions' Enabled flip)" >&2; exit 1; }
+  { echo "FAIL [#8078/#8093/#8165]: the update failed (V2 pipelines' variables, the event subscriptions' Enabled flip, the job definitions' PlatformCapabilities removal)" >&2; exit 1; }
 
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 i=0
@@ -349,6 +418,22 @@ for pair in "DmsSub ${DMS_SUB} dms" "DocDbSub ${DOCDB_SUB} docdb"; do
   echo "    ${logical} enabled in place"
 done
 
+for pair in "JdCont ${STACK}-cont" "JdEcs ${STACK}-ecs"; do
+  read -r logical name <<<"${pair}"
+  if ! latest_jd "${name}" | python3 -c "
+import json, sys
+j = json.load(sys.stdin)
+ok = j is not None and 'FARGATE' not in (j.get('platformCapabilities') or []) \
+    and not (j.get('containerProperties') or {}).get('fargatePlatformConfiguration') \
+    and not any(t.get('platformVersion') for t in ((j.get('ecsProperties') or {}).get('taskProperties') or []))
+sys.exit(0 if ok else 1)
+"; then
+    echo "FAIL [#8165]: ${logical}'s latest ACTIVE revision is not an EC2 one after PlatformCapabilities was removed: $(latest_jd "${name}")" >&2
+    exit 1
+  fi
+  echo "    ${logical} now an EC2 revision"
+done
+
 # --- Phase 3: drift --revert ------------------------------------------------
 echo "==> Phase 3: drift --revert of an out-of-band V1 change on Trig1"
 TRIG1="${NAMES[0]}"
@@ -378,6 +463,8 @@ echo "    drift --revert restored V1 = y"
 # --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CONN_ARN="$(read_state "s['resources']['Conn']['physicalId']")"
+PIPELINE_ROLE="$(read_state "s['resources']['PipelineRole']['physicalId']")"
+EXEC_ROLE="$(read_state "s['resources']['JdExecRole']['physicalId']")"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 for name in "${NAMES[@]}"; do
@@ -394,11 +481,18 @@ assert_gone "DocumentDB event subscription ${DOCDB_SUB} still exists after destr
   aws docdb describe-event-subscriptions --subscription-name "${DOCDB_SUB}" --region "${REGION}"
 assert_gone "topic ${TOPIC_ARN} still exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
+for role in "${PIPELINE_ROLE}" "${EXEC_ROLE}"; do
+  assert_gone "role ${role} still exists after destroy" aws iam get-role --role-name "${role}"
+done
 assert_gone "connection ${CONN_ARN} still exists after destroy" \
   aws codestar-connections get-connection --connection-arn "${CONN_ARN}" --region "${REGION}"
+for name in "${STACK}-cont" "${STACK}-ecs"; do
+  [ "$(latest_jd "${name}")" = "null" ] ||
+    { echo "FAIL: job definition ${name} still has an ACTIVE revision after destroy" >&2; exit 1; }
+done
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS -- V2 CodePipelines with read-back empty trigger lists and event subscriptions with read-back empty EventCategories updated in place, destroy left nothing"
+echo "[verify] PASS -- V2 CodePipelines with read-back empty trigger lists, event subscriptions with read-back empty EventCategories and FARGATE job definitions with a read-back platform version updated, destroy left nothing"
