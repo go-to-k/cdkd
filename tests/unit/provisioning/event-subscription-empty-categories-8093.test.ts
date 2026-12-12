@@ -65,9 +65,9 @@ const props = (tags: boolean): Record<string, unknown> => ({
   SourceIds: { type: 'array', items: { type: 'string' } },
   ...(tags ? { Tags: { type: 'array', items: { $ref: '#/definitions/Tag' } } } : {}),
 });
-const schema = (tags: boolean, createOnly: string[]): Record<string, unknown> => ({
+const schema = (tags: boolean, createOnly: string[], tagRequired = ['Key', 'Value']): Record<string, unknown> => ({
   properties: props(tags),
-  definitions: { Tag: { ...TAG, required: ['Key', 'Value'] } },
+  definitions: { Tag: { ...TAG, required: tagRequired } },
   required: ['SnsTopicArn'],
   createOnlyProperties: createOnly.map((p) => `/properties/${p}`),
 });
@@ -89,7 +89,7 @@ const CASES: Case[] = [
   },
   {
     type: 'AWS::RDS::EventSubscription',
-    schema: schema(true, ['SubscriptionName', 'SnsTopicArn']),
+    schema: schema(true, ['SubscriptionName', 'SnsTopicArn'], ['Key']),
     live: { Enabled: false, EventCategories: [], SnsTopicArn: TOPIC, SubscriptionName: 's', SourceIds: [] },
     removed: ['EventCategories', 'SourceIds'],
     kept: [],

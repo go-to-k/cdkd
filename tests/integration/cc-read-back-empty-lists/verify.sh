@@ -301,8 +301,9 @@ for pair in "AWS::DMS::EventSubscription DmsSub ${DMS_SUB} dms" "AWS::DocDB::Eve
     python3 -c "import json, sys; print(json.dumps(json.load(sys.stdin).get('EventCategories', 'absent')))")"
   [ "${categories}" = "[]" ] ||
     { echo "FAIL [premise]: ${logical}'s read model EventCategories is ${categories}, expected [], so this fixture no longer exercises #8093" >&2; exit 1; }
-  [ "$(sub_enabled "${svc}" "${name}")" = "False" ] ||
-    { echo "FAIL: ${logical} is not disabled after the create" >&2; exit 1; }
+  enabled="$(sub_enabled "${svc}" "${name}")"
+  [ "${enabled}" = "False" ] ||
+    { echo "FAIL: ${logical} Enabled is '${enabled}' after the create, expected False" >&2; exit 1; }
   echo "    ${logical} (${name}) disabled; its read model holds EventCategories: []"
 done
 
