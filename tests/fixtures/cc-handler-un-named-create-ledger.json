@@ -1,0 +1,3399 @@
+{
+  "measured": "2026-12-11/12, live Cloud Control creates without the name (go-to-k/cdkd#8071)",
+  "rows": {
+    "AWS::APIPortal::Portal.RumAppMonitorName": {
+      "verdict": "notGenerated",
+      "detail": "references an existing RUM app monitor"
+    },
+    "AWS::APIPortal::ProductApiPage.ManagedApiId": {
+      "verdict": "notGenerated",
+      "detail": "references an existing managed API"
+    },
+    "AWS::ARCZonalShift::ZonalAutoshiftConfiguration.ResourceIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "ARN of an existing resource, user supplied"
+    },
+    "AWS::AccessAnalyzer::Analyzer.AnalyzerName": {
+      "verdict": "handlerNamed",
+      "detail": "PNJgJGEnRUOxdjPpltv1GrMQb-dlwlOxbe4iRT",
+      "region": "ap-southeast-2"
+    },
+    "AWS::AgentRegistry::RegistryRecord.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::AgentRegistry::RegistryRecord.RegistryId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::Amplify::Branch.PullRequestEnvironmentName": {
+      "verdict": "notGenerated",
+      "detail": "optional env name for PR previews, no default generated"
+    },
+    "AWS::Amplify::Webhook.AppId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing Amplify app"
+    },
+    "AWS::AmplifyUIBuilder::Component.AppId": {
+      "verdict": "notGenerated",
+      "detail": "references existing Amplify app / source"
+    },
+    "AWS::AmplifyUIBuilder::Component.EnvironmentName": {
+      "verdict": "notGenerated",
+      "detail": "existing backend environment name"
+    },
+    "AWS::AmplifyUIBuilder::Component.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "omitted Name: 400 InternalFailure x2, not client token; with Name SUCCESS (handler does not generate)",
+      "region": "ap-southeast-1"
+    },
+    "AWS::AmplifyUIBuilder::Component.SourceId": {
+      "verdict": "notGenerated",
+      "detail": "references existing Amplify app / source"
+    },
+    "AWS::AmplifyUIBuilder::Form.AppId": {
+      "verdict": "notGenerated",
+      "detail": "references existing Amplify app"
+    },
+    "AWS::AmplifyUIBuilder::Form.EnvironmentName": {
+      "verdict": "notGenerated",
+      "detail": "existing backend environment name"
+    },
+    "AWS::AmplifyUIBuilder::Form.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "omitted Name: 400 InternalFailure x2, not client token; with Name SUCCESS (handler does not generate)",
+      "region": "ap-southeast-1"
+    },
+    "AWS::AmplifyUIBuilder::Theme.AppId": {
+      "verdict": "notGenerated",
+      "detail": "references existing Amplify app"
+    },
+    "AWS::AmplifyUIBuilder::Theme.EnvironmentName": {
+      "verdict": "notGenerated",
+      "detail": "existing backend environment name"
+    },
+    "AWS::AmplifyUIBuilder::Theme.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "omitted Name: 400 InternalFailure x2, not client token; with Name SUCCESS (handler does not generate)",
+      "region": "ap-southeast-1",
+      "cfnFailsTheSame": true
+    },
+    "AWS::ApiGateway::ApiKey.CustomerId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ApiGateway::ApiKey.Name": {
+      "verdict": "handlerNamed",
+      "detail": "8sGhT0ldTcJa-Jr6CKyL7h67k (random-looking, create succeeded)",
+      "region": "ca-central-1"
+    },
+    "AWS::ApiGateway::BasePathMapping.RestApiId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ApiGateway::DomainName.DomainName": {
+      "verdict": "unmeasured",
+      "detail": "needs ACM cert for a real domain"
+    },
+    "AWS::ApiGateway::DomainNameV2.DomainName": {
+      "verdict": "unmeasured",
+      "detail": "needs ACM cert for a real domain"
+    },
+    "AWS::ApiGateway::Model.Name": {
+      "verdict": "handlerNamed",
+      "detail": "JojDZqyyXi1TYirdsaTsGLGA",
+      "region": "ca-central-1"
+    },
+    "AWS::ApiGateway::RequestValidator.Name": {
+      "verdict": "handlerNamed",
+      "detail": "rputbgsi5iexc4elzecjnyl8r-sqve52gpewvx",
+      "region": "ca-central-1"
+    },
+    "AWS::ApiGateway::UsagePlan.UsagePlanName": {
+      "verdict": "handlerNamed",
+      "detail": "Jj5YhucXI9LX-6U1VrMrPLqZK",
+      "region": "ca-central-1"
+    },
+    "AWS::ApiGatewayV2::Deployment.StageName": {
+      "verdict": "notGenerated",
+      "detail": "optional stage reference, not generated"
+    },
+    "AWS::AppConfig::ConfigurationProfile.KmsKeyIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::AppConfig::Deployment.KmsKeyIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::AppConfig::ExtensionAssociation.ExtensionIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing extension"
+    },
+    "AWS::AppConfig::ExtensionAssociation.ResourceIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "ARN of existing target resource"
+    },
+    "AWS::AppFabric::AppBundle.CustomerManagedKeyIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::AppMesh::GatewayRoute.GatewayRouteName": {
+      "verdict": "unmeasured",
+      "detail": "CC create unsupported (UnsupportedActionException: does not support CREATE action)"
+    },
+    "AWS::AppMesh::Mesh.MeshName": {
+      "verdict": "unmeasured",
+      "detail": "CC create unsupported (UnsupportedActionException: does not support CREATE action)"
+    },
+    "AWS::AppMesh::Route.RouteName": {
+      "verdict": "unmeasured",
+      "detail": "CC create unsupported (UnsupportedActionException: does not support CREATE action)"
+    },
+    "AWS::AppMesh::VirtualGateway.VirtualGatewayName": {
+      "verdict": "unmeasured",
+      "detail": "CC create unsupported (UnsupportedActionException: does not support CREATE action)"
+    },
+    "AWS::AppMesh::VirtualNode.VirtualNodeName": {
+      "verdict": "unmeasured",
+      "detail": "CC create unsupported (UnsupportedActionException: does not support CREATE action)"
+    },
+    "AWS::AppMesh::VirtualRouter.VirtualRouterName": {
+      "verdict": "unmeasured",
+      "detail": "CC create unsupported (UnsupportedActionException: does not support CREATE action)"
+    },
+    "AWS::AppRunner::AutoScalingConfiguration.AutoScalingConfigurationName": {
+      "verdict": "handlerNamed",
+      "detail": "8si0qEhZXb4MbR1Kzfq-79OZHWY4Fhny (random 32-char)",
+      "region": "eu-west-2"
+    },
+    "AWS::AppRunner::ObservabilityConfiguration.ObservabilityConfigurationName": {
+      "verdict": "handlerNamed",
+      "detail": "D6y3thacdYzVRqE3aBI-G1ToGmBiLXpU (random 32-char)",
+      "region": "eu-west-2"
+    },
+    "AWS::AppRunner::Service.ServiceName": {
+      "verdict": "unmeasured",
+      "detail": "account cannot create new App Runner services (service refuses create)"
+    },
+    "AWS::AppRunner::VpcConnector.VpcConnectorName": {
+      "verdict": "handlerNamed",
+      "detail": "Osx9YCrFmifkaLjrxAZOhVBYZ-2JROSeY5vVqR",
+      "region": "eu-west-2"
+    },
+    "AWS::AppRunner::VpcIngressConnection.VpcIngressConnectionName": {
+      "verdict": "unmeasured",
+      "detail": "needs an App Runner Service; account cannot create services"
+    },
+    "AWS::AppStream::AppBlock.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "an optional display label"
+    },
+    "AWS::AppStream::AppBlockBuilder.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "an optional display label"
+    },
+    "AWS::AppStream::Application.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "an optional display label"
+    },
+    "AWS::AppStream::Fleet.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "an optional display label"
+    },
+    "AWS::AppStream::Fleet.ImageName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing image"
+    },
+    "AWS::AppStream::ImageBuilder.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "an optional display label"
+    },
+    "AWS::AppStream::ImageBuilder.ImageName": {
+      "verdict": "notGenerated",
+      "detail": "reference to base image"
+    },
+    "AWS::AppStream::Stack.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "an optional display label"
+    },
+    "AWS::AppStream::Stack.Name": {
+      "verdict": "handlerNamed",
+      "detail": "random 7PUTrufdbtPBnlqI7kgwJ0PGq-e9927248bcd2 (generated)",
+      "region": "eu-west-1"
+    },
+    "AWS::AppStream::User.FirstName": {
+      "verdict": "notGenerated",
+      "detail": "user attribute, not an identifier"
+    },
+    "AWS::AppStream::User.LastName": {
+      "verdict": "notGenerated",
+      "detail": "user attribute, not an identifier"
+    },
+    "AWS::AppSync::SourceApiAssociation.MergedApiIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing merged API"
+    },
+    "AWS::AppSync::SourceApiAssociation.SourceApiIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing GraphQL API"
+    },
+    "AWS::ApplicationAutoScaling::ScalingPolicy.ResourceId": {
+      "verdict": "notGenerated",
+      "detail": "identifies scalable target resource"
+    },
+    "AWS::ApplicationAutoScaling::ScalingPolicy.ScalingTargetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to scalable target"
+    },
+    "AWS::Athena::NamedQuery.Name": {
+      "verdict": "handlerNamed",
+      "detail": "yeNMCzP5cGEtNL9lBU3h9eoJt-GL1El2FBIyTc (generated, 1 create, no client-token failure)",
+      "region": "us-west-2"
+    },
+    "AWS::AutoScaling::LaunchConfiguration.ClassicLinkVPCId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing resource"
+    },
+    "AWS::AutoScaling::LaunchConfiguration.InstanceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing resource"
+    },
+    "AWS::AutoScaling::LaunchConfiguration.KernelId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing resource"
+    },
+    "AWS::AutoScaling::LaunchConfiguration.KeyName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing resource"
+    },
+    "AWS::AutoScaling::LaunchConfiguration.LaunchConfigurationName": {
+      "verdict": "unmeasured",
+      "detail": "LaunchConfiguration creation not available in this account (create FAILED; handler returned generated id 4NKCExzg...); other props are refs"
+    },
+    "AWS::AutoScaling::LaunchConfiguration.RamDiskId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing resource"
+    },
+    "AWS::AutoScaling::LifecycleHook.LifecycleHookName": {
+      "verdict": "handlerNamed",
+      "detail": "m4PL82nWs4elrYRab8EhLiOEy-xY997XLNhAm6 (generated, single invocation)",
+      "region": "eu-west-1"
+    },
+    "AWS::Backup::BackupAccessPoint.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs real recovery point (backup vault + completed backup)"
+    },
+    "AWS::BackupExternal::ResourceProvider.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs Backup appliance ARN (hardware)"
+    },
+    "AWS::BackupExternal::ResourceTarget.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs existing Backup appliance resource"
+    },
+    "AWS::BackupGateway::Hypervisor.Name": {
+      "verdict": "unmeasured",
+      "detail": "requires real on-prem hypervisor host/gateway"
+    },
+    "AWS::Batch::ComputeEnvironment.ComputeEnvironmentName": {
+      "verdict": "handlerNamed",
+      "detail": "ohKLH3zt1ukVJ1CF84pfD9tz-kjqN2EoR726OuEtW",
+      "region": "eu-west-2"
+    },
+    "AWS::Batch::ConsumableResource.ConsumableResourceName": {
+      "verdict": "handlerNamed",
+      "detail": "buJS7AWYzHZ2KNUjh50ydJdp-lGt8qgkYOrUhsfak",
+      "region": "eu-west-2"
+    },
+    "AWS::Batch::JobDefinition.JobDefinitionName": {
+      "verdict": "handlerNamed",
+      "detail": "w2COxHwdQPcFxUETFlylDdZF-ijckqWXdoFsOMRny",
+      "region": "eu-west-2"
+    },
+    "AWS::Batch::JobQueue.JobQueueName": {
+      "verdict": "handlerNamed",
+      "detail": "RbboWJm2vCxoaX452IHlJO6E-NBO8HqrhwocnFA2Z",
+      "region": "eu-west-2"
+    },
+    "AWS::Batch::QuotaShare.QuotaShareName": {
+      "verdict": "handlerNamed",
+      "detail": "PMXdKaHQcXK5cH3TjayHQEpe-MvDUfmPmkIynlk5B",
+      "region": "eu-west-2"
+    },
+    "AWS::Batch::SchedulingPolicy.Name": {
+      "verdict": "handlerNamed",
+      "detail": "gDE9nxnO9jnXSuiMom4sdp2H-VJWQb9172WCe3u9b",
+      "region": "eu-west-2"
+    },
+    "AWS::Batch::ServiceEnvironment.ServiceEnvironmentName": {
+      "verdict": "handlerNamed",
+      "detail": "R4AGncXkb44QsJgDByVbIUDS-dLwIfMXXx2bWlVnT",
+      "region": "eu-west-2"
+    },
+    "AWS::BcmPricingCalculator::BillEstimate.BillScenarioId": {
+      "verdict": "notGenerated",
+      "detail": "reference to a bill scenario"
+    },
+    "AWS::BcmPricingCalculator::BillScenario.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "service requires name (Member must not be null); not generated",
+      "region": "eu-west-2",
+      "cfnFailsTheSame": true
+    },
+    "AWS::Bedrock::Blueprint.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::Bedrock::DataAutomationProject.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::BedrockAgentCore::ConfigurationBundle.BranchName": {
+      "verdict": "notGenerated",
+      "detail": "the version branch, `mainline` by default"
+    },
+    "AWS::BedrockAgentCore::GatewayRateLimit.GatewayIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing gateway"
+    },
+    "AWS::BedrockAgentCore::GatewayRateLimit.RateLimitId": {
+      "verdict": "handlerNamed",
+      "detail": "cfpv1nriwj",
+      "region": "eu-west-2"
+    },
+    "AWS::BedrockAgentCore::GatewayRule.GatewayIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing gateway"
+    },
+    "AWS::BedrockAgentCore::GatewayTarget.GatewayIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing gateway"
+    },
+    "AWS::BedrockAgentCore::GatewayTarget.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "Target name is required for non-runtime targets; not generated",
+      "region": "eu-west-2"
+    },
+    "AWS::BillingConductor::BillingGroup.PrimaryAccountId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference, not a name"
+    },
+    "AWS::BillingConductor::CustomLineItem.AccountId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference, not a name"
+    },
+    "AWS::Cases::CaseRule.DomainId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing domain"
+    },
+    "AWS::Cases::Field.DomainId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing domain"
+    },
+    "AWS::Cases::Layout.DomainId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing domain"
+    },
+    "AWS::Cases::Template.DomainId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing domain"
+    },
+    "AWS::Cassandra::Keyspace.KeyspaceName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose random id FwSHqrvL6zZvST9RDd...",
+      "region": "eu-north-1"
+    },
+    "AWS::Cassandra::Table.TableName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose random id p4IGnUXkNnNTN9lZ0l9O...",
+      "region": "eu-north-1"
+    },
+    "AWS::Chatbot::CustomAction.AliasName": {
+      "verdict": "notGenerated",
+      "detail": "optional alias, no service default"
+    },
+    "AWS::Chatbot::MicrosoftTeamsChannelConfiguration.TeamsChannelName": {
+      "verdict": "notGenerated",
+      "detail": "display label of existing Teams channel; type needs external IdP"
+    },
+    "AWS::Chime::AppInstanceBot.Name": {
+      "verdict": "unmeasured",
+      "detail": "TypeNotFound eu-north-1; needs Lex V2 bot configuration"
+    },
+    "AWS::Chime::AppInstanceUser.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "Name omitted: BadRequestException (API requires Name); handler did not generate",
+      "region": "us-east-1"
+    },
+    "AWS::Chime::Channel.ChannelId": {
+      "verdict": "handlerNamed",
+      "detail": "service-generated UUID 7a7ded16-0f36-47f3-b31a-aa6c451b485e",
+      "region": "us-east-1"
+    },
+    "AWS::Cloud9::EnvironmentEC2.ImageId": {
+      "verdict": "notGenerated",
+      "detail": "reference to AMI alias"
+    },
+    "AWS::Cloud9::EnvironmentEC2.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS VVnLq8GHNgWX8vbybTM0EXTOd-1Tv0vtpy7znG (CONNECT_SSH; first SSM attempt FAILED_OTHER: missing AWSCloud9SSMInstanceProfile)",
+      "region": "eu-central-1"
+    },
+    "AWS::Cloud9::EnvironmentEC2.SubnetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to subnet"
+    },
+    "AWS::CloudExtensions::ProfileEntry.Name": {
+      "verdict": "notGenerated",
+      "detail": "defaults to the extension's name (schema)"
+    },
+    "AWS::CloudFormation::GeneratedTemplate.StackId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::HookDefaultVersion.TypeName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::HookDefaultVersion.VersionId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::HookTypeConfig.TypeName": {
+      "verdict": "notGenerated",
+      "detail": "names an existing hook type to configure"
+    },
+    "AWS::CloudFormation::Macro.LogGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::ModuleDefaultVersion.ModuleName": {
+      "verdict": "notGenerated",
+      "detail": "refers to an existing registered module"
+    },
+    "AWS::CloudFormation::ModuleDefaultVersion.VersionId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::PublicTypeVersion.TypeName": {
+      "verdict": "notGenerated",
+      "detail": "names an existing public type being tested"
+    },
+    "AWS::CloudFormation::ResourceDefaultVersion.TypeName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::ResourceDefaultVersion.VersionId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::StackSet.ExecutionRoleName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::TypeActivation.PublisherId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFormation::TypeActivation.TypeName": {
+      "verdict": "notGenerated",
+      "detail": "names the public type to activate"
+    },
+    "AWS::CloudFront::ConnectionGroup.AnycastIpListId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudFront::DistributionTenant.ConnectionGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudTrail::Dashboard.Name": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose JXjMhhiihhNjCiq2du9ERsVjL-cal1bA9hg6yY (read back as Name)",
+      "region": "us-east-2"
+    },
+    "AWS::CloudTrail::EventDataStore.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::CloudTrail::EventDataStore.Name": {
+      "verdict": "unmeasured",
+      "detail": "CloudTrail Lake no longer accepting new customers"
+    },
+    "AWS::CloudWatch::AlarmMuteRule.Name": {
+      "verdict": "handlerNamed",
+      "detail": "random id W83fPGaXDm4YLXqUf2Kgia2P8-0MTzQ6Ep1LaZ (first try failed only on schedule expr)",
+      "region": "eu-north-1"
+    },
+    "AWS::CloudWatch::CompositeAlarm.AlarmName": {
+      "verdict": "handlerNamed",
+      "detail": "random 9X98oUYrG7aDRLfulMGCSnHwN-FaHxdVVflxfg",
+      "region": "eu-north-1"
+    },
+    "AWS::CloudWatch::Dashboard.DashboardName": {
+      "verdict": "handlerNamed",
+      "detail": "random r9oyi3OL5TQxS36ThM6H9S1tg-9mJ4lshmk0N5",
+      "region": "eu-north-1"
+    },
+    "AWS::CloudWatch::Experiment.Name": {
+      "verdict": "unmeasured",
+      "detail": "CloudWatch Evidently discontinued/needs project; not created"
+    },
+    "AWS::CloudWatch::LogAlarm.AlarmName": {
+      "verdict": "unmeasured",
+      "detail": "needs scheduled-query role + Logs Insights config; not created"
+    },
+    "AWS::CloudWatch::View.Name": {
+      "verdict": "unmeasured",
+      "detail": "TypeNotFound in eu-north-1; us-east-1 not tried"
+    },
+    "AWS::CodeBuild::Fleet.ImageId": {
+      "verdict": "notGenerated",
+      "detail": "custom AMI reference"
+    },
+    "AWS::CodeBuild::Fleet.Name": {
+      "verdict": "unmeasured",
+      "detail": "fleet bills compute continuously (>$1/h risk)"
+    },
+    "AWS::CodeBuild::ReportGroup.Name": {
+      "verdict": "handlerNamed",
+      "detail": "VzifokRYqrhTTAbrCSSMyhaJp-PON2IhB3hAst",
+      "region": "us-west-2"
+    },
+    "AWS::CodeDeploy::Application.ApplicationName": {
+      "verdict": "handlerNamed",
+      "detail": "svVPKAq9FUg7iOFRdk3fjWGD6-z3YXOZ3Ot2vZ",
+      "region": "ap-southeast-2"
+    },
+    "AWS::CodeDeploy::DeploymentConfig.DeploymentConfigName": {
+      "verdict": "handlerNamed",
+      "detail": "HKc4whnqeJcva4PlXVwfTUHWZ-1tog9W57oYhL",
+      "region": "ap-southeast-2"
+    },
+    "AWS::CodeDeploy::DeploymentGroup.DeploymentConfigName": {
+      "verdict": "notGenerated",
+      "detail": "reference to config; service default applies"
+    },
+    "AWS::CodeDeploy::DeploymentGroup.DeploymentGroupName": {
+      "verdict": "handlerNamed",
+      "detail": "qQ2pAzsVYN8zMdetDU2WqMLyt-ME4Lt6hUJUKd",
+      "region": "ap-southeast-2"
+    },
+    "AWS::CodeGuruReviewer::RepositoryAssociation.BucketName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CodePipeline::Pipeline.Name": {
+      "verdict": "handlerNamed",
+      "detail": "Zui2nyqtS0GzJjJgnJcrYEz1u-D2xvB39r42ot (generated, stable)",
+      "region": "ap-southeast-1"
+    },
+    "AWS::CodePipeline::Webhook.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name absent in read-back); Id aoEa0QQBwkOFWMuq1HUJaE54F-5tQ2pnTDEQbq",
+      "region": "ap-southeast-1"
+    },
+    "AWS::CodeStarNotifications::NotificationRule.EventTypeId": {
+      "verdict": "notGenerated",
+      "detail": "event type reference"
+    },
+    "AWS::Cognito::IdentityPool.DeveloperProviderName": {
+      "verdict": "notGenerated",
+      "detail": "optional developer provider, no default"
+    },
+    "AWS::Cognito::IdentityPool.IdentityPoolName": {
+      "verdict": "handlerNamed",
+      "detail": "R6lXUFMfchYvMFJQ6gMvjJns7_gu8yFogPPXSm",
+      "region": "ap-southeast-1"
+    },
+    "AWS::Cognito::ManagedLoginBranding.ClientId": {
+      "verdict": "notGenerated",
+      "detail": "references existing user pool client"
+    },
+    "AWS::Cognito::Terms.ClientId": {
+      "verdict": "notGenerated",
+      "detail": "references existing user pool client"
+    },
+    "AWS::Cognito::UserPoolClient.ClientName": {
+      "verdict": "handlerNamed",
+      "detail": "qJNCrwmNjgPladDizkXM0ZYZm-vahfNkp65Wj7",
+      "region": "ap-southeast-1"
+    },
+    "AWS::Cognito::UserPoolGroup.GroupName": {
+      "verdict": "handlerNamed",
+      "detail": "YpH7oBtLPfFR5gV5MY3norEF3-06PWglPPdxUY",
+      "region": "ap-southeast-1"
+    },
+    "AWS::Comprehend::DocumentClassifier.VersionName": {
+      "verdict": "notGenerated",
+      "detail": "optional version label, no default"
+    },
+    "AWS::Comprehend::EntityRecognizer.ModelKmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "KMS key reference"
+    },
+    "AWS::Comprehend::EntityRecognizer.VersionName": {
+      "verdict": "notGenerated",
+      "detail": "optional version label, no default"
+    },
+    "AWS::Comprehend::EntityRecognizer.VolumeKmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "KMS key reference"
+    },
+    "AWS::Config::ConfigRule.ConfigRuleName": {
+      "verdict": "unmeasured",
+      "detail": "create needs a configuration recorder (NoAvailableConfigurationRecorder); recorder is account-wide"
+    },
+    "AWS::Config::ConfigurationAggregator.ConfigurationAggregatorName": {
+      "verdict": "handlerNamed",
+      "detail": "u2igsszpsdh2jtzsfzm6vuax3-jp5ncymmpzet",
+      "region": "us-west-2"
+    },
+    "AWS::Config::ConfigurationRecorder.Name": {
+      "verdict": "unmeasured",
+      "detail": "account-wide recorder singleton per region"
+    },
+    "AWS::Config::DeliveryChannel.Name": {
+      "verdict": "unmeasured",
+      "detail": "account-wide singleton per region"
+    },
+    "AWS::Connect::DataLakeAssociation.TargetAccountId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference, not a name"
+    },
+    "AWS::Connect::EmailAddress.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label, never generated"
+    },
+    "AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to hierarchy group"
+    },
+    "AWS::Connect::TaskTemplate.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "Connect rejects body without Name; with Name still \"Member must not be null\" (2 fixes tried); Name required by service",
+      "region": "us-east-1"
+    },
+    "AWS::Connect::User.DirectoryUserId": {
+      "verdict": "notGenerated",
+      "detail": "directory user reference"
+    },
+    "AWS::CustomerProfiles::Integration.ObjectTypeName": {
+      "verdict": "notGenerated",
+      "detail": "reference to object type"
+    },
+    "AWS::CustomerProfiles::ObjectType.TemplateId": {
+      "verdict": "notGenerated",
+      "detail": "template reference"
+    },
+    "AWS::CustomerProfiles::RecommenderFilter.RecommenderSchemaName": {
+      "verdict": "notGenerated",
+      "detail": "schema reference"
+    },
+    "AWS::DMS::DataMigration.DataMigrationIdentifier": {
+      "verdict": "unmeasured",
+      "detail": "needs migration project + instance profile (dms-vpc-role absent), serverless DMS cost"
+    },
+    "AWS::DMS::DataMigration.DataMigrationName": {
+      "verdict": "unmeasured",
+      "detail": "needs migration project + instance profile (dms-vpc-role absent), serverless DMS cost"
+    },
+    "AWS::DMS::DataProvider.DataProviderIdentifier": {
+      "verdict": "handlerNamed",
+      "detail": "DataProviderName=dp-3573023684567264798 (Identifier read back null)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::DMS::DataProvider.DataProviderName": {
+      "verdict": "handlerNamed",
+      "detail": "dp-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::DMS::InstanceProfile.InstanceProfileIdentifier": {
+      "verdict": "unmeasured",
+      "detail": "create fails AccessDenied: account lacks dms-vpc-role (account-wide IAM role)"
+    },
+    "AWS::DMS::InstanceProfile.InstanceProfileName": {
+      "verdict": "unmeasured",
+      "detail": "same: dms-vpc-role missing"
+    },
+    "AWS::DMS::InstanceProfile.SubnetGroupIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing subnet group"
+    },
+    "AWS::DMS::MigrationProject.InstanceProfileIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing instance profile"
+    },
+    "AWS::DMS::MigrationProject.MigrationProjectIdentifier": {
+      "verdict": "unmeasured",
+      "detail": "needs instance profile (blocked by dms-vpc-role) and data providers"
+    },
+    "AWS::DMS::MigrationProject.MigrationProjectName": {
+      "verdict": "unmeasured",
+      "detail": "needs instance profile (blocked by dms-vpc-role) and data providers"
+    },
+    "AWS::DMS::ReplicationConfig.ResourceIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "optional user-supplied label; type needs endpoints and compute cost"
+    },
+    "AWS::DataBrew::Job.DatasetName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing dataset"
+    },
+    "AWS::DataBrew::Job.ProjectName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing project"
+    },
+    "AWS::DataSync::Agent.AgentName": {
+      "verdict": "unmeasured",
+      "detail": "needs real agent activation key/appliance"
+    },
+    "AWS::DataSync::Agent.VpcEndpointId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VPC endpoint"
+    },
+    "AWS::DataSync::LocationObjectStorage.BucketName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing bucket"
+    },
+    "AWS::DataSync::Task.Name": {
+      "verdict": "handlerNamed",
+      "detail": "handler left Name empty (not generated)",
+      "region": "eu-north-1"
+    },
+    "AWS::DataZone::Connection.EnvironmentIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Connection.ProjectIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::DataSource.ConnectionIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::DataSource.EnvironmentIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Domain.KmsKeyIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Environment.EnvironmentAccountIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Environment.EnvironmentBlueprintIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Environment.EnvironmentConfigurationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Environment.EnvironmentProfileIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::EnvironmentActions.DomainIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::EnvironmentActions.EnvironmentIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::EnvironmentActions.Identifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::GroupProfile.GroupIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Project.DomainUnitId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::Project.ProjectProfileId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::ProjectMembership.UserCreatedDesignationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::ProjectProfile.DomainIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::ProjectProfile.DomainUnitIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::DataZone::UserProfile.SessionName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DataZone/IAM entity, not own name"
+    },
+    "AWS::Deadline::MeteredProduct.LicenseEndpointId": {
+      "verdict": "notGenerated",
+      "detail": "reference to license endpoint"
+    },
+    "AWS::Deadline::MeteredProduct.ProductId": {
+      "verdict": "notGenerated",
+      "detail": "product catalog id, not generated"
+    },
+    "AWS::DevOpsAgent::Service.ExchangeUrlPrivateConnectionName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing private connection"
+    },
+    "AWS::DevOpsAgent::Service.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs external service (MCP/GitHub etc.) credentials"
+    },
+    "AWS::DevOpsAgent::Service.PrivateConnectionName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing private connection"
+    },
+    "AWS::DevOpsAgent::Service.TargetUrlPrivateConnectionName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing private connection"
+    },
+    "AWS::DirectConnect::Connection.LagId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing LAG"
+    },
+    "AWS::DirectConnect::Connection.ProviderName": {
+      "verdict": "notGenerated",
+      "detail": "provider label, not generated"
+    },
+    "AWS::DirectConnect::Lag.ProviderName": {
+      "verdict": "notGenerated",
+      "detail": "provider label, not generated"
+    },
+    "AWS::DirectConnect::PrivateVirtualInterface.DirectConnectGatewayId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing gateway"
+    },
+    "AWS::DirectConnect::PrivateVirtualInterface.VirtualGatewayId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VGW"
+    },
+    "AWS::DirectoryService::MicrosoftAD.ShortName": {
+      "verdict": "notGenerated",
+      "detail": "NetBIOS name with documented default"
+    },
+    "AWS::DirectoryService::SimpleAD.ShortName": {
+      "verdict": "notGenerated",
+      "detail": "NetBIOS name derived from DNS name"
+    },
+    "AWS::DocDB::GlobalCluster.SourceDBClusterIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing cluster"
+    },
+    "AWS::DocDBElastic::Cluster.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::EC2::CapacityReservation.AvailabilityZoneId": {
+      "verdict": "notGenerated",
+      "detail": "AZ reference, not a name"
+    },
+    "AWS::EC2::CapacityReservation.UnusedReservationBillingOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::EC2::ClientVpnAuthorizationRule.AccessGroupId": {
+      "verdict": "notGenerated",
+      "detail": "directory group id, external"
+    },
+    "AWS::EC2::ClientVpnEndpoint.VpcId": {
+      "verdict": "notGenerated",
+      "detail": "reference to VPC"
+    },
+    "AWS::EC2::ClientVpnRoute.TargetVpcSubnetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to subnet"
+    },
+    "AWS::EC2::ClientVpnTargetNetworkAssociation.AvailabilityZoneId": {
+      "verdict": "notGenerated",
+      "detail": "AZ reference"
+    },
+    "AWS::EC2::ClientVpnTargetNetworkAssociation.SubnetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to subnet"
+    },
+    "AWS::EC2::CustomerGateway.DeviceName": {
+      "verdict": "notGenerated",
+      "detail": "optional label, no default"
+    },
+    "AWS::EC2::DHCPOptions.DomainName": {
+      "verdict": "notGenerated",
+      "detail": "DNS domain setting, not resource name"
+    },
+    "AWS::EC2::EIPAssociation.AllocationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to EIP allocation"
+    },
+    "AWS::EC2::EIPAssociation.InstanceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to instance"
+    },
+    "AWS::EC2::EIPAssociation.NetworkInterfaceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to ENI"
+    },
+    "AWS::EC2::FlowLog.LogGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing log group"
+    },
+    "AWS::EC2::FpgaImage.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs AFI source S3 DCP tarball, unrealistic"
+    },
+    "AWS::EC2::Host.AssetId": {
+      "verdict": "notGenerated",
+      "detail": "Outposts asset reference"
+    },
+    "AWS::EC2::IPAMPool.SourceIpamPoolId": {
+      "verdict": "notGenerated",
+      "detail": "reference to source pool"
+    },
+    "AWS::EC2::IPAMPrefixListResolver.IpamId": {
+      "verdict": "notGenerated",
+      "detail": "reference to IPAM"
+    },
+    "AWS::EC2::InstanceEventWindow.Name": {
+      "verdict": "handlerNamed",
+      "detail": "Name not generated (read back null)",
+      "region": "us-west-2"
+    },
+    "AWS::EC2::LaunchTemplate.LaunchTemplateName": {
+      "verdict": "handlerNamed",
+      "detail": "EPAUkhCuPgdklC20cUCnuspgd_5gAL3Q93ObZN",
+      "region": "us-west-2"
+    },
+    "AWS::EC2::LocalGatewayRoute.LocalGatewayRouteTableId": {
+      "verdict": "notGenerated",
+      "detail": "reference to route table (Outposts)"
+    },
+    "AWS::EC2::LocalGatewayRoute.LocalGatewayVirtualInterfaceGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference (Outposts)"
+    },
+    "AWS::EC2::LocalGatewayRoute.NetworkInterfaceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to ENI"
+    },
+    "AWS::EC2::PlacementGroup.ParentGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent group"
+    },
+    "AWS::EC2::SecurityGroupEgress.DestinationPrefixListId": {
+      "verdict": "notGenerated",
+      "detail": "reference to prefix list"
+    },
+    "AWS::EC2::SecurityGroupEgress.DestinationSecurityGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to SG"
+    },
+    "AWS::EC2::SubnetCidrBlock.Ipv6IpamPoolId": {
+      "verdict": "notGenerated",
+      "detail": "reference to IPAM pool"
+    },
+    "AWS::EC2::TrafficMirrorSession.OwnerId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::EC2::TrafficMirrorTarget.GatewayLoadBalancerEndpointId": {
+      "verdict": "notGenerated",
+      "detail": "reference to endpoint"
+    },
+    "AWS::EC2::TrafficMirrorTarget.NetworkInterfaceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to ENI"
+    },
+    "AWS::EC2::TransitGateway.AssociationDefaultRouteTableId": {
+      "verdict": "notGenerated",
+      "detail": "reference to route table"
+    },
+    "AWS::EC2::TransitGateway.PropagationDefaultRouteTableId": {
+      "verdict": "notGenerated",
+      "detail": "reference to route table"
+    },
+    "AWS::EC2::TransitGatewayMeteringPolicyEntry.DestinationTransitGatewayAttachmentId": {
+      "verdict": "notGenerated",
+      "detail": "reference to attachment"
+    },
+    "AWS::EC2::TransitGatewayMeteringPolicyEntry.SourceTransitGatewayAttachmentId": {
+      "verdict": "notGenerated",
+      "detail": "reference to attachment"
+    },
+    "AWS::EC2::TransitGatewayNetworkFunctionAttachment.ServiceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to network function service"
+    },
+    "AWS::EC2::TransitGatewayRoute.TransitGatewayAttachmentId": {
+      "verdict": "notGenerated",
+      "detail": "reference to attachment"
+    },
+    "AWS::EC2::VPCBlockPublicAccessExclusion.SubnetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to subnet"
+    },
+    "AWS::EC2::VPCBlockPublicAccessExclusion.VpcId": {
+      "verdict": "notGenerated",
+      "detail": "reference to VPC"
+    },
+    "AWS::EC2::VPCCidrBlock.Ipv4IpamPoolId": {
+      "verdict": "notGenerated",
+      "detail": "reference to IPAM pool"
+    },
+    "AWS::EC2::VPCCidrBlock.Ipv6IpamPoolId": {
+      "verdict": "notGenerated",
+      "detail": "reference to IPAM pool"
+    },
+    "AWS::EC2::VPCEncryptionControl.VpcId": {
+      "verdict": "notGenerated",
+      "detail": "reference to VPC"
+    },
+    "AWS::EC2::VPCEndpointConnectionNotification.ServiceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to endpoint service"
+    },
+    "AWS::EC2::VPCEndpointConnectionNotification.VPCEndpointId": {
+      "verdict": "notGenerated",
+      "detail": "reference to endpoint"
+    },
+    "AWS::EC2::VPCEndpointService.PrivateDnsName": {
+      "verdict": "notGenerated",
+      "detail": "user-owned DNS name, no default"
+    },
+    "AWS::EC2::VPCPeeringConnection.PeerOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::EC2::VPNConcentrator.TransitGatewayId": {
+      "verdict": "notGenerated",
+      "detail": "reference to TGW"
+    },
+    "AWS::EC2::VPNConnection.TransitGatewayId": {
+      "verdict": "notGenerated",
+      "detail": "reference to TGW"
+    },
+    "AWS::EC2::VPNConnection.TransportTransitGatewayAttachmentId": {
+      "verdict": "notGenerated",
+      "detail": "reference to attachment"
+    },
+    "AWS::EC2::VPNConnection.VpnConcentratorId": {
+      "verdict": "notGenerated",
+      "detail": "reference to concentrator"
+    },
+    "AWS::EC2::VPNConnection.VpnGatewayId": {
+      "verdict": "notGenerated",
+      "detail": "reference to VGW"
+    },
+    "AWS::EC2::Volume.AvailabilityZoneId": {
+      "verdict": "notGenerated",
+      "detail": "AZ reference"
+    },
+    "AWS::EC2::Volume.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::EC2::Volume.SnapshotId": {
+      "verdict": "notGenerated",
+      "detail": "reference to snapshot"
+    },
+    "AWS::EC2::Volume.SourceVolumeId": {
+      "verdict": "notGenerated",
+      "detail": "reference to volume"
+    },
+    "AWS::ECR::PublicRepository.RepositoryName": {
+      "verdict": "handlerNamed",
+      "detail": "eqnk9desku13flpfnobqls728-hsweumvyu1mc",
+      "region": "us-east-1"
+    },
+    "AWS::ECS::CapacityProvider.ClusterName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing cluster"
+    },
+    "AWS::ECS::CapacityProvider.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS xQHj2CvxTgAkQCeKU0CqAsKP8-aNstgZBMwlQR",
+      "region": "eu-central-1"
+    },
+    "AWS::ECS::Daemon.DaemonName": {
+      "verdict": "unmeasured",
+      "detail": "needs cluster + daemon task def + managed-instances capacity provider (EC2 billing); empty create InternalFailure"
+    },
+    "AWS::ECS::ExpressGatewayService.ServiceName": {
+      "verdict": "unmeasured",
+      "detail": "provisions ALB/Fargate (billing, long) and needs infra roles"
+    },
+    "AWS::ECS::TaskSet.ExternalId": {
+      "verdict": "notGenerated",
+      "detail": "external id supplied by caller, not generated"
+    },
+    "AWS::EKS::Cluster.ActiveCertificateAuthorityId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::EKS::Cluster.Name": {
+      "verdict": "unmeasured",
+      "detail": "EKS cluster: ~10+ min, $0.10/h, exceeds brief limits"
+    },
+    "AWS::EKS::FargateProfile.FargateProfileName": {
+      "verdict": "unmeasured",
+      "detail": "needs EKS cluster (BLOCKED)"
+    },
+    "AWS::EKS::IdentityProviderConfig.IdentityProviderConfigName": {
+      "verdict": "unmeasured",
+      "detail": "needs EKS cluster + external OIDC IdP"
+    },
+    "AWS::EKS::Nodegroup.NodegroupName": {
+      "verdict": "unmeasured",
+      "detail": "needs EKS cluster + nodes (BLOCKED)"
+    },
+    "AWS::EMR::SecurityConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "qOTngi0K761CIbk0rNpBlDdP4-0cIyiKHUnUXc",
+      "region": "ap-southeast-2"
+    },
+    "AWS::EMR::Studio.IdpRelayStateParameterName": {
+      "verdict": "notGenerated",
+      "detail": "IdP relay-state param label, never generated"
+    },
+    "AWS::EMR::WALWorkspace.WALWorkspaceName": {
+      "verdict": "serviceRequiresName",
+      "detail": "nameless create FAILED GeneralServiceException x3 (no detail msg, not client-token); with alnum name SUCCESS; possibly naming-related (ra...",
+      "region": "ap-southeast-2",
+      "cfnFailsTheSame": true
+    },
+    "AWS::EMRContainers::Endpoint.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs EKS-backed virtual cluster, 4 required props"
+    },
+    "AWS::EMRContainers::SecurityConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "olvoj1yotg1vkfp0zhmmld2zzhyzrrlnepfaa (id 1wxcvehfg8ff0)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::EMRContainers::VirtualCluster.SecurityConfigurationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing security configuration"
+    },
+    "AWS::EMRServerless::Application.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name absent in read-back)",
+      "region": "ap-southeast-1"
+    },
+    "AWS::EVS::Environment.EnvironmentName": {
+      "verdict": "unmeasured",
+      "detail": "EVS needs VCF license/hosts, expensive bare metal"
+    },
+    "AWS::EVS::Environment.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::EVS::Environment.SiteId": {
+      "verdict": "notGenerated",
+      "detail": "reference to Outpost/site id"
+    },
+    "AWS::ElastiCache::GlobalReplicationGroup.CacheParameterGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::SecurityGroupIngress.EC2SecurityGroupOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::ServerlessCache.FinalSnapshotName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::ServerlessCache.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::ServerlessCache.UserGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::ServerlessCacheSnapshot.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::Snapshot.CacheClusterId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::Snapshot.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElastiCache::Snapshot.ReplicationGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::ElasticBeanstalk::Application.ApplicationName": {
+      "verdict": "handlerNamed",
+      "detail": "gXwGzeRO9mDHMx6mxIMxRFrKN-NA9CDE7MXYKH",
+      "region": "us-east-1"
+    },
+    "AWS::ElasticBeanstalk::ConfigurationTemplate.EnvironmentId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing environment"
+    },
+    "AWS::ElasticBeanstalk::ConfigurationTemplate.SolutionStackName": {
+      "verdict": "notGenerated",
+      "detail": "platform selector, not a name"
+    },
+    "AWS::ElasticBeanstalk::Environment.EnvironmentName": {
+      "verdict": "handlerNamed",
+      "detail": "otQOzh2zUt-QdG2kV1UwQov",
+      "region": "us-east-1"
+    },
+    "AWS::ElasticBeanstalk::Environment.SolutionStackName": {
+      "verdict": "notGenerated",
+      "detail": "platform selector, not a name"
+    },
+    "AWS::ElasticBeanstalk::Environment.TemplateName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing config template"
+    },
+    "AWS::ElasticLoadBalancing::LoadBalancer.LoadBalancerName": {
+      "verdict": "handlerNamed",
+      "detail": "aFNUHp8VzhUjZOg9x-5JKFITT5H4W2",
+      "region": "eu-west-2"
+    },
+    "AWS::ElasticLoadBalancingV2::TrustStore.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "service rejects missing name: 'Value null at name ... must not be null'; handler does not generate one",
+      "region": "ap-northeast-2",
+      "cfnFailsTheSame": true
+    },
+    "AWS::EventSchemas::Registry.RegistryName": {
+      "verdict": "handlerNamed",
+      "detail": "TDeATRJwnSWtVdNwfkQVUZ0nG-xwOP7uILSFAK",
+      "region": "ap-southeast-2"
+    },
+    "AWS::EventSchemas::Schema.SchemaName": {
+      "verdict": "handlerNamed",
+      "detail": "Sw6i5eoIUeLy8AFKS8qPobnun-IQGwZhq1us3B",
+      "region": "ap-southeast-2"
+    },
+    "AWS::Events::ApiDestination.Name": {
+      "verdict": "handlerNamed",
+      "detail": "hnHYsayZPjbByxNazaw9EIEe8-Hqzhpms1xflb",
+      "region": "ap-northeast-2"
+    },
+    "AWS::Events::Connection.KmsKeyIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::Events::Connection.Name": {
+      "verdict": "handlerNamed",
+      "detail": "VJoZATq2HgQZDPg4HEFDL6uJb-c8gxi1586uCX",
+      "region": "ap-northeast-2"
+    },
+    "AWS::Events::Endpoint.Name": {
+      "verdict": "unmeasured",
+      "detail": "IN_PROGRESS ~5 min then Internal Failure (no client-token message, no remnant); not retried"
+    },
+    "AWS::Events::EventBusPolicy.EventBusName": {
+      "verdict": "notGenerated",
+      "detail": "reference to event bus; omitted means default bus"
+    },
+    "AWS::FSx::Backup.FileSystemId": {
+      "verdict": "notGenerated",
+      "detail": "reference to file system"
+    },
+    "AWS::FSx::ClusterPeer.PeerClusterName": {
+      "verdict": "notGenerated",
+      "detail": "names the peer ONTAP cluster, not own"
+    },
+    "AWS::FSx::FileCache.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::FSx::SnapmirrorPolicy.FileSystemId": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::FSx::SnapmirrorPolicy.StorageVirtualMachineId": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::FSx::SnapmirrorRelationship.PolicyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to policy"
+    },
+    "AWS::FSx::SnapshotPolicy.FileSystemId": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::FSx::SnapshotPolicy.StorageVirtualMachineId": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::FSx::StorageVirtualMachinePeer.PeerClusterName": {
+      "verdict": "notGenerated",
+      "detail": "names the peer cluster, not own"
+    },
+    "AWS::FSx::Volume.BackupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to backup"
+    },
+    "AWS::FinSpace::Environment.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::GameLift::Build.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name absent in read-back)",
+      "region": "ap-southeast-1"
+    },
+    "AWS::GameLift::ContainerFleet.GameServerContainerGroupDefinitionName": {
+      "verdict": "notGenerated",
+      "detail": "references existing container group definition"
+    },
+    "AWS::GameLift::ContainerFleet.PerInstanceContainerGroupDefinitionName": {
+      "verdict": "notGenerated",
+      "detail": "references existing container group definition"
+    },
+    "AWS::GameLift::Fleet.BuildId": {
+      "verdict": "notGenerated",
+      "detail": "references existing account/VPC/build/script"
+    },
+    "AWS::GameLift::Fleet.PeerVpcAwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "references existing account/VPC/build/script"
+    },
+    "AWS::GameLift::Fleet.PeerVpcId": {
+      "verdict": "notGenerated",
+      "detail": "references existing account/VPC/build/script"
+    },
+    "AWS::GameLift::Fleet.ScriptId": {
+      "verdict": "notGenerated",
+      "detail": "references existing account/VPC/build/script"
+    },
+    "AWS::GameLift::Script.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name absent in read-back)",
+      "region": "ap-southeast-1"
+    },
+    "AWS::Glue::CustomEntityType.Name": {
+      "verdict": "handlerNamed",
+      "detail": "TfHcmcPrCW7PHaVwNn6KNnvPP-TLBih7wMC3Fs (random 38 chars, stable create)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::Glue::DevEndpoint.EndpointName": {
+      "verdict": "unmeasured",
+      "detail": "dev endpoint bills ~2 USD/hr"
+    },
+    "AWS::Glue::DevEndpoint.SubnetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing subnet"
+    },
+    "AWS::Glue::Integration.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::Glue::MLTransform.Name": {
+      "verdict": "handlerNamed",
+      "detail": "FKUN3g2h6Lh47wEI4rdpM3E9N-7dBEkHq9cZud (id tfm-43e6...)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::Glue::UserDefinedFunction.ClassName": {
+      "verdict": "notGenerated",
+      "detail": "function Java class / owner, not a resource name"
+    },
+    "AWS::Glue::UserDefinedFunction.OwnerName": {
+      "verdict": "notGenerated",
+      "detail": "function Java class / owner, not a resource name"
+    },
+    "AWS::Grafana::Workspace.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs IAM Identity Center/SAML IdP, per-user billing; Name is optional label"
+    },
+    "AWS::Grafana::Workspace.OrganizationRoleName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::Grafana::Workspace.StackSetName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::GreengrassV2::Deployment.DeploymentName": {
+      "verdict": "handlerNamed",
+      "detail": "not generated (read back null)",
+      "region": "us-west-2"
+    },
+    "AWS::GuardDuty::IPSet.DetectorId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent detector"
+    },
+    "AWS::GuardDuty::IPSet.Name": {
+      "verdict": "handlerNamed",
+      "detail": "gJBZouWJzLOhSp7WekT4OB1t5-YxlxyX51Ni6Z",
+      "region": "ap-northeast-2"
+    },
+    "AWS::GuardDuty::Master.InvitationId": {
+      "verdict": "notGenerated",
+      "detail": "invitation id from administrator account; reference"
+    },
+    "AWS::GuardDuty::Member.DetectorId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent detector"
+    },
+    "AWS::GuardDuty::Member.MemberId": {
+      "verdict": "notGenerated",
+      "detail": "member account id; reference to another account"
+    },
+    "AWS::GuardDuty::ThreatEntitySet.DetectorId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent detector"
+    },
+    "AWS::GuardDuty::ThreatEntitySet.Name": {
+      "verdict": "handlerNamed",
+      "detail": "WbflaJwno2uG350xxNEk3UE2p-bulpxDJD8ZT7",
+      "region": "ap-northeast-2"
+    },
+    "AWS::GuardDuty::ThreatIntelSet.DetectorId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent detector"
+    },
+    "AWS::GuardDuty::ThreatIntelSet.Name": {
+      "verdict": "handlerNamed",
+      "detail": "cRxRa4wqajKJxmbZZybhDDAmm-kr8cslo10QPa",
+      "region": "ap-northeast-2"
+    },
+    "AWS::GuardDuty::TrustedEntitySet.DetectorId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent detector"
+    },
+    "AWS::GuardDuty::TrustedEntitySet.Name": {
+      "verdict": "handlerNamed",
+      "detail": "xHs5N0Pas5xwytQLtTWueAteM-byacE7aksIxl",
+      "region": "ap-northeast-2"
+    },
+    "AWS::HealthLake::DataTransformationProfile.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::IAM::SAMLProvider.Name": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose cViuC9fXJiugLCDcv5uiPyO4G-NS2ye7MTi0dg",
+      "region": "us-east-2"
+    },
+    "AWS::IAM::ServerCertificate.ServerCertificateName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose 95kWviiT139d93fRPthN4T6bQ-cP76zAf2VmBe",
+      "region": "us-east-2"
+    },
+    "AWS::IAM::ServiceLinkedRole.AWSServiceName": {
+      "verdict": "notGenerated",
+      "detail": "service principal, required reference"
+    },
+    "AWS::IAM::VirtualMFADevice.VirtualMfaDeviceName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose GvNHm9ctFB1WkNKFq49fsEjbP-vbLBAWTyRudi",
+      "region": "us-east-2"
+    },
+    "AWS::IVS::AdConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::Channel.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string, service allows unnamed",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::EncoderConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::IngestConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::IngestConfiguration.UserId": {
+      "verdict": "notGenerated",
+      "detail": "optional user attribute, empty default"
+    },
+    "AWS::IVS::PlaybackKeyPair.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::PlaybackRestrictionPolicy.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::PublicKey.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::RecordingConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::Stage.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVS::StorageConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string",
+      "region": "eu-west-1"
+    },
+    "AWS::IVSChat::LoggingConfiguration.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string read back (no generated name)",
+      "region": "ap-northeast-2"
+    },
+    "AWS::IVSChat::Room.Name": {
+      "verdict": "handlerNamed",
+      "detail": "empty string read back (no generated name)",
+      "region": "ap-northeast-2"
+    },
+    "AWS::IdentityStore::User.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label, no default"
+    },
+    "AWS::IdentityStore::User.NickName": {
+      "verdict": "notGenerated",
+      "detail": "display label, no default"
+    },
+    "AWS::IdentityStore::User.UserName": {
+      "verdict": "unmeasured",
+      "detail": "no IAM Identity Center instance; creating is account-wide"
+    },
+    "AWS::ImageBuilder::Component.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::ImageBuilder::ContainerRecipe.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::ImageBuilder::ContainerRecipe.Name": {
+      "verdict": "notGenerated",
+      "detail": "Name required by schema oneOf; CC rejects omission"
+    },
+    "AWS::ImageBuilder::ImagePipeline.Name": {
+      "verdict": "notGenerated",
+      "detail": "Name required by schema oneOf; CC rejects omission"
+    },
+    "AWS::ImageBuilder::InfrastructureConfiguration.SubnetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to subnet"
+    },
+    "AWS::ImageBuilder::Workflow.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::Inspector::AssessmentTarget.AssessmentTargetName": {
+      "verdict": "unmeasured",
+      "detail": "Inspector Classic retired: CC FAILED Throttling/Internal Failure x2 in us-east-1, TypeNotFound in ca-central-1, endpoint unreachable"
+    },
+    "AWS::Inspector::AssessmentTemplate.AssessmentTemplateName": {
+      "verdict": "unmeasured",
+      "detail": "Inspector Classic retired; needs target (see AssessmentTarget)"
+    },
+    "AWS::InspectorV2::CodeSecurityIntegration.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs GitHub/GitLab external integration"
+    },
+    "AWS::InspectorV2::CodeSecurityScanConfiguration.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs Inspector enabled (account-wide setting) and code integration"
+    },
+    "AWS::Interconnect::Connection.EnvironmentId": {
+      "verdict": "notGenerated",
+      "detail": "references existing environment"
+    },
+    "AWS::InternetMonitor::Monitor.LinkedAccountId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another account id"
+    },
+    "AWS::IoT::Authorizer.AuthorizerName": {
+      "verdict": "handlerNamed",
+      "detail": "S4oHAC0soyUYlPRCvXtOh1RTH_9pbvcSMqJu2f",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::Authorizer.TokenKeyName": {
+      "verdict": "notGenerated",
+      "detail": "header name of token, not resource name"
+    },
+    "AWS::IoT::BillingGroup.BillingGroupName": {
+      "verdict": "handlerNamed",
+      "detail": "UoJX70Wk9SkROHn5nCZgjQZXb_f6nPkgDGBUah",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::CertificateProvider.CertificateProviderName": {
+      "verdict": "unmeasured",
+      "detail": "required AccountDefaultForOperations changes account-wide setting"
+    },
+    "AWS::IoT::Command.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label, never generated"
+    },
+    "AWS::IoT::CustomMetric.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label, never generated"
+    },
+    "AWS::IoT::CustomMetric.MetricName": {
+      "verdict": "serviceRequiresName",
+      "detail": "no name -> InternalFailure NPE 'this.text is null' (not CLIENT_TOKEN; handler needs name); with name: feature unavailable to new customers",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::Dimension.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "no name -> InternalFailure NPE 'this.text is null' x2 (not CLIENT_TOKEN); with name: Device Defender unavailable to new customers",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::DomainConfiguration.DomainConfigurationName": {
+      "verdict": "handlerNamed",
+      "detail": "HNadfHVBYWggzOAEGKmo7Nn0M-G05IGcRWp3fp (ServiceType DATA)",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::DomainConfiguration.DomainName": {
+      "verdict": "handlerNamed",
+      "detail": "AWS_MANAGED endpoint d01251041t0opttw7tkuc-ats.iot.us-east-1.amazonaws.com (service-assigned, not a name)",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::FleetMetric.IndexName": {
+      "verdict": "notGenerated",
+      "detail": "defaults to AWS_Things index"
+    },
+    "AWS::IoT::MitigationAction.ActionName": {
+      "verdict": "serviceRequiresName",
+      "detail": "no name -> InternalFailure with no message x2 (not CLIENT_TOKEN); with name: SUCCESS. handler needs name",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::Policy.PolicyName": {
+      "verdict": "handlerNamed",
+      "detail": "iOq9thl0JjHKnkfR5yMo51dvM_aV9fGehlFFIc",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::ProvisioningTemplate.TemplateName": {
+      "verdict": "handlerNamed",
+      "detail": "I3aFVWFfpzjCC5k8uROBmd7_YxElj5gnNgCE",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::ScheduledAudit.ScheduledAuditName": {
+      "verdict": "serviceRequiresName",
+      "detail": "no name -> InternalFailure NPE 'this.text is null' (not CLIENT_TOKEN); with name: audit config not set up",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::SecurityProfile.SecurityProfileName": {
+      "verdict": "serviceRequiresName",
+      "detail": "no name -> InternalFailure NPE 'this.text is null' (not CLIENT_TOKEN); with name: unavailable to new customers",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::SoftwarePackage.PackageName": {
+      "verdict": "unmeasured",
+      "detail": "no name: needs fleet indexing for $package named shadow (account-wide); name not reached"
+    },
+    "AWS::IoT::SoftwarePackageVersion.VersionName": {
+      "verdict": "unmeasured",
+      "detail": "requires SoftwarePackage, which needs account-wide fleet indexing"
+    },
+    "AWS::IoT::Thing.ThingName": {
+      "verdict": "handlerNamed",
+      "detail": "34gadcwAPlRrxOxYRom03Mj8I-t5WE5Txv7tGv",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::ThingGroup.ParentGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing parent group"
+    },
+    "AWS::IoT::ThingGroup.ThingGroupName": {
+      "verdict": "handlerNamed",
+      "detail": "vB2zpyKCs5LAQxVdvLTjJXC7f_XK09QOtDCw9s",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::ThingType.ThingTypeName": {
+      "verdict": "handlerNamed",
+      "detail": "a8XUCRKhz8IBHNjVOynDampLu_xKFH6lKSTFb4",
+      "region": "us-east-1"
+    },
+    "AWS::IoT::TopicRule.RuleName": {
+      "verdict": "handlerNamed",
+      "detail": "i0XpsI4BvF9T4BVaH58u5L0x4_CQ0Vj43mlzDb",
+      "region": "us-east-1"
+    },
+    "AWS::IoTAnalytics::Channel.ChannelName": {
+      "verdict": "unmeasured",
+      "detail": "IoT Analytics endpoint UnknownHostException in us-east-1 and eu-west-2 TypeNotFound (service retired); handler chose id 0fu8fnuzJx4kd8vba..."
+    },
+    "AWS::IoTAnalytics::Dataset.DatasetName": {
+      "verdict": "unmeasured",
+      "detail": "IoT Analytics service unreachable (UnknownHostException on Channel/Datastore); not created"
+    },
+    "AWS::IoTAnalytics::Datastore.DatastoreName": {
+      "verdict": "unmeasured",
+      "detail": "IoT Analytics endpoint UnknownHostException (service retired); handler chose id j6eoNCI2OPSt5JTLxUQ60qwWW_ZORehzwel1bG before failing"
+    },
+    "AWS::IoTAnalytics::Pipeline.PipelineName": {
+      "verdict": "unmeasured",
+      "detail": "IoT Analytics service unreachable (UnknownHostException); not created"
+    },
+    "AWS::IoTFleetWise::SignalCatalog.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "service requires name (\"name Member must not be null\"); handler does not generate",
+      "region": "us-east-1"
+    },
+    "AWS::IoTSiteWise::Asset.AssetExternalId": {
+      "verdict": "handlerNamed",
+      "detail": "no external id generated; read-back omits it",
+      "region": "ca-central-1"
+    },
+    "AWS::IoTSiteWise::AssetModel.AssetModelExternalId": {
+      "verdict": "handlerNamed",
+      "detail": "no external id generated; read-back omits it",
+      "region": "ca-central-1"
+    },
+    "AWS::IoTSiteWise::Dashboard.ProjectId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::IoTSiteWise::Dataset.WorkspaceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::IoTSiteWise::Workspace.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::IoTTwinMaker::Entity.EntityId": {
+      "verdict": "handlerNamed",
+      "detail": "262938bb-7bb2-40cd-9efd-e379ead93490 (uuid generated)",
+      "region": "eu-west-1"
+    },
+    "AWS::IoTTwinMaker::Entity.ParentEntityId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent entity"
+    },
+    "AWS::IoTWireless::DeviceProfile.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name absent in read-back)",
+      "region": "us-east-1"
+    },
+    "AWS::IoTWireless::FuotaTask.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name null)",
+      "region": "us-east-1"
+    },
+    "AWS::IoTWireless::MulticastGroup.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name null)",
+      "region": "us-east-1"
+    },
+    "AWS::IoTWireless::PartnerAccount.PartnerAccountId": {
+      "verdict": "notGenerated",
+      "detail": "user-supplied Sidewalk partner account id; create-only identifier"
+    },
+    "AWS::IoTWireless::ServiceProfile.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name absent in read-back)",
+      "region": "us-east-1"
+    },
+    "AWS::IoTWireless::TaskDefinition.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name null)",
+      "region": "us-east-1"
+    },
+    "AWS::IoTWireless::WirelessDevice.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name null)",
+      "region": "us-east-1"
+    },
+    "AWS::IoTWireless::WirelessGateway.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated (Name null)",
+      "region": "us-east-1"
+    },
+    "AWS::IoTWireless::WirelessGateway.ThingName": {
+      "verdict": "notGenerated",
+      "detail": "references existing IoT thing"
+    },
+    "AWS::KinesisAnalytics::Application.ApplicationName": {
+      "verdict": "unmeasured",
+      "detail": "type does not support CREATE via Cloud Control (UnsupportedActionException)"
+    },
+    "AWS::KinesisAnalyticsV2::Application.ApplicationName": {
+      "verdict": "handlerNamed",
+      "detail": "8T948pRk9Y6cYK68AWZgGjCVp-D7EJ7UB9qcgx (generated)",
+      "region": "eu-west-1"
+    },
+    "AWS::KinesisAnalyticsV2::Snapshot.ApplicationName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing application"
+    },
+    "AWS::KinesisVideo::SignalingChannel.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS iQ06sUMn6PUIoz1tyBl30Cp4n-WLYtqMEbeAiD",
+      "region": "eu-central-1"
+    },
+    "AWS::KinesisVideo::Stream.DeviceName": {
+      "verdict": "notGenerated",
+      "detail": "optional device label, never generated (Name read back random-style, DeviceName absent)"
+    },
+    "AWS::KinesisVideo::Stream.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::KinesisVideo::Stream.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS QOAzJRBORq3WUgbnp7JDAZBf6-x4aMxlWaNMEC",
+      "region": "eu-central-1"
+    },
+    "AWS::Lambda::Layer.LayerName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS ZKkitGYrvA0TdMT2NGgOiNHmp-2tbobPfm0DT9",
+      "region": "eu-central-1"
+    },
+    "AWS::Lambda::LayerVersionPermission.OrganizationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to AWS Organization id"
+    },
+    "AWS::LicenseManager::Grant.GrantName": {
+      "verdict": "unmeasured",
+      "detail": "needs license from another account/marketplace"
+    },
+    "AWS::Lightsail::Database.CaCertificateIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "service default CA, reference"
+    },
+    "AWS::Lightsail::Distribution.CertificateName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing certificate"
+    },
+    "AWS::Lightsail::Instance.KeyPairName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key pair"
+    },
+    "AWS::Lightsail::LoadBalancer.TlsPolicyName": {
+      "verdict": "notGenerated",
+      "detail": "policy selector with service default"
+    },
+    "AWS::Location::GeofenceCollection.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::Location::Tracker.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::Logs::LogAnomalyDetector.AccountId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::Logs::LogAnomalyDetector.DetectorName": {
+      "verdict": "handlerNamed",
+      "detail": "defaulted to log group name cdkd8071-12-lg",
+      "region": "eu-north-1"
+    },
+    "AWS::Logs::LogAnomalyDetector.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "KMS key reference"
+    },
+    "AWS::Logs::LogStream.LogStreamName": {
+      "verdict": "handlerNamed",
+      "detail": "random oHSTsHb81Gvme24BLCRNii4x3-O9wVwJDXTFmj",
+      "region": "eu-north-1"
+    },
+    "AWS::Logs::MetricFilter.FilterName": {
+      "verdict": "handlerNamed",
+      "detail": "random mXbAcVHlE3H6GwugggLMDcnLd-walkKMpr9Cju",
+      "region": "eu-north-1"
+    },
+    "AWS::Logs::SubscriptionFilter.FilterName": {
+      "verdict": "handlerNamed",
+      "detail": "random L32BY8I4PQSp5jCVspG9XL3NA-KF9V8v4pmJyn",
+      "region": "eu-north-1"
+    },
+    "AWS::LookoutEquipment::InferenceScheduler.InferenceSchedulerName": {
+      "verdict": "unmeasured",
+      "detail": "needs a trained Lookout Equipment model (dataset+training, long, billed)"
+    },
+    "AWS::LookoutEquipment::InferenceScheduler.ServerSideKmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references existing KMS key"
+    },
+    "AWS::M2::Application.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::M2::Environment.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::ManagedBlockchain::Member.InvitationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing invitation"
+    },
+    "AWS::ManagedBlockchain::Member.NetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing network"
+    },
+    "AWS::ManagedBlockchain::Node.MemberId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing member"
+    },
+    "AWS::MediaConnect::DestinationEndpoint.RegionName": {
+      "verdict": "notGenerated",
+      "detail": "region reference"
+    },
+    "AWS::MediaConnect::FlowOutput.Name": {
+      "verdict": "handlerNamed",
+      "detail": "J92dc4997b47",
+      "region": "eu-west-2"
+    },
+    "AWS::MediaConnect::FlowOutput.NdiProgramName": {
+      "verdict": "notGenerated",
+      "detail": "NDI display label"
+    },
+    "AWS::MediaConnect::FlowOutput.RemoteId": {
+      "verdict": "notGenerated",
+      "detail": "remote reference"
+    },
+    "AWS::MediaConnect::FlowOutput.StreamId": {
+      "verdict": "notGenerated",
+      "detail": "protocol stream id, user input"
+    },
+    "AWS::MediaConnect::FlowSource.StreamId": {
+      "verdict": "notGenerated",
+      "detail": "protocol stream id"
+    },
+    "AWS::MediaConnect::FlowSource.VpcInterfaceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to VPC interface"
+    },
+    "AWS::MediaConnect::RouterInput.RegionName": {
+      "verdict": "notGenerated",
+      "detail": "region reference"
+    },
+    "AWS::MediaConnect::RouterNetworkInterface.RegionName": {
+      "verdict": "notGenerated",
+      "detail": "region reference"
+    },
+    "AWS::MediaConnect::RouterOutput.RegionName": {
+      "verdict": "notGenerated",
+      "detail": "region reference"
+    },
+    "AWS::MediaConnect::SourceEndpoint.RegionName": {
+      "verdict": "notGenerated",
+      "detail": "region reference"
+    },
+    "AWS::MediaConvert::JobTemplate.Name": {
+      "verdict": "handlerNamed",
+      "detail": "Z3h2TIsU7ACz2bU0PUiDQoDSP-Om5ZcEwfCkxb (random 38 chars)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::MediaConvert::Preset.Name": {
+      "verdict": "handlerNamed",
+      "detail": "UlIiUnqEalt6cOMI01f4AR5Cm-r9QddLAncxth (random 38 chars)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::MediaConvert::Queue.Name": {
+      "verdict": "handlerNamed",
+      "detail": "WEunTuqSZbNVXq01c1v5TsEcZ-pgSDNnZGVgUb (random 38 chars)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::MediaLive::Channel.Name": {
+      "verdict": "unmeasured",
+      "detail": "CC reports type does not support CREATE action"
+    },
+    "AWS::MediaLive::ChannelPlacementGroup.ClusterId": {
+      "verdict": "unmeasured",
+      "detail": "needs MediaLive cluster/Anywhere nodes (hardware)"
+    },
+    "AWS::MediaLive::ChannelPlacementGroup.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs MediaLive cluster/Anywhere nodes (hardware)"
+    },
+    "AWS::MediaLive::CloudWatchAlarmTemplate.GroupIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to alarm template group"
+    },
+    "AWS::MediaLive::Cluster.Name": {
+      "verdict": "unmeasured",
+      "detail": "on-prem MediaLive Anywhere cluster needs hardware nodes"
+    },
+    "AWS::MediaLive::EventBridgeRuleTemplate.GroupIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to rule template group"
+    },
+    "AWS::MediaLive::Input.Name": {
+      "verdict": "handlerNamed",
+      "detail": "c9eKo6QPditiToWgvREVKvg6v-gFs25ZiAQXEk",
+      "region": "ap-northeast-2"
+    },
+    "AWS::MediaLive::Multiplexprogram.MultiplexId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent multiplex"
+    },
+    "AWS::MediaLive::Multiplexprogram.ProgramName": {
+      "verdict": "unmeasured",
+      "detail": "needs a multiplex, billed hourly while it exists"
+    },
+    "AWS::MediaLive::Node.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs cluster and on-prem hardware"
+    },
+    "AWS::MediaPackage::Asset.ResourceId": {
+      "verdict": "notGenerated",
+      "detail": "references existing packaging resource"
+    },
+    "AWS::MediaPackage::OriginEndpoint.ManifestName": {
+      "verdict": "notGenerated",
+      "detail": "manifest name has service default 'index'"
+    },
+    "AWS::MediaTailor::PlaybackConfiguration.TranscodeProfileName": {
+      "verdict": "notGenerated",
+      "detail": "reference to transcode profile"
+    },
+    "AWS::MediaTailor::PrefetchSchedule.StreamId": {
+      "verdict": "notGenerated",
+      "detail": "user-supplied stream label"
+    },
+    "AWS::MediaTailor::Program.LiveSourceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to live source"
+    },
+    "AWS::MediaTailor::Program.VodSourceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to vod source"
+    },
+    "AWS::MemoryDB::Cluster.FinalSnapshotName": {
+      "verdict": "notGenerated",
+      "detail": "reference/optional snapshot name; cluster needs billed nodes (not created)"
+    },
+    "AWS::MemoryDB::Cluster.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference/optional snapshot name; cluster needs billed nodes (not created)"
+    },
+    "AWS::MemoryDB::Cluster.MultiRegionClusterName": {
+      "verdict": "notGenerated",
+      "detail": "reference/optional snapshot name; cluster needs billed nodes (not created)"
+    },
+    "AWS::MemoryDB::Cluster.ParameterGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference/optional snapshot name; cluster needs billed nodes (not created)"
+    },
+    "AWS::MemoryDB::Cluster.SnapshotName": {
+      "verdict": "notGenerated",
+      "detail": "reference/optional snapshot name; cluster needs billed nodes (not created)"
+    },
+    "AWS::MemoryDB::Cluster.SubnetGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference/optional snapshot name; cluster needs billed nodes (not created)"
+    },
+    "AWS::MemoryDB::MultiRegionCluster.MultiRegionParameterGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to parameter group"
+    },
+    "AWS::MemoryDB::Snapshot.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::Neptune::DBClusterParameterGroup.Name": {
+      "verdict": "handlerNamed",
+      "detail": "neptunedbclusterparametergroup-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::Neptune::DBParameterGroup.Name": {
+      "verdict": "handlerNamed",
+      "detail": "neptunedbparametergroup-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::Neptune::EventSubscription.SubscriptionName": {
+      "verdict": "handlerNamed",
+      "detail": "neptuneeventsubscription-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::Neptune::GlobalCluster.GlobalClusterIdentifier": {
+      "verdict": "handlerNamed",
+      "detail": "neptuneglobalcluster-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::Neptune::GlobalCluster.SourceDBClusterIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing cluster"
+    },
+    "AWS::NetworkFirewall::Firewall.TransitGatewayId": {
+      "verdict": "notGenerated",
+      "detail": "reference to transit gateway"
+    },
+    "AWS::NetworkFirewall::Firewall.VpcId": {
+      "verdict": "notGenerated",
+      "detail": "reference to VPC"
+    },
+    "AWS::NetworkFirewall::LoggingConfiguration.FirewallName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing firewall"
+    },
+    "AWS::NetworkManager::ConnectAttachment.NetworkFunctionGroupName": {
+      "verdict": "notGenerated",
+      "detail": "references existing function group"
+    },
+    "AWS::NetworkManager::Connection.ConnectedLinkId": {
+      "verdict": "notGenerated",
+      "detail": "reference to link"
+    },
+    "AWS::NetworkManager::Connection.LinkId": {
+      "verdict": "notGenerated",
+      "detail": "reference to link"
+    },
+    "AWS::NetworkManager::ContextStore.GlobalNetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference to global network"
+    },
+    "AWS::NetworkManager::CustomerGatewayAssociation.LinkId": {
+      "verdict": "notGenerated",
+      "detail": "reference to link"
+    },
+    "AWS::NetworkManager::Device.SiteId": {
+      "verdict": "notGenerated",
+      "detail": "reference to site"
+    },
+    "AWS::NetworkManager::SiteToSiteVpnAttachment.NetworkFunctionGroupName": {
+      "verdict": "notGenerated",
+      "detail": "references existing function group"
+    },
+    "AWS::NetworkManager::TransitGatewayRouteTableAttachment.NetworkFunctionGroupName": {
+      "verdict": "notGenerated",
+      "detail": "references existing function group"
+    },
+    "AWS::ODB::CloudAutonomousVmCluster.CloudExadataInfrastructureId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::CloudAutonomousVmCluster.DisplayName": {
+      "verdict": "unmeasured",
+      "detail": "Oracle Database@AWS onboarding + Exadata cost"
+    },
+    "AWS::ODB::CloudAutonomousVmCluster.OdbNetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::CloudExadataInfrastructure.AvailabilityZoneId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::CloudExadataInfrastructure.DisplayName": {
+      "verdict": "unmeasured",
+      "detail": "Oracle Database@AWS onboarding + Exadata cost"
+    },
+    "AWS::ODB::CloudVmCluster.CloudExadataInfrastructureId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::CloudVmCluster.ClusterName": {
+      "verdict": "unmeasured",
+      "detail": "Oracle Database@AWS onboarding + Exadata cost"
+    },
+    "AWS::ODB::CloudVmCluster.DisplayName": {
+      "verdict": "unmeasured",
+      "detail": "Oracle Database@AWS onboarding + Exadata cost"
+    },
+    "AWS::ODB::CloudVmCluster.OdbNetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::OdbNetwork.AvailabilityZoneId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::OdbNetwork.CustomDomainName": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::OdbNetwork.DisplayName": {
+      "verdict": "unmeasured",
+      "detail": "Oracle Database@AWS onboarding + Exadata cost"
+    },
+    "AWS::ODB::OdbPeeringConnection.DisplayName": {
+      "verdict": "unmeasured",
+      "detail": "Oracle Database@AWS onboarding + Exadata cost"
+    },
+    "AWS::ODB::OdbPeeringConnection.OdbNetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::OdbPeeringConnection.PeerNetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::Omics::RunCache.CacheBucketOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::Omics::RunCache.Name": {
+      "verdict": "handlerNamed",
+      "detail": "not generated (read back null)",
+      "region": "us-west-2"
+    },
+    "AWS::Omics::RunGroup.Name": {
+      "verdict": "handlerNamed",
+      "detail": "not generated (read back null)",
+      "region": "us-west-2"
+    },
+    "AWS::Omics::Workflow.Name": {
+      "verdict": "handlerNamed",
+      "detail": "not generated (read back null)",
+      "region": "us-west-2"
+    },
+    "AWS::Omics::Workflow.WorkflowBucketOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::Omics::WorkflowVersion.WorkflowBucketOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::OpenSearchMemory::Space.ExtractionModelId": {
+      "verdict": "notGenerated",
+      "detail": "reference to model id"
+    },
+    "AWS::OpenSearchServerless::Collection.CollectionGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing collection group"
+    },
+    "AWS::Organizations::Account.RoleName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::Outposts::Outpost.AvailabilityZoneId": {
+      "verdict": "notGenerated",
+      "detail": "an Availability Zone id"
+    },
+    "AWS::PCAConnectorSCEP::Connector.VpcEndpointId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VPC endpoint"
+    },
+    "AWS::PCS::Cluster.Name": {
+      "verdict": "unmeasured",
+      "detail": "cluster creation >20 min and costly"
+    },
+    "AWS::PCS::ComputeNodeGroup.AmiId": {
+      "verdict": "notGenerated",
+      "detail": "reference to AMI"
+    },
+    "AWS::PCS::ComputeNodeGroup.Name": {
+      "verdict": "unmeasured",
+      "detail": "requires PCS cluster (blocked)"
+    },
+    "AWS::PCS::ComputeNodeGroup.SshKeyName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key pair"
+    },
+    "AWS::PCS::Queue.Name": {
+      "verdict": "unmeasured",
+      "detail": "requires PCS cluster (blocked)"
+    },
+    "AWS::Pinpoint::APNSChannel.BundleId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSChannel.TeamId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSChannel.TokenKeyId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSSandboxChannel.BundleId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSSandboxChannel.TeamId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSSandboxChannel.TokenKeyId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSVoipChannel.BundleId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSVoipChannel.TeamId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSVoipChannel.TokenKeyId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSVoipSandboxChannel.BundleId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSVoipSandboxChannel.TeamId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::APNSVoipSandboxChannel.TokenKeyId": {
+      "verdict": "notGenerated",
+      "detail": "Apple credential supplied by user"
+    },
+    "AWS::Pinpoint::Campaign.TreatmentName": {
+      "verdict": "notGenerated",
+      "detail": "optional display label, no default"
+    },
+    "AWS::Pinpoint::SMSChannel.SenderId": {
+      "verdict": "notGenerated",
+      "detail": "user-supplied SMS sender id"
+    },
+    "AWS::PinpointEmail::DedicatedIpPool.PoolName": {
+      "verdict": "unmeasured",
+      "detail": "TypeNotFound eu-west-2; us-east-1 does not support CREATE"
+    },
+    "AWS::Proton::EnvironmentAccountConnection.EnvironmentAccountId": {
+      "verdict": "notGenerated",
+      "detail": "reference to other account id"
+    },
+    "AWS::Proton::EnvironmentAccountConnection.EnvironmentName": {
+      "verdict": "unmeasured",
+      "detail": "needs second AWS account"
+    },
+    "AWS::Proton::EnvironmentAccountConnection.ManagementAccountId": {
+      "verdict": "notGenerated",
+      "detail": "reference to account id"
+    },
+    "AWS::Proton::EnvironmentTemplate.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "optional display label"
+    },
+    "AWS::Proton::EnvironmentTemplate.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "Proton requires name (null name validation error); handler does not generate",
+      "region": "eu-west-1",
+      "cfnFailsTheSame": true
+    },
+    "AWS::Proton::ServiceTemplate.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "optional display label"
+    },
+    "AWS::Proton::ServiceTemplate.Name": {
+      "verdict": "serviceRequiresName",
+      "detail": "Proton requires name (null name validation error); handler does not generate",
+      "region": "eu-west-1"
+    },
+    "AWS::QBusiness::Plugin.ApplicationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent application"
+    },
+    "AWS::QLDB::Ledger.Name": {
+      "verdict": "unmeasured",
+      "detail": "TypeNotFound in ca-central-1; us-east-1 says no CREATE action (QLDB end of support)"
+    },
+    "AWS::QuickSight::Agent.IconId": {
+      "verdict": "notGenerated",
+      "detail": "reference to icon asset"
+    },
+    "AWS::QuickSight::DLPSetting.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::DataSet.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::DataSet.DataSetId": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::DataSet.Name": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::DataSource.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::DataSource.DataSourceId": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::Folder.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::Folder.FolderId": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::Folder.Name": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::OAuthClientApplication.ClientId": {
+      "verdict": "notGenerated",
+      "detail": "OAuth client id of external IdP app"
+    },
+    "AWS::QuickSight::RefreshSchedule.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::RefreshSchedule.DataSetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing dataset"
+    },
+    "AWS::QuickSight::Template.Name": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::Topic.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::Topic.Name": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::Topic.TopicId": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::TopicV2.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::TopicV2.Name": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::TopicV2.TopicId": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::VPCConnection.AwsAccountId": {
+      "verdict": "notGenerated",
+      "detail": "caller account id, not generated"
+    },
+    "AWS::QuickSight::VPCConnection.Name": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::QuickSight::VPCConnection.VPCConnectionId": {
+      "verdict": "unmeasured",
+      "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
+    },
+    "AWS::RDS::CustomDBEngineVersion.DatabaseInstallationFilesS3BucketName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing S3 bucket"
+    },
+    "AWS::RDS::CustomDBEngineVersion.ImageId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing image"
+    },
+    "AWS::RDS::CustomDBEngineVersion.KMSKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::RDS::CustomDBEngineVersion.SourceCustomDbEngineVersionIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing engine version"
+    },
+    "AWS::RDS::DBClusterParameterGroup.DBClusterParameterGroupName": {
+      "verdict": "handlerNamed",
+      "detail": "rds-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::RDS::DBParameterGroup.DBParameterGroupName": {
+      "verdict": "handlerNamed",
+      "detail": "rds-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::RDS::DBSecurityGroup.EC2VpcId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VPC"
+    },
+    "AWS::RDS::DBSecurityGroupIngress.EC2SecurityGroupId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing EC2 security group/owner"
+    },
+    "AWS::RDS::DBSecurityGroupIngress.EC2SecurityGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing EC2 security group/owner"
+    },
+    "AWS::RDS::DBSecurityGroupIngress.EC2SecurityGroupOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing EC2 security group/owner"
+    },
+    "AWS::RDS::Deployment.TargetDBClusterParameterGroupName": {
+      "verdict": "notGenerated",
+      "detail": "names a parameter group"
+    },
+    "AWS::RDS::Deployment.TargetDBParameterGroupName": {
+      "verdict": "notGenerated",
+      "detail": "names a parameter group"
+    },
+    "AWS::RDS::EventSubscription.SubscriptionName": {
+      "verdict": "handlerNamed",
+      "detail": "rds-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::RDS::GlobalCluster.GlobalClusterIdentifier": {
+      "verdict": "handlerNamed",
+      "detail": "rds-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::RDS::GlobalCluster.SourceDBClusterIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing DB cluster"
+    },
+    "AWS::RDS::Integration.IntegrationName": {
+      "verdict": "unmeasured",
+      "detail": "needs Aurora/RDS source plus Redshift target (cost, >20 min)"
+    },
+    "AWS::RDS::Integration.KMSKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::RDS::OptionGroup.OptionGroupName": {
+      "verdict": "handlerNamed",
+      "detail": "rds-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::Redshift::ClusterParameterGroup.ParameterGroupName": {
+      "verdict": "handlerNamed",
+      "detail": "<letter>-... (measured by go-to-k/cdkd#8086)",
+      "region": "us-east-1"
+    },
+    "AWS::Redshift::ClusterSecurityGroupIngress.EC2SecurityGroupName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing EC2 security group"
+    },
+    "AWS::Redshift::ClusterSecurityGroupIngress.EC2SecurityGroupOwnerId": {
+      "verdict": "notGenerated",
+      "detail": "reference to account id"
+    },
+    "AWS::Redshift::Integration.IntegrationName": {
+      "verdict": "unmeasured",
+      "detail": "needs Aurora/RDS source plus Redshift target cluster (slow, costly)"
+    },
+    "AWS::Redshift::Integration.KMSKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::Redshift::SnapshotCopyGrant.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key; service default key"
+    },
+    "AWS::RedshiftServerless::Namespace.AdminPasswordSecretKmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key/namespace/snapshot/track"
+    },
+    "AWS::RedshiftServerless::Namespace.DbName": {
+      "verdict": "notGenerated",
+      "detail": "the database, `dev` by default"
+    },
+    "AWS::RedshiftServerless::Namespace.FinalSnapshotName": {
+      "verdict": "notGenerated",
+      "detail": "a snapshot taken on delete only when named"
+    },
+    "AWS::RedshiftServerless::Namespace.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key/namespace/snapshot/track"
+    },
+    "AWS::RedshiftServerless::Snapshot.NamespaceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key/namespace/snapshot/track"
+    },
+    "AWS::RedshiftServerless::Workgroup.NamespaceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key/namespace/snapshot/track"
+    },
+    "AWS::RedshiftServerless::Workgroup.RecoveryPointId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key/namespace/snapshot/track"
+    },
+    "AWS::RedshiftServerless::Workgroup.SnapshotName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key/namespace/snapshot/track"
+    },
+    "AWS::RedshiftServerless::Workgroup.TrackName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing key/namespace/snapshot/track"
+    },
+    "AWS::RefactorSpaces::Environment.Name": {
+      "verdict": "unmeasured",
+      "detail": "service returns 403 Forbidden x2 (account lacks access; not naming)"
+    },
+    "AWS::RefactorSpaces::Service.VpcId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VPC"
+    },
+    "AWS::Rekognition::StreamProcessor.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to KMS key"
+    },
+    "AWS::Rekognition::StreamProcessor.Name": {
+      "verdict": "unmeasured",
+      "detail": "caller lacks Rekognition permissions (AccessDenied direct); CC create FAILED InternalFailure x2 no message, inconclusive"
+    },
+    "AWS::ResilienceHubV2::Policy.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::ResilienceHubV2::Service.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::ResilienceHubV2::System.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::RoboMaker::Fleet.Name": {
+      "verdict": "unmeasured",
+      "detail": "RoboMaker discontinued: endpoint UnknownHost, CC creates fail GeneralServiceException"
+    },
+    "AWS::RoboMaker::Robot.Name": {
+      "verdict": "unmeasured",
+      "detail": "RoboMaker discontinued: endpoint UnknownHost, CC creates fail GeneralServiceException"
+    },
+    "AWS::RoboMaker::RobotApplication.CurrentRevisionId": {
+      "verdict": "notGenerated",
+      "detail": "optimistic-lock revision id, not a name"
+    },
+    "AWS::RoboMaker::RobotApplication.Name": {
+      "verdict": "unmeasured",
+      "detail": "RoboMaker discontinued: endpoint UnknownHost, CC creates fail GeneralServiceException"
+    },
+    "AWS::RoboMaker::RobotApplicationVersion.CurrentRevisionId": {
+      "verdict": "notGenerated",
+      "detail": "optimistic-lock revision id, not a name"
+    },
+    "AWS::RoboMaker::SimulationApplication.CurrentRevisionId": {
+      "verdict": "notGenerated",
+      "detail": "optimistic-lock revision id, not a name"
+    },
+    "AWS::RoboMaker::SimulationApplication.Name": {
+      "verdict": "unmeasured",
+      "detail": "RoboMaker discontinued: endpoint UnknownHost, CC creates fail GeneralServiceException"
+    },
+    "AWS::RoboMaker::SimulationApplicationVersion.CurrentRevisionId": {
+      "verdict": "notGenerated",
+      "detail": "optimistic-lock revision id, not a name"
+    },
+    "AWS::RolesAnywhere::CRL.AliasName": {
+      "verdict": "notGenerated",
+      "detail": "optional alias, no default"
+    },
+    "AWS::RolesAnywhere::Profile.AliasName": {
+      "verdict": "notGenerated",
+      "detail": "optional alias, no default"
+    },
+    "AWS::RolesAnywhere::TrustAnchor.AliasName": {
+      "verdict": "notGenerated",
+      "detail": "optional alias, no default"
+    },
+    "AWS::Route53GlobalResolver::FirewallRule.FirewallDomainListId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing domain list"
+    },
+    "AWS::Route53RecoveryReadiness::Cell.CellName": {
+      "verdict": "unmeasured",
+      "detail": "ap-southeast-2: TypeNotFound; us-east-1: operation unavailable for new accounts (403)"
+    },
+    "AWS::Route53RecoveryReadiness::ReadinessCheck.ReadinessCheckName": {
+      "verdict": "unmeasured",
+      "detail": "ap-southeast-2: TypeNotFound; us-east-1: operation unavailable for new accounts (403)"
+    },
+    "AWS::Route53RecoveryReadiness::ReadinessCheck.ResourceSetName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing resource set"
+    },
+    "AWS::Route53RecoveryReadiness::RecoveryGroup.RecoveryGroupName": {
+      "verdict": "unmeasured",
+      "detail": "ap-southeast-2: TypeNotFound; us-east-1: operation unavailable for new accounts (403)"
+    },
+    "AWS::Route53RecoveryReadiness::ResourceSet.ResourceSetName": {
+      "verdict": "unmeasured",
+      "detail": "ap-southeast-2: TypeNotFound; us-east-1: operation unavailable for new accounts (403)"
+    },
+    "AWS::Route53Resolver::FirewallDomainList.Name": {
+      "verdict": "handlerNamed",
+      "detail": "bjKqhCAuGF44qlpuSM69J7dMb-8Di59iR110Nm",
+      "region": "ap-southeast-2"
+    },
+    "AWS::Route53Resolver::FirewallRuleGroup.Name": {
+      "verdict": "handlerNamed",
+      "detail": "KjfJj1Gp1HXYJ8it94qyKJzMe-4sdSySizgtW2",
+      "region": "ap-southeast-2"
+    },
+    "AWS::Route53Resolver::FirewallRuleGroupAssociation.Name": {
+      "verdict": "handlerNamed",
+      "detail": "hfbFpPuGePqtc9AQYTQbO5dSd-O3FphFPAS6f5",
+      "region": "ap-southeast-2"
+    },
+    "AWS::Route53Resolver::ResolverDNSSECConfig.ResourceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to VPC id"
+    },
+    "AWS::Route53Resolver::ResolverEndpoint.Name": {
+      "verdict": "handlerNamed",
+      "detail": "(absent, no name generated)",
+      "region": "ap-southeast-2"
+    },
+    "AWS::Route53Resolver::ResolverQueryLoggingConfig.Name": {
+      "verdict": "handlerNamed",
+      "detail": "H0jfnNadeLLFPF7iPsQAzLF7E-Mdu5rWwHhR1I",
+      "region": "ap-southeast-2"
+    },
+    "AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation.ResolverQueryLogConfigId": {
+      "verdict": "notGenerated",
+      "detail": "reference to query log config"
+    },
+    "AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation.ResourceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to VPC"
+    },
+    "AWS::Route53Resolver::ResolverRule.DomainName": {
+      "verdict": "notGenerated",
+      "detail": "user DNS domain, not generated"
+    },
+    "AWS::Route53Resolver::ResolverRule.Name": {
+      "verdict": "handlerNamed",
+      "detail": "(absent, no name generated)",
+      "region": "ap-southeast-2"
+    },
+    "AWS::Route53Resolver::ResolverRule.ResolverEndpointId": {
+      "verdict": "notGenerated",
+      "detail": "reference to endpoint"
+    },
+    "AWS::Route53Resolver::ResolverRuleAssociation.Name": {
+      "verdict": "handlerNamed",
+      "detail": "(absent, no name generated)",
+      "region": "ap-southeast-2"
+    },
+    "AWS::S3::AccessPoint.BucketAccountId": {
+      "verdict": "notGenerated",
+      "detail": "account id, defaults to caller"
+    },
+    "AWS::S3::AccessPoint.Name": {
+      "verdict": "handlerNamed",
+      "detail": "e71790e9-72c0-4980-88a8-a2e449e7dfa8 (alias e71790e9-72c0-4980-8-...-s3alias)",
+      "region": "us-east-1"
+    },
+    "AWS::S3::MultiRegionAccessPoint.Name": {
+      "verdict": "handlerNamed",
+      "detail": "rnfuzimi0ep72gt848xxfsls6-fkctjka213fn",
+      "region": "us-east-1"
+    },
+    "AWS::S3Express::AccessPoint.BucketAccountId": {
+      "verdict": "notGenerated",
+      "detail": "account id reference"
+    },
+    "AWS::S3Express::AccessPoint.Name": {
+      "verdict": "handlerNamed",
+      "detail": "random db143f9f81814ec89fde1459e154d5c7--eun1-az1--xa-s3",
+      "region": "eu-north-1"
+    },
+    "AWS::S3Files::FileSystem.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::S3ObjectLambda::AccessPoint.Name": {
+      "verdict": "unmeasured",
+      "detail": "S3 Object Lambda closed to new customers (403)"
+    },
+    "AWS::SCN::Instance.InstanceName": {
+      "verdict": "handlerNamed",
+      "detail": "fj7mf5f2 (generated)",
+      "region": "eu-west-1"
+    },
+    "AWS::SES::ConfigurationSet.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS 06Hc097JkJNtONPFGNvEJxvyV-DejSgDorzXXm",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::ContactList.ContactListName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS K4ARpw42EErhiRQ6svqNF8b6J-Vr1M0Z35HVG9",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::DedicatedIpPool.PoolName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS 1jx9br0dembhzmlvmqf5yqbav-65t5ohxfvowh",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::MailManagerAddressList.AddressListName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS ZDLBsRH4mIfEdlFnhAnL0X6tU-iqeEerhqAAVG",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::MailManagerArchive.ArchiveName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS rZbP0JRTRKVccDaKhwwVqlIyw-Ppdemluq0qdS",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::MailManagerIngressPoint.IngressPointName": {
+      "verdict": "unmeasured",
+      "detail": "OPEN type exposes public SMTP endpoint, AUTH needs secret; not created"
+    },
+    "AWS::SES::MailManagerRelay.RelayName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS IAGmNJL9WiFb6eDRD6GhjQmK7-lzPz9DvccbCu",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::MailManagerRuleSet.RuleSetName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS ez6YXV2ouJmoW4LnEi3FwluF6-7eWDTd5OWgdZ",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::MailManagerTrafficPolicy.TrafficPolicyName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS UP69vqbNi3qUc6vfvTBD1xbSy-Qozk4S9kPQt2",
+      "region": "eu-central-1"
+    },
+    "AWS::SES::ReceiptRuleSet.RuleSetName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS aPd7nz0EFNTfsB1OANLrN4HZ1-l0ctpBiBlQZ5",
+      "region": "eu-central-1"
+    },
+    "AWS::SMSVOICE::ConfigurationSet.ConfigurationSetName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS aYQXYpUTaeB3kW628pg7H6sRH-6lGKt1WGmDC0",
+      "region": "eu-central-1"
+    },
+    "AWS::SMSVOICE::ConfigurationSet.DefaultSenderId": {
+      "verdict": "notGenerated",
+      "detail": "reference to sender id"
+    },
+    "AWS::SMSVOICE::ConfigurationSet.ProtectConfigurationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to protect configuration"
+    },
+    "AWS::SMSVOICE::NotifyConfiguration.DefaultTemplateId": {
+      "verdict": "notGenerated",
+      "detail": "reference to template"
+    },
+    "AWS::SMSVOICE::NotifyConfiguration.PoolId": {
+      "verdict": "notGenerated",
+      "detail": "reference to pool"
+    },
+    "AWS::SMSVOICE::OptOutList.OptOutListName": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS mZIFgXGiswFFV7jqFmAezWt5w-aNfuoixr6o9V",
+      "region": "eu-central-1"
+    },
+    "AWS::SMSVOICE::PhoneNumber.OptOutListName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing opt-out list (default Default)"
+    },
+    "AWS::SMSVOICE::Pool.OptOutListName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing opt-out list (default Default)"
+    },
+    "AWS::SMSVOICE::RcsAgent.OptOutListName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing opt-out list (default Default)"
+    },
+    "AWS::SMSVOICE::RcsAgent.TwoWayMediaS3BucketName": {
+      "verdict": "notGenerated",
+      "detail": "reference to S3 bucket"
+    },
+    "AWS::SSM::Association.AssociationName": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated; read-back has no AssociationName",
+      "region": "ca-central-1"
+    },
+    "AWS::SSM::Association.AutomationTargetParameterName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::SSM::Association.InstanceId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::SSM::MaintenanceWindowTarget.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated; read-back has no Name",
+      "region": "ca-central-1"
+    },
+    "AWS::SSM::MaintenanceWindowTask.Name": {
+      "verdict": "handlerNamed",
+      "detail": "no name generated; read-back has no Name",
+      "region": "ca-central-1"
+    },
+    "AWS::SSM::ResourceDataSync.BucketName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::SSMContacts::ContactChannel.ChannelName": {
+      "verdict": "unmeasured",
+      "detail": "creating a channel sends a real activation email/SMS"
+    },
+    "AWS::SSMContacts::ContactChannel.ContactId": {
+      "verdict": "notGenerated",
+      "detail": "reference to contact"
+    },
+    "AWS::SSMContacts::Plan.ContactId": {
+      "verdict": "notGenerated",
+      "detail": "reference to contact"
+    },
+    "AWS::SSMIncidents::ResponsePlan.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "optional display label, no default"
+    },
+    "AWS::SSMQuickSetup::ConfigurationManager.Name": {
+      "verdict": "unmeasured",
+      "detail": "creates account-wide SSM associations/org config"
+    },
+    "AWS::SSO::Instance.Name": {
+      "verdict": "unmeasured",
+      "detail": "creates account-wide Identity Center instance"
+    },
+    "AWS::SageMaker::Artifact.ArtifactName": {
+      "verdict": "handlerNamed",
+      "detail": "arn artifact/63e2a776b0c833dcec73d3dacfe50206 (handler-generated hex id)",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::Cluster.ClusterName": {
+      "verdict": "unmeasured",
+      "detail": "HyperPod cluster: expensive GPU/long create"
+    },
+    "AWS::SageMaker::CodeRepository.CodeRepositoryName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose 4CDbvU5pOsFwhRy47P2my5YSN-Hq9MvGZwj6PF",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::Domain.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::SageMaker::Domain.VpcId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VPC"
+    },
+    "AWS::SageMaker::Endpoint.EndpointName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose b8LWxIxBh2wWPvNXURhxqJoxR-7wz8OPB0r1nv (create later Failed on container ping, unrelated; CC delete by name failed, deleted...",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::EndpointConfig.EndpointConfigName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose r5t5if0OiocOPsFJQ7Cw0d5u7-DiyY7EN5xy9U",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::EndpointConfig.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::SageMaker::Experiment.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label; ExperimentName is the identity"
+    },
+    "AWS::SageMaker::ExperimentTrialComponent.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label; name separate"
+    },
+    "AWS::SageMaker::Hub.HubDisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label; HubName required"
+    },
+    "AWS::SageMaker::InferenceRouter.InferenceRouterName": {
+      "verdict": "unmeasured",
+      "detail": "needs working endpoint (ping-failing endpoint used; none available cheaply); schema says CFn generates name"
+    },
+    "AWS::SageMaker::Model.ModelName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose KoAnpIsrAA8n4ME2dmVpfJDLa-jC7bwXuiiqlJ",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::NotebookInstance.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::SageMaker::NotebookInstance.LifecycleConfigName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing lifecycle config"
+    },
+    "AWS::SageMaker::NotebookInstance.NotebookInstanceName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose j50vlspXcDe9twUT9LhEN0vsx-v6eg1JZVoBrx",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::NotebookInstance.PlatformIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "runtime selector with documented default"
+    },
+    "AWS::SageMaker::NotebookInstance.SubnetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing subnet"
+    },
+    "AWS::SageMaker::NotebookInstanceLifecycleConfig.NotebookInstanceLifecycleConfigName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose Dy8buHDG3mvyAtm4WEhezTMB1-FlCdWdpxMPth",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::PartnerApp.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing KMS key"
+    },
+    "AWS::SageMaker::Pipeline.PipelineDisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label; PipelineName required"
+    },
+    "AWS::SageMaker::ProcessingJob.ProcessingJobName": {
+      "verdict": "handlerNamed",
+      "detail": "handler chose 3tfsYWX4I8spYgSSK2tWWXj0K-9oMKpjvFXW7Q (job stopped; record not deletable)",
+      "region": "us-east-2"
+    },
+    "AWS::SageMaker::Space.SpaceDisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label; SpaceName required"
+    },
+    "AWS::SageMaker::TrialComponent.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "display label; name separate"
+    },
+    "AWS::SageMaker::UserProfile.SingleSignOnUserIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "fixed enum UserName, not a name"
+    },
+    "AWS::SageMaker::Workteam.WorkforceName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing workforce"
+    },
+    "AWS::SageMaker::Workteam.WorkteamName": {
+      "verdict": "unmeasured",
+      "detail": "needs a Workforce (account-wide setting) + Cognito pool; none exists"
+    },
+    "AWS::Scheduler::ScheduleGroup.Name": {
+      "verdict": "handlerNamed",
+      "detail": "EiddWpgo0HEId2bSbAwKOeyo3-148QBIFG9SGNZ",
+      "region": "us-east-1"
+    },
+    "AWS::SecurityAgent::AgentSpace.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references existing KMS key"
+    },
+    "AWS::SecurityAgent::Application.DefaultKmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references existing KMS key"
+    },
+    "AWS::SecurityAgent::Integration.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references existing KMS key"
+    },
+    "AWS::SecurityAgent::Integration.PrivateConnectionName": {
+      "verdict": "notGenerated",
+      "detail": "references existing private connection"
+    },
+    "AWS::SecurityAgent::SecurityRequirementPack.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references existing KMS key"
+    },
+    "AWS::ServerlessRepo::Application.SpdxLicenseId": {
+      "verdict": "notGenerated",
+      "detail": "license identifier, not a name"
+    },
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct.PathId": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct.PathName": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct.ProductId": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct.ProductName": {
+      "verdict": "notGenerated",
+      "detail": "reference to product (read back resolved from ProductId)"
+    },
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct.ProvisionedProductName": {
+      "verdict": "handlerNamed",
+      "detail": "Grt8W11kiRxUKCUvr1MF3zDOT-2IorcZk9T1F3 (generated)",
+      "region": "eu-west-1"
+    },
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct.ProvisioningArtifactId": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::ServiceCatalog::CloudFormationProvisionedProduct.ProvisioningArtifactName": {
+      "verdict": "notGenerated",
+      "detail": "reference"
+    },
+    "AWS::ServiceCatalog::LaunchRoleConstraint.LocalRoleName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing role name"
+    },
+    "AWS::ServiceCatalog::PortfolioPrincipalAssociation.PortfolioId": {
+      "verdict": "notGenerated",
+      "detail": "names an existing portfolio"
+    },
+    "AWS::ServiceCatalog::PortfolioProductAssociation.PortfolioId": {
+      "verdict": "notGenerated",
+      "detail": "names an existing portfolio or product"
+    },
+    "AWS::ServiceCatalog::PortfolioProductAssociation.ProductId": {
+      "verdict": "notGenerated",
+      "detail": "names an existing portfolio or product"
+    },
+    "AWS::ServiceCatalog::PortfolioProductAssociation.SourcePortfolioId": {
+      "verdict": "notGenerated",
+      "detail": "names an existing portfolio or product"
+    },
+    "AWS::ServiceCatalog::TagOptionAssociation.ResourceId": {
+      "verdict": "notGenerated",
+      "detail": "names an existing tag option or resource"
+    },
+    "AWS::ServiceCatalog::TagOptionAssociation.TagOptionId": {
+      "verdict": "notGenerated",
+      "detail": "names an existing tag option or resource"
+    },
+    "AWS::ServiceDiscovery::Instance.InstanceId": {
+      "verdict": "handlerNamed",
+      "detail": "xzgLRNbyHE71xp1jDcQYVxERa-5bgCcTXi73jK",
+      "region": "ap-southeast-2"
+    },
+    "AWS::StepFunctions::StateMachineAlias.Name": {
+      "verdict": "handlerNamed",
+      "detail": "jx6ZCwdlbC9IKVYicIGXJqU9O-5VW5gVHaDZHQ",
+      "region": "ap-northeast-2"
+    },
+    "AWS::StepFunctions::StateMachineVersion.StateMachineRevisionId": {
+      "verdict": "notGenerated",
+      "detail": "revision id of existing state machine; reference"
+    },
+    "AWS::StorageGateway::NFSFileShare.FileShareName": {
+      "verdict": "unmeasured",
+      "detail": "needs activated gateway (hardware/VM)"
+    },
+    "AWS::StorageGateway::NFSFileShare.VPCEndpointDNSName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VPC endpoint DNS name"
+    },
+    "AWS::StorageGateway::SMBFileShare.FileShareName": {
+      "verdict": "unmeasured",
+      "detail": "needs activated gateway (hardware/VM)"
+    },
+    "AWS::StorageGateway::SMBFileShare.VPCEndpointDNSName": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing VPC endpoint DNS name"
+    },
+    "AWS::StorageGateway::Tape.PoolId": {
+      "verdict": "notGenerated",
+      "detail": "reference to tape pool"
+    },
+    "AWS::StorageGateway::Volume.SnapshotId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing snapshot"
+    },
+    "AWS::SupportApp::SlackChannelConfiguration.ChannelName": {
+      "verdict": "unmeasured",
+      "detail": "needs real Slack workspace/channel"
+    },
+    "AWS::SupportApp::SlackWorkspaceConfiguration.VersionId": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::SupportAuthZ::SupportPermit.SupportCaseDisplayId": {
+      "verdict": "notGenerated",
+      "detail": "reference to existing support case"
+    },
+    "AWS::Timestream::Database.DatabaseName": {
+      "verdict": "unmeasured",
+      "detail": "AccessDenied: only existing Timestream LiveAnalytics customers (eu-north-1 TypeNotFound; us-east-1 denied)"
+    },
+    "AWS::Timestream::Database.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "KMS key reference"
+    },
+    "AWS::Timestream::Table.TableName": {
+      "verdict": "unmeasured",
+      "detail": "same as Timestream Database: service closed to new customers"
+    },
+    "AWS::Transfer::Connector.SecurityPolicyName": {
+      "verdict": "notGenerated",
+      "detail": "reference to named policy"
+    },
+    "AWS::Transfer::Server.SecurityPolicyName": {
+      "verdict": "notGenerated",
+      "detail": "reference to named policy"
+    },
+    "AWS::VerifiedPermissions::Policy.Name": {
+      "verdict": "handlerNamed",
+      "detail": "created without Name; identifiers are service ids DNNu9RaNMe1Fz4dzcq1EYg (Name not a service field)",
+      "region": "us-east-2"
+    },
+    "AWS::VerifiedPermissions::PolicyTemplate.Name": {
+      "verdict": "handlerNamed",
+      "detail": "created without Name; id TS9pLLDcgRfDfjGk2x2AFa",
+      "region": "us-east-2"
+    },
+    "AWS::VpcLattice::AccessLogSubscription.ResourceIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to lattice resource"
+    },
+    "AWS::VpcLattice::Listener.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS random-a5f7cd12-3efc-48cd-b12d-7970e2efd73f",
+      "region": "eu-central-1"
+    },
+    "AWS::VpcLattice::Listener.ServiceIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to service"
+    },
+    "AWS::VpcLattice::ResourceConfiguration.CustomDomainName": {
+      "verdict": "notGenerated",
+      "detail": "reference/user-supplied domain"
+    },
+    "AWS::VpcLattice::ResourceConfiguration.DomainVerificationId": {
+      "verdict": "notGenerated",
+      "detail": "reference/user-supplied domain"
+    },
+    "AWS::VpcLattice::ResourceConfiguration.ResourceGatewayId": {
+      "verdict": "notGenerated",
+      "detail": "reference/user-supplied domain"
+    },
+    "AWS::VpcLattice::Rule.ListenerIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to listener"
+    },
+    "AWS::VpcLattice::Rule.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS random-db2528c4-b583-4b48-b42d-f01749f4b93d",
+      "region": "eu-central-1"
+    },
+    "AWS::VpcLattice::Rule.ServiceIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to service"
+    },
+    "AWS::VpcLattice::Service.Name": {
+      "verdict": "clientToken",
+      "detail": "random-<uuid> per handler invocation; \"same client token as a previous, but non-identical request\" (go-to-k/cdkd#8063)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::VpcLattice::ServiceNetwork.Name": {
+      "verdict": "handlerNamed",
+      "detail": "SUCCESS random-56cbdc61-04e6-463a-bc38-7de4663e0f7e",
+      "region": "eu-central-1"
+    },
+    "AWS::VpcLattice::ServiceNetworkResourceAssociation.ResourceConfigurationId": {
+      "verdict": "notGenerated",
+      "detail": "reference to other resource"
+    },
+    "AWS::VpcLattice::ServiceNetworkResourceAssociation.ServiceNetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference to other resource"
+    },
+    "AWS::VpcLattice::ServiceNetworkServiceAssociation.ServiceIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to other resource"
+    },
+    "AWS::VpcLattice::ServiceNetworkServiceAssociation.ServiceNetworkIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to other resource"
+    },
+    "AWS::VpcLattice::ServiceNetworkVpcAssociation.ServiceNetworkIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to other resource"
+    },
+    "AWS::VpcLattice::ServiceNetworkVpcAssociation.VpcIdentifier": {
+      "verdict": "notGenerated",
+      "detail": "reference to other resource"
+    },
+    "AWS::VpcLattice::TargetGroup.Name": {
+      "verdict": "clientToken",
+      "detail": "random-<uuid> per handler invocation; \"same client token as a previous, but non-identical request\" (go-to-k/cdkd#8063)",
+      "region": "ap-northeast-1"
+    },
+    "AWS::WAFv2::RegexPatternSet.Name": {
+      "verdict": "handlerNamed",
+      "detail": "utm9DXewWGKHlTiigfhj154Qb-KBjGXgp6jXtQ",
+      "region": "eu-west-2"
+    },
+    "AWS::WellArchitected::AgentOrganizationalProfile.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "optional display label; Name is required"
+    },
+    "AWS::WellArchitected::AgentProfile.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "optional display label; Name is required"
+    },
+    "AWS::Wisdom::AIAgent.Name": {
+      "verdict": "handlerNamed",
+      "detail": "85NmxZUBE8NxL3rTsNO0wcfz5-ab5a8555-a253-4930-8d72-1e8f97383cdd",
+      "region": "ap-northeast-2"
+    },
+    "AWS::Wisdom::AIGuardrail.Name": {
+      "verdict": "handlerNamed",
+      "detail": "wlC2CHN7UIKN3yurgsLbF7ZEz-6ee5340d-4a6d-4597-8690-bb32594737b3 (us-east-1; type absent in ap-northeast-2)",
+      "region": "us-east-1"
+    },
+    "AWS::Wisdom::AIPrompt.AssistantId": {
+      "verdict": "notGenerated",
+      "detail": "reference to parent assistant"
+    },
+    "AWS::Wisdom::AIPrompt.Name": {
+      "verdict": "handlerNamed",
+      "detail": "GtrnelroImpZtttoNSdJXJSdo-c3476571-22cc-4784-b669-2730fcc207a3",
+      "region": "ap-northeast-2"
+    },
+    "AWS::Wisdom::Content.UploadId": {
+      "verdict": "notGenerated",
+      "detail": "upload id from StartContentUpload; reference"
+    },
+    "AWS::WorkSpaces::Directory.WorkspaceDirectoryName": {
+      "verdict": "notGenerated",
+      "detail": "name of existing directory being registered (ref)"
+    },
+    "AWS::WorkSpacesThinClient::Environment.DesiredSoftwareSetId": {
+      "verdict": "notGenerated",
+      "detail": "reference to software set id"
+    },
+    "AWS::WorkSpacesThinClient::Environment.Name": {
+      "verdict": "unmeasured",
+      "detail": "needs DesktopArn (WorkSpaces/AppStream/WorkSpaces Web desktop); not created"
+    },
+    "AWS::WorkSpacesWeb::DataProtectionSettings.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::WorkSpacesWeb::IpAccessSettings.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::WorkSpacesWeb::Portal.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::WorkSpacesWeb::SessionLogger.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::WorkspacesInstances::Volume.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references existing KMS key"
+    },
+    "AWS::WorkspacesInstances::Volume.SnapshotId": {
+      "verdict": "notGenerated",
+      "detail": "references existing snapshot"
+    }
+  }
+}
