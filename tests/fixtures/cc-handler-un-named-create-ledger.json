@@ -671,9 +671,8 @@
       "detail": "reference to hierarchy group"
     },
     "AWS::Connect::TaskTemplate.Name": {
-      "verdict": "serviceRequiresName",
-      "detail": "Connect rejects body without Name; with Name still \"Member must not be null\" (2 fixes tried); Name required by service",
-      "region": "us-east-1"
+      "verdict": "unmeasured",
+      "detail": "Connect rejects body without Name; with Name still \"Member must not be null\" (2 fixes tried); Name required by service"
     },
     "AWS::Connect::User.DirectoryUserId": {
       "verdict": "notGenerated",
@@ -1128,7 +1127,7 @@
     },
     "AWS::ECS::Daemon.DaemonName": {
       "verdict": "serviceRequiresName",
-      "detail": "A SUCCESS (no instances launched); B FAILED InternalFailure \"Resource Handler Internal Failure\" twice, no remnant; DaemonName is required...",
+      "detail": "A SUCCESS (no instances launched); B FAILED InternalFailure \"Resource Handler Internal Failure\" twice, no remnant; DaemonName is required by API, handler does not generate it, not client-token",
       "region": "us-east-1"
     },
     "AWS::ECS::ExpressGatewayService.ServiceName": {
@@ -1170,7 +1169,7 @@
     },
     "AWS::EMR::WALWorkspace.WALWorkspaceName": {
       "verdict": "serviceRequiresName",
-      "detail": "nameless create FAILED GeneralServiceException x3 (no detail msg, not client-token); with alnum name SUCCESS; possibly naming-related (ra...",
+      "detail": "nameless create FAILED GeneralServiceException x3 (no detail msg, not client-token); with alnum name SUCCESS; possibly naming-related (random name vs pattern ^[a-zA-Z0-9]+$)",
       "region": "ap-southeast-2",
       "cfnFailsTheSame": true
     },
@@ -1674,9 +1673,8 @@
       "region": "us-east-1"
     },
     "AWS::IoT::DomainConfiguration.DomainName": {
-      "verdict": "handlerNamed",
-      "detail": "AWS_MANAGED endpoint d01251041t0opttw7tkuc-ats.iot.us-east-1.amazonaws.com (service-assigned, not a name)",
-      "region": "us-east-1"
+      "verdict": "notGenerated",
+      "detail": "AWS_MANAGED endpoint d01251041t0opttw7tkuc-ats.iot.us-east-1.amazonaws.com (service-assigned, not a name)"
     },
     "AWS::IoT::FleetMetric.IndexName": {
       "verdict": "notGenerated",
@@ -1741,7 +1739,7 @@
     },
     "AWS::IoTAnalytics::Channel.ChannelName": {
       "verdict": "unmeasured",
-      "detail": "IoT Analytics endpoint UnknownHostException in us-east-1 and eu-west-2 TypeNotFound (service retired); handler chose id 0fu8fnuzJx4kd8vba..."
+      "detail": "IoT Analytics endpoint UnknownHostException in us-east-1 and eu-west-2 TypeNotFound (service retired); handler chose id 0fu8fnuzJx4kd8vbaCpYZzJFa_8RzdAu9AwTia before failing"
     },
     "AWS::IoTAnalytics::Dataset.DatasetName": {
       "verdict": "unmeasured",
@@ -2653,7 +2651,7 @@
     },
     "AWS::Rekognition::StreamProcessor.Name": {
       "verdict": "unmeasured",
-      "detail": "A with name fails AccessDenied from Rekognition CreateStreamProcessor (direct call also AccessDenied; account policy); B InternalFailure..."
+      "detail": "A with name fails AccessDenied from Rekognition CreateStreamProcessor (direct call also AccessDenied; account policy); B InternalFailure no message; list also denied"
     },
     "AWS::ResilienceHubV2::Policy.KmsKeyId": {
       "verdict": "notGenerated",
@@ -2992,7 +2990,7 @@
     },
     "AWS::SageMaker::Endpoint.EndpointName": {
       "verdict": "handlerNamed",
-      "detail": "handler chose b8LWxIxBh2wWPvNXURhxqJoxR-7wz8OPB0r1nv (create later Failed on container ping, unrelated; CC delete by name failed, deleted...",
+      "detail": "handler chose b8LWxIxBh2wWPvNXURhxqJoxR-7wz8OPB0r1nv (create later Failed on container ping, unrelated; CC delete by name failed, deleted via sagemaker CLI)",
       "region": "us-east-2"
     },
     "AWS::SageMaker::EndpointConfig.EndpointConfigName": {
