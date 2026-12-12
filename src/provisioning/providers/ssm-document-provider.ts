@@ -65,7 +65,7 @@ import {
 
 import {
   immutablePropertyChange,
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../immutable-property-guard.js';
 
@@ -510,8 +510,8 @@ export class SSMDocumentProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#8115: a stored record omitting Name / DocumentType.
-    return keepImmutablesOnStateReplay(
+    // go-to-k/cdkd#8115: a drift --revert baseline omitting Name / DocumentType.
+    return warnImmutablesKeptOnRevert(
       SSM_DOCUMENT_IMMUTABLE_PROPERTIES,
       properties,
       previousProperties,

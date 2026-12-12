@@ -26,7 +26,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import {
   immutablePropertyChange,
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -417,8 +417,8 @@ export async function updateApi(
   /** The rollback revert's state-record bag (`UpdateContext.replayingState`). */
   replayingState = false
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a stored record omitting ProtocolType.
-  return keepImmutablesOnStateReplay(
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting ProtocolType.
+  return warnImmutablesKeptOnRevert(
     APIGWV2_API_IMMUTABLE_PROPERTIES,
     properties,
     previousProperties,

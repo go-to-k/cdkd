@@ -36,11 +36,7 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import { waitForBackupPolicySettled } from './settle-waits.js';
-import {
-  immutablePropertyChange,
-  keepImmutablesOnStateReplay,
-  type ImmutableProperty,
-} from '../../immutable-property-guard.js';
+import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
 
 /**
  * The FileSystem properties `UpdateFileSystem` cannot change, with the value
@@ -55,38 +51,6 @@ export const EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] 
 ];
 
 export async function updateFileSystem(
-  this: EFSProvider,
-  logicalId: string,
-  physicalId: string,
-  resourceType: string,
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
-  log: MaskedLogSinks,
-  /** The desired bag is a state replay or an AWS readback, not the template. */
-  stateBorneDesired: boolean
-): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a stored record omitting a create-only input.
-  return keepImmutablesOnStateReplay(
-    EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES,
-    properties,
-    previousProperties,
-    { replayingState: stateBorneDesired },
-    { resourceType, logicalId, logger: log },
-    () =>
-      updateFileSystemInPlace.call(
-        this,
-        logicalId,
-        physicalId,
-        resourceType,
-        properties,
-        previousProperties,
-        log,
-        stateBorneDesired
-      )
-  );
-}
-
-async function updateFileSystemInPlace(
   this: EFSProvider,
   logicalId: string,
   physicalId: string,

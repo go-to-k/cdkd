@@ -16,7 +16,7 @@ import { coerceCfnBoolean, configBooleanRefusal, configStringRefusal } from '../
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import {
   immutablePropertyChange,
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import { replayedSendWindow } from '../ambiguous-create.js';
@@ -489,8 +489,8 @@ export async function updateSubnet(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a stored record omitting a create-only input.
-  return keepImmutablesOnStateReplay(
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting a create-only input.
+  return warnImmutablesKeptOnRevert(
     SUBNET_IMMUTABLE_PROPERTIES,
     properties,
     previousProperties,

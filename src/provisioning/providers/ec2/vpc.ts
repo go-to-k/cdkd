@@ -61,7 +61,7 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import {
   immutablePropertyChange,
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 
@@ -464,8 +464,8 @@ export async function updateVpc(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a stored record omitting Ipv4IpamPoolId.
-  return keepImmutablesOnStateReplay(
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting Ipv4IpamPoolId.
+  return warnImmutablesKeptOnRevert(
     VPC_SHARED_GUARD_PROPERTIES,
     properties,
     previousProperties,

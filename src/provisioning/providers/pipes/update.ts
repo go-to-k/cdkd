@@ -22,7 +22,7 @@ import { planTagDiff, tagMapAsList, tagPlanWarning } from '../../tag-list.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
 import {
   immutablePropertyChange,
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
@@ -50,8 +50,8 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a stored record omitting Name / Source.
-  return keepImmutablesOnStateReplay(
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting Name / Source.
+  return warnImmutablesKeptOnRevert(
     PIPE_IMMUTABLE_PROPERTIES,
     properties,
     previousProperties,

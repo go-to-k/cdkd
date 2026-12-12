@@ -23,7 +23,7 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
 import {
   immutablePropertyChange,
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
@@ -64,8 +64,8 @@ export async function updateService(
   /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
   referents?: ServiceRemovedReferents
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a stored record omitting ServiceName.
-  return keepImmutablesOnStateReplay(
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting ServiceName.
+  return warnImmutablesKeptOnRevert(
     ECS_SERVICE_IMMUTABLE_PROPERTIES,
     properties,
     previousProperties,

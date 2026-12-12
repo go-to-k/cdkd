@@ -74,7 +74,7 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
 });
 
 import {
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../../src/provisioning/immutable-property-guard.js';
 import type {
@@ -112,6 +112,8 @@ type Samples = Record<string, readonly [unknown, unknown]>;
 interface GuardRow {
   /** The provider source holding the guard, relative to src/provisioning/providers. */
   source: string;
+  /** Other sources importing the helper for this type (EFS's dispatch wraps the update). */
+  alsoSources?: readonly string[];
   type: string;
   provider: () => ResourceProvider;
   physicalId: string;
@@ -221,6 +223,7 @@ const ROWS: GuardRow[] = [
   },
   {
     source: 'efs/file-system.ts',
+    alsoSources: ['efs/core.ts'],
     type: 'AWS::EFS::FileSystem',
     provider: () => new EFSProvider(),
     physicalId: 'fs-1',
@@ -389,9 +392,12 @@ const SETTLED_ANSWERS: Record<string, unknown> = {
 
 /**
  * go-to-k/cdkd#8115: the state-borne removal arm above passes, but not
- * silently. A stored record omitting a guarded key that the previous side
- * holds sends nothing for it, warns once naming the resource and the key, and
- * records the previous value (what AWS keeps) through `effectiveProperties`.
+ * silently on `drift --revert`. A baseline omitting a guarded key that AWS's
+ * read-back (the previous side) holds sends nothing for it and warns once that
+ * the revert cannot reset it; the result is the provider's own, so the record
+ * gains nothing AWS was not sent. On a rollback revert the diff runs BACKWARD:
+ * the previous side is the forward record, whose key AWS never took, so the
+ * restored record already matches AWS and nothing is warned or kept.
  * Driven through each provider's real `update()`, with each AWS call
  * answering what lets the update complete.
  */
@@ -416,62 +422,60 @@ describe.each(ROWS)('$type: a state-borne record omitting a guarded key (go-to-k
     }
   };
   const keptLine = (key: string) =>
-    new RegExp(`^${row.type} L: the stored record omits ${key}, which AWS fixes at creation`);
+    new RegExp(`^${row.type} L: drift --revert cannot reset ${key}: AWS fixes it at creation`);
+  const anyKeptLine = /drift --revert cannot reset /;
 
-  const cases = PATHS.flatMap((path) =>
-    row.specs.map((spec) => ({ spec, path, a: row.samples[spec.key]![0] }))
-  );
+  const specCases = row.specs.map((spec) => ({ spec, a: row.samples[spec.key]![0] }));
+  const cases = PATHS.flatMap((path) => specCases.map((c) => ({ ...c, path })));
 
-  it.each(cases)(
-    'warns and records the kept $spec.key on the $path.name path',
-    async ({ spec, path, a }) => {
-      const { result, warnings } = await run(
-        { ...row.base },
-        { ...row.base, [spec.key]: a },
-        path.context
-      );
+  it.each(specCases)(
+    'warns once on drift --revert when the baseline omits $spec.key, recording nothing new',
+    async ({ spec, a }) => {
+      const { result, warnings } = await run({ ...row.base }, { ...row.base, [spec.key]: a }, READBACK);
       expect(warnings.filter((w) => keptLine(spec.key).test(w))).toHaveLength(1);
-      expect(result.effectiveProperties?.[spec.key]).toEqual(a);
-      // The rest of the record is the desired bag (or the provider's own).
-      for (const [key, value] of Object.entries(row.base)) {
-        if (result.effectiveProperties?.[key] !== undefined) {
-          expect(result.effectiveProperties[key]).toEqual(value);
-        }
-      }
+      expect(warnings.filter((w) => anyKeptLine.test(w))).toHaveLength(1);
+      expect(result.effectiveProperties?.[spec.key]).toBeUndefined();
+    }
+  );
+
+  it.each(specCases)(
+    'warns about nothing on a rollback revert whose forward record held $spec.key',
+    async ({ spec, a }) => {
+      const { result, warnings } = await run(
+        { ...row.base },
+        { ...row.base, [spec.key]: a },
+        { replayingState: true }
+      );
+      expect(warnings.filter((w) => anyKeptLine.test(w))).toEqual([]);
+      expect(result.effectiveProperties?.[spec.key]).toBeUndefined();
     }
   );
 
   it.each(cases)(
-    'keeps nothing when the stored record declares $spec.key ($path.name)',
+    'warns about nothing when the desired side declares $spec.key ($path.name)',
     async ({ spec, path, a }) => {
-      const { result, warnings } = await run(
-        { ...row.base, [spec.key]: a },
-        { ...row.base },
-        path.context
-      );
-      expect(warnings.filter((w) => keptLine(spec.key).test(w))).toEqual([]);
-      expect(result.effectiveProperties?.[spec.key] ?? a).toEqual(a);
+      const { warnings } = await run({ ...row.base, [spec.key]: a }, { ...row.base }, path.context);
+      expect(warnings.filter((w) => anyKeptLine.test(w))).toEqual([]);
     }
   );
 
-  const defaulted = cases.filter(({ spec }) => spec.awsDefault !== undefined);
+  const defaulted = specCases.filter(({ spec }) => spec.awsDefault !== undefined);
   if (defaulted.length > 0) {
     it.each(defaulted)(
-      'keeps nothing when the previous $spec.key is the AWS default ($path.name)',
-      async ({ spec, path }) => {
-        const { result, warnings } = await run(
+      'warns about nothing when the read-back $spec.key is the AWS default',
+      async ({ spec }) => {
+        const { warnings } = await run(
           { ...row.base },
           { ...row.base, [spec.key]: spec.awsDefault },
-          path.context
+          READBACK
         );
-        expect(warnings.filter((w) => keptLine(spec.key).test(w))).toEqual([]);
-        expect(result.effectiveProperties?.[spec.key]).toBeUndefined();
+        expect(warnings.filter((w) => anyKeptLine.test(w))).toEqual([]);
       }
     );
   }
 });
 
-describe('keepImmutablesOnStateReplay (go-to-k/cdkd#8115)', () => {
+describe('warnImmutablesKeptOnRevert (go-to-k/cdkd#8115)', () => {
   const SPECS: ImmutableProperty[] = [{ key: 'K' }];
   const target = (warn: (m: string) => void, maskSecrets?: (t: string) => string) => ({
     resourceType: 'AWS::X::Y',
@@ -481,40 +485,46 @@ describe('keepImmutablesOnStateReplay (go-to-k/cdkd#8115)', () => {
   });
   const ok = { physicalId: 'p', wasReplaced: false };
 
-  it('keeps nothing on the template path', async () => {
-    const warn = vi.fn();
-    const result = await keepImmutablesOnStateReplay(SPECS, {}, { K: 'v' }, undefined, target(warn), () =>
-      Promise.resolve(ok)
-    );
-    expect(result).toBe(ok);
-    expect(warn).not.toHaveBeenCalled();
-  });
+  it.each([{ context: undefined }, { context: { replayingState: true } }])(
+    'warns about nothing on the template path or a rollback revert ($context)',
+    async ({ context }) => {
+      const warn = vi.fn();
+      const result = await warnImmutablesKeptOnRevert(SPECS, {}, { K: 'v' }, context, target(warn), () =>
+        Promise.resolve(ok)
+      );
+      expect(result).toBe(ok);
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
 
-  it("extends the provider's own effectiveProperties and masks the line", async () => {
+  it("returns the provider's result untouched and masks the line", async () => {
     const warn = vi.fn();
-    const result = await keepImmutablesOnStateReplay(
+    const own = { ...ok, effectiveProperties: { A: 'narrowed' } };
+    const result = await warnImmutablesKeptOnRevert(
       SPECS,
       { A: 'desired' },
       { K: 'v' },
-      { replayingState: true },
+      { desiredFromAwsReadback: true },
       target(warn, (t) => t.replace('AWS::X::Y', '***')),
-      () => Promise.resolve({ ...ok, effectiveProperties: { A: 'narrowed' } })
+      () => Promise.resolve(own)
     );
-    expect(result.effectiveProperties).toEqual({ A: 'narrowed', K: 'v' });
+    expect(result).toBe(own);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]![0]).toMatch(/^\*\*\* L: the stored record omits K/);
+    expect(warn.mock.calls[0]![0]).toMatch(/^\*\*\* L: drift --revert cannot reset K/);
+    expect(warn.mock.calls[0]![0]).not.toContain('v;');
   });
 
-  it('keeps nothing when the update replaced the resource, and rethrows a failure', async () => {
+  it('warns about nothing when the update replaced the resource, and rethrows a failure', async () => {
     const warn = vi.fn();
     const replaced = { ...ok, wasReplaced: true };
+    const readback = { desiredFromAwsReadback: true };
     expect(
-      await keepImmutablesOnStateReplay(SPECS, {}, { K: 'v' }, { replayingState: true }, target(warn), () =>
+      await warnImmutablesKeptOnRevert(SPECS, {}, { K: 'v' }, readback, target(warn), () =>
         Promise.resolve(replaced)
       )
     ).toBe(replaced);
     await expect(
-      keepImmutablesOnStateReplay(SPECS, {}, { K: 'v' }, { desiredFromAwsReadback: true }, target(warn), () =>
+      warnImmutablesKeptOnRevert(SPECS, {}, { K: 'v' }, readback, target(warn), () =>
         Promise.reject(new Error('boom'))
       )
     ).rejects.toThrow('boom');
@@ -600,7 +610,9 @@ describe('population (go-to-k/cdkd#8092)', () => {
       .map((path) => relative(root, path))
       .sort();
     expect(users.length).toBeGreaterThanOrEqual(10);
-    expect(users).toEqual([...new Set(ROWS.map((row) => row.source))].sort());
+    expect(users).toEqual(
+      [...new Set(ROWS.flatMap((row) => [row.source, ...(row.alsoSources ?? [])]))].sort()
+    );
   });
 
   /**

@@ -76,7 +76,7 @@ import { markNotGone } from '../../not-gone.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import {
   immutablePropertyChange,
-  keepImmutablesOnStateReplay,
+  warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
@@ -97,10 +97,10 @@ export async function update(
 ): Promise<ResourceUpdateResult> {
   const [logicalId, , resourceType, properties, previousProperties, context] = args;
   const run = (): Promise<ResourceUpdateResult> => updateBucket.call(this, ...args);
-  // go-to-k/cdkd#8115: a stored record omitting BucketName. Kept on the
+  // go-to-k/cdkd#8115: a drift --revert baseline omitting BucketName. Warned on the
   // masked view's pass (`opMask` set), whose logger masks the derived name.
   if (this.opMask === undefined) return run();
-  return keepImmutablesOnStateReplay(
+  return warnImmutablesKeptOnRevert(
     S3_BUCKET_IMMUTABLE_PROPERTIES,
     properties,
     previousProperties,

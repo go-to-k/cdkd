@@ -15,10 +15,9 @@
  * On a state replay (`replayingState`, a rollback revert) or a read-back revert
  * (`desiredFromAwsReadback`, `cdkd drift --revert`) an absent key can mean
  * "not read back" rather than "removed", so only a change between two DEFINED
- * values counts there, as before. A key the stored record OMITS while the
- * previous side holds it is not sent, but it is not silent either
- * (go-to-k/cdkd#8115): {@link keepImmutablesOnStateReplay} warns and records
- * the value AWS keeps.
+ * values counts there, as before. A `drift --revert` baseline OMITTING a key
+ * AWS holds is not sent, but not silent either (go-to-k/cdkd#8115):
+ * {@link warnImmutablesKeptOnRevert} warns.
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../types/resource/contexts.js';
@@ -85,34 +84,36 @@ export function immutableChangeWord(kind: ImmutableChangeKind): string {
 }
 
 /**
- * On a state-borne bag, the guarded keys the desired side OMITS while the
- * previous side holds them (at a value apart from `awsDefault`), with the
- * previous value: what AWS keeps, since the update sends nothing for them.
- * `undefined` on the template path (the guard refuses there) or when none.
+ * On a `cdkd drift --revert` bag, the guarded keys the desired side OMITS while
+ * the previous side (AWS's read-back) holds them at a value apart from
+ * `awsDefault`: the revert would reset them, but AWS fixed them at creation,
+ * so the update sends nothing for them. Empty on every other path.
  *
- * Only this one-sided arm: a key the desired side declares and the previous
- * side lacks is the value the record already claims, and two declared values
- * that differ are refused on every path.
+ * Not on a rollback revert (`replayingState`): its diff runs BACKWARD. The
+ * desired side is the record being restored and the previous side the forward
+ * one, so a key only the previous side holds is one the forward deploy newly
+ * DECLARED, which AWS never took (the template-path guard refuses it; a cdkd
+ * older than #8112 recorded it unsent). The restored record already matches
+ * AWS there, as a CloudFormation rollback re-applying the old template does.
  */
-export function immutablesKeptOnStateReplay(
+export function immutablesKeptOnReadbackRevert(
   specs: readonly ImmutableProperty[],
   desired: Record<string, unknown>,
   previous: Record<string, unknown>,
   context?: GuardContext
-): Record<string, unknown> | undefined {
-  if (!isStateBorneUpdate(context)) return undefined;
-  let kept: Record<string, unknown> | undefined;
-  for (const spec of specs) {
-    const prev = previous[spec.key];
-    if (desired[spec.key] !== undefined || prev === undefined) continue;
-    const same = spec.same ?? isDeepStrictEqual;
-    if (spec.awsDefault !== undefined && same(spec.awsDefault, prev)) continue;
-    (kept ??= {})[spec.key] = prev;
-  }
-  return kept;
+): string[] {
+  if (context?.desiredFromAwsReadback !== true) return [];
+  return specs
+    .filter((spec) => {
+      const prev = previous[spec.key];
+      if (desired[spec.key] !== undefined || prev === undefined) return false;
+      const same = spec.same ?? isDeepStrictEqual;
+      return spec.awsDefault === undefined || !same(spec.awsDefault, prev);
+    })
+    .map((spec) => spec.key);
 }
 
-/** Where {@link keepImmutablesOnStateReplay} names the resource and warns. */
+/** Where {@link warnImmutablesKeptOnRevert} names the resource and warns. */
 export interface ImmutableKeepTarget {
   readonly resourceType: string;
   readonly logicalId: string;
@@ -123,19 +124,20 @@ export interface ImmutableKeepTarget {
 }
 
 /**
- * Run a guarded provider's `update()` and, on a state-borne bag whose stored
- * record omits a key AWS fixed at creation (go-to-k/cdkd#8115), warn once per
- * key and record the value AWS keeps through `effectiveProperties`, so the
- * record does not drift from AWS. Nothing is sent for the key either way, and
- * the update's own outcome is unchanged: a failure is rethrown, and a
- * replacement (`wasReplaced`) created the resource from the desired bag.
+ * Run a guarded provider's `update()` and, on a `cdkd drift --revert` whose
+ * baseline omits a key AWS fixed at creation (go-to-k/cdkd#8115), warn once
+ * per key that the revert could not reset it, instead of reporting a clean
+ * revert in silence. Nothing else changes: nothing is sent for the key, the
+ * result (and so the record) is the update's own, a failure is rethrown, and a
+ * replacement (`wasReplaced`) is not warned about. The drift stays reported,
+ * which is what AWS holds; only a replacement changes the key.
  *
  * CloudFormation never reaches this: its forward update of such a key fails
- * (AppSync `Visibility`: `UPDATE_FAILED`, go-to-k/cdkd#8092), so its rollback
- * has nothing to restore. cdkd reaches it only through a record that already
- * disagrees with AWS (written before #8112, or a baseline lacking the key).
+ * (AppSync `Visibility`: `UPDATE_FAILED`, go-to-k/cdkd#8092). cdkd reaches it
+ * only through a baseline that already disagrees with AWS (written before
+ * #8112).
  */
-export async function keepImmutablesOnStateReplay<R extends ResourceUpdateResult>(
+export async function warnImmutablesKeptOnRevert<R extends ResourceUpdateResult>(
   specs: readonly ImmutableProperty[],
   desired: Record<string, unknown>,
   previous: Record<string, unknown>,
@@ -143,17 +145,18 @@ export async function keepImmutablesOnStateReplay<R extends ResourceUpdateResult
   target: ImmutableKeepTarget,
   run: () => Promise<R>
 ): Promise<R> {
-  const kept = immutablesKeptOnStateReplay(specs, desired, previous, context);
+  const kept = immutablesKeptOnReadbackRevert(specs, desired, previous, context);
   const result = await run();
-  if (kept === undefined || result.wasReplaced) return result;
-  for (const key of Object.keys(kept)) {
-    const line = safeMsg`${target.resourceType} ${target.logicalId}: the stored record omits ${key}, which AWS fixes at creation, so nothing was sent for it; AWS keeps the value the resource was created with, and the record keeps that value too.`;
-    target.logger.warn(target.maskSecrets ? target.maskSecrets(line) : line);
+  if (result.wasReplaced) return result;
+  const mask = target.maskSecrets ?? ((text: string) => text);
+  for (const key of kept) {
+    target.logger.warn(
+      mask(
+        safeMsg`${target.resourceType} ${target.logicalId}: drift --revert cannot reset ${key}: AWS fixes it at creation, so nothing was sent for it and AWS keeps its value; replace the resource to change it.`
+      )
+    );
   }
-  return {
-    ...result,
-    effectiveProperties: { ...(result.effectiveProperties ?? desired), ...kept },
-  };
+  return result;
 }
 
 /** The first spec of `specs` that moved, with how. */
