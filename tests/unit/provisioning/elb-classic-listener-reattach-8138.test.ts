@@ -8,6 +8,7 @@ import {
   type ClassicElbDetachInput,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { carriedLivePaths } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import type { UpdateLiveModel } from '../../../src/provisioning/cloud-control/update-live-read.js';
 
@@ -320,6 +321,8 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     const finish = (await prepareClassicElbUpdate(PROVIDER, input(V1, SSL_ATTR, { patch, live: fakeLive(RM_V1, calls) }), async () => client))!;
     expect(finish.plan).toEqual([]);
     expect(patch[0]!.value).toContainEqual(DEFAULT_RM);
+    // go-to-k/cdkd#8199: the step marks the policy list as re-stating the read model.
+    expect(carriedLivePaths(patch[0]!)).toContainEqual(['Policies']);
     markUpdated();
     await finish.reattach();
     finish.destroy();

@@ -512,6 +512,26 @@ export function keepUndeclaredLivePolicies(
 
 const STICKINESS_KEYS = ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] as const;
 
+/**
+ * go-to-k/cdkd#8199: marks each op writing a policy list as re-stating the
+ * read model ({@link markCarriedFromLive}), so the undeclared-empty pruning
+ * never touches its entries. The handler compares entries verbatim: an entry
+ * that lost the read model's `InstancePorts: []` / `LoadBalancerPorts: []`
+ * reads as changed, and the handler deletes the attached policy (409,
+ * measured on a `drift --revert`), while ELB accepts the empty lists.
+ */
+export function markPolicyListsRestated(patch: readonly PatchOp[]): void {
+  for (const op of patch) {
+    const key = op.path.slice(1);
+    if (
+      op.op !== 'remove' &&
+      (key === 'Policies' || (STICKINESS_KEYS as readonly string[]).includes(key))
+    ) {
+      markCarriedFromLive(op, [[key]]);
+    }
+  }
+}
+
 function namesIn(value: unknown): Set<string> {
   const out = new Set<string>();
   for (const entry of arrayOf(value)) {
@@ -815,11 +835,15 @@ export async function prepareClassicElbUpdate(
         : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
             readback: input.desiredFromAwsReadback === true,
           });
-    if (rewritten === undefined) return model;
+    if (rewritten === undefined) {
+      markPolicyListsRestated(patch);
+      return model;
+    }
     log.info(
       `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's patch, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
     );
     patch.splice(0, patch.length, ...rewritten.patch);
+    markPolicyListsRestated(patch);
     return model;
   };
   // A still-throttled read refuses the update before any write below.

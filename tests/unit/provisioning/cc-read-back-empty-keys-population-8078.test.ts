@@ -326,9 +326,7 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
             // Deeper ops: the wrapper's decision, without its async round trip.
             sent = withUndeclaredEmptyMembersRemoved([op], live, live, schemas.get(c.resourceType)!, readBack);
           }
-          // #8199: a list element below a read-back op is re-stated whole, never entered.
-          const crossesList = c.path.indexOf('[]', depth) !== -1;
-          const expected = readBack && !atMember && !kept && !crossesList ? [op, remove] : [op];
+          const expected = readBack && !atMember && !kept ? [op, remove] : [op];
           if (JSON.stringify(sent) !== JSON.stringify(expected)) {
             leaks.push(`${readBack ? 'revert' : 'deploy'} ${c.resourceType} ${pointer(prefix)} -> ${c.path.join('.')}`);
           }

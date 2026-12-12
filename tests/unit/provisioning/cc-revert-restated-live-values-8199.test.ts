@@ -8,7 +8,11 @@ import {
   markCarriedFromLive,
   withCarriedCreateOnlyMembers,
 } from '../../../src/provisioning/cc-nested-create-only-patch.js';
-import { keepUndeclaredLivePolicies, respellSslPolicies } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import {
+  keepUndeclaredLivePolicies,
+  markPolicyListsRestated,
+  respellSslPolicies,
+} from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
 // go-to-k/cdkd#8199 (a regression of #8193): a `drift --revert` pruned the
@@ -53,13 +57,36 @@ describe('drift --revert of a Classic ELB re-states the live policies byte for b
   it('leaves the revert op and the kept default policy as the read model spells them', () => {
     const kept = keepUndeclaredLivePolicies(patch, observed, observed, live, { readback: true })!;
     expect(kept.kept).toEqual([DEFAULT_SSL]);
+    // The Classic ELB step marks its policy lists after the keep.
+    markPolicyListsRestated(kept.patch);
     const sent = withUndeclaredEmptyMembersRemoved(kept.patch as JsonPatchOp[], observed, live, ALL, true);
     expect(sent).toEqual(kept.patch);
   });
 
-  it('leaves the revert op alone even where its entries line up with the live ones', () => {
+  it('leaves the revert op alone where its entries line up with the live ones (nothing kept)', () => {
     const aligned = { ...live, Policies: [SSL, STL] };
-    expect(withUndeclaredEmptyMembersRemoved(patch, observed, aligned, ALL, true)).toEqual(patch);
+    const ops = patch.map((op) => ({ ...op }));
+    // Unmarked, the entries AWS holds unchanged would lose their empty ports:
+    // the #8199 shape the step's mark prevents.
+    expect(withUndeclaredEmptyMembersRemoved(ops, observed, aligned, ALL, true)).not.toEqual(ops);
+    markPolicyListsRestated(ops);
+    expect(carriedLivePaths(ops[0]!)).toEqual([['Policies']]);
+    expect(carriedLivePaths(ops[1]!)).toEqual([]);
+    expect(withUndeclaredEmptyMembersRemoved(ops, observed, aligned, ALL, true)).toEqual(ops);
+  });
+
+  it('still prunes an unchanged list element of a type no helper marks (the #8078 CodePipeline revert)', () => {
+    const trigger = (name: string) => ({
+      ProviderType: 'CodeStarSourceConnection',
+      GitConfiguration: { SourceActionName: name, PullRequest: [] },
+    });
+    const desired = { Triggers: [trigger('Src')] };
+    const now = { Triggers: [trigger('Src'), trigger('OtherSrc')] };
+    const op: JsonPatchOp = { op: 'add', path: '/Triggers', value: desired.Triggers };
+    expect(withUndeclaredEmptyMembersRemoved([op], desired, now, ALL, true)).toEqual([
+      op,
+      { op: 'remove', path: '/Triggers/0/GitConfiguration/PullRequest' },
+    ]);
   });
 
   it('marks what the keep path copied from the live model', () => {
