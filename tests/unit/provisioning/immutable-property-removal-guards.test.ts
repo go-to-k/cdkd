@@ -73,7 +73,10 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
   };
 });
 
-import type { ImmutableProperty } from '../../../src/provisioning/immutable-property-guard.js';
+import {
+  warnImmutablesKeptOnRevert,
+  type ImmutableProperty,
+} from '../../../src/provisioning/immutable-property-guard.js';
 import type {
   CloudFormationTemplate,
   ResourceProvider,
@@ -109,6 +112,8 @@ type Samples = Record<string, readonly [unknown, unknown]>;
 interface GuardRow {
   /** The provider source holding the guard, relative to src/provisioning/providers. */
   source: string;
+  /** Other sources importing the helper for this type (EFS's dispatch wraps the update). */
+  alsoSources?: readonly string[];
   type: string;
   provider: () => ResourceProvider;
   physicalId: string;
@@ -218,6 +223,7 @@ const ROWS: GuardRow[] = [
   },
   {
     source: 'efs/file-system.ts',
+    alsoSources: ['efs/core.ts'],
     type: 'AWS::EFS::FileSystem',
     provider: () => new EFSProvider(),
     physicalId: 'fs-1',
@@ -367,6 +373,165 @@ describe.each(ROWS)('$type immutable guards (go-to-k/cdkd#8092)', (row) => {
   }
 });
 
+/** What a settle wait polls for, so an update completes; every other call answers `{}`. */
+const SETTLED_ANSWERS: Record<string, unknown> = {
+  DescribeTableCommand: { Table: { TableName: 'table-a', TableStatus: 'ACTIVE' } },
+  UpdatePipeCommand: { LastModifiedTime: new Date(0) },
+  DescribePipeCommand: { CurrentState: 'RUNNING' },
+  DescribeServicesCommand: {
+    services: [
+      {
+        status: 'ACTIVE',
+        deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+        runningCount: 0,
+        desiredCount: 0,
+      },
+    ],
+  },
+};
+
+/**
+ * go-to-k/cdkd#8115: the state-borne removal arm above passes, but not
+ * silently on `drift --revert`. A baseline omitting a guarded key that AWS's
+ * read-back (the previous side) holds sends nothing for it and warns once that
+ * the revert cannot reset it; the result is the provider's own, so the record
+ * gains nothing AWS was not sent. On a rollback revert the diff runs BACKWARD:
+ * the previous side is the forward record, whose key AWS never took, so the
+ * restored record already matches AWS and nothing is warned or kept.
+ * Driven through each provider's real `update()`, with each AWS call
+ * answering what lets the update complete.
+ */
+describe.each(ROWS)('$type: a state-borne record omitting a guarded key (go-to-k/cdkd#8115)', (row) => {
+  /** Run `update()` to completion, with the provider's warnings captured. */
+  const run = async (
+    desired: Record<string, unknown>,
+    previous: Record<string, unknown>,
+    context?: UpdateContext
+  ) => {
+    mockSend.mockImplementation((command: object) =>
+      Promise.resolve(SETTLED_ANSWERS[command.constructor.name] ?? {})
+    );
+    const provider = row.provider();
+    const logger = (provider as unknown as { logger: { warn: (m: string) => void } }).logger;
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      const result = await provider.update('L', row.physicalId, row.type, desired, previous, context);
+      return { result, warnings: warn.mock.calls.map(([m]) => String(m)) };
+    } finally {
+      warn.mockRestore();
+    }
+  };
+  const keptLine = (key: string) =>
+    new RegExp(`^${row.type} L: drift --revert cannot reset ${key}: AWS fixes it at creation`);
+  const anyKeptLine = /drift --revert cannot reset /;
+
+  const specCases = row.specs.map((spec) => ({ spec, a: row.samples[spec.key]![0] }));
+  const cases = PATHS.flatMap((path) => specCases.map((c) => ({ ...c, path })));
+
+  it.each(specCases)(
+    'warns once on drift --revert when the baseline omits $spec.key, recording nothing new',
+    async ({ spec, a }) => {
+      const { result, warnings } = await run({ ...row.base }, { ...row.base, [spec.key]: a }, READBACK);
+      expect(warnings.filter((w) => keptLine(spec.key).test(w))).toHaveLength(1);
+      expect(warnings.filter((w) => anyKeptLine.test(w))).toHaveLength(1);
+      expect(result.effectiveProperties?.[spec.key]).toBeUndefined();
+    }
+  );
+
+  it.each(specCases)(
+    'warns about nothing on a rollback revert whose forward record held $spec.key',
+    async ({ spec, a }) => {
+      const { result, warnings } = await run(
+        { ...row.base },
+        { ...row.base, [spec.key]: a },
+        { replayingState: true }
+      );
+      expect(warnings.filter((w) => anyKeptLine.test(w))).toEqual([]);
+      expect(result.effectiveProperties?.[spec.key]).toBeUndefined();
+    }
+  );
+
+  it.each(cases)(
+    'warns about nothing when the desired side declares $spec.key ($path.name)',
+    async ({ spec, path, a }) => {
+      const { warnings } = await run({ ...row.base, [spec.key]: a }, { ...row.base }, path.context);
+      expect(warnings.filter((w) => anyKeptLine.test(w))).toEqual([]);
+    }
+  );
+
+  const defaulted = specCases.filter(({ spec }) => spec.awsDefault !== undefined);
+  if (defaulted.length > 0) {
+    it.each(defaulted)(
+      'warns about nothing when the read-back $spec.key is the AWS default',
+      async ({ spec }) => {
+        const { warnings } = await run(
+          { ...row.base },
+          { ...row.base, [spec.key]: spec.awsDefault },
+          READBACK
+        );
+        expect(warnings.filter((w) => anyKeptLine.test(w))).toEqual([]);
+      }
+    );
+  }
+});
+
+describe('warnImmutablesKeptOnRevert (go-to-k/cdkd#8115)', () => {
+  const SPECS: ImmutableProperty[] = [{ key: 'K' }];
+  const target = (warn: (m: string) => void, maskSecrets?: (t: string) => string) => ({
+    resourceType: 'AWS::X::Y',
+    logicalId: 'L',
+    logger: { warn },
+    maskSecrets,
+  });
+  const ok = { physicalId: 'p', wasReplaced: false };
+
+  it.each([{ context: undefined }, { context: { replayingState: true } }])(
+    'warns about nothing on the template path or a rollback revert ($context)',
+    async ({ context }) => {
+      const warn = vi.fn();
+      const result = await warnImmutablesKeptOnRevert(SPECS, {}, { K: 'v' }, context, target(warn), () =>
+        Promise.resolve(ok)
+      );
+      expect(result).toBe(ok);
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it("returns the provider's result untouched and masks the line", async () => {
+    const warn = vi.fn();
+    const own = { ...ok, effectiveProperties: { A: 'narrowed' } };
+    const result = await warnImmutablesKeptOnRevert(
+      SPECS,
+      { A: 'desired' },
+      { K: 'v' },
+      { desiredFromAwsReadback: true },
+      target(warn, (t) => t.replace('AWS::X::Y', '***')),
+      () => Promise.resolve(own)
+    );
+    expect(result).toBe(own);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toMatch(/^\*\*\* L: drift --revert cannot reset K/);
+    expect(warn.mock.calls[0]![0]).not.toContain('v;');
+  });
+
+  it('warns about nothing when the update replaced the resource, and rethrows a failure', async () => {
+    const warn = vi.fn();
+    const replaced = { ...ok, wasReplaced: true };
+    const readback = { desiredFromAwsReadback: true };
+    expect(
+      await warnImmutablesKeptOnRevert(SPECS, {}, { K: 'v' }, readback, target(warn), () =>
+        Promise.resolve(replaced)
+      )
+    ).toBe(replaced);
+    await expect(
+      warnImmutablesKeptOnRevert(SPECS, {}, { K: 'v' }, readback, target(warn), () =>
+        Promise.reject(new Error('boom'))
+      )
+    ).rejects.toThrow('boom');
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
 /**
  * What the DIFF plans for each guarded removal today. A `replace` row means the
  * provider guard is a backstop the ordinary deploy never reaches; the guard
@@ -386,6 +551,13 @@ describe('diff plan for each guarded removal and addition (go-to-k/cdkd#8092)', 
    * documentation, so a template without it is not one CloudFormation runs.
    */
   const IN_PLACE = new Set(['AWS::DynamoDB::GlobalTable#KeySchema']);
+  // Planned in place on a REMOVAL only (the provider's update() refuses it, #8112 / #8113;
+  // CloudFormation fails it); an addition still replaces.
+  const REMOVAL_IN_PLACE = new Set([
+    ...IN_PLACE,
+    'AWS::AppSync::GraphQLApi#ApiType',
+    'AWS::AppSync::GraphQLApi#Visibility',
+  ]);
 
   const planOf = async (
     row: GuardRow,
@@ -422,7 +594,7 @@ describe('diff plan for each guarded removal and addition (go-to-k/cdkd#8092)', 
 
   it.each(cases)('$row.type removal of $key: the plan', async ({ row, key, a }) => {
     const replaces = await planOf(row, { ...row.base, [key]: a }, { ...row.base }, key);
-    expect(replaces).toBe(!IN_PLACE.has(`${row.type}#${key}`));
+    expect(replaces).toBe(!REMOVAL_IN_PLACE.has(`${row.type}#${key}`));
   });
 
   it.each(cases)('$row.type addition of $key: the plan', async ({ row, key, a }) => {
@@ -445,7 +617,9 @@ describe('population (go-to-k/cdkd#8092)', () => {
       .map((path) => relative(root, path))
       .sort();
     expect(users.length).toBeGreaterThanOrEqual(10);
-    expect(users).toEqual([...new Set(ROWS.map((row) => row.source))].sort());
+    expect(users).toEqual(
+      [...new Set(ROWS.flatMap((row) => [row.source, ...(row.alsoSources ?? [])]))].sort()
+    );
   });
 
   /**

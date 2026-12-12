@@ -26,7 +26,7 @@ apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, 
 app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph clean; #7208 full sweep
 appconfig	2026-12-12T02:00:25Z	PASS	166	verify.sh	rc ok, orph clean
 appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
-appsync	2026-12-12T05:20:51Z	PASS	251	verify.sh	#8092 PR #8112 sha cbd2d69fb; rc ok, orph clean
+appsync	2026-12-12T08:47:07Z	PASS	241	verify.sh	#8115 PR #8150 sha fd91791a3; rc ok, orph clean
 appsync-schema-update-drift	2026-11-29T11:26:37Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-destroy-running-instances	2026-11-29T10:54:43Z	PASS	238	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
@@ -230,7 +230,7 @@ efs-standalone	2026-12-09T03:23:13Z	PASS	837	verify.sh	rc ok, orph clean
 elasticache-replicationgroup-getatt	2026-12-12T06:54:14Z	PASS	1414	verify.sh	rc ok, orph clean, state versions swept; Step 2e --replace recreation (#8124)
 elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph clean; #7208 full sweep
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
-elb-classic-policy-detach	2026-12-12T07:17:06Z	PASS	146	verify.sh	rc ok, orph clean, own state bucket
+elb-classic-policy-detach	2026-12-12T08:57:11Z	PASS	351	verify.sh	rc ok, orph clean; phases 5b/5c/5d/8b/9 probe RED pre-fix
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-11T02:16:04Z	PASS	2025	verify.sh	rc ok, orph clean (#8024 UnhealthyNodeReplacement reset)
 emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
@@ -531,7 +531,7 @@ rollback-replay-cc-generated-name	2026-12-02T02:44:27Z	PASS	186	verify.sh	rc ok,
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
-rollback-sqs-cooldown	2026-11-29T11:35:04Z	PASS	159	verify.sh	rc ok, orph clean; #7208 full sweep
+rollback-sqs-cooldown	2026-12-12T08:19:48Z	PASS	165	verify.sh	rc ok, destroy clean, orph clean, own state bucket
 route53	2026-12-09T20:18:53Z	PASS	572	verify.sh	sha 25472ef36, rc ok, orph clean (#7960)
 route53-drift-import	2026-12-09T18:16:42Z	PASS	121	verify.sh	sha 0d37f8081, rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -639,7 +639,7 @@ vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full s
 vpc-nat-gateway	2026-12-08T13:54:16Z	PASS	1920	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-east-2
 vpclattice-default-name	2026-12-11T17:07:48Z	PASS	156	verify.sh	rc ok, orph clean
 vpclattice-rule-update	2026-12-11T03:03:40Z	PASS	126	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean; new fixture, retry needle matched
-vpclattice-vpc-association-sg	2026-12-11T15:01:07Z	PASS	1015	verify.sh	rc ok, orph clean; #8057 DnsOptions read-back fix under phase 4 (PR #8053 head 834922f83)
+vpclattice-vpc-association-sg	2026-12-12T09:31:34Z	PASS	1012	verify.sh	rc ok, orph clean; #8100 fold-required-rows rollback keep (PR #8153 head 137a9a5c3)
 wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
 wafv2-sets-update	2026-12-11T19:20:10Z	PASS	145	verify.sh	rc ok, orph clean, 5f7078b8d
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep

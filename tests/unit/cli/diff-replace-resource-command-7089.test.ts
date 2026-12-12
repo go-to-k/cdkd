@@ -117,7 +117,7 @@ async function runDiff(argv: string[]): Promise<string> {
 function topTemplate() {
   return {
     Resources: {
-      Fn: { Type: 'AWS::Lambda::Function', Properties: { Runtime: 'nodejs22.x', MemorySize: 256 } },
+      Fn: { Type: 'AWS::Lambda::Function', Properties: { Code: { ZipFile: 'x' }, Role: 'r', Runtime: 'nodejs22.x', MemorySize: 256 } },
       Perm: {
         Type: 'AWS::Lambda::Permission',
         Properties: { ...PERMISSION_PROPS, FunctionName: { Ref: 'Fn' } },
@@ -141,7 +141,7 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
       region: 'us-east-1',
       stackName: STACK,
       resources: {
-        Fn: record(OLD_ID, 'AWS::Lambda::Function', { Runtime: 'nodejs22.x', MemorySize: 128 }, []),
+        Fn: record(OLD_ID, 'AWS::Lambda::Function', { Code: { ZipFile: 'x' }, Role: 'r', Runtime: 'nodejs22.x', MemorySize: 128 }, []),
         Perm: record('stack-Perm-OLD', 'AWS::Lambda::Permission', PERMISSION_PROPS, ['Fn']),
       },
       outputs: {},
@@ -157,7 +157,7 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
             Resources: {
               Fn: {
                 Type: 'AWS::Lambda::Function',
-                Properties: { Runtime: 'nodejs22.x', MemorySize: 256 },
+                Properties: { Code: { ZipFile: 'x' }, Role: 'r', Runtime: 'nodejs22.x', MemorySize: 256 },
               },
               Perm: {
                 Type: 'AWS::Lambda::Permission',

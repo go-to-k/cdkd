@@ -12,11 +12,14 @@
  *   path (a free-form JSON document such as `AWS::IoT::Policy`
  *   `PolicyDocument`) is missing, and so is a tier-1 type a record routes
  *   through Cloud Control (an SDK-unwired property, a sticky `cc-api` route).
- * - Every population row is a measured row or a property named in
- *   {@link BASELINE_FILE}, and every name there is an unmeasured population
- *   row. A measurement drops its name; a row the snapshots stop yielding fails
- *   until its name is removed; a row a snapshot refresh adds fails, naming the
- *   exact `<Type>.<Property>` to add, until it is added (or measured). The
+ * - Every population row is decided exactly once: a measured row, a removal
+ *   the top-level required pre-flight refuses ({@link gateDecided},
+ *   go-to-k/cdkd#8100), or a property named in {@link BASELINE_FILE}; every
+ *   name there is an unmeasured population row. No measured row duplicates a
+ *   gate-decided one. A measurement drops its name; a row the snapshots stop
+ *   yielding fails until its name is removed; a row a snapshot refresh adds
+ *   fails, naming the exact `<Type>.<Property>` to add, until it is added (or
+ *   measured). The
  *   file is sorted and is re-rendered byte for byte, so it stays deterministic.
  * - Every `refuse-cfn-fails` row is refused through the deploy's finder, on
  *   every row, and only on a removal.
@@ -28,9 +31,13 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
   measuredTable,
+  topLevelRequiredDecides,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
+import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
+import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
+import { topLevelRequiredBlockingReasons } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -44,9 +51,9 @@ const BASELINE_HEADER = [
   '# resource type: `<Type> <Property> <Property> ...`, types and properties sorted.',
   '# Checked by tests/unit/provisioning/cc-top-level-removals-population.test.ts: every',
   '# population row is a measured row of CC_TOP_LEVEL_REMOVALS',
-  '# (src/provisioning/cc-top-level-removals.ts) or a property here. A measurement drops its',
-  '# property here; a row the snapshots stop yielding is removed; a row a snapshot refresh',
-  '# adds is added here by name until it is measured.',
+  '# (src/provisioning/cc-top-level-removals.ts), a removal the top-level required pre-flight',
+  '# refuses (#8100), or a property here. A measurement drops its property here; a row the',
+  '# snapshots stop yielding is removed; a row a refresh adds is named until it is measured.',
 ];
 
 /** Parse the baseline into `Type.Property` keys, refusing any shape it would not render. */
@@ -123,6 +130,17 @@ for (const type of tier2) {
   if (updatable.size > 0) population.set(type, updatable);
 }
 
+/**
+ * The properties of `type` whose removal the top-level required pre-flight
+ * refuses (go-to-k/cdkd#8082): the deploy refuses it before this table is
+ * read, so such a removal is decided there, never by a row (go-to-k/cdkd#8100).
+ * Read through the pre-flight's own finder, so a generated name or an
+ * unchecked type stays out.
+ */
+function gateDecided(type: string): ReadonlySet<string> {
+  return new Set(findTopLevelRequiredViolation(type, {}, undefined)?.missing ?? []);
+}
+
 const rows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
   Object.entries(props).map(([property, measurement]) => ({ type, property, measurement }))
 );
@@ -193,8 +211,10 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     const measured = new Set(rows.map(({ type, property }) => `${type}.${property}`));
     const unmeasured = new Set<string>();
     for (const [type, props] of population) {
+      const decided = gateDecided(type);
       for (const property of props) {
-        if (!measured.has(`${type}.${property}`)) unmeasured.add(`${type}.${property}`);
+        if (measured.has(`${type}.${property}`) || decided.has(property)) continue;
+        unmeasured.add(`${type}.${property}`);
       }
     }
     const { keys } = parseBaseline(readFileSync(join(ROOT, BASELINE_FILE), 'utf8'));
@@ -213,11 +233,94 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     ).toEqual([]);
   });
 
+  it('lists no row the top-level required pre-flight already refuses (#8100)', () => {
+    const duplicates = rows
+      .filter(({ type, property }) => gateDecided(type).has(property))
+      .map(({ type, property }) => `${type} ${property}`);
+    expect(
+      duplicates,
+      'the top-level required pre-flight (src/provisioning/top-level-required.ts) refuses these ' +
+        'removals before CC_TOP_LEVEL_REMOVALS is read; drop the row'
+    ).toEqual([]);
+  });
+
+  it('decides each gate-decided removal in exactly one place: the pre-flight, never a ledger (#8100)', () => {
+    // Over every registry type, write-only keys included (the population above
+    // leaves the write-only ledger's rows out).
+    const wrong: string[] = [];
+    let seen = 0;
+    for (const type of tier2) {
+      for (const property of gateDecided(type)) {
+        seen++;
+        if (!topLevelRequiredDecides(type, property)) wrong.push(`${type} ${property}: predicate`);
+        if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined) {
+          wrong.push(`${type} ${property}: #8040 row`);
+        }
+        if (ccWriteOnlyRemovalLedgerOwns(type, property)) wrong.push(`${type} ${property}: #8081`);
+      }
+    }
+    // 3,277 on 2026-12-12 (a literal, not read from the gate).
+    expect(seen).toBeGreaterThanOrEqual(3277);
+    expect(wrong).toEqual([]);
+  });
+
+  it('refuses every gate-decided population row through the deploy pre-flight and the diff preview (#8100)', () => {
+    const decided = [...population].flatMap(([type, props]) =>
+      [...props].filter((p) => gateDecided(type).has(p)).map((property) => ({ type, property }))
+    );
+    // A literal floor, not read from the gate: #8100 folded 92 ledger rows
+    // into this set, and the Cloud Control population held 1,261 such
+    // removals on 2026-12-12.
+    expect(decided.length).toBeGreaterThanOrEqual(1261);
+    const wrong: string[] = [];
+    for (const { type, property } of decided) {
+      // Every other required property declared, this one removed.
+      const others = Object.fromEntries(
+        [...gateDecided(type)].filter((p) => p !== property).map((p) => [p, 'x'])
+      );
+      let message = '';
+      try {
+        validateTopLevelRequiredProperties([{ logicalId: 'R', resourceType: type, properties: others }]);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      if (!message.includes(`R (${type}): missing required property ${property}`)) {
+        wrong.push(`${type} ${property}: deploy`);
+      }
+      // `cdkd diff` previews the same removal as a blocking reason.
+      const previewed = topLevelRequiredBlockingReasons(
+        new Map([
+          [
+            'R',
+            {
+              logicalId: 'R',
+              changeType: 'UPDATE',
+              resourceType: type,
+              desiredProperties: others,
+              propertyChanges: [
+                { path: property, oldValue: 'x', newValue: undefined, requiresReplacement: false },
+              ],
+            },
+          ],
+        ])
+      );
+      if (
+        previewed.length !== 1 ||
+        !previewed[0]!.startsWith(`R (${type}): missing required property ${property}.`)
+      ) {
+        wrong.push(`${type} ${property}: diff preview`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it('keeps the baseline sorted and rendered byte for byte', () => {
     const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
     const { keys, header, body } = parseBaseline(text);
     expect(header).toEqual(BASELINE_HEADER);
-    expect(keys.size).toBeGreaterThanOrEqual(5000);
+    // Write-only removals left the baseline in #8089 and gate-decided ones in
+    // #8100: 4,247 names remained.
+    expect(keys.size).toBeGreaterThanOrEqual(4000);
     expect(body).toEqual(renderBaselineBody(keys));
     expect(text.endsWith('\n')).toBe(true);
   });

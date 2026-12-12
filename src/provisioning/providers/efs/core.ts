@@ -27,6 +27,8 @@ import { markNotGone } from '../../not-gone.js';
 import { withRemovalDefaults } from '../../update-removal.js';
 import { mountTargetCreatePreflight } from './mount-target.js';
 import { accessPointCreatePreflight } from './access-point.js';
+import { EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES } from './file-system.js';
+import { warnImmutablesKeptOnRevert } from '../../immutable-property-guard.js';
 
 export function getClient(this: EFSProvider): EFSClient {
   if (!this.client) {
@@ -219,14 +221,24 @@ export function update(
   );
   switch (resourceType) {
     case 'AWS::EFS::FileSystem':
-      return this.updateFileSystem(
-        logicalId,
-        physicalId,
-        resourceType,
+      // go-to-k/cdkd#8115: a drift --revert baseline omitting a create-only
+      // input. Taken here, where `context` still tells drift from rollback.
+      return warnImmutablesKeptOnRevert(
+        EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES,
         properties,
         previousProperties,
-        log,
-        context?.replayingState === true || context?.desiredFromAwsReadback === true
+        context,
+        { resourceType, logicalId, logger: log },
+        () =>
+          this.updateFileSystem(
+            logicalId,
+            physicalId,
+            resourceType,
+            properties,
+            previousProperties,
+            log,
+            context?.replayingState === true || context?.desiredFromAwsReadback === true
+          )
       );
     case 'AWS::EFS::MountTarget':
       return this.updateMountTarget(logicalId, physicalId, resourceType, properties, log);
