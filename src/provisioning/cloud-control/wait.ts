@@ -25,6 +25,8 @@ import {
 import { describePollFailure, isTransientPollFailure } from './poll-failure.js';
 import { maskCallerIdentity, handlerAuthFailureHint } from './caller-identity.js';
 import { failureCodeWithoutMessage } from '../../utils/aws-failure-text.js';
+import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
+import { regionOrUndefined } from './handler-settle.js';
 
 /**
  * Wait for an asynchronous operation to complete.
@@ -408,6 +410,24 @@ export async function resumeCreatedResource(
     }
     throw error;
   }
+  // go-to-k/cdkd#8173: the earlier request's SUCCESS is the same handler
+  // verdict create() confirms against the service-owned stack. A failed stack
+  // throws (not `resumedResourceGone`), so the caller fails the deploy and the
+  // resource stays in the rollback journal rather than entering state.
+  // Unreachable for Elastic Beanstalk today: a resume is offered only for an
+  // identifier `ccIdentifierIsUnique` proves AWS-minted, and an environment's
+  // identifier is the EnvironmentName the create sent (its schema's only
+  // read-only property is EndpointURL). Kept for any later locator type
+  // whose identifier is minted.
+  await confirmManagedStackAfterCreate({
+    logicalId,
+    resourceType,
+    physicalId: identifier,
+    region: () => regionOrUndefined(this.cloudControlClient),
+    warn: (message) => this.logger.warn(mask(message)),
+    debug: (message) => this.logger.debug(mask(message)),
+    sleep: (ms) => this.sleep(ms),
+  });
   const model = typeof raw === 'string' && raw !== '' ? this.parseResourceModel(raw) : {};
   const modelKeys = Object.keys(model);
   const enriched = await this.enrichResourceAttributes(resourceType, identifier, model);

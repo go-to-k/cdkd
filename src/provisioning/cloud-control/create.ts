@@ -30,8 +30,10 @@ import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-comp
 import {
   isSettlingDeleteRefusal,
   isUnsettledDeleteFailure,
+  regionOrUndefined,
   sleepUnlessInterrupted,
 } from './handler-settle.js';
+import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 
@@ -134,6 +136,20 @@ export async function createInIdLogScope(
     }
 
     idLog.addId(progressEvent.Identifier);
+
+    // go-to-k/cdkd#8173: the handler's SUCCESS is not CloudFormation's
+    // verdict when the service's own stack behind the resource failed.
+    // Throws a FAILED create carrying the identifier, so the catch below
+    // removes the resource as CloudFormation's rollback does.
+    await confirmManagedStackAfterCreate({
+      logicalId,
+      resourceType,
+      physicalId: progressEvent.Identifier,
+      region: () => regionOrUndefined(this.cloudControlClient),
+      warn: (message) => idLog.warn(message),
+      debug: (message) => this.logger.debug(message),
+      sleep: (ms) => this.sleep(ms),
+    });
     this.logger.debug(`Created resource ${logicalId}, physical ID: ${progressEvent.Identifier}`);
 
     // Parse resource properties to extract attributes

@@ -306,6 +306,8 @@ gates:
       - "src/provisioning/cloud-control/delete.ts"
       - "src/provisioning/cloud-control/parent-slot.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
+      - "src/provisioning/cloud-control/managed-stack-settle.ts"
+      - "src/provisioning/cloud-control/wait.ts"
       - "src/provisioning/cloud-control/write-only-delete-parameters/direct-delete-wait.ts"
       - "src/provisioning/esm-role-interface-wait.ts"
       - "src/provisioning/final-snapshot/in-flight-delete.ts"
