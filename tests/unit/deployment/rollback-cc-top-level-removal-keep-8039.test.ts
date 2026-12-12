@@ -31,6 +31,7 @@ import {
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
+import { snapshotWriteOnlyTopLevelKeys } from '../../../src/provisioning/cc-write-only-removals.js';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
@@ -557,6 +558,39 @@ describe('a required property the top-level pre-flight decides is kept like a re
       if (held.keep.includes(property)) wrong.push(`${type} ${property}: kept although restored holds it`);
       const empty = classifyCcRemovals(type, {}, { [property]: [] }, CC_TOP_LEVEL_REMOVALS, [], true);
       if (empty.keep.includes(property)) wrong.push(`${type} ${property}: kept an empty value`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('warns, never drops silently, for a write-only one on a failed op\'s revert', async () => {
+    const writeOnly = decided.filter(([type, property]) =>
+      snapshotWriteOnlyTopLevelKeys(type).has(property)
+    );
+    // 69 on 2026-12-12 (a literal, not read from the gate).
+    expect(writeOnly.length).toBeGreaterThanOrEqual(69);
+    const wrong: string[] = [];
+    for (const [type, property] of writeOnly) {
+      const warns: string[] = [];
+      const read = vi.fn(async () => ({}));
+      const restored = {
+        physicalId: 'p',
+        resourceType: type,
+        properties: {},
+        attributes: {},
+        dependencies: [],
+      } as ResourceState;
+      const out = await keepLiveCcRemovals(
+        { readCurrentState: read } as never,
+        { logicalId: 'R', resourceType: type, revertVia: 'cc-api' },
+        'p',
+        restored,
+        { removedFrom: { [property]: 'v' }, warn: (m) => warns.push(m) }
+      );
+      if (out !== restored) wrong.push(`${type} ${property}: restored changed`);
+      if (read.mock.calls.length !== 0) wrong.push(`${type} ${property}: read back`);
+      if (warns.length !== 1 || !warns[0]!.includes(`AWS may keep the ${property}`)) {
+        wrong.push(`${type} ${property}: ${warns.length} warnings`);
+      }
     }
     expect(wrong).toEqual([]);
   });
