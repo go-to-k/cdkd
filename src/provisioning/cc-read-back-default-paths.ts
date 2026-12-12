@@ -116,6 +116,15 @@ export interface CcReadBackDefault {
  *   domains are accepted beside `SPECIFIED_DOMAINS_ONLY` and
  *   `VERIFIED_DOMAINS_AND_SPECIFIED_DOMAINS`).
  *
+ * - `AWS::Cassandra::Table`: AWS fills `WarmThroughput` from `BillingMode`
+ *   (a provisioned 5/5 table reads back `{ ReadUnitsPerSecond: 5,
+ *   WriteUnitsPerSecond: 5 }`, an on-demand one `{ 12000, 4000 }`). Removing
+ *   `BillingMode` (provisioned -> on-demand) re-sent the provisioned values,
+ *   which Keyspaces refuses ("WarmThroughput ReadUnitsPerSecond cannot be less
+ *   than on-demand default (12000)"), measured twice; CloudFormation's update
+ *   completes (on-demand), go-to-k/cdkd#8078. An undeclared one is removed, and
+ *   AWS recomputes it.
+ *
  * A path joins by measurement, never by reading its schema, with the exact
  * value seen refused: a different value is something the user or AWS chose,
  * and it is sent as before. `CC_READ_BACK_EMPTY_KEYS`
@@ -138,6 +147,7 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
     value: {},
     pruneWhateverLive: true as const,
   })),
+  'AWS::Cassandra::Table': [{ path: ['WarmThroughput'], anyValueWhenUndeclared: true }],
   'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
   'AWS::EC2::Volume': [
     {

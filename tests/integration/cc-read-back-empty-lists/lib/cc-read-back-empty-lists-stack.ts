@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as cassandra from 'aws-cdk-lib/aws-cassandra';
 import * as codepipeline from 'aws-cdk-lib/aws-codepipeline';
 import * as codestarconnections from 'aws-cdk-lib/aws-codestarconnections';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -27,7 +28,15 @@ import type { Construct } from 'constructs';
  * pipelines' first executions fail at the source, which this fixture does not
  * look at.
  *
- * covers: AWS::CodePipeline::Pipeline, AWS::CodeStarConnections::Connection
+ * - `Tbl`, an `AWS::Cassandra::Table` created PROVISIONED 5/5: its read model
+ *   holds the `WarmThroughput` AWS computed from that mode. The update removes
+ *   `BillingMode` (on-demand), which Keyspaces refused while the read-back
+ *   provisioned `WarmThroughput` rode along.
+ *
+ * covers: AWS::Cassandra::Keyspace
+ * covers: AWS::Cassandra::Table
+ * covers: AWS::CodePipeline::Pipeline
+ * covers: AWS::CodeStarConnections::Connection
  */
 export class CcReadBackEmptyListsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -136,6 +145,28 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
         ],
         tags: [{ key: 'cdkd-integ', value: this.stackName }],
       });
+
+    // A Keyspaces table whose read model holds the WarmThroughput AWS
+    // computed from its provisioned BillingMode (5/5). The update removes
+    // BillingMode (on-demand), which Keyspaces refused while the read-back
+    // provisioned WarmThroughput rode along (#8078, measured in #8040).
+    const keyspace = new cassandra.CfnKeyspace(this, 'Ks', {
+      tags: [{ key: 'cdkd-integ', value: this.stackName }],
+    });
+    const table = new cassandra.CfnTable(this, 'Tbl', {
+      keyspaceName: keyspace.ref,
+      partitionKeyColumns: [{ columnName: 'pk', columnType: 'text' }],
+      ...(updated
+        ? {}
+        : {
+            billingMode: {
+              mode: 'PROVISIONED',
+              provisionedThroughput: { readCapacityUnits: 5, writeCapacityUnits: 5 },
+            },
+          }),
+    });
+    table.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    new cdk.CfnOutput(this, 'TableName', { value: table.ref });
 
     const trig = pipeline('Trig1', true);
     const noTrig = pipeline('NoTrig', false);

@@ -286,9 +286,9 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
   const TYPE = 'AWS::Logs::LogGroup';
   const LIVE = { LogGroupName: 'grp', RetentionInDays: 1, Tags: [] };
   let updateOutcomes: Array<'refuse' | 'refuse-name' | 'ok'>;
-  // The first GetResource is throttled (the pre-send read fails), so the
-  // refusal retry is what removes the member.
-  let preReadThrottled: boolean;
+  // The first GetResource is refused (the pre-send read fails; a throttle
+  // would be retried, go-to-k/cdkd#8073), so the refusal retry removes the member.
+  let preReadRefused: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -309,7 +309,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
     clearReadOnlyPropertiesCache();
     clearCreateOnlyPropertiesCache();
     updateOutcomes = [];
-    preReadThrottled = false;
+    preReadRefused = false;
     mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
@@ -328,10 +328,12 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
             },
           });
         case 'GetResourceCommand':
-          if (preReadThrottled) {
-            preReadThrottled = false;
+          if (preReadRefused) {
+            preReadRefused = false;
             return Promise.reject(
-              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+              Object.assign(new Error('not authorized to perform cloudformation:GetResource'), {
+                name: 'AccessDeniedException',
+              })
             );
           }
           return Promise.resolve({
@@ -364,7 +366,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
   });
 
   it('re-sends the patch once with remove /Tags after the refusal, then succeeds', async () => {
-    preReadThrottled = true;
+    preReadRefused = true;
     updateOutcomes = ['refuse'];
     await expect(run()).resolves.toMatchObject({ physicalId: 'grp', wasReplaced: false });
     expect(sentPatches()).toEqual([
@@ -377,7 +379,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
   });
 
   it('fails with the retry\'s refusal when Cloud Control refuses it too', async () => {
-    preReadThrottled = true;
+    preReadRefused = true;
     updateOutcomes = ['refuse', 'refuse-name'];
     await expect(run()).rejects.toThrow('#/Name: expected minLength: 1, actual: 0');
     expect(sentPatches()).toHaveLength(2);
@@ -388,7 +390,7 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
   const TYPE = 'AWS::DSQL::Cluster';
   const ENTRY = { property: 'DeletionProtectionEnabled', offValue: false, onValue: true };
   let refuseFirst: boolean;
-  let preReadThrottled: boolean;
+  let preReadRefused: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -400,7 +402,7 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
   beforeEach(() => {
     vi.clearAllMocks();
     refuseFirst = false;
-    preReadThrottled = false;
+    preReadRefused = false;
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
         case 'UpdateResourceCommand':
@@ -412,10 +414,12 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
         case 'GetResourceRequestStatusCommand':
           return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'c1' } });
         case 'GetResourceCommand':
-          if (preReadThrottled) {
-            preReadThrottled = false;
+          if (preReadRefused) {
+            preReadRefused = false;
             return Promise.reject(
-              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+              Object.assign(new Error('not authorized to perform cloudformation:GetResource'), {
+                name: 'AccessDeniedException',
+              })
             );
           }
           return Promise.resolve({
@@ -443,7 +447,7 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
   });
 
   it('re-sends the flip-off once with remove /Tags after the refusal', async () => {
-    preReadThrottled = true;
+    preReadRefused = true;
     refuseFirst = true;
     await expect(new CloudControlProvider().disableCcProtection('C', 'c1', TYPE, ENTRY)).resolves.toBe(
       true
@@ -458,7 +462,7 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
   });
 
   it('re-sends the re-enable once with remove /Tags after the refusal', async () => {
-    preReadThrottled = true;
+    preReadRefused = true;
     refuseFirst = true;
     await new CloudControlProvider().reEnableCcProtection('C', 'c1', TYPE, ENTRY);
     expect(sentPatches()).toEqual([

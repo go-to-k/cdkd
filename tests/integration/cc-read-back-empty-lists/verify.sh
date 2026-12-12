@@ -16,9 +16,13 @@
 #      (no Triggers), each with `Variables: [{V1: x}]`, over a PENDING
 #      CodeStar connection. Assert both are on the Cloud Control route and
 #      that each read model holds the empty trigger lists (the premise).
+#      Also a Keyspaces table `Tbl` created PROVISIONED 5/5, whose read model
+#      holds the WarmThroughput AWS computed from that mode (the premise).
 #   2. UPDATE (CDKD_TEST_UPDATE=true): only the variable default x -> y.
 #      Assert both pipelines report `y`, keep the trigger (push to main), and
-#      the pipeline names are unchanged.
+#      the pipeline names are unchanged. `Tbl` drops its BillingMode: assert
+#      Keyspaces reports PAY_PER_REQUEST (the read-back WarmThroughput 5/5 was
+#      refused beside it before the fix).
 #   3. drift --revert: set Trig1's default to `z` out of band, run
 #      `cdkd drift --revert`, assert it reports the revert and AWS holds `y`.
 #   4. Destroy. Assert the pipelines, the connection and the state are gone.
@@ -124,6 +128,17 @@ cleanup() {
                   echo "WARN: could not delete pipeline ${arn##*:}" >&2
               fi
               ;;
+            arn:aws:cassandra:*:/keyspace/*/table/*) ;; # goes with its keyspace
+            arn:aws:cassandra:*:/keyspace/*)
+              ks="${arn#*:/keyspace/}"
+              ks="${ks%/}"
+              if [ "${PRE_RUN}" = "1" ]; then
+                LEFT_BEHIND="${LEFT_BEHIND} keyspace:${ks}"
+              else
+                aws keyspaces delete-keyspace --keyspace-name "${ks}" --region "${REGION}" >/dev/null 2>&1 ||
+                  echo "WARN: could not delete keyspace ${ks}" >&2
+              fi
+              ;;
             arn:aws:s3:::*)
               if [ "${PRE_RUN}" = "1" ]; then
                 LEFT_BEHIND="${LEFT_BEHIND} bucket:${arn#arn:aws:s3:::}"
@@ -213,6 +228,18 @@ sys.exit(0 if g.get('PullRequest') == [] and g['Push'][0]['Branches'].get('Exclu
   echo "    ${logical} (${name}) on the Cloud Control route; its read model holds the empty trigger lists"
 done
 
+TABLE_ID="$(read_state "s['resources']['Tbl']['physicalId']")"
+KEYSPACE="${TABLE_ID%%|*}"
+TABLE="${TABLE_ID##*|}"
+[ -n "${KEYSPACE}" ] && [ -n "${TABLE}" ] && [ "${KEYSPACE}" != "${TABLE_ID}" ] ||
+  { echo "FAIL: Tbl physicalId '${TABLE_ID}' is not keyspace|table" >&2; exit 1; }
+warm="$(aws cloudcontrol get-resource --type-name AWS::Cassandra::Table --identifier "${TABLE_ID}" \
+  --region "${REGION}" --query ResourceDescription.Properties --output text |
+  python3 -c "import json, sys; w = json.load(sys.stdin).get('WarmThroughput') or {}; print(w.get('ReadUnitsPerSecond'))")"
+[ "${warm}" = "5" ] ||
+  { echo "FAIL [premise]: Tbl's read model WarmThroughput.ReadUnitsPerSecond is '${warm}', expected 5 (computed from PROVISIONED 5/5)" >&2; exit 1; }
+echo "    Tbl (${TABLE_ID}) PROVISIONED; its read model holds WarmThroughput 5/5"
+
 # --- Phase 2: UPDATE --------------------------------------------------------
 echo "==> Phase 2: update (V1 x -> y)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
@@ -233,6 +260,12 @@ for logical in Trig1 NoTrig; do
     { echo "FAIL: ${logical} trigger push includes ${includes}, expected ['main']" >&2; exit 1; }
   echo "    ${logical} updated in place: V1 = y, trigger kept (push to main)"
 done
+
+mode="$(aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" --region "${REGION}" \
+  --query capacitySpecification.throughputMode --output text)"
+[ "${mode}" = "PAY_PER_REQUEST" ] ||
+  { echo "FAIL [#8078]: Tbl throughputMode is '${mode}' after BillingMode was removed, expected PAY_PER_REQUEST" >&2; exit 1; }
+echo "    Tbl now PAY_PER_REQUEST"
 
 # --- Phase 3: drift --revert ------------------------------------------------
 echo "==> Phase 3: drift --revert of an out-of-band V1 change on Trig1"
@@ -269,6 +302,8 @@ for name in "${NAMES[@]}"; do
   assert_gone "pipeline ${name} still exists after destroy" \
     aws codepipeline get-pipeline --name "${name}" --region "${REGION}"
 done
+assert_gone "table ${TABLE_ID} still exists after destroy" \
+  aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" --region "${REGION}"
 assert_gone "connection ${CONN_ARN} still exists after destroy" \
   aws codestar-connections get-connection --connection-arn "${CONN_ARN}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \

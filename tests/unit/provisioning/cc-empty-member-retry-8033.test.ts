@@ -473,8 +473,8 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
   // What each UpdateResource's request settles as.
   let outcomes: Array<'failed' | 'ok'>;
   let liveReads: number;
-  // The first GetResource (the pre-send read, go-to-k/cdkd#8078) is throttled.
-  let preReadThrottled: boolean;
+  // The first GetResource (the pre-send read, go-to-k/cdkd#8078) is refused.
+  let preReadRefused: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -490,7 +490,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
     clearCreateOnlyPropertiesCache();
     outcomes = [];
     liveReads = 0;
-    preReadThrottled = false;
+    preReadRefused = false;
     let pending: 'failed' | 'ok' = 'ok';
     mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
@@ -517,10 +517,12 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
           });
         case 'GetResourceCommand':
           liveReads++;
-          if (preReadThrottled) {
-            preReadThrottled = false;
+          if (preReadRefused) {
+            preReadRefused = false;
             return Promise.reject(
-              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+              Object.assign(new Error('not authorized to perform cloudformation:GetResource'), {
+                name: 'AccessDeniedException',
+              })
             );
           }
           return Promise.resolve({
@@ -548,7 +550,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
   });
 
   it('re-sends once with the nested remove after the async FAILED refusal', async () => {
-    preReadThrottled = true;
+    preReadRefused = true;
     outcomes = ['failed'];
     await expect(run()).resolves.toMatchObject({ physicalId: 'rule-1', wasReplaced: false });
     expect(sentPatches()).toEqual([[PRIORITY], [PRIORITY, REMOVE_HEADERS]]);
@@ -556,7 +558,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
   });
 
   it('fails with the retry\'s own refusal, without a third send', async () => {
-    preReadThrottled = true;
+    preReadRefused = true;
     outcomes = ['failed', 'failed'];
     await expect(run()).rejects.toThrow("Value '[]' at 'match.httpMatch.headerMatches'");
     expect(sentPatches()).toHaveLength(2);
@@ -632,8 +634,8 @@ describe('--remove-protection flip over an async FAILED refusal (#8033 sibling s
   const BODY =
     "1 validation error detected: Value '[]' at 'tags' failed to satisfy constraint: Member must have length greater than or equal to 1";
   let failFirst: boolean;
-  // The first GetResource (the pre-send read, go-to-k/cdkd#8078) is throttled.
-  let preReadThrottled: boolean;
+  // The first GetResource (the pre-send read, go-to-k/cdkd#8078) is refused.
+  let preReadRefused: boolean;
 
   const commandName = (c: unknown): string => (c as { constructor: { name: string } }).constructor.name;
   const sentPatches = (): JsonPatchOp[][] =>
@@ -645,7 +647,7 @@ describe('--remove-protection flip over an async FAILED refusal (#8033 sibling s
   beforeEach(() => {
     vi.clearAllMocks();
     failFirst = false;
-    preReadThrottled = true;
+    preReadRefused = true;
     let pendingFail = false;
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
@@ -660,10 +662,12 @@ describe('--remove-protection flip over an async FAILED refusal (#8033 sibling s
               : { OperationStatus: 'SUCCESS', Identifier: 'c1' },
           });
         case 'GetResourceCommand':
-          if (preReadThrottled) {
-            preReadThrottled = false;
+          if (preReadRefused) {
+            preReadRefused = false;
             return Promise.reject(
-              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+              Object.assign(new Error('not authorized to perform cloudformation:GetResource'), {
+                name: 'AccessDeniedException',
+              })
             );
           }
           return Promise.resolve({
