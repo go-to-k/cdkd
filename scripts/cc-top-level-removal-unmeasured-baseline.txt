@@ -997,7 +997,7 @@ AWS::SMSVOICE::Registration Tags
 AWS::SMSVOICE::RegistrationAttachment Tags
 AWS::SMSVOICE::SenderId DeletionProtectionEnabled Tags
 AWS::SMSVOICE::VerifiedDestinationNumber Tags
-AWS::SSM::Association Name ScheduleExpression
+AWS::SSM::Association ScheduleExpression
 AWS::SSM::CloudConnector Description Tags
 AWS::SSM::DefaultHostManagementConfiguration CustomerManagedRoleArn
 AWS::SSM::MaintenanceWindowTask MaxConcurrency MaxErrors

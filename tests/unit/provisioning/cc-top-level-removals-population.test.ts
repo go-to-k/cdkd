@@ -37,7 +37,10 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-
 import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from '../../../src/provisioning/cc-top-level-removals-batch-3.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
-import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
+import {
+  TOP_LEVEL_PROPERTIES,
+  TOP_LEVEL_REQUIRED,
+} from '../../../src/provisioning/top-level-required.generated.js';
 import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
 import { topLevelRequiredBlockingReasons } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
@@ -322,6 +325,26 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       }
     }
     expect(wrong).toEqual([]);
+  });
+
+  it('flags schemaRequired on exactly the kept-cfn-parity rows of a schema-required property (#8169)', () => {
+    // Cloud Control's model validation rejects a `remove` of a schema-required
+    // key, so a KEPT row on one is only reachable when the update leaves the
+    // key out of its patch, and a RESET row on one cannot exist: a measured
+    // reset would contradict the rejection.
+    const flagged: string[] = [];
+    for (const { type, property, measurement } of rows) {
+      const label = `${type} ${property}`;
+      const required = TOP_LEVEL_REQUIRED.get(type)?.includes(property) === true;
+      if (measurement.schemaRequired === true) flagged.push(label);
+      if (measurement.verdict === 'kept-cfn-parity') {
+        expect(measurement.schemaRequired === true, label).toBe(required);
+      } else {
+        expect(measurement.schemaRequired, label).toBeUndefined();
+        expect(measurement.verdict === 'reset' && required, label).toBe(false);
+      }
+    }
+    expect(flagged).toContain('AWS::SSM::Association Name');
   });
 
   it('keeps the baseline sorted and rendered byte for byte', () => {

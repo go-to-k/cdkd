@@ -766,6 +766,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       DocumentVersion: RESET,
       MaxConcurrency: KEPT,
       MaxErrors: KEPT,
+      // Schema-required: CloudFormation's change set passes, execution warns
+      // "required key [Name] not found" and the handler's UpdateAssociation
+      // omits `name` (CloudTrail), so SSM keeps the document; a Cloud Control
+      // `remove /Name` fails model validation. Re-measured in #8169.
+      Name: {
+        measuredOn: '2026-12-12',
+        evidence: '#8169',
+        verdict: 'kept-cfn-parity',
+        schemaRequired: true,
+      },
       OutputLocation: RESET,
       ScheduleOffset: KEPT,
       SyncCompliance: RESET,

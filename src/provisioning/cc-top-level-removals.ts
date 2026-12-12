@@ -18,6 +18,14 @@
  *
  * - `reset`: AWS cleared or defaulted the property; the plain `remove` is right.
  * - `kept-cfn-parity`: AWS keeps the old value, and CloudFormation keeps it too.
+ *   A row flagged `schemaRequired` is a property the registry schema lists
+ *   as required (go-to-k/cdkd#8169): Cloud Control's model validation rejects
+ *   its `remove`, while CloudFormation only warns and its handler sends the
+ *   update without the key, which the API reads as "leave unchanged". The
+ *   Cloud Control update leaves such a key out of BOTH sides of the patch
+ *   ({@link ccKeptRequiredKeysToOmit}), so no op names it and the handler
+ *   keeps the value from its read model, as CloudFormation does. The record
+ *   follows the template, as for every other `kept-cfn-parity` row.
  * - `refuse-cfn-fails`: AWS cannot apply the removal and CloudFormation fails
  *   the update. cdkd refuses it before any AWS call of the deploy
  *   ({@link findCcTopLevelRemovalRefusals}), naming the cause and the next
@@ -80,6 +88,13 @@ export interface CcRemovalMeasurement {
    * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
    */
   readonly onlyWhileUndeclared?: readonly string[];
+  /**
+   * For `kept-cfn-parity`: the property is schema-required and the top-level
+   * required pre-flight does not enforce it, so Cloud Control would reject a
+   * `remove` that CloudFormation's handler applies as "keep" (go-to-k/cdkd#8169).
+   * {@link ccKeptRequiredKeysToOmit} names it for the update to leave out.
+   */
+  readonly schemaRequired?: true;
 }
 
 /** The live A/Bs of go-to-k/cdkd#8040's first batch. */
@@ -674,6 +689,41 @@ export function measuredTable(
     table.set(type, rows);
   }
   return table;
+}
+
+/**
+ * The top-level keys a Cloud Control update leaves out of BOTH sides of its
+ * patch for `resourceType` (go-to-k/cdkd#8169): each `kept-cfn-parity` row
+ * flagged `schemaRequired` whose property the desired bag does not declare
+ * (absent or `null`, as the patch's null strip reads it) while the previous
+ * bag holds a value. CloudFormation's handler sends such an update without
+ * the key and AWS keeps the value; a Cloud Control `remove` of it fails
+ * model validation instead. A desired value is a change and is sent as one;
+ * a previous side holding nothing has nothing to remove. Sorted; empty for a
+ * type with no such row.
+ */
+export function ccKeptRequiredKeysToOmit(
+  resourceType: string,
+  desired: Readonly<Record<string, unknown>> | undefined,
+  previous: Readonly<Record<string, unknown>> | undefined,
+  table: ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>> = CC_TOP_LEVEL_REMOVALS
+): ReadonlySet<string> {
+  const measured = table.get(resourceType);
+  if (measured === undefined || previous === undefined) return new Set();
+  const held = (bag: Readonly<Record<string, unknown>> | undefined, key: string): boolean =>
+    bag !== undefined && Object.hasOwn(bag, key) && bag[key] !== undefined && bag[key] !== null;
+  return new Set(
+    Object.entries(measured)
+      .filter(
+        ([property, measurement]) =>
+          measurement.verdict === 'kept-cfn-parity' &&
+          measurement.schemaRequired === true &&
+          !held(desired, property) &&
+          held(previous, property)
+      )
+      .map(([property]) => property)
+      .sort()
+  );
 }
 
 /** One removal refused before any AWS call. */
