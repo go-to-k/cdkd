@@ -559,7 +559,7 @@ export async function updateInIdLogScope(
     // The type-specific steps around the send (#8080/#8138 Classic ELB, #7121's
     // Lake Formation event standing in for it; see the helper). A reimport that
     // left Cloud Control nothing to apply skips the send; the tail still runs.
-    const sent: string[] = []; // go-to-k/cdkd#8171: the last patch's written keys.
+    const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
     const progressEvent = await runUpdateSteps(
       this,
       {
