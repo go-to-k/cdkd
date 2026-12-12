@@ -4,7 +4,11 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import {
+  buildClosedObjectsSnapshot,
+  buildNestedRequiredSnapshot,
+  buildTopLevelPropertiesSnapshot,
   buildTopLevelRequiredSnapshot,
+  extractNestedRequiredOrNull,
   extractTopLevelRequiredPaths,
 } from '../../../scripts/refresh-registry-create-only-paths.ts';
 
@@ -46,5 +50,39 @@ describe('buildTopLevelRequiredSnapshot', () => {
     expect(() => buildTopLevelRequiredSnapshot(new Map([['a', schema('AWS::A::B', ['A'])]]))).toThrow(
       /truncated/
     );
+  });
+});
+
+describe('the #8099 captures (top-level properties, nested required, closed objects)', () => {
+  const rich = (typeName: string, extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      typeName,
+      properties: { B: {}, A: { $ref: '#/definitions/S' } },
+      definitions: {
+        S: { type: 'object', properties: { M: {}, N: {} }, required: ['N'], additionalProperties: false },
+      },
+      ...extra,
+    });
+  const bundle = (): Map<string, string> => {
+    const entries = new Map<string, string>();
+    for (let i = 0; i < 1500; i++) entries.set(`t${i}`, rich(`AWS::T::N${i}`));
+    return entries;
+  };
+
+  it('captures every type with its property names, nested required lists and closed objects', () => {
+    const fallbacks = [['us-west-2', new Map([['w', rich('AWS::West::Only')]])]] as const;
+    expect(buildTopLevelPropertiesSnapshot(bundle(), fallbacks).types['AWS::West::Only']).toEqual([['A'], ['B']]);
+    expect(buildNestedRequiredSnapshot(bundle(), fallbacks).types['AWS::T::N0']).toEqual({ A: ['N'] });
+    expect(buildClosedObjectsSnapshot(bundle(), fallbacks).types['AWS::T::N0']).toEqual({ A: ['M', 'N'] });
+    expect(() => buildClosedObjectsSnapshot(new Map([['a', rich('AWS::A::B')]]))).toThrow(/truncated/);
+  });
+
+  it('records null, never a throw, for a schema the nested walk refuses to model', () => {
+    const conditional = JSON.stringify({
+      typeName: 'AWS::C::D',
+      properties: { A: { type: 'object', properties: {}, dependencies: { X: { required: ['Y'] } } } },
+    });
+    expect(extractNestedRequiredOrNull(conditional)).toBeNull();
+    expect(extractNestedRequiredOrNull(rich('AWS::X::Y'))).toEqual({ A: ['N'] });
   });
 });

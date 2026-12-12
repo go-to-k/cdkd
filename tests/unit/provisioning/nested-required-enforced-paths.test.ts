@@ -25,8 +25,10 @@ import {
   CFN_ENFORCED_TYPES,
   enforcedNestedRequired,
   findNestedRequiredViolations,
+  refusedNestedRequired,
 } from '../../../src/provisioning/nested-required.js';
 import {
+  CFN_REFUSED_NESTED_REQUIRED,
   NESTED_REQUIRED,
   NESTED_REQUIRED_IN_COMBINATORS,
   NESTED_REQUIRED_IN_ORPHANS,
@@ -349,6 +351,7 @@ describe('combinator and orphan paths: refused only where measured (#7953)', () 
     const wrong: string[] = [];
     const types = new Set([
       ...NESTED_REQUIRED.keys(),
+      ...CFN_REFUSED_NESTED_REQUIRED.keys(),
       ...NESTED_REQUIRED_IN_COMBINATORS.keys(),
       ...NESTED_REQUIRED_IN_ORPHANS.keys(),
     ]);
@@ -359,6 +362,11 @@ describe('combinator and orphan paths: refused only where measured (#7953)', () 
         if (CFN_ENFORCED_TYPES.has(type) || CFN_ENFORCED_PATHS.get(type)?.has(path)) {
           expected.set(path, required);
         }
+      }
+      // The registry-wide change-set measurement (#8099) adds the members it
+      // refused, at a path the hand lists leave unchecked.
+      for (const [path, refused] of refusedNestedRequired(type) ?? []) {
+        if (!expected.has(path)) expected.set(path, refused);
       }
       for (const [path, required] of NESTED_REQUIRED_IN_COMBINATORS.get(type) ?? []) {
         if (CFN_ENFORCED_COMBINATOR_PATHS.get(type)?.has(path)) expected.set(path, required);
@@ -440,17 +448,26 @@ describe('population: every path of every table type', () => {
 
   it('refuses an empty block exactly when its type or path is measured enforced', () => {
     const wrong: string[] = [];
-    const counts = { wholeType: 0, listedPath: 0, unchecked: 0 };
+    const counts = { wholeType: 0, listedPath: 0, changeSetMeasured: 0, unchecked: 0 };
     for (const [type, table] of NESTED_REQUIRED) {
-      for (const [path, required] of table) {
+      for (const [path, schemaRequired] of table) {
         const hit = findNestedRequiredViolations(type, emptyBlockAt(path)).find(
           (v) => v.path === path
         );
+        // The registry-wide change-set measurement (#8099) gates the members it
+        // refused at a path the hand lists leave unchecked.
+        const refused = refusedNestedRequired(type)?.get(path);
         const enforced = CFN_ENFORCED_TYPES.has(type)
           ? (counts.wholeType++, true)
           : CFN_ENFORCED_PATHS.get(type)?.has(path)
             ? (counts.listedPath++, true)
-            : (counts.unchecked++, false);
+            : refused
+              ? (counts.changeSetMeasured++, true)
+              : (counts.unchecked++, false);
+        const required =
+          CFN_ENFORCED_TYPES.has(type) || CFN_ENFORCED_PATHS.get(type)?.has(path)
+            ? schemaRequired
+            : (refused ?? schemaRequired);
         if (enforced && hit?.missing.join() !== required.join()) {
           wrong.push(`${type} ${path}: not refused`);
         }
@@ -465,6 +482,7 @@ describe('population: every path of every table type', () => {
     expect(counts.listedPath).toBe(67);
     expect(counts.wholeType).toBeGreaterThanOrEqual(400);
     expect(counts.unchecked).toBeGreaterThan(0);
+    expect(counts.changeSetMeasured).toBeGreaterThan(0);
   });
 });
 
