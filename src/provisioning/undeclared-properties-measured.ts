@@ -48,6 +48,11 @@
  *   reference, as without the key. With real references they deploy: see
  *   {@link CFN_IGNORED_UNDECLARED_TYPES}.
  *
+ * Every registry type, these included, was measured again by #8099 (one
+ * CREATE change set per type, never executed): the types it refused are the
+ * generated `CFN_REFUSED_UNDECLARED_TYPES` (`top-level-required.generated.ts`),
+ * which the pre-flight reads beside this list.
+ *
  * cfn-verdict: undeclared-top-level-types (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
@@ -286,8 +291,11 @@ export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
  * ({@link CFN_ACCEPTED_UNDECLARED}).
  *
  * Measured NOT enforced ({@link CFN_IGNORED_NESTED_UNDECLARED_TYPES}), so
- * never checked. A type with no closed nested object, or not listed here, is
- * not checked until measured.
+ * never checked. A type with no closed nested object is never checked. Every
+ * other registry type's closed objects were measured by #8099 (an undeclared
+ * member at every closed path, CREATE change sets never executed): the paths
+ * it refused are the generated `CFN_REFUSED_CLOSED_OBJECT_MEMBERS`
+ * (`closed-object-members.generated.ts`), read beside this list.
  *
  * cfn-verdict: undeclared-nested-types (dated in scripts/cfn-verdicts.ts, #8006)
  */

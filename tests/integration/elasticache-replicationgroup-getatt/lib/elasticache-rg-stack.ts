@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
@@ -45,10 +46,22 @@ export class ElastiCacheRgStack extends cdk.Stack {
       subnetIds: vpc.isolatedSubnets.map((s) => s.subnetId),
     });
 
+    // go-to-k/cdkd#8116: the group carries an AuthToken (from a generated
+    // secret, through a dynamic reference) so verify.sh can remove it:
+    // CloudFormation replaces the group on that removal and fails it on a
+    // named group, so cdkd must plan a (stateful, named) replacement too.
+    const authToken = new secretsmanager.Secret(this, 'AuthToken', {
+      secretName: 'cdkd-integ/elasticache-rg/auth-token',
+      generateSecretString: { excludePunctuation: true, passwordLength: 32 },
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
     // L1 CfnReplicationGroup (cluster-mode disabled): a single primary node, no
     // replicas, to keep deploy fast + cheap. ReplicationGroup has no core L2.
     const rg = new elasticache.CfnReplicationGroup(this, 'Redis', {
       replicationGroupDescription: 'cdkd elasticache-rg getatt fixture',
+      // Named (#8116): CloudFormation refuses to replace a custom-named group.
+      replicationGroupId: 'cdkd-integ-ecrg-getatt',
       engine: 'redis',
       cacheNodeType: 'cache.t3.micro',
       numCacheClusters: 1,
@@ -57,6 +70,11 @@ export class ElastiCacheRgStack extends cdk.Stack {
       // CloudFormation replaces on. The type is stateful, so the deploy must
       // refuse it before any call without --force-stateful-recreation.
       ...(process.env.CDKD_TEST_RESHARD === 'true' && { numNodeGroups: 1 }),
+      transitEncryptionEnabled: true,
+      // go-to-k/cdkd#8116: CDKD_TEST_DROP_AUTH_TOKEN=true removes AuthToken.
+      ...(process.env.CDKD_TEST_DROP_AUTH_TOKEN !== 'true' && {
+        authToken: authToken.secretValue.unsafeUnwrap(),
+      }),
       cacheSubnetGroupName: subnetGroup.ref,
       securityGroupIds: [sg.securityGroupId],
     });

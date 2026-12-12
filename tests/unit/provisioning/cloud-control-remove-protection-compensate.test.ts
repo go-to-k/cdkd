@@ -208,13 +208,16 @@ describe('Cloud Control registry types: --remove-protection compensation (issue 
     expect(thrown).toBeInstanceOf(Error);
     expect((thrown as Error).message).toContain(TERMINAL_MSG);
     expect((thrown as Error).message).not.toMatch(/re-enable/i);
-    // Read, flip (waited), delete (waited), then the re-enable (waited).
+    // Read, flip (waited), delete (waited), then the re-enable (waited);
+    // each flip reads the model first (go-to-k/cdkd#8078's pre-send pass).
     expect(names()).toEqual([
+      'GetResourceCommand',
       'GetResourceCommand',
       'UpdateResourceCommand',
       'GetResourceRequestStatusCommand',
       'DeleteResourceCommand',
       'GetResourceRequestStatusCommand',
+      'GetResourceCommand',
       'UpdateResourceCommand',
       'GetResourceRequestStatusCommand',
     ]);

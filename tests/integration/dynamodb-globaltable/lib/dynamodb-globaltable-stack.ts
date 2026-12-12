@@ -482,9 +482,10 @@ export class DynamoDBGlobalTableStack extends cdk.Stack {
 
     // Issue #1511: a DECLARED provisioned-capacity member that does not
     // resolve to a number makes the derivation fall through to cdkd's 5/5
-    // default — a table the template explicitly sized deploys at 5/5. The
-    // provider now warns instead of doing that silently, and this table is
-    // what proves it against REAL AWS rather than only in unit tests.
+    // default — a table the template explicitly sized deploys at 5/5. Since
+    // #7897 the resolved string is refused at CREATE instead, as CloudFormation
+    // refuses a non-integer string on an integer property, and this table is
+    // what proves that against REAL AWS (step 13f, issue #8133).
     //
     // A dedicated L1, gated behind the mode, rather than a tweak to a table
     // above, for two reasons. `TableV2` cannot express the shape at all (it
@@ -495,6 +496,7 @@ export class DynamoDBGlobalTableStack extends cdk.Stack {
     // target, so breaking one would break `RegisterScalableTarget` and test
     // something else entirely; this table declares NO auto-scaling, so the
     // only thing under test is the capacity derivation.
+    // allow-mode-gated-drop: its CREATE is refused before any AWS call (#7897, issue #8133), so no record exists for a later deploy to delete.
     if (updateMode.includes('unresolvable-capacity')) {
       // The value has to survive SYNTH and only fail to resolve at DEPLOY
       // time, which rules out the obvious `''` / `{}`: aws-cdk-lib's
@@ -528,9 +530,8 @@ export class DynamoDBGlobalTableStack extends cdk.Stack {
             },
           ],
           // Write stays VALID: a provisioned GlobalTable must have some write
-          // capacity, and keeping it resolvable is what makes the assertion
-          // discriminating — read lands on cdkd's 5 default, write on the
-          // template's 1.
+          // capacity, and keeping it resolvable is what makes the refusal
+          // name the read member alone.
           writeProvisionedThroughputSettings: {
             writeCapacityAutoScalingSettings: {
               minCapacity: 1,

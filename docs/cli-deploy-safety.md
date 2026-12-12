@@ -220,6 +220,14 @@ intend a replacement, or pass `--force-stateful-recreation` and lose the data.
 Declaring [`UpdateReplacePolicy: Retain`](#under-updatereplacepolicy-retain)
 on the resource is the third way: cdkd then keeps the old resource.
 
+If the template declares the resource's physical name (`TableName`,
+`DBInstanceIdentifier`, `ReplicationGroupId`, ...) and this deploy keeps it,
+the message says that `--force-stateful-recreation` alone cannot replace it.
+cdkd creates the replacement before deleting the old resource, so the new
+resource would ask for the name the old one still holds, and the create would
+collide. CloudFormation refuses to replace a custom-named resource for the same
+reason. Change or remove the name in the same deploy, then pass the flag.
+
 Three exemptions apply to this trigger specifically:
 
 | Case | Guarded? |
