@@ -76,6 +76,29 @@ describe('DcrConfiguration drift (PR #6630)', () => {
   });
 });
 
+describe('AcrConfiguration drift (PR #8109)', () => {
+  const DEFAULTS = {
+    Level1: { AcrValue: 'urn:cognito:loa:1' },
+    Level2: { AcrValue: 'urn:cognito:loa:2' },
+    Level3: { AcrValue: 'urn:cognito:loa:3' },
+    Level4: { AcrValue: 'urn:cognito:loa:4' },
+  };
+
+  it('an observed baseline written before cdkd read it reports nothing on upgrade', () => {
+    expect(
+      calculateResourceDrift({ UserPoolName: 'p' }, { UserPoolName: 'p', AcrConfiguration: DEFAULTS })
+    ).toEqual([]);
+  });
+
+  it('a console rename of a level is drift', () => {
+    const changes = calculateResourceDrift(
+      { AcrConfiguration: DEFAULTS },
+      { AcrConfiguration: { ...DEFAULTS, Level2: { AcrValue: 'urn:example:l2' } } }
+    );
+    expect(changes.map((c) => c.path)).toEqual(['AcrConfiguration.Level2.AcrValue']);
+  });
+});
+
 describe('CognitoUserPoolProvider.readCurrentState', () => {
   let provider: CognitoUserPoolProvider;
 
@@ -237,6 +260,36 @@ describe('CognitoUserPoolProvider.readCurrentState', () => {
     )) as Record<string, unknown>;
 
     expect(result['EnabledMfas']).toEqual([]);
+  });
+
+  // PR #8109: DescribeUserPool reports all four levels, defaults merged in,
+  // on every pool (measured); emitted as read, absent when AWS omits it.
+  it('reads AcrConfiguration back as DescribeUserPool reports it, and omits it when absent', async () => {
+    const acr = {
+      Level1: { AcrValue: 'urn:example:l1' },
+      Level2: { AcrValue: 'urn:cognito:loa:2' },
+      Level3: { AcrValue: 'urn:cognito:loa:3' },
+      Level4: { AcrValue: 'urn:cognito:loa:4' },
+    };
+    mockSend.mockResolvedValueOnce({
+      UserPool: { Id: 'us-east-1_abcd', Name: 'my-pool', AcrConfiguration: acr },
+    });
+    mockSend.mockResolvedValueOnce({});
+    const withAcr = (await provider.readCurrentState(
+      'us-east-1_abcd',
+      'PoolLogical',
+      'AWS::Cognito::UserPool'
+    )) as Record<string, unknown>;
+    expect(withAcr['AcrConfiguration']).toEqual(acr);
+
+    mockSend.mockResolvedValueOnce({ UserPool: { Id: 'us-east-1_abcd', Name: 'my-pool' } });
+    mockSend.mockResolvedValueOnce({});
+    const without = (await provider.readCurrentState(
+      'us-east-1_abcd',
+      'PoolLogical',
+      'AWS::Cognito::UserPool'
+    )) as Record<string, unknown>;
+    expect('AcrConfiguration' in without).toBe(false);
   });
 
   it('skips MFA-derived keys (still returns Describe fields) when GetUserPoolMfaConfig answers not-found', async () => {

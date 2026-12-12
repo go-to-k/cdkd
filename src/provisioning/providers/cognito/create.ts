@@ -40,6 +40,7 @@ import {
   userPoolsCreatedByThisProcess,
   MAX_USER_POOL_LIST_PAGES,
   MAX_REPORTED_ORPHAN_POOLS,
+  customAcrLevels,
 } from './shared.js';
 import {
   createMaskedLogSinks,
@@ -367,6 +368,10 @@ export async function create(
     if (properties['DcrConfiguration']) {
       createParams.DcrConfiguration = properties['DcrConfiguration'] as DcrConfigurationType;
     }
+    // Only the CUSTOM level names: an unnamed level gets its default, and a
+    // `LITE` pool refuses even the default names (`customAcrLevels`).
+    const acr = customAcrLevels(properties['AcrConfiguration']);
+    if (acr) createParams.AcrConfiguration = acr;
 
     // Issue #2080: when an earlier attempt at this create ended ambiguous,
     // name the pool it may have made BEFORE a second CreateUserPool is sent.

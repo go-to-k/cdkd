@@ -232,6 +232,11 @@ export async function readCurrentState(
   // AWS reads an empty block as registration turned ON, so a revert sending
   // one back would enable it (`dcrConfigurationUpdate` in update.ts).
   if (pool.DcrConfiguration) result['DcrConfiguration'] = pool.DcrConfiguration;
+  // Reported on every pool, LITE included, as all four levels with the
+  // default names (`urn:cognito:loa:<n>`) merged in (measured 2026-12-12, PR
+  // #8109). Emitted as read: `create()` / `update()` send only the custom
+  // levels (`customAcrLevels`), so a revert of this shape lands on any tier.
+  if (pool.AcrConfiguration) result['AcrConfiguration'] = pool.AcrConfiguration;
 
   // EnabledMfas / email-OTP message+subject / WebAuthn config live on the
   // separate GetUserPoolMfaConfig API, not DescribeUserPool. Fetch them and

@@ -128,7 +128,10 @@ export async function waitForAutoScalingPolicySettled(
             { code: status.StateChangeReason?.Code, message: status.StateChangeReason?.Message },
             ''
           );
-          if (!reason.redacted) throw scalingPolicyFailure(head);
+          // Unredacted, `summary` is a code with no message (go-to-k/cdkd#8094), or ''.
+          if (!reason.redacted) {
+            throw scalingPolicyFailure(reason.summary === '' ? head : `${head}. ${reason.summary}`);
+          }
           this.logger.debug(m(`${head}: ${reason.detail}`));
           const cause = new Error(reason.detail);
           throw markRedactedCause(scalingPolicyFailure(`${head}. ${reason.summary}`, cause));

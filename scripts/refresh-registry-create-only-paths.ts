@@ -19,6 +19,13 @@
  * `tests/fixtures/cfn-registry-read-only-paths.json` (go-to-k/cdkd#8009),
  * through the live read-only resolver's parse (`extractReadOnlyPropertyPaths`).
  * One run writes both, so the two captures always hold the same type set.
+ *
+ * The same run writes every type's top-level `required` list to
+ * `tests/fixtures/cfn-registry-top-level-required.json` (go-to-k/cdkd#8082),
+ * through the fixture capture's parse (`extractDefinitionRequired`), each
+ * property as a one-segment path: `scripts/gen-top-level-required.ts` reads
+ * it so the top-level required pre-flight covers the whole population, not
+ * only the types with a schema fixture.
  */
 
 import { renameSync, writeFileSync } from 'node:fs';
@@ -27,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 import {
   downloadSchemaBundle,
   extractCreateOnlyPropertyPaths,
+  extractDefinitionRequired,
   extractReadOnlyPropertyPaths,
   readSchemaBundle,
 } from './refresh-cfn-schemas.mjs';
@@ -36,6 +44,10 @@ export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-crea
 export const READ_ONLY_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-read-only-paths.json'
+);
+export const TOP_LEVEL_REQUIRED_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-top-level-required.json'
 );
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
@@ -89,6 +101,30 @@ export function buildReadOnlySnapshot(
     'The source of scripts/gen-property-coverage.ts\'s read-only snapshot, the answer of a',
     'failed DescribeType lookup in getReadOnlyPropertyPaths (go-to-k/cdkd#8009).',
     'Refresh: `vp run gen:cfn-registry-create-only-paths` (network), which writes both captures.',
+  ]);
+}
+
+/** A schema's top-level `required` list, one one-segment path per property, sorted. */
+export function extractTopLevelRequiredPaths(schemaJson: string): string[][] {
+  const top = (extractDefinitionRequired(schemaJson) as Record<string, string[]>)['#top'] ?? [];
+  return top.map((property) => [property]);
+}
+
+/**
+ * The top-level `required` twin of {@link buildSnapshot} (go-to-k/cdkd#8082):
+ * the same bundles, read the same way, so its type set is the create-only
+ * capture's. A type whose schema lists nothing holds `[]`.
+ */
+export function buildTopLevelRequiredSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCreateOnlySnapshot {
+  return buildCapture(entries, fallbacks, extractTopLevelRequiredPaths, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with its top-level required properties,`,
+    'each a one-segment path. The source of TOP_LEVEL_REQUIRED (scripts/gen-top-level-required.ts,',
+    'go-to-k/cdkd#8082). Refresh: `vp run gen:cfn-registry-create-only-paths` (network), which',
+    'writes this capture beside the create-only and read-only ones.',
   ]);
 }
 
@@ -150,12 +186,14 @@ async function main(): Promise<void> {
   for (const region of FALLBACK_REGIONS) {
     fallbacks.push([region, readSchemaBundle(await downloadSchemaBundle(bundleUrl(region)))]);
   }
-  // Both built before either is written, so a failure leaves neither updated.
+  // All built before any is written, so a failure leaves none updated.
   const snapshot = buildSnapshot(entries, fallbacks);
   const readOnly = buildReadOnlySnapshot(entries, fallbacks);
+  const required = buildTopLevelRequiredSnapshot(entries, fallbacks);
   for (const [path, capture] of [
     [SNAPSHOT_PATH, snapshot],
     [READ_ONLY_SNAPSHOT_PATH, readOnly],
+    [TOP_LEVEL_REQUIRED_SNAPSHOT_PATH, required],
   ] as const) {
     const tmp = `${path}.tmp`;
     writeFileSync(tmp, serializeSnapshot(capture));
@@ -163,7 +201,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only and read-only captures)\n`
+      `(create-only, read-only and top-level required captures)\n`
   );
 }
 

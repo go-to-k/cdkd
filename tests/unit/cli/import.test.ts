@@ -1161,6 +1161,8 @@ describe('cdkd import', () => {
           Type: 'AWS::Cognito::UserPoolIdentityProvider',
           Properties: {
             ProviderName: 'oidc',
+            ProviderType: 'OIDC',
+            UserPoolId: 'us-east-1_pool',
             ProviderDetails: { client_id: 'public-id', client_secret: secretExpr },
           },
           Metadata: { 'aws:cdk:path': 'S/Idp' },
@@ -1223,6 +1225,8 @@ describe('cdkd import', () => {
           Type: 'AWS::Cognito::UserPoolIdentityProvider',
           Properties: {
             ProviderName: 'oidc',
+            ProviderType: 'OIDC',
+            UserPoolId: 'us-east-1_pool',
             ProviderDetails: { plain: exprPlain, staged: exprStaged },
           },
           Metadata: { 'aws:cdk:path': 'S/Idp' },
@@ -2499,7 +2503,7 @@ describe('cdkd import', () => {
         childTemplatePath,
         JSON.stringify({
           Resources: {
-            Target: { Type: 'AWS::ApplicationAutoScaling::ScalableTarget', Properties: {} },
+            Target: { Type: 'AWS::ApplicationAutoScaling::ScalableTarget', Properties: { MaxCapacity: 1, MinCapacity: 0, ResourceId: 'table/t', ScalableDimension: 'dynamodb:table:WriteCapacityUnits', ServiceNamespace: 'dynamodb' } },
             Bucket: { Type: 'AWS::S3::Bucket', Properties: {} },
           },
         })
@@ -2560,7 +2564,7 @@ describe('cdkd import', () => {
     const tmpl = template({
       Target: {
         Type: 'AWS::ApplicationAutoScaling::ScalableTarget',
-        Properties: {},
+        Properties: { MaxCapacity: 1, MinCapacity: 0, ResourceId: 'table/t', ScalableDimension: 'dynamodb:table:WriteCapacityUnits', ServiceNamespace: 'dynamodb' },
         Metadata: { 'aws:cdk:path': 'S/Target' },
       },
       MyBucket: { Type: 'AWS::S3::Bucket', Properties: {}, Metadata: { 'aws:cdk:path': 'S/MyBucket' } },
@@ -3049,7 +3053,7 @@ describe('cdkd import', () => {
       MyBucket: { Type: 'AWS::S3::Bucket', Properties: {}, Metadata: { 'aws:cdk:path': 'S/MyBucket' } },
       Target: {
         Type: 'AWS::ApplicationAutoScaling::ScalableTarget',
-        Properties: {},
+        Properties: { MaxCapacity: 1, MinCapacity: 0, ResourceId: 'table/t', ScalableDimension: 'dynamodb:table:WriteCapacityUnits', ServiceNamespace: 'dynamodb' },
         Metadata: { 'aws:cdk:path': 'S/Target' },
       },
     });
@@ -3231,6 +3235,8 @@ describe('cdkd import', () => {
           Type: 'AWS::Cognito::UserPoolIdentityProvider',
           Properties: {
             ProviderName: 'oidc',
+            ProviderType: 'OIDC',
+            UserPoolId: 'us-east-1_pool',
             ProviderDetails: { client_id: 'public-id', client_secret: SECRET_EXPR },
           },
           Metadata: { 'aws:cdk:path': 'S/Idp' },
@@ -3322,6 +3328,8 @@ describe('cdkd import', () => {
                 Type: 'AWS::Cognito::UserPoolIdentityProvider',
                 Properties: {
                   ProviderName: 'oidc',
+                  ProviderType: 'OIDC',
+                  UserPoolId: 'us-east-1_pool',
                   ProviderDetails: { client_id: 'public-id', client_secret: SECRET_EXPR },
                 },
               },
@@ -3411,6 +3419,8 @@ describe('cdkd import', () => {
           Type: 'AWS::Cognito::UserPoolIdentityProvider',
           Properties: {
             ProviderName: 'oidc',
+            ProviderType: 'OIDC',
+            UserPoolId: 'us-east-1_pool',
             ProviderDetails: { connection: mixedExpr },
           },
           Metadata: { 'aws:cdk:path': 'S/Idp' },
@@ -3478,6 +3488,8 @@ describe('cdkd import', () => {
           Type: 'AWS::Cognito::UserPoolIdentityProvider',
           Properties: {
             ProviderName: 'oidc',
+            ProviderType: 'OIDC',
+            UserPoolId: 'us-east-1_pool',
             ProviderDetails: { client_secret: joinedSecret },
           },
           Metadata: { 'aws:cdk:path': 'S/Idp' },
@@ -3557,6 +3569,8 @@ describe('cdkd import', () => {
             Type: 'AWS::Cognito::UserPoolIdentityProvider',
             Properties: {
               ProviderName: 'oidc',
+              ProviderType: 'OIDC',
+              UserPoolId: 'us-east-1_pool',
               ProviderDetails: {
                 'Fn::If': [
                   'IsProd',
@@ -3634,6 +3648,8 @@ describe('cdkd import', () => {
                 Type: 'AWS::Cognito::UserPoolIdentityProvider',
                 Properties: {
                   ProviderName: 'oidc',
+                  ProviderType: 'OIDC',
+                  UserPoolId: 'us-east-1_pool',
                   ProviderDetails: { client_secret: joinedSecret },
                 },
               },
@@ -7508,7 +7524,7 @@ describe('cdkd import', () => {
         const childTemplatePath = join(dir, 'Child.nested.template.json');
         writeFileSync(
           childTemplatePath,
-          JSON.stringify({ Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: {} } } })
+          JSON.stringify({ Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: { Content: {} } } } })
         );
         const tmpl = template({
           Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } },
@@ -7557,7 +7573,7 @@ describe('cdkd import', () => {
         mockReadDeployedTemplate.mockResolvedValue({
           Resources: {
             MyBucket: { Type: 'AWS::S3::Bucket' },
-            OldDoc: { Type: 'AWS::SSM::Document', Properties: {} },
+            OldDoc: { Type: 'AWS::SSM::Document', Properties: { Content: {} } },
           },
         });
         mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: true });
@@ -7570,7 +7586,7 @@ describe('cdkd import', () => {
 
       it("re-imports a dependent with the replaced resource's NEW id in its Ref", async () => {
         const tmpl = template({
-          A: { Type: 'AWS::SSM::Document', Properties: {} },
+          A: { Type: 'AWS::SSM::Document', Properties: { Content: {} } },
           B: { Type: 'AWS::SSM::Association', Properties: { Name: { Ref: 'A' } } },
         });
         mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
@@ -7875,7 +7891,7 @@ describe('cdkd import', () => {
         try {
           writeFileSync(
             join(dir, 'Grand.nested.template.json'),
-            JSON.stringify({ Resources: { X: { Type: 'AWS::SSM::Document', Properties: {} } } })
+            JSON.stringify({ Resources: { X: { Type: 'AWS::SSM::Document', Properties: { Content: {} } } } })
           );
           const childTemplatePath = join(dir, 'Child.nested.template.json');
           writeFileSync(
@@ -7959,7 +7975,7 @@ describe('cdkd import', () => {
           const childTemplatePath = join(dir, 'Child.nested.template.json');
           writeFileSync(
             childTemplatePath,
-            JSON.stringify({ Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: {} } } })
+            JSON.stringify({ Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: { Content: {} } } } })
           );
           const tmpl = template({
             RootBucket: { Type: 'AWS::S3::Bucket', Properties: {} },
@@ -8010,7 +8026,7 @@ describe('cdkd import', () => {
 
       it('warns with both counts when the re-dispatch adopts more rows than were confirmed', async () => {
         const tmpl = template({
-          A: { Type: 'AWS::SSM::Document', Properties: {} },
+          A: { Type: 'AWS::SSM::Document', Properties: { Content: {} } },
           C: { Type: 'AWS::SSM::Association', Properties: { Name: { Ref: 'A' } } },
         });
         mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
@@ -8059,7 +8075,7 @@ describe('cdkd import', () => {
             childTemplatePath,
             JSON.stringify({
               Resources: {
-                Doc: { Type: 'AWS::SSM::Document', Properties: {} },
+                Doc: { Type: 'AWS::SSM::Document', Properties: { Content: {} } },
                 Odd: { Type: 'AWS::Foo::Bar', Properties: {} },
               },
             })
@@ -8342,7 +8358,7 @@ describe('cdkd import', () => {
           );
           mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
             String(args[1]).includes(':stack/Child/')
-              ? { Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: {} } } }
+              ? { Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: { Content: {} } } } }
               : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
           );
           await expect(
