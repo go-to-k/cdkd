@@ -531,7 +531,7 @@ rollback-replay-cc-generated-name	2026-12-02T02:44:27Z	PASS	186	verify.sh	rc ok,
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
-rollback-sqs-cooldown	2026-11-29T11:35:04Z	PASS	159	verify.sh	rc ok, orph clean; #7208 full sweep
+rollback-sqs-cooldown	2026-12-12T08:19:48Z	PASS	165	verify.sh	rc ok, destroy clean, orph clean, own state bucket
 route53	2026-12-09T20:18:53Z	PASS	572	verify.sh	sha 25472ef36, rc ok, orph clean (#7960)
 route53-drift-import	2026-12-09T18:16:42Z	PASS	121	verify.sh	sha 0d37f8081, rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
