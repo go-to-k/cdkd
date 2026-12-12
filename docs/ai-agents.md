@@ -76,5 +76,5 @@ claude --add-dir /path/to/cdkd
 ```
 
 The repository's
-[`/use-cdkd`](https://github.com/go-to-k/cdkd/blob/main/.claude/skills/use-cdkd/SKILL.md)
+[`/use-cdkd`](https://github.com/go-to-k/cdkd/blob/main/.agents/skills/use-cdkd/SKILL.md)
 skill then covers building and linking the checkout.

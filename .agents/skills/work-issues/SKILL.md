@@ -6,6 +6,12 @@ argument-hint: "[optional focus, e.g. 'destroy issues' | '#651 #650' | 'provider
 
 # Work Filed Issues
 
+**Under Codex**: an `Agent` lane is `spawn_agent` (a reviewer: `agent_type` =
+its `.codex/agents/` name), `SendMessage` is `followup_task`, `TaskStop` is
+`interrupt_agent`, `run_in_background` / `Monitor` is a long-running exec
+session you poll, and `AskUserQuestion` is Codex's `request_user_input` tool
+where offered, else numbered options ending the turn, then wait for the answer.
+
 Drive as many OPEN issues as the run can carry to merged, released, installed
 fixes. The differentiator over "fix issue #N" is **safe, collision-free
 PARALLELISM**.

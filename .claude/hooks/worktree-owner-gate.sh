@@ -20,7 +20,8 @@
 # resumes, or has its cwd silently reset) inside an existing worktree
 # has no signal that it is trespassing.
 #
-# Scope: file-writing tools only (Edit / Write / NotebookEdit). Bash is
+# Scope: file-writing tools only (Edit / Write / NotebookEdit; Codex's
+# apply_patch, registered in .codex/hooks.json). Bash is
 # deliberately NOT gated — a shell command's write targets cannot be
 # resolved statically, and the read-only commands that dominate Bash
 # usage (git status, ls, grep) must never be blocked.
@@ -46,6 +47,13 @@ set -u
 
 OWNER_TTL_HOURS=${CDKD_WORKTREE_OWNER_TTL_HOURS:-12}
 
+# `--child` / `--no-claim` are passed only by this hook's own per-path pass
+# below: a child judges its one path directly, and may be told not to claim.
+child=0; no_claim=0
+for a in "$@"; do
+  case "$a" in --child) child=1 ;; --no-claim) no_claim=1 ;; esac
+done
+
 input=$(cat 2>/dev/null || true)
 
 session=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
@@ -61,6 +69,52 @@ file_path=$(printf '%s' "$input" | jq -r '
 # Escape hatch for a deliberate hand-off.
 [ "${CDKD_SKIP_WORKTREE_OWNER_GATE:-}" = "1" ] && exit 0
 
+# Codex edits through ONE `apply_patch` call that may name several files and
+# carries no `file_path`; and an Edit of a SYMLINK writes the link's target,
+# possibly in another worktree. Judge each named path exactly as an Edit of it would
+# be judged, by re-running this hook on a one-path payload; the first refusal
+# wins. Falling back to the cwd instead would gate the wrong worktree when the
+# patch targets another one. Two passes: the first judges every path WITHOUT
+# claiming (`--no-claim`), so a refused patch claims (or takes over) nothing; the second
+# claims. A missing helper fails open, like the rest.
+if [ "$child" = 0 ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2>/dev/null; then
+  patch_paths=$(hook_edit_paths "$input")
+  if [ -n "$patch_paths" ]; then
+    # One judgement per WORKTREE (ownership is per worktree), except the
+    # sentinel itself, whose path shapes the message; a path whose git dir
+    # cannot be read is kept for the child to decide. One git call per
+    # directory and a small payload per child keep a many-file patch inside
+    # the hook timeout.
+    patch_paths=$(printf '%s\n' "$patch_paths" | awk '
+      /\/worktrees\/[^\/]+\/session-owner$/ { print; next }
+      { d = $0; sub(/\/[^\/]*$/, "", d); if (!(d in seen)) { seen[d] = 1; print } }' |
+      while IFS= read -r p; do
+        case "$p" in (*/worktrees/*/session-owner) printf '%s\n' "$p"; continue ;; esac
+        d=$(dirname "$p")
+        while [ ! -d "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done
+        g=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null || echo "?$p")
+        printf '%s\037%s\n' "$g" "$p"
+      done | awk -F "$(printf '\037')" 'NF == 1 { print; next } !($1 in seen) { seen[$1] = 1; print $2 }')
+    one(){ jq -nc --arg s "$session" --arg c "$hook_cwd" --arg p "$1" \
+        '{session_id: $s, cwd: $c, tool_input: {file_path: $p}}' \
+      | "${BASH:-bash}" "${BASH_SOURCE[0]}" --child ${2:+--no-claim}; }
+    while IFS= read -r p; do
+      rc=0; one "$p" 1 2>/dev/null || rc=$?
+      # Refused: print that path's message, still claiming nothing.
+      [ "$rc" -eq 2 ] && { one "$p" 1; exit 2; }
+    done <<EOF
+$patch_paths
+EOF
+    while IFS= read -r p; do
+      rc=0; one "$p" "" || rc=$?
+      [ "$rc" -eq 2 ] && exit 2
+    done <<EOF
+$patch_paths
+EOF
+    exit 0
+  fi
+fi
+
 target="${file_path:-$hook_cwd}"
 [ -n "$target" ] || exit 0
 
@@ -71,6 +125,11 @@ if [ -d "$target" ]; then
 else
   probe_dir=$(dirname "$target")
 fi
+# A write may create directories: judge the nearest EXISTING ancestor, or a
+# new directory inside a claimed worktree would pass unjudged.
+while [ ! -d "$probe_dir" ] && [ "$probe_dir" != / ] && [ "$probe_dir" != . ]; do
+  probe_dir=$(dirname "$probe_dir")
+done
 [ -d "$probe_dir" ] || exit 0
 
 git_dir=$(git -C "$probe_dir" rev-parse --absolute-git-dir 2>/dev/null || echo "")
@@ -120,6 +179,7 @@ sentinel="$git_dir/session-owner"
 worktree_name=$(basename "$git_dir")
 
 claim() {
+  [ "$no_claim" = 1 ] && return 0
   printf '%s %s\n' "$session" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$sentinel" 2>/dev/null || true
 }
 

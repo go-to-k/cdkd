@@ -1,4 +1,12 @@
-import { parse as parseYaml } from 'yaml';
+import {
+  type Node as YamlNode,
+  isAlias,
+  isMap,
+  isScalar,
+  isSeq,
+  parse as parseYaml,
+  parseDocument,
+} from 'yaml';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { isPlainObject, parsePointer, schemaPathOverlaps, toPointer } from './cc-patch-model.js';
 
@@ -41,6 +49,24 @@ import { isPlainObject, parsePointer, schemaPathOverlaps, toPointer } from './cc
  */
 
 /**
+ * How a measured key's read model respells the declared document, which
+ * `drift` needs to compare the two and `drift --revert` to send one back
+ * (go-to-k/cdkd#8183). Required, so a row cannot exist without its revert
+ * spelling.
+ */
+export interface RespelledKey {
+  /**
+   * The one top-level mapping key the read model strips: Amplify's declared
+   * `customHeaders:\n  - pattern: ...` reads back as the list under
+   * `customHeaders`. `drift --revert` sends a recorded read-back the template
+   * does not spell as `{"<key>": <read-back>}` (JSON is YAML; `UpdateApp`
+   * accepts `{"customHeaders":[...]}` and reads it back as the list,
+   * measured us-east-1 2026-12-13).
+   */
+  readonly readBackUnwraps: string;
+}
+
+/**
  * Measured: top-level keys whose read-back respells the declared string (see
  * above). The read-back spelling is refused whether or not the template
  * declares the key: with `CustomHeaders` removed from the template (AWS keeps
@@ -49,8 +75,10 @@ import { isPlainObject, parsePointer, schemaPathOverlaps, toPointer } from './cc
  * The same update with `remove /CustomHeaders` succeeds and AWS keeps the
  * headers (measured); CloudFormation's request omits the undeclared key.
  */
-export const CC_READ_BACK_RESPELLED_KEYS: Readonly<Record<string, readonly string[]>> = {
-  'AWS::Amplify::App': ['CustomHeaders'],
+export const CC_READ_BACK_RESPELLED_KEYS: Readonly<
+  Record<string, Readonly<Record<string, RespelledKey>>>
+> = {
+  'AWS::Amplify::App': { CustomHeaders: { readBackUnwraps: 'customHeaders' } },
 };
 
 /**
@@ -113,7 +141,7 @@ export function withMeasuredRespelledKeysDeclared(
   liveModel: Record<string, unknown> | undefined
 ): readonly JsonPatchOp[] {
   const keys = Object.hasOwn(CC_READ_BACK_RESPELLED_KEYS, resourceType)
-    ? CC_READ_BACK_RESPELLED_KEYS[resourceType]!
+    ? Object.keys(CC_READ_BACK_RESPELLED_KEYS[resourceType]!)
     : [];
   if (keys.length === 0 || liveModel === undefined) return patch;
   const extra = keys.flatMap((key): JsonPatchOp[] => {
@@ -170,4 +198,177 @@ export function respelledDocumentReplaces(
     if (!isDocumentString(desired[key]) || !replaceable(key)) return [];
     return declaredSpelling(patch, desired, liveModel, key) ?? [];
   });
+}
+
+/** The measured row for `key` of `resourceType`, or `undefined`. */
+function respelledRow(resourceType: string, key: string): RespelledKey | undefined {
+  if (!Object.hasOwn(CC_READ_BACK_RESPELLED_KEYS, resourceType)) return undefined;
+  const row = CC_READ_BACK_RESPELLED_KEYS[resourceType]!;
+  return Object.hasOwn(row, key) ? row[key] : undefined;
+}
+
+/**
+ * The measured respelled top-level keys of `resourceType` (go-to-k/cdkd#8183),
+ * empty for every other type.
+ */
+export function respelledKeysOf(resourceType: string): readonly string[] {
+  return Object.hasOwn(CC_READ_BACK_RESPELLED_KEYS, resourceType)
+    ? Object.keys(CC_READ_BACK_RESPELLED_KEYS[resourceType]!)
+    : [];
+}
+
+/**
+ * A non-string scalar of a parsed document, kept as its SOURCE spelling: YAML
+ * 1.2 reads `0x1F` and `31`, `1.50` and `1.5`, `1e2` and `100.0` as equal
+ * numbers, and a long number rounds to the nearest double, so two different
+ * values could compare equal. Neither respelling is measured for a read
+ * model, and a false "no drift" is worse than a reported one, so such
+ * scalars compare by spelling (`true` / `null` / `31` read back as JSON spell
+ * the same). Strings compare by value, quoted or plain.
+ */
+class ScalarSource {
+  readonly source: string;
+  constructor(source: string) {
+    this.source = source;
+  }
+}
+
+/** `node` as plain data, scalars as {@link ScalarSource}; `undefined` for an alias or an unknown node. */
+function nodeValue(node: YamlNode | null): unknown {
+  if (node === null) return new ScalarSource('');
+  if (isScalar(node)) {
+    return typeof node.value === 'string'
+      ? node.value
+      : new ScalarSource(node.source ?? String(node.value));
+  }
+  if (isSeq(node)) {
+    const items = node.items.map((item) => nodeValue(item as YamlNode | null));
+    return items.includes(undefined) ? undefined : items;
+  }
+  if (isMap(node)) {
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const pair of node.items) {
+      const key = isScalar(pair.key) ? pair.key.value : undefined;
+      if (typeof key !== 'string') return undefined;
+      const value = nodeValue(pair.value as YamlNode | null);
+      if (value === undefined) return undefined;
+      out[key] = value;
+    }
+    return out;
+  }
+  if (isAlias(node)) return undefined;
+  return undefined;
+}
+
+/**
+ * The parsed value of a document string under `row`, with the read model's
+ * wrapper key stripped, or `undefined` when `text` is not a mapping or
+ * sequence document (or holds an alias, a non-string key, or a parse error).
+ */
+function documentValue(row: RespelledKey, text: unknown): { value: unknown } | undefined {
+  if (typeof text !== 'string') return undefined;
+  let parsed: unknown;
+  try {
+    const doc = parseDocument(text, { logLevel: 'error' });
+    if (doc.errors.length > 0) return undefined;
+    parsed = nodeValue(doc.contents as YamlNode | null);
+  } catch {
+    return undefined;
+  }
+  if (parsed === undefined || parsed instanceof ScalarSource || typeof parsed !== 'object')
+    return undefined;
+  if (
+    isPlainObject(parsed) &&
+    Object.keys(parsed).length === 1 &&
+    Object.hasOwn(parsed, row.readBackUnwraps)
+  ) {
+    return { value: parsed[row.readBackUnwraps] };
+  }
+  return { value: parsed };
+}
+
+/** Structural equality: key order ignored, list order kept. */
+function sameDocument(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a instanceof ScalarSource || b instanceof ScalarSource) {
+    return a instanceof ScalarSource && b instanceof ScalarSource && a.source === b.source;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((v, i) => sameDocument(v, b[i]))
+    );
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((k) => Object.hasOwn(b, k) && sameDocument(a[k], b[k]))
+  );
+}
+
+/**
+ * go-to-k/cdkd#8183: whether two strings at a measured respelled `key` of
+ * `resourceType` are the same document: both parse (YAML 1.2, JSON
+ * included) to the same value once the read model's wrapper key is stripped.
+ * The declared YAML and its read-back JSON are equal; an edited header is
+ * not. `false` for every key outside {@link CC_READ_BACK_RESPELLED_KEYS}.
+ */
+export function respelledDocumentsEqual(
+  resourceType: string,
+  key: string,
+  a: unknown,
+  b: unknown
+): boolean {
+  const row = respelledRow(resourceType, key);
+  if (row === undefined) return false;
+  const aDoc = documentValue(row, a);
+  const bDoc = aDoc === undefined ? undefined : documentValue(row, b);
+  return aDoc !== undefined && bDoc !== undefined && sameDocument(aDoc.value, bDoc.value);
+}
+
+/**
+ * go-to-k/cdkd#8183: the string `drift --revert` sends for a measured
+ * respelled `key` whose recorded baseline is `baseline`, or `undefined` to
+ * send the baseline as it is:
+ *
+ * - the template's `declared` string when it is the same document
+ *   ({@link respelledDocumentsEqual}): the spelling CloudFormation's request
+ *   carries;
+ * - otherwise (an `--accept`ed value, or a key the template no longer
+ *   declares) a JSON read-back wrapped in the row's key, byte for byte:
+ *   `{"customHeaders":<baseline>}`, which the service accepts where it
+ *   refuses the bare read-back.
+ *
+ * A baseline already wrapped, or that is not JSON, is sent as it is.
+ */
+export function respelledRevertSpelling(
+  resourceType: string,
+  key: string,
+  declared: unknown,
+  baseline: unknown
+): string | undefined {
+  const row = respelledRow(resourceType, key);
+  if (row === undefined || typeof baseline !== 'string') return undefined;
+  if (
+    typeof declared === 'string' &&
+    respelledDocumentsEqual(resourceType, key, declared, baseline)
+  )
+    return declared;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(baseline);
+  } catch {
+    return undefined;
+  }
+  if (parsed === null || typeof parsed !== 'object') return undefined;
+  if (
+    isPlainObject(parsed) &&
+    Object.keys(parsed).length === 1 &&
+    Object.hasOwn(parsed, row.readBackUnwraps)
+  )
+    return undefined;
+  return `{${JSON.stringify(row.readBackUnwraps)}:${baseline}}`;
 }

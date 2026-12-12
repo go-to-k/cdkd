@@ -30,7 +30,7 @@ import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:pa
  *   1. `worktree-owner-gate.sh` -- matcher `Edit|Write|NotebookEdit`, so a Bash
  *      heredoc write claims no worktree and is refused by nothing. That is the
  *      multi-session uncommitted-work guard (the 2026-08-09 incident) gone.
- *   2. the PostToolUse `Write|Edit` -> `vp run lint:fix` entry.
+ *   2. the PostToolUse `Write|Edit` -> `lint-fix-on-edit.sh` (`vp run lint:fix`) entry.
  *   3. every `paths:`-scoped file under `.claude/rules/` -- a rule loads when a
  *      matching file enters context THROUGH the file tools, so a `cat`-read
  *      subsystem gets none of its notes.
@@ -79,6 +79,7 @@ const SETTINGS = join(repoRoot, '.claude', 'settings.json');
 /** The prefix every hook command in this repo uses to reach the repo root. */
 const PROJECT_DIR_PREFIX = '${CLAUDE_PROJECT_DIR:-.}';
 const OWNER_GATE_SCRIPT = '.claude/hooks/worktree-owner-gate.sh';
+const LINT_FIX_SCRIPT = '.claude/hooks/lint-fix-on-edit.sh';
 const LOCAL_SETTINGS = '.claude/settings.local.json';
 
 /**
@@ -244,8 +245,8 @@ const settings = JSON.parse(readFileSync(SETTINGS, 'utf8')) as Settings;
  * -- measured -- `vp run lint:fix-nope`, which a trailing `\b` still admits
  * because `x`/`-` IS a word boundary. That is the round-2 `echo lint:fix` class
  * re-entering through a longer needle, which is why lengthening one is never
- * the fix. There is no script to resolve here (the entry is an inline
- * pipeline), so command position is the strongest anchor available.
+ * the fix. It is applied per line of the registered script, so command
+ * position is the strongest anchor available.
  *
  * Its BOUNDS, measured rather than assumed: QUOTING is invisible to it, so an
  * inert `echo "; vp run lint:fix"` still matches; and a wrapper PREFIX
@@ -368,12 +369,17 @@ describe('.claude/settings.json bash-first opt-out', () => {
     }
     expect(selectsTool(ownerMatcher, 'Bash')).toBe(false);
 
-    // No script to resolve here -- it is an inline pipeline -- so the anchor is
-    // the task it must actually run. `echo lint:fix` clears a substring test.
-    const lintFix = (settings.hooks?.PostToolUse ?? []).filter((e) =>
-      (e.hooks ?? []).some((h) => LINT_FIX_IN_COMMAND_POSITION.test(h.command ?? '')),
-    );
-    expect(lintFix.length, 'expected exactly one entry running `vp run lint:fix`').toBe(1);
+    // The entry runs a script shared with .codex/hooks.json; the anchor is the
+    // task that script must actually run. `echo lint:fix` clears a substring test.
+    const lintFix = entriesRunningScript('PostToolUse', LINT_FIX_SCRIPT);
+    expect(lintFix.length, `expected exactly one entry running ${LINT_FIX_SCRIPT}`).toBe(1);
+    const lintBody = readFileSync(join(repoRoot, LINT_FIX_SCRIPT), 'utf8')
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l));
+    expect(
+      lintBody.some((l) => LINT_FIX_IN_COMMAND_POSITION.test(l.trim())),
+      `${LINT_FIX_SCRIPT} no longer runs \`vp run lint:fix\` in command position`,
+    ).toBe(true);
     const lintMatcher = lintFix[0]?.matcher;
     for (const tool of ['Edit', 'Write']) {
       expect(selectsTool(lintMatcher, tool), `formatter no longer selects ${tool}`).toBe(true);

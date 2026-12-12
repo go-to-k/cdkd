@@ -8,13 +8,13 @@ tooling. It is for dev/test workflows only — early in development, not yet
 production-ready.
 
 This file carries only what an agent must know **before** it reads a file or
-runs a command. Everything else lives beside the code it governs, in
-`.claude/rules/*.md` — each declares a `paths:` glob naming the files it
-applies to. Claude Code loads a rule automatically when a matching file is
-read; **any other agent should read the matching rule itself** before changing
-those files. The table at the end maps subject to file. `.claude/skills/*` are
-Claude Code workflows, invoked as `/<name>`; their steps are readable as plain
-Markdown by anything else.
+runs a command (Claude Code reads it via `CLAUDE.md`). The rest lives in
+`.claude/rules/*.md`, each with a `paths:` glob: Claude Code loads a matching
+rule itself, Codex's first patch to such a file is refused until it reads it,
+others read it unprompted. The closing table maps subject to file.
+Skills: `.agents/skills/` (`.claude/skills` links there). Reviewers:
+`.claude/agents/`, generated into `.codex/agents/`. Hooks: the same scripts in
+`.claude/settings.json` and `.codex/hooks.json`.
 
 ## Build and test
 
@@ -35,7 +35,7 @@ is no `package.json` `scripts` block. Setup and the full task list:
 - **Add unit tests with the change**, for new functionality and for bug fixes,
   without being asked.
 - **Classify every bug fix, by any route,** per
-  [implement.md](.claude/skills/work-issues/references/implement.md): a
+  [implement.md](.agents/skills/work-issues/references/implement.md): a
   behavioral one also lands a `specs/tla/` counterexample.
 - **A user-visible behavior change writes one changelog entry** under
   `changelog.d/entries/`; [changelog.d/_header.md](changelog.d/_header.md) is
@@ -100,7 +100,7 @@ review's sibling proves one (work-issues `implement.md` §5-b).
 - **Run `/check` before every commit — it opens with a four-axis self-review —
   `/check-docs` whenever the commit touches `src/**`, `docs/**`, `README.md`,
   `AGENTS.md` or `.claude/rules/**`, and `/verify-pr` before opening a PR**
-  (each a `.claude/skills/<name>/SKILL.md`). Not enforced;
+  (each `.agents/skills/<name>/SKILL.md`). Not enforced;
   skipping them is how main goes red.
 - **Cost is not a tiebreaker for verification depth** on a `src/**` change:
   tokens, wall-clock or "probably fine" never justify the weaker one; unsure
@@ -184,7 +184,7 @@ an exception in the PR body for the maintainer to decide.
 
 ## Where everything else lives
 
-Each loads on its own when needed, so it is not restated here.
+Each loads on its own when needed.
 
 | Subject | Loads from | On |
 | --- | --- | --- |

@@ -70,7 +70,7 @@ The user provides a kebab-case test name (e.g., `ses-email-identity`,
    [#2839](https://github.com/go-to-k/cdkd/issues/2839)). Raising it is always
    safe; lowering it, or letting it stay put while the corpus moves past it,
    reds CI. The rule, and why it is not an
-   equality fence, is in [.claude/rules/testing.md](../../rules/testing.md).
+   equality fence, is in [.claude/rules/testing.md](../../../.claude/rules/testing.md).
 
    **`tsconfig.json`** — copy it verbatim from the reference fixture chosen in
    step 3 (`tests/integration/dynamodb-gsi-update/tsconfig.json`). It is ESNext /

@@ -1,0 +1,89 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/post-merge-orphan-push-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking for already-merged PR on this branch..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/integ-destroy-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking integ-destroy marker..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/integ-schema-migration-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking integ-schema-migration marker..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/tla-sync-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking tla-sync marker..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/bughunt-clean-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking for un-destroyed bug-hunt resources..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/broad-process-kill-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking for a machine-wide pkill/killall..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/dirty-path-restore-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking for a restore that would discard uncommitted work..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/restore-backup.sh",
+            "timeout": 20,
+            "statusMessage": "Snapshotting the working tree before a destructive restore..."
+          }
+        ]
+      },
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/rules-preload-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking which .claude/rules apply to this patch..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/worktree-owner-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking worktree ownership..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/lint-fix-on-edit.sh",
+            "timeout": 30,
+            "statusMessage": "Running lint:fix..."
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -101,7 +101,7 @@ report it, never destroy or delete it.
 the same session, and close it from the PR (`Closes #<n>`). The body carries
 the real repro (the CDK app and the exact deploy-update-destroy sequence) and
 the four classification lines (scales in
-[../../rules/session-report.md](../../rules/session-report.md), which never
+[../../rules/session-report.md](../../../.claude/rules/session-report.md), which never
 auto-loads), with `Severity` / `Effort` ALSO as labels, which the fix PR
 inherits — never hand-add.
 Filing shapes and the mint-vs-fold decision are in

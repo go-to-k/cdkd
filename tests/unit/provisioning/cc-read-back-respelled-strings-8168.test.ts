@@ -213,7 +213,8 @@ describe('layer 1: the measured AWS::Amplify::App row (go-to-k/cdkd#8168)', () =
   });
 
   it('every row names a key the committed snapshots leave updatable', () => {
-    for (const [type, keys] of Object.entries(CC_READ_BACK_RESPELLED_KEYS)) {
+    for (const [type, row] of Object.entries(CC_READ_BACK_RESPELLED_KEYS)) {
+      const keys = Object.keys(row);
       expect(CREATE_ONLY_PATHS_SNAPSHOT.has(type), type).toBe(true);
       const guarded = [
         ...(CREATE_ONLY_PATHS_SNAPSHOT.get(type) ?? []),

@@ -6,6 +6,10 @@ argument-hint: "<PR-number>"
 
 # PR Review Recommendation
 
+**Under Codex**: dispatch a reviewer with `spawn_agent`, `agent_type` set to its
+`.codex/agents/` name (the same name as `.claude/agents/`); `SendMessage` is
+`followup_task` to that agent; poll in place of `Monitor`.
+
 Decide how much review rigor a PR warrants and surface the dispatch prompts. The
 recommendation says what a PR needs AT MINIMUM.
 

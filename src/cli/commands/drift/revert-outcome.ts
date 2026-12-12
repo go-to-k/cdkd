@@ -30,7 +30,11 @@ import {
   overlayLiveAtUncertifiedPaths,
   preserveLiveValuesAtMaskedLeaves,
 } from './revert-live-values.js';
-import { buildRevertNewProperties, driftAbsentMeansDefaultKeys } from './revert-payload.js';
+import {
+  buildRevertNewProperties,
+  driftAbsentMeansDefaultKeys,
+  withRespelledDocumentsDeclared,
+} from './revert-payload.js';
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
@@ -682,7 +686,15 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       args.writeOnlyResend,
       getSettledWriteOnlyPropertyPaths(outcome.resourceType)
     );
-    newProperties = writeOnly.properties;
+    // go-to-k/cdkd#8183: a key the read model respells goes out as the
+    // template spells it (or wrapped), never as the refused read-back, also
+    // when only a sibling key drifted.
+    newProperties = withRespelledDocumentsDeclared(
+      outcome.resourceType,
+      writeOnly.properties,
+      resolvedDeclared,
+      outcome.changes
+    );
     if (writeOnly.wholesale.length > 0) {
       logger.warn(
         safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): sent the ` +

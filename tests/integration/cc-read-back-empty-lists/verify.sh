@@ -48,6 +48,16 @@
 #      then a Description-only update (CDKD_TEST_AMP_STEP=after, d4). Assert
 #      both land and the headers stay (before the fix the read-back JSON rode
 #      along on the second and UpdateApp refused it).
+#   3a. #8183: edit AmpApp's CustomHeaders out of band (YAML, as the console
+#      writes); assert `cdkd drift` exits 1 naming CustomHeaders alone, and
+#      `cdkd drift --revert` restores v8168 (before the fix it sent the
+#      read-back JSON list and UpdateApp refused it as invalid YAML).
+#   3a'. #8183: edit only AmpApp's Description out of band; `drift --revert`
+#      lands and the headers stay (CustomHeaders is left out of the request,
+#      never re-sent in its read-back spelling).
+#   3c. #8183: after 3b (CustomHeaders no longer declared, the baseline the
+#      read-back JSON), the same edit and revert: the baseline goes wrapped
+#      as {"customHeaders": ...}.
 #   4. Destroy. Assert the pipelines, the connection and the state are gone.
 #
 # Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
@@ -514,7 +524,7 @@ aws codepipeline update-pipeline --cli-input-json "file://${WORK}/oob.json" --re
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes \
   > "${WORK}/revert.log" 2>&1 || { echo "FAIL [#8078]: drift --revert failed. Tail:" >&2; tail -20 "${WORK}/revert.log" >&2; exit 1; }
 # cdkd's own summary line (src/cli/commands/drift*), naming the revert.
-if ! grep -qF "1 reverted" "${WORK}/revert.log"; then
+if ! grep -qE '(^|[^0-9])1 reverted' "${WORK}/revert.log"; then
   echo "FAIL: drift --revert did not report the revert. Tail:" >&2
   tail -20 "${WORK}/revert.log" >&2
   exit 1
@@ -522,6 +532,85 @@ fi
 value="$(variable_default "${TRIG1}")"
 [ "${value}" = "y" ] || { echo "FAIL [#8078]: after drift --revert Trig1 V1 is '${value}', expected y" >&2; exit 1; }
 echo "    drift --revert restored V1 = y"
+
+# --- #8183: drift / drift --revert of an out-of-band CustomHeaders edit ------
+# Amplify throttles header updates ("Rate exceeded for updates to custom
+# headers. Please wait a few minutes"), so the out-of-band write and the
+# revert each retry on that text alone.
+amp_headers_oob() { # $1 = header value to write out of band
+  local i out
+  for i in 1 2 3 4 5 6; do
+    if out="$(aws amplify update-app --app-id "${AMP_ID}" --region "${REGION}" --custom-headers \
+      "customHeaders:
+  - pattern: '**'
+    headers:
+      - key: X-Cdkd-Test
+        value: $1
+" 2>&1 >/dev/null)"; then return 0; fi
+    grep -qF "Rate exceeded" <<<"${out}" || { echo "FAIL: out-of-band UpdateApp failed: ${out}" >&2; exit 1; }
+    sleep 60
+  done
+  echo "FAIL: out-of-band UpdateApp still throttled: ${out}" >&2
+  exit 1
+}
+amp_header_value() {
+  aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}" --query app.customHeaders --output text |
+    python3 -c "import json, sys; print(json.loads(sys.stdin.read())[0]['headers'][0]['value'])"
+}
+# $1 = arm label. `cdkd drift` reads state, never synths, so no template env.
+amp_drift_revert() {
+  local label="$1" rc=0 i
+  amp_headers_oob "oob-8183"
+  [ "$(amp_header_value)" = "oob-8183" ] || { echo "FAIL [#8183 ${label}]: the out-of-band header edit did not land" >&2; exit 1; }
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json \
+    > "${WORK}/amp-drift-${label}.json" 2> "${WORK}/amp-drift-${label}.log" || rc=$?
+  [ "${rc}" = "1" ] || { echo "FAIL [#8183 ${label}]: drift exited ${rc} after an out-of-band header edit, expected 1. Tail:" >&2; tail -20 "${WORK}/amp-drift-${label}.log" >&2; exit 1; }
+  python3 -c "
+import json, sys
+text = open(sys.argv[1]).read()
+rows = [d for s in json.loads(text[text.index('['):]) for d in s['drifted'] if d['logicalId'] == 'AmpApp']
+sys.exit(0 if rows and [c['path'] for c in rows[0]['changes']] == ['CustomHeaders'] else 1)
+" "${WORK}/amp-drift-${label}.json" ||
+    { echo "FAIL [#8183 ${label}]: drift did not report AmpApp's CustomHeaders alone" >&2; cat "${WORK}/amp-drift-${label}.json" >&2; exit 1; }
+  for i in 1 2 3; do
+    rc=0
+    node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes \
+      > "${WORK}/amp-revert-${label}.log" 2>&1 || rc=$?
+    [ "${rc}" = "0" ] && break
+    grep -qF "Rate exceeded" "${WORK}/amp-revert-${label}.log" || break
+    sleep 120
+  done
+  # Before the fix: AWS's own refusal of the read-back JSON list.
+  if grep -qF "top level must be key value pairs" "${WORK}/amp-revert-${label}.log"; then
+    echo "FAIL [#8183 ${label}]: drift --revert sent the read-back JSON CustomHeaders and UpdateApp refused it" >&2
+    tail -20 "${WORK}/amp-revert-${label}.log" >&2
+    exit 1
+  fi
+  [ "${rc}" = "0" ] && grep -qE '(^|[^0-9])1 reverted' "${WORK}/amp-revert-${label}.log" ||
+    { echo "FAIL [#8183 ${label}]: drift --revert exited ${rc} or did not report 1 revert. Tail:" >&2; tail -20 "${WORK}/amp-revert-${label}.log" >&2; exit 1; }
+  local value
+  value="$(amp_header_value)"
+  [ "${value}" = "v8168" ] || { echo "FAIL [#8183 ${label}]: after drift --revert the header is '${value}', expected v8168" >&2; exit 1; }
+  echo "    AmpApp (${label}): drift reported the header edit, drift --revert restored v8168"
+}
+
+echo "==> Phase 3a: AmpApp CustomHeaders edited out of band, then drift --revert (#8183, declared)"
+amp_drift_revert declared
+echo "==> Phase 3a': AmpApp Description edited out of band, then drift --revert (#8183, sibling key)"
+aws amplify update-app --app-id "${AMP_ID}" --region "${REGION}" --description "oob-8183" >/dev/null
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes \
+  > "${WORK}/amp-revert-sibling.log" 2>&1 || {
+  echo "FAIL [#8183 sibling]: drift --revert of AmpApp's Description failed (CustomHeaders rode along in its read-back spelling, or was sent declared and read back as unapplied). Tail:" >&2
+  tail -20 "${WORK}/amp-revert-sibling.log" >&2
+  exit 1
+}
+grep -qE '(^|[^0-9])1 reverted' "${WORK}/amp-revert-sibling.log" ||
+  { echo "FAIL [#8183 sibling]: drift --revert did not report 1 revert. Tail:" >&2; tail -20 "${WORK}/amp-revert-sibling.log" >&2; exit 1; }
+amp_desc="$(aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}" --query app.description --output text)"
+[ "${amp_desc}" = "cdkd-8168-d2" ] || { echo "FAIL [#8183 sibling]: AmpApp description is '${amp_desc}' after the revert, expected cdkd-8168-d2" >&2; exit 1; }
+[ "$(amp_header_value)" = "v8168" ] || { echo "FAIL [#8183 sibling]: AmpApp's header changed across a Description-only revert" >&2; exit 1; }
+echo "    AmpApp: a Description-only drift --revert landed, headers kept"
+
 
 # --- Phase 3b: Amplify CustomHeaders removed, then a later update ----------
 echo "==> Phase 3b: AmpApp drops CustomHeaders (d3), then a Description-only update (d4)"
@@ -546,6 +635,8 @@ CDKD_TEST_UPDATE=true CDKD_TEST_AMP_STEP=after node "${LOCAL_DIST}" deploy "${ST
   { echo "FAIL [#8168]: AmpApp's Description-only update after CustomHeaders left the template failed (the read-back JSON rode along)" >&2; exit 1; }
 amp_check cdkd-8168-d4
 echo "    AmpApp updated after CustomHeaders left the template; AWS kept the headers"
+echo "==> Phase 3c: AmpApp CustomHeaders (no longer declared) edited out of band, then drift --revert (#8183, wrapped baseline)"
+amp_drift_revert undeclared
 
 # --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"

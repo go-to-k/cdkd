@@ -6,6 +6,9 @@ argument-hint: "[stack-name-prefix] [--detect-only]"
 
 # Leftover Resource Cleanup
 
+**Under Codex**: `AskUserQuestion` is Codex's `request_user_input` tool where
+offered, else numbered options ending the turn, then wait for the answer.
+
 Detect and optionally delete AWS resources left behind by cdkd integration tests.
 
 ## Safety
