@@ -59,15 +59,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/worktree-owner-gate.sh",
-            "timeout": 10,
-            "statusMessage": "Checking worktree ownership..."
-          },
-          {
-            "type": "command",
             "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/rules-preload-gate.sh",
             "timeout": 10,
             "statusMessage": "Checking which .claude/rules apply to this patch..."
+          },
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)\"/.claude/hooks/worktree-owner-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking worktree ownership..."
           }
         ]
       }

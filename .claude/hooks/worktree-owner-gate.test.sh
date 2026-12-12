@@ -227,6 +227,11 @@ print(json.dumps({'session_id':'sessB','tool_name':'apply_patch','cwd':sys.argv[
   '*** Begin Patch\n*** Delete File: %s/link-to-main\n*** End Patch\n' % sys.argv[2]}}))" "$main" "$wt" \
   | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "deleting a symlink in a claimed worktree is judged where the LINK lives"
 rm -f "$wt/link-to-main"
+# Claude Code's Edit of a symlink writes its TARGET: a link in the main tree
+# pointing into the claimed worktree is judged there.
+ln -s "$wt/f.txt" "$main/link-to-wt"
+pl sessB "$main/link-to-wt" file_path "$main" | "$HOOK_RUNNER" "$HOOK" >/dev/null 2>&1; chk $? 2 "Claude Edit through a symlink into a claimed worktree BLOCKED"
+rm -f "$main/link-to-wt"
 many=$(i=0; while [ $i -lt 300 ]; do printf '%s ' "$wt/d$((i % 3))/f$i.txt"; i=$((i+1)); done)
 start=$(date +%s)
 # shellcheck disable=SC2086
