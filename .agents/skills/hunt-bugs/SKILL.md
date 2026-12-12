@@ -8,10 +8,8 @@ argument-hint: "[area hint, e.g. 'custom resources' | 'UPDATE paths' | 'CFn intr
 
 Find latent cdkd bugs the way real users hit them: write a small CDK app using a
 resource / config / CFn notation **cdkd has not exercised yet**, deploy it to
-real AWS, and watch what breaks — on deploy AND destroy. Reading the source finds
-*suspected* bugs; deploying finds *real* ones. Exploratory and possibly
-expensive, acceptable only because every deployed resource is destroyed and
-verified gone ("Cleanup is non-negotiable" below).
+real AWS, and watch what breaks — on deploy AND destroy. Every deployed
+resource is destroyed and verified gone (§5).
 
 ## Core principles
 
@@ -34,9 +32,28 @@ verified gone ("Cleanup is non-negotiable" below).
 
 ### 1. Pick targets
 
-Use the area hint, else 3-5 common-but-untested patterns. Favor cheap, fast
-resources (S3 / SSM / IAM / Lambda / DynamoDB / SNS / SQS / Logs / Events /
-API GW); run slow ones (RDS / ElastiCache / CloudFront) sparingly.
+**First list what recent hunts already tried**, and avoid those resource
+families and operation paths. Every deployed hunt stack, manual runs
+included, leaves versions of `cdkd/CdkdBughunt<run id><StackName>/.../state.json`
+in the versioned state bucket, and the stack name says what it tried:
+```bash
+SINCE=$(date -u -v-14d +%F 2>/dev/null || date -u -d '14 days ago' +%F)
+aws s3api list-object-versions --bucket "cdkd-state-$(aws sts get-caller-identity --query Account --output text)" \
+  --prefix cdkd/CdkdBughunt --output text \
+  --query "Versions[?LastModified>='${SINCE}' && ends_with(Key,'/state.json')].[LastModified,Key]" \
+  | grep -v '^None' | awk '{split($2,k,"/"); print substr($1,1,10), k[2]}' | sort -u -k2,2 | sort
+gh issue list --state all --label bug --search "bug-hunt in:body created:>=${SINCE}" --limit 100
+gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 100
+```
+
+Then use the area hint, else 3-5 common-but-untested patterns. The cheap
+list (S3 / SSM / IAM / Lambda / DynamoDB / SNS / SQS / Logs / Events / API
+GW) is a cost preference, not a menu; run slow ones (RDS / ElastiCache /
+CloudFront) sparingly. Each run differs from the previous one in resource
+families AND in the operation it leans on: update, delete, rollback,
+`drift` / `drift --revert`, or `diff` / `--require-approval`. Prefer fragile
+paths (replacement, rollback, cross-resource references, custom resources,
+delete ordering) over a single-property toggle.
 
 ### 2. Scaffold a throwaway app
 
@@ -48,13 +65,14 @@ RUN="r$(date +%H%M)${RANDOM}"; HUNT_DIR="/tmp/cdkd-bughunt-${RUN}"; echo "$RUN"
 ```
 Shell variables may not survive between commands: write the printed id
 literally wherever `${RUN}` appears below. One CDK app under `$HUNT_DIR`, one
-stack per pattern, named `CdkdBughunt${RUN}<Pattern>`.
+stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
+(`SqsDlqReplace`, not `Body`) so step 1 of a later hunt can read it back.
 `pnpm install --ignore-workspace`, then `npx cdk synth -q`. State bucket:
 `cdkd-state-$(aws sts get-caller-identity --query Account --output text)`.
 **Record every stack you are about to deploy into the bug-hunt sentinel**
 (this arms the cleanup gate):
 ```bash
-.claude/skills/hunt-bugs/bughunt-track.sh add "CdkdBughunt${RUN}S3Notify" "CdkdBughunt${RUN}BucketDeploy" ...
+.claude/skills/hunt-bugs/bughunt-track.sh add "CdkdBughunt${RUN}S3NotifyRollback" "CdkdBughunt${RUN}BucketDeployDelete" ...
 ```
 
 ### 3. Deploy (parallel, capped)
