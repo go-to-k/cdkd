@@ -183,7 +183,8 @@ export function withRemovedBlockDefaults(
       }
       parent[object[object.length - 1]!] = structuredClone(defaults);
     }
-    return value === undefined ? op : { ...op, value };
+    // The defaults are cdkd's, not the live model's: only existing marks carry over.
+    return value === undefined ? op : markCarriedFromLive({ ...op, value }, carriedLivePaths(op));
   });
 }
 
@@ -286,6 +287,32 @@ export function nestedReadOnlyGaps(
   return gaps;
 }
 
+const CARRIED = new WeakMap<object, ReadonlyArray<readonly string[]>>();
+
+/**
+ * go-to-k/cdkd#8199: the paths (top-level key first, array indices as digits)
+ * a helper copied into `op` from the LIVE model ({@link markCarriedFromLive}).
+ * The patch only re-states what lies there, so
+ * `withUndeclaredEmptyMembersRemoved` never prunes it. Keyed by the op
+ * object: a copy of the op carries none.
+ */
+export function carriedLivePaths(op: object): ReadonlyArray<readonly string[]> {
+  return CARRIED.get(op) ?? [];
+}
+
+/**
+ * Records on `op` the paths a helper copied into it from the live model (in
+ * addition to any it holds) and returns `op`. Every helper that puts live
+ * content into a patch op marks it here (go-to-k/cdkd#8199).
+ */
+export function markCarriedFromLive<T extends object>(
+  op: T,
+  paths: ReadonlyArray<readonly string[]>
+): T {
+  if (paths.length > 0) CARRIED.set(op, [...carriedLivePaths(op), ...paths]);
+  return op;
+}
+
 /**
  * `patch` with each gap's LIVE value set into the op writing it, creating
  * any object above it the op omits. A gap the live model does not hold is
@@ -300,10 +327,12 @@ export function withCarriedCreateOnlyMembers(
     const key = topLevelKeyOf(op);
     if (key === undefined || !isPlainObject(op.value)) return op;
     let value: Record<string, unknown> | undefined;
+    const carried: string[][] = [];
     for (const path of gaps) {
       if (path[0] !== key) continue;
       const live = valueAt(liveModel, path);
       if (live === undefined) continue;
+      carried.push([...path]);
       value ??= structuredClone(op.value);
       const rest = path.slice(1);
       let parent = value;
@@ -313,6 +342,8 @@ export function withCarriedCreateOnlyMembers(
       }
       parent[rest[rest.length - 1]!] = live;
     }
-    return value === undefined ? op : { ...op, value };
+    return value === undefined
+      ? op
+      : markCarriedFromLive({ ...op, value }, [...carriedLivePaths(op), ...carried]);
   });
 }

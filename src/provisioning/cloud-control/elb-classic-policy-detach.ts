@@ -10,6 +10,7 @@ import {
   type LakeFormationRoleSwitchInput,
 } from './lakeformation-role-switch.js';
 import { applyProvisionedProductTags } from './sc-provisioned-product-tags.js';
+import { carriedLivePaths, markCarriedFromLive } from '../cc-nested-create-only-patch.js';
 
 /**
  * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
@@ -469,7 +470,8 @@ export function keepUndeclaredLivePolicies(
   const index = out.findIndex((op) => op.path === '/Policies');
   if (index === -1) {
     if (live.length > 0) {
-      out.push({ op: 'add', path: '/Policies', value: live });
+      // go-to-k/cdkd#8199: the live entries, re-stated: never pruned.
+      out.push(markCarriedFromLive({ op: 'add', path: '/Policies', value: live }, [['Policies']]));
       kept.push(...named(live));
     }
   } else {
@@ -510,6 +512,26 @@ export function keepUndeclaredLivePolicies(
 
 const STICKINESS_KEYS = ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] as const;
 
+/**
+ * go-to-k/cdkd#8199: marks each op writing a policy list as re-stating the
+ * read model ({@link markCarriedFromLive}), so the undeclared-empty pruning
+ * never touches its entries. The handler compares entries verbatim: an entry
+ * that lost the read model's `InstancePorts: []` / `LoadBalancerPorts: []`
+ * reads as changed, and the handler deletes the attached policy (409,
+ * measured on a `drift --revert`), while ELB accepts the empty lists.
+ */
+export function markPolicyListsRestated(patch: readonly PatchOp[]): void {
+  for (const op of patch) {
+    const key = op.path.slice(1);
+    if (
+      op.op !== 'remove' &&
+      (key === 'Policies' || (STICKINESS_KEYS as readonly string[]).includes(key))
+    ) {
+      markCarriedFromLive(op, [[key]]);
+    }
+  }
+}
+
 function namesIn(value: unknown): Set<string> {
   const out = new Set<string>();
   for (const entry of arrayOf(value)) {
@@ -521,7 +543,13 @@ function namesIn(value: unknown): Set<string> {
 
 /** The op as an `add` of its value plus `entries` (a `remove` becomes an add of them alone). */
 function withEntries(op: PatchOp, path: string, entries: unknown[]): PatchOp {
-  return { op: 'add', path, value: [...(op.op === 'remove' ? [] : arrayOf(op.value)), ...entries] };
+  const base = op.op === 'remove' ? [] : arrayOf(op.value);
+  // go-to-k/cdkd#8199: the appended entries are the live model's, re-stated.
+  const key = path.slice(1);
+  return markCarriedFromLive(
+    { op: 'add', path, value: [...base, ...entries] },
+    entries.map((_, i) => [key, String(base.length + i)])
+  );
 }
 
 const REFERENCE = 'Reference-Security-Policy';
@@ -612,7 +640,8 @@ export function respellSslPolicies(
       respelled.push(name);
       return { ...policy, Attributes: [{ Name: REFERENCE, Value: reference }] };
     });
-    return { ...op, value };
+    // go-to-k/cdkd#8199: the kept live entries stay marked as re-stated.
+    return markCarriedFromLive({ ...op, value }, carriedLivePaths(op));
   });
   return respelled.length === 0 ? undefined : { patch: out, respelled };
 }
@@ -806,11 +835,15 @@ export async function prepareClassicElbUpdate(
         : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
             readback: input.desiredFromAwsReadback === true,
           });
-    if (rewritten === undefined) return model;
+    if (rewritten === undefined) {
+      markPolicyListsRestated(patch);
+      return model;
+    }
     log.info(
       `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's patch, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
     );
     patch.splice(0, patch.length, ...rewritten.patch);
+    markPolicyListsRestated(patch);
     return model;
   };
   // A still-throttled read refuses the update before any write below.

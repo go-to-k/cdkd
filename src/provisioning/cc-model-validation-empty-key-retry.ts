@@ -13,6 +13,7 @@ import {
   valueAtIndexed,
   type Json,
 } from './cc-patch-model.js';
+import { carriedLivePaths } from './cc-nested-create-only-patch.js';
 import {
   isContentRefusalCode,
   nameSpelledIn,
@@ -578,6 +579,11 @@ export function schemaReplaceableKeys(resourceType: string): Promise<Replaceable
  *   the live model holds it non-empty: that is the drift the revert undoes.
  *   Below an op, a member inside an array element is removed only when the
  *   live element at that index is the same (a reordered list is left alone).
+ *   Nothing a helper marks as re-stating the live model is removed, in
+ *   either mode (`carriedLivePaths`: the #6561 carry, the Classic ELB
+ *   policy lists whose handler compares entries verbatim): a pruned one
+ *   reads as a change to the handler (go-to-k/cdkd#8199: a 409 deleting an
+ *   attached ELB policy).
  * - `removable` (the type's schema, {@link removableMembersOf}) names it an
  *   optional list or string member, not a map entry, a required member, or a
  *   create-only / read-only path.
@@ -606,6 +612,9 @@ export function withUndeclaredEmptyMembersRemoved(
   // appliedModel parsed every op's path, so each parses here too.
   const opPaths = patch.map((op) => parsePointer(op.path)!);
   const removals: JsonPatchOp[] = [];
+  // #8199: what a helper copied from the live model into an op (the #8138
+  // kept ELB policies, the #6561 carry) is re-stated, never pruned.
+  const restated = patch.flatMap((op) => carriedLivePaths(op));
   const walk = (node: unknown, tokens: readonly string[]): void => {
     if (Array.isArray(node)) {
       node.forEach((element, index) => walk(element, [...tokens, String(index)]));
@@ -617,6 +626,7 @@ export function withUndeclaredEmptyMembersRemoved(
       // A read-back bag's op value is the read model too (#8190): only the
       // member at an op's own path is sent as written (the empty arm's check).
       if (!desiredIsReadBack && opPaths.some((op) => isPrefix(op, at))) continue;
+      if (restated.some((path) => isPrefix(path, at))) continue;
       if (isUndeclarableEmpty(child)) {
         if (opPaths.some((op) => isPrefix(at, op))) continue;
         // A revert of a member AWS now holds non-empty sends its empty value.
