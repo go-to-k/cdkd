@@ -181,19 +181,26 @@ describe('a refusal naming an up-front removal re-sends without it (go-to-k/cdkd
   const ALL = () => Promise.resolve(() => true);
   const live = { Other: 1, Foo: [], Bar: '', Baz: [] };
   const CHANGE: JsonPatchOp = { op: 'replace', path: '/Other', value: 2 };
-  const refused = (name: string) =>
-    Object.assign(new Error(`UPDATE failed for X: Invalid request provided: Updates are not allowed for property - ${name}.`), {
-      name: 'ProvisioningError',
-    });
+  // The handler's FAILED event, as cloud-control/wait.ts throws it.
+  const refused = (name: string, logicalId = 'X') =>
+    Object.assign(
+      new Error(
+        `UPDATE failed for ${logicalId}: Invalid request provided: Updates are not allowed for property - ${name}.`
+      ),
+      { name: 'CloudControlOperationFailedError', ccOperation: 'UPDATE' }
+    );
 
-  async function run(failures: Array<(ops: readonly JsonPatchOp[]) => Error | undefined>) {
+  async function run(
+    failures: Array<(ops: readonly JsonPatchOp[]) => Error | undefined>,
+    removable: () => Promise<(tokens: readonly string[]) => boolean> = ALL
+  ) {
     const sends: Array<readonly JsonPatchOp[]> = [];
     const onRemovalRefused = vi.fn();
     const onRetry = vi.fn();
     const result = sendWithEmptyKeyRetry({
       patch: [CHANGE],
       desired: { Other: 2 },
-      removable: ALL,
+      removable,
       send: (ops) => {
         sends.push(ops);
         const fail = failures[sends.length - 1]?.(ops);
@@ -234,6 +241,82 @@ describe('a refusal naming an up-front removal re-sends without it (go-to-k/cdkd
     const { result, sends } = await run([() => refused('Foo'), () => refused('Foo')]);
     await expect(result).rejects.toThrow('Foo');
     expect(sends).toHaveLength(2);
+  });
+
+  it('matches a synchronous ValidationException, and an acronym-led name in API spelling', async () => {
+    const sync = Object.assign(new Error('Invalid request: baz is immutable'), { name: 'ValidationException' });
+    const { result, sends } = await run([() => sync]);
+    await expect(result).resolves.toBe('ok');
+    expect(sends[1]).not.toContainEqual({ op: 'remove', path: '/Baz' });
+    const ipLive = { Other: 1, IPAddress: '' };
+    const ipSends: Array<readonly JsonPatchOp[]> = [];
+    await sendWithEmptyKeyRetry({
+      patch: [CHANGE],
+      desired: { Other: 2 },
+      removable: ALL,
+      send: (ops) => {
+        ipSends.push(ops);
+        return ipSends.length === 1 ? Promise.reject(refused('ipAddress')) : Promise.resolve('ok');
+      },
+      readLiveModel: () => Promise.resolve(ipLive),
+      onRetry: vi.fn(),
+    });
+    expect(ipSends).toEqual([[CHANGE, { op: 'remove', path: '/IPAddress' }], [CHANGE]]);
+  });
+
+  it('never re-sends on a timeout, an abandoned wait, or a missing token naming a member', async () => {
+    const own = [
+      Object.assign(new Error('UPDATE timeout for Foo after 3600s'), { name: 'ProvisioningError' }),
+      Object.assign(new Error('Failed to update resource Foo: No request token received'), {
+        name: 'ProvisioningError',
+      }),
+      Object.assign(new Error('UPDATE of Foo interrupted; Foo may still run'), {
+        name: 'CloudControlOperationFailedError',
+        ccOperation: 'UPDATE',
+      }),
+    ];
+    for (const error of own) {
+      const { result, sends, onRemovalRefused } = await run([() => error]);
+      await expect(result).rejects.toBe(error);
+      expect(sends).toHaveLength(1);
+      expect(onRemovalRefused).not.toHaveBeenCalled();
+    }
+  });
+
+  it('never matches the logical id in the FAILED prefix', async () => {
+    const { result, sends } = await run([() => refused('SomethingElse', 'Foo')]);
+    await expect(result).rejects.toThrow('SomethingElse');
+    expect(sends).toHaveLength(1);
+  });
+
+  it('hands the narrowed patch to the empty-member retry when the re-send is refused over an empty member', async () => {
+    const liveQ = { ...live, Qux: [] };
+    const sends: Array<readonly JsonPatchOp[]> = [];
+    const onRetry = vi.fn();
+    const emptyRefusal = Object.assign(
+      new Error('Model validation failed (#/Qux: expected minimum item count: 1, found: 0)'),
+      { name: 'ValidationException' }
+    );
+    const result = await sendWithEmptyKeyRetry({
+      patch: [CHANGE],
+      desired: { Other: 2 },
+      // Qux is not removable up front (a member the schema does not name).
+      removable: () => Promise.resolve((t: readonly string[]) => t[0] !== 'Qux'),
+      send: (ops) => {
+        sends.push(ops);
+        if (sends.length === 1) return Promise.reject(refused('Foo'));
+        if (sends.length === 2) return Promise.reject(emptyRefusal);
+        return Promise.resolve('ok');
+      },
+      readLiveModel: () => Promise.resolve(liveQ),
+      onRetry,
+    });
+    expect(result).toBe('ok');
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(sends).toHaveLength(3);
+    expect(sends[2]).not.toContainEqual({ op: 'remove', path: '/Foo' });
+    expect(sends[2]).toContainEqual({ op: 'remove', path: '/Qux' });
+    expect(sends[2]).toContainEqual({ op: 'remove', path: '/Bar' });
   });
 
   it('never drops an op of the caller patch', async () => {

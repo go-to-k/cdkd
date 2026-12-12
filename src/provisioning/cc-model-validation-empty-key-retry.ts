@@ -761,17 +761,41 @@ export async function sendWithEmptyKeyRetry<T>(args: {
 }
 
 /**
+ * AWS's own text of an update REFUSAL: Cloud Control's synchronous
+ * `ValidationException`, or the handler's message in the update's `FAILED`
+ * event with cdkd's `UPDATE failed for <logicalId>: ` prefix cut, so a logical
+ * id never matches. `undefined` for anything else (a timeout, an abandoned or
+ * interrupted wait, a missing request token): re-sending while the first
+ * operation may still run would bury its error (go-to-k/cdkd#8145 review).
+ */
+function refusalText(error: unknown): string | undefined {
+  const { name, message, ccOperation } = errorFields(error);
+  if (message === undefined) return undefined;
+  if (name === 'ValidationException') return message;
+  if (name !== 'CloudControlOperationFailedError' || ccOperation !== 'UPDATE') return undefined;
+  const cut = /^UPDATE failed for [^:\s]+: /.exec(message);
+  return cut === null ? undefined : message.slice(cut[0].length);
+}
+
+/**
  * The removals of `candidates` whose member name `error`'s message spells as a
  * whole word (as the schema spells it, or camelCased as the service API does).
  */
 function removalsNamedIn(error: unknown, candidates: readonly JsonPatchOp[]): JsonPatchOp[] {
-  const message = errorFields(error).message;
-  if (message === undefined || candidates.length === 0) return [];
+  const text = refusalText(error);
+  if (text === undefined || candidates.length === 0) return [];
+  const message = text;
   return candidates.filter((op) => {
     const tokens = parsePointer(op.path) ?? [];
     const name = [...tokens].reverse().find((t) => !/^\d+$/.test(t));
     if (name === undefined || name === '') return false;
-    const spellings = new Set([name, name.charAt(0).toLowerCase() + name.slice(1)]);
+    // `IPAddress` is `ipAddress` in a service API, `AliasAttributes` `aliasAttributes`.
+    const leadingCaps = /^[A-Z]+(?=[A-Z][a-z])/.exec(name)?.[0] ?? '';
+    const spellings = new Set([
+      name,
+      name.charAt(0).toLowerCase() + name.slice(1),
+      leadingCaps.toLowerCase() + name.slice(leadingCaps.length),
+    ]);
     return [...spellings].some((s) =>
       new RegExp(
         `(?<![A-Za-z0-9_])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`
