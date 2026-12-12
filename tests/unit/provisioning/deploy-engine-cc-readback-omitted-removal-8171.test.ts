@@ -529,11 +529,18 @@ describe('a generated sample of the population through both entry points (#8171)
         .filter((p) => p.length === 1)
         .map((p) => p[0]!)
     );
+  const { FALLBACK_NAME_RULES } = await import('../../../src/provisioning/resource-name/fallback-rules.js');
   const VALUE = 'cdkd-8171-sample';
   // Every 150th row the module would refuse once proven: spread over the population.
   const rows: Array<{ type: string; property: string }> = [];
   let n = 0;
   for (const type of tier2) {
+    // A type cdkd names itself (#5095) gets a generated name on `template(type, {})`
+    // that this sample's record lacks, a record no deploy writes (cdkd records the
+    // name it generated), so its plan also changes the name and the deploy takes
+    // another path (seen once the sample shifted onto OpenSearchServerless
+    // SecurityConfig, go-to-k/cdkd#8169).
+    if (Object.hasOwn(FALLBACK_NAME_RULES, type)) continue;
     const skip = new Set([
       ...fixed('cfn-registry-create-only-paths.json', type),
       ...fixed('cfn-registry-read-only-paths.json', type),
