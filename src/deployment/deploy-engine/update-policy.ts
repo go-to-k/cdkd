@@ -441,6 +441,8 @@ export type CreateRouteOf = (input: {
   resourceType: string;
   properties?: Record<string, unknown> | undefined;
   previousProperties?: Record<string, unknown> | undefined;
+  /** The record's sticky route (go-to-k/cdkd#8081: an update's route, not a create's). */
+  provisionedBy?: 'sdk' | 'cc-api' | undefined;
 }) => { provisionedBy?: 'sdk' | 'cc-api' | undefined };
 
 /**

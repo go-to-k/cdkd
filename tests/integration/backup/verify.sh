@@ -14,6 +14,9 @@
 #   1. Deploy Vault + Plan(referencing the vault) + tag-based Selection. Assert
 #      the resolved `VaultArn` stack output STARTS WITH `arn:aws:backup:` (NOT
 #      the bare vault name) — the proof the BackupVaultArn attribute enriched.
+#   1d/1e. Add a governance-mode vault lock, then remove it: the deploy must
+#      refuse (#8081, a write-only removal Cloud Control cannot send) and AWS and
+#      the record keep the lock.
 #   2. Destroy + assert the vault / plan are gone and the cdkd state file
 #      removed (the empty vault deletes cleanly).
 #
@@ -320,6 +323,65 @@ if [ "${LIVE_V2}" != "1" ]; then
 fi
 echo "    --force-stateful-recreation replaced ${VAULT} with ${VAULT_V2}"
 
+# --- Phase 1d: add a vault lock ----------------------------------------
+# go-to-k/cdkd#8081. `LockConfiguration` holds a write-only member
+# (`ChangeableForDays`), so cdkd's Cloud Control update strips the whole key
+# from the previous side. Governance mode (no ChangeableForDays): the lock never
+# hardens and the empty vault still deletes in Phase 2.
+echo "==> Phase 1d: add a governance-mode vault lock"
+CDKD_TEST_RENAME_VAULT=true CDKD_TEST_VAULT_LOCK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if ! LOCKED=$(aws backup describe-backup-vault --backup-vault-name "${VAULT_V2}" \
+  --region "${REGION}" --query 'Locked' --output text); then
+  echo "FAIL: could not read ${VAULT_V2}'s lock after Phase 1d" >&2; exit 1
+fi
+if [ "${LOCKED}" != "True" ]; then
+  echo "FAIL: ${VAULT_V2} is not locked after deploying LockConfiguration (Locked=${LOCKED})" >&2
+  exit 1
+fi
+echo "    ${VAULT_V2} locked"
+
+# --- Phase 1e: removing the lock is refused ------------------------------
+# Before #8081 this deploy exited 0 ("Only removed write-only properties
+# detected"), the record dropped LockConfiguration, and AWS kept the lock.
+echo "==> Phase 1e: remove LockConfiguration; the deploy must refuse before any AWS call"
+set +e
+UNLOCK_OUT=$(CDKD_TEST_RENAME_VAULT=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
+UNLOCK_RC=$?
+set -e
+echo "${UNLOCK_OUT}"
+if [ "${UNLOCK_RC}" = "0" ]; then
+  echo "FAIL: removing write-only LockConfiguration deployed (rc=0); AWS keeps the lock (#8081)" >&2
+  exit 1
+fi
+for NEEDLE in 'a write-only property removal cannot be applied' \
+              '(AWS::Backup::BackupVault): LockConfiguration is removed from the template' \
+              'No resource was changed'; do
+  if ! grep -qF "${NEEDLE}" <<<"${UNLOCK_OUT}"; then
+    echo "FAIL: the refusal does not carry '${NEEDLE}' (rc=${UNLOCK_RC})" >&2
+    exit 1
+  fi
+done
+if ! LOCKED=$(aws backup describe-backup-vault --backup-vault-name "${VAULT_V2}" \
+  --region "${REGION}" --query 'Locked' --output text); then
+  echo "FAIL: could not read ${VAULT_V2}'s lock after Phase 1e" >&2; exit 1
+fi
+if [ "${LOCKED}" != "True" ]; then
+  echo "FAIL: ${VAULT_V2} lost its lock although the deploy was refused (Locked=${LOCKED})" >&2
+  exit 1
+fi
+if ! RECORDED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '[.resources[] | select(.resourceType == "AWS::Backup::BackupVault")
+      | .properties.LockConfiguration.MinRetentionDays] | first // "absent"'); then
+  echo "FAIL: could not read the state record after Phase 1e" >&2; exit 1
+fi
+if [ "${RECORDED}" != "1" ]; then
+  echo "FAIL: the record lost LockConfiguration after a refused removal (got ${RECORDED})" >&2
+  exit 1
+fi
+echo "    the removal was refused (rc=${UNLOCK_RC}); AWS and the record keep the lock"
+
 # --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -354,4 +416,4 @@ echo "    Vault / Plan / Selection deleted"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — BackupVaultArn Fn::GetAtt enrichment works end-to-end and the tier-2 stateful guard refuses / allows the vault rename, 4 phases passed"
+echo "[verify] PASS — BackupVaultArn Fn::GetAtt enrichment works end-to-end and the tier-2 stateful guard refuses / allows the vault rename, and a write-only LockConfiguration removal is refused (#8081), 6 phases passed"

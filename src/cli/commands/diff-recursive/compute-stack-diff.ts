@@ -640,7 +640,12 @@ export async function computeStackDiff(
 
   // The deploy's nested-stack Type-change and ServiceToken refusals, through
   // the SAME finders over the same inputs (`refusals.ts`).
-  const previewed = previewTypeAndServiceTokenRefusals(changes, stateForDiff.resources, maskForLog);
+  const previewed = previewTypeAndServiceTokenRefusals(
+    changes,
+    stateForDiff.resources,
+    maskForLog,
+    options.createRouteOf
+  );
   blocking = [...blocking, ...previewed.blocking];
   for (const warning of previewed.warnings) logger.warn(printing.mask(warning));
 
