@@ -348,7 +348,13 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
 
   it('after a CREATE names each sent key the Cloud Control model lacked', async () => {
     const p = provider();
-    p['create'] = vi.fn(() => Promise.resolve({ physicalId: 'arn:mfa', attributes: {} }));
+    p['create'] = vi.fn(() =>
+      Promise.resolve({
+        physicalId: 'arn:mfa',
+        attributes: {},
+        sentTopLevelKeys: ['VirtualMfaDeviceName', 'Users', 'Tags'],
+      })
+    );
     p['readCurrentState'] = vi.fn().mockResolvedValue({ VirtualMfaDeviceName: 'mfa', Path: '/', SerialNumber: 'arn:mfa' });
     const b = backend({});
     await makeEngine(p, b, { captureObservedState: true }).deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
@@ -358,6 +364,9 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
   it('after an in-place UPDATE drops a resent key the model now holds and keeps an unsent proof', async () => {
     const p = provider();
     p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, Users: ['u2'] });
+    p['update'] = vi.fn((_id: string, physicalId: string) =>
+      Promise.resolve({ physicalId, wasReplaced: false, attributes: {}, sentTopLevelKeys: ['Users'] })
+    );
     const b = backend({
       R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags', 'Users'] }),
     });
@@ -373,6 +382,9 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
     const p = provider();
     // Tags vanished out of band; the update changes Users only and never sends Tags.
     p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, Users: ['u2'] });
+    p['update'] = vi.fn((_id: string, physicalId: string) =>
+      Promise.resolve({ physicalId, wasReplaced: false, attributes: {}, sentTopLevelKeys: ['Users'] })
+    );
     const b = backend({
       R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: { ...MFA_READBACK, Users: ['u'] }, ccReadModelOmittedKeys: [] }),
     });
@@ -386,6 +398,66 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
     const p2 = provider();
     await makeEngine(p2, backend({ R: after })).deploy(STACK, template(MFA, { ...MFA_BASE, Users: ['u2'] }));
     expect(p2['update']).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes "sent" from the provider, not the record: a key it dropped or held (***) is never proven', async () => {
+    const p = provider();
+    // The record holds Tags as `***` (NoEcho-held) and plaintext is desired;
+    // the provider reports it wrote Users only (Tags left out of the patch).
+    p['update'] = vi.fn((_id: string, physicalId: string) =>
+      Promise.resolve({ physicalId, wasReplaced: false, attributes: {}, sentTopLevelKeys: ['Users'] })
+    );
+    p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, Users: ['u2'] });
+    const b = backend({
+      R: record(MFA, { ...MFA_BASE, Tags: '***' }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: [] }),
+    });
+    await makeEngine(p, b, { captureObservedState: true }).deploy(
+      STACK,
+      template(MFA, { ...MFA_BASE, Users: ['u2'], Tags: TAGS })
+    );
+    expect(savedRecord(b).ccReadModelOmittedKeys).toEqual([]);
+  });
+
+  it('proves nothing on a create whose provider does not report what it wrote', async () => {
+    const p = provider();
+    p['create'] = vi.fn(() => Promise.resolve({ physicalId: 'arn:mfa', attributes: {} }));
+    p['readCurrentState'] = vi.fn().mockResolvedValue(MFA_READBACK);
+    const b = backend({});
+    await makeEngine(p, b, { captureObservedState: true }).deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
+    expect(savedRecord(b).ccReadModelOmittedKeys).toBeUndefined();
+  });
+
+  it('a replacement inside update() proves only what it sent, carrying no earlier proof', async () => {
+    const p = provider();
+    p['update'] = vi.fn(() =>
+      Promise.resolve({ physicalId: 'arn:mfa2', wasReplaced: true, attributes: {}, sentTopLevelKeys: ['Users'] })
+    );
+    p['readCurrentState'] = vi.fn().mockResolvedValue(MFA_READBACK);
+    const b = backend({
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
+    });
+    await makeEngine(p, b, { captureObservedState: true }).deploy(
+      STACK,
+      template(MFA, { ...MFA_BASE, Users: ['u2'], Tags: TAGS })
+    );
+    expect(savedRecord(b).ccReadModelOmittedKeys).toEqual(['Users']);
+  });
+
+  it('a create-only replacement writes the proof from the new resource create', async () => {
+    const p = provider();
+    p['create'] = vi.fn(() =>
+      Promise.resolve({ physicalId: 'arn:mfa2', attributes: {}, sentTopLevelKeys: ['VirtualMfaDeviceName', 'Users', 'Tags'] })
+    );
+    p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, VirtualMfaDeviceName: 'mfa2' });
+    const b = backend({
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }),
+    });
+    await makeEngine(p, b, { captureObservedState: true }).deploy(
+      STACK,
+      template(MFA, { ...MFA_BASE, VirtualMfaDeviceName: 'mfa2', Tags: TAGS })
+    );
+    expect(p['create']).toHaveBeenCalledTimes(1);
+    expect(savedRecord(b).ccReadModelOmittedKeys).toEqual(['Tags', 'Users']);
   });
 
   it('is never written by the deploy-start refresh of an unchanged record (no own write)', async () => {
@@ -403,7 +475,9 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
 
   it('is not written on an SDK-provider record', async () => {
     const p = provider();
-    p['create'] = vi.fn(() => Promise.resolve({ physicalId: 'arn:mfa', attributes: {} }));
+    p['create'] = vi.fn(() =>
+      Promise.resolve({ physicalId: 'arn:mfa', attributes: {}, sentTopLevelKeys: ['Users', 'Tags'] })
+    );
     p['readCurrentState'] = vi.fn().mockResolvedValue(MFA_READBACK);
     const b = backend({});
     const engine = new DeployEngine(
@@ -433,5 +507,81 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
     );
     await engine.deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
     expect(savedRecord(b).ccReadModelOmittedKeys).toBeUndefined();
+  });
+});
+
+describe('a generated sample of the population through both entry points (#8171)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join, resolve } = await import('node:path');
+  const { TOP_LEVEL_PROPERTIES } = await import('../../../src/provisioning/top-level-required.generated.js');
+  const { decideCcReadbackOmittedRemoval } = await import(
+    '../../../src/provisioning/cc-readback-omitted-removals.js'
+  );
+  const ROOT = resolve(__dirname, '../../..');
+  const readJson = (path: string) => JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, unknown>;
+  const tier2 = (readJson('docs/_generated/provider-coverage.json')['tier2'] as unknown[]).map((t) =>
+    typeof t === 'string' ? t : (t as { type: string }).type
+  );
+  const fixed = (file: string, type: string): Set<string> =>
+    new Set(
+      ((readJson(`tests/fixtures/${file}`)['types'] as Record<string, string[][]>)[type] ?? [])
+        .filter((p) => p.length === 1)
+        .map((p) => p[0]!)
+    );
+  const VALUE = 'cdkd-8171-sample';
+  // Every 150th row the module would refuse once proven: spread over the population.
+  const rows: Array<{ type: string; property: string }> = [];
+  let n = 0;
+  for (const type of tier2) {
+    const skip = new Set([
+      ...fixed('cfn-registry-create-only-paths.json', type),
+      ...fixed('cfn-registry-read-only-paths.json', type),
+    ]);
+    for (const property of TOP_LEVEL_PROPERTIES.get(type) ?? []) {
+      if (skip.has(property)) continue;
+      const proven = { provisionedBy: 'cc-api' as const, properties: { [property]: VALUE }, observedProperties: {}, ccReadModelOmittedKeys: [property] };
+      if (!decideCcReadbackOmittedRemoval(type, property, proven).refused) continue;
+      if (n++ % 150 === 0) rows.push({ type, property });
+    }
+  }
+
+  it('samples enough rows', () => {
+    expect(rows.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('refuses each sampled proven row in DeployEngine.deploy (refuseUnsafePlan) and blocks it in the diff preview', async () => {
+    const missed: string[] = [];
+    for (const { type, property } of rows) {
+      const rec = record(type, { [property]: VALUE }, { observedProperties: {}, ccReadModelOmittedKeys: [property] });
+      const p = provider();
+      let code: string | undefined;
+      try {
+        await makeEngine(p, backend({ R: rec })).deploy(STACK, template(type, {}));
+      } catch (error) {
+        code = (error as { code?: string }).code;
+      }
+      const { blocking } = previewTypeAndServiceTokenRefusals(
+        new Map([
+          [
+            'R',
+            {
+              logicalId: 'R',
+              changeType: 'UPDATE',
+              resourceType: type,
+              desiredProperties: {},
+              propertyChanges: [{ path: property, oldValue: VALUE, newValue: undefined, requiresReplacement: false }],
+            },
+          ],
+        ]),
+        { R: rec },
+        (t) => t,
+        vi.fn().mockReturnValue({ provisionedBy: 'cc-api' })
+      );
+      if (code !== CC_WRITE_ONLY_REMOVAL_REFUSED || p['update']!.mock.calls.length > 0 ||
+        blocking.filter((line) => line.includes(`R (${type}): ${property} is removed from the template`)).length !== 1) {
+        missed.push(`${type}.${property} deploy=${code} diff=${blocking.length}`);
+      }
+    }
+    expect(missed).toEqual([]);
   });
 });

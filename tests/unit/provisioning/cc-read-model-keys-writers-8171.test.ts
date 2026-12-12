@@ -55,6 +55,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
 
 const strip = (text: string): string =>
   text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+// `git ls-files`: the tracked set CI checks out (a .git-less extract fails here,
+// which a probe in such an extract must shim).
 const srcFiles = execFileSync('git', ['ls-files', 'src'], { cwd: ROOT, encoding: 'utf8' })
   .trim()
   .split('\n')
@@ -151,26 +153,44 @@ describe('what an own write counts as sent (#8171)', async () => {
   const { ownWriteSentOf, readModelOmittedKeys } = await import(
     '../../../src/deployment/deploy-engine/own-write-omissions.js'
   );
+  const { patchWrittenTopLevelKeys } = await import(
+    '../../../src/provisioning/cc-readback-omitted-removals.js'
+  );
 
-  it('counts only the keys the provider pair differs at, so a NoEcho-held key the update left alone is never sent', () => {
-    // previousForUpdate puts the desired value at a NoEcho-held key (#3729): the
-    // pair agrees there, though the record itself holds `***`.
-    const desired = { Secret: 'plain', Y: 2 };
-    const previous = { Secret: 'plain', Y: 1 };
-    const sent = ownWriteSentOf(false, desired, previous, { ccReadModelOmittedKeys: ['Old'] });
-    expect(sent).toEqual({ sent: ['Y'], previousOmitted: ['Old'] });
-    // The read lacks Secret, yet it is not proven omitted.
-    expect(readModelOmittedKeys(sent, { Y: 2 }, { Secret: '***', Y: 2 })).toEqual([]);
+  it('takes the provider-reported keys, carrying the earlier proof on an in-place update', () => {
+    expect(ownWriteSentOf({ sentTopLevelKeys: ['Y'] }, { ccReadModelOmittedKeys: ['Old'] })).toEqual({
+      sent: ['Y'],
+      previousOmitted: ['Old'],
+    });
+    // A held / dropped key the provider did not report is never proven.
+    const own = ownWriteSentOf({ sentTopLevelKeys: ['Y'] }, {})!;
+    expect(readModelOmittedKeys(own, { Y: 2 }, { Secret: '***', Y: 2 })).toEqual([]);
   });
 
-  it('counts every key of a replacement inside update() and carries no earlier proof', () => {
-    expect(ownWriteSentOf(true, { A: 1, B: 2 }, { A: 1, B: 2 }, { ccReadModelOmittedKeys: ['A'] })).toEqual({
-      sent: ['A', 'B'],
-    });
+  it('a create or a replacement inside update() carries no earlier proof; unknown sends prove nothing new', () => {
+    expect(ownWriteSentOf({ sentTopLevelKeys: ['A'] })).toEqual({ sent: ['A'] });
+    expect(
+      ownWriteSentOf({ sentTopLevelKeys: ['A'], wasReplaced: true }, { ccReadModelOmittedKeys: ['B'] })
+    ).toEqual({ sent: ['A'] });
+    expect(ownWriteSentOf({})).toBeUndefined();
+    expect(ownWriteSentOf({ wasReplaced: true }, { ccReadModelOmittedKeys: ['B'] })).toBeUndefined();
+    expect(ownWriteSentOf({}, { ccReadModelOmittedKeys: ['B'] })).toEqual({ sent: [], previousOmitted: ['B'] });
   });
 
   it('carries an earlier entry while the read still lacks it and the record holds it', () => {
     const own = { sent: [], previousOmitted: ['Tags', 'Gone', 'Back'] };
     expect(readModelOmittedKeys(own, { Back: 1 }, { Tags: [1], Back: 1 })).toEqual(['Tags']);
+  });
+
+  it("reads a patch's written top-level keys: add / replace only, JSON-pointer unescaped", () => {
+    expect(
+      patchWrittenTopLevelKeys([
+        { op: 'add', path: '/Tags' },
+        { op: 'replace', path: '/Config/Nested' },
+        { op: 'remove', path: '/Gone' },
+        { op: 'add', path: '/a~1b~0c' },
+        { op: 'test', path: '/Never' },
+      ])
+    ).toEqual(['Tags', 'Config', 'a/b~c']);
   });
 });

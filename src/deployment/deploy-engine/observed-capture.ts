@@ -304,7 +304,12 @@ export class ObservedCapture {
         // read right after, lacked: the proof a read model omits a key; no
         // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
         const sent = ownWrites.get(logicalId);
-        if (sent !== undefined && target.provisionedBy === 'cc-api') {
+        // A masked-baseline re-capture is never an own write's read.
+        if (
+          sent !== undefined &&
+          recapturedFrom === undefined &&
+          target.provisionedBy === 'cc-api'
+        ) {
           target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
         }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding

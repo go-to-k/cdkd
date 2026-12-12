@@ -27,7 +27,10 @@ import {
   TOP_LEVEL_DEFAULTS,
   TOP_LEVEL_PROPERTIES,
 } from '../../../src/provisioning/top-level-required.generated.js';
-import { decideCcReadbackOmittedRemoval } from '../../../src/provisioning/cc-readback-omitted-removals.js';
+import {
+  CC_READBACK_OMITTED_ACCEPTED,
+  decideCcReadbackOmittedRemoval,
+} from '../../../src/provisioning/cc-readback-omitted-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -54,10 +57,14 @@ for (const type of tier2) {
 }
 
 /** Which mechanism owns the row's removal, by the same rules as the module. */
-function owner(type: string, property: string): 'write-only' | 'ledger' | 'required' | 'provenance' {
+function owner(
+  type: string,
+  property: string
+): 'write-only' | 'ledger' | 'required' | 'accepted' | 'provenance' {
   if (snapshotWriteOnlyTopLevelKeys(type).has(property)) return 'write-only';
   if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined) return 'ledger';
   if (topLevelRequiredDecides(type, property)) return 'required';
+  if (CC_READBACK_OMITTED_ACCEPTED.get(type)?.[property] !== undefined) return 'accepted';
   return 'provenance';
 }
 
@@ -136,6 +143,12 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
       // Held: the observed bag holds it and no proof names it.
       for (const held of [
         refusals(type, property, { ...record, ccReadModelOmittedKeys: [], observedProperties: { [property]: VALUE } }),
+        // A later read holding the key contradicts an older proof (#8171 review).
+        refusals(type, property, {
+          ...record,
+          ccReadModelOmittedKeys: [property],
+          observedProperties: { [property]: VALUE },
+        }),
         refusals(type, property, { ...record, observedProperties: { [property]: VALUE } }),
       ]) {
         if (held.length !== 0 || held.warned.length !== 0) wrong.push(`${type}.${property}`);
@@ -192,7 +205,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
   });
 
   it('leaves every row another mechanism owns to it: never a read-back-omitted refusal', () => {
-    const counts = { 'write-only': 0, ledger: 0, required: 0 };
+    const counts = { 'write-only': 0, ledger: 0, required: 0, accepted: 0 };
     const taken: string[] = [];
     for (const { type, property } of population) {
       const by = owner(type, property);
@@ -210,6 +223,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts['write-only']).toBeGreaterThanOrEqual(100);
     expect(counts.ledger).toBeGreaterThanOrEqual(500);
     expect(counts.required).toBeGreaterThanOrEqual(1);
+    expect(counts.accepted).toBe(2);
   });
 
   it('never claims a schema write-only key, asked directly (the finder pre-filters them)', () => {
@@ -351,6 +365,25 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
         if (refused.length > 0 || warned.length > 0) hits.push(`${type}.${property}`);
       }
     }
+    expect(hits).toEqual([]);
+  });
+
+  it('neither refuses nor warns on a key outside the type registry schema (CloudFormation ignores it)', () => {
+    const hits: string[] = [];
+    let checked = 0;
+    for (const type of new Set(population.map(({ type }) => type))) {
+      const key = 'CdkdUndeclared8171';
+      if ((TOP_LEVEL_PROPERTIES.get(type) ?? []).includes(key)) continue;
+      checked++;
+      const hit = refusals(type, key, {
+        provisionedBy: 'cc-api',
+        properties: { [key]: VALUE },
+        observedProperties: {},
+        ccReadModelOmittedKeys: [key],
+      });
+      if (hit.length > 0 || hit.warned.length > 0) hits.push(type);
+    }
+    expect(checked).toBeGreaterThanOrEqual(1200);
     expect(hits).toEqual([]);
   });
 });

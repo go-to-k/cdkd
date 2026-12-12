@@ -74,16 +74,18 @@ export interface ResourceState {
 
   /**
    * go-to-k/cdkd#8171: the recorded top-level keys a create or update of
-   * cdkd's SENT and the Cloud Control model read right after (the
-   * `afterOwnWrite` capture) lacked, sorted, on a `provisionedBy: 'cc-api'`
-   * record only. A create sends every declared key; an in-place update only
-   * the keys it changed, carrying earlier entries the read still lacks. The one
-   * proof that the type's read model omits a key
+   * cdkd's SENT (as its provider reports: `ResourceCreateResult` /
+   * `ResourceUpdateResult.sentTopLevelKeys`, after the keys it drops or
+   * renames) and the Cloud Control model read right after (the `afterOwnWrite`
+   * capture) lacked, sorted, on a `provisionedBy: 'cc-api'` record only. An
+   * in-place update carries earlier entries the read still lacks. The one proof
+   * that the type's read model omits a key
    * (`provisioning/cc-readback-omitted-removals.ts`): a removal of such a key is
-   * refused. Written ONLY by that capture (`deploy-engine/observed-capture.ts`);
-   * every other writer of `observedProperties` leaves it, and a rebuilt or
-   * re-created record drops it. Key names only, never values. No schema bump:
-   * an older binary drops it, and a key no entry names only warns.
+   * refused, unless a later read holds it. Written ONLY by that capture
+   * (`deploy-engine/observed-capture.ts`); every other writer of
+   * `observedProperties` leaves it, and a rebuilt or re-created record drops it.
+   * Key names only, never values. No schema bump: an older binary drops it, and
+   * a key no entry names only warns.
    */
   ccReadModelOmittedKeys?: string[];
 

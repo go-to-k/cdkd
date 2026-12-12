@@ -118,7 +118,8 @@ export interface NoEchoAttributesResult {
 /**
  * Resource creation result
  */
-export interface ResourceCreateResult extends EffectivePropertiesResult, NoEchoAttributesResult {
+export interface ResourceCreateResult
+  extends EffectivePropertiesResult, NoEchoAttributesResult, SentTopLevelKeysResult {
   /** Physical resource ID */
   physicalId: string;
   /** Resource attributes for Fn::GetAtt resolution */
@@ -126,10 +127,21 @@ export interface ResourceCreateResult extends EffectivePropertiesResult, NoEchoA
 }
 
 /**
+ * go-to-k/cdkd#8171: the top-level keys the provider WROTE to AWS (a Cloud
+ * Control create's `DesiredState` keys; an update's `add` / `replace` patch
+ * paths), after every key it drops or renames. Only a provider that can tell
+ * sets it; absent means "unknown", and no read-back omission is then proven.
+ */
+interface SentTopLevelKeysResult {
+  sentTopLevelKeys?: readonly string[];
+}
+
+/**
  * The data half of {@link ResourceUpdateResult}, split out only so the outcome
  * can be a discriminated union intersected onto it.
  */
-interface ResourceUpdateResultBase extends EffectivePropertiesResult, NoEchoAttributesResult {
+interface ResourceUpdateResultBase
+  extends EffectivePropertiesResult, NoEchoAttributesResult, SentTopLevelKeysResult {
   /** Physical resource ID (may be different if resource was replaced) */
   physicalId: string;
   /** Whether the resource was replaced (new physical ID) */

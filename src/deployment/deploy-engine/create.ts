@@ -34,8 +34,7 @@ import {
   registerNoEchoAttributes,
   secretNameBagFor,
 } from './masking.js';
-import { buildObservedCaptureSiblings } from './observed-capture.js';
-import { ownWriteSentKeys } from './own-write-omissions.js';
+import { buildObservedCaptureSiblings, ownWriteSentOf } from './observed-capture.js';
 import { displayAwsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
@@ -487,8 +486,8 @@ export async function provisionCreate(
     { ...createCaptureSiblings, afterOwnWrite: true },
     createSecrets,
     undefined,
-    // go-to-k/cdkd#8171: a create sends every declared key.
-    { sent: ownWriteSentKeys(resolvedProps) }
+    // go-to-k/cdkd#8171: the keys the provider reports it wrote.
+    ownWriteSentOf(result)
   );
 
   if (counts) counts.created++;

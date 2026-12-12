@@ -5,7 +5,8 @@
 # model holds no Tags), then removes the Tags: `cdkd diff` must block and
 # `cdkd deploy` must refuse before any AWS call, with IAM keeping the tag.
 # Before the fix the deploy exited 0, the record dropped Tags and IAM kept the
-# tag. Destroys clean (the device's delete deactivates it first, #8172).
+# tag. Destroys clean: the device's delete deactivates it first (issue #8172,
+# fixed by PR #8177, which must be merged before this fixture's destroy passes).
 
 set -euo pipefail
 

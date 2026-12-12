@@ -14,9 +14,10 @@
  *
  * So the removal is decided by PROVENANCE, not by a list of types: the record
  * (provisioned through Cloud Control) holds the property, and
- * `ResourceState.ccReadModelOmittedKeys` names it: a create or update of
- * cdkd's SENT the key and the Cloud Control model read right after lacked it
- * (written only by that capture). Refused. A key no such proof names, but the
+ * `ResourceState.ccReadModelOmittedKeys` names it: the provider reported
+ * sending the key on a create or update of cdkd's (`sentTopLevelKeys`) and the
+ * Cloud Control model read right after lacked it (written only by that
+ * capture). Refused, unless a later read holds the key. A key no such proof names, but the
  * record's `observedProperties` lacks, is only WARNED about: that bag may come
  * from a read after an update that never sent the key, or one that followed no
  * write of cdkd's (a refresh, a drift accept, an import), where AWS may simply
@@ -25,6 +26,9 @@
  *
  * - a record not provisioned through Cloud Control (`provisionedBy` other than
  *   `cc-api`), or one with no observed bag or proof;
+ * - a key outside the type's registry schema (CloudFormation ignores it), and a
+ *   reviewed request-only argument with no AWS value
+ *   ({@link CC_READBACK_OMITTED_ACCEPTED});
  * - a recorded value equal to the property's schema `default`
  *   (`TOP_LEVEL_DEFAULTS`): a read model may leave a default out, and the
  *   removal then changes nothing under CloudFormation either;
@@ -44,7 +48,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ResourceState } from '../types/state.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
-import { TOP_LEVEL_DEFAULTS } from './top-level-required.generated.js';
+import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 
 /** A measured removal of a property the read model omits. */
@@ -109,6 +113,29 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
 ]);
 
 /**
+ * Removals of a property the read model omits that CloudFormation accepts with
+ * the SAME end state: a request-only argument of the update call, with no value
+ * AWS keeps (go-to-k/cdkd#8171, reviewed). Neither refused nor warned. Each
+ * row says why.
+ */
+export const CC_READBACK_OMITTED_ACCEPTED: ReadonlyMap<
+  string,
+  Readonly<Record<string, string>>
+> = new Map<string, Readonly<Record<string, string>>>([
+  [
+    'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
+    {
+      // Removed under CloudFormation and Cloud Control alike, the provisioned
+      // product's stack, parameters and tags stayed the same (#8040 batch 3,
+      // lane L04 `sc-loop.out`). `PathId` / `PathName` are in the read model.
+      AcceptLanguage: 'request-only response-language argument; no AWS value (A/B, #8040 batch 3)',
+      ProvisioningPreferences:
+        'request-only StackSet preferences of the provisioning call; no AWS value (A/B, #8040 batch 3)',
+    },
+  ],
+]);
+
+/**
  * A recorded value a read model may leave out as empty, whose removal changes
  * nothing: absent, null, an empty string, array or object.
  */
@@ -154,7 +181,8 @@ export type ReadbackRecord = Pick<
  *   the key, or one that followed no write of cdkd's (the state
  *   refresh-observed command, a drift accept, an import), where AWS may simply
  *   hold no value;
- * - `false`: the observed bag holds the key, or the record has none.
+ * - `false`: the observed bag holds the key (a later read than the proof wins),
+ *   or the record has neither.
  */
 export function readModelOmits(
   resourceType: string,
@@ -165,15 +193,16 @@ export function readModelOmits(
   const recorded = record.properties?.[property];
   if (nothingRecorded(recorded)) return false;
   if (equalsSchemaDefault(resourceType, property, recorded)) return false;
-  if (
-    Array.isArray(record.ccReadModelOmittedKeys) &&
-    record.ccReadModelOmittedKeys.includes(property)
-  ) {
-    return 'proven';
-  }
+  // A later read that holds the key (a refresh, a drift accept) contradicts
+  // an older proof: it wins.
   const observed = record.observedProperties;
-  if (observed === null || typeof observed !== 'object' || Array.isArray(observed)) return false;
-  return Object.hasOwn(observed, property) ? false : 'unproven';
+  const bag =
+    observed !== null && typeof observed === 'object' && !Array.isArray(observed)
+      ? observed
+      : undefined;
+  if (bag !== undefined && Object.hasOwn(bag, property)) return false;
+  if (record.ccReadModelOmittedKeys?.includes(property) === true) return 'proven';
+  return bag === undefined ? false : 'unproven';
 }
 
 /**
@@ -193,6 +222,11 @@ export function decideCcReadbackOmittedRemoval(
   if (writeOnly) return neither;
   if (CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property] !== undefined) return neither;
   if (topLevelRequiredDecides(resourceType, property)) return neither;
+  // A key outside the type's registry schema (CloudFormation ignores it, and
+  // Cloud Control is never sent it, #7594) changes nothing when removed.
+  const declared = TOP_LEVEL_PROPERTIES.get(resourceType);
+  if (declared !== undefined && !declared.includes(property)) return neither;
+  if (CC_READBACK_OMITTED_ACCEPTED.get(resourceType)?.[property] !== undefined) return neither;
   const omits = readModelOmits(resourceType, property, record);
   return { refused: omits === 'proven', warned: omits === 'unproven' };
 }
@@ -243,4 +277,20 @@ export function ccReadbackOmittedRemovalWarning(
     `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation where ` +
     `cdkd refuses that as stateful) to create it without ${name}.`
   );
+}
+
+/**
+ * The top-level keys a Cloud Control patch WROTE (`add` / `replace` ops; a
+ * `remove` writes no value), for `ResourceUpdateResult.sentTopLevelKeys`.
+ */
+export function patchWrittenTopLevelKeys(
+  ops: ReadonlyArray<{ readonly op?: unknown; readonly path?: unknown }>
+): string[] {
+  const keys = new Set<string>();
+  for (const { op, path } of ops) {
+    if ((op !== 'add' && op !== 'replace') || typeof path !== 'string') continue;
+    const key = path.split('/')[1];
+    if (key !== undefined && key !== '') keys.add(key.replace(/~1/g, '/').replace(/~0/g, '~'));
+  }
+  return [...keys];
 }

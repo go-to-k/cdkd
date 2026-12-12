@@ -959,8 +959,8 @@ export async function updateInPlace(
       resolvedProps,
       { ...updateCaptureSiblings, afterOwnWrite: true },
       updateSecrets,
-      undefined, // #8171: the pair the provider diffed, below.
-      ownWriteSentOf(result.wasReplaced, removal.properties, previousSettled, currentResource)
+      undefined, // #8171: the keys the provider reports it wrote.
+      ownWriteSentOf(result, currentResource)
     );
   }
 

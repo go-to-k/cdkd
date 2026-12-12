@@ -74,6 +74,7 @@ import {
   withRemovedBlockDefaults,
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
+import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
@@ -558,6 +559,7 @@ export async function updateInIdLogScope(
     // The type-specific steps around the send (#8080/#8138 Classic ELB, #7121's
     // Lake Formation event standing in for it; see the helper). A reimport that
     // left Cloud Control nothing to apply skips the send; the tail still runs.
+    const sent: string[] = []; // go-to-k/cdkd#8171: the last patch's written keys.
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -588,6 +590,7 @@ export async function updateInIdLogScope(
           send: async (ops) => {
             // A retry reads afresh (a write before a failure; a failed pre-read).
             live.invalidate();
+            sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
             const updateResponse = await this.cloudControlClient.send(
               new UpdateResourceCommand({
                 TypeName: resourceType,
@@ -621,10 +624,7 @@ export async function updateInIdLogScope(
     this.logger.debug(`Updated resource ${logicalId}`);
 
     // The engine handles a replacement before this method: never replaced here.
-    const result: ResourceUpdateResult = {
-      physicalId,
-      wasReplaced: false,
-    };
+    const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (progressEvent?.ResourceModel) {
       result.attributes = this.parseResourceModel(progressEvent.ResourceModel, idLog);

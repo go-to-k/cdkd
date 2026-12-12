@@ -3,37 +3,21 @@
  * a Cloud Control read model omits a key (`ResourceState.ccReadModelOmittedKeys`,
  * written by `observed-capture.ts`'s drain, read by
  * `provisioning/cc-readback-omitted-removals.ts`). A key counts as sent only
- * when the write's own patch carried it, so a key AWS lost out of band and the
- * update never resent is never "proven" omitted.
+ * when the PROVIDER reports it wrote it (`sentTopLevelKeys`: the Cloud Control
+ * create's DesiredState, the update's add / replace paths, after the keys it
+ * drops: null values, CloudFormation-ignored keys, renames), so a key AWS lost
+ * out of band and the update never resent is never "proven" omitted.
  */
-import { isDeepStrictEqual } from 'node:util';
 import type { ResourceState } from '../../types/state.js';
 
 /**
  * go-to-k/cdkd#8171: what an own create / update SENT, for the read-back
- * omission proof: the top-level keys it wrote (a create every declared key; an
- * in-place update only the keys whose value changed, as its patch does) and
- * the record's earlier proven omissions, carried for keys this write did not
- * resend.
+ * omission proof, and the record's earlier proven omissions, carried for keys
+ * this write did not resend.
  */
 export interface OwnWriteSent {
   readonly sent: readonly string[];
   readonly previousOmitted?: readonly string[] | undefined;
-}
-
-/**
- * The top-level keys of `desired` an own write sent: every key of a create
- * (`previous` undefined), else those whose value differs from `previous`. An
- * update passes the SAME pair its provider diffed, so a key that pair leaves
- * equal (a NoEcho-held one, #3729) is never counted.
- */
-export function ownWriteSentKeys(
-  desired: Record<string, unknown>,
-  previous?: Record<string, unknown>
-): string[] {
-  return Object.keys(desired).filter(
-    (key) => previous === undefined || !isDeepStrictEqual(previous[key], desired[key])
-  );
 }
 
 /**
@@ -53,17 +37,20 @@ export function readModelOmittedKeys(
 }
 
 /**
- * What an in-place update sent (`update-in-place.ts`): a replacement inside
- * `update()` is a create; otherwise the keys its provider's pair differs at,
- * plus the record's earlier proof.
+ * What an own write sent, from the provider's result: a create (no `record`)
+ * or a replacement inside `update()` proves only what it sent; an in-place
+ * update also carries the record's earlier proof. A provider that does not
+ * report what it wrote proves nothing new (an in-place update still carries
+ * the earlier proof, which the read must still confirm); a create of such a
+ * provider writes no proof at all.
  */
 export function ownWriteSentOf(
-  replaced: boolean,
-  desired: Record<string, unknown>,
-  previous: Record<string, unknown>,
-  record: Pick<ResourceState, 'ccReadModelOmittedKeys'>
-): OwnWriteSent {
-  return replaced
-    ? { sent: ownWriteSentKeys(desired) }
-    : { sent: ownWriteSentKeys(desired, previous), previousOmitted: record.ccReadModelOmittedKeys };
+  result: { readonly sentTopLevelKeys?: readonly string[]; readonly wasReplaced?: boolean },
+  record?: Pick<ResourceState, 'ccReadModelOmittedKeys'>
+): OwnWriteSent | undefined {
+  const fresh = record === undefined || result.wasReplaced === true;
+  if (fresh) {
+    return result.sentTopLevelKeys === undefined ? undefined : { sent: result.sentTopLevelKeys };
+  }
+  return { sent: result.sentTopLevelKeys ?? [], previousOmitted: record.ccReadModelOmittedKeys };
 }

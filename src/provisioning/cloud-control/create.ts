@@ -155,6 +155,8 @@ export async function createInIdLogScope(
     // Parse resource properties to extract attributes
     const result: ResourceCreateResult = {
       physicalId: progressEvent.Identifier,
+      // go-to-k/cdkd#8171: what the DesiredState carried (ignored keys left out).
+      sentTopLevelKeys: Object.keys(ccProperties),
     };
 
     if (progressEvent.ResourceModel) {
