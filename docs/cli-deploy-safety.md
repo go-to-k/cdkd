@@ -227,6 +227,10 @@ cdkd creates the replacement before deleting the old resource, so the new
 resource would ask for the name the old one still holds, and the create would
 collide. CloudFormation refuses to replace a custom-named resource for the same
 reason. Change or remove the name in the same deploy, then pass the flag.
+Under `--replace`, cdkd deletes the old resource first wherever it can prove
+that resource holds the name, so for those types the message asks only for
+the flag. The plan-level refusal and the `--replace-resource` refusal follow
+the same rule.
 
 Three exemptions apply to this trigger specifically:
 
