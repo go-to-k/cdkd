@@ -32,6 +32,9 @@
 #   5c. Deploy `ckadd` (an `LBCookieStickinessPolicy` `ck` added) exits 0;
 #      st2 stays attached and ck exists (go-to-k/cdkd#8138: the read model
 #      lists st2 under that key, and the handler deleted it, 409).
+#   5d. Deploy `tcpcheck` (a `HealthCheck` set, no policy key changed) exits
+#      0; pp2 / st2 stay attached (go-to-k/cdkd#8138: a patch without
+#      `Policies` had the handler delete the attached pp2, 409).
 #   6. Deploy `none` (Policies removed) exits 0; nothing is attached to the
 #      backend port or the listener, and no policy is left.
 #   8-15 (go-to-k/cdkd#8138): `LbHttps`, an HTTPS listener 443 listing the SSL
@@ -292,6 +295,10 @@ fi
 echo "==> Phase 5c: a cookie-stickiness property added"
 deploy_phase ckadd
 expect_attachments "pp2|st2|pp2|ck=30,st2=90" "Phase 5c"
+
+echo "==> Phase 5d: a HealthCheck change alone"
+deploy_phase tcpcheck
+expect_attachments "pp2|st2|pp2|ck=30,st2=90" "Phase 5d"
 
 echo "==> Phase 6: Policies removed"
 deploy_phase none

@@ -148,8 +148,15 @@ describe('keepUndeclaredLivePolicies (go-to-k/cdkd#8138)', () => {
     expect(keepUndeclaredLivePolicies(addPolicies(SSL_ATTR), drifted, SSL_ATTR, { Policies: [named] }, { readback: true })).toBeUndefined();
   });
 
-  it('leaves the patch alone without a Policies or Listeners op, or without an undeclared entry', () => {
-    expect(keepUndeclaredLivePolicies([{ op: 'add', path: '/CrossZone', value: true }], V1, V1, model)).toBeUndefined();
+  it('adds the live Policies whole to any patch without Policies (a HealthCheck change alone: 409 measured)', () => {
+    const op = { op: 'add', path: '/HealthCheck', value: {} };
+    expect(keepUndeclaredLivePolicies([op], V1, V1, model)!.patch).toEqual([
+      op,
+      { op: 'add', path: '/Policies', value: model.Policies },
+    ]);
+  });
+
+  it('leaves the patch alone without an undeclared entry', () => {
     expect(
       keepUndeclaredLivePolicies(addPolicies(SSL_ATTR), V1, SSL_ATTR, { Policies: [model.Policies[0]] })
     ).toBeUndefined();
@@ -316,7 +323,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     await finish.reattach();
     finish.destroy();
     // Nothing was written before the read, so the shared read is not invalidated.
-    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'destroy']);
+    expect(calls).toEqual(['read model', 'describe', 'read model', 'describe', 'destroy']);
   });
 
   it('attributes changed (listed stickiness): detach + delete, invalidate, read, re-attach after', async () => {
@@ -330,8 +337,8 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     markUpdated();
     await finish.reattach();
     expect(calls).toEqual([
-      'describe',
       'read model',
+      'describe',
       'setListener 80 []',
       'delete stl',
       'invalidate',
@@ -407,7 +414,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(patch).toEqual(addPolicies(rm));
     markUpdated();
     await finish.reattach();
-    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'setListener 443 [ssl]']);
+    expect(calls).toEqual(['read model', 'describe', 'read model', 'describe', 'setListener 443 [ssl]']);
   });
 
   it('drift --revert of listener drift (a Listeners-only patch): the live Policies sent whole, the listeners re-attached', async () => {
@@ -430,7 +437,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(patch).toEqual([listenersOp, { op: 'add', path: '/Policies', value: rmPolicies }]);
     markUpdated();
     await finish.reattach();
-    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'setListener 80 [stl]', 'setListener 443 [ssl]']);
+    expect(calls).toEqual(['read model', 'describe', 'read model', 'describe', 'setListener 80 [stl]', 'setListener 443 [ssl]']);
   });
 
   it('rollback replay (sides swapped) of a failed SSL change: the default kept, the old policy re-attached', async () => {
@@ -445,17 +452,17 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(patch[0]!.value).toContainEqual(DEFAULT_RM);
     markUpdated();
     await finish.reattach();
-    expect(calls).toEqual(['describe', 'read model', 'read model', 'describe', 'setListener 443 [ssl]']);
+    expect(calls).toEqual(['read model', 'describe', 'read model', 'describe', 'setListener 443 [ssl]']);
   });
 
-  it('propagates a still-throttled model read (nothing sent) and destroys the client', async () => {
+  it('propagates a still-throttled model read before building the ELB client or writing anything', async () => {
     const { client, calls } = fakeClient(live({ '80': ['stl'], '443': ['ssl'] }, ['stl']));
     const refused = new Error('throttled');
     const liveModel = { ...fakeLive(RM_V1, calls), readRequired: vi.fn(async () => Promise.reject(refused)) };
     await expect(
       prepareClassicElbUpdate(PROVIDER, input(V1, SSL_ATTR, { patch: addPolicies(SSL_ATTR), live: liveModel }), async () => client)
     ).rejects.toBe(refused);
-    expect(calls).toContain('destroy');
+    expect(calls).toEqual([]);
   });
 
   it('a still-throttled read refuses before any ELB write (a changed listed stickiness policy stays)', async () => {
@@ -465,7 +472,7 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     await expect(
       prepareClassicElbUpdate(PROVIDER, input(SSL_ATTR, ST_ATTR, { patch: addPolicies(ST_ATTR), live: liveModel }), async () => client)
     ).rejects.toBe(refused);
-    expect(calls).toEqual(['describe', 'destroy']);
+    expect(calls).toEqual([]);
   });
 
   it('a patch changing only a stickiness property reads the model and keeps the live entries', async () => {
@@ -477,6 +484,21 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     await prepareClassicElbUpdate(PROVIDER, input(prev, next, { patch, live: fakeLive(rm, calls) }), async () => client);
     expect(patch[0]!.value).toContainEqual({ CookieExpirationPeriod: '60', PolicyName: 'stl' });
     expect(calls).toContain('read model');
+  });
+
+  it('a HealthCheck-only patch keeps the live Policies without building the ELB client', async () => {
+    const build = vi.fn();
+    const calls: string[] = [];
+    const rm = { Policies: [{ PolicyName: 'pp', PolicyType: 'ProxyProtocolPolicyType', Attributes: [], InstancePorts: [], LoadBalancerPorts: [] }] };
+    const prev = { Listeners: [http([])], Policies: [{ ...rm.Policies[0], InstancePorts: ['80'] }], HealthCheck: { Interval: '30' } };
+    const next = { ...prev, HealthCheck: { Interval: '20' } };
+    const patch: { op: string; path: string; value?: unknown }[] = [{ op: 'add', path: '/HealthCheck', value: next.HealthCheck }];
+    expect(await prepareClassicElbUpdate(PROVIDER, input(prev, next, { patch, live: fakeLive(rm, calls) }), build)).toBeUndefined();
+    expect(build).not.toHaveBeenCalled();
+    expect(patch).toEqual([
+      { op: 'add', path: '/HealthCheck', value: next.HealthCheck },
+      { op: 'add', path: '/Policies', value: rm.Policies },
+    ]);
   });
 
   it('a model it cannot read (not throttled) leaves the patch as generated', async () => {
@@ -552,7 +574,9 @@ describe('runUpdateSteps (go-to-k/cdkd#8138)', () => {
  * The class over its input space, end to end (go-to-k/cdkd#8138): one policy
  * `p` of an SSL negotiation or a stickiness type, on an HTTPS listener 443,
  * beside a proxy-protocol policy `bp` both sides attach to backend port 80
- * (`InstancePorts`), with every pair of previous / desired declarations of `p`
+ * (`InstancePorts`), one other key the update changes beside `p`'s (none,
+ * `HealthCheck`, or a cookie-stickiness property `ck`), with every pair of
+ * previous / desired declarations of `p`
  * (absent; declared with an attribute value; attached through its
  * `LoadBalancerPorts`, listed in `PolicyNames`, both or neither), and the
  * default SSL policy present or absent before the update (an emptied HTTPS
@@ -567,9 +591,13 @@ describe('runUpdateSteps (go-to-k/cdkd#8138)', () => {
  *   (#8080), emptying each listener of them first, and refuses to delete an
  *   attached one (409); it creates each desired policy it deleted or lacks,
  *   refusing a stickiness one that exists ("already exists");
- * - a `Listeners`-only patch had it delete model policies: the attached
- *   backend one and the default (409, measured). Modelled as deleting every
- *   model entry (the exact rule was not pinned down);
+ * - a patch without `Policies` had it delete model policies, whatever it
+ *   changed (`Listeners`, `LBCookieStickinessPolicy`, `HealthCheck` alone):
+ *   the attached backend one and the default (409, measured). Modelled as
+ *   deleting every model entry (the exact rule was not pinned down);
+ * - a patch carrying `LBCookieStickinessPolicy` had it delete each stickiness
+ *   policy the read model lists there (those declared in `Policies`
+ *   included) that the patched key lacks (409 on an attached one, measured);
  * - a `Listeners` change re-creates the listeners from the desired lists;
  *   otherwise it sets each listener from the model's lists (minus deleted
  *   names); then it attaches each desired policy to its ports.
@@ -590,9 +618,15 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
     }
   }
   const TYPES = ['SSLNegotiationPolicyType', 'LBCookieStickinessPolicyType'] as const;
+  const EXTRAS = ['none', 'HealthCheck', 'ck'] as const;
+  type Extra = (typeof EXTRAS)[number];
   const cases = TYPES.flatMap((type) =>
     shapes.flatMap((previous) =>
-      shapes.flatMap((desired) => [true, false].map((defaultBefore) => [type, previous, desired, defaultBefore] as const))
+      shapes.flatMap((desired) =>
+        [true, false].flatMap((defaultBefore) =>
+          EXTRAS.map((extra) => [type, previous, desired, defaultBefore, extra] as const)
+        )
+      )
     )
   );
   const BP = {
@@ -602,10 +636,17 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
     InstancePorts: ['80'],
   };
 
-  function template(shape: Shape, type: string): Record<string, unknown> {
+  function template(shape: Shape, type: string, extra: Extra, side: 'previous' | 'desired'): Record<string, unknown> {
     const listener = https(shape.listed ? ['p'] : []);
-    if (!shape.declared) return { Listeners: [listener], Policies: [BP] };
+    const other: Record<string, unknown> =
+      extra === 'HealthCheck'
+        ? { HealthCheck: { Target: 'TCP:80', Interval: side === 'previous' ? '30' : '20' } }
+        : extra === 'ck'
+          ? { LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: side === 'previous' ? '30' : '45' }] }
+          : {};
+    if (!shape.declared) return { Listeners: [listener], Policies: [BP], ...other };
     return {
+      ...other,
       Listeners: [listener],
       Policies: [
         BP,
@@ -621,15 +662,17 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
 
   it('covers every pair (floor)', () => {
     expect(shapes.length).toBe(9);
-    expect(cases.length).toBe(324);
+    expect(cases.length).toBe(972);
   });
 
   it.each(
-    cases.map(([t, p, d, def]) => [t, JSON.stringify(p), JSON.stringify(d), def, p, d] as const)
-  )('%s: previous %s -> desired %s, default before %s', async (type, _p, _d, defaultBefore, previous, desired) => {
+    cases.map(([t, p, d, def, extra]) => [t, JSON.stringify(p), JSON.stringify(d), def, extra, p, d] as const)
+  )('%s: previous %s -> desired %s, default before %s, also changing %s', async (type, _p, _d, defaultBefore, extra, previous, desired) => {
     const stickiness = type === 'LBCookieStickinessPolicyType';
-    const prevBag = template(previous, type);
-    const desiredBag = template(desired, type);
+    const prevBag = template(previous, type, extra, 'previous');
+    const desiredBag = template(desired, type, extra, 'desired');
+    /** The live cookie-stickiness policy `ck` (the read model lists it with `p` when `p` is one). */
+    let ck = extra === 'ck' ? '30' : undefined;
     // AWS after the previous deploy.
     const definitions = new Map<string, string>([['bp', 'x']]);
     if (defaultBefore) definitions.set(DEFAULT_SSL, 'default');
@@ -669,7 +712,7 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
     };
     // The patch as cdkd generates it (top-level add / remove).
     const patch: { op: string; path: string; value?: unknown }[] = [];
-    for (const key of ['Policies', 'Listeners']) {
+    for (const key of ['Policies', 'Listeners', 'HealthCheck', 'LBCookieStickinessPolicy']) {
       const a = JSON.stringify(prevBag[key]);
       const b = JSON.stringify(desiredBag[key]);
       if (a === b) continue;
@@ -694,6 +737,10 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
               }
         ),
       Listeners: [https([...listener443])],
+      LBCookieStickinessPolicy: [
+        ...(ck === undefined ? [] : [{ PolicyName: 'ck', CookieExpirationPeriod: ck }]),
+        ...(stickiness && definitions.has('p') ? [{ PolicyName: 'p', CookieExpirationPeriod: definitions.get('p') }] : []),
+      ],
     });
     let cached: Record<string, unknown> | undefined;
     const liveModel: UpdateLiveModel = {
@@ -731,9 +778,20 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
               );
             })
             .map((entry) => String(entry['PolicyName']))
-        : listenersOp
+        : patch.length > 0
           ? modelPolicies.map((entry) => String(entry['PolicyName']))
           : [];
+      const stickinessOp = patch.some((op) => op.path === '/LBCookieStickinessPolicy');
+      const wantedCookies = (patched['LBCookieStickinessPolicy'] as { PolicyName: string; CookieExpirationPeriod: string }[] | undefined) ?? [];
+      if (stickinessOp) {
+        for (const entry of model['LBCookieStickinessPolicy'] as { PolicyName: string; CookieExpirationPeriod: string }[]) {
+          const want = wantedCookies.find((w) => w.PolicyName === entry.PolicyName);
+          if (want !== undefined && want.CookieExpirationPeriod === entry.CookieExpirationPeriod) continue;
+          if (entry.PolicyName === 'ck') ck = undefined;
+          else await client.deletePolicy('lb', entry.PolicyName);
+        }
+        for (const want of wantedCookies) if (want.PolicyName === 'ck') ck = want.CookieExpirationPeriod;
+      }
       // A Listeners change re-creates the listener (empty: the default).
       setListener(listenersOp ? [] : listener443.filter((n) => !doomed.includes(n)));
       for (const name of doomed) await client.deletePolicy('lb', name);
@@ -790,6 +848,7 @@ describe('end-to-end invariant over every declaration pair on an HTTPS listener 
     if (attached) expect(definitions.get('p')).toBe(desired.value);
     expect(backend80).toEqual(['bp']);
     expect(definitions.get('bp')).toBe('x');
+    if (extra === 'ck') expect(ck).toBe('45');
     // Never a stickiness policy left behind by a removal.
     if (!desired.declared) expect(definitions.has('p')).toBe(false);
   });

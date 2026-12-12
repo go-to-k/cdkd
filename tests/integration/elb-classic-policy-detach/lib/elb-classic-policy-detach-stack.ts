@@ -27,6 +27,9 @@ import type { Construct } from 'constructs';
  * - `ckadd`: `listen` plus an `LBCookieStickinessPolicy` `ck` (go-to-k/cdkd#8138:
  *   the handler deleted the attached `st2`, which the read model lists under
  *   that key, 409);
+ * - `tcpcheck`: `ckadd` plus a `HealthCheck` (kept in every later phase), a
+ *   change touching no policy key (go-to-k/cdkd#8138: the handler deleted the
+ *   attached `pp2`, 409);
  * - `none`: `Policies` removed.
  *
  * go-to-k/cdkd#8138 adds `LbHttps` in the `h*` phases (where `Lb` is at
@@ -79,6 +82,7 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
       rename: [proxy('pp2', 'false'), sticky('st2', '90')],
       listen: [proxy('pp2', 'false'), sticky('st2', '90')],
       ckadd: [proxy('pp2', 'false'), sticky('st2', '90')],
+      tcpcheck: [proxy('pp2', 'false'), sticky('st2', '90')],
       none: undefined,
     };
     const https = phase.startsWith('h');
@@ -87,12 +91,19 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
       availabilityZones: [`${this.region}a`],
       listeners: [
         { loadBalancerPort: '80', instancePort: '80', protocol: 'HTTP' },
-        ...(phase === 'listen' || phase === 'ckadd'
+        ...(phase === 'listen' || phase === 'ckadd' || phase === 'tcpcheck'
           ? [{ loadBalancerPort: '81', instancePort: '81', protocol: 'HTTP' }]
           : []),
       ],
       lbCookieStickinessPolicy:
-        phase === 'ckadd' ? [{ policyName: 'ck', cookieExpirationPeriod: '30' }] : undefined,
+        phase === 'ckadd' || phase === 'tcpcheck'
+          ? [{ policyName: 'ck', cookieExpirationPeriod: '30' }]
+          : undefined,
+      // Set from `tcpcheck` on and never removed (removal is not under test).
+      healthCheck:
+        phase === 'tcpcheck' || phase === 'none' || https
+          ? { target: 'TCP:80', interval: '20', timeout: '5', healthyThreshold: '2', unhealthyThreshold: '2' }
+          : undefined,
       policies: https ? undefined : policies[phase],
     });
     if (https) this.httpsLoadBalancer(phase);

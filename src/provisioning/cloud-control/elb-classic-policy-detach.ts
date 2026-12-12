@@ -439,11 +439,13 @@ function isDefaultSslPolicy(entry: unknown): boolean {
  *   side is the read model itself, only the default SSL policy the desired
  *   side lacks (a record whose baseline is the template): a revert deletes an
  *   out-of-band policy (#8080).
- * - A patch carrying `Listeners` but not `Policies`: the live `Policies`,
- *   whole. Measured, without it the handler deleted the read model's policies
- *   on a `Listeners` change: an attached backend proxy-protocol policy (409),
- *   the default SSL policy (409), and, on a `drift --revert` of listener
- *   drift, the declared SSL policy before that 409.
+ * - A patch without `Policies`, whatever it changes: the live `Policies`,
+ *   whole. Measured, without it the handler deleted the read model's
+ *   policies: on a `Listeners` change an attached backend proxy-protocol
+ *   policy (409), the default SSL policy (409), and, on a `drift --revert` of
+ *   listener drift, the declared SSL policy before that 409; on a
+ *   `LBCookieStickinessPolicy` change or a `HealthCheck` change alone, an
+ *   attached backend policy (409).
  * - A patch carrying `LBCookieStickinessPolicy` / `AppCookieStickinessPolicy`:
  *   the read model lists every stickiness policy there, the ones declared in
  *   `Policies` included, and the handler deleted one the patched key lacked
@@ -465,7 +467,7 @@ export function keepUndeclaredLivePolicies(
   const live = arrayOf(liveModel['Policies']).filter((entry) => policyName(entry) !== undefined);
   const index = out.findIndex((op) => op.path === '/Policies');
   if (index === -1) {
-    if (out.some((op) => op.path === '/Listeners') && live.length > 0) {
+    if (live.length > 0) {
       out.push({ op: 'add', path: '/Policies', value: live });
       kept.push(...named(live));
     }
@@ -665,7 +667,38 @@ export async function prepareClassicElbUpdate(
 ): Promise<ClassicElbUpdateFinish | undefined> {
   const { logicalId, physicalId, resourceType, properties, previousProperties, log } = input;
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
-  if (!touchesPolicies(previousProperties, properties)) return undefined;
+  const { patch, live: liveModel } = input;
+  const purpose =
+    'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)';
+  // Every update of this type: a patch without `Policies` had the handler
+  // delete the read model's policies, whatever else it changed (a
+  // `HealthCheck` alone included; measured, see keepUndeclaredLivePolicies).
+  const keepLive = async (wrote: boolean): Promise<void> => {
+    if (patch === undefined || liveModel === undefined || patch.length === 0) return;
+    // The model Cloud Control reads next: after this step's writes (an
+    // emptied HTTPS listener gets the default SSL policy, created if absent).
+    if (wrote) liveModel.invalidate();
+    const model = await liveModel.readRequired(purpose);
+    const rewritten =
+      model === undefined
+        ? undefined
+        : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
+            readback: input.desiredFromAwsReadback === true,
+          });
+    if (rewritten === undefined) return;
+    log.info(
+      `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's patch, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
+    );
+    patch.splice(0, patch.length, ...rewritten.patch);
+  };
+  // A still-throttled read refuses the update before any write below.
+  if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
+    await liveModel.readRequired(purpose);
+  }
+  if (!touchesPolicies(previousProperties, properties)) {
+    await keepLive(false);
+    return undefined;
+  }
   const client = await buildClient(() => provider.cloudControlClient.config.region());
   const finish: ClassicElbUpdateFinish = {
     plan: [],
@@ -688,17 +721,6 @@ export async function prepareClassicElbUpdate(
     // A load balancer already gone: the update reports that itself.
     if (live === undefined) return finish;
     const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
-    const { patch, live: liveModel } = input;
-    const purpose =
-      'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)';
-    const keeps =
-      patch !== undefined &&
-      liveModel !== undefined &&
-      patch.some((op) =>
-        ['/Policies', '/Listeners', ...STICKINESS_KEYS.map((key) => `/${key}`)].includes(op.path)
-      );
-    // A still-throttled read refuses the update before any write below.
-    if (keeps) await liveModel.readRequired(purpose);
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
     for (const step of finish.plan) {
       const where = step.kind === 'backend' ? 'backend port' : 'listener port';
@@ -715,24 +737,7 @@ export async function prepareClassicElbUpdate(
       );
       await client.deletePolicy(physicalId, name);
     }
-    if (keeps) {
-      // The model Cloud Control reads next: after this step's writes (an
-      // emptied HTTPS listener gets the default SSL policy, created if absent).
-      if (finish.plan.length > 0 || deleted.length > 0) liveModel.invalidate();
-      const model = await liveModel.readRequired(purpose);
-      const rewritten =
-        model === undefined
-          ? undefined
-          : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
-              readback: input.desiredFromAwsReadback === true,
-            });
-      if (rewritten !== undefined) {
-        log.info(
-          `${logicalId}: keeping Classic ELB ${rewritten.kept.length === 1 ? 'policy' : 'policies'} ${rewritten.kept.join(', ')} in the update's patch, so Cloud Control's handler does not delete ${rewritten.kept.length === 1 ? 'it' : 'them'} (go-to-k/cdkd#8138)`
-        );
-        patch.splice(0, patch.length, ...rewritten.patch);
-      }
-    }
+    await keepLive(finish.plan.length > 0 || deleted.length > 0);
     return finish;
   } catch (error) {
     client.destroy();
