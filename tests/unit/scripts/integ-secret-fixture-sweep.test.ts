@@ -217,6 +217,16 @@ const SECRET_MATERIAL: readonly Pattern[] = [
     floor: 0,
     sample: 'authToken: cdk.SecretValue.unsafePlainText(pw),',
   },
+  {
+    what: 'an ElastiCache / MemoryDB user password list -- a literal user credential in the template',
+    // `elasticache.CfnUser` `passwords: [...]` and `memorydb.CfnUser`
+    // `authenticationMode: { Type: 'password', Passwords: [...] }` (#8085's
+    // fixture). Not a bare `password:` key: Cognito's `authFlows` /
+    // `allowedFirstAuthFactors` spell `password: true` without any secret.
+    re: /\b[Pp]asswords:\s*\[/,
+    floor: 1,
+    sample: "authenticationMode: { Type: 'password', Passwords: [password] },",
+  },
 ];
 
 interface Fixture {
@@ -365,6 +375,9 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       // Issue #4029: a generated Aurora master password, resolved through a
       // dynamic reference into the cluster; the fixture sweeps state versions.
       'cc-final-snapshot-handlers',
+      // go-to-k/cdkd#8085: literal ElastiCache / MemoryDB user passwords,
+      // which the state records carry; the fixture sweeps the prefix.
+      'cc-write-only-kept-beside',
       'cognito-resource-server',
       'cross-stack-secret-import',
       'deletion-policy-snapshot-heavy',

@@ -43,10 +43,14 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 # ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
+# The users' password is a template literal, so state (and every S3 version of
+# it) holds it: sweep the prefix's versions (.claude/rules/testing.md).
+. ../s3-versions.sh
 
 STACK="CdkdCcWriteOnlyKeptBesideExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 # User names are account-wide: one suffix per run, every phase.
 WOKB_SUFFIX="r$(date +%s | tail -c 9)"
@@ -75,6 +79,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   fi
   set -eu
 }
@@ -171,5 +176,10 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_
   exit 1
 fi
 echo "    OK: both users and state gone"
+trap - EXIT INT TERM
+cleanup
+# AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-write-only-kept-beside state teardown"
 echo ""
 echo "==> cc-write-only-kept-beside test passed"
