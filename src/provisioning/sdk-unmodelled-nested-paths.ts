@@ -21,6 +21,11 @@
  * A LEAF.
  */
 export const SDK_UNMODELLED_NESTED_PATHS: Readonly<Record<string, readonly string[]>> = {
+  // @aws-sdk/client-iam 3.1184.0 models it on CreateLoginProfile and
+  // UpdateLoginProfile, but the provider sends only Password and
+  // PasswordResetRequired. Cloud Control runs CloudFormation's own handler,
+  // so a removal also clears it as CloudFormation does.
+  'AWS::IAM::User': ['LoginProfile.MaxSigninSessionDuration'],
   // @aws-sdk/client-route-53 3.1175.0 models these, but the provider reads
   // only Comment and EnableAcceleratedRecovery off the two blocks, so the SDK
   // route would still drop them.
