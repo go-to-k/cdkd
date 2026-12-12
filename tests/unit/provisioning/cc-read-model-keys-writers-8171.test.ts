@@ -1,5 +1,5 @@
 /**
- * go-to-k/cdkd#8171: `ResourceState.ccReadModelKeys` is the ONE proof that a
+ * go-to-k/cdkd#8171: `ResourceState.ccReadModelOmittedKeys` is the ONE proof that a
  * Cloud Control read model omits a key, so only the capture right after
  * cdkd's own create / update writes it. Every other writer of
  * `observedProperties` (a read that followed no write of cdkd's, or a
@@ -7,7 +7,7 @@
  *
  * Generated over the tree: every `src/` file that assigns `observedProperties`
  * must carry a decision below, so a NEW writer fails until someone decides
- * what it means for the key list; and `ccReadModelKeys` may be assigned only
+ * what it means for the key list; and `ccReadModelOmittedKeys` may be assigned only
  * in the own-write capture.
  */
 import { readFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ import { describe, it, expect } from 'vite-plus/test';
 
 const ROOT = resolve(__dirname, '../../..');
 
-/** Each writer of `observedProperties`, and why it leaves `ccReadModelKeys` alone. */
+/** Each writer of `observedProperties`, and why it leaves `ccReadModelOmittedKeys` alone. */
 const DECISIONS: Readonly<Record<string, string>> = {
   'src/deployment/deploy-engine/observed-capture.ts':
     'THE writer: stamps the key list only for an afterOwnWrite capture on a cc-api record; the deploy-start refresh and masked re-capture do not',
@@ -62,21 +62,87 @@ const srcFiles = execFileSync('git', ['ls-files', 'src'], { cwd: ROOT, encoding:
 const code = new Map(srcFiles.map((f) => [f, strip(readFileSync(join(ROOT, f), 'utf8'))]));
 
 const WRITES_OBSERVED =
-  /\bobservedProperties\s*=(?!=)|[{,(\s]observedProperties:\s*(?!Record|undefined\b)[^\s]/;
-const WRITES_KEYS = /\bccReadModelKeys\s*=(?!=)|[{,(\s]ccReadModelKeys:\s*(?!_)[^\s]/;
+  /\bobservedProperties\s*=(?!=)|[{,(\s]observedProperties:\s*(?!Record|undefined\b)[^\s]|\[\s*['"`]observedProperties['"`]\s*\]\s*=(?!=)/;
+const WRITES_KEYS =
+  /\bccReadModelOmittedKeys\s*=(?!=)|[{,(\s]ccReadModelOmittedKeys:\s*(?!_)[^\s]|\[\s*['"`]ccReadModelOmittedKeys['"`]\s*\]\s*=(?!=)|defineProperty\([^)]*['"`]ccReadModelOmittedKeys/;
 
 describe('who writes the own-write key list (#8171)', () => {
   it('decides every writer of observedProperties, and lists none that no longer writes it', () => {
     const writers = [...code].filter(([, t]) => WRITES_OBSERVED.test(t)).map(([f]) => f).sort();
     // A literal floor, so a dead scan cannot pass.
     expect(writers.length).toBeGreaterThanOrEqual(20);
-    expect(writers, 'a writer of observedProperties needs a ccReadModelKeys decision').toEqual(
+    expect(writers, 'a writer of observedProperties needs a ccReadModelOmittedKeys decision').toEqual(
       Object.keys(DECISIONS).sort()
     );
   });
 
-  it('lets only the own-write capture assign ccReadModelKeys', () => {
+  it('lets only the own-write capture assign ccReadModelOmittedKeys', () => {
     const writers = [...code].filter(([, t]) => WRITES_KEYS.test(t)).map(([f]) => f);
     expect(writers).toEqual(['src/deployment/deploy-engine/observed-capture.ts']);
+  });
+
+  it("drops the key list wherever a record drops a deleted copy's stale observed bag", () => {
+    // Every site that destructures `observedProperties` away (a re-created
+    // resource's record) must take the key list with it.
+    const droppers = [...code].filter(([, t]) => /observedProperties:\s*_\w+/.test(t));
+    expect(droppers.length).toBeGreaterThanOrEqual(2);
+    const keeping = droppers
+      .filter(([, t]) => !/ccReadModelOmittedKeys:\s*_\w+/.test(t))
+      .map(([f]) => f);
+    expect(keeping).toEqual([]);
+  });
+});
+
+describe('the own-write mark follows the latest capture (#8171)', async () => {
+  const { ObservedCapture } = await import('../../../src/deployment/deploy-engine/observed-capture.js');
+  const make = () =>
+    new ObservedCapture({
+      logger: { debug: () => {}, warn: () => {} },
+      options: { captureObservedState: true, dryRun: false },
+      resolver: {} as never,
+      providerRegistry: {} as never,
+      printingSecretsFor: () => undefined,
+      fingerprintNoEchoValues: () => undefined,
+      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    });
+  const provider = { readCurrentState: async () => ({ Path: '/' }) } as never;
+  const record = (): Record<string, import('../../../src/types/state.js').ResourceState> => ({
+    R: {
+      physicalId: 'p',
+      resourceType: 'AWS::IAM::VirtualMFADevice',
+      provisionedBy: 'cc-api',
+      properties: { Tags: [{ Key: 'k', Value: 'v' }] },
+      attributes: {},
+      dependencies: [],
+    },
+  });
+  const own = { sent: ['Tags'] };
+
+  it('stamps an own-write capture drained as is', async () => {
+    const c = make();
+    const state = record();
+    c.kickOffObservedCapture(provider, 'R', 'p', 'T', {}, { afterOwnWrite: true }, undefined, undefined, own);
+    await c.drainObservedCaptures(state);
+    expect(state['R']!.ccReadModelOmittedKeys).toEqual(['Tags']);
+  });
+
+  it('does not stamp when a later non-own capture of the same id supersedes it', async () => {
+    const c = make();
+    const state = record();
+    c.kickOffObservedCapture(provider, 'R', 'p', 'T', {}, { afterOwnWrite: true }, undefined, undefined, own);
+    c.kickOffObservedCapture(provider, 'R', 'p', 'T', {});
+    await c.drainObservedCaptures(state);
+    expect(state['R']!.observedProperties).toEqual({ Path: '/' });
+    expect(state['R']!.ccReadModelOmittedKeys).toBeUndefined();
+  });
+
+  it('forgets the mark after a drain, so a later non-own capture never stamps', async () => {
+    const c = make();
+    c.kickOffObservedCapture(provider, 'R', 'p', 'T', {}, { afterOwnWrite: true }, undefined, undefined, own);
+    await c.drainObservedCaptures(record());
+    const state = record();
+    c.kickOffObservedCapture(provider, 'R', 'p', 'T', {});
+    await c.drainObservedCaptures(state);
+    expect(state['R']!.ccReadModelOmittedKeys).toBeUndefined();
   });
 });

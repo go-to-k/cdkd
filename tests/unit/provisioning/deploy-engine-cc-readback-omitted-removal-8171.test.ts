@@ -183,7 +183,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
   it('refuses a provisioned product Tags removal before any provider call, with the measured cause', async () => {
     const p = provider();
     const stateBackend = backend({
-      R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelKeys: Object.keys(PP_READBACK) }),
+      R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
     });
     const error = await deployError(makeEngine(p, stateBackend), template(PP, PP_BASE));
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
@@ -203,7 +203,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
   it('refuses a virtual MFA device Tags removal, naming that CloudFormation fails it too', async () => {
     const p = provider();
     const stateBackend = backend({
-      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelKeys: Object.keys(MFA_READBACK) }),
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags', 'Users'] }),
     });
     const error = await deployError(makeEngine(p, stateBackend), template(MFA, MFA_BASE));
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
@@ -215,18 +215,18 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
     const type = 'AWS::Example::Unmeasured';
     const p = provider();
     const error = await deployError(
-      makeEngine(p, backend({ R: record(type, { Name: 'n', Flavor: 'x' }, { observedProperties: { Name: 'n' }, ccReadModelKeys: ['Name'] }) })),
+      makeEngine(p, backend({ R: record(type, { Name: 'n', Flavor: 'x' }, { observedProperties: { Name: 'n' }, ccReadModelOmittedKeys: ['Flavor'] }) })),
       template(type, { Name: 'n' })
     );
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
-    expect(error.message).toContain("read right after cdkd last wrote it, lacks Flavor");
+    expect(error.message).toContain("cdkd sent Flavor and Cloud Control");
     expect(p['update']).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['the own-write read-back holds Tags', { ccReadModelKeys: [...Object.keys(PP_READBACK), 'Tags'] }],
+    ['the own-write read-back holds Tags', { ccReadModelOmittedKeys: [], observedProperties: { ...PP_READBACK, Tags: TAGS } }],
     ['the record has no read-back', {}],
-    ['the record is an SDK provider', { provisionedBy: 'sdk' as const, ccReadModelKeys: Object.keys(PP_READBACK) }],
+    ['the record is an SDK provider', { provisionedBy: 'sdk' as const, ccReadModelOmittedKeys: ['Tags'] }],
   ])('deploys the removal when %s', async (_name, extra) => {
     const p = provider();
     const engine = makeEngine(p, backend({ R: record(PP, { ...PP_BASE, Tags: TAGS }, extra) }));
@@ -257,7 +257,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
       const p = provider();
       const engine = makeEngine(
         p,
-        backend({ R: record(type, { AutoEnableMembers: value }, { observedProperties: {}, ccReadModelKeys: [] }) })
+        backend({ R: record(type, { AutoEnableMembers: value }, { observedProperties: {}, ccReadModelOmittedKeys: ['AutoEnableMembers'] }) })
       );
       try {
         await engine.deploy(STACK, template(type, {}));
@@ -275,7 +275,7 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
 
 describe("cdkd diff blocks on the same rows (#8171)", () => {
   const records = {
-    R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelKeys: Object.keys(PP_READBACK) }),
+    R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
   };
   const change: ResourceChange = {
     logicalId: 'R',
@@ -335,7 +335,7 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
   });
 });
 
-describe('the own-write read-back key list (ccReadModelKeys, #8171)', () => {
+describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () => {
   const savedRecord = (b: Backend): ResourceState => {
     for (const call of b.saveState.mock.calls.slice().reverse()) {
       for (const arg of call) {
@@ -346,27 +346,46 @@ describe('the own-write read-back key list (ccReadModelKeys, #8171)', () => {
     throw new Error('no saved record R');
   };
 
-  it('is written by the capture right after a CREATE, from the Cloud Control model, keys sorted', async () => {
+  it('after a CREATE names each sent key the Cloud Control model lacked', async () => {
     const p = provider();
     p['create'] = vi.fn(() => Promise.resolve({ physicalId: 'arn:mfa', attributes: {} }));
     p['readCurrentState'] = vi.fn().mockResolvedValue({ VirtualMfaDeviceName: 'mfa', Path: '/', SerialNumber: 'arn:mfa' });
     const b = backend({});
     await makeEngine(p, b, { captureObservedState: true }).deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
-    expect(savedRecord(b).ccReadModelKeys).toEqual(['Path', 'SerialNumber', 'VirtualMfaDeviceName']);
+    expect(savedRecord(b).ccReadModelOmittedKeys).toEqual(['Tags', 'Users']);
   });
 
-  it('is rewritten by the capture right after an in-place UPDATE', async () => {
+  it('after an in-place UPDATE drops a resent key the model now holds and keeps an unsent proof', async () => {
     const p = provider();
     p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, Users: ['u2'] });
     const b = backend({
-      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelKeys: ['Path'] }),
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags', 'Users'] }),
     });
     await makeEngine(p, b, { captureObservedState: true }).deploy(
       STACK,
       template(MFA, { ...MFA_BASE, Users: ['u2'], Tags: TAGS })
     );
     expect(p['update']).toHaveBeenCalledTimes(1);
-    expect(savedRecord(b).ccReadModelKeys).toEqual(['Path', 'SerialNumber', 'Users', 'VirtualMfaDeviceName']);
+    expect(savedRecord(b).ccReadModelOmittedKeys).toEqual(['Tags']);
+  });
+
+  it('never proves a key an UPDATE did not send (AWS may have lost it out of band): the later removal only warns', async () => {
+    const p = provider();
+    // Tags vanished out of band; the update changes Users only and never sends Tags.
+    p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, Users: ['u2'] });
+    const b = backend({
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: { ...MFA_READBACK, Users: ['u'] }, ccReadModelOmittedKeys: [] }),
+    });
+    await makeEngine(p, b, { captureObservedState: true }).deploy(
+      STACK,
+      template(MFA, { ...MFA_BASE, Users: ['u2'], Tags: TAGS })
+    );
+    const after = savedRecord(b);
+    expect(after.ccReadModelOmittedKeys).toEqual([]);
+    // The next deploy removes Tags: deployed, not refused.
+    const p2 = provider();
+    await makeEngine(p2, backend({ R: after })).deploy(STACK, template(MFA, { ...MFA_BASE, Users: ['u2'] }));
+    expect(p2['update']).toHaveBeenCalledTimes(1);
   });
 
   it('is never written by the deploy-start refresh of an unchanged record (no own write)', async () => {
@@ -379,7 +398,7 @@ describe('the own-write read-back key list (ccReadModelKeys, #8171)', () => {
     expect(p['readCurrentState']).toHaveBeenCalled();
     const r = savedRecord(b);
     expect(r.observedProperties).toBeDefined();
-    expect(r.ccReadModelKeys).toBeUndefined();
+    expect(r.ccReadModelOmittedKeys).toBeUndefined();
   });
 
   it('is not written on an SDK-provider record', async () => {
@@ -413,6 +432,6 @@ describe('the own-write read-back key list (ccReadModelKeys, #8171)', () => {
       } as never
     );
     await engine.deploy(STACK, template(MFA, { ...MFA_BASE, Tags: TAGS }));
-    expect(savedRecord(b).ccReadModelKeys).toBeUndefined();
+    expect(savedRecord(b).ccReadModelOmittedKeys).toBeUndefined();
   });
 });

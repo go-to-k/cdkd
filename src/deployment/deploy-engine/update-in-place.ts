@@ -1,7 +1,7 @@
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
-import { buildObservedCaptureSiblings } from './observed-capture.js';
+import { buildObservedCaptureSiblings, ownWriteSentKeys } from './observed-capture.js';
 import {
   noteSecretNamedRecord,
   registerNoEchoAttributes,
@@ -958,7 +958,16 @@ export async function updateInPlace(
       resourceType,
       resolvedProps,
       { ...updateCaptureSiblings, afterOwnWrite: true },
-      updateSecrets
+      updateSecrets,
+      undefined,
+      // go-to-k/cdkd#8171: an in-place update sends only the keys it changed
+      // and carries the earlier proof; a replacement inside update() is a create.
+      result.wasReplaced
+        ? { sent: ownWriteSentKeys(resolvedProps) }
+        : {
+            sent: ownWriteSentKeys(resolvedProps, currentResource.properties),
+            previousOmitted: currentResource.ccReadModelOmittedKeys,
+          }
     );
   }
 

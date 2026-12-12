@@ -112,24 +112,30 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     for (const { type, property } of population) {
       if (owner(type, property) !== 'provenance') continue;
       const record = { provisionedBy: 'cc-api' as const, properties: { [property]: VALUE } };
-      // Proven: the key list read right after cdkd's own write lacks it.
+      // Proven: cdkd sent the key and the read right after lacked it.
       const proven = refusals(type, property, {
         ...record,
-        ccReadModelKeys: ['SomethingElse'],
+        ccReadModelOmittedKeys: [property],
         observedProperties: { SomethingElse: 1 },
       });
       if (proven.length !== 1 || proven[0]!.readbackOmitted !== true || proven.warned.length > 0) {
         missed.push(`${type}.${property}`);
       }
-      // Unproven: only an observed bag of unknown provenance lacks it.
-      const unproven = refusals(type, property, { ...record, observedProperties: { SomethingElse: 1 } });
-      if (unproven.length !== 0 || unproven.warned.join() !== property) {
-        unwarned.push(`${type}.${property}`);
+      // Unproven: no proof names it (no list, or one an update that never sent
+      // the key left without it), and only the observed bag lacks it.
+      for (const proof of [undefined, [], ['SomethingElse']]) {
+        const unproven = refusals(type, property, {
+          ...record,
+          ...(proof !== undefined && { ccReadModelOmittedKeys: proof }),
+          observedProperties: { SomethingElse: 1 },
+        });
+        if (unproven.length !== 0 || unproven.warned.join() !== property) {
+          unwarned.push(`${type}.${property} ${JSON.stringify(proof)}`);
+        }
       }
-      // Held: by the own-write key list (whatever a later refresh left in the
-      // observed bag), or by an unstamped observed bag.
+      // Held: the observed bag holds it and no proof names it.
       for (const held of [
-        refusals(type, property, { ...record, ccReadModelKeys: [property], observedProperties: {} }),
+        refusals(type, property, { ...record, ccReadModelOmittedKeys: [], observedProperties: { [property]: VALUE } }),
         refusals(type, property, { ...record, observedProperties: { [property]: VALUE } }),
       ]) {
         if (held.length !== 0 || held.warned.length !== 0) wrong.push(`${type}.${property}`);
@@ -145,8 +151,8 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     for (const { type, property } of population) {
       if (owner(type, property) !== 'provenance') continue;
       const cases: Array<Partial<ResourceState>> = [
-        { provisionedBy: 'sdk', observedProperties: {}, ccReadModelKeys: [] },
-        { provisionedBy: undefined, observedProperties: {}, ccReadModelKeys: [] },
+        { provisionedBy: 'sdk', observedProperties: {}, ccReadModelOmittedKeys: [property] },
+        { provisionedBy: undefined, observedProperties: {}, ccReadModelOmittedKeys: [property] },
         { provisionedBy: 'cc-api' },
       ];
       for (const extra of cases) {
@@ -176,7 +182,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
           provisionedBy: 'cc-api',
           properties: { [property]: value },
           observedProperties: {},
-          ccReadModelKeys: [],
+          ccReadModelOmittedKeys: [property],
         });
         if (hit.length > 0 || hit.warned.length > 0) refused.push(`${type}.${property}=${JSON.stringify(value)}`);
       }
@@ -196,7 +202,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
         provisionedBy: 'cc-api',
         properties: { [property]: VALUE },
         observedProperties: {},
-        ccReadModelKeys: [],
+        ccReadModelOmittedKeys: [property],
       });
       if (hit.some((refusal) => refusal.readbackOmitted === true) || hit.warned.length > 0) taken.push(`${type}.${property}`);
     }
@@ -215,7 +221,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
             provisionedBy: 'cc-api',
             properties: { [property]: VALUE },
             observedProperties: {},
-            ccReadModelKeys: [],
+            ccReadModelOmittedKeys: [property],
           }).refused
       )
       .map(({ type, property }) => `${type}.${property}`);
@@ -231,7 +237,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
           provisionedBy: 'cc-api',
           properties: { [property]: value },
           observedProperties: {},
-          ccReadModelKeys: [],
+          ccReadModelOmittedKeys: [property],
         });
         if (hit.length > 0 || hit.warned.length > 0) refused.push(`${type}.${property}=${JSON.stringify(value)}`);
       }
@@ -247,7 +253,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
           provisionedBy: 'cc-api',
           properties: value === undefined ? {} : { Tags: value },
           observedProperties: {},
-          ccReadModelKeys: [],
+          ccReadModelOmittedKeys: ['Tags'],
         }).refused
       ).toBe(false);
     }
@@ -256,7 +262,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
         provisionedBy: 'cc-api',
         properties: { Tags: [{ Key: 'k', Value: 'v' }] },
         observedProperties: {},
-        ccReadModelKeys: [],
+        ccReadModelOmittedKeys: ['Tags'],
       }).refused
     ).toBe(true);
   });
@@ -294,7 +300,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
           resourceType: 'AWS::IAM::VirtualMFADevice',
           properties: { Tags: [{ Key: 'k', Value: 'v' }] },
           observedProperties: { Path: '/' },
-          ccReadModelKeys: ['Path'],
+          ccReadModelOmittedKeys: ['Tags'],
         },
       },
       routesToCloudControl: () => true,
@@ -307,5 +313,44 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(text).toContain('Refusing to deploy S: 2 Cloud Control property removals cannot be applied.');
     expect(text).toContain('CloudFormation resets each replica region');
     expect(text).toContain('CloudFormation fails every Tags change of a virtual MFA device');
+  });
+
+  it('neither refuses nor warns when this deploy routes the update to an SDK provider', () => {
+    const hits: string[] = [];
+    for (const { type, property } of population) {
+      if (owner(type, property) !== 'provenance') continue;
+      for (const proof of [[property], undefined]) {
+        const warned: string[] = [];
+        const refused = findCcWriteOnlyRemovalRefusals({
+          changes: new Map([
+            [
+              'R',
+              {
+                logicalId: 'R',
+                changeType: 'UPDATE',
+                resourceType: type,
+                propertyChanges: [{ path: property, oldValue: VALUE, newValue: undefined, requiresReplacement: false }],
+              },
+            ],
+          ]),
+          stateResources: {
+            R: {
+              physicalId: 'p',
+              resourceType: type,
+              attributes: {},
+              dependencies: [],
+              provisionedBy: 'cc-api',
+              properties: { [property]: VALUE },
+              observedProperties: {},
+              ...(proof !== undefined && { ccReadModelOmittedKeys: proof }),
+            },
+          },
+          routesToCloudControl: () => false,
+          onUnprovenReadbackOmission: (row) => warned.push(row.property),
+        });
+        if (refused.length > 0 || warned.length > 0) hits.push(`${type}.${property}`);
+      }
+    }
+    expect(hits).toEqual([]);
   });
 });

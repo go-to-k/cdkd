@@ -287,7 +287,7 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
     observedMaskedLeaves: _staleMaskedLeaves,
     noEchoValueMacs: _staleMacs,
     // go-to-k/cdkd#8171: the key list read after the deleted copy's own write.
-    ccReadModelKeys: _staleReadModelKeys,
+    ccReadModelOmittedKeys: _staleReadModelKeys,
     ...prevRecord
   } = prev;
   const restoredProperties =

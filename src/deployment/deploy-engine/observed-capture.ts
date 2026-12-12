@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { DeployEngineOptions } from './options.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
@@ -109,11 +110,12 @@ export class ObservedCapture {
     new Map();
 
   /**
-   * go-to-k/cdkd#8171: the logical ids whose pending capture is the read right
-   * after cdkd's own create / update (`context.afterOwnWrite`). Only such a
-   * capture writes `ResourceState.ccReadModelKeys`.
+   * go-to-k/cdkd#8171: per logical id whose pending capture is the read right
+   * after cdkd's own create / update, the top-level keys that write SENT and
+   * the record's earlier omissions. Only such a capture writes
+   * `ResourceState.ccReadModelOmittedKeys`.
    */
-  readonly ownWriteCaptures: Set<string> = new Set();
+  readonly ownWriteCaptures: Map<string, OwnWriteSent> = new Map();
 
   /**
    * The bags a masked-baseline re-capture produced (issue #3595). Each is the
@@ -163,7 +165,9 @@ export class ObservedCapture {
      * before it is installed, paired through `properties` (the deploy-start
      * refresh of a record that holds `***` there and has no needle bag).
      */
-    maskAt?: { properties: Record<string, unknown>; coordinates: readonly NoEchoCoordinate[] }
+    maskAt?: { properties: Record<string, unknown>; coordinates: readonly NoEchoCoordinate[] },
+    /** go-to-k/cdkd#8171: what an own write sent; see {@link OwnWriteSent}. */
+    ownWrite?: OwnWriteSent
   ): void {
     if (this.deps.options.captureObservedState !== true) return;
     // A capture that cannot run still SUPERSEDES the deploy-start refresh task
@@ -208,7 +212,9 @@ export class ObservedCapture {
     // secret-derived name) is sink-masked too, not only the provider's own lines.
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
-    if (context?.afterOwnWrite === true) this.ownWriteCaptures.add(logicalId);
+    if (context?.afterOwnWrite === true && ownWrite !== undefined) {
+      this.ownWriteCaptures.set(logicalId, ownWrite);
+    }
   }
 
   /**
@@ -235,7 +241,7 @@ export class ObservedCapture {
     if (this.observedCaptureTasks.size === 0) return captured;
     const entries = Array.from(this.observedCaptureTasks.entries());
     this.observedCaptureTasks.clear();
-    const ownWrites = new Set(this.ownWriteCaptures);
+    const ownWrites = new Map(this.ownWriteCaptures);
     this.ownWriteCaptures.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
     let installed = 0;
@@ -293,11 +299,12 @@ export class ObservedCapture {
         // bag that reaches here.
         target.observedProperties =
           recapturedFrom !== undefined ? observed : markSameGenerationBag({ ...observed });
-        // go-to-k/cdkd#8171: the key list of Cloud Control's model right after
-        // cdkd's own write, the proof a read model omits a key; no other
-        // capture writes it (see `ResourceState.ccReadModelKeys`).
-        if (ownWrites.has(logicalId) && target.provisionedBy === 'cc-api') {
-          target.ccReadModelKeys = Object.keys(observed).sort();
+        // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
+        // read right after, lacked: the proof a read model omits a key; no
+        // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
+        const sent = ownWrites.get(logicalId);
+        if (sent !== undefined && target.provisionedBy === 'cc-api') {
+          target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
         }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was
@@ -978,4 +985,45 @@ export function stampReasonlessParameterRefusals(
       safeMsg`${stamped} resource(s) carry an observed-baseline refusal recorded without a reason by an older cdkd, and their template definition reads a template parameter: treated as an unverifiable-parameter refusal (kept until the resource is replaced or re-imported against a CloudFormation stack that proves the parameter).`
     );
   }
+}
+
+/**
+ * go-to-k/cdkd#8171: what an own create / update SENT, for the read-back
+ * omission proof: the top-level keys it wrote (a create every declared key; an
+ * in-place update only the keys whose value changed, as its patch does) and
+ * the record's earlier proven omissions, carried for keys this write did not
+ * resend.
+ */
+export interface OwnWriteSent {
+  readonly sent: readonly string[];
+  readonly previousOmitted?: readonly string[] | undefined;
+}
+
+/**
+ * The top-level keys of `desired` an own write sent: every key of a create
+ * (`previous` undefined), else those whose value differs from `previous`.
+ */
+export function ownWriteSentKeys(
+  desired: Record<string, unknown>,
+  previous?: Record<string, unknown>
+): string[] {
+  return Object.keys(desired).filter(
+    (key) => previous === undefined || !isDeepStrictEqual(previous[key], desired[key])
+  );
+}
+
+/**
+ * The recorded keys an own write proves Cloud Control's read model omits: each
+ * key it sent, or an earlier proof carried, that the read right after lacks.
+ * Limited to keys the new record still holds; sorted.
+ */
+export function readModelOmittedKeys(
+  own: OwnWriteSent,
+  observed: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): string[] {
+  const keys = new Set([...own.sent, ...(own.previousOmitted ?? [])]);
+  return [...keys]
+    .filter((key) => !Object.hasOwn(observed, key) && Object.hasOwn(properties ?? {}, key))
+    .sort();
 }

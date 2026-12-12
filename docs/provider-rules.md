@@ -1710,17 +1710,18 @@ the Cloud Control types to be decided, an unmeasured one named in
 
 **So is a removal of a key the read model omits though the schema does not
 mark it write-only (#8171).** The same finder refuses it by provenance: the
-record (provisioned through Cloud Control) holds the key, and the key list of
-the Cloud Control model read right after cdkd's own last create or update
-(`ccReadModelKeys`, written only by that capture) lacks it, so the `remove`
-patch reaches nothing (a Service Catalog provisioned product's or a virtual
-MFA device's `Tags`). A record without that list whose `observedProperties`
-lacks the key only warns: a refresh, drift accept or import may have read a
-value AWS no longer holds. Neither: a recorded value equal to the schema
-`default` (`TOP_LEVEL_DEFAULTS`, which a read model may leave out), an empty
-value, and a key a write-only, required or `CC_TOP_LEVEL_REMOVALS` row decides
-(`src/provisioning/cc-readback-omitted-removals.ts`). Plan-time only: unlike a
-write-only key, a rollback revert does not keep it yet (#8184).
+record (provisioned through Cloud Control) holds the key, and
+`ccReadModelOmittedKeys` names it: a create or update of cdkd's sent the key
+and the Cloud Control model read right after lacked it (written only by that
+capture), so the `remove` patch reaches nothing (a Service Catalog
+provisioned product's or a virtual MFA device's `Tags`). A key no entry names
+whose `observedProperties` lacks it only warns: that bag may come from a read
+after an update that never sent the key, or from a refresh, drift accept or
+import, where AWS may simply hold no value. Neither: a recorded value equal to
+the schema `default` (`TOP_LEVEL_DEFAULTS`, which a read model may leave out),
+an empty value, and a key a write-only, required or `CC_TOP_LEVEL_REMOVALS`
+row decides (`src/provisioning/cc-readback-omitted-removals.ts`). Plan-time
+only: unlike a write-only key, a rollback revert does not keep it yet (#8184).
 
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object

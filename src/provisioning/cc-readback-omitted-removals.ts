@@ -13,17 +13,18 @@
  * whose read models never hold `Tags`.
  *
  * So the removal is decided by PROVENANCE, not by a list of types: the record
- * (provisioned through Cloud Control) holds the property, and the key list of
- * the Cloud Control model read right after cdkd's OWN last create or update
- * (`ResourceState.ccReadModelKeys`, written only by that capture) lacks it:
- * refused. A record without that list (older than #8171, or a failed
- * capture) whose `observedProperties` lacks the key is only WARNED about:
- * that bag may come from a read that followed no write of cdkd's (a refresh,
- * a drift accept, an import), where AWS may simply hold no value, a removal
- * CloudFormation accepts as a no-op. Neither refused nor warned:
+ * (provisioned through Cloud Control) holds the property, and
+ * `ResourceState.ccReadModelOmittedKeys` names it: a create or update of
+ * cdkd's SENT the key and the Cloud Control model read right after lacked it
+ * (written only by that capture). Refused. A key no such proof names, but the
+ * record's `observedProperties` lacks, is only WARNED about: that bag may come
+ * from a read after an update that never sent the key, or one that followed no
+ * write of cdkd's (a refresh, a drift accept, an import), where AWS may simply
+ * hold no value, a removal CloudFormation accepts as a no-op. Neither refused
+ * nor warned:
  *
  * - a record not provisioned through Cloud Control (`provisionedBy` other than
- *   `cc-api`), or with neither list;
+ *   `cc-api`), or one with no observed bag or proof;
  * - a recorded value equal to the property's schema `default`
  *   (`TOP_LEVEL_DEFAULTS`): a read model may leave a default out, and the
  *   removal then changes nothing under CloudFormation either;
@@ -138,7 +139,7 @@ export function equalsSchemaDefault(
 /** The record fields the provenance reads. */
 export type ReadbackRecord = Pick<
   ResourceState,
-  'provisionedBy' | 'properties' | 'observedProperties' | 'ccReadModelKeys'
+  'provisionedBy' | 'properties' | 'observedProperties' | 'ccReadModelOmittedKeys'
 >;
 
 /**
@@ -146,13 +147,14 @@ export type ReadbackRecord = Pick<
  * firmly. The record must be provisioned through Cloud Control and hold a
  * non-empty, non-default value there. Then:
  *
- * - `'proven'`: the key list Cloud Control's model held right after cdkd's own
- *   last create / update (`ccReadModelKeys`) lacks it;
- * - `'unproven'`: no such list (a record older than #8171, or a failed
- *   capture), and the record's `observedProperties` lacks it. That bag may come
- *   from a read that followed no write of cdkd's (the state refresh-observed
- *   command, a drift accept, an import), where AWS may simply hold no value;
- * - `false`: either list holds the key, or nothing says.
+ * - `'proven'`: `ccReadModelOmittedKeys` names it: a create or update of
+ *   cdkd's SENT the key, and the Cloud Control model read right after lacked it;
+ * - `'unproven'`: no proof names it, but the record's `observedProperties`
+ *   lacks it. That bag may come from a read after an update that never sent
+ *   the key, or one that followed no write of cdkd's (the state
+ *   refresh-observed command, a drift accept, an import), where AWS may simply
+ *   hold no value;
+ * - `false`: the observed bag holds the key, or the record has none.
  */
 export function readModelOmits(
   resourceType: string,
@@ -163,8 +165,11 @@ export function readModelOmits(
   const recorded = record.properties?.[property];
   if (nothingRecorded(recorded)) return false;
   if (equalsSchemaDefault(resourceType, property, recorded)) return false;
-  if (Array.isArray(record.ccReadModelKeys)) {
-    return record.ccReadModelKeys.includes(property) ? false : 'proven';
+  if (
+    Array.isArray(record.ccReadModelOmittedKeys) &&
+    record.ccReadModelOmittedKeys.includes(property)
+  ) {
+    return 'proven';
   }
   const observed = record.observedProperties;
   if (observed === null || typeof observed !== 'object' || Array.isArray(observed)) return false;
@@ -211,8 +216,8 @@ export function ccReadbackOmittedRemovalText(
   }
   return {
     cause:
-      `Cloud Control's model of this resource, read right after cdkd last wrote it, lacks ` +
-      `${name}, so a removal reaches nothing the handler can act on: AWS would keep the value ` +
+      `cdkd sent ${name} and Cloud Control's model of this resource, read right after, lacked ` +
+      `it, so a removal reaches nothing the handler can act on: AWS would keep the value ` +
       `while the record drops it, where CloudFormation hands the handler the previous value`,
     nextStep:
       `keep ${name} declared with the value AWS should hold, or replace the resource ` +
@@ -235,6 +240,7 @@ export function ccReadbackOmittedRemovalWarning(
     `template, but this resource's recorded AWS read-back lacks ${name}, so Cloud Control's ` +
     `read model may never return it and AWS may keep the value after this deploy ` +
     `(go-to-k/cdkd#8171). Check ${name} in AWS afterwards; if it stayed, replace the resource ` +
-    `(--replace-resource ${displayIdent(logicalId)}) to create it without ${name}.`
+    `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation where ` +
+    `cdkd refuses that as stateful) to create it without ${name}.`
   );
 }

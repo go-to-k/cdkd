@@ -4,6 +4,7 @@ import { updatePartialMessage } from '../update-outcome.js';
 import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { type DeployEngine } from '../deploy-engine.js';
 import { registerNoEchoAttributes } from './masking.js';
+import { ownWriteSentKeys } from './observed-capture.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../deploy-engine.js';
 import { checkedReplacementNameChange, createFirstThenDeleteOld } from './replacement.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -471,7 +472,10 @@ export async function updateByReplacement(
     resourceType,
     resolvedProps,
     { afterOwnWrite: true },
-    updateSecrets
+    updateSecrets,
+    undefined,
+    // go-to-k/cdkd#8171: the replacement's create sends every declared key.
+    { sent: ownWriteSentKeys(resolvedProps) }
   );
 
   if (counts) counts.updated++;
