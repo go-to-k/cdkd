@@ -59,8 +59,6 @@ export const CC_WRITE_ONLY_ALTERNATIVES: ReadonlyMap<
     [['TemplateBody', 'TemplateS3Uri', 'TemplateSSMDocumentDetails']],
   ],
   ['AWS::Config::OrganizationConformancePack', [['TemplateBody', 'TemplateS3Uri']]],
-  ['AWS::Omics::Workflow', [['readmeMarkdown', 'readmePath', 'readmeUri']]],
-  ['AWS::Omics::WorkflowVersion', [['readmeMarkdown', 'readmePath', 'readmeUri']]],
   [
     'AWS::StepFunctions::StateMachine',
     [['Definition', 'DefinitionS3Location', 'DefinitionString']],

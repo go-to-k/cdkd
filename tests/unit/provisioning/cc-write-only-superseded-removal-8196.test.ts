@@ -330,10 +330,16 @@ const stem = (name: string): string => {
 };
 
 /**
- * Name-derived pairs the registry does not document as alternatives, with
- * why. Empty while every candidate is one.
+ * Name-derived pairs no group holds, with why.
  */
-const NOT_ALTERNATIVES: ReadonlyMap<string, string> = new Map<string, string>([]);
+const NOT_ALTERNATIVES: ReadonlyMap<string, string> = new Map<string, string>([
+  // Alternatives, but both siblings are create-only: sending one replaces the
+  // workflow, which the finder already leaves alone, so no group is needed.
+  ['AWS::Omics::Workflow readmeMarkdown readmePath', 'create-only sibling'],
+  ['AWS::Omics::Workflow readmeMarkdown readmeUri', 'create-only sibling'],
+  ['AWS::Omics::WorkflowVersion readmeMarkdown readmePath', 'create-only sibling'],
+  ['AWS::Omics::WorkflowVersion readmeMarkdown readmeUri', 'create-only sibling'],
+]);
 
 describe('the alternative population (#8196)', () => {
   const readTypes = (file: string): Record<string, ReadonlyArray<readonly string[]>> =>
