@@ -953,6 +953,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     {
       handled: new Set<string>([
         'AccountRecoverySetting',
+        'AcrConfiguration',
         'AdminCreateUserConfig',
         'AliasAttributes',
         'AutoVerifiedAttributes',
@@ -986,7 +987,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'WebAuthnRelyingPartyID',
         'WebAuthnUserVerification',
       ]),
-      sdkUnwired: new Map<string, string>([['AcrConfiguration', 'not yet implemented by cdkd']]),
+      sdkUnwired: new Map<string, string>(),
       createOnlyDrops: new Set<string>(),
       readOnly: new Set<string>(['Arn', 'ProviderName', 'ProviderURL', 'UserPoolId']),
       primaryIdentifier: new Set<string>(['UserPoolId']),

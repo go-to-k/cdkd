@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1624**
-- Named on the readback path: **1472**
+- Handled properties classified: **1625**
+- Named on the readback path: **1473**
 - Declared unreadable by `getDriftUnknownPaths`: **128**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
@@ -94,7 +94,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::CloudWatch::AnomalyDetector` | `CloudWatchAnomalyDetectorProvider` | Configuration, Dimensions, MetricCharacteristics, MetricMathAnomalyDetector, MetricName, Namespace, SingleMetricAnomalyDetector, Stat |  |
 | `AWS::CodeBuild::Project` | `CodeBuildProvider` | Artifacts, AutoRetryLimit, BadgeEnabled, BuildBatchConfig, Cache, ConcurrentBuildLimit, Description, EncryptionKey, Environment, FileSystemLocations, LogsConfig, Name, QueuedTimeoutInMinutes, ResourceAccessRole, SecondaryArtifacts, SecondarySources, SecondarySourceVersions, ServiceRole, Source, SourceVersion, Tags, TimeoutInMinutes, Visibility, VpcConfig | Triggers |
 | `AWS::CodeCommit::Repository` | `CodeCommitRepositoryProvider` | KmsKeyId, RepositoryDescription, RepositoryName, Tags, Triggers | Code |
-| `AWS::Cognito::UserPool` | `CognitoUserPoolProvider` | AccountRecoverySetting, AdminCreateUserConfig, AliasAttributes, AutoVerifiedAttributes, DcrConfiguration, DeletionProtection, DeviceConfiguration, EmailAuthenticationMessage, EmailAuthenticationSubject, EmailConfiguration, EmailVerificationMessage, EmailVerificationSubject, EnabledMfas, IssuerConfiguration, KeyConfiguration, LambdaConfig, MfaConfiguration, Policies, Schema, SmsAuthenticationMessage, SmsConfiguration, SmsVerificationMessage, UserAttributeUpdateSettings, UsernameAttributes, UsernameConfiguration, UserPoolAddOns, UserPoolName, UserPoolTags, UserPoolTier, VerificationMessageTemplate, WebAuthnFactorConfiguration, WebAuthnRelyingPartyID, WebAuthnUserVerification |  |
+| `AWS::Cognito::UserPool` | `CognitoUserPoolProvider` | AccountRecoverySetting, AcrConfiguration, AdminCreateUserConfig, AliasAttributes, AutoVerifiedAttributes, DcrConfiguration, DeletionProtection, DeviceConfiguration, EmailAuthenticationMessage, EmailAuthenticationSubject, EmailConfiguration, EmailVerificationMessage, EmailVerificationSubject, EnabledMfas, IssuerConfiguration, KeyConfiguration, LambdaConfig, MfaConfiguration, Policies, Schema, SmsAuthenticationMessage, SmsConfiguration, SmsVerificationMessage, UserAttributeUpdateSettings, UsernameAttributes, UsernameConfiguration, UserPoolAddOns, UserPoolName, UserPoolTags, UserPoolTier, VerificationMessageTemplate, WebAuthnFactorConfiguration, WebAuthnRelyingPartyID, WebAuthnUserVerification |  |
 | `AWS::Connect::Instance` | `ConnectInstanceProvider` | Attributes, IdentityManagementType, InstanceAlias, Tags |  |
 | `AWS::DLM::LifecyclePolicy` | `DLMLifecyclePolicyProvider` | CopyTags, CreateInterval, CrossRegionCopyTargets, DefaultPolicy, Description, Exclusions, ExecutionRoleArn, ExtendDeletion, PolicyDetails, RetainInterval, State, Tags |  |
 | `AWS::DocDB::DBCluster` | `DocDBProvider` | BackupRetentionPeriod, CopyTagsToSnapshot, DBClusterIdentifier, DBClusterParameterGroupName, DBSubnetGroupName, DeletionProtection, EnableCloudwatchLogsExports, EngineVersion, KmsKeyId, ManageMasterUserPassword, MasterUsername, NetworkType, Port, PreferredBackupWindow, PreferredMaintenanceWindow, ServerlessV2ScalingConfiguration, StorageEncrypted, StorageType, Tags, VpcSecurityGroupIds | AvailabilityZones, GlobalClusterIdentifier, MasterUserSecretKmsKeyId, RestoreToTime, RestoreType, RotateMasterUserPassword, SnapshotIdentifier, SourceDBClusterIdentifier, UseLatestRestorableTime |
