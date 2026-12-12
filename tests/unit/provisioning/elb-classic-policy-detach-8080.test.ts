@@ -537,6 +537,7 @@ describe('detachDroppedClassicElbPolicies (go-to-k/cdkd#8080)', () => {
       deletePolicy: vi.fn(async (name: string, policy: string) => {
         calls.push(`delete ${name} ${policy}`);
       }),
+      referencePolicyAttributes: vi.fn(async () => undefined),
       destroy: vi.fn(() => {
         calls.push('destroy');
       }),

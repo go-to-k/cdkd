@@ -77,9 +77,67 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
   },
 };
 
+/**
+ * go-to-k/cdkd#8144: lists the schema leaves UNMARKED (neither
+ * `insertionOrder: false` nor `uniqueItems: true`) whose order a live
+ * measurement showed AWS does not keep, so drift compares them as sets. Only
+ * measured rows live here, each naming what was sent, what was read and when.
+ *
+ * A type gets a row set here only after every unmarked array of its schema is
+ * decided: `positional-list-classification.test.ts` reads the registry's
+ * property-shape capture and fails on an array path of a listed type that is
+ * neither a row here nor one of the test's recorded decisions (an id or tag
+ * list the comparator already sorts, a list the read model never fills).
+ */
+export const UNMARKED_UNORDERED_LISTS: Readonly<
+  Record<string, Readonly<Record<string, PositionalListRow>>>
+> = {
+  'AWS::ElasticLoadBalancing::LoadBalancer': {
+    'Listeners[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): created with listeners 80, 443; Cloud Control and DescribeLoadBalancers read 443, 80, and 80, 443 after the handler re-created them',
+    },
+    'Listeners.PolicyNames[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): SetLoadBalancerPoliciesOfListener sent zzc, custom; both reads returned custom, zzc',
+    },
+    'Policies[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): policies created custom, pp, pk, bsa, custom2, reftrue; Cloud Control read reftrue, custom2, bsa, pk, pp, custom',
+    },
+    'Policies.Attributes[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): an SSL policy created with ECDHE-RSA-AES128-GCM-SHA256 then Protocol-TLSv1.2; Cloud Control read Protocol-TLSv1.2 (index 3) before ECDHE-RSA-AES128-GCM-SHA256 (index 6)',
+    },
+    'LBCookieStickinessPolicy[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): created stl, zzc, aac; Cloud Control read aac, zzc, stl',
+    },
+    'AppCookieStickinessPolicy[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): created zza, aaa; Cloud Control read aaa, zza',
+    },
+    'AvailabilityZones[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): created in us-east-1a, then EnableAvailabilityZonesForLoadBalancer sent us-east-1c, us-east-1b; both reads returned us-east-1a, us-east-1b, us-east-1c',
+    },
+  },
+};
+
 /** Each type's `measured-unordered` paths, the lists drift compares as sets. */
 export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {
-  if (!Object.hasOwn(POSITIONAL_LIST_CLASSIFICATION, resourceType)) return [];
-  const rows = POSITIONAL_LIST_CLASSIFICATION[resourceType]!;
-  return Object.keys(rows).filter((path) => rows[path]!.verdict === 'measured-unordered');
+  const out: string[] = [];
+  for (const table of [POSITIONAL_LIST_CLASSIFICATION, UNMARKED_UNORDERED_LISTS]) {
+    if (!Object.hasOwn(table, resourceType)) continue;
+    const rows = table[resourceType]!;
+    out.push(...Object.keys(rows).filter((path) => rows[path]!.verdict === 'measured-unordered'));
+  }
+  return out;
 }
