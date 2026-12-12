@@ -87,8 +87,21 @@ const MEASURED = {
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
 /**
+ * A write-only row go-to-k/cdkd#8040 measured as `reset` (its A/B against a
+ * Cloud Control deploy ended alike), moved here because no `remove` is ever
+ * sent for a write-only key: one ledger per (type, property).
+ */
+const MEASURED_IN_8040 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-11',
+  evidence: '#8040',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+/**
  * The measured rows, by resource type then top-level property. A row moves
  * its property out of the refused baseline.
+ *
+ * cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081)
  */
 export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
@@ -100,6 +113,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     // secret and no password (`describe-endpoints`). Measured on PostgreSQL.
     { Password: { ...MEASURED, onlyWhileDeclared: ['PostgreSqlSettings.SecretsManagerSecretId'] } },
   ],
+  ['AWS::EC2::LaunchTemplate', { VersionDescription: MEASURED_IN_8040 }],
   [
     'AWS::ElastiCache::ReplicationGroup',
     {
@@ -142,11 +156,6 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     { CodeS3Location: { ...MEASURED, onlyWhileDeclared: ['Code'] } },
   ],
   [
-    'AWS::Synthetics::Canary',
-    // Neither arm resets the timeout, memory or environment (`get-canary`).
-    { RunConfig: MEASURED },
-  ],
-  [
     'AWS::CodePipeline::Pipeline',
     // A request flag: both arms apply the update beside it alike.
     { RestartExecutionOnUpdate: MEASURED },
@@ -156,6 +165,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     // Removed from `false`: both arms fall back to rotating on the update.
     { RotateImmediatelyOnUpdate: MEASURED },
   ],
+  ['AWS::Synthetics::Canary', { StartCanaryAfterCreation: MEASURED_IN_8040 }],
   [
     'AWS::ServiceCatalog::Portfolio',
     // A request flag: `describe-portfolio` is the same on both arms.

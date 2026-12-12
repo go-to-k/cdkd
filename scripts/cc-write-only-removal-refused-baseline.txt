@@ -35,7 +35,7 @@ AWS::Athena::WorkGroup WorkGroupConfiguration WorkGroupConfigurationUpdates
 AWS::AuditManager::Assessment Delegations Description Name Scope
 AWS::Backup::BackupVault LockConfiguration
 AWS::BackupGateway::Hypervisor LogGroupArn Name Password Username
-AWS::Batch::ComputeEnvironment ComputeResources ReplaceComputeEnvironment UpdatePolicy
+AWS::Batch::ComputeEnvironment ReplaceComputeEnvironment UpdatePolicy
 AWS::Batch::JobDefinition ResourceRetentionPolicy
 AWS::Bedrock::Agent ActionGroups AutoPrepare
 AWS::Bedrock::AutomatedReasoningPolicy PolicyDefinition
@@ -52,7 +52,6 @@ AWS::BedrockAgentCore::OAuth2CredentialProvider Oauth2ProviderConfigInput
 AWS::BedrockAgentCore::PaymentCredentialProvider ProviderConfigurationInput
 AWS::BedrockAgentCore::Policy ValidationMode
 AWS::Cassandra::Keyspace ClientSideTimestampsEnabled ReplicationSpecification
-AWS::Cassandra::Table AutoScalingSpecifications
 AWS::CloudExtensions::Profile ExtensionDefaults
 AWS::CloudExtensions::ProfileEntry Interfaces Settings
 AWS::CloudFormation::StackSet CallAs OperationPreferences StackInstancesGroup TemplateURL
@@ -84,7 +83,6 @@ AWS::DMS::InstanceProfile InstanceProfileIdentifier
 AWS::DMS::MigrationProject InstanceProfileIdentifier MigrationProjectIdentifier SourceDataProviderDescriptors TargetDataProviderDescriptors
 AWS::DMS::ReplicationInstance AllowMajorVersionUpgrade
 AWS::DMS::ReplicationTask CdcStartTime
-AWS::DSQL::Cluster KmsEncryptionKey
 AWS::DataSync::LocationAzureBlob AzureBlobSasConfiguration Subdirectory
 AWS::DataSync::LocationEFS Subdirectory
 AWS::DataSync::LocationFSxLustre Subdirectory
@@ -117,7 +115,6 @@ AWS::DocDBElastic::Cluster AdminUserPassword
 AWS::EC2::CapacityReservation UnusedReservationBillingOwnerId
 AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
 AWS::EC2::ClientVpnEndpoint DevicePostureOptions
-AWS::EC2::LaunchTemplate VersionDescription
 AWS::EC2::NetworkInterface PublicIpDnsHostnameTypeSpecification
 AWS::EC2::RouteServer PersistRoutesDuration
 AWS::EC2::SpotFleet SpotFleetRequestConfigData
@@ -127,7 +124,6 @@ AWS::EC2::TransitGatewayVpcAttachment AddSubnetIds RemoveSubnetIds
 AWS::EC2::VPCEncryptionControl ApiGatewayV2ExclusionInput EgressOnlyInternetGatewayExclusionInput ElasticFileSystemExclusionInput GlobalAcceleratorExclusionInput InternetGatewayExclusionInput LambdaExclusionInput NatGatewayExclusionInput VirtualPrivateGatewayExclusionInput VpcLatticeExclusionInput VpcPeeringExclusionInput
 AWS::EC2::VPCEndpointService ContributorInsightsEnabled
 AWS::EC2::VPCPeeringConnection AssumeRoleRegion PeerRoleArn
-AWS::EC2::VPNConnection VpnTunnelOptionsSpecifications
 AWS::EC2::VerifiedAccessTrustProvider NativeApplicationOidcOptions
 AWS::EC2::Volume MultiAvailabilityZoneConfiguration OutpostArn
 AWS::ECS::Daemon CapacityProviderArns Critical DaemonTaskDefinitionArn DeploymentConfiguration EnableECSManagedTags EnableExecuteCommand PropagateTags
@@ -138,11 +134,9 @@ AWS::EKS::Nodegroup ForceUpdateEnabled
 AWS::EVS::Environment Hosts InitialVlans
 AWS::ElastiCache::GlobalReplicationGroup AutomaticFailoverEnabled CacheNodeType CacheParameterGroupName EngineVersion GlobalNodeGroupCount GlobalReplicationGroupIdSuffix RegionalConfigurations
 AWS::ElastiCache::ReplicationGroup CacheParameterGroupName CacheSecurityGroupNames EngineVersion NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
-AWS::ElastiCache::User AccessString AuthenticationMode NoPasswordRequired Passwords
 AWS::ElasticBeanstalk::Environment OptionSettings TemplateName
 AWS::ElasticLoadBalancingProxy::Proxy ConfigurationArchive ConfigurationFile
-AWS::ElasticLoadBalancingV2::ListenerRule Actions
-AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3Bucket CaCertificatesBundleS3Key CaCertificatesBundleS3ObjectVersion
+AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3ObjectVersion
 AWS::Elasticsearch::Domain AdvancedSecurityOptions
 AWS::ElementalInference::Dictionary Entries
 AWS::EntityResolution::IdMappingWorkflow IdMappingTechniques
@@ -155,7 +149,6 @@ AWS::GameLift::ContainerFleet DeploymentConfiguration GameServerContainerGroupDe
 AWS::GameLift::ContainerGroupDefinition SourceVersionNumber
 AWS::GameLift::Fleet ApplyCapacity
 AWS::GlobalAccelerator::CrossAccountAttachment Resources
-AWS::GlobalAccelerator::EndpointGroup EndpointConfigurations
 AWS::Glue::Catalog CatalogProperties OverwriteChildResourcePermissionsWithDefault
 AWS::Glue::CustomEntityType Tags
 AWS::Glue::DataQualityRuleset ClientToken
@@ -178,7 +171,7 @@ AWS::IoTSiteWise::AssetModel AssetModelCompositeModels AssetModelProperties
 AWS::IoTWireless::PartnerAccount Sidewalk SidewalkUpdate
 AWS::IoTWireless::WirelessDeviceImportTask Sidewalk
 AWS::Kendra::FeaturedResultsSet FeaturedDocuments
-AWS::KinesisAnalyticsV2::Application ApplicationConfiguration RunConfiguration
+AWS::KinesisAnalyticsV2::Application RunConfiguration
 AWS::LakeFormation::DataLakeSettings MutationType
 AWS::LakeFormation::Resource UseServiceLinkedRole
 AWS::LaunchWizard::Deployment Specifications
@@ -203,7 +196,7 @@ AWS::MediaLive::SignalMap CloudWatchAlarmTemplateGroupIdentifiers EventBridgeRul
 AWS::MediaTailor::Program ScheduleConfiguration
 AWS::MemoryDB::MultiRegionCluster UpdateStrategy
 AWS::MemoryDB::ParameterGroup Parameters
-AWS::MemoryDB::User AccessString AuthenticationMode
+AWS::MemoryDB::User AuthenticationMode
 AWS::NetworkFirewall::Firewall NatGatewayCreateMappings
 AWS::NetworkManager::ConnectAttachment NatGatewayRules RoutingPolicyLabel
 AWS::NetworkManager::DirectConnectGatewayAttachment NatGatewayRules RoutingPolicyLabel
@@ -275,7 +268,7 @@ AWS::SecurityHub::Hub EnableDefaultStandards
 AWS::SecurityLake::DataLake MetaStoreManagerRoleArn
 AWS::SecurityLake::SubscriberNotification NotificationConfiguration
 AWS::ServerlessRepo::Application ReadmeBody
-AWS::ServiceCatalog::CloudFormationProduct AcceptLanguage ProvisioningArtifactParameters ReplaceProvisioningArtifacts
+AWS::ServiceCatalog::CloudFormationProduct AcceptLanguage ReplaceProvisioningArtifacts
 AWS::ServiceCatalog::LaunchNotificationConstraint AcceptLanguage
 AWS::ServiceCatalog::LaunchRoleConstraint AcceptLanguage
 AWS::ServiceCatalog::LaunchTemplateConstraint AcceptLanguage
@@ -285,7 +278,7 @@ AWS::ServiceCatalog::ServiceAction AcceptLanguage
 AWS::ServiceCatalog::StackSetConstraint AcceptLanguage
 AWS::StepFunctions::StateMachineAlias DeploymentPreference
 AWS::SupportApp::SlackWorkspaceConfiguration VersionId
-AWS::Synthetics::Canary Code DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags StartCanaryAfterCreation VisualReference VisualReferences
+AWS::Synthetics::Canary DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags VisualReference VisualReferences
 AWS::Timestream::ScheduledQuery ClientToken
 AWS::Transcribe::MedicalVocabulary VocabularyFileUri
 AWS::Transcribe::Vocabulary DataAccessRoleArn Phrases VocabularyFileUri

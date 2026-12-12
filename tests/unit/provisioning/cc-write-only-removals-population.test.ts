@@ -153,7 +153,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     const rows = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
       Object.keys(props).map((property) => [type, property] as const)
     );
-    expect(rows.length).toBeGreaterThanOrEqual(12);
+    expect(rows.length).toBeGreaterThanOrEqual(11);
     expect(
       rows.filter(([type, property]) => !ccWriteOnlyRemovalLedgerOwns(type, property))
     ).toEqual([]);
@@ -165,15 +165,25 @@ describe('Cloud Control write-only removal population (#8081)', () => {
         .filter(([property]) => population.includes(`${type}.${property}`))
         .map(([property, m]) => [type, property, m.verdict] as const)
     );
-    // #8040 batch 1 measured eight such rows (EC2 LaunchTemplate's three among them).
-    expect(writeOnlyRows.length).toBeGreaterThanOrEqual(8);
+    // #8040's batches measured these (EC2 LaunchTemplate and Synthetics rows among them).
+    expect(writeOnlyRows.length).toBeGreaterThanOrEqual(17);
     for (const [type, property, verdict] of writeOnlyRows) {
-      // A `reset` row rests on a `remove` cdkd never sends for a write-only key.
-      const owned = verdict === 'reset';
-      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(owned);
-      expect(refusedByFinder(type, property, true)).toBe(owned);
+      // A `reset` row rests on a `remove` cdkd never sends for a write-only key: moved here.
+      expect(verdict).not.toBe('reset');
+      expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(false);
     }
-    expect(writeOnlyRows.filter(([, , v]) => v === 'reset').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each([
+    ['AWS::EC2::LaunchTemplate', 'VersionDescription'],
+    ['AWS::Synthetics::Canary', 'StartCanaryAfterCreation'],
+  ])('the moved #8040 reset row %s.%s keeps the deploy\'s verdict: not refused', (type, property) => {
+    const row = CC_WRITE_ONLY_REMOVALS.get(type)?.[property];
+    expect(row).toMatchObject({ verdict: 'no-op-cfn-parity', evidence: '#8040' });
+    expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(true);
+    expect(refusedByFinder(type, property, true)).toBe(false);
+    // #8040's finder never refuses a removal it does not hold as refuse-cfn-fails.
+    expect(CC_TOP_LEVEL_REMOVALS.get(type)?.[property]).toBeUndefined();
   });
 
   it('keeps the baseline sorted and one line per type', () => {

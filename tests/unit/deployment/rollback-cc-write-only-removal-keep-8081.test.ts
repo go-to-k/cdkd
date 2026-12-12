@@ -162,14 +162,20 @@ describe('completed op revert: what is not kept (#8081)', () => {
   });
 });
 
-describe('a #8040 reset row on a write-only key is this ledger\'s on rollback too (#8081)', () => {
-  it('LaunchTemplate VersionDescription is kept via Cloud Control, and not via an SDK route', () => {
+describe('a #8040 reset row moved to this ledger keeps its verdict on rollback (#8081)', () => {
+  it('LaunchTemplate VersionDescription, a measured no-op, is reverted as recorded on either route', () => {
     const type = 'AWS::EC2::LaunchTemplate';
     const removedFrom = { VersionDescription: 'v2' };
-    expect(classifyCcRemovals(type, {}, removedFrom, undefined, [], true).keep).toEqual([
-      'VersionDescription',
-    ]);
+    expect(classifyCcRemovals(type, {}, removedFrom, undefined, [], true).keep).toEqual([]);
     expect(classifyCcRemovals(type, {}, removedFrom, undefined, [], false).keep).toEqual([]);
+  });
+
+  it('an unmeasured write-only key of the same type is kept via Cloud Control', () => {
+    const type = 'AWS::ElastiCache::ReplicationGroup';
+    const removedFrom = { NotificationTopicArn: 'arn:aws:sns:us-east-1:123456789012:t' };
+    expect(classifyCcRemovals(type, {}, removedFrom, undefined, [], true).keep).toEqual([
+      'NotificationTopicArn',
+    ]);
   });
 });
 
