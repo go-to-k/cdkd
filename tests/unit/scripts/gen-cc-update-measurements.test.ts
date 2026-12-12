@@ -4,10 +4,15 @@ import {
   findProblems,
   importedPatchModules,
   parseHelperTypes,
+  reachablePatchModules,
+  updatePathHelperModules,
   renderMarkdown,
   type HelperTexts,
 } from '../../../scripts/gen-cc-update-measurements.ts';
-import type { CcUpdateMeasurement } from '../../../scripts/cc-update-measurements.ts';
+import {
+  CC_UPDATE_FIX_MODULES,
+  type CcUpdateMeasurement,
+} from '../../../scripts/cc-update-measurements.ts';
 
 const row = (over: Partial<CcUpdateMeasurement>): CcUpdateMeasurement => ({
   type: 'AWS::A::B',
@@ -25,6 +30,8 @@ const texts: HelperTexts = {
     "export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly X[]>> = {\n  'AWS::OpenSearchService::Domain': [\n    { path: ['AdvancedOptions'], value: { 'AWS::No::Nest': 1 } },\n  ],\n};\n",
   'cc-read-back-exclusive-keys':
     "export const CC_READ_BACK_EXCLUSIVE_KEYS: Readonly<\n  Record<string, readonly X[]>\n> = {\n  'AWS::StepFunctions::StateMachineAlias': [\n    { readBack: 'RoutingConfiguration', writtenAs: ['DeploymentPreference'] },\n  ],\n};\n",
+  'cc-read-back-respelled-strings':
+    "export const CC_READ_BACK_RESPELLED_KEYS: Readonly<Record<string, readonly string[]>> = {\n  'AWS::Amplify::App': ['CustomHeaders'],\n};\n",
   'guardduty-detector-patch': "const DETECTOR_TYPE = 'AWS::GuardDuty::Detector';\n",
   'elbv2-listener-rule-patch': "const LISTENER_RULE_TYPE = 'AWS::ELBv2::ListenerRule';\n",
   'rds-option-group-patch': "const OPTION_GROUP_TYPE = 'AWS::RDS::OptionGroup';\n",
@@ -37,10 +44,15 @@ const good: CcUpdateMeasurement[] = [
     result: 'refuses',
     fix: 'cc-read-back-exclusive-keys',
   }),
+  row({ type: 'AWS::Amplify::App', result: 'refuses', fix: 'cc-read-back-respelled-strings' }),
   row({ type: 'AWS::GuardDuty::Detector', result: 'refuses', fix: 'guardduty-detector-patch' }),
   row({ type: 'AWS::ELBv2::ListenerRule', result: 'refuses', fix: 'elbv2-listener-rule-patch' }),
   row({ type: 'AWS::RDS::OptionGroup', result: 'refuses', fix: 'rds-option-group-patch' }),
 ];
+
+/** The (g) problems except the every-fix-reached check, which these fixtures do not satisfy. */
+const reachProblems = (problems: readonly string[]): string[] =>
+  problems.filter((p) => !p.includes('does not reach the registered fix'));
 
 describe('gen-cc-update-measurements findProblems', () => {
   it('refuses a fix whose table only names the type in a comment', () => {
@@ -71,8 +83,8 @@ describe('gen-cc-update-measurements findProblems', () => {
       'apigwv2-body-import-patch.ts',
       'sqs-queue-patch.ts',
     ]);
-    expect(findProblems(good, texts, update)).toEqual([
-      'cloud-control/update.ts imports sqs-queue-patch.ts: register it in CC_UPDATE_FIX_MODULES or NOT_READ_MODEL_FIX_MODULES',
+    expect(reachProblems(findProblems(good, texts, update))).toEqual([
+      'cloud-control/update.ts reaches sqs-queue-patch.ts (directly or transitively): register it in CC_UPDATE_FIX_MODULES or NOT_READ_MODEL_FIX_MODULES',
     ]);
     expect(findProblems(good, texts, 'nothing here').join('\n')).toContain(
       'parsed zero patch-helper imports'
@@ -83,6 +95,84 @@ describe('gen-cc-update-measurements findProblems', () => {
     const update =
       "import { a } from './sqs-queue-patch.js';\nimport { b } from './codedeploy-alias-update.js';\n";
     expect(importedPatchModules(update)).toEqual(['sqs-queue-patch.ts']);
+  });
+
+  it('pairs a helper update.ts reaches only through another module (go-to-k/cdkd#8168)', () => {
+    const files: Record<string, string> = {
+      'provisioning/cloud-control/update.ts':
+        "import { a } from '../cc-retry.js';\nimport { b } from './shared.js';\nimport { c } from '../../utils/x.js';\n",
+      'provisioning/cc-retry.ts':
+        "import { t } from './cc-read-back-unregistered.js';\nimport { r } from './cc-read-back-respelled-strings.js';\nimport { u } from './cloud-control/update.js';\n",
+      'provisioning/cloud-control/shared.ts':
+        "const m = await import(\n  '../sqs-queue-patch.js'\n);\nimport './side-effect-patch.js';\nimport { q } from \"../quoted-patch.js\";\n",
+      'utils/x.ts':
+        "import { o } from '../../outside-patch.js';\n// see from './ghost-patch.js'\nconst s = \"import './x-patch.js'\";\n",
+      'provisioning/cc-read-back-respelled-strings.ts': '',
+      'provisioning/cc-read-back-unregistered.ts': '',
+      'provisioning/cloud-control/side-effect-patch.ts': '',
+      'provisioning/quoted-patch.ts': '',
+      'provisioning/sqs-queue-patch.ts': '',
+    };
+    const reached = reachablePatchModules('provisioning/cloud-control/update.ts', (p) => files[p]);
+    expect([...reached].sort()).toEqual([
+      'provisioning/cc-read-back-respelled-strings.ts',
+      'provisioning/cc-read-back-unregistered.ts',
+      'provisioning/cloud-control/side-effect-patch.ts',
+      'provisioning/quoted-patch.ts',
+      'provisioning/sqs-queue-patch.ts',
+    ]);
+    const unregistered = (m: string): string =>
+      `cloud-control/update.ts reaches ${m} (directly or transitively): register it in CC_UPDATE_FIX_MODULES or NOT_READ_MODEL_FIX_MODULES`;
+    expect(reachProblems(findProblems(good, texts, reached)).sort()).toEqual(
+      [
+        'provisioning/cc-read-back-unregistered.ts',
+        'provisioning/cloud-control/side-effect-patch.ts',
+        'provisioning/quoted-patch.ts',
+        'provisioning/sqs-queue-patch.ts',
+      ].map(unregistered)
+    );
+    // The registered table reached through the retry is held to its rows.
+    const noRow = good.filter((r) => r.type !== 'AWS::Amplify::App');
+    expect(findProblems(noRow, texts, reached).join('\n')).toContain(
+      "AWS::Amplify::App: registered in cc-read-back-respelled-strings.ts but has no 'refuses' row"
+    );
+  });
+
+  it('a same-named helper outside src/provisioning/ is not the registered one (go-to-k/cdkd#8168)', () => {
+    const files: Record<string, string> = {
+      'provisioning/cloud-control/update.ts': "import { a } from './cc-read-back-default-paths.js';\n",
+      'provisioning/cloud-control/cc-read-back-default-paths.ts': '',
+    };
+    const reached = reachablePatchModules('provisioning/cloud-control/update.ts', (p) => files[p]);
+    expect(reached).toEqual(['provisioning/cloud-control/cc-read-back-default-paths.ts']);
+    expect(reachProblems(findProblems(good, texts, reached))).toEqual([
+      'cloud-control/update.ts reaches provisioning/cloud-control/cc-read-back-default-paths.ts, named like the registered src/provisioning/cc-read-back-default-paths.ts but not it: rename it or register it',
+    ]);
+    expect(
+      reachProblems(findProblems(good, texts, ['provisioning/cc-read-back-default-paths.ts']))
+    ).toEqual([]);
+  });
+
+  it('--check reads the real update path transitively and reaches every registered fix module', () => {
+    // updatePathHelperModules is what main() hands to findProblems (g).
+    const reached = updatePathHelperModules();
+    const modules = Object.values(CC_UPDATE_FIX_MODULES);
+    expect(modules.length).toBeGreaterThanOrEqual(7);
+    for (const file of modules) expect(reached, file).toContain(`provisioning/${file}`);
+  });
+
+  it('(g) fails when a registered fix is off the update path, as a direct-imports-only read is (go-to-k/cdkd#8168)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const updateText = readFileSync(
+      resolve(import.meta.dirname, '../../../src/provisioning/cloud-control/update.ts'),
+      'utf-8'
+    );
+    // update.ts imports the respelled-strings table only through the retry.
+    expect(findProblems(good, texts, updateText)).toContain(
+      'cloud-control/update.ts does not reach the registered fix cc-read-back-respelled-strings.ts'
+    );
+    expect(findProblems(good, texts, updatePathHelperModules())).toEqual([]);
   });
 
   it('passes a consistent table', () => {

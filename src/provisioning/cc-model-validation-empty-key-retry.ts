@@ -18,6 +18,12 @@ import {
   nameSpelledIn,
   namedMemberRetryPatch,
 } from './cc-named-member-retry.js';
+import {
+  replaceableKeysOf,
+  respelledDocumentReplaces,
+  withMeasuredRespelledKeysDeclared,
+  type ReplaceableKey,
+} from './cc-read-back-respelled-strings.js';
 
 /**
  * go-to-k/cdkd#7799, go-to-k/cdkd#8033: an update refused over a member the
@@ -415,6 +421,8 @@ export function retryDebugLogs(
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
   onRemovalRefused: (paths: readonly string[]) => void;
   onNamedMemberRetry: (paths: readonly string[]) => void;
+  onDeclaredSpellingRetry: (paths: readonly string[]) => void;
+  onDeclaredSpellingSent: (paths: readonly string[]) => void;
 } {
   return {
     onRetry: (refusals) =>
@@ -430,6 +438,16 @@ export function retryDebugLogs(
     onNamedMemberRetry: (paths) =>
       warn(
         `${logicalId}: the update was refused naming ${paths.map((p) => displayIdent(p)).join(', ')}, which the template does not declare (AWS filled them in, or they were set outside cdkd); re-sending it once with those members removed, as CloudFormation's template-only request omits them (go-to-k/cdkd#8165)`
+      ),
+    // go-to-k/cdkd#8168: a measured respelled key goes out as declared.
+    onDeclaredSpellingSent: (paths) =>
+      log(
+        `${logicalId}: ${paths.map((p) => displayIdent(p)).join(', ')} goes out as the template has it (its value, or omitted where undeclared), not as Cloud Control's read model spells it (go-to-k/cdkd#8168)`
+      ),
+    // go-to-k/cdkd#8168: the read model respells declared documents.
+    onDeclaredSpellingRetry: (paths) =>
+      warn(
+        `${logicalId}: the update was refused, and Cloud Control's read model spells ${paths.map((p) => displayIdent(p)).join(', ')} differently from the template; re-sending it once with the template's values, as CloudFormation's request carries them (go-to-k/cdkd#8168)`
       ),
   };
 }
@@ -475,6 +493,8 @@ interface SchemaGuards {
   readonly empty: RemovableMember;
   /** Any optional member (go-to-k/cdkd#8165's named-member retry). */
   readonly named: RemovableMember;
+  /** A top-level key that may be re-sent as declared (go-to-k/cdkd#8168). */
+  readonly replaceable: ReplaceableKey;
 }
 
 const removableCache = new Map<string, Promise<SchemaGuards | undefined>>();
@@ -498,6 +518,7 @@ function schemaGuards(resourceType: string): Promise<SchemaGuards | undefined> {
       return {
         empty: removableMembersOf(parsed, immutable),
         named: schemaMemberGuard(parsed, immutable),
+        replaceable: replaceableKeysOf(parsed, immutable),
       };
     })
     .catch(() => undefined);
@@ -527,6 +548,11 @@ export function schemaNamedRemovableMembers(
   resourceType: string
 ): Promise<RemovableMember | undefined> {
   return schemaGuards(resourceType).then((guards) => guards?.named);
+}
+
+/** go-to-k/cdkd#8168: `replaceableKeysOf` over the same cached schema; `undefined` when unreadable. */
+export function schemaReplaceableKeys(resourceType: string): Promise<ReplaceableKey | undefined> {
+  return schemaGuards(resourceType).then((guards) => guards?.replaceable);
 }
 
 /**
@@ -653,6 +679,12 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   namedRemovable?: () => Promise<RemovableMember | undefined>;
   /** The update is re-sent once without these named, undeclared members. */
   onNamedMemberRetry?: (paths: readonly string[]) => void;
+  /** Overrides {@link schemaReplaceableKeys} (tests). */
+  replaceable?: () => Promise<ReplaceableKey | undefined>;
+  /** The update is re-sent once with these keys' declared spelling (go-to-k/cdkd#8168). */
+  onDeclaredSpellingRetry?: (paths: readonly string[]) => void;
+  /** A measured respelled key is sent up front as declared (go-to-k/cdkd#8168). */
+  onDeclaredSpellingSent?: (paths: readonly string[]) => void;
 }): Promise<T> {
   let preRead: Record<string, unknown> | undefined;
   try {
@@ -660,7 +692,19 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   } catch {
     preRead = undefined;
   }
-  let patch = [...args.patch];
+  // go-to-k/cdkd#8168: a measured key the read model respells goes out as the
+  // template declares it, up front (a template bag only). It is part of the
+  // base request: the #8145 loop below never drops it.
+  const base =
+    args.retryNamedUndeclaredMembers === true &&
+    args.desiredIsReadBack !== true &&
+    args.resourceType !== undefined
+      ? withMeasuredRespelledKeysDeclared(args.resourceType, args.patch, args.desired, preRead)
+      : args.patch;
+  if (base !== args.patch) {
+    args.onDeclaredSpellingSent?.(base.slice(args.patch.length).map((op) => op.path));
+  }
+  let patch = [...base];
   // The schema is looked up only when something could be removed. Without a
   // type, or without its schema, nothing is.
   if (
@@ -680,7 +724,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     const removable = lookup === undefined ? undefined : await lookup();
     if (removable !== undefined) {
       patch = withUndeclaredEmptyMembersRemoved(
-        args.patch,
+        base,
         args.desired,
         preRead,
         removable,
@@ -692,7 +736,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   // dropped and the update re-sent, once per named member, so a type whose
   // immutable member nobody has listed yet gets the pre-#8078 request back
   // instead of a failed deploy.
-  let preRemovals = patch.slice(args.patch.length);
+  let preRemovals = patch.slice(base.length);
   for (;;) {
     try {
       return await args.send(patch);
@@ -700,7 +744,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
       const named = removalsNamedIn(error, preRemovals);
       if (named.length === 0) return retryEmptyMemberRefusal(args, patch, error);
       preRemovals = preRemovals.filter((op) => !named.includes(op));
-      patch = [...args.patch, ...preRemovals];
+      patch = [...base, ...preRemovals];
       args.onRemovalRefused?.(named.map((op) => op.path));
     }
   }
@@ -748,6 +792,8 @@ async function retryEmptyMemberRefusal<T>(
     retryNamedUndeclaredMembers?: boolean;
     namedRemovable?: () => Promise<RemovableMember | undefined>;
     onNamedMemberRetry?: (paths: readonly string[]) => void;
+    replaceable?: () => Promise<ReplaceableKey | undefined>;
+    onDeclaredSpellingRetry?: (paths: readonly string[]) => void;
   },
   patch: readonly JsonPatchOp[],
   error: unknown
@@ -775,7 +821,43 @@ async function retryEmptyMemberRefusal<T>(
     throw error;
   }
   args.onRetry(refusals);
-  return args.send(decision.retry);
+  // go-to-k/cdkd#8168: the same single re-send carries the declared spelling
+  // of each document the read model respells (an empty member it removes is
+  // never a declared string, so the two never meet).
+  const replaces = await respelledReplacesFor(args, patch, liveModel, error);
+  if (replaces.length > 0) args.onDeclaredSpellingRetry?.(replaces.map((op) => op.path));
+  return args.send([...decision.retry, ...replaces]);
+}
+
+/**
+ * go-to-k/cdkd#8168: the `replace` ops re-sending every declared top-level
+ * document string the read model respells ({@link respelledDocumentReplaces}),
+ * or none. Gated as the #8165 retry: a template bag (never `drift --revert` or
+ * a protection flip), a refusal ({@link refusalText}) of a value
+ * ({@link isContentRefusalCode}), a read live model, and a readable schema.
+ */
+async function respelledReplacesFor(
+  args: {
+    desired: Record<string, unknown>;
+    resourceType?: string;
+    desiredIsReadBack?: boolean;
+    retryNamedUndeclaredMembers?: boolean;
+    replaceable?: () => Promise<ReplaceableKey | undefined>;
+  },
+  patch: readonly JsonPatchOp[],
+  liveModel: Record<string, unknown> | undefined,
+  error: unknown
+): Promise<JsonPatchOp[]> {
+  if (args.retryNamedUndeclaredMembers !== true || args.desiredIsReadBack === true) return [];
+  if (liveModel === undefined || refusalText(error) === undefined) return [];
+  if (!isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode)) return [];
+  const lookup =
+    args.replaceable ??
+    (args.resourceType === undefined ? undefined : () => schemaReplaceableKeys(args.resourceType!));
+  const replaceable = lookup === undefined ? undefined : await lookup();
+  return replaceable === undefined
+    ? []
+    : respelledDocumentReplaces(patch, args.desired, liveModel, replaceable);
 }
 
 /**
@@ -788,6 +870,11 @@ async function retryEmptyMemberRefusal<T>(
  * attempt may have written), and a failed read, an unreadable schema, or no
  * qualifying member propagates the refusal as it was. The re-send's own
  * refusal propagates: one retry, never a loop.
+ *
+ * go-to-k/cdkd#8168: the same re-send also carries, as a `replace` with the
+ * template's value, every declared document string the read model respells
+ * ({@link respelledDocumentReplaces}); AWS's text need not name it (Amplify's
+ * "top level must be key value pairs" names nothing).
  */
 async function retryNamedMemberRefusal<T>(
   args: {
@@ -799,6 +886,8 @@ async function retryNamedMemberRefusal<T>(
     retryNamedUndeclaredMembers?: boolean;
     namedRemovable?: () => Promise<RemovableMember | undefined>;
     onNamedMemberRetry?: (paths: readonly string[]) => void;
+    replaceable?: () => Promise<ReplaceableKey | undefined>;
+    onDeclaredSpellingRetry?: (paths: readonly string[]) => void;
   },
   patch: readonly JsonPatchOp[],
   error: unknown
@@ -819,21 +908,44 @@ async function retryNamedMemberRefusal<T>(
     (args.resourceType === undefined
       ? undefined
       : () => schemaNamedRemovableMembers(args.resourceType!));
-  const removable = lookup === undefined ? undefined : await lookup();
-  if (removable === undefined) throw error;
-  const retry = namedMemberRetryPatch(patch, args.desired, liveModel, message, removable);
-  if (retry === undefined) throw error;
-  const removed = retry.slice(patch.length).map((op) => op.path);
-  args.onNamedMemberRetry?.(removed);
+  const [removable, replaces] = await Promise.all([
+    lookup?.(),
+    respelledReplacesFor(args, patch, liveModel, error),
+  ]);
+  // go-to-k/cdkd#8168: ONE re-send carries both: the #8165 removals (members
+  // the template never declared) and the declared spelling of every document
+  // string the read model respells (keys the template declares). The two sets
+  // are disjoint by provenance, and a string has no members to remove below it.
+  const removals =
+    removable === undefined
+      ? []
+      : (namedMemberRetryPatch(patch, args.desired, liveModel, message, removable)?.slice(
+          patch.length
+        ) ?? []);
+  if (removals.length === 0 && replaces.length === 0) throw error;
+  const removed = removals.map((op) => op.path);
+  const respelled = replaces.map((op) => op.path);
+  if (removed.length > 0) args.onNamedMemberRetry?.(removed);
+  if (respelled.length > 0) args.onDeclaredSpellingRetry?.(respelled);
+  const retry = [...patch, ...removals, ...replaces];
   try {
     return await args.send(retry);
   } catch (retryError) {
     // The re-send's refusal propagates, carrying the first one: a coincidental
     // name match must not hide the original cause.
+    const changes = [
+      ...(removed.length > 0
+        ? [`without ${removed.map((p) => displayIdent(p)).join(', ')} (go-to-k/cdkd#8165)`]
+        : []),
+      ...(respelled.length > 0
+        ? [
+            `with the template's ${respelled.map((p) => displayIdent(p)).join(', ')} (go-to-k/cdkd#8168)`,
+          ]
+        : []),
+    ];
     try {
       (retryError as { message: string }).message +=
-        `\ncdkd: this was a re-send without ${removed.map((p) => displayIdent(p)).join(', ')} ` +
-        `(go-to-k/cdkd#8165); the first attempt was refused: ${message}`;
+        `\ncdkd: this was a re-send ${changes.join(' and ')}; the first attempt was refused: ${message}`;
     } catch {
       // A frozen error: propagate it as AWS sent it.
     }

@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **236**
+- Types: **237**
 - clean: **170**
-- refuses: **24**
+- refuses: **25**
 - no-mutable-property: **42**
 - not-measured: **0**
 
@@ -41,6 +41,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 
 | Type | Result | Probe | Fix / exemption | Issue | Measured | Note |
 | --- | --- | --- | --- | --- | --- | --- |
+| AWS::Amplify::App | refuses | Description (UpdateApp) | `cc-read-back-respelled-strings` | #8168 | 2026-12-12 | CustomHeaders declared as YAML (customHeaders: ...) reads back as the inner JSON array; UpdateApp refuses that spelling ("Invalid spec, yaml parsing error: Invalid spec, top level must be key value pairs"), and the same patch with the declared YAML succeeds. CloudFormation sends the declared YAML. With CustomHeaders removed from the template AWS keeps them, and a later update re-sending the read-back JSON failed the same way; with remove /CustomHeaders it succeeds and AWS keeps them. BuildSpec (YAML) reads back byte-identical |
 | AWS::ApiGateway::ApiKey | clean | Description (UpdateApiKey) |  | #6676 | 2026-11-20 |  |
 | AWS::ApiGateway::BasePathMapping | clean | Stage (UpdateBasePathMapping) |  | #7213 | 2026-11-29 | regional domain on a self-signed certificate imported into ACM |
 | AWS::ApiGateway::ClientCertificate | clean | Description (UpdateClientCertificate) |  | #6676 | 2026-11-20 |  |
