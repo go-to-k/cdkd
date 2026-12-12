@@ -85,7 +85,8 @@ nothing leaked, then clear the sentinel:
 # state-side: no state.json for this run (deployments/*.jsonl legitimately survives)
 aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
 # resource-side: sweep by the CdkdBughunt${RUN} naming (Lambdas, tables,
-# buckets, roles, log groups, SSM params)
+# buckets, roles, log groups, SSM params), and by resource family for any
+# create that failed: a handler-named remnant carries no prefix (#8063)
 .claude/skills/hunt-bugs/bughunt-track.sh verify   # asserts each tracked stack's state.json is gone
 .claude/skills/hunt-bugs/bughunt-track.sh clear    # only after orphan-zero
 ```
