@@ -260,9 +260,15 @@ function desiredBag(change: ResourceChange, record: ResourceState): Record<strin
  * a mask or a dynamic reference (a secret the record keeps as its reference).
  */
 function mayResolveUnchanged(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
-  return [pc.oldValue, pc.newValue].some(
-    (value) => mentionsMask(value) || valueMentionsDynamicReference(value)
-  );
+  // Two different references on both sides, neither masked, are a change.
+  const sides = [pc.oldValue, pc.newValue];
+  if (
+    sides.every((value) => valueMentionsDynamicReference(value) && !mentionsMask(value)) &&
+    JSON.stringify(pc.oldValue) !== JSON.stringify(pc.newValue)
+  ) {
+    return false;
+  }
+  return sides.some((value) => mentionsMask(value) || valueMentionsDynamicReference(value));
 }
 
 /** One row a plan's in-place Cloud Control update meets. */

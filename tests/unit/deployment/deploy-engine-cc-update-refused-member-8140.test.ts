@@ -505,6 +505,29 @@ describe('findCcUpdateRefusedMembers gates (#8140)', () => {
     expect(route).not.toHaveBeenCalled();
   });
 
+  it('judges a change between two different references, which is no possible no-op', () => {
+    const out = findCcUpdateRefusedMembers({
+      changes: new Map([
+        [
+          'R',
+          change({
+            propertyChanges: [
+              {
+                path: 'LogUri',
+                oldValue: '{{resolve:ssm:/a}}',
+                newValue: '{{resolve:ssm:/b}}',
+                requiresReplacement: false,
+              },
+            ],
+          }),
+        ],
+      ]),
+      stateResources: records,
+      routesToCloudControl: routeCc,
+    });
+    expect(out.refused).toHaveLength(1);
+  });
+
   it('needs the record to hold the member too, and reads a removal from the diff rows', () => {
     const { KerberosAttributes: _k, ...bare } = CLUSTER;
     expect(
