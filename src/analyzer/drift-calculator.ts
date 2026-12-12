@@ -36,6 +36,7 @@ import {
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
+import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
@@ -151,6 +152,9 @@ export function calculateResourceDrift(
   // go-to-k/cdkd#8077: BEFORE the sorts below, so both sides of an unordered
   // list sort on the same members.
   if (options?.resourceType !== undefined) {
+    // go-to-k/cdkd#8183: a measured key the read model respells compares by
+    // parsed document, on whichever baseline (template or read-back).
+    stateProperties = alignRespelledDocuments(options.resourceType, stateProperties, awsProperties);
     stateProperties = stripArrayElementMembers(
       stateProperties,
       options.resourceType,

@@ -9,6 +9,10 @@ import { hasOwnKey, ownValue, defineOwnKey, hasPlainPrototype } from '../../../u
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import {
+  respelledKeysOf,
+  respelledRevertSpelling,
+} from '../../../provisioning/cc-read-back-respelled-strings.js';
+import {
   mergeUntemplatedValue,
   isCfnTagList,
   isTagListKey,
@@ -146,6 +150,56 @@ export function buildRevertNewProperties(
     }
   }
   return result;
+}
+
+/**
+ * go-to-k/cdkd#8183: the revert bag with each measured respelled key
+ * (`CC_READ_BACK_RESPELLED_KEYS`) it holds in a shape the service accepts.
+ * The bag's value is the read model's spelling (Amplify `CustomHeaders` as a
+ * bare JSON list), which `UpdateApp` refuses, and Cloud Control applies the
+ * patch on top of its read model, so the key cannot just ride along unchanged.
+ *
+ * - A drifted key goes as the template's declared string when it is the same
+ *   document as the bag's value (what CloudFormation's request carries), else
+ *   as that value wrapped as the row says (`respelledRevertSpelling`: an
+ *   `--accept`ed value, or a key the template no longer declares).
+ * - A key that did not drift (only a sibling such as `Description` did)
+ *   leaves the bag, so the patch removes it from the request and AWS keeps
+ *   the value (measured, us-east-1: #8168 on a deploy, #8183 on a revert,
+ *   declared or not). Sending the declared YAML there instead reads back as
+ *   the previous JSON, which the update's silent no-op check
+ *   (`unapplied-update.ts`) takes for an unapplied change (measured), and it
+ *   is a header write Amplify throttles.
+ *
+ * `declared` is the record's template bag with its references resolved. The
+ * input by identity when nothing changes.
+ */
+export function withRespelledDocumentsDeclared(
+  resourceType: string,
+  properties: Record<string, unknown>,
+  declared: Record<string, unknown>,
+  drifts: readonly PropertyDrift[]
+): Record<string, unknown> {
+  const drifted = new Set(drifts.map((d) => d.path.split('.', 1)[0]));
+  let out = properties;
+  for (const key of respelledKeysOf(resourceType)) {
+    if (!hasOwnKey(properties, key)) continue;
+    if (!drifted.has(key)) {
+      if (out === properties) out = { ...properties };
+      delete out[key];
+      continue;
+    }
+    const spelled = respelledRevertSpelling(
+      resourceType,
+      key,
+      ownValue(declared, key),
+      properties[key]
+    );
+    if (spelled === undefined || spelled === properties[key]) continue;
+    if (out === properties) out = { ...properties };
+    defineOwnKey(out, key, spelled);
+  }
+  return out;
 }
 
 /**

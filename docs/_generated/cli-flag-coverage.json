@@ -3798,6 +3798,7 @@
     "--current-delivery-stream-version-id",
     "--current-deployment-group-name",
     "--current-version",
+    "--custom-headers",
     "--data-binary",
     "--data-catalog-encryption-settings",
     "--data-retention-change-in-hours",
