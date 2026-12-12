@@ -134,7 +134,10 @@ export function classifyCcRemovals(
     if (Object.hasOwn(measured, property)) continue;
     if (restored !== undefined && restored[property] !== undefined) continue;
     if (holdsNothing(removedFrom[property])) continue;
-    if (!decideCcWriteOnlyRemoval(resourceType, property).refused) continue;
+    // A swap row is judged against the restored record, the revert's desired side.
+    const declared = (sibling: string): boolean =>
+      restored?.[sibling] !== undefined && restored[sibling] !== null;
+    if (!decideCcWriteOnlyRemoval(resourceType, property, undefined, declared).refused) continue;
     sort(property);
   }
   return { keep, secret };

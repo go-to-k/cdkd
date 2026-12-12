@@ -116,7 +116,8 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
       const byTopLevelLedger = row !== undefined && row.verdict !== 'reset';
       expect(ccWriteOnlyRemovalLedgerOwns(type, property)).toBe(!byTopLevelLedger);
-      if (decision.refused && decision.measurement === undefined) refusedUnmeasured.add(key);
+      const measured = CC_WRITE_ONLY_REMOVALS.get(type)?.[property] !== undefined;
+      if (decision.refused && !measured) refusedUnmeasured.add(key);
       else if (!decision.refused && decision.why === 'not-owned' && !byTopLevelLedger) {
         undecided.push(key);
       }
@@ -263,5 +264,53 @@ describe('findCcWriteOnlyRemovalRefusals gates (#8081)', () => {
     expect(text).toContain('Refusing to deploy S: a write-only property removal cannot be applied.');
     expect(text).not.toContain('us-west-2');
     expect(ccWriteOnlyRemovalBlockingReason(out[0]!)).toContain('before any AWS call');
+  });
+});
+
+describe('a swap row is not refused only while its new key is declared (#8081)', () => {
+  const TYPE = 'AWS::Redshift::Cluster';
+  const table = new Map([
+    [
+      TYPE,
+      {
+        MasterUserPassword: {
+          verdict: 'no-op-cfn-parity' as const,
+          measuredOn: '2026-12-12',
+          evidence: '#8081',
+          onlyWhileDeclared: ['ManageMasterPassword'],
+        },
+      },
+    ],
+  ]);
+  const run = (desired: Record<string, unknown>) =>
+    findCcWriteOnlyRemovalRefusals({
+      changes: new Map([
+        [
+          'R',
+          {
+            logicalId: 'R',
+            resourceType: TYPE,
+            changeType: 'UPDATE',
+            desiredProperties: desired,
+            propertyChanges: [
+              { path: 'MasterUserPassword', oldValue: 'p', newValue: undefined, requiresReplacement: false },
+            ],
+          } as ResourceChange,
+        ],
+      ]),
+      stateResources: {
+        R: { resourceType: TYPE, physicalId: 'c', properties: { MasterUserPassword: 'p' } } as never,
+      },
+      routesToCloudControl: () => true,
+      table,
+    });
+
+  it('passes beside the declared new key', () => {
+    expect(run({ ManageMasterPassword: true })).toEqual([]);
+  });
+
+  it('is refused without it, as an unmeasured row', () => {
+    expect(run({})).toHaveLength(1);
+    expect(run({ ManageMasterPassword: null })).toHaveLength(1);
   });
 });

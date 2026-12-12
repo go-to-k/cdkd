@@ -57,6 +57,14 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly verdict: 'no-op-cfn-parity';
       readonly measuredOn: string;
       readonly evidence: string;
+      /**
+       * Not refused only while at least one of these sibling properties is
+       * declared on this deploy: a SWAP to another key (a managed password
+       * in place of a literal one), which the update sends as an `add` the
+       * handler acts on. Measured with the sibling declared; without it the
+       * removal is refused like any unmeasured row.
+       */
+      readonly onlyWhileDeclared?: readonly string[];
     }
   | {
       /** CloudFormation applies the removal and cdkd cannot: refused with this cause. */
@@ -145,6 +153,19 @@ function nothingRecorded(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
+/**
+ * Whether a sibling top-level property is declared on this deploy: the
+ * change's resolved desired bag when the diff carries it, else its diff row's
+ * desired side, else the record's value, which an unchanged property keeps.
+ */
+function siblingDeclared(sibling: string, change: ResourceChange, record: ResourceState): boolean {
+  const desired = change.desiredProperties;
+  if (desired !== undefined) return desired[sibling] !== undefined && desired[sibling] !== null;
+  const pc = change.propertyChanges?.find((row) => row.path === sibling);
+  const value = pc !== undefined ? pc.newValue : record.properties?.[sibling];
+  return value !== undefined && value !== null;
+}
+
 /** Whether a removal of `property` of `resourceType` is refused, and the measured row if any. */
 export function decideCcWriteOnlyRemoval(
   resourceType: string,
@@ -152,7 +173,9 @@ export function decideCcWriteOnlyRemoval(
   table: ReadonlyMap<
     string,
     Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
-  > = CC_WRITE_ONLY_REMOVALS
+  > = CC_WRITE_ONLY_REMOVALS,
+  /** Whether a sibling is declared on this deploy, for a row's `onlyWhileDeclared`. */
+  declared: (sibling: string) => boolean = () => false
 ):
   | { refused: false; why: 'not-owned' | 'delete-parameter' | 'no-op-cfn-parity' }
   | { refused: true; measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }> } {
@@ -160,7 +183,12 @@ export function decideCcWriteOnlyRemoval(
     return { refused: false, why: 'not-owned' };
   }
   const row = table.get(resourceType)?.[property];
-  if (row?.verdict === 'no-op-cfn-parity') return { refused: false, why: 'no-op-cfn-parity' };
+  if (
+    row?.verdict === 'no-op-cfn-parity' &&
+    (row.onlyWhileDeclared === undefined || row.onlyWhileDeclared.some(declared))
+  ) {
+    return { refused: false, why: 'no-op-cfn-parity' };
+  }
   if (row?.verdict === 'refuse') return { refused: true, measurement: row };
   if (isRemovableDeleteParameter(resourceType, property)) {
     return { refused: false, why: 'delete-parameter' };
@@ -208,7 +236,12 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     for (const pc of propertyChanges) {
       if (pc.newValue !== undefined) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
-      const decision = decideCcWriteOnlyRemoval(change.resourceType, pc.path, input.table);
+      const decision = decideCcWriteOnlyRemoval(
+        change.resourceType,
+        pc.path,
+        input.table,
+        (sibling) => siblingDeclared(sibling, change, record)
+      );
       if (!decision.refused) continue;
       candidates.push({
         logicalId,
