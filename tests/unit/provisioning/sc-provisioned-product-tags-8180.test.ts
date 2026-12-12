@@ -1,0 +1,291 @@
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  SC_PROVISIONED_PRODUCT_TYPE as T,
+  applyProvisionedProductTags,
+  canonicalTags,
+  isTagUpdateRefusal,
+  provisionedProductTagsToApply,
+  type ProvisionedProductTagClient,
+  type ProvisionedProductState,
+  type RecordState,
+  type ScTag,
+} from '../../../src/provisioning/cloud-control/sc-provisioned-product-tags.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { runUpdateSteps } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+
+// go-to-k/cdkd#8180: Cloud Control's update handler for a Service Catalog
+// provisioned product always sends `tags: null`, so cdkd applies a changed
+// `Tags` through `UpdateProvisionedProduct` after the update, as
+// CloudFormation sends them (CloudTrail, measured 2026-12-12).
+
+const PP = 'pp-abc';
+const K1 = { Key: 'k1', Value: 'v1' };
+const K2 = { Key: 'k2', Value: 'v2' };
+const BASE = { ProvisionedProductName: 'n', ProductId: 'prod-1', ProvisioningArtifactId: 'pa-1' };
+
+interface FakeOptions {
+  states?: (ProvisionedProductState | undefined)[];
+  records?: RecordState[];
+  updateError?: Error;
+  describeError?: Error;
+  keys?: string[];
+}
+
+function fakeClient(options: FakeOptions = {}) {
+  const calls: string[] = [];
+  const updates: Parameters<ProvisionedProductTagClient['update']>[0][] = [];
+  const states = [...(options.states ?? [])];
+  const records = [...(options.records ?? [{ status: 'SUCCEEDED', pathId: undefined, errors: [] }])];
+  let destroyed = false;
+  const client: ProvisionedProductTagClient = {
+    async describe(id) {
+      calls.push(`describe ${id}`);
+      if (options.describeError) throw options.describeError;
+      if (states.length > 1) return states.shift();
+      return states.length === 1
+        ? states[0]
+        : { status: 'AVAILABLE', productId: 'prod-live', provisioningArtifactId: 'pa-live', recordId: 'rec-last' };
+    },
+    async describeRecord(id) {
+      calls.push(`record ${id}`);
+      if (id === 'rec-last') return { status: 'SUCCEEDED', pathId: 'lpv-1', errors: [] };
+      return records.length > 1 ? records.shift()! : records[0]!;
+    },
+    async parameterKeys(productId, artifactId, pathId) {
+      calls.push(`params ${productId} ${artifactId} ${pathId}`);
+      return options.keys ?? ['P1', 'P2'];
+    },
+    async update(input) {
+      calls.push('update');
+      updates.push(input);
+      if (options.updateError) throw options.updateError;
+      return 'rec-new';
+    },
+    destroy() {
+      destroyed = true;
+    },
+  };
+  return { client, calls, updates, destroyed: () => destroyed };
+}
+
+const log = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+const provider = {
+  cloudControlClient: { config: { region: async () => 'us-east-1' } },
+  sleep: async () => {},
+};
+
+async function run(
+  previous: Record<string, unknown>,
+  desired: Record<string, unknown>,
+  fake: ReturnType<typeof fakeClient>,
+  extra: { readback?: boolean; type?: string } = {}
+) {
+  const sink = log();
+  const unapplied: string[][] = [];
+  const build = vi.fn(async () => fake.client);
+  let clock = 0;
+  const promise = applyProvisionedProductTags(
+    provider,
+    {
+      logicalId: 'Pp',
+      physicalId: PP,
+      resourceType: extra.type ?? T,
+      properties: desired,
+      previousProperties: previous,
+      desiredFromAwsReadback: extra.readback,
+      log: sink,
+      reportUnapplied: (path) => unapplied.push(path),
+    },
+    { buildClient: build, sleep: async () => {}, now: () => (clock += 1_000) }
+  );
+  return { promise, sink, unapplied, build };
+}
+
+describe('provisionedProductTagsToApply (go-to-k/cdkd#8180)', () => {
+  it('returns the declared tags on add, change and removal', () => {
+    expect(provisionedProductTagsToApply(T, BASE, { ...BASE, Tags: [K1] })).toEqual([K1]);
+    expect(provisionedProductTagsToApply(T, { ...BASE, Tags: [K1] }, { ...BASE, Tags: [K2] })).toEqual([K2]);
+    expect(provisionedProductTagsToApply(T, { ...BASE, Tags: [K1] }, BASE)).toEqual([]);
+    expect(provisionedProductTagsToApply(T, { ...BASE, Tags: [K1] }, { ...BASE, Tags: [] })).toEqual([]);
+  });
+
+  it('returns undefined when the tags did not change (order aside)', () => {
+    expect(provisionedProductTagsToApply(T, { Tags: [K1, K2] }, { Tags: [K2, K1] })).toBeUndefined();
+    expect(provisionedProductTagsToApply(T, {}, { Tags: [] })).toBeUndefined();
+    expect(provisionedProductTagsToApply(T, { Tags: [] }, {})).toBeUndefined();
+  });
+
+  it('returns undefined for another type, a read-back desired side, or a non-tag value', () => {
+    expect(provisionedProductTagsToApply('AWS::SNS::Topic', {}, { Tags: [K1] })).toBeUndefined();
+    expect(
+      provisionedProductTagsToApply(T, { Tags: [K1] }, {}, { desiredFromAwsReadback: true })
+    ).toBeUndefined();
+    expect(provisionedProductTagsToApply(T, {}, { Tags: 'x' })).toBeUndefined();
+    expect(provisionedProductTagsToApply(T, {}, { Tags: [{ Key: 'k' }] })).toBeUndefined();
+  });
+
+  it('canonicalTags sorts by key and keeps only Key and Value', () => {
+    expect(canonicalTags([{ ...K2, Extra: 1 }, K1])).toEqual([K1, K2]);
+  });
+});
+
+describe('applyProvisionedProductTags (go-to-k/cdkd#8180)', () => {
+  it('sends the declared tags with the live product, version, path and UsePreviousValue parameters', async () => {
+    const fake = fakeClient();
+    const { promise, sink, unapplied } = await run({ ...BASE, Tags: [K1] }, { ...BASE, Tags: [K2] }, fake);
+    await promise;
+    expect(fake.updates).toEqual([
+      {
+        id: PP,
+        productId: 'prod-live',
+        artifactId: 'pa-live',
+        pathId: 'lpv-1',
+        parameterKeys: ['P1', 'P2'],
+        tags: [K2] satisfies ScTag[],
+      },
+    ]);
+    expect(fake.calls).toEqual([
+      `describe ${PP}`,
+      'record rec-last',
+      'params prod-live pa-live lpv-1',
+      'update',
+      'record rec-new',
+    ]);
+    expect(sink.info).toHaveBeenCalledWith(expect.stringContaining('go-to-k/cdkd#8180'));
+    expect(unapplied).toEqual([]);
+    expect(fake.destroyed()).toBe(true);
+  });
+
+  it('sends [] for a removal', async () => {
+    const fake = fakeClient();
+    const { promise } = await run({ ...BASE, Tags: [K1] }, BASE, fake);
+    await promise;
+    expect(fake.updates.map((u) => u.tags)).toEqual([[]]);
+  });
+
+  it('builds no client when the tags did not change, on another type, or on a read-back', async () => {
+    for (const [prev, desired, extra] of [
+      [{ Tags: [K1] }, { Tags: [K1], ProductId: 'p2' }, {}],
+      [{}, { Tags: [K1] }, { type: 'AWS::SNS::Topic' }],
+      [{ Tags: [K1] }, {}, { readback: true }],
+    ] as const) {
+      const fake = fakeClient();
+      const { promise, build } = await run({ ...prev }, { ...desired }, fake, extra);
+      await promise;
+      expect(build).not.toHaveBeenCalled();
+    }
+  });
+
+  it('waits for the provisioned product to settle before sending', async () => {
+    const live = { productId: 'prod-live', provisioningArtifactId: 'pa-live', recordId: 'rec-last' };
+    const fake = fakeClient({
+      states: [
+        { status: 'UNDER_CHANGE', ...live },
+        { status: 'UNDER_CHANGE', ...live },
+        { status: 'AVAILABLE', ...live },
+      ],
+    });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    await promise;
+    expect(fake.calls.filter((c) => c.startsWith('describe')).length).toBe(3);
+    expect(fake.calls.indexOf('update')).toBeGreaterThan(2);
+  });
+
+  it('waits for the record and fails with its errors when it fails', async () => {
+    const fake = fakeClient({
+      records: [
+        { status: 'IN_PROGRESS', pathId: undefined, errors: [] },
+        { status: 'FAILED', pathId: undefined, errors: ['StackUpdateFailed: boom'] },
+      ],
+    });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    const error = await promise.then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(error?.message).toMatch(/ended FAILED \(record rec-new: StackUpdateFailed: boom\)/);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(fake.destroyed()).toBe(true);
+  });
+
+  it('on "Tag updates not permitted" leaves the tags, warns with the remedy and reports Tags unapplied', async () => {
+    const refusal = Object.assign(
+      new Error('Tag updates not permitted on ProvisionedProduct pp-abc'),
+      { name: 'InvalidParametersException' }
+    );
+    const fake = fakeClient({ updateError: refusal });
+    const { promise, sink, unapplied } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    await promise;
+    expect(unapplied).toEqual([['Tags']]);
+    expect(sink.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/RESOURCE_UPDATE constraint with TagUpdateOnProvisionedProduct set to ALLOWED/)
+    );
+    expect(fake.calls).not.toContain('record rec-new');
+  });
+
+  it('fails a denied call with the IAM actions it needs, non-retryable', async () => {
+    const denied = Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' });
+    const fake = fakeClient({ updateError: denied });
+    const { promise, unapplied } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    const error = await promise.then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(error?.message).toMatch(/servicecatalog:UpdateProvisionedProduct/);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(unapplied).toEqual([]);
+  });
+
+  it('leaves another AWS error to the retry classifier', async () => {
+    const busy = Object.assign(new Error('in use'), { name: 'ResourceInUseException' });
+    const fake = fakeClient({ updateError: busy });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    const error = await promise.then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(error?.message).toMatch(/was refused \(/);
+    expect(isMarkedNonRetryable(error)).toBe(false);
+  });
+
+  it('fails when the provisioned product is gone', async () => {
+    const fake = fakeClient({ states: [undefined] });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    await expect(promise).rejects.toThrow(/found the provisioned product gone/);
+  });
+
+  it('times out a record that never finishes', async () => {
+    const fake = fakeClient({ records: [{ status: 'IN_PROGRESS', pathId: undefined, errors: [] }] });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    await expect(promise).rejects.toThrow(/timed out with record rec-new still IN_PROGRESS/);
+  });
+
+  it('isTagUpdateRefusal matches only that refusal', () => {
+    expect(isTagUpdateRefusal(new Error('Tag updates not permitted on ProvisionedProduct pp-1'))).toBe(true);
+    expect(isTagUpdateRefusal(new Error('Access denied'))).toBe(false);
+    expect(isTagUpdateRefusal(undefined)).toBe(false);
+  });
+});
+
+describe('runUpdateSteps runs the tag step after the send (go-to-k/cdkd#8180)', () => {
+  it('a failed send makes no Service Catalog call', async () => {
+    const cc = {
+      cloudControlClient: { config: { region: async () => 'us-east-1' } },
+      sleep: async () => {},
+    } as unknown as CloudControlProvider;
+    const input = {
+      logicalId: 'Pp',
+      physicalId: PP,
+      resourceType: T,
+      properties: { Tags: [K2] },
+      previousProperties: { Tags: [K1] },
+      log: log(),
+    };
+    await expect(
+      runUpdateSteps(cc, input, async () => {
+        throw new Error('update failed');
+      })
+    ).rejects.toThrow('update failed');
+  });
+});
