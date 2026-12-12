@@ -26,7 +26,7 @@ import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
 import { quietS3Logger } from '../../utils/sdk-call-log.js';
-import { displayIdent, displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
 import {
@@ -42,7 +42,7 @@ import {
   withCcReadBackEmptyKeyRemovals,
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
-import { describeRefusals, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
+import { retryDebugLogs, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   apiGatewayV2DefinitionObject,
   isApiGatewayV2Import,
@@ -612,14 +612,7 @@ export async function updateInIdLogScope(
             resourceType
           );
         },
-        onRetry: (refusals) =>
-          idLog.debug(
-            `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
-          ),
-        onRemovalRefused: (paths) =>
-          idLog.debug(
-            `${logicalId}: the update was refused over the removal of undeclared read-back empty ${paths.map((p) => displayIdent(p)).join(', ')}; re-sending it with those members kept (go-to-k/cdkd#8145)`
-          ),
+        ...retryDebugLogs(logicalId, (line) => idLog.debug(line)),
       });
     }
 

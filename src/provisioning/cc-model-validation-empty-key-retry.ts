@@ -449,6 +449,27 @@ export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
   );
 }
 
+/** {@link sendWithEmptyKeyRetry}'s two retry callbacks, each writing one debug line to `log`. */
+export function retryDebugLogs(
+  logicalId: string,
+  log: (line: string) => void
+): {
+  onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
+  onRemovalRefused: (paths: readonly string[]) => void;
+} {
+  return {
+    onRetry: (refusals) =>
+      log(
+        `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
+      ),
+    // go-to-k/cdkd#8145: a refusal named an up-front removal.
+    onRemovalRefused: (paths) =>
+      log(
+        `${logicalId}: the update was refused over the removal of undeclared read-back empty ${paths.map((p) => displayIdent(p)).join(', ')}; re-sending it with those members kept (go-to-k/cdkd#8145)`
+      ),
+  };
+}
+
 /** An empty list or string: what a read model spells for "not set". */
 function isUndeclarableEmpty(value: unknown): boolean {
   return value === '' || (Array.isArray(value) && value.length === 0);

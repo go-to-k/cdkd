@@ -3,17 +3,15 @@ import { SPEC_REPLACEMENT_PATHS } from '../analyzer/replacement-rules/spec-repla
 
 /**
  * go-to-k/cdkd#8145: properties a service refuses to update although the
- * registry schema leaves them mutable, and whose CloudFormation change set is
- * an in-place `Modify` that then fails (so no replacement rule can hold them).
- * A row joins by measurement: the refusal text below was seen on a Cloud
- * Control update whose patch removed the member.
+ * registry schema leaves them mutable, so no replacement rule holds them. A
+ * row joins by measurement: the refusal text below was seen on a Cloud Control
+ * update whose patch removed the member.
  *
  * - `AWS::Cognito::UserPool`: "Updates are not allowed for property -
  *   AliasAttributes" / "- UsernameAttributes" for a `remove` of the read
- *   model's `[]`, and CloudFormation's own handler refuses a changed or removed
- *   `UsernameAttributes` / `AliasAttributes` / `UsernameConfiguration` the same
- *   way (go-to-k/cdkd#5358; `createTimeOnlyChanges` in
- *   `providers/cognito/shared.ts` is the SDK provider's copy of this row).
+ *   model's `[]`. `UsernameConfiguration` is the third create-time-only
+ *   member of `createTimeOnlyChanges` in `providers/cognito/shared.ts`
+ *   (go-to-k/cdkd#5358), the SDK provider's copy of this row.
  */
 export const CC_UPDATE_REFUSED_PATHS: ReadonlyMap<
   string,
