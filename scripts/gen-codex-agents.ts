@@ -46,11 +46,16 @@ export function renderCodexAgent(markdown: string, file = '<input>'): { name: st
   // and is the one form that cannot hold its own delimiter.
   if (body.includes("'''")) throw new Error(`${file}: body contains ''' and cannot be a TOML literal string`);
   const toml =
-    `# GENERATED from .claude/agents/${name}.md by \`vp run gen:codex-agents\` -- edit that file, not this one.\n` +
+    `${HEADER}${name}.md by \`vp run gen:codex-agents\` -- edit that file, not this one.\n` +
     `name = ${tomlString(name)}\n` +
     `description = ${tomlString(description)}\n` +
     `developer_instructions = '''\n${body}'''\n`;
   return { name, toml };
+}
+
+const HEADER = '# GENERATED from .claude/agents/';
+function isGenerated(path: string): boolean {
+  return readFileSync(path, 'utf8').startsWith(HEADER);
 }
 
 /** Expected `<file name> -> content` for every Claude agent. */
@@ -76,7 +81,9 @@ export function codexAgentDrift(): string[] {
     if (!existsSync(p)) drift.push(`missing .codex/agents/${f}`);
     else if (readFileSync(p, 'utf8') !== toml) drift.push(`stale .codex/agents/${f}`);
   }
-  for (const f of present) if (!expected.has(f)) drift.push(`orphan .codex/agents/${f}`);
+  for (const f of present) {
+    if (!expected.has(f) && isGenerated(join(CODEX_AGENTS_DIR, f))) drift.push(`orphan .codex/agents/${f}`);
+  }
   return drift;
 }
 
@@ -93,7 +100,10 @@ function main(): void {
   const expected = expectedCodexAgents();
   mkdirSync(CODEX_AGENTS_DIR, { recursive: true });
   for (const f of readdirSync(CODEX_AGENTS_DIR)) {
-    if (f.endsWith('.toml') && !expected.has(f)) rmSync(join(CODEX_AGENTS_DIR, f));
+    // Only this script's own output is removed; a hand-written agent stays.
+    if (f.endsWith('.toml') && !expected.has(f) && isGenerated(join(CODEX_AGENTS_DIR, f))) {
+      rmSync(join(CODEX_AGENTS_DIR, f));
+    }
   }
   for (const [f, toml] of expected) writeFileSync(join(CODEX_AGENTS_DIR, f), toml);
   console.log(`Wrote ${expected.size} Codex agents to ${CODEX_AGENTS_DIR}`);

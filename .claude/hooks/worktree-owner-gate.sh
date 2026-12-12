@@ -89,8 +89,8 @@ if [ -z "$file_path" ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2
         d=$(dirname "$p")
         while [ ! -d "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done
         g=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null || echo "?$p")
-        printf '%s\t%s\n' "$g" "$p"
-      done | awk -F '\t' 'NF == 1 { print; next } !($1 in seen) { seen[$1] = 1; print $2 }')
+        printf '%s\037%s\n' "$g" "$p"
+      done | awk -F "$(printf '\037')" 'NF == 1 { print; next } !($1 in seen) { seen[$1] = 1; print $2 }')
     one(){ jq -nc --arg s "$session" --arg c "$hook_cwd" --arg p "$1" \
         '{session_id: $s, cwd: $c, tool_input: {file_path: $p}}' \
       | "${BASH:-bash}" "${BASH_SOURCE[0]}" ${2:+--no-claim}; }

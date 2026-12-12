@@ -38,12 +38,14 @@ here=$(hook_tree_of "$(cd "$cwd" 2>/dev/null && pwd -P)")
 # Each path is matched against the rules of the tree it LIVES in (a patch from
 # the main checkout may edit a worktree under it, or a sibling one), relative
 # to that tree's root. Paths are physical, and so is git's toplevel.
+# Fields are joined with US (0x1f), which no real path carries; a TAB can.
+US=$(printf '\037')
 pairs=""
 while IFS= read -r p; do
   tree=$(hook_tree_of "$p")
   [ -n "$tree" ] && [ -d "$tree/.claude/rules" ] || continue
   case "$p" in "$tree"/*) ;; *) continue ;; esac
-  pairs="$pairs$tree	${p#"$tree"/}
+  pairs="$pairs$tree$US${p#"$tree"/}
 "
 done <<EOF
 $paths
@@ -51,7 +53,7 @@ EOF
 [ -n "$pairs" ] || exit 0
 
 # `<rule file>\t<first matching path>` for every rule some path matches.
-match_tree() { # <tree> <newline-separated rels> -> `<rule file>\t<path>` lines
+match_tree() { # <tree> <newline-separated rels> -> `<rule file>$US<path>` lines
 RELS="$2" awk '
   function glob2re(g,   r, i, c, n) {
     r = "^"; n = length(g)
@@ -83,11 +85,11 @@ RELS="$2" awk '
     next
   }
   /^[^[:space:]]/ { inpaths = 0 }
-  END { for (f in hit) print f "\t" hit[f] }
+  END { for (f in hit) print f "\037" hit[f] }
 ' "$1"/.claude/rules/*.md 2>/dev/null
 }
-matches=$(printf '%s' "$pairs" | cut -f1 | sort -u | while IFS= read -r tree; do
-  match_tree "$tree" "$(printf '%s' "$pairs" | awk -F '\t' -v t="$tree" '$1 == t { print $2 }')"
+matches=$(printf '%s' "$pairs" | awk -F "$US" '{ print $1 }' | sort -u | while IFS= read -r tree; do
+  match_tree "$tree" "$(printf '%s' "$pairs" | awk -F "$US" -v t="$tree" '$1 == t { print $2 }')"
 done | sort)
 [ -n "$matches" ] || exit 0
 
@@ -97,18 +99,18 @@ state="$state_dir/$(printf '%s' "$session" | sed 's#[^A-Za-z0-9._-]#_#g')"
 mkdir -p "$state_dir" 2>/dev/null || exit 0
 touch "$state" 2>/dev/null || exit 0
 
-new=$(printf '%s\n' "$matches" | while IFS="$(printf '\t')" read -r rule hitpath; do
-  grep -qxF -- "$rule" "$state" 2>/dev/null || printf '%s\t%s\n' "$rule" "$hitpath"
+new=$(printf '%s\n' "$matches" | while IFS="$US" read -r rule hitpath; do
+  grep -qxF -- "$rule" "$state" 2>/dev/null || printf '%s%s%s\n' "$rule" "$US" "$hitpath"
 done)
 [ -n "$new" ] || exit 0
 
-printf '%s\n' "$new" | cut -f1 >> "$state" 2>/dev/null || exit 0
+printf '%s\n' "$new" | awk -F "$US" '{ print $1 }' >> "$state" 2>/dev/null || exit 0
 
 echo "Blocked ONCE by rules-preload-gate: this patch touches files that cdkd rule files govern." >&2
 echo "Claude Code loads these automatically; Codex does not. Read each one now, then re-apply" >&2
 echo "the same patch -- it will pass (they are recorded as read for this session)." >&2
 echo "" >&2
-printf '%s\n' "$new" | while IFS="$(printf '\t')" read -r rule hitpath; do
+printf '%s\n' "$new" | while IFS="$US" read -r rule hitpath; do
   [ -n "$here" ] && case "$rule" in "$here"/*) rule="${rule#"$here"/}" ;; esac
   printf '  %s   (matches %s)\n' "$rule" "$hitpath" >&2
 done

@@ -107,6 +107,8 @@ grep -q 'worktrees/feat/.claude/rules/alpha.md' "$tmp/err" && ok "names the work
 git -C "$repo" worktree add -q "$tmp/sibling" -b sib >/dev/null 2>&1
 pl sw2 "$repo" apply_patch "$tmp/sibling/tests/t.test.ts" | run >/dev/null 2>&1; chk $? 2 "a sibling worktree's file reaches its rule"
 
+pl stab "$repo" apply_patch "$(printf 'src/a/x\ty.ts')" | run >/dev/null 2>&1; chk $? 2 "a path containing a TAB still reaches its rule"
+
 echo "== fail-open =="
 pl "" "$repo" apply_patch src/a/x.ts | run >/dev/null 2>&1; chk $? 0 "no session_id => pass"
 pl s11 "$repo" Bash src/a/x.ts | run >/dev/null 2>&1; chk $? 0 "a Bash payload printing a patch is not an edit"

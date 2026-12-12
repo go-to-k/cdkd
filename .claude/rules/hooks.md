@@ -88,6 +88,11 @@ refused for any commit**, and a merge waits on the six contexts.
   `hash: diff`, no TTL; scope = the `--explain` file list, so an empty one
   passes; a foreign target without the gate passes.
 
+- **`rules-preload-gate.sh`** (Codex only) — refuses once per session per
+  rule; the harm is reversible and the agent's own, so it meets neither
+  clause. The maintainer asked for Claude Code parity, and Codex can only
+  surface a rule by refusing (see "Edit-time helpers").
+
 ## Another session's work
 
 - **`worktree-owner-gate.sh`** — PreToolUse (`Edit|Write|NotebookEdit`). Each

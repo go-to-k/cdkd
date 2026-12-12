@@ -52,16 +52,21 @@ case_ "Codex apply_patch without one" skip "$(patch "$tmp/repo" docs/a.md)"
 case_ "Bash payload is not an edit" skip '{"tool_name":"Bash","tool_input":{"command":"*** Begin Patch\n*** Add File: a.ts\n*** End Patch"}}'
 case_ "empty payload" skip ''
 
-# The edited file's tree is linted, not the hook's cwd (repo A here).
-mkdir -p "$tmp/repoB/src"
-git -C "$tmp/repoB" init -q -b main
-case_ "edit in another tree" run "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$tmp/repoB/src/new/a.ts\"}}"
+# The edited file's tree is linted, not the hook's cwd: a WORKTREE of the
+# session's repo (repoB) is; an unrelated repository (other) never is, since
+# `vp run` would execute that repository's own task.
+git -C "$tmp/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m i
+git -C "$tmp/repo" worktree add -q "$tmp/repoB" -b b >/dev/null 2>&1
+mkdir -p "$tmp/repoB/src" "$tmp/other"
+git -C "$tmp/other" init -q -b main
+case_ "edit in a worktree of the session's repo" run "{\"tool_name\":\"Edit\",\"cwd\":\"$tmp/repo\",\"tool_input\":{\"file_path\":\"$tmp/repoB/src/new/a.ts\"}}"
 [ "$(cat "$tmp/vp.pwd")" = "$(cd "$tmp/repoB" && pwd -P)" ] && ok "lint:fix ran in the edited file's tree" || no "lint:fix ran in $(cat "$tmp/vp.pwd")"
+case_ "edit in an unrelated repository" skip "{\"tool_name\":\"Edit\",\"cwd\":\"$tmp/repo\",\"tool_input\":{\"file_path\":\"$tmp/other/a.ts\"}}"
 
 case_ "a .ts path in no git tree" skip '{"tool_name":"Edit","tool_input":{"file_path":"/nonexistent-cdkd-x/a.ts"}}'
 
 # One patch spanning two trees lints each, once.
-case_ "patch spanning two trees" run "$(patch "$tmp/repo" src/c.ts src/d.ts "$tmp/repoB/src/e.ts")"
+case_ "patch spanning two trees" run "$(patch "$tmp/repo" src/c.ts src/d.ts "$tmp/repoB/src/e.ts" "$tmp/other/f.ts")"
 [ "$(sort "$tmp/vp.pwd" | tr '\n' ' ')" = "$( (cd "$tmp/repo" && pwd -P; cd "$tmp/repoB" && pwd -P) | sort | tr '\n' ' ')" ] \
   && ok "each edited tree linted exactly once" || no "linted: $(tr '\n' ' ' < "$tmp/vp.pwd")"
 
