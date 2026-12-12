@@ -81,7 +81,10 @@ export function hasCcReadBackExclusiveKeys(resourceType: string): boolean {
  *
  * `readLiveModel` is called only once the first two hold, so an update that
  * writes no listed key pays no `GetResource`. An unreadable model
- * (`undefined`) leaves the patch as the generator wrote it.
+ * (`undefined`) leaves the patch as the generator wrote it; the CC update
+ * passes a `readLiveModel` that refuses the update instead when the read
+ * FAILED (`update-live-read.ts`, go-to-k/cdkd#8073), so `undefined` reaches
+ * here only for a resource AWS no longer has.
  *
  * Every other type, or nothing to remove, returns the same array.
  */
