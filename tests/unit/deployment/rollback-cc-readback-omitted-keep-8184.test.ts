@@ -294,12 +294,14 @@ describe('the carried proof is never minted (#8184)', () => {
 });
 
 describe('failed op revert through Cloud Control (#8184)', () => {
-  it('warns that AWS may keep a proven omission, never sends the attempted value, reads nothing', async () => {
+  // The shape a proof reaches on a failed op: the record itself holds the key
+  // (a late-completed call rewrote it), and the revert removes from the record
+  // (no attempted bag), as the automatic rollback's `lateSuccess` arm does.
+  it('warns that AWS may keep a proven omission, never sends it, reads nothing', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
-      current: { ...BASE },
+      current: { ...BASE, Tags: TAGS },
       currentExtra: PROVEN,
-      attempted: { ...BASE, Tags: TAGS },
     });
     expect(Object.hasOwn(run.update.mock.calls[0]![3], 'Tags')).toBe(false);
     expect(Object.hasOwn(run.record?.properties ?? {}, 'Tags')).toBe(false);
@@ -313,12 +315,30 @@ describe('failed op revert through Cloud Control (#8184)', () => {
   it('an SDK route warns nothing', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
-      current: { ...BASE },
+      current: { ...BASE, Tags: TAGS },
       currentExtra: PROVEN,
-      attempted: { ...BASE, Tags: TAGS },
       route: 'sdk',
     });
     expect(run.warned).not.toContain('Tags');
+  });
+
+  it('keys only the attempted bag holds are never judged: zero warnings (#8191 review)', async () => {
+    const run = await runArm('revert-failed', {
+      type: 'AWS::Logs::LogGroup',
+      restored: { LogGroupName: 'g' },
+      current: { LogGroupName: 'g' },
+      currentExtra: { observedProperties: { LogGroupName: 'g' } },
+      attempted: { LogGroupName: 'g', RetentionInDays: 7, KmsKeyId: 'arn:aws:kms:us-east-1:1:key/k' },
+    });
+    expect(run.warned).toBe('');
+    // A proof on the record for a key it does not hold speaks for nothing either.
+    const mfa = await runArm('revert-failed', {
+      restored: { ...BASE },
+      current: { ...BASE },
+      currentExtra: PROVEN,
+      attempted: { ...BASE, Tags: TAGS },
+    });
+    expect(mfa.warned).not.toContain('Tags');
   });
 });
 
@@ -426,15 +446,39 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
   it('a failed revert warns on every proven row, never reads it back nor sends it', async () => {
     const wrong: string[] = [];
     let proven = 0;
+    let attemptedOnly = 0;
     const readCurrentState = vi.fn(async () => ({}));
     const provider = { readCurrentState } as unknown as ResourceProvider;
     for (const { type, property } of population) {
-      const current = res(type, {}, { observedProperties: OBSERVED, ccReadModelOmittedKeys: [property] });
-      const removedFrom = { [property]: VALUE };
-      const decision = decideCcReadbackOmittedRemoval(type, property, {
-        ...current,
-        properties: removedFrom,
-      });
+      // A key only the attempted bag holds (the record never had it) is never
+      // judged, with or without a proof naming it: zero warnings.
+      for (const proof of [undefined, [property]]) {
+        const bare = res(type, {}, {
+          observedProperties: OBSERVED,
+          ...(proof && { ccReadModelOmittedKeys: proof }),
+        });
+        const noise: string[] = [];
+        await keepLiveCcRemovals(
+          provider,
+          { logicalId: 'R', resourceType: type, revertVia: 'cc-api' },
+          'p',
+          res(type, {}),
+          { removedFrom: { [property]: VALUE }, current: bare, warn: (m) => noise.push(m) }
+        );
+        if (noise.some((m) => m.includes('the revert removes') || m.includes('never returns it'))) {
+          wrong.push(`${type}.${property} attempted-only warned (proof ${JSON.stringify(proof)})`);
+        }
+        attemptedOnly++;
+      }
+      // The real proven shape: the record holds the key and its proof, and the
+      // revert removes from the record (no attempted bag).
+      const current = res(
+        type,
+        { [property]: VALUE },
+        { observedProperties: OBSERVED, ccReadModelOmittedKeys: [property] }
+      );
+      const removedFrom = current.properties;
+      const decision = decideCcReadbackOmittedRemoval(type, property, current);
       if (!decision.refused) continue;
       proven++;
       readCurrentState.mockClear();
@@ -453,6 +497,7 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
       }
     }
     expect(proven).toBeGreaterThanOrEqual(4000);
+    expect(attemptedOnly).toBeGreaterThanOrEqual(13000);
     expect(wrong).toEqual([]);
   });
 });

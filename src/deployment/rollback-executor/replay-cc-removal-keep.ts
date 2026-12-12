@@ -47,7 +47,8 @@
  * top-level property the type's read model omits (#8171,
  * `cc-readback-omitted-removals.ts`) is the same no-op: the `remove` patch
  * reaches nothing the handler acts on. Judged by #8171's provenance on the
- * record the revert removes the property from: a `'proven'` omission is kept
+ * record the revert addresses, for a key that record holds (a key only a
+ * failed op's attempted bag adds is never judged): a `'proven'` omission is kept
  * on a completed op's revert, from the forward record, together with that
  * record's proof for the key, so the next deploy without it is refused as
  * #8171 refuses it; a failed op's revert cannot read such a key back, so it
@@ -133,8 +134,12 @@ export function classifyCcRemovals(
   table: RemovalTable = CC_TOP_LEVEL_REMOVALS,
   markers: MarkerRecords = [],
   viaCloudControl = false,
-  /** The record `removedFrom` belongs to: its read-back provenance (#8171). */
-  provenance?: Omit<ReadbackRecord, 'properties'>
+  /**
+   * The record the revert addresses, judged on its OWN properties (#8171): a
+   * key only a failed op's attempted bag holds was never recorded, so no
+   * proof or read-back can speak for it.
+   */
+  provenance?: ReadbackRecord
 ): { keep: string[]; secret: string[]; readbackOmitted: string[]; unproven: string[] } {
   const keep: string[] = [];
   const secret: string[] = [];
@@ -184,14 +189,17 @@ export function classifyCcRemovals(
   }
   // go-to-k/cdkd#8184: a key the type's read model omits, by #8171's
   // provenance on the record the revert removes it from. The decision skips
-  // write-only, measured and required-decided keys itself.
+  // write-only, measured and required-decided keys itself. Judged on the
+  // provenance record itself: a key it does not hold (one only a failed op's
+  // attempted bag adds) is neither proven nor unproven, as the plan check
+  // never asks about a key the record lacks.
   if (provenance === undefined) return out;
-  const record: ReadbackRecord = { ...provenance, properties: removedFrom };
   for (const property of Object.keys(removedFrom)) {
     if (keep.includes(property) || secret.includes(property)) continue;
     if (restored !== undefined && restored[property] !== undefined) continue;
     if (holdsNothing(removedFrom[property])) continue;
-    const decision = decideCcReadbackOmittedRemoval(resourceType, property, record);
+    if (provenance.properties?.[property] === undefined) continue;
+    const decision = decideCcReadbackOmittedRemoval(resourceType, property, provenance);
     if (decision.refused) {
       readbackOmitted.push(property);
       sort(property);
@@ -450,7 +458,7 @@ export async function keepLiveCcRemovals(
     [restored, options.current],
     viaCloudControl,
     // go-to-k/cdkd#8184: the attempted bag carries no provenance of its own;
-    // the record the revert addresses holds the read-back proof.
+    // only a key the record the revert addresses holds is judged, by its proof.
     options.current
   );
   const omitted = (property: string): boolean => classified.readbackOmitted.includes(property);
