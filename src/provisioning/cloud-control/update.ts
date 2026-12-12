@@ -42,7 +42,7 @@ import {
   withCcReadBackEmptyKeyRemovals,
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
-import { describeRefusals, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
+import { retryDebugLogs, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   apiGatewayV2DefinitionObject,
   isApiGatewayV2Import,
@@ -611,10 +611,7 @@ export async function updateInIdLogScope(
               resourceType
             );
           },
-          onRetry: (refusals) =>
-            idLog.debug(
-              `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
-            ),
+          ...retryDebugLogs(logicalId, (line) => idLog.debug(line)),
         });
       }
     );
