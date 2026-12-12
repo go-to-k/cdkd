@@ -32,6 +32,8 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
+  clearRemovableMembersCache,
+  removableMembersOf,
   sendWithEmptyKeyRetry,
   withUndeclaredEmptyMembersRemoved,
 } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
@@ -53,6 +55,58 @@ const TEMPLATE = {
   Variables: [{ Name: 'V1', DefaultValue: 'x' }],
   Triggers: [TRIGGER],
 };
+// The registry schema's shape for the paths these tests touch (trimmed from
+// AWS::CodePipeline::Pipeline's: GitConfiguration requires SourceActionName).
+const PIPELINE_SCHEMA = {
+  properties: {
+    Name: { type: 'string' },
+    PipelineType: { type: 'string' },
+    Variables: { type: 'array', items: { $ref: '#/definitions/VariableDeclaration' } },
+    Triggers: { type: 'array', items: { $ref: '#/definitions/PipelineTriggerDeclaration' } },
+    Labels: { type: 'array', items: { type: 'string' } },
+    Description: { type: 'string' },
+  },
+  definitions: {
+    VariableDeclaration: {
+      type: 'object',
+      properties: { Name: { type: 'string' }, DefaultValue: { type: 'string' } },
+      required: ['Name'],
+    },
+    PipelineTriggerDeclaration: {
+      type: 'object',
+      properties: {
+        ProviderType: { type: 'string' },
+        GitConfiguration: { $ref: '#/definitions/GitConfiguration' },
+      },
+      required: ['ProviderType'],
+    },
+    GitConfiguration: {
+      type: 'object',
+      properties: {
+        SourceActionName: { type: 'string' },
+        Push: { type: 'array', items: { $ref: '#/definitions/GitPushFilter' } },
+        PullRequest: { type: 'array', items: { type: 'object' } },
+      },
+      required: ['SourceActionName'],
+    },
+    GitPushFilter: {
+      type: 'object',
+      properties: { Branches: { $ref: '#/definitions/GitBranchFilterCriteria' } },
+    },
+    GitBranchFilterCriteria: {
+      type: 'object',
+      properties: {
+        Includes: { type: 'array', items: { type: 'string' } },
+        Excludes: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  readOnlyProperties: ['/properties/Version'],
+  createOnlyProperties: ['/properties/Name'],
+};
+const REMOVABLE = removableMembersOf(PIPELINE_SCHEMA);
+const ALL = (): boolean => true;
+
 // The measured read model right after the create (us-east-1, 2026-12-12).
 const LIVE = {
   PipelineType: 'V2',
@@ -85,7 +139,7 @@ const REMOVE_EXCLUDES: JsonPatchOp = {
 
 describe('withUndeclaredEmptyMembersRemoved', () => {
   it('removes the measured V2 pipeline empty trigger lists, beside the declared trigger', () => {
-    expect(withUndeclaredEmptyMembersRemoved([CHANGE], TEMPLATE, LIVE)).toEqual([
+    expect(withUndeclaredEmptyMembersRemoved([CHANGE], TEMPLATE, LIVE, REMOVABLE)).toEqual([
       CHANGE,
       REMOVE_PULL_REQUEST,
       REMOVE_EXCLUDES,
@@ -94,7 +148,7 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
 
   it('removes them when the template declares no Triggers at all (AWS added a default trigger)', () => {
     const { Triggers: _t, ...noTriggers } = TEMPLATE;
-    expect(withUndeclaredEmptyMembersRemoved([CHANGE], noTriggers, LIVE)).toEqual([
+    expect(withUndeclaredEmptyMembersRemoved([CHANGE], noTriggers, LIVE, REMOVABLE)).toEqual([
       CHANGE,
       REMOVE_PULL_REQUEST,
       REMOVE_EXCLUDES,
@@ -102,7 +156,7 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
   });
 
   it('removes them when the desired bag is the read-back holding the same empties (drift --revert)', () => {
-    expect(withUndeclaredEmptyMembersRemoved([CHANGE], LIVE, LIVE)).toEqual([
+    expect(withUndeclaredEmptyMembersRemoved([CHANGE], LIVE, LIVE, REMOVABLE)).toEqual([
       CHANGE,
       REMOVE_PULL_REQUEST,
       REMOVE_EXCLUDES,
@@ -122,7 +176,7 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
         },
       ],
     };
-    expect(withUndeclaredEmptyMembersRemoved([CHANGE], declared, LIVE)).toEqual([
+    expect(withUndeclaredEmptyMembersRemoved([CHANGE], declared, LIVE, REMOVABLE)).toEqual([
       CHANGE,
       REMOVE_PULL_REQUEST,
     ]);
@@ -135,10 +189,10 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
       path: '/Triggers',
       value: [{ ...TRIGGER, GitConfiguration: { ...TRIGGER.GitConfiguration, PullRequest: [] } }],
     };
-    expect(withUndeclaredEmptyMembersRemoved([triggersOp], TEMPLATE, LIVE)).toEqual([triggersOp]);
+    expect(withUndeclaredEmptyMembersRemoved([triggersOp], TEMPLATE, LIVE, REMOVABLE)).toEqual([triggersOp]);
     // An op below an empty member: the member is not "not set" any more.
     const below: JsonPatchOp = { op: 'add', path: '/Triggers/0/GitConfiguration/PullRequest/0', value: {} };
-    expect(withUndeclaredEmptyMembersRemoved([below], TEMPLATE, LIVE)).toEqual([below, REMOVE_EXCLUDES]);
+    expect(withUndeclaredEmptyMembersRemoved([below], TEMPLATE, LIVE, REMOVABLE)).toEqual([below, REMOVE_EXCLUDES]);
   });
 
   it('sends a value the template CHANGES to an empty list or string as written', () => {
@@ -154,30 +208,62 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
     ];
     const live = { ...LIVE, Labels: ['a'], Description: 'd' };
     const desired = { ...TEMPLATE, Labels: [], Description: '' };
-    expect(withUndeclaredEmptyMembersRemoved(toEmpty, desired, live)).toEqual(toEmpty);
+    expect(withUndeclaredEmptyMembersRemoved(toEmpty, desired, live, REMOVABLE)).toEqual(toEmpty);
   });
 
-  it('never removes a create-only or read-only path, nor above or below one (Keyspaces, measured)', () => {
-    // A Keyspaces table reads back `ClusteringKeyColumns: []` (create-only);
-    // removing it is refused: "createOnlyProperties
-    // [/properties/ClusteringKeyColumns] cannot be updated".
-    const live = { Other: 1, ClusteringKeyColumns: [], Nested: { List: [{ Ro: '' }] }, Tags: [] };
+  it('never removes a map entry, a required member, or a create-only / read-only path (schema guard)', () => {
+    const schema = {
+      properties: {
+        Other: { type: 'integer' },
+        // A Keyspaces table reads back `ClusteringKeyColumns: []` (create-only);
+        // removing it is refused: "createOnlyProperties
+        // [/properties/ClusteringKeyColumns] cannot be updated" (measured).
+        ClusteringKeyColumns: { type: 'array', items: { type: 'object' } },
+        Tags: { type: 'array', items: { $ref: '#/definitions/Tag' } },
+        DefaultArguments: { type: 'object', patternProperties: { '.*': { type: 'string' } } },
+        Env: { type: 'object', additionalProperties: { type: 'string' } },
+        Rules: { type: 'array', items: { $ref: '#/definitions/Rule' } },
+        Notes: { type: 'string' },
+        Either: { oneOf: [{ type: 'string' }, { type: 'array' }] },
+      },
+      definitions: {
+        Tag: {
+          type: 'object',
+          properties: { Key: { type: 'string' }, Value: { type: 'string' } },
+          required: ['Key', 'Value'],
+        },
+        Rule: {
+          type: 'object',
+          properties: { Id: { type: 'string' }, Arn: { type: 'string' }, Names: { type: 'array' } },
+        },
+      },
+      createOnlyProperties: ['/properties/ClusteringKeyColumns'],
+      readOnlyProperties: ['/properties/Rules/*/Arn'],
+    };
+    const live = {
+      Other: 1,
+      ClusteringKeyColumns: [],
+      Tags: [{ Key: 'flag', Value: '' }],
+      DefaultArguments: { '--enable-metrics': '' },
+      Env: { EMPTY: '' },
+      Rules: [{ Id: 'r', Arn: '', Names: [] }],
+      Notes: '',
+      Either: '',
+      Unknown: [],
+    };
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
-    expect(
-      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, live, [
-        ['ClusteringKeyColumns'],
-        ['Nested', 'List', '*', 'Ro'],
-      ])
-    ).toEqual([...patch, { op: 'remove', path: '/Tags' }]);
-    // An ancestor protected covers its members too.
-    expect(withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, live, [['Nested']])).toEqual([
-      ...patch,
-      { op: 'remove', path: '/ClusteringKeyColumns' },
-      { op: 'remove', path: '/Tags' },
-    ]);
+    // Only the optional, schema-named members go; the declared tag and map
+    // entries stay even though the desired bag holds them (a deploy and a revert).
+    for (const desired of [{ Other: 2 }, { ...live, Other: 2 }]) {
+      expect(withUndeclaredEmptyMembersRemoved(patch, desired, live, removableMembersOf(schema))).toEqual([
+        ...patch,
+        { op: 'remove', path: '/Rules/0/Names' },
+        { op: 'remove', path: '/Notes' },
+      ]);
+    }
   });
 
-  it('the send wrapper removes nothing without a type to guard by, and looks the schema up only when needed', async () => {
+  it('the send wrapper removes nothing without a type or schema, and looks the schema up only when needed', async () => {
     const live = { Other: 1, Tags: [] };
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
     const sends: Array<readonly JsonPatchOp[]> = [];
@@ -186,16 +272,25 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
       return Promise.resolve('ok');
     };
     await sendWithEmptyKeyRetry({ patch, desired: {}, send, readLiveModel: () => Promise.resolve(live), onRetry: vi.fn() });
-    const lookup = vi.fn().mockResolvedValue([]);
+    const lookup = vi.fn().mockResolvedValue(ALL);
     await sendWithEmptyKeyRetry({
       patch,
       desired: {},
       send,
       readLiveModel: () => Promise.resolve({ Other: 1 }),
-      protectedPaths: lookup,
+      removable: lookup,
       onRetry: vi.fn(),
     });
-    expect(sends).toEqual([patch, patch]);
+    // A schema that could not be read removes nothing either.
+    await sendWithEmptyKeyRetry({
+      patch,
+      desired: {},
+      send,
+      readLiveModel: () => Promise.resolve(live),
+      removable: () => Promise.resolve(undefined),
+      onRetry: vi.fn(),
+    });
+    expect(sends).toEqual([patch, patch, patch]);
     expect(lookup).not.toHaveBeenCalled();
   });
 
@@ -210,28 +305,28 @@ describe('withUndeclaredEmptyMembersRemoved', () => {
       Text: 't',
     };
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
-    expect(withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, live)).toEqual(patch);
+    expect(withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, live, ALL)).toEqual(patch);
   });
 
   it('removes an empty string member as well as a list, at the top level too', () => {
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
     expect(
-      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, { Other: 1, Name: '', Tags: [] })
+      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, { Other: 1, Name: '', Tags: [] }, ALL)
     ).toEqual([...patch, { op: 'remove', path: '/Name' }, { op: 'remove', path: '/Tags' }]);
   });
 
   it('escapes a key holding "/" or "~" in the pointer it removes', () => {
     const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 2 }];
     expect(
-      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, { Other: 1, Map: { 'a/b~c': [] } })
+      withUndeclaredEmptyMembersRemoved(patch, { Other: 2 }, { Other: 1, Map: { 'a/b~c': [] } }, ALL)
     ).toEqual([...patch, { op: 'remove', path: '/Map/a~1b~0c' }]);
   });
 
   it('returns the patch unchanged without a live model or with an unparseable op', () => {
-    expect(withUndeclaredEmptyMembersRemoved([CHANGE], TEMPLATE, undefined)).toEqual([CHANGE]);
+    expect(withUndeclaredEmptyMembersRemoved([CHANGE], TEMPLATE, undefined, ALL)).toEqual([CHANGE]);
     const odd: JsonPatchOp[] = [{ op: 'move', path: '/A', from: '/B' } as unknown as JsonPatchOp];
-    expect(withUndeclaredEmptyMembersRemoved(odd, {}, { Tags: [] })).toEqual(odd);
-    expect(withUndeclaredEmptyMembersRemoved([], {}, { Tags: [] })).toEqual([]);
+    expect(withUndeclaredEmptyMembersRemoved(odd, {}, { Tags: [] }, ALL)).toEqual(odd);
+    expect(withUndeclaredEmptyMembersRemoved([], {}, { Tags: [] }, ALL)).toEqual([]);
   });
 });
 
@@ -248,7 +343,8 @@ describe('CloudControlProvider.update of a V2 CodePipeline (go-to-k/cdkd#8078)',
     clearWriteOnlyPropertiesCache();
     clearReadOnlyPropertiesCache();
     clearCreateOnlyPropertiesCache();
-    mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
+    clearRemovableMembersCache();
+    mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify(PIPELINE_SCHEMA) });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
         case 'UpdateResourceCommand':

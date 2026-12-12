@@ -20,7 +20,8 @@
 #      holds the WarmThroughput AWS computed from that mode (the premise).
 #   2. UPDATE (CDKD_TEST_UPDATE=true): only the variable default x -> y.
 #      Assert both pipelines report `y`, keep the trigger (push to main), and
-#      the pipeline names are unchanged. `Tbl` drops its BillingMode: assert
+#      the pipeline names are unchanged, and each keeps its empty-value tag
+#      (`Value` is required, so the undeclared-empty pass must not remove it). `Tbl` drops its BillingMode: assert
 #      Keyspaces reports PAY_PER_REQUEST (the read-back WarmThroughput 5/5 was
 #      refused beside it before the fix).
 #   3. drift --revert: set Trig1's default to `z` out of band, run
@@ -83,12 +84,18 @@ cleanup() {
   # `state destroy` throws when there is no state, as before any run and after a
   # PASS, so its failure means something only for a state that exists.
   STATE_LEFT=0
+  LEFT_BEHIND=""
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
       STATE_LEFT=1
     elif ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<< "${STATE_HEAD}"; then
       STATE_LEFT=1
     fi
+  fi
+  # The pre-run pass only reports: a state here may be a peer's live run.
+  if [ "${STATE_LEFT}" = "1" ] && [ "${PRE_RUN}" = "1" ]; then
+    LEFT_BEHIND="${LEFT_BEHIND} state:${STATE_KEY}"
+    STATE_LEFT=0
   fi
   if [ "${STATE_LEFT}" = "1" ] && [ -f "${LOCAL_DIST}" ] &&
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
@@ -98,7 +105,6 @@ cleanup() {
   # nothing here knows: the connection is found by its fixed name, the
   # pipelines and bucket by the stack tag. The account is shared and a peer
   # may be running this fixture, so the pre-run pass only reports a match.
-  LEFT_BEHIND=""
   case "${STACK}" in
     CdkdCcReadBackEmptyLists)
       if CONN_ARNS="$(aws codestar-connections list-connections --region "${REGION}" \
@@ -240,6 +246,8 @@ warm="$(aws cloudcontrol get-resource --type-name AWS::Cassandra::Table --identi
   { echo "FAIL [premise]: Tbl's read model WarmThroughput.ReadUnitsPerSecond is '${warm}', expected 5 (computed from PROVISIONED 5/5)" >&2; exit 1; }
 echo "    Tbl (${TABLE_ID}) PROVISIONED; its read model holds WarmThroughput 5/5"
 
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+
 # --- Phase 2: UPDATE --------------------------------------------------------
 echo "==> Phase 2: update (V1 x -> y)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
@@ -255,6 +263,11 @@ for logical in Trig1 NoTrig; do
     { echo "FAIL: ${logical} was replaced across the update ('${name}' -> '${after}')" >&2; exit 1; }
   value="$(variable_default "${name}")"
   [ "${value}" = "y" ] || { echo "FAIL [#8078]: ${logical} V1 is '${value}', expected y" >&2; exit 1; }
+  empty_tag="$(aws codepipeline list-tags-for-resource --resource-arn \
+    "arn:aws:codepipeline:${REGION}:${ACCOUNT}:${name}" \
+    --region "${REGION}" --query "tags[?key=='cdkd-empty'] | length(@)" --output text)"
+  [ "${empty_tag}" = "1" ] ||
+    { echo "FAIL [#8078]: ${logical} lost its empty-value tag cdkd-empty across the update" >&2; exit 1; }
   includes="$(push_includes "${name}")"
   [ "${includes}" = "['main']" ] ||
     { echo "FAIL: ${logical} trigger push includes ${includes}, expected ['main']" >&2; exit 1; }
@@ -304,6 +317,8 @@ for name in "${NAMES[@]}"; do
 done
 assert_gone "table ${TABLE_ID} still exists after destroy" \
   aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" --region "${REGION}"
+assert_gone "keyspace ${KEYSPACE} still exists after destroy" \
+  aws keyspaces get-keyspace --keyspace-name "${KEYSPACE}" --region "${REGION}"
 assert_gone "connection ${CONN_ARN} still exists after destroy" \
   aws codestar-connections get-connection --connection-arn "${CONN_ARN}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \

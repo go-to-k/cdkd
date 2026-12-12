@@ -143,7 +143,12 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
             ],
           },
         ],
-        tags: [{ key: 'cdkd-integ', value: this.stackName }],
+        // An empty-value tag: legal, and the update must keep it (its `Value`
+        // is required, so the undeclared-empty pass never removes it).
+        tags: [
+          { key: 'cdkd-integ', value: this.stackName },
+          { key: 'cdkd-empty', value: '' },
+        ],
       });
 
     // A Keyspaces table whose read model holds the WarmThroughput AWS

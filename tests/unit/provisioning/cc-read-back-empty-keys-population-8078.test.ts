@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module';
 import { describe, it, expect } from 'vite-plus/test';
 import {
+  removableMembersOf,
   sendWithEmptyKeyRetry,
   withUndeclaredEmptyMembersRemoved,
+  type RemovableMember,
 } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
@@ -19,10 +21,15 @@ import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-onl
  * it, must leave the request without it; declared non-empty, or written by an
  * op, it must stay. Each case is driven through the send wrapper with both
  * entry points' desired bags: a deploy / revert / rollback replay (the
- * template's shape) and a protection flip (`{}`). A path at, above or below
- * one of the type's create-only paths (the committed every-type snapshot) is
- * never removed: Cloud Control refuses that patch (a Keyspaces table's
- * `ClusteringKeyColumns: []`, measured).
+ * template's shape) and a protection flip (`{}`).
+ *
+ * The schema guard is the production one (`removableMembersOf`) over a
+ * registry-shaped schema built from the spec (`properties`, `$ref`
+ * definitions, `items`, maps as `patternProperties`, `required`) plus the
+ * committed every-type create-only snapshot. The expectation is computed
+ * apart from it: a required member (a tag's `Value: ""`), a map entry
+ * (`DefaultArguments: { k: "" }`) and a path at, above or below a create-only
+ * path (a Keyspaces table's `ClusteringKeyColumns: []`, measured) stay.
  */
 
 /** Whether `path` (`[]` = an array element) meets a create-only path (`*` = any index). */
@@ -40,12 +47,16 @@ interface SpecType {
   element?: SpecType;
   reference?: { $ref: string };
 }
+interface SpecProperty {
+  type: SpecType;
+  required?: boolean;
+}
 interface SpecDb {
   all(kind: 'resource'): Array<{
     cloudFormationType: string;
-    properties: Record<string, { type: SpecType }>;
+    properties: Record<string, SpecProperty>;
   }>;
-  get(kind: 'typeDefinition', id: string): { properties: Record<string, { type: SpecType }> };
+  get(kind: 'typeDefinition', id: string): { properties: Record<string, SpecProperty> };
 }
 
 /** One path: segments (`[]` marks an array element) and the leaf's empty value. */
@@ -53,41 +64,99 @@ interface Case {
   resourceType: string;
   path: readonly string[];
   empty: [] | '';
+  /** The leaf is listed `required`, or is a map entry: never removed. */
+  kept: 'required' | 'map' | undefined;
+}
+
+/** A registry-shaped JSON schema for one type, from the spec. */
+function registrySchema(
+  db: SpecDb,
+  resource: { cloudFormationType: string; properties: Record<string, SpecProperty> }
+): Record<string, unknown> {
+  const definitions: Record<string, unknown> = {};
+  const convert = (type: SpecType): Record<string, unknown> => {
+    switch (type.type) {
+      case 'string':
+        return { type: 'string' };
+      case 'array':
+        return { type: 'array', ...(type.element ? { items: convert(type.element) } : {}) };
+      case 'map':
+        return { type: 'object', patternProperties: { '.*': type.element ? convert(type.element) : {} } };
+      case 'ref': {
+        const id = type.reference!.$ref;
+        if (!(id in definitions)) {
+          definitions[id] = {}; // a placeholder first: recursive structs
+          definitions[id] = objectOf(db.get('typeDefinition', id).properties);
+        }
+        return { $ref: `#/definitions/${id}` };
+      }
+      default:
+        return { type: type.type === 'boolean' ? 'boolean' : 'integer' };
+    }
+  };
+  const objectOf = (properties: Record<string, SpecProperty>): Record<string, unknown> => ({
+    type: 'object',
+    properties: Object.fromEntries(Object.entries(properties).map(([k, p]) => [k, convert(p.type)])),
+    required: Object.entries(properties)
+      .filter(([, p]) => p.required === true)
+      .map(([k]) => k),
+  });
+  const root = objectOf(resource.properties);
+  return {
+    properties: root['properties'],
+    required: root['required'],
+    definitions,
+    createOnlyProperties: (CREATE_ONLY_PATHS_SNAPSHOT.get(resource.cloudFormationType) ?? []).map(
+      (path) => `/properties/${path.join('/')}`
+    ),
+  };
 }
 
 const MAX_DEPTH = 8;
 
-function enumerate(db: SpecDb): Case[] {
+function enumerate(db: SpecDb): { cases: Case[]; schemas: Map<string, RemovableMember> } {
   const cases: Case[] = [];
+  const schemas = new Map<string, RemovableMember>();
   const walk = (
     resourceType: string,
     type: SpecType,
     path: string[],
+    required: boolean,
     refs: ReadonlySet<string>
   ): void => {
     if (path.length > MAX_DEPTH) return;
     // Only an object member is a candidate (the last segment is a key).
     if (path[path.length - 1] !== '[]') {
-      if (type.type === 'string') cases.push({ resourceType, path, empty: '' });
-      if (type.type === 'array') cases.push({ resourceType, path, empty: [] });
+      const kept = required ? 'required' : undefined;
+      if (type.type === 'string') cases.push({ resourceType, path, empty: '', kept });
+      if (type.type === 'array') cases.push({ resourceType, path, empty: [], kept });
     }
     if (type.type === 'array' && type.element) {
-      walk(resourceType, type.element, [...path, '[]'], refs);
+      walk(resourceType, type.element, [...path, '[]'], false, refs);
+    } else if (type.type === 'map' && type.element) {
+      // A user's entry of a map of strings / lists.
+      if (type.element.type === 'string') {
+        cases.push({ resourceType, path: [...path, 'entry'], empty: '', kept: 'map' });
+      }
+      if (type.element.type === 'array') {
+        cases.push({ resourceType, path: [...path, 'entry'], empty: [], kept: 'map' });
+      }
     } else if (type.type === 'ref' && type.reference) {
       const id = type.reference.$ref;
       if (refs.has(id)) return; // a recursive struct
       const def = db.get('typeDefinition', id);
       for (const [name, prop] of Object.entries(def.properties)) {
-        walk(resourceType, prop.type, [...path, name], new Set([...refs, id]));
+        walk(resourceType, prop.type, [...path, name], prop.required === true, new Set([...refs, id]));
       }
     }
   };
   for (const resource of db.all('resource')) {
+    schemas.set(resource.cloudFormationType, removableMembersOf(registrySchema(db, resource)));
     for (const [name, prop] of Object.entries(resource.properties)) {
-      walk(resource.cloudFormationType, prop.type, [name], new Set());
+      walk(resource.cloudFormationType, prop.type, [name], prop.required === true, new Set());
     }
   }
-  return cases;
+  return { cases, schemas };
 }
 
 /** A model holding `leaf` at `path` (one element per array), or the ancestors alone. */
@@ -116,7 +185,7 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
   const { loadAwsServiceSpecSync } = require('@aws-cdk/aws-service-spec') as {
     loadAwsServiceSpecSync: () => SpecDb;
   };
-  const cases = enumerate(loadAwsServiceSpecSync());
+  const { cases, schemas } = enumerate(loadAwsServiceSpecSync());
 
   it('reaches the population, nested paths and the measured instances included', () => {
     // Floors, not counts: the walk must reach the population for the
@@ -133,6 +202,10 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     expect(has('AWS::KinesisVideo::Stream', 'Tags')).toBe(true);
     expect(has('AWS::WAFv2::IPSet', 'Description')).toBe(true);
     expect(has('AWS::VpcLattice::Rule', 'Match.HttpMatch.HeaderMatches')).toBe(true);
+    // Each kept class is reached too.
+    expect(cases.filter((c) => c.kept === 'required').length).toBeGreaterThan(1_000);
+    expect(cases.filter((c) => c.kept === 'map').length).toBeGreaterThan(100);
+    expect(cases.some((c) => c.kept === 'required' && c.path.at(-1) === 'Value')).toBe(true);
   });
 
   it('an undeclared empty member never reaches the request, through each entry point', async () => {
@@ -141,8 +214,9 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     for (const c of cases) {
       const live = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty, true) };
       const remove: JsonPatchOp = { op: 'remove', path: pointer(c.path) };
-      const expected = createOnlyOverlap(c.resourceType, c.path) ? [OTHER] : [OTHER, remove];
-      if (expected.length === 1) guarded++;
+      const kept = c.kept !== undefined || createOnlyOverlap(c.resourceType, c.path);
+      const expected = kept ? [OTHER] : [OTHER, remove];
+      if (kept) guarded++;
       const bags: Array<[string, Record<string, unknown>]> = [
         // A deploy: the template declares the ancestors, not the member.
         ['deploy', { CdkdUnrelatedKey: 2, ...build(c.path, c.empty, false) }],
@@ -157,8 +231,7 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
           patch: [OTHER],
           desired,
           resourceType: c.resourceType,
-          protectedPaths: () =>
-            Promise.resolve(CREATE_ONLY_PATHS_SNAPSHOT.get(c.resourceType) ?? []),
+          removable: () => Promise.resolve(schemas.get(c.resourceType)),
           send: (ops) => {
             sent = ops;
             return Promise.resolve('ok');
@@ -173,8 +246,8 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     }
     expect(leaks.slice(0, 20)).toEqual([]);
     expect(leaks).toHaveLength(0);
-    // The create-only guard is exercised (ClusteringKeyColumns among them).
-    expect(guarded).toBeGreaterThan(500);
+    // The guards are exercised (ClusteringKeyColumns among them).
+    expect(guarded).toBeGreaterThan(2_000);
     expect(createOnlyOverlap('AWS::Cassandra::Table', ['ClusteringKeyColumns'])).toBe(true);
   });
 
@@ -186,13 +259,13 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
         CdkdUnrelatedKey: 2,
         ...build(c.path, c.empty === '' ? 'x' : ['x'], true),
       };
-      if (withUndeclaredEmptyMembersRemoved([OTHER], declared, live).length !== 1) {
+      if (withUndeclaredEmptyMembersRemoved([OTHER], declared, live, () => true).length !== 1) {
         wrong.push(`declared ${c.resourceType} ${c.path.join('.')}`);
       }
       // The op on the top-level key carries the template's (empty) value.
       const top = c.path[0]!;
       const op: JsonPatchOp = { op: 'replace', path: `/${top}`, value: live[top as keyof typeof live] };
-      if (withUndeclaredEmptyMembersRemoved([op], {}, live).length !== 1) {
+      if (withUndeclaredEmptyMembersRemoved([op], {}, live, () => true).length !== 1) {
         wrong.push(`op ${c.resourceType} ${c.path.join('.')}`);
       }
     }

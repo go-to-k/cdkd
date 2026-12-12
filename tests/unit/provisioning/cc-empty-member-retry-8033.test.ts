@@ -32,6 +32,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import {
+  clearRemovableMembersCache,
   emptyMemberRetryPatch,
   parseEmptyMemberRefusals,
   parseModelValidationRefusal,
@@ -460,7 +461,7 @@ describe('sendWithEmptyKeyRetry over an async FAILED refusal', () => {
         desired: TEMPLATE_RULE,
         send,
         readLiveModel: vi.fn().mockResolvedValue(LIVE_RULE),
-        protectedPaths: () => Promise.resolve([]),
+        removable: () => Promise.resolve(() => true),
         onRetry,
       })
     ).resolves.toBe('ok');
@@ -489,11 +490,27 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#8033)', () => {
     clearWriteOnlyPropertiesCache();
     clearReadOnlyPropertiesCache();
     clearCreateOnlyPropertiesCache();
+    clearRemovableMembersCache();
     outcomes = [];
     liveReads = 0;
     preReadRefused = false;
     let pending: 'failed' | 'ok' = 'ok';
-    mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        properties: { Priority: { type: 'integer' }, Match: { $ref: '#/definitions/Match' } },
+        definitions: {
+          Match: { type: 'object', properties: { HttpMatch: { $ref: '#/definitions/HttpMatch' } } },
+          HttpMatch: {
+            type: 'object',
+            properties: {
+              Method: { type: 'string' },
+              PathMatch: { type: 'object' },
+              HeaderMatches: { type: 'array' },
+            },
+          },
+        },
+      }),
+    });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
         case 'UpdateResourceCommand':
@@ -649,6 +666,12 @@ describe('--remove-protection flip over an async FAILED refusal (#8033 sibling s
     vi.clearAllMocks();
     failFirst = false;
     preReadRefused = true;
+    clearRemovableMembersCache();
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        properties: { DeletionProtectionEnabled: { type: 'boolean' }, Tags: { type: 'array' } },
+      }),
+    });
     let pendingFail = false;
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {

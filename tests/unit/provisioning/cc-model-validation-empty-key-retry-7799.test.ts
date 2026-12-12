@@ -30,6 +30,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
+  clearRemovableMembersCache,
   emptyKeyRetryPatch,
   parseEmptyValueRefusal,
   sendWithEmptyKeyRetry,
@@ -210,7 +211,7 @@ describe('sendWithEmptyKeyRetry', () => {
         desired: {},
         send,
         readLiveModel: () => Promise.resolve({ Tags: [], Name: '' }),
-        protectedPaths: () => Promise.resolve([]),
+        removable: () => Promise.resolve(() => true),
         onRetry: vi.fn(),
       })
     ).resolves.toBe('ok');
@@ -311,7 +312,16 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#7799)', () => {
     clearCreateOnlyPropertiesCache();
     updateOutcomes = [];
     preReadRefused = false;
-    mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
+    clearRemovableMembersCache();
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        properties: {
+          LogGroupName: { type: 'string' },
+          RetentionInDays: { type: 'integer' },
+          Tags: { type: 'array' },
+        },
+      }),
+    });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
         case 'UpdateResourceCommand': {
@@ -404,6 +414,12 @@ describe('--remove-protection flip patches (go-to-k/cdkd#7799 sibling sites)', (
     vi.clearAllMocks();
     refuseFirst = false;
     preReadRefused = false;
+    clearRemovableMembersCache();
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        properties: { DeletionProtectionEnabled: { type: 'boolean' }, Tags: { type: 'array' } },
+      }),
+    });
     mockCloudControlSend.mockImplementation((cmd: unknown) => {
       switch (commandName(cmd)) {
         case 'UpdateResourceCommand':

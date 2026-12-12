@@ -1,8 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { displayIdent } from '../utils/display-safe.js';
-import { getCreateOnlyPropertyPaths } from './create-only-properties.js';
-import { getReadOnlyPropertyPaths } from './read-only-properties.js';
+import { describeTypeWithThrottleRetry, hasNoRegistrySchema } from './describe-type.js';
 
 /**
  * go-to-k/cdkd#7799, go-to-k/cdkd#8033: an update refused over a member the
@@ -484,20 +483,97 @@ function schemaPathOverlaps(schema: readonly string[], at: readonly string[]): b
   return true;
 }
 
+/** Whether the type's schema lets {@link withUndeclaredEmptyMembersRemoved} remove the member at a path. */
+export type RemovableMember = (tokens: readonly string[]) => boolean;
+
 /**
- * `resourceType`'s create-only and read-only property paths as segment arrays:
- * what {@link withUndeclaredEmptyMembersRemoved} never removes. Both lookups
- * are cached and never throw (a failed one answers from the committed
- * snapshot); an unknown type has none.
+ * go-to-k/cdkd#8078: {@link RemovableMember} over a registry schema. A member
+ * is removable only when the schema NAMES it as an optional list or string:
+ *
+ * - every step resolves through `properties` (and `$ref` / `items`): a member
+ *   of a MAP (`patternProperties` / `additionalProperties`) is a user's entry,
+ *   never "not set" (`DefaultArguments: { "--flag": "" }`), and a path the
+ *   schema does not spell (a combinator, an unknown key) is left alone;
+ * - its parent does not list it as `required` (a tag's `Value: ""`);
+ * - its schema type is `array` or `string`;
+ * - it is not at, above or below a `createOnlyProperties` /
+ *   `readOnlyProperties` pointer (`*` for any index): Cloud Control refuses a
+ *   patch removing one ("createOnlyProperties
+ *   [/properties/ClusteringKeyColumns] cannot be updated", a Keyspaces
+ *   table's read-back `[]`, measured).
  */
-export async function schemaProtectedPaths(
-  resourceType: string
-): Promise<ReadonlyArray<readonly string[]>> {
-  const [createOnly, readOnly] = await Promise.all([
-    getCreateOnlyPropertyPaths(resourceType),
-    getReadOnlyPropertyPaths(resourceType),
-  ]);
-  return [...createOnly, ...(readOnly ?? []).map((path) => path.split('.'))];
+export function removableMembersOf(schema: unknown): RemovableMember {
+  const root = isPlainObject(schema) ? schema : {};
+  const definitions = isPlainObject(root['definitions']) ? root['definitions'] : {};
+  const pointers = (key: string): string[][] =>
+    (Array.isArray(root[key]) ? (root[key] as unknown[]) : [])
+      .filter((p): p is string => typeof p === 'string' && p.startsWith('/properties/'))
+      .map((p) => parsePointer(p.slice('/properties'.length))!);
+  const guarded = [...pointers('createOnlyProperties'), ...pointers('readOnlyProperties')];
+  const resolve = (node: unknown): unknown => {
+    for (let hops = 0; hops < 32 && isPlainObject(node); hops++) {
+      const ref = node['$ref'];
+      if (typeof ref !== 'string' || !ref.startsWith('#/definitions/')) return node;
+      node = definitions[ref.slice('#/definitions/'.length)];
+    }
+    return node;
+  };
+  const isType = (node: unknown, type: string): boolean =>
+    isPlainObject(node) &&
+    (node['type'] === type || (Array.isArray(node['type']) && node['type'].includes(type)));
+  return (tokens) => {
+    if (tokens.length === 0 || guarded.some((p) => schemaPathOverlaps(p, tokens))) return false;
+    let node: unknown = { properties: root['properties'], required: root['required'] };
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]!;
+      if (!isPlainObject(node)) return false;
+      if (/^\d+$/.test(token) && isType(node, 'array')) {
+        if (i === tokens.length - 1) return false; // an element, never a member
+        node = resolve(node['items']);
+        continue;
+      }
+      const properties = node['properties'];
+      if (!isPlainObject(properties) || !Object.hasOwn(properties, token)) return false;
+      if (i === tokens.length - 1) {
+        const required = Array.isArray(node['required']) && node['required'].includes(token);
+        const leaf = resolve(properties[token]);
+        return !required && (isType(leaf, 'array') || isType(leaf, 'string'));
+      }
+      node = resolve(properties[token]);
+    }
+    return false;
+  };
+}
+
+const removableCache = new Map<string, Promise<RemovableMember | undefined>>();
+
+/** Test-only: forget the cached schemas. */
+export function clearRemovableMembersCache(): void {
+  removableCache.clear();
+}
+
+/**
+ * {@link removableMembersOf} over `resourceType`'s registry schema
+ * (`DescribeType`, throttles retried), cached per type once it succeeds.
+ * `undefined` when the schema cannot be read: the caller removes nothing.
+ */
+export function schemaRemovableMembers(resourceType: string): Promise<RemovableMember | undefined> {
+  if (hasNoRegistrySchema(resourceType)) return Promise.resolve(undefined);
+  const cached = removableCache.get(resourceType);
+  if (cached !== undefined) return cached;
+  const lookup = Promise.resolve()
+    .then(() => describeTypeWithThrottleRetry(resourceType))
+    .then((response) => {
+      const schema: unknown = response?.Schema;
+      return typeof schema === 'string' ? removableMembersOf(JSON.parse(schema) as unknown) : undefined;
+    })
+    .catch(() => undefined);
+  // Only a schema that was read is kept: a failed lookup is retried next time.
+  removableCache.set(resourceType, lookup);
+  void lookup.then((found) => {
+    if (found === undefined) removableCache.delete(resourceType);
+  });
+  return lookup;
 }
 
 /**
@@ -517,11 +593,9 @@ export async function schemaProtectedPaths(
  *   removing one would shift its siblings' indices).
  * - No op of `patch` reaches it or lies below it: a value an op writes came
  *   from the desired bag, so it is declared, and it is sent as written.
- * - No `protectedPaths` entry (the type's create-only and read-only paths,
- *   `*` for any array index) is it, above it or below it: Cloud Control
- *   refuses a patch that removes one ("createOnlyProperties
- *   [/properties/ClusteringKeyColumns] cannot be updated", a Keyspaces
- *   table's read-back `[]`, measured).
+ * - `removable` (the type's schema, {@link removableMembersOf}) names it an
+ *   optional list or string member, not a map entry, a required member, or a
+ *   create-only / read-only path.
  * - `desired` does not declare it, or declares the same empty value (a
  *   `drift --revert` bag is the AWS read-back, which carries it). A non-empty
  *   declared value is go-to-k/cdkd#8062's case and is left for the refusal to
@@ -536,7 +610,7 @@ export function withUndeclaredEmptyMembersRemoved(
   patch: readonly JsonPatchOp[],
   desired: Record<string, unknown>,
   liveModel: Record<string, unknown> | undefined,
-  protectedPaths: ReadonlyArray<readonly string[]> = []
+  removable: RemovableMember
 ): JsonPatchOp[] {
   if (liveModel === undefined || patch.length === 0) return [...patch];
   const sent = appliedModel(liveModel, patch);
@@ -555,7 +629,7 @@ export function withUndeclaredEmptyMembersRemoved(
       if (opPaths.some((op) => isPrefix(op, at))) continue;
       if (isUndeclarableEmpty(child)) {
         if (opPaths.some((op) => isPrefix(at, op))) continue;
-        if (protectedPaths.some((path) => schemaPathOverlaps(path, at))) continue;
+        if (!removable(at)) continue;
         const declared = valueAtIndexed(desired, at);
         if (declared === undefined || isDeepStrictEqual(declared, child)) {
           removals.push({ op: 'remove', path: toPointer(at) });
@@ -597,10 +671,10 @@ export function withUndeclaredEmptyMembersRemoved(
 export async function sendWithEmptyKeyRetry<T>(args: {
   patch: readonly JsonPatchOp[];
   desired: Record<string, unknown>;
-  /** The type whose create-only / read-only paths are never removed; without it (or `protectedPaths`) nothing is. */
+  /** The type whose schema decides what is removable; without it (or `removable`) nothing is. */
   resourceType?: string;
-  /** Overrides {@link schemaProtectedPaths} (tests). */
-  protectedPaths?: () => Promise<ReadonlyArray<readonly string[]>>;
+  /** Overrides {@link schemaRemovableMembers} (tests). */
+  removable?: () => Promise<RemovableMember | undefined>;
   send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readLiveModel: () => Promise<Record<string, unknown> | undefined>;
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
@@ -611,19 +685,17 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   } catch {
     preRead = undefined;
   }
-  let patch = withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead);
-  // The schema is looked up only when something would be removed.
-  if (patch.length > args.patch.length) {
+  let patch = [...args.patch];
+  // The schema is looked up only when something could be removed. Without a
+  // type, or without its schema, nothing is.
+  if (withUndeclaredEmptyMembersRemoved(patch, args.desired, preRead, () => true).length > patch.length) {
     const lookup =
-      args.protectedPaths ??
-      (args.resourceType === undefined
-        ? undefined
-        : () => schemaProtectedPaths(args.resourceType!));
-    // Without a type nothing says which paths are create-only: remove nothing.
-    patch =
-      lookup === undefined
-        ? [...args.patch]
-        : withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead, await lookup());
+      args.removable ??
+      (args.resourceType === undefined ? undefined : () => schemaRemovableMembers(args.resourceType!));
+    const removable = lookup === undefined ? undefined : await lookup();
+    if (removable !== undefined) {
+      patch = withUndeclaredEmptyMembersRemoved(args.patch, args.desired, preRead, removable);
+    }
   }
   try {
     return await args.send(patch);
