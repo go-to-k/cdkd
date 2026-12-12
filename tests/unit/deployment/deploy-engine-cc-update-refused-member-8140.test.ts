@@ -257,6 +257,111 @@ describe('DeployEngine - an update Cloud Control cannot apply (#8140)', () => {
     expect(p['update']).toHaveBeenCalledTimes(1);
   });
 
+  it('does not refuse a --recreate-via-sdk-provider target, the next step the EMR refusal names', async () => {
+    let caught: unknown;
+    try {
+      const { engine } = makeEngine(
+        provider(),
+        backend({ R: record(EMR, { ...CLUSTER, StepConcurrencyLevel: 1 }) }),
+        {
+          recreateTargets: {
+            stackName: STACK,
+            viaCcApi: new Set<string>(),
+            viaSdkProvider: new Set(['R']),
+          },
+        }
+      );
+      await engine.deploy(STACK, template(EMR, { ...CLUSTER, StepConcurrencyLevel: 2 }));
+    } catch (error) {
+      caught = error;
+    }
+    // The recreate path may fail on this test's provider double; not on this refusal.
+    expect((caught as { code?: string } | undefined)?.code).not.toBe(CC_UPDATE_REFUSED_MEMBER);
+  });
+
+  it('asks the in-place route with --pin-cc-api forced, the record and its sticky layer', async () => {
+    const { engine, getProviderFor } = makeEngine(
+      provider(),
+      backend({ R: record(EMR, { ...CLUSTER, StepConcurrencyLevel: 1 }) }),
+      { pinCcApi: { stackName: STACK, logicalIds: new Set(['R']) } }
+    );
+    await deployError(engine, template(EMR, { ...CLUSTER, StepConcurrencyLevel: 2 }));
+    expect(getProviderFor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceType: EMR,
+        provisionedBy: 'cc-api',
+        forceCcApi: true,
+        previousProperties: expect.objectContaining({ StepConcurrencyLevel: 1 }),
+      })
+    );
+  });
+
+  it('refuses a Wisdom template adding a second attachment beside a kept one (measured failing)', async () => {
+    const p = provider();
+    const recorded = { ...TEMPLATE_PROPS, MessageTemplateAttachments: [attachment('a.txt')] };
+    const { engine } = makeEngine(p, backend({ R: record(WISDOM, recorded) }));
+    const error = await deployError(
+      engine,
+      template(WISDOM, {
+        ...recorded,
+        MessageTemplateAttachments: [attachment('a.txt'), attachment('b.txt')],
+      })
+    );
+    expect(error.code).toBe(CC_UPDATE_REFUSED_MEMBER);
+    expect(p['update']).not.toHaveBeenCalled();
+  });
+
+  it('refuses every such resource of the stack in one message', async () => {
+    const p = provider();
+    const { engine } = makeEngine(
+      p,
+      backend({
+        R: record(EMR, { ...CLUSTER, StepConcurrencyLevel: 1 }),
+        S: record(EMR, { ...CLUSTER, StepConcurrencyLevel: 1 }),
+      })
+    );
+    const props = { ...CLUSTER, StepConcurrencyLevel: 2 };
+    const error = await deployError(engine, {
+      Resources: { R: { Type: EMR, Properties: props }, S: { Type: EMR, Properties: props } },
+    });
+    expect(error.message).toContain('2 updates Cloud Control cannot apply');
+    expect(error.message).toContain(`R (${EMR})`);
+    expect(error.message).toContain(`S (${EMR})`);
+  });
+
+  it('warns about a DevOps Agent space re-sending its IdP client secret, and updates it', async () => {
+    const type = 'AWS::DevOpsAgent::AgentSpace';
+    const space = {
+      Name: 'n',
+      OperatorApp: {
+        Idp: {
+          OperatorAppRoleArn: 'arn:aws:iam::123456789012:role/r',
+          IssuerUrl: 'https://idp.example.com',
+          ClientId: 'c',
+          ClientSecret: 'client-secret-8140',
+          Provider: 'okta',
+        },
+      },
+    };
+    const p = provider();
+    const { engine } = makeEngine(p, backend({ R: record(type, { ...space, Description: 'a' }) }));
+    await engine.deploy(STACK, template(type, { ...space, Description: 'b' }));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    const warned = logged.warn.join('\n');
+    expect(warned).toContain(`R (${type}): OperatorApp.Idp.ClientSecret is declared`);
+    expect(warned).not.toContain('client-secret-8140');
+  });
+
+  it('does not refuse a DeletionPolicy-only change, which calls no provider', async () => {
+    const p = provider();
+    const stateBackend = backend({ R: record(EMR, CLUSTER) });
+    const { engine } = makeEngine(p, stateBackend);
+    await engine.deploy(STACK, {
+      Resources: { R: { Type: EMR, Properties: CLUSTER, DeletionPolicy: 'Retain' } },
+    });
+    expect(p['update']).not.toHaveBeenCalled();
+  });
+
   it('does not refuse a cluster without Kerberos', async () => {
     const p = provider();
     const { KerberosAttributes: _k, SecurityConfiguration: _s, ...plain } = CLUSTER;
@@ -374,6 +479,59 @@ describe('findCcUpdateRefusedMembers gates (#8140)', () => {
     }
     // The route is asked only for a resource a row applies to.
     expect(route).not.toHaveBeenCalled();
+  });
+
+  it('skips an UPDATE the deploy sends no provider: attribute-only, or differing only by a secret reference or mask', () => {
+    const route = vi.fn(routeCc);
+    for (const propertyChanges of [
+      [],
+      [
+        {
+          path: 'StepConcurrencyLevel',
+          oldValue: '{{resolve:ssm:/p}}',
+          newValue: 2,
+          requiresReplacement: false,
+        },
+      ],
+      [{ path: 'LogUri', oldValue: '***', newValue: 's3://b', requiresReplacement: false }],
+    ]) {
+      const out = findCcUpdateRefusedMembers({
+        changes: new Map([['R', change({ propertyChanges })]]),
+        stateResources: records,
+        routesToCloudControl: route,
+      });
+      expect(out).toEqual({ refused: [], resent: [] });
+    }
+    expect(route).not.toHaveBeenCalled();
+  });
+
+  it('needs the record to hold the member too, and reads a removal from the diff rows', () => {
+    const { KerberosAttributes: _k, ...bare } = CLUSTER;
+    expect(
+      findCcUpdateRefusedMembers({
+        changes: new Map([['R', change()]]),
+        stateResources: { R: record(EMR, bare) },
+        routesToCloudControl: routeCc,
+      }).refused
+    ).toEqual([]);
+    const { desiredProperties: _d, ...removing } = change({
+      propertyChanges: [
+        { path: 'StepConcurrencyLevel', oldValue: 1, newValue: 2, requiresReplacement: false },
+        {
+          path: 'KerberosAttributes',
+          oldValue: CLUSTER.KerberosAttributes,
+          newValue: undefined,
+          requiresReplacement: false,
+        },
+      ],
+    });
+    expect(
+      findCcUpdateRefusedMembers({
+        changes: new Map([['R', removing as ResourceChange]]),
+        stateResources: records,
+        routesToCloudControl: routeCc,
+      }).refused
+    ).toEqual([]);
   });
 
   it('reads the desired side from the diff rows when the change carries no resolved bag', () => {

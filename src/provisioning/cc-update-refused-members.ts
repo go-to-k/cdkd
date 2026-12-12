@@ -12,8 +12,9 @@
  * same handler the previous template's value, so it sees no change. Measured
  * in us-east-1 on 2026-12-12; the rows below say what each re-add does:
  *
- * - `refused`: every in-place update through Cloud Control fails whatever the
- *   patch, while CloudFormation's succeeds. The plan refuses it before any AWS
+ * - `refused`: every in-place update through Cloud Control in the row's
+ *   condition fails whatever the patch (for Wisdom, one keeping an attachment
+ *   name), while CloudFormation's succeeds. The plan refuses it before any AWS
  *   call ({@link findCcUpdateRefusedMembers}) with the member, the cause and
  *   the next step, as the Cloud Control error names neither (an EMR tag change
  *   is refused as "createOnlyProperties [/properties/KerberosAttributes] cannot
@@ -36,6 +37,10 @@
  */
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../deployment/secret-redaction/recorded-secrecy.js';
 
 /** One member of a type: what a Cloud Control update does with it, measured or derived. */
 export interface CcUpdateRefusedMember {
@@ -160,7 +165,8 @@ export const CC_UPDATE_REFUSED_MEMBERS: ReadonlyMap<string, readonly CcUpdateRef
             'Description patch: without the attachments "required key [S3PresignedUrl] not ' +
             'found"; re-adding them, whole or the URL alone beside the read AttachmentId, applied ' +
             'the Description and then failed "Unable to create message template attachment: name ' +
-            'is already in use"; an attachment under a new name succeeded (the old one deleted). ' +
+            'is already in use"; an attachment under a new name succeeded (the read model then ' +
+            'held only the new one). ' +
             "CloudFormation's Description-only update succeeded with the AttachmentId kept",
           effect:
             'Cloud Control fails every update that keeps an attachment name: the handler, ' +
@@ -194,7 +200,8 @@ export const CC_UPDATE_REFUSED_MEMBERS: ReadonlyMap<string, readonly CcUpdateRef
           effect:
             'every Cloud Control update re-sends the unchanged DevicePostureOptions in its ' +
             'ModifyClientVpnEndpoint call (Enabled is never read back, and a patch without it is ' +
-            'refused), which CloudFormation sends only when it changes',
+            "refused), where CloudFormation's update changing only Description sent " +
+            'Description alone',
         },
       ],
     ],
@@ -214,7 +221,8 @@ export const CC_UPDATE_REFUSED_MEMBERS: ReadonlyMap<string, readonly CcUpdateRef
           effect:
             'every Cloud Control update re-sends the unchanged client secret (it is never read ' +
             'back, and a patch without it is refused), so the handler may re-apply the identity ' +
-            'provider configuration, which CloudFormation does only when it changes',
+            'provider configuration (unmeasured: whether CloudFormation re-sends it too is ' +
+            'not known for this type)',
         },
       ],
     ],
@@ -245,6 +253,16 @@ function desiredBag(change: ResourceChange, record: ResourceState): Record<strin
     else bag[pc.path] = pc.newValue;
   }
   return bag;
+}
+
+/**
+ * A property change the plan cannot tell from no change: either side mentions
+ * a mask or a dynamic reference (a secret the record keeps as its reference).
+ */
+function mayResolveUnchanged(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
+  return [pc.oldValue, pc.newValue].some(
+    (value) => mentionsMask(value) || valueMentionsDynamicReference(value)
+  );
 }
 
 /** One row a plan's in-place Cloud Control update meets. */
@@ -293,6 +311,11 @@ export function findCcUpdateRefusedMembers(input: {
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
     if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
+    // Only a row the deploy sends to the provider: an attribute-only UPDATE
+    // (a policy toggle) calls no provider, and a row whose every difference
+    // involves a dynamic reference or a mask may resolve to no change, which
+    // the deploy and `CloudControlProvider.update` skip without an AWS call.
+    if (!propertyChanges.some((pc) => !mayResolveUnchanged(pc))) continue;
     const desired = desiredBag(change, record);
     const recorded = record.properties ?? {};
     const changedKeys = new Set(propertyChanges.map((pc) => pc.path));

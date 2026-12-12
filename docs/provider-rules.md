@@ -1714,10 +1714,10 @@ without it, a patch leaving the object out fails model validation, so the
 update re-adds it, and the handler acts on it as changed. The rows of
 `CC_UPDATE_REFUSED_MEMBERS` (`src/provisioning/cc-update-refused-members.ts`)
 say what that does on a Cloud Control route: a `refused` row (every update
-fails whatever the patch: a member that is also create-only, or a handler
-that re-uploads a Wisdom attachment) is refused at the plan and blocks
-`cdkd diff`; a `resent` row (the handler re-applies the unchanged member,
-which CloudFormation does not) warns at both. A type re-sending the member
+in the row's condition fails whatever the patch: a member that is also
+create-only, or a Wisdom template keeping an attachment name, which the
+handler uploads again) is refused at the plan and blocks `cdkd diff`; a
+`resent` row (the handler re-applies the unchanged member) warns at both. A type re-sending the member
 harmlessly, or as CloudFormation does, carries a measured reason in
 `cc-required-write-only-member-8111.test.ts` instead, which derives the
 population from the registry fixtures and requires a `refused` row for every
