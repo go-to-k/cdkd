@@ -298,14 +298,14 @@ jobs:
           # `set -e` does not fire inside an `if` condition, so the inline form
           # swallows a git failure as "no drift" — fail-OPEN, contradicting the
           # fail-closed guard two steps up. A standalone assignment aborts.
-          changes=$(git status --porcelain -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)
+          changes=$(git status --porcelain -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-top-level-defaults.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)
           if [ -z "${changes}" ]; then
             echo "drifted=false" >> "$GITHUB_OUTPUT"
             echo "No fixture drift — nothing to do."
           else
             echo "drifted=true" >> "$GITHUB_OUTPUT"
             echo "${changes}"
-            git --no-pager diff --stat -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json
+            git --no-pager diff --stat -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-top-level-defaults.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json
           fi
 
       # The mechanical regeneration, and only the mechanical regeneration.
@@ -544,6 +544,7 @@ jobs:
             tests/fixtures/cfn-registry-nested-required.json \
             tests/fixtures/cfn-registry-closed-objects.json \
             tests/fixtures/cfn-registry-property-shapes.json \
+            tests/fixtures/cfn-registry-top-level-defaults.json \
             tests/fixtures/cfn-registry-secret-paths.json \
             tests/fixtures/cfn-registry-unordered-paths.json \
             tests/fixtures/cfn-registry-positional-set-paths.json \
@@ -902,7 +903,7 @@ jobs:
             exit 0
           fi
           if [ -z "${PUBLISHED_PR}" ]; then
-            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)
+            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-top-level-defaults.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)
             if [ -n "${regen}" ]; then
               echo "::warning::PR ${pr} has no outstanding checks, but regenerating changed files this PR has not committed, so its own CI is still red. Leaving the marking. Run 'vp run gen:all-matrices' on the branch and push."
               echo "${regen}"

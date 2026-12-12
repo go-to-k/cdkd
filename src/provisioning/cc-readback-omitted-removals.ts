@@ -38,6 +38,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ResourceState } from '../types/state.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { pasteableCommand } from '../utils/pasteable-command.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from './top-level-required.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
@@ -86,8 +87,9 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
     {
       // Cloud Control's model holds only Path, SerialNumber and
       // VirtualMfaDeviceName: `remove /Tags` succeeded and IAM kept the tag.
-      // CloudFormation failed the same removal, as every Tags change of the
-      // type (IAM 403 from its handler).
+      // The CloudFormation arm ended UPDATE_FAILED on this removal (IAM 403
+      // from its handler, as on every Tags change of the type); dating that
+      // verdict in scripts/cfn-verdicts.ts is left to the ledger's owner.
       Tags: {
         cfn: 'fails',
         measuredOn: '2026-12-12',
@@ -190,6 +192,7 @@ export function ccReadbackOmittedRemovalText(
     nextStep:
       `keep ${name} declared with the value AWS should hold, or replace the resource ` +
       `(${replace}) to create it without ${name}; if the resource took ${name} after that ` +
-      `read-back, run \`cdkd state refresh-observed\` and deploy again`,
+      `read-back, run ${pasteableCommand('cdkd state refresh-observed', [{ hole: 'stack' }]).command} ` +
+      `and deploy again`,
   };
 }

@@ -26,6 +26,7 @@ import {
   TOP_LEVEL_DEFAULTS,
   TOP_LEVEL_PROPERTIES,
 } from '../../../src/provisioning/top-level-required.generated.js';
+import { decideCcReadbackOmittedRemoval } from '../../../src/provisioning/cc-readback-omitted-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -184,5 +185,20 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts['write-only']).toBeGreaterThanOrEqual(100);
     expect(counts.ledger).toBeGreaterThanOrEqual(500);
     expect(counts.required).toBeGreaterThanOrEqual(1);
+  });
+
+  it('never claims a schema write-only key, asked directly (the rollback keep and the finder share it)', () => {
+    const claimed = population
+      .filter(({ type, property }) => owner(type, property) === 'write-only')
+      .filter(
+        ({ type, property }) =>
+          decideCcReadbackOmittedRemoval(type, property, {
+            provisionedBy: 'cc-api',
+            properties: { [property]: VALUE },
+            observedProperties: {},
+          }).refused
+      )
+      .map(({ type, property }) => `${type}.${property}`);
+    expect(claimed).toEqual([]);
   });
 });
