@@ -1,7 +1,8 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { DeployEngineOptions } from './options.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
+import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
+export { ownWriteSentOf } from './own-write-omissions.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { Logger } from '../../types/config.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
@@ -985,45 +986,4 @@ export function stampReasonlessParameterRefusals(
       safeMsg`${stamped} resource(s) carry an observed-baseline refusal recorded without a reason by an older cdkd, and their template definition reads a template parameter: treated as an unverifiable-parameter refusal (kept until the resource is replaced or re-imported against a CloudFormation stack that proves the parameter).`
     );
   }
-}
-
-/**
- * go-to-k/cdkd#8171: what an own create / update SENT, for the read-back
- * omission proof: the top-level keys it wrote (a create every declared key; an
- * in-place update only the keys whose value changed, as its patch does) and
- * the record's earlier proven omissions, carried for keys this write did not
- * resend.
- */
-export interface OwnWriteSent {
-  readonly sent: readonly string[];
-  readonly previousOmitted?: readonly string[] | undefined;
-}
-
-/**
- * The top-level keys of `desired` an own write sent: every key of a create
- * (`previous` undefined), else those whose value differs from `previous`.
- */
-export function ownWriteSentKeys(
-  desired: Record<string, unknown>,
-  previous?: Record<string, unknown>
-): string[] {
-  return Object.keys(desired).filter(
-    (key) => previous === undefined || !isDeepStrictEqual(previous[key], desired[key])
-  );
-}
-
-/**
- * The recorded keys an own write proves Cloud Control's read model omits: each
- * key it sent, or an earlier proof carried, that the read right after lacks.
- * Limited to keys the new record still holds; sorted.
- */
-export function readModelOmittedKeys(
-  own: OwnWriteSent,
-  observed: Record<string, unknown>,
-  properties: Record<string, unknown> | undefined
-): string[] {
-  const keys = new Set([...own.sent, ...(own.previousOmitted ?? [])]);
-  return [...keys]
-    .filter((key) => !Object.hasOwn(observed, key) && Object.hasOwn(properties ?? {}, key))
-    .sort();
 }
