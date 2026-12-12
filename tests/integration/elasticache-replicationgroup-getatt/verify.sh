@@ -279,8 +279,28 @@ echo "    OK: destroy exited 0"
 echo "==> Step 4: assert 0 orphans"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "SSM parameter ${ADDR_PARAM} still exists after destroy" aws ssm get-parameter --name "${ADDR_PARAM}" --region "${REGION}"
-assert_gone "secret ${SECRET_NAME} still exists after destroy (or is pending deletion)" \
-  aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}"
+# The destroyed secret is either gone or carries a DeletedDate (a deletion
+# Secrets Manager has accepted but not finished; describe-secret still answers
+# for a while). Only a live secret (no DeletedDate) is a leak. Then force-delete
+# it so the name is free for the next run (pattern: secret-substring-literal).
+if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}"; then
+  SECRET_DELETED_DATE="GONE"
+elif ! SECRET_DELETED_DATE="$(aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" \
+    --region "${REGION}" --query 'DeletedDate' --output text 2>&1)"; then
+  grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${SECRET_DELETED_DATE}" \
+    && SECRET_DELETED_DATE="GONE" \
+    || { echo "FAIL: describe-secret requery undetermined: ${SECRET_DELETED_DATE}" >&2; exit 1; }
+fi
+if [ -z "${SECRET_DELETED_DATE}" ] || [ "${SECRET_DELETED_DATE}" = "None" ]; then
+  echo "FAIL: secret ${SECRET_NAME} still live (no DeletedDate) after destroy" >&2
+  exit 1
+fi
+echo "    OK: secret deleted (state: ${SECRET_DELETED_DATE})"
+if [ "${SECRET_DELETED_DATE}" != "GONE" ]; then
+  aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 \
+    || echo "    NOTE: force-delete of ${SECRET_NAME} refused (a deletion already in progress); the next run's pre-flight retries it"
+fi
 RG_LEFT=$(aws elasticache describe-replication-groups --region "${REGION}" \
   --query "ReplicationGroups[?contains(Description, 'cdkd elasticache-rg getatt fixture')] | length(@)" \
   --output text)
