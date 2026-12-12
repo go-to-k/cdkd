@@ -34,7 +34,8 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'measured 2026-12-12 (CloudTrail, us-east-1): a bare DeleteResource by the type ARN made the ' +
     'handler send DescribeType(HOOK, the name derived from the ARN) then DeactivateType(arn), the ' +
     'calls CloudFormation sends; afterwards DescribeType by name answers TypeNotFoundException ' +
-    '(by ARN it keeps answering the type as DEPRECATED); a CloudFormation stack delete sent the same DeactivateType(arn)',
+    '(by ARN it keeps answering the type as DEPRECATED); a CloudFormation stack delete sent the same DeactivateType(arn). No integ covers it: ' +
+    'cc-model-dependent-deletes activates its hook out of band until go-to-k/cdkd#8179 is fixed',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');
