@@ -564,8 +564,10 @@ type LoginProfileBag = {
  * desired side holds the value, so the two never compare equal, and every
  * update of the user (a tag, a group) re-set the password and, with a declared
  * `PasswordResetRequired: true`, forced a reset again. CloudFormation compares
- * the templates and sends nothing there. A newer secret version read under the
- * same reference counts as changed in that set.
+ * the templates and sends nothing there. A secret rotated under the same
+ * reference is not a change either, as in CloudFormation: only a changed
+ * reference, a `NoEcho` value, or a read-derived token at a newer version puts
+ * `LoginProfile` in the set.
  */
 function loginPasswordChanged(
   next: LoginProfileBag,

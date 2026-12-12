@@ -187,7 +187,7 @@ describe('a secret-derived password (recorded as its reference)', () => {
     expect(profileWrites()).toEqual([]);
   });
 
-  it('is sent when LoginProfile changed as written (a new reference, or a newer secret version)', async () => {
+  it('is sent when LoginProfile changed as written (a new reference)', async () => {
     await update(next, prev, { changedProperties: new Set(['LoginProfile']) });
     expect(profileWrites()).toEqual([
       [
