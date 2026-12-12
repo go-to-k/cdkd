@@ -259,7 +259,8 @@ export async function update(
         properties,
         previousProperties,
         log,
-        context?.desiredFromAwsReadback === true
+        context?.desiredFromAwsReadback === true,
+        context?.replayingState === true
       );
     case 'AWS::ApiGatewayV2::Stage':
       return this.updateStage(

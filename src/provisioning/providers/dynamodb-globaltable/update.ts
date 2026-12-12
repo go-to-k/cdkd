@@ -28,6 +28,7 @@ import { vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
 import { protectedReplacementAdvice } from '../../replacement-protection-advice.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
+import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
 import type { ResourceUpdateResult, UpdateContext, SecretMasker } from '../../../types/resource.js';
 import { keepUnreadReplicaMembers } from '../../dynamodb-replica-settings.js';
 import {
@@ -157,6 +158,15 @@ export interface UpdateInScopeLocals {
   debug: (message: string) => void;
   newAttrs: AttributeDefinition[];
 }
+
+/**
+ * The GlobalTable properties fixed at creation (go-to-k/cdkd#8092): a removed
+ * `TableName` is a generated name, another table.
+ */
+export const GLOBAL_TABLE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  { key: 'TableName' },
+  { key: 'KeySchema', same: (a, b) => deepEqual(a, b) },
+];
 
 export async function updateInScope(
   this: DynamoDBGlobalTableProvider,
@@ -330,17 +340,25 @@ export async function updateInScope(
   // A secret-derived `TableName` is recorded as its `{{resolve:...}}`
   // reference and handed here resolved: the physical id, which IS the table
   // name, decides instead (go-to-k/cdkd#4275).
+  // go-to-k/cdkd#8092: a REMOVED or newly declared name moves it too (a
+  // generated name replaces the table), so only a change between two declared
+  // names consults the secret reference.
+  const tableNameMove = immutablePropertyChange(
+    GLOBAL_TABLE_IMMUTABLE_PROPERTIES[0]!,
+    properties,
+    previousProperties,
+    context
+  );
   if (
-    properties['TableName'] !== undefined &&
-    previousProperties['TableName'] !== undefined &&
-    properties['TableName'] !== previousProperties['TableName'] &&
-    !(await unchangedBehindSecretReference({
-      resourceType,
-      key: 'TableName',
-      desired: properties['TableName'],
-      previous: previousProperties['TableName'],
-      physicalName: physicalId,
-    }))
+    tableNameMove !== undefined &&
+    (tableNameMove !== 'change' ||
+      !(await unchangedBehindSecretReference({
+        resourceType,
+        key: 'TableName',
+        desired: properties['TableName'],
+        previous: previousProperties['TableName'],
+        physicalName: physicalId,
+      })))
   ) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,
@@ -349,9 +367,12 @@ export async function updateInScope(
     );
   }
   if (
-    properties['KeySchema'] !== undefined &&
-    previousProperties['KeySchema'] !== undefined &&
-    !deepEqual(properties['KeySchema'], previousProperties['KeySchema'])
+    immutablePropertyChange(
+      GLOBAL_TABLE_IMMUTABLE_PROPERTIES[1]!,
+      properties,
+      previousProperties,
+      context
+    ) !== undefined
   ) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,

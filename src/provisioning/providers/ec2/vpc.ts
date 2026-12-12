@@ -59,6 +59,7 @@ import {
   vpcIpamReleaseWait,
 } from './common.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
 
 /**
  * go-to-k/cdkd#5633: `Ipv4IpamPoolId` and `Ipv4NetmaskLength`, both
@@ -433,6 +434,15 @@ export async function createVpc(
   }
 }
 
+/**
+ * The VPC's create-only CreateVpc inputs as `update()` guards them
+ * (go-to-k/cdkd#8092). Only `Ipv4IpamPoolId` goes through the shared guard:
+ * the others are compared on every path, absent or not.
+ */
+export const VPC_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = VPC_CREATE_ONLY_SENT.map(
+  (key): ImmutableProperty => ({ key, same: (a, b) => sameCreateOnlySent(key, a, b) })
+);
+
 export async function updateVpc(
   this: EC2Provider,
   logicalId: string,
@@ -488,14 +498,14 @@ export async function updateVpc(
     // here with one; AWS has no call that changes them, so it is refused
     // before any call rather than reported as reverted.
     // `Ipv4IpamPoolId` has no readback (getDriftUnknownPaths), so a revert's
-    // AWS-side bag never carries it: compared only when both sides do.
-    const createOnlyChanged = VPC_CREATE_ONLY_SENT.filter(
-      (key) =>
-        !(
-          key === 'Ipv4IpamPoolId' &&
-          (properties[key] === undefined || previousProperties[key] === undefined)
-        ) && !sameCreateOnlySent(key, properties[key], previousProperties[key])
-    );
+    // AWS-side bag never carries it: there it is compared only when both
+    // sides do. On the template path a removed or added pool moves the VPC
+    // too (go-to-k/cdkd#8092): `Ipv4NetmaskLength` is optional beside it.
+    const createOnlyChanged = VPC_IMMUTABLE_PROPERTIES.filter((spec) =>
+      spec.key === 'Ipv4IpamPoolId'
+        ? immutablePropertyChange(spec, properties, previousProperties, context) !== undefined
+        : !sameCreateOnlySent(spec.key, properties[spec.key], previousProperties[spec.key])
+    ).map((spec) => spec.key);
     if (createOnlyChanged.length > 0) {
       throw new ResourceUpdateNotSupportedError(
         resourceType,
