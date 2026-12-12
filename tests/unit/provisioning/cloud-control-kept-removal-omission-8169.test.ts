@@ -136,3 +136,36 @@ describe('Cloud Control UPDATE omits a kept removal Cloud Control cannot apply (
     expect(patchSent()).toEqual([{ op: 'remove', path: '/AssociationName' }]);
   });
 });
+
+describe('re-adding an omitted key carries what AWS filled in (go-to-k/cdkd#8169 review)', () => {
+  it('EKS Cluster KubernetesNetworkConfig re-added (a revert toward the record holding it): the create-only members AWS holds ride along', async () => {
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        properties: {},
+        writeOnlyProperties: [],
+        readOnlyProperties: [],
+        createOnlyProperties: [
+          '/properties/KubernetesNetworkConfig/IpFamily',
+          '/properties/KubernetesNetworkConfig/ServiceIpv4Cidr',
+          '/properties/Name',
+        ],
+      }),
+    });
+    const base = { Name: 'c', RoleArn: 'arn:aws:iam::123456789012:role/r', Version: '1.33' };
+    const knc = { IpFamily: 'ipv4' };
+    wireCloudControl('c', {
+      ...base,
+      KubernetesNetworkConfig: { IpFamily: 'ipv4', ServiceIpv4Cidr: '172.20.0.0/16' },
+    });
+    await provider.update('C', 'c', 'AWS::EKS::Cluster', { ...base, KubernetesNetworkConfig: knc }, base);
+    // The create-only member AWS filled in rides along (cc-nested-create-only-patch.ts),
+    // so the add equals what AWS holds and asks for no create-only change.
+    expect(patchSent()).toEqual([
+      {
+        op: 'add',
+        path: '/KubernetesNetworkConfig',
+        value: { IpFamily: 'ipv4', ServiceIpv4Cidr: '172.20.0.0/16' },
+      },
+    ]);
+  });
+});

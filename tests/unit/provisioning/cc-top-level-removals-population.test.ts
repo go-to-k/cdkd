@@ -31,6 +31,7 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
   measuredTable,
+  refusesRemoval,
   topLevelRequiredDecides,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
@@ -445,8 +446,8 @@ describe('measuredTable (#8040)', () => {
   });
 });
 
-describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)', () => {
-  const refusedRows = rows.filter((r) => r.measurement.verdict === 'refuse-cfn-fails');
+describe('every refusal row is refused, and only on a removal (#8037, #8169)', () => {
+  const refusedRows = rows.filter((r) => refusesRemoval(r.measurement));
 
   // A row refused only beside a declared sibling is judged with that sibling recorded.
   const siblingsOf = (type: string, property: string): Record<string, unknown> =>
@@ -601,7 +602,7 @@ describe('every refuse-cfn-fails row is refused, and only on a removal (#8037)',
     }
   });
 
-  it('refuses only refuse-cfn-fails rows of a table', () => {
+  it('refuses only refusal rows of a table', () => {
     const table = new Map([
       [
         'AWS::Test::Type',

@@ -761,6 +761,8 @@ export interface CcTopLevelRemovalRefusal {
   readonly resourceType: string;
   readonly property: string;
   readonly measurement: CcRemovalMeasurement;
+  /** The desired value is an empty list (a `refusedWhenEmptied` row), not absent. */
+  readonly emptied?: true;
 }
 
 /** A desired empty array on a `refusedWhenEmptied` row: refused like a removal. */
@@ -860,6 +862,7 @@ export function findCcTopLevelRemovalRefusals(input: {
         resourceType: change.resourceType,
         property: pc.path,
         measurement,
+        ...(pc.newValue !== undefined ? { emptied: true } : {}),
       });
     }
   }
@@ -872,7 +875,7 @@ export const CC_TOP_LEVEL_REMOVAL_REFUSED = 'CC_TOP_LEVEL_REMOVAL_REFUSED';
 function rowText(refusal: CcTopLevelRemovalRefusal): string {
   return (
     `${displayIdent(refusal.logicalId)} (${displayIdent(refusal.resourceType)}): ` +
-    `${displayIdent(refusal.property)} is removed from the template, but ` +
+    `${displayIdent(refusal.property)} is ${refusal.emptied === true ? 'emptied in' : 'removed from'} the template, but ` +
     `${refusal.measurement.cause ?? 'AWS cannot apply the removal'}. ` +
     `Instead: ${refusal.measurement.nextStep ?? 'keep the property in the template'}.`
   );

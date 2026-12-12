@@ -59,7 +59,6 @@ cleanup() {
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # Only this fixture's own associations (`cdkd-krm-assoc-` prefix), an earlier interrupted run's included.
   for id in $(aws ssm list-associations --region "${REGION}" \
-    --association-filter-list "key=AssociationName,value=cdkd-krm-assoc-" \
     --query "Associations[?starts_with(AssociationName, 'cdkd-krm-assoc-')].AssociationId" --output text 2>/dev/null); do
     aws ssm delete-association --region "${REGION}" --association-id "${id}" >/dev/null 2>&1
   done
@@ -117,6 +116,14 @@ grep -qF 'No changes detected' <<<"${OUT}" || { echo "${OUT}"; echo "FAIL: #8169
 OUT=$(KRM_PHASE=2 node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)
 grep -qF 'No changes detected' <<<"${OUT}" || { echo "${OUT}"; echo "FAIL: #8169: cdkd diff is not clean" >&2; exit 1; }
 echo "    OK: next deploy and diff clean"
+
+echo "==> Drift (phase 2) — AWS keeps Name, the record follows the template: no drift"
+set +e
+OUT=$(KRM_PHASE=2 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)
+RC=$?
+set -e
+grep -qF 'no drift detected' <<<"${OUT}" || { echo "${OUT}"; echo "FAIL: #8169: cdkd drift reports drift (rc=${RC})" >&2; exit 1; }
+echo "    OK: no drift"
 
 echo "==> Destroy"
 KRM_PHASE=2 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

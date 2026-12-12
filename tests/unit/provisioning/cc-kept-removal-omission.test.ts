@@ -11,8 +11,10 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   ccKeptRemovalKeysToOmit,
   findCcTopLevelRemovalRefusals,
+  ccTopLevelRemovalBlockingReason,
   measuredTable,
   refusesRemoval,
+  renderCcTopLevelRemovalRefusal,
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
@@ -125,8 +127,13 @@ describe('a removal Cloud Control cannot apply while CloudFormation does is refu
   });
 
   it('refuses a removal and an emptied list, never a non-empty change', () => {
-    expect(refusalsFor(undefined).map((r) => r.property)).toEqual(['Tags']);
-    expect(refusalsFor([]).map((r) => r.property)).toEqual(['Tags']);
+    expect(refusalsFor(undefined).map((r) => [r.property, r.emptied])).toEqual([['Tags', undefined]]);
+    expect(refusalsFor([]).map((r) => [r.property, r.emptied])).toEqual([['Tags', true]]);
+    const text = renderCcTopLevelRemovalRefusal(refusalsFor([]), 'S');
+    expect(text).toContain('Tags is emptied in the template, but CloudFormation removes the tags');
+    expect(ccTopLevelRemovalBlockingReason(refusalsFor(undefined)[0]!)).toContain(
+      'Tags is removed from the template'
+    );
     expect(refusalsFor([{ Key: 'k2', Value: 'v' }])).toEqual([]);
   });
 
