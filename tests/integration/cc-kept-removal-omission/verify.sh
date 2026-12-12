@@ -122,7 +122,10 @@ set +e
 OUT=$(KRM_PHASE=2 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)
 RC=$?
 set -e
-grep -qF 'no drift detected' <<<"${OUT}" || { echo "${OUT}"; echo "FAIL: #8169: cdkd drift reports drift (rc=${RC})" >&2; exit 1; }
+# rc 0 and the clean row, never the "no drift detected, but NOTHING was compared" variant.
+if [ "${RC}" != "0" ] || ! grep -qF 'no drift detected (1 resource checked' <<<"${OUT}" || grep -qF 'no drift detected, but' <<<"${OUT}"; then
+  echo "${OUT}"; echo "FAIL: #8169: cdkd drift is not clean (rc=${RC})" >&2; exit 1
+fi
 echo "    OK: no drift"
 
 echo "==> Destroy"
