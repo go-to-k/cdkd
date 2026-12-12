@@ -95,7 +95,7 @@ describe('isOpaqueHandlerText / isOpaqueHandlerFailure (#8106)', () => {
 
   it.each(['DELETE', 'READ', undefined])('a %s handler failure is never opaque-retryable', (op) => {
     for (const code of ['GeneralServiceException', 'InvalidRequest']) {
-      const error = Object.assign(new Error("x failed for G: Error occurred during operation 'X'."), {
+      const error = Object.assign(new Error("x failed for G: Error occurred during operation 'AWS::A::B'."), {
         ccOperation: op,
         ccErrorCode: code,
         physicalId: 'g-remnant',
@@ -107,7 +107,7 @@ describe('isOpaqueHandlerText / isOpaqueHandlerFailure (#8106)', () => {
   it.each(['GeneralServiceException', 'InternalFailure', 'NotStabilized', undefined])(
     'a %s failure that may have made a resource the FAILED event did not name is not replayed',
     (code) => {
-      const error = Object.assign(ccFailure("Error occurred during operation 'X'.", 'CREATE', code), {
+      const error = Object.assign(ccFailure("Error occurred during operation 'AWS::A::B'.", 'CREATE', code), {
         physicalId: undefined,
       });
       expect(isOpaqueHandlerFailure(error)).toBe(false);
@@ -316,8 +316,8 @@ describe('withRetry: the provenance-gated opaque retry (#8106)', () => {
   });
 
   it('never retries an opaque DELETE against a fresh principal (a replacement delete-first runs on the UPDATE row)', async () => {
-    const r = await run(1, 1_000_000, () => ccFailure("Error occurred during operation 'X'.", 'DELETE'));
-    const none = await run(1, undefined, () => ccFailure("Error occurred during operation 'X'.", 'DELETE'));
+    const r = await run(1, 1_000_000, () => ccFailure("Error occurred during operation 'AWS::A::B'.", 'DELETE'));
+    const none = await run(1, undefined, () => ccFailure("Error occurred during operation 'AWS::A::B'.", 'DELETE'));
     expect(r).toEqual(none);
   });
 
