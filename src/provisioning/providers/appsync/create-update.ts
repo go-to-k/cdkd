@@ -10,6 +10,11 @@ import {
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import {
+  firstImmutablePropertyChange,
+  immutableChangeWord,
+  type ImmutableProperty,
+} from '../../immutable-property-guard.js';
 import type {
   CreateContext,
   ResourceCreateResult,
@@ -281,6 +286,16 @@ export async function unchangedGraphqlApiName(
   return liveName;
 }
 
+/**
+ * The GraphQLApi properties AWS fixes at creation, with the value AWS holds
+ * when the template never declares one (measured: an API created with
+ * neither reads back `GLOBAL` / `GRAPHQL`, us-east-1, 2026-12-12).
+ */
+export const GRAPHQL_API_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  { key: 'ApiType', awsDefault: 'GRAPHQL' },
+  { key: 'Visibility', awsDefault: 'GLOBAL' },
+];
+
 export async function updateGraphQLApi(
   this: AppSyncProvider,
   logicalId: string,
@@ -301,18 +316,21 @@ export async function updateGraphQLApi(
   // fixes both at creation. `src/analyzer/replacement-rules.ts` classifies
   // them as replacement properties so the engine routes the change through
   // CREATE+DELETE; this is defense-in-depth for the direct-update path.
-  for (const immutable of ['ApiType', 'Visibility']) {
-    if (
-      properties[immutable] !== undefined &&
-      previousProperties[immutable] !== undefined &&
-      properties[immutable] !== previousProperties[immutable]
-    ) {
-      throw new ResourceUpdateNotSupportedError(
-        resourceType,
-        logicalId,
-        `AWS AppSync GraphqlApi.${immutable} is immutable — destroy + redeploy to change it`
-      );
-    }
+  // A REMOVAL counts too (go-to-k/cdkd#8092): with no member to send, an
+  // update would exit 0 while AWS keeps the value the API was created with
+  // (measured live), and the record would say the key is gone.
+  const moved = firstImmutablePropertyChange(
+    GRAPHQL_API_IMMUTABLE_PROPERTIES,
+    properties,
+    previousProperties,
+    context
+  );
+  if (moved !== undefined) {
+    throw new ResourceUpdateNotSupportedError(
+      resourceType,
+      logicalId,
+      `AWS AppSync GraphqlApi.${moved.key} is immutable — destroy + redeploy to change it (${immutableChangeWord(moved.kind)})`
+    );
   }
 
   // The template-path half of the nested-block shape guards (issue #3740,

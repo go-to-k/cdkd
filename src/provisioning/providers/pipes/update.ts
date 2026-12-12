@@ -20,6 +20,7 @@ import { withRemovalDefaults } from '../../update-removal.js';
 import { isUnusableKeyRefusal, withPipeKeptRemovals } from './removal-restore.js';
 import { planTagDiff, tagMapAsList, tagPlanWarning } from '../../tag-list.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
+import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import {
   desiredTagMap,
@@ -29,6 +30,12 @@ import {
   toUpdateParameterBlock,
   toUpdateSourceParameters,
 } from './shared.js';
+
+/** The pipe properties fixed at creation (go-to-k/cdkd#8092). */
+export const PIPE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
+  { key: 'Name' },
+  { key: 'Source' },
+];
 
 export async function update(
   this: PipesPipeProvider,
@@ -54,21 +61,25 @@ export async function update(
   // is recorded as its `{{resolve:...}}` reference and handed here resolved,
   // which is no change (go-to-k/cdkd#4275): the Name is checked against the
   // physical id, which is the pipe's name.
-  for (const key of ['Name', 'Source'] as const) {
+  for (const spec of PIPE_IMMUTABLE_PROPERTIES) {
+    const key = spec.key;
     const desiredValue = properties[key];
     const recordedValue = previousProperties[key];
+    // go-to-k/cdkd#8092: a removed or newly declared Name moves it too (a
+    // generated name is another pipe); only a change between two declared
+    // values consults the secret reference.
+    const moved = immutablePropertyChange(spec, properties, previousProperties, context);
     if (
-      desiredValue !== undefined &&
-      recordedValue !== undefined &&
-      desiredValue !== recordedValue &&
-      !(await unchangedBehindSecretReference({
-        resourceType,
-        key,
-        desired: desiredValue,
-        previous: recordedValue,
-        ...(key === 'Name' ? { physicalName: physicalId } : {}),
-        maskSecrets: context?.maskSecrets,
-      }))
+      moved !== undefined &&
+      (moved !== 'change' ||
+        !(await unchangedBehindSecretReference({
+          resourceType,
+          key,
+          desired: desiredValue,
+          previous: recordedValue,
+          ...(key === 'Name' ? { physicalName: physicalId } : {}),
+          maskSecrets: context?.maskSecrets,
+        })))
     ) {
       throw new ResourceUpdateNotSupportedError(
         resourceType,

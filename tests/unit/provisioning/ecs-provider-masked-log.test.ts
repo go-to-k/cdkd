@@ -589,7 +589,9 @@ describe('ECSProvider masked log sinks (issue #2177)', () => {
         'AWS::ECS::Service',
         { Cluster: TINY_B, ServiceName: TINY_A, DesiredCount: 2 },
         { DesiredCount: 1 },
-        { maskSecrets }
+        // A state-borne bag: on the template path a ServiceName only the
+        // desired side declares is refused as a rename (go-to-k/cdkd#8092).
+        { maskSecrets, replayingState: true }
       );
       const lines = transcript();
       expect(lines).toContain(
@@ -866,7 +868,9 @@ describe('ECSProvider masked log sinks (issue #2177)', () => {
           'AWS::ECS::Service',
           { DesiredCount: 2 },
           { ServiceName: '{{resolve:secretsmanager:service}}', DesiredCount: 1 },
-          { maskSecrets }
+          // State-borne: on the template path the omitted name is a removal,
+          // refused before any call (go-to-k/cdkd#8092).
+          { maskSecrets, replayingState: true }
         )
       );
       expect(transcript()).toContain(MASKED_ECHO);
@@ -891,7 +895,7 @@ describe('ECSProvider masked log sinks (issue #2177)', () => {
             ServiceName: '{{resolve:secretsmanager:service}}',
             DesiredCount: 1,
           },
-          { maskSecrets }
+          { maskSecrets, replayingState: true }
         )
       );
       const all = `${message}\n${transcript()}`;
@@ -912,7 +916,9 @@ describe('ECSProvider masked log sinks (issue #2177)', () => {
           'AWS::ECS::Service',
           { DesiredCount: 2 },
           { ServiceName: '{{resolve:secretsmanager:service}}', DesiredCount: 1 },
-          { maskSecrets }
+          // State-borne: on the template path the omitted name is a removal,
+          // refused before any call (go-to-k/cdkd#8092).
+          { maskSecrets, replayingState: true }
         )
       );
       expect(transcript()).toContain(MASKED_ECHO);
@@ -928,8 +934,9 @@ describe('ECSProvider masked log sinks (issue #2177)', () => {
       fakeEcs({
         UpdateServiceCommand: () => ({ service: { serviceArn: arn, serviceName: OLD_SERVICE } }),
       });
-      // The desired side omits ServiceName so the immutable-name guard does
-      // not fire; only the previous references name the recorded values.
+      // The desired side omits ServiceName, so the bag is state-borne: on
+      // the template path that removal is refused (go-to-k/cdkd#8092). Only
+      // the previous references name the recorded values.
       await provider.update(
         'Svc',
         arn,
@@ -940,7 +947,7 @@ describe('ECSProvider masked log sinks (issue #2177)', () => {
           ServiceName: '{{resolve:secretsmanager:service}}',
           DesiredCount: 1,
         },
-        { maskSecrets }
+        { maskSecrets, replayingState: true }
       );
       const lines = transcript();
       expect(lines).toContain(

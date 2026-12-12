@@ -1,0 +1,425 @@
+/**
+ * go-to-k/cdkd#8081: a template that REMOVES a write-only top-level property
+ * of a resource updated through Cloud Control.
+ *
+ * CloudFormation hands the type's update handler the previous template
+ * properties, so the handler sees the property go away and can act on it
+ * (an `AWS::Cassandra::Table`'s `ReplicaSpecifications` removed: both
+ * regions' replica capacity goes back to the table's). Cloud Control applies
+ * the patch to the type's READ model, which never holds a write-only
+ * property, so `CloudControlProvider.update` strips write-only keys from the
+ * previous side and a removal sends nothing the handler can see: the deploy
+ * exits 0, the record drops the property, and AWS keeps the last value sent.
+ * Neither `cdkd drift` nor `cdkd diff` can show it, as AWS never returns the
+ * value.
+ *
+ * So such a removal is refused before any AWS call of the deploy
+ * ({@link findCcWriteOnlyRemovalRefusals}), unless one of these says the
+ * removal changes nothing CloudFormation would change:
+ *
+ * - the property is a write-only DELETE parameter
+ *   (`WRITE_ONLY_DELETE_PARAMETERS`, go-to-k/cdkd#7514) the update does not
+ *   read: the delete reads it from the record the removal rewrites, as
+ *   CloudFormation's delete reads the last template;
+ * - a measured row of {@link CC_WRITE_ONLY_REMOVALS} records the removal as a
+ *   no-op under CloudFormation too;
+ * - go-to-k/cdkd#8040's `CC_TOP_LEVEL_REMOVALS` measured the row live: its
+ *   verdict decides, there ({@link ccWriteOnlyRemovalLedgerOwns}).
+ *
+ * A measured row may also be a refusal with its own cause and next step.
+ *
+ * Which properties are write-only comes from cdkd's committed registry
+ * snapshot (`write-only-snapshot.generated.ts`), the plan having no
+ * DescribeType answer; whether the update goes through Cloud Control comes
+ * from the caller's route predicate, so a type with an SDK provider is
+ * covered while a record routes it through Cloud Control.
+ * `tests/unit/provisioning/cc-write-only-removals-population.test.ts` derives
+ * every write-only top-level property of the Cloud Control types and requires
+ * each to be a delete parameter, a measured row, or named in
+ * `scripts/cc-write-only-removal-refused-baseline.txt`, so a new write-only
+ * property fails until it is decided.
+ *
+ * Plan-time only: a rollback replay never passes the plan checks
+ * (`.claude/rules/provider-replay-and-refusals.md`).
+ */
+import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
+import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
+import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
+import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
+import { CC_TOP_LEVEL_REMOVALS } from './cc-top-level-removals.js';
+import { coerceCfnBoolean } from './config-shape.js';
+
+/** A measured write-only removal. */
+export type CcWriteOnlyRemovalMeasurement =
+  | {
+      /** CloudFormation's removal changes nothing in AWS either. */
+      readonly verdict: 'no-op-cfn-parity';
+      readonly measuredOn: string;
+      readonly evidence: string;
+      /**
+       * Not refused only while at least one of these sibling properties is
+       * declared on this deploy: a SWAP to another key (a managed password
+       * in place of a literal one), which the update sends as an `add` the
+       * handler acts on. Measured with the sibling declared; without it the
+       * removal is refused like any unmeasured row.
+       */
+      readonly onlyWhileDeclared?: readonly string[];
+    }
+  | {
+      /** CloudFormation applies the removal and cdkd cannot: refused with this cause. */
+      readonly verdict: 'refuse';
+      readonly measuredOn: string;
+      readonly evidence: string;
+      readonly cause: string;
+      readonly nextStep: string;
+    };
+
+/**
+ * A removal measured in go-to-k/cdkd#8081 to end in the same AWS state under
+ * CloudFormation and under cdkd, which sends nothing for it (a CFn A/B
+ * against a Cloud Control deploy of the same two templates).
+ */
+const MEASURED = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-12',
+  evidence: '#8081',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+/**
+ * A write-only row go-to-k/cdkd#8040 measured as `reset` (its A/B against a
+ * Cloud Control deploy ended alike), moved here because no `remove` is ever
+ * sent for a write-only key: one ledger per (type, property).
+ */
+const MEASURED_IN_8040 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-11',
+  evidence: '#8040',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+/**
+ * The measured rows, by resource type then top-level property. A row moves
+ * its property out of the refused baseline.
+ *
+ * cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081)
+ */
+export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
+  string,
+  Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
+> = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
+  [
+    'AWS::DMS::Endpoint',
+    // Both arms end with the endpoint reading its credentials from the
+    // secret and no password (`describe-endpoints`). Measured on PostgreSQL.
+    { Password: { ...MEASURED, onlyWhileDeclared: ['PostgreSqlSettings.SecretsManagerSecretId'] } },
+  ],
+  ['AWS::EC2::LaunchTemplate', { VersionDescription: MEASURED_IN_8040 }],
+  [
+    'AWS::ElastiCache::ReplicationGroup',
+    {
+      AuthToken: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-12',
+        evidence: '#8081',
+        cause:
+          'CloudFormation replaces the replication group to remove AuthToken (and fails the ' +
+          'update on a named group), while Cloud Control never reads it back and keeps the token',
+        nextStep:
+          'keep AuthToken declared, or replace the replication group to create it without one',
+      },
+    },
+  ],
+  [
+    // A type with an SDK provider: these rows apply to a record on the Cloud
+    // Control route (`provisionedBy: 'cc-api'`, `--pin-cc-api`), as measured.
+    'AWS::RDS::DBInstance',
+    {
+      // Both arms end with a managed master user secret (`describe-db-instances`).
+      MasterUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageMasterUserPassword'] },
+      // A request flag: the engine version stays, beside a tag change, on both arms.
+      AllowMajorVersionUpgrade: MEASURED,
+    },
+  ],
+  [
+    'AWS::Redshift::Cluster',
+    // Both arms end with a managed master password secret (`describe-clusters`).
+    { MasterUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageMasterPassword'] } },
+  ],
+  [
+    'AWS::RedshiftServerless::Namespace',
+    // Both arms end with a managed admin password secret (`get-namespace`).
+    { AdminUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageAdminPassword'] } },
+  ],
+  [
+    'AWS::AppSync::FunctionConfiguration',
+    // Both arms end with the inline code (`get-function`).
+    { CodeS3Location: { ...MEASURED, onlyWhileDeclared: ['Code'] } },
+  ],
+  [
+    'AWS::CodePipeline::Pipeline',
+    // A request flag: both arms apply the update beside it alike.
+    { RestartExecutionOnUpdate: MEASURED },
+  ],
+  [
+    'AWS::SecretsManager::RotationSchedule',
+    // Removed from `false`: both arms fall back to rotating on the update.
+    { RotateImmediatelyOnUpdate: MEASURED },
+  ],
+  ['AWS::Synthetics::Canary', { StartCanaryAfterCreation: MEASURED_IN_8040 }],
+  [
+    'AWS::ServiceCatalog::Portfolio',
+    // A request flag: `describe-portfolio` is the same on both arms.
+    { AcceptLanguage: MEASURED },
+  ],
+  [
+    'AWS::Cassandra::Table',
+    {
+      ReplicaSpecifications: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-12',
+        evidence: '#8081',
+        cause:
+          'CloudFormation resets each replica region to the table capacity when ' +
+          'ReplicaSpecifications is removed, while Cloud Control never reads it back and keeps ' +
+          'the replica settings last sent',
+        nextStep:
+          'keep ReplicaSpecifications declared, setting each region to the capacity it should have',
+      },
+    },
+  ],
+]);
+
+/**
+ * The top-level write-only delete parameters (go-to-k/cdkd#7514) a removal
+ * may drop: every row but a `not-on-delete` one, which the update reads.
+ */
+function isRemovableDeleteParameter(resourceType: string, property: string): boolean {
+  return WRITE_ONLY_DELETE_PARAMETERS.some(
+    (row) =>
+      row.type === resourceType && row.path === property && row.verdict.kind !== 'not-on-delete'
+  );
+}
+
+/**
+ * The top-level keys `CloudControlProvider.update` strips as write-only, per
+ * the committed snapshot: the first segment of every write-only path (a key
+ * holding a nested write-only member is stripped whole). Empty for a type the
+ * snapshot does not carry.
+ */
+export function snapshotWriteOnlyTopLevelKeys(resourceType: string): ReadonlySet<string> {
+  return new Set((WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).map((path) => path[0]!));
+}
+
+/**
+ * Whether this ledger, not `CC_TOP_LEVEL_REMOVALS` (go-to-k/cdkd#8040),
+ * decides the removal of `property` of `resourceType`: a top-level key the
+ * update strips as write-only, for which no Cloud Control `remove` is ever
+ * sent. A row #8040 measured live as kept or refused keeps its verdict
+ * there. A `reset` row on such a key does not: its premise, that the plain
+ * `remove` is right, cannot hold where no `remove` is sent (a lone removal
+ * skips the update), so this ledger decides it and #8040's row is to go.
+ */
+export function ccWriteOnlyRemovalLedgerOwns(resourceType: string, property: string): boolean {
+  const row = CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property];
+  return (
+    snapshotWriteOnlyTopLevelKeys(resourceType).has(property) &&
+    (row === undefined || row.verdict === 'reset')
+  );
+}
+
+/** One removal refused before any AWS call. */
+export interface CcWriteOnlyRemovalRefusal {
+  readonly logicalId: string;
+  readonly resourceType: string;
+  readonly property: string;
+  /** The measured refusal row, when there is one; else the generic cause applies. */
+  readonly measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }>;
+}
+
+/** A recorded value whose removal changes nothing: absent, null, or an empty array. */
+function nothingRecorded(value: unknown): boolean {
+  return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+}
+
+/**
+ * Whether a sibling top-level property is declared on this deploy: the
+ * change's resolved desired bag when the diff carries it, else its diff row's
+ * desired side, else the record's value, which an unchanged property keeps.
+ */
+function siblingDeclared(sibling: string, change: ResourceChange, record: ResourceState): boolean {
+  const desired = change.desiredProperties;
+  if (desired !== undefined) return swapKeyDeclared(desired, sibling);
+  const top = sibling.split('.')[0]!;
+  const pc = change.propertyChanges?.find((row) => row.path === top);
+  const value = pc !== undefined ? pc.newValue : record.properties?.[top];
+  return swapKeyDeclared({ [top]: value }, sibling);
+}
+
+/**
+ * Whether `bag` declares the swap key at `path` (dot-separated, a nested
+ * member such as `PostgreSqlSettings.SecretsManagerSecretId`): a value other
+ * than absent, null or `false` (a managed-password flag set to false is no
+ * swap). Shared with the rollback keep, whose bag is the restored record.
+ */
+export function swapKeyDeclared(bag: Record<string, unknown> | undefined, path: string): boolean {
+  let value: unknown = bag;
+  for (const segment of path.split('.')) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+    value = Object.hasOwn(value, segment) ? (value as Record<string, unknown>)[segment] : undefined;
+  }
+  return value !== undefined && value !== null && coerceCfnBoolean(value) !== false;
+}
+
+/** Whether a removal of `property` of `resourceType` is refused, and the measured row if any. */
+export function decideCcWriteOnlyRemoval(
+  resourceType: string,
+  property: string,
+  table: ReadonlyMap<
+    string,
+    Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
+  > = CC_WRITE_ONLY_REMOVALS,
+  /** Whether a sibling is declared on this deploy, for a row's `onlyWhileDeclared`. */
+  declared: (sibling: string) => boolean = () => false
+):
+  | { refused: false; why: 'not-owned' | 'delete-parameter' | 'no-op-cfn-parity' }
+  | { refused: true; measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }> } {
+  if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
+    return { refused: false, why: 'not-owned' };
+  }
+  const row = table.get(resourceType)?.[property];
+  if (
+    row?.verdict === 'no-op-cfn-parity' &&
+    (row.onlyWhileDeclared === undefined || row.onlyWhileDeclared.some(declared))
+  ) {
+    return { refused: false, why: 'no-op-cfn-parity' };
+  }
+  if (row?.verdict === 'refuse') return { refused: true, measurement: row };
+  if (isRemovableDeleteParameter(resourceType, property)) {
+    return { refused: false, why: 'delete-parameter' };
+  }
+  return { refused: true };
+}
+
+/**
+ * The plan's in-place updates through Cloud Control that remove a refused
+ * write-only top-level property.
+ *
+ * A row is judged from the diff's own property change (its resolved desired
+ * side is `undefined`, so a condition-collapsed `AWS::NoValue` counts) and
+ * the RECORD's value, which must hold something to remove. Not refused: a
+ * resource this deploy CERTAINLY replaces (the new resource is created
+ * without the property), a `--recreate-via-*` target, a record of another
+ * type, and an update `routesToCloudControl` sends to an SDK provider, which
+ * is handed the previous properties as CloudFormation's handler is. The
+ * predicate is asked only for a resource with a candidate removal.
+ */
+export function findCcWriteOnlyRemovalRefusals(input: {
+  changes: ReadonlyMap<string, ResourceChange>;
+  stateResources: Record<string, ResourceState>;
+  /** Whether this resource's update goes through Cloud Control. */
+  routesToCloudControl: (
+    logicalId: string,
+    change: ResourceChange,
+    record: ResourceState
+  ) => boolean;
+  /** This stack's `--recreate-via-*` targets, which are re-created rather than updated. */
+  recreateTargetIds?: ReadonlySet<string> | undefined;
+  /** The measured rows; tests pass their own. */
+  table?: ReadonlyMap<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>;
+}): CcWriteOnlyRemovalRefusal[] {
+  const refused: CcWriteOnlyRemovalRefusal[] = [];
+  for (const [logicalId, change] of input.changes) {
+    if (change.changeType !== 'UPDATE') continue;
+    if (!Object.hasOwn(input.stateResources, logicalId)) continue;
+    const record = input.stateResources[logicalId];
+    if (record === undefined || record.resourceType !== change.resourceType) continue;
+    if (input.recreateTargetIds?.has(logicalId) === true) continue;
+    const propertyChanges: readonly PropertyChange[] = change.propertyChanges ?? [];
+    if (propertyChanges.some(isCertainReplacement)) continue;
+    const candidates: CcWriteOnlyRemovalRefusal[] = [];
+    for (const pc of propertyChanges) {
+      if (pc.newValue !== undefined) continue;
+      if (nothingRecorded(record.properties?.[pc.path])) continue;
+      const decision = decideCcWriteOnlyRemoval(
+        change.resourceType,
+        pc.path,
+        input.table,
+        (sibling) => siblingDeclared(sibling, change, record)
+      );
+      if (!decision.refused) continue;
+      candidates.push({
+        logicalId,
+        resourceType: change.resourceType,
+        property: pc.path,
+        ...(decision.measurement !== undefined && { measurement: decision.measurement }),
+      });
+    }
+    if (candidates.length === 0) continue;
+    if (!input.routesToCloudControl(logicalId, change, record)) continue;
+    refused.push(...candidates);
+  }
+  return refused;
+}
+
+/** The error code of the deploy's refusal. */
+export const CC_WRITE_ONLY_REMOVAL_REFUSED = 'CC_WRITE_ONLY_REMOVAL_REFUSED';
+
+/**
+ * Why a write-only removal cannot be applied, and what to do instead: the
+ * measured row's words, else the class's. Shared with the rollback keep
+ * (`replay-cc-removal-keep.ts`). Names properties only, never values.
+ */
+export function ccWriteOnlyRemovalText(
+  logicalId: string,
+  resourceType: string,
+  property: string
+): { cause: string; nextStep: string } {
+  const row = CC_WRITE_ONLY_REMOVALS.get(resourceType)?.[property];
+  const measured = row?.verdict === 'refuse' ? row : undefined;
+  const name = displayIdent(property);
+  return {
+    cause:
+      measured?.cause ??
+      `${name} is write-only, so Cloud Control never reads it back and cdkd cannot send its ` +
+        `removal: AWS would keep the value last sent while the record drops it, where ` +
+        `CloudFormation hands the handler the previous value to act on`,
+    nextStep:
+      measured?.nextStep ??
+      `keep ${name} declared with the value AWS should hold, or replace the resource ` +
+        `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation ` +
+        `where cdkd refuses that as stateful) to create it without ${name}`,
+  };
+}
+
+function rowText(refusal: CcWriteOnlyRemovalRefusal): string {
+  const { cause, nextStep } = ccWriteOnlyRemovalText(
+    refusal.logicalId,
+    refusal.resourceType,
+    refusal.property
+  );
+  return (
+    `${displayIdent(refusal.logicalId)} (${displayIdent(refusal.resourceType)}): ` +
+    `${displayIdent(refusal.property)} is removed from the template, but ${cause}. ` +
+    `Instead: ${nextStep}.`
+  );
+}
+
+/** The deploy's refusal message. Names properties only, never their values. */
+export function renderCcWriteOnlyRemovalRefusal(
+  refusals: readonly CcWriteOnlyRemovalRefusal[],
+  stackName: string
+): string {
+  return (
+    safeMsg`Refusing to deploy ${displayStackName(stackName)}: ` +
+    (refusals.length === 1
+      ? 'a write-only property removal cannot be applied'
+      : `${refusals.length} write-only property removals cannot be applied`) +
+    `. No resource was changed.\n` +
+    refusals.map((refusal) => `  - ${rowText(refusal)}`).join('\n')
+  );
+}
+
+/** One `cdkd diff` `blocking` line per refused removal. */
+export function ccWriteOnlyRemovalBlockingReason(refusal: CcWriteOnlyRemovalRefusal): string {
+  return `${rowText(refusal)} cdkd deploy refuses this removal before any AWS call.`;
+}

@@ -74,8 +74,15 @@ import { generatedNameFor } from '../../resource-name.js';
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import { markNotGone } from '../../not-gone.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
+
+/**
+ * `BucketName` is fixed at creation; a removed one is a generated name, another
+ * bucket (go-to-k/cdkd#8092). A change is compared with the physical id.
+ */
+export const S3_BUCKET_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [{ key: 'BucketName' }];
 
 /**
  * Update an S3 bucket
@@ -129,6 +136,27 @@ export async function update(
   // used to return `wasReplaced: true` with the OLD id and no new bucket,
   // which reported a replacement that never happened (go-to-k/cdkd#6370).
   // The typed error is what `--replace` acts on.
+  // A REMOVED BucketName moves it too (go-to-k/cdkd#8092): the bucket would
+  // take a generated name, which CloudFormation creates as a new bucket, while
+  // an update sends nothing and AWS keeps the old one. A state-borne bag can
+  // omit it without meaning that, so only the template path counts it.
+  const removedBucketName =
+    newBucketName === undefined &&
+    immutablePropertyChange(
+      S3_BUCKET_IMMUTABLE_PROPERTIES[0]!,
+      properties,
+      previousProperties,
+      context
+    ) === 'removal';
+  if (removedBucketName) {
+    throw new ResourceUpdateNotSupportedError(
+      resourceType,
+      logicalId,
+      `the BucketName (${this.shown(physicalId)}) was removed from the template, which names a new ` +
+        `bucket; it cannot be changed after creation; replacement required (deploy with ` +
+        `${deployReplaceCommand(true)}, or destroy + redeploy)`
+    );
+  }
   if (newBucketName && newBucketName !== physicalId) {
     this.logger.debug(
       `Bucket name changed (from ${this.shown(physicalId)} to ${this.shown(newBucketName)}), replacement required`
