@@ -25,7 +25,7 @@
 (*     between them are fused into one step.                               *)
 (*  A2 Only CREATE ops are modelled (a node = one resource); a create      *)
 (*     either makes the resource or not, nondeterministically.             *)
-(*  A3 Provider contract (docs/provider-rules.md:398-412): a create that   *)
+(*  A3 Provider contract (docs/provider-rules.md:410-424): a create that   *)
 (*     made the resource and then fails MARKS the error with its id, and   *)
 (*     (constant Reports) reports it to the CreatedResourceSink the moment *)
 (*     the create call returns (provisioning/created-resource-sink.ts).    *)
