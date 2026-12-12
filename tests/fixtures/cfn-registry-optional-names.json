@@ -1,14 +1,16 @@
 {
  "_about": [
   "Every resource type in AWS's public CloudFormation registry schema bundle",
-  "(https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip, captured 2026-12-12)",
+  "(https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip, us-east-1 only)",
   "with a top-level, optional (not `required`), writable (not `readOnlyProperties`), string",
   "property named *Name / *Identifier / *Id (no $ref): every name a Cloud Control handler may",
   "generate itself when the template leaves it out, plus the references that share the suffix.",
   "pattern / maxLength are the schema's; letterFirstBySchema marks a pattern starting with a",
   "letter class, or a description requiring a letter first. Read by",
-  "tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts (go-to-k/cdkd#8086); the",
-  "automated refresh is go-to-k/cdkd#8095. Each new row a refresh adds fails that test until decided."
+  "tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts (go-to-k/cdkd#8086).",
+  "Refresh: `vp run gen:cfn-registry-optional-names` (network), run daily by",
+  ".github/workflows/cfn-schema-refresh.yml (go-to-k/cdkd#8095). Each new row a refresh adds",
+  "fails that test until decided."
  ],
  "types": {
   "AWS::APIPortal::Portal": [

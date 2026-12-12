@@ -250,6 +250,10 @@ jobs:
           # go-to-k/cdkd#7896: every type's single-scalar property paths,
           # rendered by `gen:all-matrices` into the scalar conversion table.
           vp run gen:cfn-registry-scalar-types 2>&1 | tee -a /tmp/refresh.log
+          # go-to-k/cdkd#8095: every type's optional, writable top-level name
+          # properties; a new row fails cc-handler-name-first-letter-8086
+          # and cc-handler-un-named-create-8071 until decided.
+          vp run gen:cfn-registry-optional-names 2>&1 | tee -a /tmp/refresh.log
 
       # go-to-k/cdkd#8047: the CloudFormation reference's "Updates are not
       # supported" properties, a spec-replacement candidate source the spec
@@ -294,14 +298,14 @@ jobs:
           # `set -e` does not fire inside an `if` condition, so the inline form
           # swallows a git failure as "no drift" — fail-OPEN, contradicting the
           # fail-closed guard two steps up. A standalone assignment aborts.
-          changes=$(git status --porcelain -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json)
+          changes=$(git status --porcelain -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)
           if [ -z "${changes}" ]; then
             echo "drifted=false" >> "$GITHUB_OUTPUT"
             echo "No fixture drift — nothing to do."
           else
             echo "drifted=true" >> "$GITHUB_OUTPUT"
             echo "${changes}"
-            git --no-pager diff --stat -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json
+            git --no-pager diff --stat -- tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json
           fi
 
       # The mechanical regeneration, and only the mechanical regeneration.
@@ -453,12 +457,22 @@ jobs:
             return "${status}"
           }
           run_check sdk-wire-coverage sdk_wire_suites
+          vp run gen:all-matrices
+          # go-to-k/cdkd#8095: the suites holding a registry capture to what
+          # was MEASURED over it (or, for the optional names, decided). A
+          # changed capture reds them until the measurement is re-run, so they
+          # run AFTER `gen:all-matrices`, over the regenerated tables.
+          run_check registry-population-tests \
+            vp test run \
+              top-level-required-population \
+              undeclared-and-nested-required-population \
+              cc-handler-name-first-letter-8086 \
+              cc-handler-un-named-create-8071
           # Through the environment FILE, not a shell variable: each `run:` is
           # its own shell, so a plain assignment here is simply gone by the
           # Diagnose step — and an absent `--failed-checks` reads as "nothing
           # failed", so losing it would restore the exact silence this fixes.
           echo "FAILED_CHECKS=${failed_checks}" >> "${GITHUB_ENV}"
-          vp run gen:all-matrices
           vp run format
 
       # Split from `Publish the refresh` so the step holding the write-scoped
@@ -525,10 +539,16 @@ jobs:
             tests/fixtures/cfn-schemas/ \
             tests/fixtures/cfn-registry-create-only-paths.json \
             tests/fixtures/cfn-registry-read-only-paths.json \
+            tests/fixtures/cfn-registry-top-level-required.json \
+            tests/fixtures/cfn-registry-top-level-properties.json \
+            tests/fixtures/cfn-registry-nested-required.json \
+            tests/fixtures/cfn-registry-closed-objects.json \
+            tests/fixtures/cfn-registry-property-shapes.json \
             tests/fixtures/cfn-registry-secret-paths.json \
             tests/fixtures/cfn-registry-unordered-paths.json \
             tests/fixtures/cfn-registry-positional-set-paths.json \
             tests/fixtures/cfn-registry-scalar-types.json \
+            tests/fixtures/cfn-registry-optional-names.json \
             tests/fixtures/cfn-docs-updates-not-supported.json \
             src/provisioning/ \
             src/analyzer/replacement-rules/ \
@@ -882,7 +902,7 @@ jobs:
             exit 0
           fi
           if [ -z "${PUBLISHED_PR}" ]; then
-            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-docs-updates-not-supported.json)
+            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)
             if [ -n "${regen}" ]; then
               echo "::warning::PR ${pr} has no outstanding checks, but regenerating changed files this PR has not committed, so its own CI is still red. Leaving the marking. Run 'vp run gen:all-matrices' on the branch and push."
               echo "${regen}"
