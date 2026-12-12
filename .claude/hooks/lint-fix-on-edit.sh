@@ -13,20 +13,16 @@ set -u
 
 input=$(cat 2>/dev/null || true)
 . "$(dirname "${BASH_SOURCE[0]}")/lib/edit-paths.sh" 2>/dev/null || exit 0
-# Lint every tree an edited .ts / .tsx file lives in (one patch may span
-# several), each once -- but only trees of the SESSION's repository (same git
-# common dir as the hook's cwd: its checkout or a worktree of it). `vp run`
-# executes the target's own task definition, so editing a file in some other
-# repository must not run that repository's code.
-common_of() { (cd "$1" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); }
+# Lint ONLY the session's own tree (the hook cwd's toplevel), and only when an
+# edited .ts / .tsx file lives in it. `vp run` executes the target tree's own
+# task definition, so another tree -- even a worktree of this repo holding an
+# external PR -- never runs.
 cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null || echo "")
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd=$PWD
-mine=$(common_of "$cwd")
-[ -n "$mine" ] || exit 0
+root=$(hook_tree_of "$(cd "$cwd" 2>/dev/null && pwd -P)")
+[ -n "$root" ] || exit 0
 hook_edit_paths "$input" | grep -E '\.(ts|tsx)$' | while IFS= read -r ts; do
   hook_tree_of "$ts"
-done | sort -u | while IFS= read -r root; do
-  [ -n "$root" ] && [ "$(common_of "$root")" = "$mine" ] || continue
-  (cd "$root" 2>/dev/null && vp run lint:fix >/dev/null 2>&1) || true
-done
+done | grep -qxF -- "$root" || exit 0
+(cd "$root" 2>/dev/null && vp run lint:fix >/dev/null 2>&1) || true
 exit 0
