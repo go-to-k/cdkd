@@ -24,6 +24,154 @@ export function ownEntry<T>(table: Readonly<Record<string, T>>, key: string): T 
 }
 
 /**
+ * go-to-k/cdkd#8124: a name key MEASURED on AWS for a type with no SDK provider
+ * (so created through Cloud Control) whose single, create-only primary
+ * identifier is its name. Each row licenses `--replace`'s delete-first and the
+ * rollback's reverse-replacement delete, so it is added only after a
+ * measurement showed all three of: the Cloud Control identifier IS the declared
+ * name (the read model echoes it); a second create of the same name fails with
+ * the handler code `AlreadyExists`, the one Cloud Control code
+ * `isNameCollisionErrorFrom` credits; and whether the name space folds case
+ * (a case-only variant created a SECOND resource, or the pattern refuses
+ * upper case). `evidence` cites that measurement: date, region, and AWS's
+ * collision text.
+ */
+export interface MeasuredNameKey {
+  readonly property: string;
+  /**
+   * A create-only property that places the name, kept as a SCOPE when the
+   * measurement did not show the name unique across it: a scope move then
+   * reads as another resource and refuses, never as the same name.
+   */
+  readonly scope?: string;
+  readonly evidence: string;
+}
+
+export const MEASURED_STATEFUL_NAME_KEYS: Readonly<Record<string, MeasuredNameKey>> = {
+  'AWS::Backup::BackupVault': {
+    property: 'BackupVaultName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Backup vault with the same name already exists"; ' +
+      'a case-only variant created a second vault (case-sensitive)',
+  },
+  'AWS::Backup::LogicallyAirGappedBackupVault': {
+    property: 'BackupVaultName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Backup vault with the same name already exists"; ' +
+      'a case-only variant created a second vault (case-sensitive)',
+  },
+  'AWS::CloudFront::KeyValueStore': {
+    property: 'Name',
+    evidence:
+      "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::CloudFront::KeyValueStore' " +
+      'with identifier ... already exists." (CloudFront 409); a case-only variant created a ' +
+      'second store (case-sensitive)',
+  },
+  'AWS::CustomerProfiles::Domain': {
+    property: 'DomainName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Domain <name> already exists"; a case-only variant ' +
+      'created a second domain (case-sensitive)',
+  },
+  'AWS::ECR::PublicRepository': {
+    property: 'RepositoryName',
+    evidence:
+      "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::ECR::PublicRepository' with " +
+      "identifier '<name>' already exists.\"; the pattern refuses upper case",
+  },
+  'AWS::EKS::Cluster': {
+    property: 'Name',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Cluster already exists with name: <name>" (EKS 409); ' +
+      'a case-only variant created a second cluster (case-sensitive)',
+  },
+  // The two domain types share one name space (an Elasticsearch create of an
+  // OpenSearch domain's name failed `AlreadyExists` too); a `Type` change
+  // between them still refuses, as `SHARED_NAME_SPACES` does not list them.
+  // The identifier is stored lower-cased (Cloud Control reads it back as
+  // `l8124arg...` for a create of `L8124aRg...`), and a create of the
+  // lower-cased spelling collided too: a case-insensitive name space.
+  'AWS::ElastiCache::ReplicationGroup': {
+    property: 'ReplicationGroupId',
+    evidence:
+      "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::ElastiCache::ReplicationGroup' " +
+      "with identifier '<lower-cased name>' already exists.\"; the lower-cased spelling collided " +
+      'too (case-insensitive)',
+  },
+  'AWS::ElastiCache::ServerlessCache': {
+    property: 'ServerlessCacheName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Serverless Cache already exists"; the lower-cased ' +
+      'spelling collided too (case-insensitive)',
+  },
+  'AWS::Elasticsearch::Domain': {
+    property: 'DomainName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Domain <name> already exists"; the pattern refuses ' +
+      'upper case',
+  },
+  'AWS::KinesisVideo::Stream': {
+    property: 'Name',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "The stream <name> already exists."; a case-only ' +
+      'variant created a second stream (case-sensitive)',
+  },
+  'AWS::Lightsail::Bucket': {
+    property: 'BucketName',
+    evidence:
+      "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'Bucket' with identifier '<name>' " +
+      'already exists."; the pattern refuses upper case',
+  },
+  'AWS::Location::GeofenceCollection': {
+    property: 'CollectionName',
+    evidence:
+      "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::Location::GeofenceCollection' " +
+      "with identifier '<name>' already exists.\"; a case-only variant created a second " +
+      'collection (case-sensitive)',
+  },
+  'AWS::MemoryDB::Cluster': {
+    property: 'ClusterName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Cluster with specified name already exists."; ' +
+      'upper case is refused ("must contain only lowercase ASCII letters")',
+  },
+  'AWS::OpenSearchService::Domain': {
+    property: 'DomainName',
+    evidence:
+      "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::OpenSearchService::Domain' " +
+      "with identifier '<name>' already exists.\"; the pattern refuses upper case " +
+      '("[a-z][a-z0-9\\-]+")',
+  },
+  'AWS::Redshift::Cluster': {
+    property: 'ClusterIdentifier',
+    evidence:
+      "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::Redshift::Cluster' with " +
+      "identifier '<name>' already exists.\"; an upper-case identifier is refused (\"Cannot " +
+      'create cluster with identifier containing uppercase letter")',
+  },
+  'AWS::RedshiftServerless::Namespace': {
+    property: 'NamespaceName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "The namespace <name> already exists."; the pattern ' +
+      'refuses upper case',
+  },
+  'AWS::RedshiftServerless::Snapshot': {
+    property: 'SnapshotName',
+    scope: 'NamespaceName',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "Cannot create the snapshot because a snapshot with ' +
+      'the same identifier <name> already exists."; the pattern refuses upper case (measured ' +
+      'within one namespace only, hence the scope)',
+  },
+  'AWS::Rekognition::Collection': {
+    property: 'CollectionId',
+    evidence:
+      '2026-12-12 us-east-1: AlreadyExists "The collection id: <name> already exists"; a ' +
+      'case-only variant created a second collection (case-sensitive)',
+  },
+};
+
+/**
  * The name key of every type whose name is NOT read by the generic
  * {@link explicitNamePropertyFor} rule — a nested name, a name placed by a
  * parent (scope), or a type absent from that table — keyed by type.
@@ -96,6 +244,14 @@ export const REVERSE_REPLACEMENT_NAME_KEYS: Readonly<Record<string, NameKey>> = 
   'AWS::ServiceDiscovery::PublicDnsNamespace': flat('Name'),
   'AWS::ServiceDiscovery::Service': { name: [['Name']], scope: [['NamespaceId']] },
   'AWS::WAFv2::WebACL': { name: [['Name']], scope: [['Scope']] },
+  ...Object.fromEntries(
+    Object.entries(MEASURED_STATEFUL_NAME_KEYS).map(([type, row]): [string, NameKey] => [
+      type,
+      row.scope === undefined
+        ? flat(row.property)
+        : { name: [[row.property]], scope: [[row.scope]] },
+    ])
+  ),
 };
 
 /**
@@ -148,6 +304,10 @@ export const CASE_INSENSITIVE_NAME_TYPES: ReadonlySet<string> = new Set([
   'AWS::DocDB::DBInstance',
   'AWS::DocDB::DBSubnetGroup',
   'AWS::ElastiCache::CacheCluster',
+  // go-to-k/cdkd#8124, measured: a create of the lower-cased spelling of a
+  // live one collided (`MEASURED_STATEFUL_NAME_KEYS`).
+  'AWS::ElastiCache::ReplicationGroup',
+  'AWS::ElastiCache::ServerlessCache',
   'AWS::ElastiCache::SubnetGroup',
   'AWS::IAM::Group',
   'AWS::IAM::InstanceProfile',
