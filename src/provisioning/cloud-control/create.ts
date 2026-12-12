@@ -34,6 +34,7 @@ import {
   sleepUnlessInterrupted,
 } from './handler-settle.js';
 import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
+import { recoverFailedCreateIdentifier } from './failed-create-recovery.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 
@@ -120,12 +121,32 @@ export async function createInIdLogScope(
     );
 
     // Wait for creation to complete
-    const progressEvent = await this.waitForOperation(
-      createResponse.ProgressEvent.RequestToken,
-      logicalId,
-      'CREATE',
-      resourceType
-    );
+    let progressEvent: { Identifier?: string | undefined; ResourceModel?: string | undefined };
+    try {
+      progressEvent = await this.waitForOperation(
+        createResponse.ProgressEvent.RequestToken,
+        logicalId,
+        'CREATE',
+        resourceType
+      );
+    } catch (waitError) {
+      // go-to-k/cdkd#8179: a handler that failed after the service call
+      // succeeded, naming no identifier; this request's resource is adopted,
+      // anything else is named and the failure surfaces.
+      const adopted = await recoverFailedCreateIdentifier({
+        logicalId,
+        resourceType,
+        properties: cleanProperties,
+        error: waitError,
+        acceptedAt: createResponse.ProgressEvent.EventTime,
+        region: () => regionOrUndefined(this.cloudControlClient),
+        warn: (message) => idLog.warn(message),
+        info: (message) => this.logger.info(message),
+        sleep: (ms) => this.sleep(ms),
+      });
+      if (adopted === undefined) throw waitError;
+      progressEvent = { Identifier: adopted };
+    }
 
     if (!progressEvent.Identifier) {
       throw new ProvisioningError(

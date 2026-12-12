@@ -66,6 +66,9 @@ BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-ma
 # managed-stack-settle/CdkdManagedStackSettle.tla (#8173).
 CI_CONFIGS="$CI_CONFIGS managed-stack-settle/M"
 BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
+# failed-create-recovery/CdkdFailedCreateRecovery.tla (#8179).
+CI_CONFIGS="$CI_CONFIGS failed-create-recovery/F"
+BUG_CONFIGS="$BUG_CONFIGS failed-create-recovery/F-prefix:NeverUntracked failed-create-recovery/F-older-prefix:NeverUntracked"
 
 module_for() {
   case "$1" in
@@ -84,6 +87,7 @@ module_for() {
     segments) echo CdkdSegments.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
+    failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }
