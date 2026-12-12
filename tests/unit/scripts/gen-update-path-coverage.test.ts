@@ -508,6 +508,25 @@ describe('gen-update-path-coverage: a resource-type-keyed table referenced whole
     ]);
   });
 
+  it('still walks whole a table whose rows are not plain [type, value] pairs', () => {
+    const rows = classify({
+      handled: ['A', 'B', 'C'],
+      prelude: `
+        const WIDE = [['AWS::Other::Type', 'x', 'AWS::Fake::Thing', 'A']];
+        const PATHS = [['AWS::Other::Type#B', ['B']]];
+        const DUP = [['AWS::Other::Type', ['C']], ['AWS::Other::Type', ['x']]];`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ w: WIDE, p: PATHS, d: DUP, v: properties }));
+        }`,
+    });
+    expect(['A', 'B', 'C'].map((p) => statusOf(rows, p, 'AWS::Fake::Thing'))).toEqual([
+      'update',
+      'update',
+      'update',
+    ]);
+  });
+
   it('still walks a table with an entry not keyed by a type whole', () => {
     const rows = classify({
       handled: ['A', 'B'],

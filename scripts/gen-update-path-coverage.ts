@@ -1219,12 +1219,21 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) {
       init = init.expression;
     }
+    // A `Type#Path` or `AWS::Region` key is not a resource type.
+    const TYPE_KEY = /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/;
     const tuples = (list: ts.ArrayLiteralExpression): ((type: string) => ts.Node) | null => {
-      const entries = list.elements.filter(ts.isArrayLiteralExpression);
-      const keyed = entries.filter(
-        (e) => e.elements[0] && ts.isStringLiteralLike(e.elements[0]) && /^AWS::/.test(e.elements[0].text)
+      // Exactly `[type, value]` pairs with distinct keys: a longer row can name
+      // another type past its key, and a repeated key holds two entries.
+      const keyed = list.elements.filter(
+        (e): e is ts.ArrayLiteralExpression =>
+          ts.isArrayLiteralExpression(e) &&
+          e.elements.length === 2 &&
+          ts.isStringLiteralLike(e.elements[0]!) &&
+          TYPE_KEY.test((e.elements[0] as ts.StringLiteralLike).text)
       );
       if (keyed.length === 0 || keyed.length !== list.elements.length) return null;
+      const keys = keyed.map((e) => (e.elements[0] as ts.StringLiteralLike).text);
+      if (new Set(keys).size !== keys.length) return null;
       return (type) =>
         keyed.find((e) => (e.elements[0] as ts.StringLiteralLike).text === type)?.elements[1] ??
         ts.factory.createNull();
@@ -1242,8 +1251,10 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     // `[['AWS::X::Y', value], ...]`.
     if (ts.isArrayLiteralExpression(init)) return tuples(init);
     if (ts.isObjectLiteralExpression(init)) {
+      // A spread holds entries this walk cannot see.
+      if (init.properties.some(ts.isSpreadAssignment)) return null;
       const names = init.properties.map((p) => (p.name && ts.isStringLiteralLike(p.name) ? p.name.text : ''));
-      if (!/^AWS::/.test(names.join(''))) return null;
+      if (!names.some((name) => TYPE_KEY.test(name))) return null;
       return (type) => {
         for (const p of init.properties) {
           if (
