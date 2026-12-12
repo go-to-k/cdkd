@@ -29,6 +29,9 @@
 #   5b. Deploy `listen` (a listener on port 81 added, a `Listeners`-only
 #      change) exits 0; pp2 / st2 stay attached (go-to-k/cdkd#8138: the
 #      handler deleted the attached pp2 on a `Listeners`-only patch, 409).
+#   5c. Deploy `ckadd` (an `LBCookieStickinessPolicy` `ck` added) exits 0;
+#      st2 stays attached and ck exists (go-to-k/cdkd#8138: the read model
+#      lists st2 under that key, and the handler deleted it, 409).
 #   6. Deploy `none` (Policies removed) exits 0; nothing is attached to the
 #      backend port or the listener, and no policy is left.
 #   8-15 (go-to-k/cdkd#8138): `LbHttps`, an HTTPS listener 443 listing the SSL
@@ -279,6 +282,16 @@ expect_attachments "pp2|st2|pp2|st2=90" "Phase 5"
 echo "==> Phase 5b: a listener added (a Listeners-only change)"
 deploy_phase listen
 expect_attachments "pp2|st2|pp2|st2=90" "Phase 5b"
+LISTENERS="$(aws elb describe-load-balancers --region "${REGION}" --load-balancer-names "${LB}" --output json |
+  jq -r '[.LoadBalancerDescriptions[0].ListenerDescriptions[].Listener.LoadBalancerPort] | sort | map(tostring) | join(",")')"
+if [ "${LISTENERS}" != "80,81" ]; then
+  echo "FAIL: Phase 5b premise: the listeners are '${LISTENERS}', want '80,81'" >&2
+  exit 1
+fi
+
+echo "==> Phase 5c: a cookie-stickiness property added"
+deploy_phase ckadd
+expect_attachments "pp2|st2|pp2|ck=30,st2=90" "Phase 5c"
 
 echo "==> Phase 6: Policies removed"
 deploy_phase none
@@ -286,12 +299,15 @@ expect_attachments "|||" "Phase 6"
 
 # --- go-to-k/cdkd#8138: LbHttps --------------------------------------------
 HLB=""
+# The default SSL policy's name, recorded at Phase 8: a later phase that
+# deleted it and got another created shows the raw name, never DEFAULT.
+DEFAULT_NAME=""
 # LbHttps' live state as
 # "<listener 80 names>|<listener 443 names>|<OtherPolicies>|<LB cookie stickiness policies>",
-# each Elastic Load Balancing default SSL policy (`ELBSecurityPolicy-*`) written DEFAULT.
+# the recorded default SSL policy written DEFAULT.
 https_state() {
   aws elb describe-load-balancers --region "${REGION}" --load-balancer-names "${HLB}" --output json |
-    jq -r 'def d: if test("^ELBSecurityPolicy-") then "DEFAULT" else . end;
+    jq -r --arg dn "${DEFAULT_NAME}" 'def d: if . == $dn then "DEFAULT" else . end;
       .LoadBalancerDescriptions[0] |
       ([.ListenerDescriptions[] | select(.Listener.LoadBalancerPort == 80) | .PolicyNames[] | d] | sort | join(",")) + "|" +
       ([.ListenerDescriptions[] | select(.Listener.LoadBalancerPort == 443) | .PolicyNames[] | d] | sort | join(",")) + "|" +
@@ -326,6 +342,12 @@ if [ -z "${HLB}" ] || [ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq 
   exit 1
 fi
 # Premise: Elastic Load Balancing created the default SSL policy beside ssl.
+DEFAULT_NAME="$(aws elb describe-load-balancers --region "${REGION}" --load-balancer-names "${HLB}" --output json |
+  jq -r '[.LoadBalancerDescriptions[0].Policies.OtherPolicies[] | select(test("^ELBSecurityPolicy-"))] | if length == 1 then .[0] else "" end')"
+if [ -z "${DEFAULT_NAME}" ]; then
+  echo "FAIL: Phase 8 premise: LbHttps holds no single default SSL policy (ELBSecurityPolicy-*)" >&2
+  exit 1
+fi
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8"
 expect_reference ssl "${TLS12}" "Phase 8"
 

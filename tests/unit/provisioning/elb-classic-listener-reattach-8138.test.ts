@@ -157,6 +157,61 @@ describe('keepUndeclaredLivePolicies (go-to-k/cdkd#8138)', () => {
   });
 });
 
+describe('keepUndeclaredLivePolicies on the stickiness properties (go-to-k/cdkd#8138)', () => {
+  // Measured: the read model lists `stl` (declared in Policies, listed by
+  // listener 80) under LBCookieStickinessPolicy; changing only `ck` there had
+  // the handler delete `stl` while attached (409).
+  const STL_RM = { CookieExpirationPeriod: '60', PolicyName: 'stl' };
+  const ck = (period: string) => ({ PolicyName: 'ck', CookieExpirationPeriod: period });
+  const base = { Listeners: [http(['stl'])], Policies: [sticky('stl', '60')] };
+  const model = { LBCookieStickinessPolicy: [ck('30'), STL_RM] };
+
+  it('adds the live entries neither side declares under the key to its op', () => {
+    const patch = [{ op: 'add', path: '/LBCookieStickinessPolicy', value: [ck('45')] }];
+    const out = keepUndeclaredLivePolicies(
+      patch,
+      { ...base, LBCookieStickinessPolicy: [ck('30')] },
+      { ...base, LBCookieStickinessPolicy: [ck('45')] },
+      model
+    )!;
+    expect(out.kept).toEqual(['stl']);
+    expect(out.patch).toEqual([{ op: 'add', path: '/LBCookieStickinessPolicy', value: [ck('45'), STL_RM] }]);
+  });
+
+  it('turns the removal of the key into an add of the kept entries', () => {
+    const out = keepUndeclaredLivePolicies(
+      [{ op: 'remove', path: '/LBCookieStickinessPolicy' }],
+      { ...base, LBCookieStickinessPolicy: [ck('30')] },
+      base,
+      model
+    )!;
+    expect(out.patch).toEqual([{ op: 'add', path: '/LBCookieStickinessPolicy', value: [STL_RM] }]);
+  });
+
+  it('never keeps an entry the previous side declared under the key (a removal deletes it)', () => {
+    expect(
+      keepUndeclaredLivePolicies(
+        [{ op: 'remove', path: '/LBCookieStickinessPolicy' }],
+        { ...base, LBCookieStickinessPolicy: [ck('30')] },
+        base,
+        { LBCookieStickinessPolicy: [ck('30')] }
+      )
+    ).toBeUndefined();
+  });
+
+  it('on a revert keeps only the entries the desired side declares in Policies', () => {
+    const oob = { PolicyName: 'oob', CookieExpirationPeriod: '5' };
+    const out = keepUndeclaredLivePolicies(
+      [{ op: 'add', path: '/AppCookieStickinessPolicy', value: [] }],
+      { AppCookieStickinessPolicy: [oob] },
+      { ...base, Policies: [{ ...sticky('stl', '60'), PolicyType: 'AppCookieStickinessPolicyType' }] },
+      { AppCookieStickinessPolicy: [oob, STL_RM] },
+      { readback: true }
+    )!;
+    expect(out.kept).toEqual(['stl']);
+  });
+});
+
 describe('planListenerReattaches (go-to-k/cdkd#8138)', () => {
   it('re-attaches a listed policy the listener lacks, as the desired list', () => {
     expect(planListenerReattaches(ST_ATTR, live({ '80': [], '443': ['ssl'] }))).toEqual([
@@ -413,11 +468,33 @@ describe('prepareClassicElbUpdate, one case per path (go-to-k/cdkd#8138)', () =>
     expect(calls).toEqual(['describe', 'destroy']);
   });
 
+  it('a patch changing only a stickiness property reads the model and keeps the live entries', async () => {
+    const { client, calls } = fakeClient(live({ '80': ['stl'] }, ['stl', 'ck']));
+    const prev = { Listeners: [http(['stl'])], Policies: [sticky('stl', '60')], LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '30' }] };
+    const next = { ...prev, LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '45' }] };
+    const patch = [{ op: 'add', path: '/LBCookieStickinessPolicy', value: next.LBCookieStickinessPolicy }];
+    const rm = { LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '30' }, { CookieExpirationPeriod: '60', PolicyName: 'stl' }] };
+    await prepareClassicElbUpdate(PROVIDER, input(prev, next, { patch, live: fakeLive(rm, calls) }), async () => client);
+    expect(patch[0]!.value).toContainEqual({ CookieExpirationPeriod: '60', PolicyName: 'stl' });
+    expect(calls).toContain('read model');
+  });
+
   it('a model it cannot read (not throttled) leaves the patch as generated', async () => {
     const { client, calls } = fakeClient(live({ '80': ['stl'], '443': ['ssl'] }, ['stl']));
     const patch = addPolicies(SSL_ATTR);
     await prepareClassicElbUpdate(PROVIDER, input(V1, SSL_ATTR, { patch, live: fakeLive(undefined, calls) }), async () => client);
     expect(patch).toEqual(addPolicies(SSL_ATTR));
+  });
+});
+
+describe('re-attach after a load balancer gone (go-to-k/cdkd#8138)', () => {
+  it('makes no call and does not throw', async () => {
+    const { client, calls, markUpdated } = fakeClient(live({ '80': ['stl'], '443': ['ssl'] }, ['stl']), undefined);
+    const finish = (await prepareClassicElbUpdate(PROVIDER, input(SSL_ATTR, ST_ATTR), async () => client))!;
+    (client.describe as ReturnType<typeof vi.fn>).mockResolvedValueOnce(undefined);
+    markUpdated();
+    await expect(finish.reattach()).resolves.toBeUndefined();
+    expect(calls.filter((c) => c.startsWith('setListener 80 [stl]'))).toEqual([]);
   });
 });
 

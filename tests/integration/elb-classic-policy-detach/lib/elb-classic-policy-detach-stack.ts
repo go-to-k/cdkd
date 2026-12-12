@@ -24,6 +24,9 @@ import type { Construct } from 'constructs';
  * - `rename`: both renamed (`pp2`, `st2`);
  * - `listen`: `rename` plus a listener on port 81, a `Listeners`-only change
  *   (go-to-k/cdkd#8138: the handler deleted the attached `pp2`, 409);
+ * - `ckadd`: `listen` plus an `LBCookieStickinessPolicy` `ck` (go-to-k/cdkd#8138:
+ *   the handler deleted the attached `st2`, which the read model lists under
+ *   that key, 409);
  * - `none`: `Policies` removed.
  *
  * go-to-k/cdkd#8138 adds `LbHttps` in the `h*` phases (where `Lb` is at
@@ -75,6 +78,7 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
       attrst: [proxy('pp', 'false'), sticky('st', '90')],
       rename: [proxy('pp2', 'false'), sticky('st2', '90')],
       listen: [proxy('pp2', 'false'), sticky('st2', '90')],
+      ckadd: [proxy('pp2', 'false'), sticky('st2', '90')],
       none: undefined,
     };
     const https = phase.startsWith('h');
@@ -83,8 +87,12 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
       availabilityZones: [`${this.region}a`],
       listeners: [
         { loadBalancerPort: '80', instancePort: '80', protocol: 'HTTP' },
-        ...(phase === 'listen' ? [{ loadBalancerPort: '81', instancePort: '81', protocol: 'HTTP' }] : []),
+        ...(phase === 'listen' || phase === 'ckadd'
+          ? [{ loadBalancerPort: '81', instancePort: '81', protocol: 'HTTP' }]
+          : []),
       ],
+      lbCookieStickinessPolicy:
+        phase === 'ckadd' ? [{ policyName: 'ck', cookieExpirationPeriod: '30' }] : undefined,
       policies: https ? undefined : policies[phase],
     });
     if (https) this.httpsLoadBalancer(phase);
