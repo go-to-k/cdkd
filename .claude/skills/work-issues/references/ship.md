@@ -13,10 +13,10 @@ auto-mode classifier can refuse the PARENT's calls too: any refused call goes
 to `AskUserQuestion`, never a reworded retry (#4059); only
 `/run-integ` step 9's one retry (marker set or ledger push) is exempt.
 Ship from a SECOND sibling on the PR's branch while that tree holds a follow-up
-(`git -C <MAIN_CHECKOUT> worktree add <MAIN_CHECKOUT>/.claude/worktrees/<name> <branch>`),
-running BOTH the integ and the merge there. No fix brief goes to a lane whose
-tree runs an integ: queue it until `verify.sh rc=` prints (a lane's `verify.sh`
-edit voided its final run; "edit, but no build" held only by luck, #7683 batch 8). A `src/**` fix
+(`git -C <MAIN_CHECKOUT> worktree add <MAIN_CHECKOUT>/.claude/worktrees/<name> <branch>`,
+then `mise trust` in it: untrusted, markgate lists no scope and `tla-sync-gate`
+refuses, #8149), running BOTH the integ and the merge there. No fix brief goes to a lane whose
+tree runs an integ: queue it until `verify.sh rc=` prints (#7683 batch 8). A `src/**` fix
 round DURING an integ edits a `--detach` sibling, never the integ's tree, not
 even commit-without-push (the marker hashes that tree's delta, not the sha its
 `dist/` ran, #6475), pushes
@@ -97,8 +97,7 @@ first; the lane then rebases and re-runs (#6782).
 
 - The `integ-destroy` marker is read from the tree the command runs in, so a
   merge from the main tree consults the WRONG store (#2363); read
-  it by hand with `mise exec -- markgate`, as PATH's may predate `hash: diff`
-  (a sibling `mise trust`s first: an untrusted `.mise.toml` fails it). Its
+  it by hand with `mise exec -- markgate`, as PATH's may predate `hash: diff`. Its
   `hash: diff` covers this branch's delta against `origin/main`, so run the
   integ AFTER the flatten/rebase below (`verify.md` §8-b says which
   rebases stale it). While a scoped file this branch changes is busy on `main`
@@ -111,7 +110,11 @@ first; the lane then rebases and re-runs (#6782).
 
 ### Flatten, then rebase
 
-**FLATTEN BEFORE YOU REBASE — the default step, not a remedy.** Every integ lane adds
+**FLATTEN BEFORE YOU REBASE — the PARENT's default step, not a remedy.** A
+RUNNER never flattens: its brief names the MERGE ARM below, as the classifier
+refuses a subagent's `--force-with-lease` (#8097). Never `gh pr update-branch`:
+GitHub's merge re-runs no generator, so CI's generated-matrices check fails
+(#8084). Every integ lane adds
 a ledger row at the same place (and a `specs/tla/*.tla` citation list,
 #7538; resolve: `main`'s side, lines re-derived by content, #8042), so a per-commit rebase re-conflicts on each
 commit; squash merges mean flattening loses nothing. Both rewrite a PUSHED branch,
@@ -161,10 +164,9 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   budget it (#5873).
 - **The integ ledger is the exception**: its rows record real-AWS RUNS, so
   upstream-whole drops this lane's row. GitHub ignores its `merge=union`, so
-  a `main` row for the SAME or a name-ADJACENT fixture re-CONFLICTS the PR
-  (other fixtures' rows merged clean: seven PRs armed at once, #7328-#7335), as
-  does each peer's `docs/cli-flag-coverage.md` regen (that run's one conflict,
-  #7331 vs #7335): rebase locally, normalize (Merge).
+  a `main` row for the SAME or a name-ADJACENT fixture re-CONFLICTS the PR,
+  as does a peer's `docs/cli-flag-coverage.md` regen (#7328-#7335): rebase
+  locally, normalize (Merge).
   Once every other pre-merge step (Merge's up-to-date suite too) is done
   and the post-rebase push leaves `git status --porcelain` empty, arm
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`
@@ -217,22 +219,19 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   vp run build` (left stale, gen exits 1 and `version.test.ts` fails), then `vp run gen:all-matrices && vp run format`
   (it ends in the ledger normalize) after EVERY rebase, then `vp run build` AGAIN
   before any integ: gen rewrites `src/provisioning/property-coverage.generated.ts`,
-  which `dist/` bundles (#5829: a pre-regen `dist/` routed the PR's own type to
-  cc-api and FAILED its arm); push once
+  which `dist/` bundles (#5829); push once
   `git status --porcelain` is empty (`docs/cli-flag-coverage.md` is outside `_generated/`),
-  as `git push --force-with-lease origin <branch>` (a branch rebuilt with
+  as `git push origin <branch>` (`--force-with-lease` only after a flatten; a branch rebuilt with
   `switch -C <b> origin/main` tracks `origin/main`, and a bare push then never
   reaches the PR), and confirm `gh pr view <n> --json headRefOid` equals the
-  local `HEAD` before arming auto-merge or reading CI: twice the PR stayed on its
-  old head (#6871: CI read green on it; #7213: it stayed CONFLICTING).
+  local `HEAD` before arming auto-merge or reading CI: the PR stayed on its old
+  head twice (#6871, #7213).
 - **A bot can push onto the PR's own branch mid-merge** (#5123): merge with
-  `--match-head-commit <the sha you verified>` (all 40 hex, e.g.
-  `gh pr view <N> --json headRefOid`: a short sha is refused), take a head you did not author
+  `--match-head-commit <the sha you verified>` (all 40 hex), take a head you did not author
   by the MERGE ARM, never a force-push, and approve its runs —
   `gh run list --branch <b> --status action_required --json databaseId,headSha`,
   then `gh api -X POST repos/<R>/actions/runs/<id>/approve` ONLY where `headSha`
-  is `gh pr view <N> --json headRefOid`'s (approving a stale head's run
-  cancelled the current head's, release 0.348.0); until then
+  is `gh pr view <N> --json headRefOid`'s (release 0.348.0); until then
   `gh pr checks` says `no checks reported`.
 - **A body edit RE-RUNS four required checks** (`on: edited`), green or
   not: merge only at `gh pr view <N> --json mergeStateStatus` = `CLEAN` (else
@@ -247,8 +246,10 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 - **A lane that fixes a full-suite flake merges FIRST**, and the others rebase
   onto it. A RED check may be a peer's just-merged content: fetch, rebase,
   re-run. A GREEN one may predate a peer's new ratchet or changed behaviour (no
-  up-to-date branch is required): with `baseRefOid` behind `origin/main`, `vp
-  test run` the PR merged onto it first (#5685; #7755's test broke on #7751's).
+  up-to-date branch is required): before EVERY merge, trial-merge `origin/main`
+  locally, regenerate, require `git status --porcelain` empty, `vp test run` the
+  PR's test files, then reset (#5685; #7755's test broke on #7751's; generated
+  docs conflicted on #8097/#8101/#8128).
 
 - **Merge the release PR from `<MAIN_CHECKOUT>`**, or any tree whose branch
   delta against `origin/main` is empty: `integ-destroy-gate` judges the TREE's
