@@ -289,7 +289,7 @@ prompt, and `--dry-run` never prompts.
 
 | Prompt | Raised when |
 | --- | --- |
-| `Export anyway?` | A previous deploy of the stack failed or was interrupted and has not been rolled back. |
+| `Export anyway?` | The stack has a rollback journal. The warning says what the journal records: the previous deploy was automatically rolled back, was not rolled back (`--no-rollback`), was interrupted, or its rollback did not finish. |
 | Migration confirmation | Before the changeset for a single stack is submitted. |
 | Tree-wide confirmation | Before the per-stack loop for a nested-stack tree starts. |
 
