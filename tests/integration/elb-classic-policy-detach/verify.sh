@@ -47,6 +47,14 @@
 #   8. h1: ssl (TLS 1.2), stl 60.
 #   8b. hbad (ssl TLS 1.1, stl 90, a nonexistent policy type) fails;
 #      `rollback --revert-failed` restores ssl (TLS 1.2) and stl 60 attached.
+#   8c. (go-to-k/cdkd#8144) listener 80's stl detached out of band; `cdkd
+#      drift --revert` exits 0 (the handler re-creates the listeners, which
+#      the read model then lists in another order: "not applied by AWS" at
+#      Listeners, exit 2, before the fix) and a later `cdkd drift` is clean.
+#   8d. (go-to-k/cdkd#8146) ssl detached and deleted out of band; `cdkd drift
+#      --revert` re-creates it by its reference alone (the read model's
+#      spelling was refused, 400, before the fix): 443 holds ssl on TLS 1.2,
+#      and a later `cdkd drift` is clean.
 #   9. hssl: ssl's reference policy TLS 1.2 -> 1.1, still attached to 443.
 #   10. hst: stl 60 -> 90, re-attached to 80 after the update.
 #   11. hrename: ssl2 / stl2 listed and attached; ssl / stl gone.
@@ -127,6 +135,7 @@ cleanup() {
   echo "==> Cleanup: destroying any leftover stack + state"
   set +eu
   rm -f "${BAD_LOG:-}"
+  rm -f "${REVERT_LOG:-}"
   [ -n "${CERT_DIR}" ] && rm -rf "${CERT_DIR}"
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -380,6 +389,53 @@ if ! node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${
 fi
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8b"
 expect_reference ssl "${TLS12}" "Phase 8b"
+
+# drift_clean <phase label>: `cdkd drift` reports nothing on the stack.
+drift_clean() {
+  if ! node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
+    echo "FAIL: $1: cdkd drift reports drift after the revert (go-to-k/cdkd#8144: Listeners differing by order only)" >&2
+    exit 1
+  fi
+}
+REVERT_LOG=""
+# revert_phase <phase label> [needle]: `cdkd drift --revert` exits 0 (its log holds the needle).
+revert_phase() {
+  REVERT_LOG="$(mktemp)"
+  if ! node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" >"${REVERT_LOG}" 2>&1; then
+    sed 's/^/    | /' "${REVERT_LOG}"
+    echo "FAIL: $1: cdkd drift --revert failed (go-to-k/cdkd#8144: 'not applied by AWS' at Listeners; #8146: the SSL policy re-create refused, 400)" >&2
+    exit 1
+  fi
+  sed 's/^/    | /' "${REVERT_LOG}"
+  if [ -n "${2:-}" ] && ! grep -qF "$2" "${REVERT_LOG}"; then
+    echo "FAIL: $1: the revert's output lacks '$2'" >&2
+    exit 1
+  fi
+  rm -f "${REVERT_LOG}"
+  REVERT_LOG=""
+}
+
+echo "==> Phase 8c: drift --revert of listener 80 emptied out of band (go-to-k/cdkd#8144)"
+aws elb set-load-balancer-policies-of-listener --region "${REGION}" --load-balancer-name "${HLB}" \
+  --load-balancer-port 80 --policy-names '[]'
+expect_https "|ssl|DEFAULT,ssl|stl=60" "Phase 8c premise (listener 80 emptied)"
+# The handler re-creates every listener on a Listeners change, and the read
+# model then lists them in another order (measured): the revert's re-read and
+# the next drift must compare them as a set.
+revert_phase "Phase 8c"
+expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8c"
+drift_clean "Phase 8c"
+
+echo "==> Phase 8d: drift --revert of the SSL policy deleted out of band (go-to-k/cdkd#8146)"
+aws elb set-load-balancer-policies-of-listener --region "${REGION}" --load-balancer-name "${HLB}" \
+  --load-balancer-port 443 --policy-names '[]'
+aws elb delete-load-balancer-policy --region "${REGION}" --load-balancer-name "${HLB}" --policy-name ssl
+expect_https "stl|DEFAULT|DEFAULT|stl=60" "Phase 8d premise (ssl deleted, 443 on the default)"
+revert_phase "Phase 8d" "sending Classic ELB SSL policy ssl as its Reference-Security-Policy alone"
+expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8d"
+expect_reference ssl "${TLS12}" "Phase 8d"
+drift_clean "Phase 8d"
 
 echo "==> Phase 9: ssl's reference policy changed"
 deploy_phase hssl

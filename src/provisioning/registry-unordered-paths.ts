@@ -5,6 +5,7 @@ import {
 } from '../analyzer/drift-normalize.js';
 import {
   POSITIONAL_LIST_CLASSIFICATION,
+  UNMARKED_UNORDERED_LISTS,
   measuredUnorderedPathsOf,
 } from './positional-list-classification.js';
 import { UNORDERED_PATHS_SNAPSHOT } from './unordered-paths-snapshot.generated.js';
@@ -32,7 +33,8 @@ import { UNORDERED_PATHS_SNAPSHOT } from './unordered-paths-snapshot.generated.j
  * The `measured-unordered` rows of `POSITIONAL_LIST_CLASSIFICATION`
  * (`positional-list-classification.ts`) add the lists whose schema leaves
  * `insertionOrder` unset although AWS returns them in its own order
- * (go-to-k/cdkd#7412, #7414).
+ * (go-to-k/cdkd#7412, #7414), and `UNMARKED_UNORDERED_LISTS` the measured
+ * lists the schema marks neither way (Classic ELB `Listeners`, go-to-k/cdkd#8144).
  */
 export function registryDriftUnorderedPaths(resourceType: string): readonly string[] {
   const schema = UNORDERED_PATHS_SNAPSHOT.get(resourceType);
@@ -45,7 +47,11 @@ export function registryDriftUnorderedPaths(resourceType: string): readonly stri
 /** Every type's `measured-unordered` paths, for tests. */
 export function measuredUnorderedPaths(): Readonly<Record<string, readonly string[]>> {
   const out: Record<string, readonly string[]> = {};
-  for (const type of Object.keys(POSITIONAL_LIST_CLASSIFICATION)) {
+  const types = new Set([
+    ...Object.keys(POSITIONAL_LIST_CLASSIFICATION),
+    ...Object.keys(UNMARKED_UNORDERED_LISTS),
+  ]);
+  for (const type of types) {
     const paths = measuredUnorderedPathsOf(type);
     if (paths.length > 0) out[type] = paths;
   }

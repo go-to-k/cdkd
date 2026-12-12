@@ -34,6 +34,7 @@ import {
   LOGIN_PROFILE_SETTLING_MESSAGE,
   USER_NAME_MAX_LENGTH,
 } from './shared.js';
+import { maxSigninSessionDurationToSend } from './login-profile-restore.js';
 
 /**
  * `createUser`'s pre-flight: every check it makes on the bag before any AWS
@@ -227,13 +228,15 @@ export async function createUser(
 
       // Create login profile if specified
       const loginProfile = properties['LoginProfile'] as
-        | { Password: string; PasswordResetRequired?: boolean }
+        | { Password: string; PasswordResetRequired?: boolean; MaxSigninSessionDuration?: unknown }
         | undefined;
       if (loginProfile) {
         const profile = {
           UserName: userName,
           Password: loginProfile.Password,
           PasswordResetRequired: loginProfile.PasswordResetRequired ?? false,
+          // go-to-k/cdkd#8111: absent leaves IAM's default.
+          ...maxSigninSessionDurationToSend(loginProfile, undefined).members,
         };
         try {
           await this.iamClient.send(new CreateLoginProfileCommand(profile));

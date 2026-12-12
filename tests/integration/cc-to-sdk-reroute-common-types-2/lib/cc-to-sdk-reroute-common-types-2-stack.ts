@@ -6,6 +6,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 
 /**
@@ -60,7 +61,21 @@ export class CcToSdkRerouteCommonTypes2Stack extends cdk.Stack {
     const hostVpc = new ec2.CfnVPC(this, 'HostVpc', { cidrBlock: '10.44.0.0/24' });
     fixed(new ec2.CfnNetworkAcl(this, 'NetworkAcl', { vpcId: hostVpc.ref, tags: phaseTags }), 'RerouteNetworkAcl');
 
-    fixed(new iam.CfnUser(this, 'User', { tags: phaseTags }), 'RerouteUser');
+    // go-to-k/cdkd#8111: a console login profile with a secret-derived
+    // password and MaxSigninSessionDuration. Cloud Control re-sends the
+    // password on every update, so verify.sh clears the forced reset out of
+    // band before the flip and asserts the SDK update leaves it cleared. The
+    // secret is NOT under test.
+    const userPassword = new secretsmanager.Secret(this, 'UserPassword', {
+      generateSecretString: { passwordLength: 32 },
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const user = new iam.CfnUser(this, 'User', {
+      tags: phaseTags,
+      loginProfile: { password: userPassword.secretValue.unsafeUnwrap(), passwordResetRequired: true },
+    });
+    user.addPropertyOverride('LoginProfile.MaxSigninSessionDuration', 7200);
+    fixed(user, 'RerouteUser');
     fixed(new iam.CfnGroup(this, 'Group', { path: `/${phase}/` }), 'RerouteGroup');
 
     // The instance profile's two candidate roles are NOT under test.
