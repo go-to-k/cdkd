@@ -689,6 +689,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-handler-default-name",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-late-apply-rollback",
       "annotated": false,
       "scenarios": []
@@ -4765,6 +4770,7 @@
     "cc-ec2-volume-iops",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
+    "cc-handler-default-name",
     "cc-late-apply-rollback",
     "cc-nested-create-only-update",
     "cc-patch-absent-key",
