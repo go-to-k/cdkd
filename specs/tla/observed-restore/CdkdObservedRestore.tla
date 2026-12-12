@@ -64,7 +64,7 @@
               is the record at deploy start (provision-node.ts:85, :447).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:420, observed-capture.ts:389) and drained on
+              (deploy-flow.ts:420, observed-capture.ts:390) and drained on
               success only.
        UPDATE  (update-in-place.ts:428) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,

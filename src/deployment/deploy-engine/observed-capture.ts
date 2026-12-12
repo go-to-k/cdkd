@@ -116,7 +116,7 @@ export class ObservedCapture {
    * the record's earlier omissions. Only such a capture writes
    * `ResourceState.ccReadModelOmittedKeys`.
    */
-  readonly ownWriteCaptures: Map<string, OwnWriteSent> = new Map();
+  readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
 
   /**
    * The bags a masked-baseline re-capture produced (issue #3595). Each is the
@@ -214,7 +214,7 @@ export class ObservedCapture {
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
-      this.ownWriteCaptures.set(logicalId, ownWrite);
+      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise });
     }
   }
 
@@ -303,8 +303,9 @@ export class ObservedCapture {
         // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
         // read right after, lacked: the proof a read model omits a key; no
         // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
-        const sent = ownWrites.get(logicalId);
-        // A masked-baseline re-capture is never an own write's read.
+        // Only the very task the own write queued: any later capture supersedes it.
+        const mark = ownWrites.get(logicalId);
+        const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         if (
           sent !== undefined &&
           recapturedFrom === undefined &&

@@ -446,18 +446,19 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
   it('a create-only replacement writes the proof from the new resource create', async () => {
     const p = provider();
     p['create'] = vi.fn(() =>
-      Promise.resolve({ physicalId: 'arn:mfa2', attributes: {}, sentTopLevelKeys: ['VirtualMfaDeviceName', 'Users', 'Tags'] })
+      // Tags not sent this time: the deleted copy's proof of it must not carry.
+      Promise.resolve({ physicalId: 'arn:mfa2', attributes: {}, sentTopLevelKeys: ['VirtualMfaDeviceName', 'Users'] })
     );
     p['readCurrentState'] = vi.fn().mockResolvedValue({ ...MFA_READBACK, VirtualMfaDeviceName: 'mfa2' });
     const b = backend({
-      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }),
+      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
     });
     await makeEngine(p, b, { captureObservedState: true }).deploy(
       STACK,
       template(MFA, { ...MFA_BASE, VirtualMfaDeviceName: 'mfa2', Tags: TAGS })
     );
     expect(p['create']).toHaveBeenCalledTimes(1);
-    expect(savedRecord(b).ccReadModelOmittedKeys).toEqual(['Tags', 'Users']);
+    expect(savedRecord(b).ccReadModelOmittedKeys).toEqual(['Users']);
   });
 
   it('is never written by the deploy-start refresh of an unchanged record (no own write)', async () => {

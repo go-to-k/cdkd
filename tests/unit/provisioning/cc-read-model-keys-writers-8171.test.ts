@@ -190,7 +190,9 @@ describe('what an own write counts as sent (#8171)', async () => {
         { op: 'remove', path: '/Gone' },
         { op: 'add', path: '/a~1b~0c' },
         { op: 'test', path: '/Never' },
+        // RFC 6901: `~1` first, then `~0`, so `~01` is the text `~1`.
+        { op: 'add', path: '/x~01y' },
       ])
-    ).toEqual(['Tags', 'Config', 'a/b~c']);
+    ).toEqual(['Tags', 'Config', 'a/b~c', 'x~1y']);
   });
 });
