@@ -51,8 +51,8 @@ budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
-cc-api-fallback	2026-12-12T02:02:32Z	PASS	230	verify.sh	rc ok, orph clean (#8094 branch)
-cc-api-fallback-transitions	2026-12-11T04:39:04Z	PASS	105	verify.sh	#8037 PR run: rc 0, destroy 0 errors, orph clean
+cc-api-fallback	2026-12-12T18:29:36Z	FAIL	115	verify.sh	PR #8193 run: Phase 1c BodyS3Location redeploy refused by write-only removal guard (#8185, not this diff); cleanup clean
+cc-api-fallback-transitions	2026-12-12T18:29:36Z	PASS	105	verify.sh	PR #8193 sha f1c37d578; rc ok, orph clean
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-final-snapshot-handlers	2026-12-09T10:27:30Z	PASS	1394	verify.sh	rc ok, orph clean; regression on PR #7937 b88d93d69 (us-east-1); SnapCache arm still takes exactly one cdkd-ccfs-snapcache-final-* snapshot
@@ -171,16 +171,17 @@ drift-cc-read-only-props	2026-11-29T10:57:23Z	PASS	157	verify.sh	rc ok, orph cle
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-11T19:20:10Z	PASS	266	verify.sh	rc ok, orph clean, 5f7078b8d
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
-drift-revert	2026-12-11T07:01:12Z	PASS	923	verify.sh	rc ok, orph clean, #8039 PR #8043
+drift-revert	2026-12-12T18:29:36Z	PASS	886	verify.sh	PR #8193 sha f1c37d578; rc ok, orph clean
 drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
 drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph clean; 4 phases, #7510 at cd8265bc1 (base not rebased onto origin/main)
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-revert-create-only	2026-12-11T18:45:52Z	PASS	213	verify.sh	PR #8090 sha 0810537c4 (steps 7b/7c/7d); rc ok, orph clean
+drift-revert-create-only	2026-12-12T18:29:36Z	PASS	226	verify.sh	PR #8193 sha f1c37d578; rc ok, orph clean
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
 drift-revert-firehose	2026-12-05T08:15:27Z	PASS	757	verify.sh	PR #7738 sha 6a272291c (#7734); rc=0, orph clean
-drift-revert-nested-write-only	2026-11-29T14:32:58Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-revert-readback-placeholders	2026-11-29T10:53:38Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
+drift-revert-nested-write-only	2026-12-12T18:29:36Z	PASS	250	verify.sh	PR #8193 sha f1c37d578; rc ok, orph clean
+drift-revert-readback-placeholders	2026-12-12T18:29:36Z	PASS	230	verify.sh	PR #8193 sha f1c37d578; rc ok, orph clean
+drift-revert-storage-lens	2026-12-12T18:34:37Z	PASS	95	verify.sh	PR #8193 sha ebdf116eb; rc ok, orph clean
 drift-revert-vpc	2026-12-11T07:01:12Z	PASS	437	verify.sh	rc ok, orph clean, #8039 PR #8043
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
@@ -485,7 +486,7 @@ recreate-nested-logical-id-collision	2026-12-03T18:42:01Z	PASS	140	verify.sh	#76
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-11T04:39:04Z	PASS	175	verify.sh	#8037 PR run: rc 0, destroy 0 errors, orph clean
+recreate-via-cc-api	2026-12-12T18:29:36Z	PASS	170	verify.sh	PR #8193 sha f1c37d578; rc ok, orph clean
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)

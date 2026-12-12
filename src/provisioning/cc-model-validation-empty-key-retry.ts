@@ -571,7 +571,13 @@ export function schemaReplaceableKeys(resourceType: string): Promise<Replaceable
  * - It is an OBJECT member (an array element is a value, never "not set", and
  *   removing one would shift its siblings' indices).
  * - No op of `patch` reaches it or lies below it: a value an op writes came
- *   from the desired bag, so it is declared, and it is sent as written.
+ *   from the desired bag, so it is declared, and it is sent as written. With
+ *   `desiredIsReadBack` only an op's own path counts: a whole-object op's
+ *   value is the read model, so a member below it is decided as any other
+ *   (go-to-k/cdkd#8190, a StorageLens revert's `Include.Regions: []`) unless
+ *   the live model holds it non-empty: that is the drift the revert undoes.
+ *   Below an op, a member inside an array element is removed only when the
+ *   live element at that index is the same (a reordered list is left alone).
  * - `removable` (the type's schema, {@link removableMembersOf}) names it an
  *   optional list or string member, not a map entry, a required member, or a
  *   create-only / read-only path.
@@ -608,10 +614,24 @@ export function withUndeclaredEmptyMembersRemoved(
     if (!isPlainObject(node)) return;
     for (const [key, child] of Object.entries(node)) {
       const at = [...tokens, key];
-      if (opPaths.some((op) => isPrefix(op, at))) continue;
+      // A read-back bag's op value is the read model too (#8190): only the
+      // member at an op's own path is sent as written (the empty arm's check).
+      if (!desiredIsReadBack && opPaths.some((op) => isPrefix(op, at))) continue;
       if (isUndeclarableEmpty(child)) {
         if (opPaths.some((op) => isPrefix(at, op))) continue;
-        if (!removable(at)) continue;
+        // A revert of a member AWS now holds non-empty sends its empty value.
+        const held = valueAtIndexed(liveModel, at);
+        if (held !== undefined && held !== null && !isUndeclarableEmpty(held)) continue;
+        // Elements match by index: below an op, only through elements AWS holds unchanged.
+        const moved = at.some((token, i) => {
+          const element = at.slice(0, i + 1);
+          return (
+            /^\d+$/.test(token) &&
+            opPaths.some((op) => op.length < element.length && isPrefix(op, element)) &&
+            !isDeepStrictEqual(valueAtIndexed(sent, element), valueAtIndexed(liveModel, element))
+          );
+        });
+        if (moved || !removable(at)) continue;
         const declared = valueAtIndexed(desired, at);
         if (declared === undefined || (desiredIsReadBack && isDeepStrictEqual(declared, child))) {
           removals.push({ op: 'remove', path: toPointer(at) });
