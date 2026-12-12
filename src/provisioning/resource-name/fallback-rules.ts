@@ -47,6 +47,12 @@ export interface GeneratedNameRule {
    */
   nameSuffix?: (properties: Record<string, unknown>) => string;
   /**
+   * The service refuses `-` in the name: each `-` of the generated name
+   * becomes this (go-to-k/cdkd#8086: a Backup report plan's `_`). Read by
+   * both routes.
+   */
+  separator?: '_';
+  /**
    * A stack WITHOUT an instance id (a legacy stack) keeps what each route
    * generated before go-to-k/cdkd#5095. A stack with one always uses the rule.
    */
@@ -348,6 +354,167 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     nameProperty: 'Name',
     options: { maxLength: 40, lowercase: true },
     refusedPrefix: 'svc-',
+    notAdopted: true,
+  },
+  // go-to-k/cdkd#8086: no SDK provider. The schemas leave the name optional,
+  // and the Cloud Control handler names an un-named one with a random string
+  // (`<25>-<12>` of `[a-z0-9]`, `[A-Za-z0-9]` for DMS) that may start with a
+  // digit, which these services refuse: "Identifiers must begin with a
+  // letter". Measured us-east-1, 2026-12-12: a direct un-named create of each
+  // type marked (m) got such a name, and a DocumentDB subscription, a DMS
+  // endpoint and certificate and a Backup report plan were refused on a
+  // digit-first one; the API refuses a digit-first name for every (m) type. The rest share the services' rule
+  // ("must begin with a letter") and were not created un-named (each takes
+  // minutes and a billed instance, or, for a DMS subnet group, an
+  // account-level role): cdkd names them as CloudFormation would rather than
+  // leave the first character to chance. The generator emits a stack name
+  // first, which starts with a letter, and no doubled or trailing `-`.
+  // A handler that names the resource `<letter...>-<random>` was measured to
+  // be safe and keeps naming it (RDS `rds-`, Neptune, a Redshift parameter
+  // group `<letter>-`): tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts.
+  // No `legacy`: the name is filled on a create only, and the update path
+  // takes it back out, so a resource already named by the handler keeps its name.
+  // (m) 255 accepted, 256 refused (measured); stored lowercase.
+  'AWS::DAX::ParameterGroup': {
+    nameProperty: 'ParameterGroupName',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // (m) 255 accepted, 256 refused (measured).
+  'AWS::DAX::SubnetGroup': {
+    nameProperty: 'SubnetGroupName',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // CreateCluster: 1-20 characters.
+  'AWS::DAX::Cluster': {
+    nameProperty: 'ClusterName',
+    options: { maxLength: 20, lowercase: true },
+    notAdopted: true,
+  },
+  // (m) The issue's case: "Invalid cluster parameter group name: 4yrb...".
+  'AWS::DocDB::DBClusterParameterGroup': {
+    nameProperty: 'Name',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // (m) "Invalid subscription name: 7yg8..." (measured).
+  'AWS::DocDB::EventSubscription': {
+    nameProperty: 'SubscriptionName',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // (m) 255 accepted, 256 refused (measured; the schema says "less than 255").
+  'AWS::DMS::EventSubscription': {
+    nameProperty: 'SubscriptionName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
+  // (m) "The parameter EndpointIdentifier is not a valid identifier" (measured);
+  // 255 accepted, 256 refused.
+  'AWS::DMS::Endpoint': {
+    nameProperty: 'EndpointIdentifier',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // (m) 1 of 3 un-named creates refused ("Identifiers must begin with a
+  // letter", measured).
+  'AWS::DMS::Certificate': {
+    nameProperty: 'CertificateIdentifier',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // A digit-first identifier is refused (measured); stored lowercase.
+  'AWS::DMS::ReplicationSubnetGroup': {
+    nameProperty: 'ReplicationSubnetGroupIdentifier',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // 1-63 characters, stored lowercase.
+  'AWS::DMS::ReplicationInstance': {
+    nameProperty: 'ReplicationInstanceIdentifier',
+    options: { maxLength: 63, lowercase: true },
+    notAdopted: true,
+  },
+  'AWS::DMS::ReplicationTask': {
+    nameProperty: 'ReplicationTaskIdentifier',
+    options: { maxLength: 255, lowercase: true },
+    notAdopted: true,
+  },
+  // 1-40 characters, stored lowercase.
+  'AWS::ElastiCache::ReplicationGroup': {
+    nameProperty: 'ReplicationGroupId',
+    options: { maxLength: 40, lowercase: true },
+    notAdopted: true,
+  },
+  // 1-63 characters, lowercase.
+  'AWS::Redshift::Cluster': {
+    nameProperty: 'ClusterIdentifier',
+    options: { maxLength: 63, lowercase: true },
+    notAdopted: true,
+  },
+  // 3-28 characters of `[a-z0-9-]`, starting with a lowercase letter.
+  'AWS::OpenSearchService::Domain': {
+    nameProperty: 'DomainName',
+    options: { maxLength: 28, lowercase: true },
+    notAdopted: true,
+  },
+  'AWS::Elasticsearch::Domain': {
+    nameProperty: 'DomainName',
+    options: { maxLength: 28, lowercase: true },
+    notAdopted: true,
+  },
+  // 1-63 characters, RDS's identifier rule. Unmeasured: other RDS handlers
+  // name theirs `rds-...` (measured), so this rule may be unneeded, and it is
+  // harmless.
+  'AWS::RDS::DBShardGroup': {
+    nameProperty: 'DBShardGroupIdentifier',
+    options: { maxLength: 63, lowercase: true },
+    notAdopted: true,
+  },
+  'AWS::NeptuneGraph::Graph': {
+    nameProperty: 'GraphName',
+    options: { maxLength: 63, lowercase: true },
+    notAdopted: true,
+  },
+  // 3-40 characters.
+  'AWS::Timestream::InfluxDBInstance': {
+    nameProperty: 'Name',
+    options: { maxLength: 40, lowercase: true },
+    notAdopted: true,
+  },
+  'AWS::Timestream::InfluxDBCluster': {
+    nameProperty: 'Name',
+    options: { maxLength: 40, lowercase: true },
+    notAdopted: true,
+  },
+  // (m) 1-256 characters of `[a-zA-Z0-9_]`, starting with a letter: the
+  // handler's mixed-case random name was refused ("Report plan names must ...
+  // start with a letter", measured), so the generator's `-` becomes `_`.
+  'AWS::Backup::ReportPlan': {
+    nameProperty: 'ReportPlanName',
+    options: { maxLength: 256 },
+    separator: '_',
+    notAdopted: true,
+  },
+  // (m) The same rule and handler shape (an un-named create got
+  // `vd8CSrKX..._...`).
+  'AWS::Backup::Framework': {
+    nameProperty: 'FrameworkName',
+    options: { maxLength: 256 },
+    separator: '_',
+    notAdopted: true,
+  },
+  // The schema's pattern: `[a-z][a-z0-9-]+`, at most 28.
+  'AWS::ObservabilityAdmin::TelemetryPipelines': {
+    nameProperty: 'Name',
+    options: { maxLength: 28, lowercase: true },
+    notAdopted: true,
+  },
+  // The schema's pattern: `^[a-z][a-z0-9-]{2,31}$`.
+  'AWS::OpenSearchServerless::SecurityConfig': {
+    nameProperty: 'Name',
+    options: { maxLength: 32, lowercase: true },
     notAdopted: true,
   },
   // ...and the handler named these, which a legacy stack keeps.
