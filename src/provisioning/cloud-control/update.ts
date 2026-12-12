@@ -582,6 +582,8 @@ export async function updateInIdLogScope(
           desired: cleanProperties,
           resourceType,
           desiredIsReadBack: context?.desiredFromAwsReadback === true,
+          // go-to-k/cdkd#8165: a template bag, so a member it lacks is AWS-filled.
+          retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
           readLiveModel,
           send: async (ops) => {
             // A retry reads afresh (a write before a failure; a failed pre-read).
@@ -611,7 +613,7 @@ export async function updateInIdLogScope(
               resourceType
             );
           },
-          ...retryDebugLogs(logicalId, (line) => idLog.debug(line)),
+          ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
         });
       }
     );
