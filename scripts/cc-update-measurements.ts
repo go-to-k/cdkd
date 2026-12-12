@@ -339,19 +339,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::Batch::JobDefinition',
-    probe: 'RetryStrategy.Attempts (RegisterJobDefinition, a new revision)',
-    result: 'clean',
-    issue: 7213,
-    measured: '2026-11-29',
-  },
-  {
-    type: 'AWS::Batch::JobDefinition',
     probe: 'PlatformCapabilities removed, FARGATE -> EC2 (RegisterJobDefinition, a new revision)',
     result: 'refuses',
     fix: 'cc-read-back-default-paths',
     issue: 8165,
     measured: '2026-12-12',
-    note: 'read-back ContainerProperties.FargatePlatformConfiguration / EcsProperties.TaskProperties[].PlatformVersion {LATEST} filled from the FARGATE platform the template omits; Batch refuses it on the EC2 revision ("fargatePlatformConfiguration not applicable for EC2", "platformVersion not applicable for EC2"); CloudFormation completes. A still-FARGATE update without the member reads LATEST back (both shapes measured)',
+    note: 'read-back ContainerProperties.FargatePlatformConfiguration / EcsProperties.TaskProperties[].PlatformVersion {LATEST} filled from the FARGATE platform the template omits; Batch refuses it on the EC2 revision ("fargatePlatformConfiguration not applicable for EC2", "platformVersion not applicable for EC2"); CloudFormation completes. A still-FARGATE update without the member reads LATEST back (both shapes measured). A RetryStrategy.Attempts update was measured clean (#7213, 2026-11-29)',
   },
   {
     type: 'AWS::Batch::JobQueue',
