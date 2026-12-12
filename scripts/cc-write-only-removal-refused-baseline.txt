@@ -79,7 +79,7 @@ AWS::CredentialBroker::CredentialProvider ProviderConfigurationInput
 AWS::CustomerProfiles::Integration FlowDefinition
 AWS::DMS::DataMigration DataMigrationIdentifier
 AWS::DMS::DataProvider DataProviderIdentifier ExactSettings
-AWS::DMS::Endpoint DocDbSettings ExtraConnectionAttributes GcpMySQLSettings KafkaSettings MicrosoftSqlServerSettings MongoDbSettings OracleSettings Password RedisSettings RedshiftSettings S3Settings
+AWS::DMS::Endpoint DocDbSettings ExtraConnectionAttributes GcpMySQLSettings KafkaSettings MicrosoftSqlServerSettings MongoDbSettings OracleSettings RedisSettings RedshiftSettings S3Settings
 AWS::DMS::InstanceProfile InstanceProfileIdentifier
 AWS::DMS::MigrationProject InstanceProfileIdentifier MigrationProjectIdentifier SourceDataProviderDescriptors TargetDataProviderDescriptors
 AWS::DMS::ReplicationInstance AllowMajorVersionUpgrade
@@ -137,7 +137,7 @@ AWS::EKS::Cluster AccessConfig ActiveCertificateAuthorityId Force RollbackConfig
 AWS::EKS::Nodegroup ForceUpdateEnabled
 AWS::EVS::Environment Hosts InitialVlans
 AWS::ElastiCache::GlobalReplicationGroup AutomaticFailoverEnabled CacheNodeType CacheParameterGroupName EngineVersion GlobalNodeGroupCount GlobalReplicationGroupIdSuffix RegionalConfigurations
-AWS::ElastiCache::ReplicationGroup AuthToken CacheParameterGroupName CacheSecurityGroupNames EngineVersion NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
+AWS::ElastiCache::ReplicationGroup CacheParameterGroupName CacheSecurityGroupNames EngineVersion NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
 AWS::ElastiCache::User AccessString AuthenticationMode NoPasswordRequired Passwords
 AWS::ElasticBeanstalk::Environment OptionSettings TemplateName
 AWS::ElasticLoadBalancingProxy::Proxy ConfigurationArchive ConfigurationFile
@@ -244,7 +244,7 @@ AWS::Rbin::Rule LockConfiguration
 AWS::Redshift::Cluster Classic DeferMaintenance DeferMaintenanceDuration ManageMasterPassword MasterUserPassword
 AWS::Redshift::RedshiftIdcApplication ServiceIntegrations
 AWS::RedshiftServerless::ExpressConfiguration LoggingConfiguration
-AWS::RedshiftServerless::Namespace AdminUserPassword ManageAdminPassword RedshiftIdcApplicationArn
+AWS::RedshiftServerless::Namespace ManageAdminPassword RedshiftIdcApplicationArn
 AWS::RedshiftServerless::Workgroup ConfigParameters RecoveryPointId SecurityGroupIds SnapshotArn SnapshotName SnapshotOwnerAccount SubnetIds
 AWS::RefactorSpaces::Route DefaultRoute UriPathRoute
 AWS::RoboMaker::RobotApplication RobotSoftwareSuite Sources

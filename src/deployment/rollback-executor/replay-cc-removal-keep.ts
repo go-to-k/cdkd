@@ -55,6 +55,7 @@ import {
   ccWriteOnlyRemovalLedgerOwns,
   ccWriteOnlyRemovalText,
   decideCcWriteOnlyRemoval,
+  swapKeyDeclared,
 } from '../../provisioning/cc-write-only-removals.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
@@ -135,8 +136,7 @@ export function classifyCcRemovals(
     if (restored !== undefined && restored[property] !== undefined) continue;
     if (holdsNothing(removedFrom[property])) continue;
     // A swap row is judged against the restored record, the revert's desired side.
-    const declared = (sibling: string): boolean =>
-      restored?.[sibling] !== undefined && restored[sibling] !== null;
+    const declared = (sibling: string): boolean => swapKeyDeclared(restored, sibling);
     if (!decideCcWriteOnlyRemoval(resourceType, property, undefined, declared).refused) continue;
     sort(property);
   }

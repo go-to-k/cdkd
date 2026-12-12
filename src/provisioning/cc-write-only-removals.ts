@@ -95,6 +95,32 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
 > = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
   [
+    'AWS::DMS::Endpoint',
+    // Both arms end with the endpoint reading its credentials from the
+    // secret and no password (`describe-endpoints`). Measured on PostgreSQL.
+    { Password: { ...MEASURED, onlyWhileDeclared: ['PostgreSqlSettings.SecretsManagerSecretId'] } },
+  ],
+  [
+    'AWS::ElastiCache::ReplicationGroup',
+    {
+      AuthToken: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-12',
+        evidence: '#8081',
+        cause:
+          'CloudFormation replaces the replication group to remove AuthToken (and fails the ' +
+          'update on a named group), while Cloud Control never reads it back and keeps the token',
+        nextStep:
+          'keep AuthToken declared, or replace the replication group to create it without one',
+      },
+    },
+  ],
+  [
+    'AWS::RedshiftServerless::Namespace',
+    // Both arms end with a managed admin password secret (`get-namespace`).
+    { AdminUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageAdminPassword'] } },
+  ],
+  [
     'AWS::AppSync::FunctionConfiguration',
     // Both arms end with the inline code (`get-function`).
     { CodeS3Location: { ...MEASURED, onlyWhileDeclared: ['Code'] } },
@@ -196,10 +222,26 @@ function nothingRecorded(value: unknown): boolean {
  */
 function siblingDeclared(sibling: string, change: ResourceChange, record: ResourceState): boolean {
   const desired = change.desiredProperties;
-  if (desired !== undefined) return desired[sibling] !== undefined && desired[sibling] !== null;
-  const pc = change.propertyChanges?.find((row) => row.path === sibling);
-  const value = pc !== undefined ? pc.newValue : record.properties?.[sibling];
-  return value !== undefined && value !== null;
+  if (desired !== undefined) return swapKeyDeclared(desired, sibling);
+  const top = sibling.split('.')[0]!;
+  const pc = change.propertyChanges?.find((row) => row.path === top);
+  const value = pc !== undefined ? pc.newValue : record.properties?.[top];
+  return swapKeyDeclared({ [top]: value }, sibling);
+}
+
+/**
+ * Whether `bag` declares the swap key at `path` (dot-separated, a nested
+ * member such as `PostgreSqlSettings.SecretsManagerSecretId`): a value other
+ * than absent, null or `false` (a managed-password flag set to false is no
+ * swap). Shared with the rollback keep, whose bag is the restored record.
+ */
+export function swapKeyDeclared(bag: Record<string, unknown> | undefined, path: string): boolean {
+  let value: unknown = bag;
+  for (const segment of path.split('.')) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+    value = Object.hasOwn(value, segment) ? (value as Record<string, unknown>)[segment] : undefined;
+  }
+  return value !== undefined && value !== null && value !== false && value !== 'false';
 }
 
 /** Whether a removal of `property` of `resourceType` is refused, and the measured row if any. */

@@ -30,6 +30,7 @@ import {
   decideCcWriteOnlyRemoval,
   findCcWriteOnlyRemovalRefusals,
   renderCcWriteOnlyRemovalRefusal,
+  swapKeyDeclared,
 } from '../../../src/provisioning/cc-write-only-removals.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
@@ -312,5 +313,42 @@ describe('a swap row is not refused only while its new key is declared (#8081)',
   it('is refused without it, as an unmeasured row', () => {
     expect(run({})).toHaveLength(1);
     expect(run({ ManageMasterPassword: null })).toHaveLength(1);
+  });
+});
+
+describe('swapKeyDeclared (#8081)', () => {
+  it.each([
+    [{ ManageAdminPassword: true }, 'ManageAdminPassword', true],
+    [{ ManageAdminPassword: false }, 'ManageAdminPassword', false],
+    [{ ManageAdminPassword: 'false' }, 'ManageAdminPassword', false],
+    [{ ManageAdminPassword: null }, 'ManageAdminPassword', false],
+    [{}, 'ManageAdminPassword', false],
+    [{ PostgreSqlSettings: { SecretsManagerSecretId: 'arn' } }, 'PostgreSqlSettings.SecretsManagerSecretId', true],
+    [{ PostgreSqlSettings: { DatabaseName: 'd' } }, 'PostgreSqlSettings.SecretsManagerSecretId', false],
+    [{ PostgreSqlSettings: 'x' }, 'PostgreSqlSettings.SecretsManagerSecretId', false],
+    [undefined, 'ManageAdminPassword', false],
+  ])('%j at %s -> %s', (bag, path, expected) => {
+    expect(swapKeyDeclared(bag as Record<string, unknown> | undefined, path)).toBe(expected);
+  });
+
+  it('names a real top-level property in every measured row condition', () => {
+    const conditioned = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
+      Object.values(props).flatMap((m) =>
+        m.verdict === 'no-op-cfn-parity' ? (m.onlyWhileDeclared ?? []).map((p) => [type, p] as const) : []
+      )
+    );
+    expect(conditioned.length).toBeGreaterThanOrEqual(3);
+    const scalar = readJson('tests/fixtures/cfn-registry-scalar-types.json')['types'] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const unknown = conditioned.filter(([type, path]) => {
+      const top = path.split('.')[0]!;
+      return (
+        scalar[type]?.[top] === undefined &&
+        !(WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).some((p) => p[0] === top)
+      );
+    });
+    expect(unknown).toEqual([]);
   });
 });
