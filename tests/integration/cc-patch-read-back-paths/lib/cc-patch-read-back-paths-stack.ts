@@ -6,6 +6,7 @@ import { Construct } from 'constructs';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as events from 'aws-cdk-lib/aws-events';
+import * as lightsail from 'aws-cdk-lib/aws-lightsail';
 import * as s3assets from 'aws-cdk-lib/aws-s3-assets';
 
 /**
@@ -29,6 +30,13 @@ import * as s3assets from 'aws-cdk-lib/aws-s3-assets';
  *   `FunctionMetadata.FunctionARN`. Phase 2 removes it, which Cloud Control
  *   refused ("readOnlyProperties [/properties/FunctionMetadata/FunctionARN]
  *   cannot be updated") where CloudFormation ignores it.
+ * - `LsInstance` (#8073): an `AWS::Lightsail::Instance` with an attached
+ *   `LsDisk` declared under `Hardware.Disks`. `Hardware` also holds the
+ *   read-only `CpuCount` / `RamSizeInGb`, which the template never declares;
+ *   Phase 2 adds the disk's `SizeInGb`, so the `Hardware` op must carry
+ *   them from the live model (Cloud Control refuses it without them, and
+ *   before the fix a throttled live read sent it without them). CloudFormation
+ *   applies the same change in place, the disk unchanged.
  *
  * covers: AWS::Events::EventBus
  * covers: AWS::Events::EventBusPolicy
@@ -36,6 +44,8 @@ import * as s3assets from 'aws-cdk-lib/aws-s3-assets';
  * covers: AWS::AppSync::DataSource
  * covers: AWS::AppSync::FunctionConfiguration
  * covers: AWS::CloudFront::Function
+ * covers: AWS::Lightsail::Disk
+ * covers: AWS::Lightsail::Instance
  */
 export class CcPatchReadBackPathsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -103,6 +113,30 @@ export class CcPatchReadBackPathsStack extends cdk.Stack {
             },
           }),
     });
+
+    const az = `${this.region}a`;
+    const disk = new lightsail.CfnDisk(this, 'LsDisk', {
+      diskName: 'cdkd-integ-ccpatch-ls-d',
+      sizeInGb: 8,
+      availabilityZone: az,
+    });
+    const instance = new lightsail.CfnInstance(this, 'LsInstance', {
+      instanceName: 'cdkd-integ-ccpatch-ls-i',
+      blueprintId: 'amazon_linux_2023',
+      bundleId: 'nano_ipv6_3_0',
+      availabilityZone: az,
+      networking: { ports: [{ fromPort: 22, toPort: 22, protocol: 'tcp' }] },
+      hardware: {
+        disks: [
+          {
+            diskName: disk.diskName,
+            path: '/dev/xvdf',
+            ...(update ? { sizeInGb: '16' } : {}),
+          },
+        ],
+      },
+    });
+    instance.addDependency(disk);
 
     new cdk.CfnOutput(this, 'ApiId', { value: api.attrApiId });
     new cdk.CfnOutput(this, 'FunctionId', { value: fn.attrFunctionId });

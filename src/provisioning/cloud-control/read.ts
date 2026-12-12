@@ -1,5 +1,5 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
-import { GetResourceCommand } from '@aws-sdk/client-cloudcontrol';
+import { GetResourceCommand, type GetResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 import {
   getAccountInfo,
   type AwsAccountInfo,
@@ -18,6 +18,9 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { maskCallerIdentity, describeJsonKeys } from './caller-identity.js';
 import { type IdLogSink, isLiteralDeployOnlyKey, maskLeavesDeep } from './id-log.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { withRetry } from '../../deployment/retry.js';
+import { isThrottlingError } from '../../deployment/retryable-errors.js';
+import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 
 /**
  * Parse resource model JSON string.
@@ -201,16 +204,62 @@ export async function readCcResourceModel(
   physicalId: string,
   log: IdLogSink = this.logger
 ): Promise<Record<string, unknown> | undefined> {
+  const outcome = await readCcResourceModelOutcome.call(this, resourceType, physicalId, log);
+  return 'model' in outcome ? outcome.model : undefined;
+}
+
+/**
+ * What a Cloud Control model read gave: the model, or why there is none.
+ * `failure` names the error CLASS only (never its message, which may echo a
+ * withheld identifier, go-to-k/cdkd#3869); `transient` marks a throttle-shaped
+ * failure ({@link isThrottlingError}) that outlasted the retries.
+ */
+export type CcModelReadOutcome =
+  | { model: Record<string, unknown> }
+  | { failure: string; transient: boolean };
+
+/**
+ * Retries after the first attempt, throttle-shaped failures only
+ * (go-to-k/cdkd#8073), as `describe-type.ts` does for DescribeType: at the
+ * default backoff (1s -> 2s -> 4s -> 8s) at most ~15 s of sleep.
+ */
+const MODEL_READ_MAX_THROTTLE_RETRIES = 4;
+
+/**
+ * Test seam: overriding `sleep` lets unit tests drive the throttle backoff of
+ * {@link readCcResourceModelOutcome} `{ retryThrottles: true }` without waits.
+ */
+export const ccModelReadRetryDelays: { sleep?: (ms: number) => Promise<void> } = {};
+
+/**
+ * {@link readCcResourceModel} with the reason a read gave no model. With
+ * `retryThrottles`, a throttle-shaped failure is retried
+ * ({@link MODEL_READ_MAX_THROTTLE_RETRIES}) before it counts: an update
+ * whose patch is completed from this read (go-to-k/cdkd#8073) would
+ * otherwise go out incomplete whenever the account's GetResource rate is
+ * spent. Without it, one call, as before. Never throws, except a Ctrl-C
+ * during the retry backoff, which propagates.
+ */
+export async function readCcResourceModelOutcome(
+  this: CloudControlProvider,
+  resourceType: string,
+  physicalId: string,
+  log: IdLogSink = this.logger,
+  options: { retryThrottles?: boolean } = {}
+): Promise<CcModelReadOutcome> {
   try {
-    const response = await this.cloudControlClient.send(
-      new GetResourceCommand({
-        TypeName: resourceType,
-        Identifier: physicalId,
-      })
-    );
+    const send = (): Promise<GetResourceCommandOutput> =>
+      this.cloudControlClient.send(
+        new GetResourceCommand({
+          TypeName: resourceType,
+          Identifier: physicalId,
+        })
+      );
+    const response =
+      options.retryThrottles === true ? await sendRetryingThrottles(send) : await send();
     const raw = response.ResourceDescription?.Properties;
     if (typeof raw !== 'string' || raw.length === 0) {
-      return undefined;
+      return { failure: 'GetResource returned no model', transient: false };
     }
     let parsed: unknown;
     try {
@@ -226,17 +275,38 @@ export async function readCcResourceModel(
           ? describeJsonParseFailure(parseError, utf8ByteLength(raw))
           : displaySafe(describeAwsFailure(parseError).detail);
       log.debug(`Failed to read CC model for ${resourceType} ${physicalId}: ${detail}`);
-      return undefined;
+      return { failure: 'GetResource returned a model that is not JSON', transient: false };
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return undefined;
+      return { failure: 'GetResource returned a model that is not an object', transient: false };
     }
-    return parsed as Record<string, unknown>;
+    return { model: parsed as Record<string, unknown> };
   } catch (error) {
+    if (error instanceof InterruptedWaitError) throw error;
     log.debug(
       `Failed to read CC model for ${resourceType} ${physicalId}: ${describeAwsFailure(error).detail}`
     );
-    return undefined;
+    const name = (error as { name?: unknown } | null | undefined)?.name;
+    return {
+      failure: `GetResource failed (${typeof name === 'string' && name !== '' ? displayIdent(name) : 'unknown error'})`,
+      transient: isThrottlingError(error),
+    };
+  }
+}
+
+/** `send` under {@link MODEL_READ_MAX_THROTTLE_RETRIES} throttle retries, Ctrl-C aware. */
+async function sendRetryingThrottles<T>(send: () => Promise<T>): Promise<T> {
+  const watch = startInterruptWatch('Cloud Control GetResource');
+  try {
+    return await withRetry(send, 'GetResource', {
+      maxRetries: MODEL_READ_MAX_THROTTLE_RETRIES,
+      isRetryable: (_message, error) => isThrottlingError(error),
+      isInterrupted: watch.isInterrupted,
+      onInterrupted: watch.onInterrupted,
+      ...(ccModelReadRetryDelays.sleep !== undefined && { sleep: ccModelReadRetryDelays.sleep }),
+    });
+  } finally {
+    watch.dispose();
   }
 }
 

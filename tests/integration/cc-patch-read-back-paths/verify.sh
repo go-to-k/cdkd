@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cloud Control update patches beside read-back spellings and
-# declared read-only values (go-to-k/cdkd#8046, go-to-k/cdkd#8048).
+# verify.sh — cdkd Cloud Control update patches beside read-back spellings,
+# declared read-only values and undeclared read-only members AWS holds
+# (go-to-k/cdkd#8046, go-to-k/cdkd#8048, go-to-k/cdkd#8073).
 #
 # Phases:
 #   1. Deploy: an EventBusPolicy in the Action / Principal / Condition form, an
 #      AppSync function whose code is an S3 asset, and a CloudFront function
-#      declaring the read-only FunctionMetadata.FunctionARN. Assert each
-#      reached AWS and capture the AppSync function id + CloudFront ARN.
+#      declaring the read-only FunctionMetadata.FunctionARN, and a Lightsail
+#      instance with an attached disk under Hardware.Disks. Assert each
+#      reached AWS and capture the AppSync function id, CloudFront ARN and
+#      Lightsail instance ARN.
 #   2. Re-deploy with CDKD_TEST_UPDATE=true: the policy's condition value
 #      changes (#8046), the AppSync code changes (#8046) and the CloudFront
-#      FunctionMetadata is removed (#8048). Before the fix this deploy failed
-#      on each. Assert it exits 0, the condition and code reached AWS, and
-#      every resource was updated in place.
+#      FunctionMetadata is removed (#8048), and the Lightsail disk element
+#      gains SizeInGb (#8073: the Hardware op must carry the live read-only
+#      CpuCount / RamSizeInGb). Before the fixes this deploy failed on each
+#      (#8073 only while the live read was throttled). Assert it exits 0, the
+#      condition and code reached AWS, and every resource was updated in place.
 #   3. Destroy + assert every resource and the state file are gone.
 #
 # Required env vars:
@@ -61,6 +66,8 @@ BUS_NAME="cdkd-integ-ccpatch-bus"
 STATEMENT_ID="cdkd-integ-ccpatch-apc"
 API_NAME="cdkd-integ-ccpatch-api"
 CF_FN_NAME="cdkd-integ-ccpatch-cffn"
+LS_INSTANCE="cdkd-integ-ccpatch-ls-i"
+LS_DISK="cdkd-integ-ccpatch-ls-d"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 # The AppSync API has no deterministic id: list by its exact name.
@@ -93,6 +100,15 @@ cleanup() {
   if [ -n "${etag}" ] && [ "${etag}" != "None" ]; then
     aws cloudfront delete-function --name "${CF_FN_NAME}" --if-match "${etag}" >/dev/null 2>&1 || true
   fi
+  # The instance first: an attached disk cannot be deleted. Deletion is
+  # asynchronous, so the disk delete is retried while the detach settles.
+  aws lightsail delete-instance --instance-name "${LS_INSTANCE}" --force-delete-add-ons --region "${REGION}" >/dev/null 2>&1 || true
+  local i out
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    out="$(aws lightsail delete-disk --disk-name "${LS_DISK}" --force-delete-add-ons --region "${REGION}" 2>&1)" && break
+    grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && break
+    sleep 10
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -129,6 +145,11 @@ appsync_code() { # usage: appsync_code <api-id> <function-id>
   aws appsync get-function --api-id "$1" --function-id "$2" --region "${REGION}" \
     --query functionConfiguration.code --output text
 }
+ls_instance() { # the arn, then the attached data disk's path and state
+  aws lightsail get-instance --instance-name "${LS_INSTANCE}" --region "${REGION}" \
+    --query "[instance.arn, instance.hardware.disks[?name=='${LS_DISK}'].[path, attachmentState] | [0]]" \
+    --output json | tr -d ' \n'
+}
 cf_fn_arn() {
   aws cloudfront describe-function --name "${CF_FN_NAME}" --stage DEVELOPMENT \
     --query FunctionSummary.FunctionMetadata.FunctionARN --output text
@@ -159,6 +180,12 @@ case "${CF_ARN_P1}" in
   *) echo "FAIL: CloudFront function ${CF_FN_NAME} not found after Phase 1: '${CF_ARN_P1}'" >&2; exit 1 ;;
 esac
 
+LS_P1="$(ls_instance)"
+case "${LS_P1}" in
+  '["arn:'*':Instance/'*'",["/dev/xvdf","attached"]]') ;;
+  *) echo "FAIL: Phase 1 Lightsail instance ${LS_INSTANCE} lacks ${LS_DISK} attached at /dev/xvdf: '${LS_P1}'" >&2; exit 1 ;;
+esac
+
 # --- Phase 2: the updates Cloud Control used to refuse ----------------------
 echo "==> Phase 2: re-deploy (condition value, AppSync code, FunctionMetadata removed)"
 P2_LOG="$(mktemp)"
@@ -167,10 +194,9 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${P2_LOG}" 2>&1 || P2_RC=$?
 cat "${P2_LOG}"
 if [ "${P2_RC}" -ne 0 ]; then
-  echo "FAIL: Phase 2 deploy exited ${P2_RC} (#8046: 'A Statement parameter can't be combined' / 'Cannot set both the Code and the CodeS3Location'; #8048: 'readOnlyProperties ... cannot be updated')" >&2
+  echo "FAIL: Phase 2 deploy exited ${P2_RC} (#8046: 'A Statement parameter can't be combined' / 'Cannot set both the Code and the CodeS3Location'; #8048 / #8073: 'readOnlyProperties ... cannot be updated')" >&2
   exit 1
 fi
-rm -f "${P2_LOG}"
 
 POLICY_P2="$(bus_policy)"
 if ! grep -qF 'o-bcdefghijk' <<<"${POLICY_P2}" || grep -qF 'o-abcdefghij' <<<"${POLICY_P2}"; then
@@ -183,6 +209,13 @@ CODE_P2="$(appsync_code "${API_ID}" "${FN_ID}")"
 grep -qF 'ccpatch-v2' <<<"${CODE_P2}" || { echo "FAIL: #8046: the AppSync function (id ${FN_ID}, in place) does not run the v2 code: ${CODE_P2}" >&2; exit 1; }
 CF_ARN_P2="$(cf_fn_arn)"
 [ "${CF_ARN_P2}" = "${CF_ARN_P1}" ] || { echo "FAIL: #8048: CloudFront function changed identity: '${CF_ARN_P1}' -> '${CF_ARN_P2}'" >&2; exit 1; }
+# CloudFormation's outcome for the SizeInGb member: the instance updated in
+# place, the disk still attached where it was.
+LS_P2="$(ls_instance)"
+[ "${LS_P2}" = "${LS_P1}" ] || { echo "FAIL: #8073: the Lightsail instance or its disk changed: '${LS_P1}' -> '${LS_P2}'" >&2; exit 1; }
+P2_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${P2_LOG}")"
+rm -f "${P2_LOG}"
+grep -qE 'LsInstance .*updated' <<<"${P2_PLAIN}" || { echo "FAIL: #8073: Phase 2 did not update LsInstance (the SizeInGb change never reached the Hardware op)" >&2; exit 1; }
 
 # --- Phase 3: destroy -------------------------------------------------------
 echo "==> Phase 3: destroy"
@@ -191,7 +224,9 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 assert_gone "event bus ${BUS_NAME} still exists after destroy" aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"
 assert_gone "AppSync API ${API_ID} still exists after destroy" aws appsync get-graphql-api --api-id "${API_ID}" --region "${REGION}"
 assert_gone "CloudFront function ${CF_FN_NAME} still exists after destroy" aws cloudfront describe-function --name "${CF_FN_NAME}"
+assert_gone "Lightsail instance ${LS_INSTANCE} still exists after destroy" aws lightsail get-instance --instance-name "${LS_INSTANCE}" --region "${REGION}"
+assert_gone "Lightsail disk ${LS_DISK} still exists after destroy" aws lightsail get-disk --disk-name "${LS_DISK}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
-echo "[verify] PASS — an EventBusPolicy in the Action/Principal/Condition form and an AppSync function on an S3 code asset update in place (#8046), and a declared read-only CloudFront FunctionMetadata is removed without an AWS refusal (#8048)"
+echo "[verify] PASS — an EventBusPolicy in the Action/Principal/Condition form and an AppSync function on an S3 code asset update in place (#8046), and a declared read-only CloudFront FunctionMetadata is removed without an AWS refusal (#8048), and a Lightsail instance's Hardware op carries the live read-only CpuCount / RamSizeInGb (#8073)"
