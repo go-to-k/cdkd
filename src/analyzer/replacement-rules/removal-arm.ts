@@ -18,7 +18,9 @@
  * any change of it, a removal included, and the schema path decides.
  *
  * A row may also add a replacement no change rule makes: a Classic ELB's
- * `HealthCheck` is updated in place on a change, and replaced on a removal.
+ * `HealthCheck` and an ElastiCache replication group's write-only
+ * `AuthToken` (#8116) are updated in place on a change, and replaced on a
+ * removal.
  *
  * Only a removal of the WHOLE top-level property is gated. A nested spec
  * member removed while its block stays keeps the replacement: the Cloud
@@ -66,6 +68,18 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
       refs: [8079],
       measured:
         'CloudFormation replaced the load balancer (new physical id, default TCP:80 health check); a change is in place',
+    },
+  ],
+  // Write-only: a change rotates the token in place (#7083), and Cloud
+  // Control keeps the token on a removal, since the read model never holds it.
+  // Stateful: the replacement stays behind --force-stateful-recreation, and a
+  // named group's create-first collides, as CloudFormation's update fails.
+  [
+    'AWS::ElastiCache::ReplicationGroup#AuthToken',
+    {
+      refs: [8081, 8116],
+      measured:
+        'CloudFormation replaces the group (fails the update on a named one: "a custom-named resource requires replacing"); a change is in place',
     },
   ],
   // --- hand replacementProperties whose removal was measured
