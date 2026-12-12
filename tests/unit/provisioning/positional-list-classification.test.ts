@@ -91,7 +91,9 @@ const UNMARKED_DECISIONS: Record<string, Record<string, UnmarkedDecision>> = {
     'SecurityGroups[]': 'id-sorted',
     'Subnets[]': 'id-sorted',
     'Tags[]': 'tag-sorted',
-    // go-to-k/cdkd#8080: the read model holds both as `[]` on every policy.
+    // go-to-k/cdkd#8080 (measured, us-east-1, 2026-12-12): Cloud Control's read
+    // model holds both as `[]` on every policy, whatever is attached, so no
+    // read can show their order. The check below only pins them positional.
     'Policies.InstancePorts[]': 'never-read',
     'Policies.LoadBalancerPorts[]': 'never-read',
   },
@@ -158,7 +160,10 @@ describe('unmarked unordered lists are measured and their types fully decided (g
     expect(Object.hasOwn(UNMARKED_UNORDERED_LISTS, type)).toBe(true);
     for (const [path, decision] of Object.entries(decisions)) {
       if (decision === 'id-sorted') {
-        const ids = ['sg-0bbbbbbbbbbbbbbbb', 'sg-0aaaaaaaaaaaaaaaa'];
+        // Each path's own id shape.
+        const prefix = { 'Instances[]': 'i', 'SecurityGroups[]': 'sg', 'Subnets[]': 'subnet' }[path];
+        expect(prefix).toBeDefined();
+        const ids = [`${prefix}-0bbbbbbbbbbbbbbbb`, `${prefix}-0aaaaaaaaaaaaaaaa`];
         expect(canonicalizeIdArraysDeep(at(path, ids), orderSignificantIdArrayPaths(type))).toEqual(
           at(path, [...ids].reverse())
         );

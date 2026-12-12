@@ -16,12 +16,13 @@
  * attribute and reads back as sent.
  *
  * Generated: every policy type × spelling (template / read model / a mixed
- * spelling no read model produces) × live state (absent / same / changed) ×
+ * spelling no read model produces / the reference beside part of its own
+ * expansion) × live state (absent / same / changed) ×
  * entry point (forward or rollback replay with a read-model-spelled record,
  * `drift --revert`), through `runUpdateSteps` against a model of the handler
  * as measured. A create never sends the refused combination when the entry is
- * a read-model spelling, the read-back equals the desired entry, and a mixed
- * spelling is still sent as written (refused, as CloudFormation refuses it).
+ * a read-model spelling, the read-back equals the desired entry, and every
+ * other mix is still sent as written (refused, as CloudFormation refuses it).
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { ElasticLoadBalancingClient } from '@aws-sdk/client-elastic-load-balancing';
@@ -78,7 +79,10 @@ function attributes(type: string, spelling: string, variant: 'a' | 'b'): Attribu
     if (spelling === 'template') return [{ Name: REF, Value: ref }];
     if (spelling === 'read model') return readModelSpelling(ref);
     // A reference beside a cipher it does not enable: no read model spells it.
-    return [{ Name: REF, Value: ref }, { Name: 'AES256-SHA', Value: 'true' }];
+    if (spelling === 'mixed') return [{ Name: REF, Value: ref }, { Name: 'AES256-SHA', Value: 'true' }];
+    // A reference beside part of its own expansion (agreeing values): a
+    // template's spelling CloudFormation refuses, never the read model's.
+    return [{ Name: REF, Value: ref }, EXPANSIONS[ref]![1]!];
   }
   if (spelling !== 'template') return undefined; // one attribute: every spelling is the template's
   const value = variant === 'a' ? '1' : '2';
@@ -110,7 +114,7 @@ function create(type: string, attrs: Attribute[]): Attribute[] {
   return attrs;
 }
 
-const SPELLINGS = ['template', 'read model', 'mixed'] as const;
+const SPELLINGS = ['template', 'read model', 'mixed', 'agreeing subset'] as const;
 const LIVE = ['absent', 'same', 'changed'] as const;
 const PATHS = ['forward', 'revert'] as const;
 
@@ -126,7 +130,7 @@ const http = { LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP', Pol
 
 describe('a revert or replay re-creates an SSL policy as ELB accepts it (go-to-k/cdkd#8146)', () => {
   it('covers every policy type and path (floor)', () => {
-    expect(cases.length).toBe(48);
+    expect(cases.length).toBe(54);
   });
 
   it.each(cases)('%s, %s spelling, live %s, %s', async (type, spelling, liveState, path) => {
@@ -215,8 +219,9 @@ describe('a revert or replay re-creates an SSL policy as ELB accepts it (go-to-k
       async () => client
     );
     // The oracle, independent of the module's helpers.
-    const recreated = !(liveState === 'same' && spelling !== 'mixed') && patch.length > 0;
-    if (spelling === 'mixed' && recreated && type === 'SSLNegotiationPolicyType') {
+    const asWritten = spelling === 'mixed' || spelling === 'agreeing subset';
+    const recreated = !(liveState === 'same' && !asWritten) && patch.length > 0;
+    if (asWritten && recreated && type === 'SSLNegotiationPolicyType') {
       await expect(run).rejects.toThrow(/cannot be used together/);
       return;
     }
@@ -274,6 +279,14 @@ describe('sslPoliciesSpelledAsReadModel / respellSslPolicies (go-to-k/cdkd#8146)
     // The input patch is never mutated.
     expect((patch[1]!.value as Bag[])[0]).toEqual(ssl('a', readModelSpelling(TLS12)));
     expect(respellSslPolicies(patch, [{ name: 'b', reference: TLS12 }], expansion)).toBeUndefined();
+    // Part of the expansion, every value agreeing, is a template's mix: as written.
+    const subset = [{ Name: REF, Value: TLS12 }, EXPANSIONS[TLS12]![1]!];
+    const partial = [{ op: 'add', path: '/Policies', value: [ssl('d', subset)] }];
+    expect(respellSslPolicies(partial, [{ name: 'd', reference: TLS12 }], expansion)).toBeUndefined();
+    // So is the expansion plus one more attribute.
+    const extra = [...readModelSpelling(TLS12), { Name: 'AES256-SHA', Value: 'false' }];
+    const plus = [{ op: 'add', path: '/Policies', value: [ssl('e', extra)] }];
+    expect(respellSslPolicies(plus, [{ name: 'e', reference: TLS12 }], expansion)).toBeUndefined();
   });
 });
 

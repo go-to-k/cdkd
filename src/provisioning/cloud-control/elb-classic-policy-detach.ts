@@ -570,13 +570,15 @@ export function sslPoliciesSpelledAsReadModel(
 
 /**
  * The patch with each candidate ({@link sslPoliciesSpelledAsReadModel}) sent
- * as the reference alone, when every other attribute it carries agrees with
- * what the reference policy expands to (`expansions`: reference -> attribute
- * name -> value, from `DescribeLoadBalancerPolicies`). Then the reference
+ * as the reference alone, when its other attributes are exactly what the
+ * reference policy expands to (`expansions`: reference -> attribute name ->
+ * value, from `DescribeLoadBalancerPolicies`): the same names, the same
+ * values. That is the read model's spelling (measured), so the reference
  * alone creates exactly the policy the entry describes, and its read-back
- * equals the entry. An entry carrying any attribute the reference does not
- * expand to (a template mixing the two, which CloudFormation's create refuses
- * too), or whose reference could not be described, is sent as it is.
+ * equals the entry. Any other mix of the reference and attributes (a
+ * template's, which CloudFormation's create refuses too, even one that
+ * agrees with the reference), or an entry whose reference could not be
+ * described, is sent as it is.
  */
 export function respellSslPolicies(
   patch: readonly PatchOp[],
@@ -594,13 +596,18 @@ export function respellSslPolicies(
       const reference = referenceOf(policy);
       const expansion = reference === undefined ? undefined : expansions.get(reference);
       if (expansion === undefined) return entry;
-      const agrees = arrayOf(policy['Attributes']).every(
-        (a) =>
-          isObject(a) &&
-          (a['Name'] === REFERENCE ||
-            (typeof a['Name'] === 'string' && expansion.get(a['Name']) === a['Value']))
+      const others = arrayOf(policy['Attributes']).filter(
+        (a) => !(isObject(a) && a['Name'] === REFERENCE)
       );
-      if (!agrees) return entry;
+      const otherNames = new Set(others.map((a) => (isObject(a) ? a['Name'] : undefined)));
+      const isExpansion =
+        others.length === expansion.size &&
+        otherNames.size === expansion.size &&
+        others.every(
+          (a) =>
+            isObject(a) && typeof a['Name'] === 'string' && expansion.get(a['Name']) === a['Value']
+        );
+      if (!isExpansion) return entry;
       respelled.push(name);
       return { ...policy, Attributes: [{ Name: REFERENCE, Value: reference }] };
     });
