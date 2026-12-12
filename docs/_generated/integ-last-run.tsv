@@ -74,7 +74,7 @@ cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, or
 cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-11-29T11:20:11Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-to-sdk-reroute-common-types-2	2026-12-12T10:21:15Z	PASS	496	verify.sh	rc ok, orph clean; #8141 IAM user LoginProfile off CC (False 7200 after flip)
+cc-to-sdk-reroute-common-types-2	2026-12-12T11:50:35Z	PASS	516	verify.sh	rc ok, orph clean, PR8164
 cc-to-sdk-reroute-common-types-3	2026-11-29T10:50:27Z	PASS	272	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-4	2026-11-29T10:31:57Z	PASS	476	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-5	2026-11-29T11:12:10Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
