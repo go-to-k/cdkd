@@ -638,18 +638,13 @@ export async function computeStackDiff(
     );
   }
 
-  // The deploy's nested-stack Type-change and ServiceToken refusals, through
-  // the SAME finders over the same inputs (`refusals.ts`).
-  // A row whose Condition this diff could not settle is previewed as a
-  // warning: the deploy prunes it when false (#8100).
-  const conditionSettled = (name: string): boolean =>
-    conditions !== undefined && Object.hasOwn(conditions, name) && !stillUnknown.includes(name);
+  // The deploy's plan refusals, through the SAME finders (`refusals.ts`, #8100).
   const previewed = previewTypeAndServiceTokenRefusals(
     changes,
     stateForDiff.resources,
     maskForLog,
     options.createRouteOf,
-    { template: effectiveTemplate, conditionSettled }
+    { template: effectiveTemplate, conditions, stillUnknown }
   );
   blocking = [...blocking, ...previewed.blocking];
   for (const warning of previewed.warnings) logger.warn(printing.mask(warning));
@@ -687,7 +682,8 @@ export async function computeStackDiff(
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     template: effectiveTemplate,
     ccRouteUnavailableReason,
-    conditionSettled,
+    conditionSettled: (name) =>
+      conditions !== undefined && Object.hasOwn(conditions, name) && !stillUnknown.includes(name),
     scalarConversion,
     stackRegion: region,
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),

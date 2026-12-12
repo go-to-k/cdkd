@@ -297,11 +297,26 @@ export function deployRefusesDroppedOrphanRowsReason(
 
 export const EMPTY_ALLOW_SET: ReadonlySet<string> = new Set();
 
+/**
+ * Whether this diff settled a condition: evaluated (`conditions`) and not
+ * among those it could not bind (`stillUnknown`). The deploy prunes by the
+ * real value, so a row on an unsettled one may not be deployed at all.
+ */
+export function conditionSettledIn(
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  stillUnknown: readonly string[]
+): (name: string) => boolean {
+  return (name) =>
+    conditions !== undefined && Object.hasOwn(conditions, name) && !stillUnknown.includes(name);
+}
+
 /** Where the preview reads each row's `Condition`, and whether this diff settled it. */
 export interface TopLevelRequiredScope {
   readonly template: CloudFormationTemplate;
-  /** True for a condition this diff evaluated; the deploy prunes by its value. */
-  readonly conditionSettled: (name: string) => boolean;
+  /** This diff's evaluated conditions ({@link conditionSettledIn}). */
+  readonly conditions: Readonly<Record<string, boolean>> | undefined;
+  /** The conditions it could not bind. */
+  readonly stillUnknown: readonly string[];
 }
 
 /**
@@ -426,9 +441,11 @@ export function previewTypeAndServiceTokenRefusals(
   // instead: its refusal is a warning, never blocking (#8100 review).
   const blocking: string[] = [];
   const warnings = serviceTokens.deferred.map(deferredServiceTokenWarning);
+  const settled =
+    scope === undefined ? () => true : conditionSettledIn(scope.conditions, scope.stillUnknown);
   for (const [logicalId, reason] of refused) {
     const condition = scope?.template.Resources?.[logicalId]?.Condition;
-    if (typeof condition === 'string' && !scope!.conditionSettled(condition)) {
+    if (typeof condition === 'string' && !settled(condition)) {
       warnings.push(`If condition ${displayIdent(condition)} holds on deploy: ${reason}`);
     } else {
       blocking.push(reason);

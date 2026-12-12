@@ -293,7 +293,7 @@ describe("a refusal on a row whose Condition the diff could not settle is a warn
       records(),
       (t) => t,
       undefined,
-      { template: withCondition(withoutActions), conditionSettled: () => false }
+      { template: withCondition(withoutActions), conditions: { Gate: true }, stillUnknown: ['Gate'] }
     );
     expect(blocking).toEqual([]);
     expect(warnings).toEqual([
@@ -309,7 +309,7 @@ describe("a refusal on a row whose Condition the diff could not settle is a warn
         records(),
         (t) => t,
         undefined,
-        { template: t, conditionSettled: () => true }
+        { template: t, conditions: { Gate: true }, stillUnknown: [] }
       );
       expect(blocking).toHaveLength(1);
       expect(warnings).toEqual([]);
@@ -352,6 +352,31 @@ describe('cdkd diff end to end: a template without a required property blocks (#
       `Rule (${TYPE}): missing required property Actions. CloudFormation refuses the same ` +
         'template, and cdkd deploy refuses it before any AWS call; declare the property.',
     ]);
+  });
+
+  it('only warns for a resource on a condition the diff cannot settle (an unbound parameter)', async () => {
+    const { Actions: _gone, ...rest } = FULL as Record<string, unknown>;
+    const gated = {
+      Parameters: { Flag: { Type: 'String' } },
+      Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
+      Resources: { Rule: { Type: TYPE, Condition: 'Gate', Properties: rest } },
+    } as unknown as CloudFormationTemplate;
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = getLogger().warn as ReturnType<typeof vi.fn>;
+    warn.mockClear();
+    const result = await computeStackDiff(
+      state(),
+      gated,
+      REGION,
+      STACK,
+      { getState: async () => null } as never,
+      new DiffCalculator()
+    );
+    expect(result.blocking).toEqual([]);
+    expect(warn.mock.calls.map(([m]) => String(m))).toContainEqual(
+      `If condition Gate holds on deploy: Rule (${TYPE}): missing required property Actions. ` +
+        'CloudFormation refuses the same template, and cdkd deploy refuses it before any AWS call; declare the property.'
+    );
   });
 
   it('blocks nothing when the template declares it', async () => {
