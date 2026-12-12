@@ -782,9 +782,8 @@ function refusalText(error: unknown): string | undefined {
  * whole word (as the schema spells it, or camelCased as the service API does).
  */
 function removalsNamedIn(error: unknown, candidates: readonly JsonPatchOp[]): JsonPatchOp[] {
-  const text = refusalText(error);
-  if (text === undefined || candidates.length === 0) return [];
-  const message = text;
+  const message = refusalText(error);
+  if (message === undefined || candidates.length === 0) return [];
   return candidates.filter((op) => {
     const tokens = parsePointer(op.path) ?? [];
     const name = [...tokens].reverse().find((t) => !/^\d+$/.test(t));
