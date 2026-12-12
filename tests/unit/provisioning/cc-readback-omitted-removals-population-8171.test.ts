@@ -201,4 +201,20 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
       .map(({ type, property }) => `${type}.${property}`);
     expect(claimed).toEqual([]);
   });
+
+  it('refuses no removal of an empty value a read model may leave out ({}, "", [], null)', () => {
+    const refused: string[] = [];
+    for (const { type, property } of population) {
+      if (owner(type, property) !== 'provenance') continue;
+      for (const value of [{}, '', [], null]) {
+        const hit = refusals(type, property, {
+          provisionedBy: 'cc-api',
+          properties: { [property]: value },
+          observedProperties: {},
+        });
+        if (hit.length > 0) refused.push(`${type}.${property}=${JSON.stringify(value)}`);
+      }
+    }
+    expect(refused).toEqual([]);
+  });
 });

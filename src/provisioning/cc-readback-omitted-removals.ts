@@ -14,8 +14,8 @@
  *
  * So the removal is decided by PROVENANCE, not by a list of types: the record
  * holds the property, and the record's last Cloud Control read-back
- * (`observedProperties`, the raw `GetResource` model cdkd captures after each
- * create and update) lacks it. Not refused:
+ * (`observedProperties`: the `GetResource` model's keys as read, values
+ * redacted, captured after each create and update) lacks it. Not refused:
  *
  * - a record without that read-back, or one not provisioned through Cloud
  *   Control (`provisionedBy` other than `cc-api`): an SDK provider's read-back
@@ -104,9 +104,14 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
   ],
 ]);
 
-/** A recorded value whose removal changes nothing: absent, null, or an empty array. */
+/**
+ * A recorded value a read model may leave out as empty, whose removal changes
+ * nothing: absent, null, an empty string, array or object.
+ */
 function nothingRecorded(value: unknown): boolean {
-  return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+  if (value === undefined || value === null || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return typeof value === 'object' && Object.keys(value).length === 0;
 }
 
 /**

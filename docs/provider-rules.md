@@ -1716,7 +1716,8 @@ reaches nothing (a Service Catalog provisioned product's or a virtual MFA
 device's `Tags`). Not refused: a record without that read-back, a recorded
 value equal to the schema `default` (`TOP_LEVEL_DEFAULTS`, which a read model
 may leave out), and a key a write-only, required or `CC_TOP_LEVEL_REMOVALS`
-row decides (`src/provisioning/cc-readback-omitted-removals.ts`).
+row decides (`src/provisioning/cc-readback-omitted-removals.ts`). Plan-time
+only: unlike a write-only key, a rollback revert does not keep it yet (#8184).
 
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object
