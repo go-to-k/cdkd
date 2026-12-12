@@ -507,7 +507,7 @@ replaced-delete-failed-rollback	2026-11-29T11:27:59Z	PASS	212	verify.sh	rc ok, o
 replaced-queue-topic-failed-rollback	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
-replacement-immutable-name	2026-12-12T09:52:05Z	PASS	145	verify.sh	rc ok, orph clean; #8125 plan-replace hint, sha d01c9b2e2
+replacement-immutable-name	2026-12-12T10:38:00Z	PASS	145	verify.sh	rc ok, orph clean; #8152/#8154 diff lead-in + preview refusals, sha f0d9459ea
 replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
 require-approval-broadening	2026-12-07T05:20:23Z	PASS	115	verify.sh	rc ok, orph clean; #7804 queue-rename arm
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean

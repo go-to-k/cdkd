@@ -200,7 +200,7 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
 # Sentinel: the diff printed its rows (a replacement row for the stream).
 grep -q 'requires replacement' "${DIFF_LOG}" \
   || { echo "FAIL: Phase 1b diff printed no replacement row (output drifted?)" >&2; cat "${DIFF_LOG}" >&2; exit 1; }
-grep -q 'cdkd deploy refuses this plan unless --force-stateful-recreation is passed' "${DIFF_LOG}" \
+grep -q 'cdkd deploy refuses this stateful replacement at its plan, before any change' "${DIFF_LOG}" \
   || { echo "FAIL: Phase 1b diff did not warn about the stateful refusal" >&2; cat "${DIFF_LOG}" >&2; exit 1; }
 rm -f "${DIFF_LOG}"
 

@@ -21,7 +21,14 @@ import {
 } from '../../../state/malformed-resources-bag.js';
 import { logger } from './logger.js';
 import type { ComputeStackDiffOptions } from './types.js';
-import { deployRefusesPropertiesReason, deployRefusesDroppedOrphanRowsReason } from './refusals.js';
+import {
+  type ConditionScope,
+  type KeyedRefusal,
+  deployRefusesPropertiesReason,
+  deployRefusesDroppedOrphanRowsReason,
+  partitionByCondition,
+  unsettledConditionOf,
+} from './refusals.js';
 
 /**
  * {@link computeStackDiff}'s rollback-orphan adoption preview: splices the
@@ -36,6 +43,7 @@ export async function previewOrphanSplice({
   noEchoJudge,
   stateNames,
   setHealResources,
+  scope,
 }: {
   currentState: StackState;
   options: ComputeStackDiffOptions;
@@ -46,6 +54,8 @@ export async function previewOrphanSplice({
   stateNames: RecordedSecretValues;
   /** Points the healer at the spliced records. */
   setHealResources: (resources: Readonly<Record<string, ResourceState>>) => void;
+  /** Where each row's `Condition` is read, and whether this diff settled it (#8152). */
+  scope: ConditionScope;
 }) {
   // Rollback-orphan adoption, in the deploy's position: after condition
   // pruning, before the diff. `DiffCalculator` decides CREATE by ABSENCE from
@@ -64,6 +74,9 @@ export async function previewOrphanSplice({
   let adoptedOrphans: string[] = [];
   let adoptedRecords: Record<string, ResourceState> = {};
   let blocking: string[] = [];
+  // go-to-k/cdkd#8152: the refusals of records on a condition this diff could
+  // not settle, hedged on it; printed by the caller.
+  let refusalWarnings: string[] = [];
   // go-to-k/cdkd#3335's reasons from the splice below, kept apart from
   // `blocking` so the caller can apply the top-level gate to them.
   const deployRefusals: string[] = [];
@@ -140,19 +153,44 @@ export async function previewOrphanSplice({
     // Names the `tornAdopted` arm below reports, so the arm after it does not say
     // the same thing about the same row twice (see that arm for why).
     let reportedByTheAdoptedPropertiesArm: readonly string[] = [];
-    const plan = await options.previewOrphanAdoption(
-      { ...currentState, orphans: readableOrphans },
-      effectiveTemplate,
-      stackName,
-      region
-    );
+    // go-to-k/cdkd#8152: the template here keeps a row on a condition this
+    // diff could not settle, which the deploy prunes when it is false and then
+    // adopts nothing for. Each such record is planned ALONE, so its refusals
+    // keep its logical id for `partitionByCondition`; the rest in one call.
+    // The planner judges each record on its own, so the split changes no verdict.
+    const hedgedOn = (record: (typeof readableOrphans)[number]): string | undefined =>
+      typeof record.logicalId === 'string'
+        ? unsettledConditionOf(scope, record.logicalId)
+        : undefined;
+    const parts: Array<readonly [string | undefined, typeof readableOrphans]> = [
+      [undefined, readableOrphans.filter((record) => hedgedOn(record) === undefined)],
+      ...readableOrphans
+        .filter((record) => hedgedOn(record) !== undefined)
+        .map((record) => [record.logicalId, [record]] as [string, typeof readableOrphans]),
+    ];
+    const refused: KeyedRefusal[] = [];
+    for (const [logicalId, orphans] of parts) {
+      const part = await options.previewOrphanAdoption(
+        { ...currentState, orphans },
+        effectiveTemplate,
+        stackName,
+        region
+      );
+      adoptedRecords = { ...adoptedRecords, ...part.adopted };
+      for (const reason of part.refusals) refused.push([logicalId, reason]);
+    }
+    const plan = { adopted: adoptedRecords };
     adoptedOrphans = Object.keys(plan.adopted);
-    adoptedRecords = plan.adopted;
     // go-to-k/cdkd#3869: the refusal names a kept record's physical id, which
     // can be named from a secret. Masked at the source, so the rendered view
     // and `--json` print the same text the deploy's refusal does.
     const orphanNames = orphanRecordsPrintingBag(readableOrphans);
-    blocking = plan.refusals.map((reason) => maskSecretsInText(reason, orphanNames));
+    const partitioned = partitionByCondition(
+      refused.map(([id, reason]) => [id, maskSecretsInText(reason, orphanNames)] as const),
+      scope
+    );
+    blocking = partitioned.blocking;
+    refusalWarnings = partitioned.warnings;
     if (adoptedOrphans.length > 0) {
       stateForDiff = {
         ...currentState,
@@ -197,7 +235,20 @@ export async function previewOrphanSplice({
         // reaches the deploy on an unchanged child (it does not; that child is
         // skipped there too), but because it predates this issue and narrowing
         // it is a change to go-to-k/cdkd#2943's contract, not to this one.
-        deployRefusals.push(deployRefusesPropertiesReason(tornAdopted));
+        // go-to-k/cdkd#8152: a record on a condition this diff could not
+        // settle is adopted only when it holds, so its refusal is hedged.
+        const settledTorn = tornAdopted.filter(
+          (id) => unsettledConditionOf(scope, id) === undefined
+        );
+        if (settledTorn.length > 0) deployRefusals.push(deployRefusesPropertiesReason(settledTorn));
+        refusalWarnings.push(
+          ...partitionByCondition(
+            tornAdopted
+              .filter((id) => !settledTorn.includes(id))
+              .map((id) => [id, deployRefusesPropertiesReason([id])] as const),
+            scope
+          ).warnings
+        );
       }
       // Over the spliced records too, once their maps are repaired: an
       // adopted record's name can be what another record stores, and an
@@ -271,6 +322,7 @@ export async function previewOrphanSplice({
     adoptedOrphans,
     adoptedRecords,
     blocking,
+    refusalWarnings,
     deployRefusals,
     stateForDiff,
     unreadableOrphans,

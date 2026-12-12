@@ -1,7 +1,11 @@
 import { displayIdent } from '../../../utils/display-safe.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
-import type { CreateRouteOf } from '../../../deployment/deploy-engine/update-policy.js';
+import {
+  type CreateRouteOf,
+  findUpdatePolicyReplacementRefusals,
+  replacementCreateRoutesToCloudControl,
+} from '../../../deployment/deploy-engine/update-policy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import {
   findActionableSdkUnwired,
@@ -311,12 +315,94 @@ export function conditionSettledIn(
 }
 
 /** Where the preview reads each row's `Condition`, and whether this diff settled it. */
-export interface TopLevelRequiredScope {
+export interface ConditionScope {
   readonly template: CloudFormationTemplate;
   /** This diff's evaluated conditions ({@link conditionSettledIn}). */
   readonly conditions: Readonly<Record<string, boolean>> | undefined;
   /** The conditions it could not bind. */
   readonly stillUnknown: readonly string[];
+}
+
+/**
+ * The `Condition` of `logicalId`'s resource when this diff could not settle
+ * it (go-to-k/cdkd#8152), else `undefined`. The deploy prunes such a row when
+ * the condition is false, deleting or skipping the resource, so a refusal of
+ * it is not certain.
+ */
+export function unsettledConditionOf(
+  scope: ConditionScope | undefined,
+  logicalId: string | undefined
+): string | undefined {
+  if (scope === undefined || logicalId === undefined) return undefined;
+  const condition = Object.hasOwn(scope.template.Resources ?? {}, logicalId)
+    ? scope.template.Resources?.[logicalId]?.Condition
+    : undefined;
+  if (typeof condition !== 'string') return undefined;
+  return conditionSettledIn(scope.conditions, scope.stillUnknown)(condition)
+    ? undefined
+    : condition;
+}
+
+/** A refusal keyed by the logical id it refuses; `undefined` when it names no row. */
+export type KeyedRefusal = readonly [logicalId: string | undefined, reason: string];
+
+/**
+ * The ONE partition every `cdkd diff` preview of a deploy refusal goes
+ * through before it reaches a node's `blocking` (go-to-k/cdkd#8100,
+ * #8152): a refusal of a row whose `Condition` this diff could not settle (an
+ * unbindable parameter, a secret-fed condition) is a warning hedged on that
+ * condition, since the deploy prunes the row when it is false; every other
+ * refusal blocks (exit 3).
+ */
+export function partitionByCondition(
+  refused: Iterable<KeyedRefusal>,
+  scope: ConditionScope | undefined
+): { blocking: string[]; warnings: string[] } {
+  const blocking: string[] = [];
+  const warnings: string[] = [];
+  for (const [logicalId, reason] of refused) {
+    const condition = unsettledConditionOf(scope, logicalId);
+    if (condition === undefined) blocking.push(reason);
+    else warnings.push(`If condition ${displayIdent(condition)} holds on deploy: ${reason}`);
+  }
+  return { blocking, warnings };
+}
+
+/**
+ * go-to-k/cdkd#6437: `cdkd deploy --update-policy` refuses, at its plan, an
+ * `AutoScalingReplacingUpdate` replacement it cannot make, so the preview
+ * blocks on it; only a diff run with the flag marks such a replacement.
+ * Through the deploy's own finder, one row at a time so each refusal keeps
+ * its logical id for {@link partitionByCondition} (go-to-k/cdkd#8152).
+ */
+export function previewUpdatePolicyRefusals(
+  changes: ReadonlyMap<string, ResourceChange>,
+  stateResources: Record<string, ResourceState>,
+  stackHasInstanceId: boolean,
+  createRouteOf: CreateRouteOf | undefined,
+  /** The template the deploy reads each row's `UpdatePolicy` and `Condition` from. */
+  scope: ConditionScope
+): { blocking: string[]; warnings: string[] } {
+  const refused: KeyedRefusal[] = [];
+  for (const [logicalId, change] of changes) {
+    for (const reason of findUpdatePolicyReplacementRefusals(
+      new Map([[logicalId, change]]),
+      scope.template,
+      stackHasInstanceId,
+      // The deploy's own route decision, through the same registry call.
+      createRouteOf === undefined
+        ? undefined
+        : (id, row) =>
+            replacementCreateRoutesToCloudControl(
+              createRouteOf,
+              row,
+              stateResources[id]?.properties
+            )
+    )) {
+      refused.push([logicalId, reason]);
+    }
+  }
+  return partitionByCondition(refused, scope);
 }
 
 /**
@@ -390,7 +476,7 @@ export function previewTypeAndServiceTokenRefusals(
   /** The deploy's route decision; without it no write-only row is previewed. */
   createRouteOf?: CreateRouteOf,
   /** Where each row's `Condition` is read, and whether this diff settled it (#8100). */
-  scope?: TopLevelRequiredScope
+  scope?: ConditionScope
 ): { blocking: string[]; warnings: string[] } {
   // [logicalId, reason] per refused row, partitioned by its condition below.
   const refused: Array<readonly [string, string]> = findNestedStackTypeChanges({
@@ -435,24 +521,29 @@ export function previewTypeAndServiceTokenRefusals(
       )
     );
   }
-  // A row whose `Condition` this diff could not settle (an unbindable
-  // parameter, a secret-fed condition) is kept by the diff, but the deploy
-  // prunes it when the condition is false, deleting or skipping the resource
-  // instead: its refusal is a warning, never blocking (#8100 review).
-  const blocking: string[] = [];
-  const warnings = serviceTokens.deferred.map(deferredServiceTokenWarning);
-  const settled =
-    scope === undefined ? () => true : conditionSettledIn(scope.conditions, scope.stillUnknown);
-  for (const [logicalId, reason] of refused) {
-    const condition = scope?.template.Resources?.[logicalId]?.Condition;
-    if (typeof condition === 'string' && !settled(condition)) {
-      warnings.push(`If condition ${displayIdent(condition)} holds on deploy: ${reason}`);
-    } else {
-      blocking.push(reason);
-    }
-  }
-  return { blocking, warnings };
+  // A row whose `Condition` this diff could not settle is kept by the diff,
+  // but the deploy prunes it when the condition is false: its refusal is a
+  // warning, never blocking (#8100 review).
+  const { blocking, warnings } = partitionByCondition(refused, scope);
+  return {
+    blocking,
+    warnings: [...serviceTokens.deferred.map(deferredServiceTokenWarning), ...warnings],
+  };
 }
+
+/**
+ * The line `cdkd diff` prints above each stateful replacement refusal it
+ * previews (go-to-k/cdkd#7963, #7089). It names no remedy (go-to-k/cdkd#8154):
+ * the refusal below it names the one that applies, and that is
+ * `--force-stateful-recreation` alone only in its plain arm. With a declared
+ * name the replacement would reuse (#8122) or a name CloudFormation was
+ * measured keeping (#7126), the flag alone cannot replace the resource, and a
+ * protected resource needs its protection removed first (#2610). A line
+ * saying the flag lifts the refusal contradicted those arms.
+ */
+export const STATEFUL_REFUSAL_LEAD_IN =
+  'cdkd deploy refuses this stateful replacement at its plan, before any change; ' +
+  'the refusal says what lifts it:';
 
 /**
  * The deploy refusals `cdkd diff` reports as WARNINGS: the #2790 row
@@ -486,7 +577,7 @@ export async function deployRefusalWarnings(
   );
   // go-to-k/cdkd#7963: the deploy's plan-time stateful refusal. A warning, as
   // for a `--replace-resource` target: `cdkd diff` takes no
-  // `--force-stateful-recreation`, which lifts it.
+  // `--force-stateful-recreation`, which lifts its plain arm.
   for (const refusal of findStatefulTemplateReplacementRefusals({
     changes,
     state: { resources: stateResources },
@@ -496,9 +587,7 @@ export async function deployRefusalWarnings(
     replace: false,
     ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
   })) {
-    reasons.push(
-      `cdkd deploy refuses this plan unless --force-stateful-recreation is passed:\n${refusal}`
-    );
+    reasons.push(`${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
   }
   if (options.ccRouteUnavailableReason !== undefined) {
     reasons.push(

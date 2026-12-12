@@ -455,8 +455,9 @@ describe('cdkd diff - the plan-time stateful refusal as a warning (go-to-k/cdkd#
     const reasons = await deployRefusalWarnings(new Map([['R', change]]), resources, options);
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toContain(
-      'cdkd deploy refuses this plan unless --force-stateful-recreation is passed:'
+      'cdkd deploy refuses this stateful replacement at its plan, before any change; the refusal says what lifts it:'
     );
+    expect(reasons[0]).toContain('Re-run with --force-stateful-recreation');
     expect(reasons[0]).toContain('R (AWS::DynamoDB::Table) requires replacement');
   });
 
