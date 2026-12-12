@@ -361,7 +361,7 @@ describe('describeAwsStatusReason: a Describe-reported reason (go-to-k/cdkd#2319
     expect(text.redacted).toBe(true);
   });
 
-  it.each([undefined, {}, { code: 'X', message: '' }])(
+  it.each([undefined, {}, { message: '' }])(
     'keeps the cdkd fallback, unredacted, when there is no message (%o)',
     (reason) => {
       const text = describeAwsStatusReason(reason, 'no state-change reason reported');

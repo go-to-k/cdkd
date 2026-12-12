@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { describeTypeWithThrottleRetry, hasNoRegistrySchema } from './describe-type.js';
 
 /**
  * go-to-k/cdkd#7799, go-to-k/cdkd#8033: an update refused over a member the
@@ -22,9 +23,11 @@ import { displayIdent } from '../utils/display-safe.js';
  *   update's asynchronous `FAILED` status message (or a synchronous
  *   `ValidationException`), its path in the API's camelCase member names.
  *
- * `CC_READ_BACK_EMPTY_KEYS` (`cc-read-back-empty-keys.ts`) avoids the refused
- * round trip for a MEASURED type; this decides the same `remove` per refusal,
- * so a type nobody measured is not left failing every update. It re-sends
+ * `withUndeclaredEmptyMembersRemoved` (below, go-to-k/cdkd#8078) avoids the
+ * refused round trip for an undeclared empty list or string of ANY type, and
+ * `CC_READ_BACK_EMPTY_KEYS` (`cc-read-back-empty-keys.ts`) for a measured
+ * empty map; this decides the same `remove` per refusal for what those leave
+ * (a failed pre-send read, an empty map nobody measured). It re-sends
  * nothing declared (not go-to-k/cdkd#6684's general rule): the remove touches
  * only a member the request held empty and the desired bag does not set.
  */
@@ -445,11 +448,215 @@ export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
   );
 }
 
+/** An empty list or string: what a read model spells for "not set". */
+function isUndeclarableEmpty(value: unknown): boolean {
+  return value === '' || (Array.isArray(value) && value.length === 0);
+}
+
 /**
- * Run `send` (the update, through its wait when the caller passes one); on an
- * empty-value refusal {@link emptyMemberRetryPatch} accepts, re-send ONCE with
- * the member removed. `readLiveModel` is called only after such a refusal, so
- * an update that succeeds (or fails any other way) makes no extra call. Every
+ * The value at `tokens` in `root`, through object members AND array indices;
+ * `undefined` when the path does not exist, `null` when an ancestor is a
+ * scalar (something is declared there, just not this shape).
+ */
+function valueAtIndexed(root: unknown, tokens: readonly string[]): unknown {
+  let node = root;
+  for (const token of tokens) {
+    if (node === undefined) return undefined;
+    if (Array.isArray(node)) {
+      node = /^\d+$/.test(token) ? node[Number(token)] : undefined;
+    } else if (isPlainObject(node)) {
+      node = Object.hasOwn(node, token) ? node[token] : undefined;
+    } else {
+      return null;
+    }
+  }
+  return node;
+}
+
+/** A schema path (`*` = any array index) and a model path, one a prefix of the other. */
+function schemaPathOverlaps(schema: readonly string[], at: readonly string[]): boolean {
+  const n = Math.min(schema.length, at.length);
+  for (let i = 0; i < n; i++) {
+    const s = schema[i]!;
+    if (s !== at[i] && !(s === '*' && /^\d+$/.test(at[i]!))) return false;
+  }
+  return true;
+}
+
+/** Whether the type's schema lets {@link withUndeclaredEmptyMembersRemoved} remove the member at a path. */
+export type RemovableMember = (tokens: readonly string[]) => boolean;
+
+/**
+ * go-to-k/cdkd#8078: {@link RemovableMember} over a registry schema. A member
+ * is removable only when the schema NAMES it as an optional list or string:
+ *
+ * - every step resolves through `properties` (and `$ref` / `items`): a member
+ *   of a MAP (`patternProperties` / `additionalProperties`) is a user's entry,
+ *   never "not set" (`DefaultArguments: { "--flag": "" }`), and a path the
+ *   schema does not spell (a combinator, an unknown key) is left alone;
+ * - its parent does not list it as `required` (a tag's `Value: ""`);
+ * - its schema type is `array` or `string`;
+ * - it is not at, above or below a `createOnlyProperties` /
+ *   `readOnlyProperties` pointer (`*` for any index): Cloud Control refuses a
+ *   patch removing one ("createOnlyProperties
+ *   [/properties/ClusteringKeyColumns] cannot be updated", a Keyspaces
+ *   table's read-back `[]`, measured).
+ */
+export function removableMembersOf(schema: unknown): RemovableMember {
+  const root = isPlainObject(schema) ? schema : {};
+  const definitions = isPlainObject(root['definitions']) ? root['definitions'] : {};
+  const pointers = (key: string): string[][] =>
+    (Array.isArray(root[key]) ? (root[key] as unknown[]) : [])
+      .filter((p): p is string => typeof p === 'string' && p.startsWith('/properties/'))
+      .map((p) => parsePointer(p.slice('/properties'.length))!);
+  const guarded = [...pointers('createOnlyProperties'), ...pointers('readOnlyProperties')];
+  const resolve = (node: unknown): unknown => {
+    for (let hops = 0; hops < 32 && isPlainObject(node); hops++) {
+      const ref = node['$ref'];
+      if (typeof ref !== 'string' || !ref.startsWith('#/definitions/')) return node;
+      node = definitions[ref.slice('#/definitions/'.length)];
+    }
+    return node;
+  };
+  const isType = (node: unknown, type: string): boolean =>
+    isPlainObject(node) &&
+    (node['type'] === type || (Array.isArray(node['type']) && node['type'].includes(type)));
+  return (tokens) => {
+    if (tokens.length === 0 || guarded.some((p) => schemaPathOverlaps(p, tokens))) return false;
+    let node: unknown = { properties: root['properties'], required: root['required'] };
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]!;
+      if (!isPlainObject(node)) return false;
+      if (/^\d+$/.test(token) && isType(node, 'array')) {
+        if (i === tokens.length - 1) return false; // an element, never a member
+        node = resolve(node['items']);
+        continue;
+      }
+      const properties = node['properties'];
+      if (!isPlainObject(properties) || !Object.hasOwn(properties, token)) return false;
+      if (i === tokens.length - 1) {
+        const required = Array.isArray(node['required']) && node['required'].includes(token);
+        const leaf = resolve(properties[token]);
+        return !required && (isType(leaf, 'array') || isType(leaf, 'string'));
+      }
+      node = resolve(properties[token]);
+    }
+    return false;
+  };
+}
+
+const removableCache = new Map<string, Promise<RemovableMember | undefined>>();
+
+/** Test-only: forget the cached schemas. */
+export function clearRemovableMembersCache(): void {
+  removableCache.clear();
+}
+
+/**
+ * {@link removableMembersOf} over `resourceType`'s registry schema
+ * (`DescribeType`, throttles retried), cached per type once it succeeds.
+ * `undefined` when the schema cannot be read: the caller removes nothing.
+ */
+export function schemaRemovableMembers(resourceType: string): Promise<RemovableMember | undefined> {
+  if (hasNoRegistrySchema(resourceType)) return Promise.resolve(undefined);
+  const cached = removableCache.get(resourceType);
+  if (cached !== undefined) return cached;
+  const lookup = Promise.resolve()
+    .then(() => describeTypeWithThrottleRetry(resourceType))
+    .then((response) => {
+      const schema: unknown = response?.Schema;
+      return typeof schema === 'string'
+        ? removableMembersOf(JSON.parse(schema) as unknown)
+        : undefined;
+    })
+    .catch(() => undefined);
+  // Only a schema that was read is kept: a failed lookup is retried next time.
+  removableCache.set(resourceType, lookup);
+  void lookup.then((found) => {
+    if (found === undefined) removableCache.delete(resourceType);
+  });
+  return lookup;
+}
+
+/**
+ * go-to-k/cdkd#8078 (the #6569 / #6676 / #7798 / #8033 class): the request
+ * Cloud Control builds is `patch` applied on top of its read model, and a read
+ * model may spell a member the template never declared as `[]` or `""`, at
+ * any depth (a V2 CodePipeline's `Triggers[].GitConfiguration.PullRequest`
+ * and `Push[].Branches.Excludes`). The service then refuses an update that
+ * never mentioned the member. This returns `patch` plus a `remove` for every
+ * such member, for every resource type, decided from PROVENANCE:
+ *
+ * - The member's value in the request model (`patch` applied to `liveModel`)
+ *   is an empty list or an empty string. An empty map is NOT touched: its
+ *   presence can switch a feature on, so it stays with the measured table
+ *   (`cc-read-back-empty-keys.ts`) and the refusal retry.
+ * - It is an OBJECT member (an array element is a value, never "not set", and
+ *   removing one would shift its siblings' indices).
+ * - No op of `patch` reaches it or lies below it: a value an op writes came
+ *   from the desired bag, so it is declared, and it is sent as written.
+ * - `removable` (the type's schema, {@link removableMembersOf}) names it an
+ *   optional list or string member, not a map entry, a required member, or a
+ *   create-only / read-only path.
+ * - `desired` does not declare it. When `desiredIsReadBack` (a `drift
+ *   --revert` bag is the AWS read-back, which carries every member), the same
+ *   empty value there counts as undeclared too; on a deploy a declared `""` /
+ *   `[]` is the template's and is sent, as CloudFormation sends it. A
+ *   non-empty declared value is go-to-k/cdkd#8062's case and is left for the
+ *   refusal to name. Array members are matched by index.
+ *
+ * CloudFormation sends a handler the template alone, so a member no template
+ * declares is never in its request; removing an empty one moves the request
+ * toward that and drops no content AWS holds. A failed parse of the request
+ * (`appliedModel`) returns `patch` unchanged.
+ */
+export function withUndeclaredEmptyMembersRemoved(
+  patch: readonly JsonPatchOp[],
+  desired: Record<string, unknown>,
+  liveModel: Record<string, unknown> | undefined,
+  removable: RemovableMember,
+  desiredIsReadBack = false
+): JsonPatchOp[] {
+  if (liveModel === undefined || patch.length === 0) return [...patch];
+  const sent = appliedModel(liveModel, patch);
+  if (sent === undefined) return [...patch];
+  // appliedModel parsed every op's path, so each parses here too.
+  const opPaths = patch.map((op) => parsePointer(op.path)!);
+  const removals: JsonPatchOp[] = [];
+  const walk = (node: unknown, tokens: readonly string[]): void => {
+    if (Array.isArray(node)) {
+      node.forEach((element, index) => walk(element, [...tokens, String(index)]));
+      return;
+    }
+    if (!isPlainObject(node)) return;
+    for (const [key, child] of Object.entries(node)) {
+      const at = [...tokens, key];
+      if (opPaths.some((op) => isPrefix(op, at))) continue;
+      if (isUndeclarableEmpty(child)) {
+        if (opPaths.some((op) => isPrefix(at, op))) continue;
+        if (!removable(at)) continue;
+        const declared = valueAtIndexed(desired, at);
+        if (declared === undefined || (desiredIsReadBack && isDeepStrictEqual(declared, child))) {
+          removals.push({ op: 'remove', path: toPointer(at) });
+        }
+        continue;
+      }
+      walk(child, at);
+    }
+  };
+  walk(sent, []);
+  return [...patch, ...removals];
+}
+
+/**
+ * Run `send` (the update, through its wait when the caller passes one).
+ * BEFORE the first send, `readLiveModel` is read and the patch takes
+ * {@link withUndeclaredEmptyMembersRemoved}'s removals (go-to-k/cdkd#8078), so
+ * every Cloud Control update and protection flip is built without the
+ * undeclared empty members the read model holds; a failed read (`undefined`)
+ * sends the patch as given. On an empty-value refusal
+ * {@link emptyMemberRetryPatch} accepts, re-send ONCE with the member removed;
+ * the caller's `readLiveModel` reads afresh after a send. Every
  * other error, a failed read, and the retry's own refusal propagate as thrown;
  * a refusal declined because the template declares the member non-empty
  * (go-to-k/cdkd#8062) propagates with {@link declaredEmptyReadBackCause}
@@ -469,12 +676,52 @@ export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
 export async function sendWithEmptyKeyRetry<T>(args: {
   patch: readonly JsonPatchOp[];
   desired: Record<string, unknown>;
+  /** The type whose schema decides what is removable; without it (or `removable`) nothing is. */
+  resourceType?: string;
+  /** Overrides {@link schemaRemovableMembers} (tests). */
+  removable?: () => Promise<RemovableMember | undefined>;
+  /** `desired` is the AWS read-back (`drift --revert`), not a template. */
+  desiredIsReadBack?: boolean;
   send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readLiveModel: () => Promise<Record<string, unknown> | undefined>;
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
 }): Promise<T> {
+  let preRead: Record<string, unknown> | undefined;
   try {
-    return await args.send(args.patch);
+    preRead = await args.readLiveModel();
+  } catch {
+    preRead = undefined;
+  }
+  let patch = [...args.patch];
+  // The schema is looked up only when something could be removed. Without a
+  // type, or without its schema, nothing is.
+  if (
+    withUndeclaredEmptyMembersRemoved(
+      patch,
+      args.desired,
+      preRead,
+      () => true,
+      args.desiredIsReadBack
+    ).length > patch.length
+  ) {
+    const lookup =
+      args.removable ??
+      (args.resourceType === undefined
+        ? undefined
+        : () => schemaRemovableMembers(args.resourceType!));
+    const removable = lookup === undefined ? undefined : await lookup();
+    if (removable !== undefined) {
+      patch = withUndeclaredEmptyMembersRemoved(
+        args.patch,
+        args.desired,
+        preRead,
+        removable,
+        args.desiredIsReadBack
+      );
+    }
+  }
+  try {
+    return await args.send(patch);
   } catch (error) {
     const refusals = parseEmptyMemberRefusals(error);
     if (refusals === undefined) throw error;
@@ -484,7 +731,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     } catch {
       throw error;
     }
-    const decision = decideEmptyMemberRetry(args.patch, args.desired, liveModel, refusals);
+    const decision = decideEmptyMemberRetry(patch, args.desired, liveModel, refusals);
     if (decision === undefined) throw error;
     if ('declaredEmpty' in decision) {
       // AWS's text stays first and whole; the same error object keeps its

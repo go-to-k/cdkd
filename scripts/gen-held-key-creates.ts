@@ -30,12 +30,12 @@
  *                  `cfn-refuses` entry whose create-side refusal does not
  *                  hold: neither the row's `name-refusal` nor a `guard`
  *                  marker its file contains (go-to-k/cdkd#7433);
- *   - slot       — a Cloud Control type of the parent-slot population (a
- *                  composite primary identifier, an `Association(s)` /
- *                  `Attachment` name, no SDK provider) with no
+ *   - slot       — a Cloud Control type of the parent-slot population (no SDK
+ *                  provider, and a composite primary identifier or a create
+ *                  handler sending no create-family verb) with no
  *                  `CLOUD_CONTROL_SLOTS` row, a row naming no such type, or an
  *                  `overwrites-slot` row whose type `PARENT_SLOT_TYPES` lacks
- *                  (and the reverse) (go-to-k/cdkd#8076);
+ *                  (and the reverse) (go-to-k/cdkd#8076, #8105);
  *   - stale file — `docs/_generated/held-key-creates.{json,md}` is not what
  *                  this script writes.
  *
@@ -54,8 +54,9 @@ import { escapeCell } from './markdown-table.ts';
 import {
   CLOUD_CONTROL_MEASURED,
   CLOUD_CONTROL_SLOTS,
+  CREATE_FAMILY_VERBS,
+  SERVICE_NAMESPACES,
   FOREIGN_HOLDER,
-  PARENT_SLOT_NAME,
   type ParentSlotVerdict,
   HELD_KEY_CREATES,
   type ForeignHolderRow,
@@ -72,6 +73,7 @@ export const OUT_MD = resolve(repoRoot, 'docs/_generated/held-key-creates.md');
 export const REGISTER_FILE = 'src/provisioning/register-providers.ts';
 export const NAME_ADOPTING_FILE = 'src/deployment/replacement-name-holder/deploy-name.ts';
 export const PRIMARY_IDENTIFIERS_FILE = 'tests/fixtures/cfn-primary-identifiers.json';
+export const CREATE_VERBS_FILE = 'tests/fixtures/cfn-create-handler-verbs.json';
 export const PARENT_SLOT_FILE = 'src/provisioning/cloud-control/parent-slot.ts';
 /** What a `holder-check` file must call. */
 export const HOLDER_HELPERS = [
@@ -109,17 +111,56 @@ export function parentSlotTypes(source: string): Set<string> {
   return new Set([...m[1]!.matchAll(/['"](AWS::[A-Za-z0-9:]+)['"]\s*:/g)].map((x) => x[1]!));
 }
 
-/** go-to-k/cdkd#8076: the Cloud Control types `CLOUD_CONTROL_SLOTS` must classify. */
-export function parentSlotPopulation(primaryIdentifiersJson: string, registered: readonly string[]): string[] {
+const alnum = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Whether a create-handler action's IAM namespace is the type's own service: the same letters
+ * (`wafv2` / `WAFv2`) or a `SERVICE_NAMESPACES` entry (`cognito-idp` / `Cognito`,
+ * `elasticloadbalancing` / `ElasticLoadBalancingV2`).
+ */
+export function isOwnNamespace(type: string, namespace: string): boolean {
+  const service = type.split('::')[1] ?? '';
+  if (SERVICE_NAMESPACES[service]?.includes(namespace) === true) return true;
+  // The same letters only: a prefix, dashed or not, reads a sibling service as the type's own
+  // (`s3tables:CreateTableBucket` beside `s3:PutStorageLens...`, `ssm-sap` beside `ssm`).
+  return alnum(service) !== '' && alnum(namespace) === alnum(service);
+}
+
+/**
+ * go-to-k/cdkd#8076, #8105: the Cloud Control types `CLOUD_CONTROL_SLOTS` must classify — every
+ * type with no SDK provider whose primary identifier is composite, or whose create handler sends
+ * no create-family verb of its OWN service (`iam:CreateServiceLinkedRole` beside `wafv2:Put*`
+ * makes nothing of WAF's). A type the capture lacks, or whose actions name no namespace of its
+ * service, is taken: fail closed.
+ */
+export function parentSlotPopulation(
+  primaryIdentifiersJson: string,
+  createVerbsJson: string,
+  registered: readonly string[]
+): string[] {
   const parsed = JSON.parse(primaryIdentifiersJson) as { primaryIdentifiers?: Record<string, unknown> };
   const ids = parsed.primaryIdentifiers;
   if (ids === undefined || Object.keys(ids).length === 0) {
     throw new Error(`${PRIMARY_IDENTIFIERS_FILE} lists no primaryIdentifiers`);
   }
+  const verbs = (JSON.parse(createVerbsJson) as { createVerbs?: Record<string, unknown> }).createVerbs;
+  if (verbs === undefined || Object.keys(verbs).length === 0) {
+    throw new Error(`${CREATE_VERBS_FILE} lists no createVerbs`);
+  }
   const sdk = new Set(registered);
+  const writesExisting = (type: string): boolean => {
+    const v = verbs[type];
+    if (!Array.isArray(v)) return true;
+    const own = v
+      .filter((e): e is string => typeof e === 'string' && e.includes(':'))
+      .filter((e) => isOwnNamespace(type, e.slice(0, e.indexOf(':'))))
+      .map((e) => e.slice(e.indexOf(':') + 1));
+    // No action of its own service (`own` empty) is taken too: `some` of nothing is false.
+    return !own.some((verb) => CREATE_FAMILY_VERBS.has(verb));
+  };
   return Object.entries(ids)
-    .filter(([type, id]) => Array.isArray(id) && id.length >= 2 && !sdk.has(type))
-    .filter(([type]) => PARENT_SLOT_NAME.test(type.split('::')[2] ?? ''))
+    .filter(([type]) => !sdk.has(type))
+    .filter(([type, id]) => (Array.isArray(id) && id.length >= 2) || writesExisting(type))
     .map(([type]) => type)
     .sort();
 }
@@ -133,7 +174,10 @@ function slotProblems(
   for (const type of population) {
     if (slots[type] === undefined) out.push(`${type}: no CLOUD_CONTROL_SLOTS row (what its create does on a parent another record holds a value in)`);
   }
-  for (const [type, [verdict]] of Object.entries(slots).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [type, [verdict, evidence]] of Object.entries(slots).sort(([a], [b]) => a.localeCompare(b))) {
+    if (verdict === 'displaces' && !evidence.includes('(measured')) {
+      out.push(`${type}: a displaces row rests on a measurement (that the old identifier reads as NotFound), and names none`);
+    }
     if (!population.includes(type)) out.push(`${type}: a CLOUD_CONTROL_SLOTS row naming no type of the population`);
     if (verdict === 'overwrites-slot' && !guarded.has(type)) {
       out.push(`${type}: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`);
@@ -236,7 +280,7 @@ export function analyze(
     brokenGuards: [],
     outside: outsideProblems(rows, foreign, host),
     slots: slotProblems(
-      parentSlotPopulation(host(PRIMARY_IDENTIFIERS_FILE), registered),
+      parentSlotPopulation(host(PRIMARY_IDENTIFIERS_FILE), host(CREATE_VERBS_FILE), registered),
       slots,
       parentSlotTypes(host(PARENT_SLOT_FILE))
     ),
@@ -365,10 +409,12 @@ export function renderMarkdown(report: Report): string {
     '## Cloud Control parent slots',
     '',
     'What a Cloud Control create does on a parent another record of the stack holds a value in',
-    '(go-to-k/cdkd#8076), for every type with no SDK provider whose primary identifier is composite',
-    'and whose name ends in `Association(s)` or `Attachment`. An `overwrites-slot` type replaces the',
+    '(go-to-k/cdkd#8076, #8105), for every type with no SDK provider whose primary identifier is',
+    'composite or whose create handler sends no create-family action (it Puts, Sets, Associates, ...',
+    'on something that exists). An `overwrites-slot` type replaces the',
     "parent's one value under a new identifier: cdkd reads the slot before its delete and in a",
-    "rollback's survivor probe (`src/provisioning/cloud-control/parent-slot.ts`).",
+    "rollback's survivor probe (`src/provisioning/cloud-control/parent-slot.ts`). An SDK provider",
+    "type is classified in the first table, where `upserts-other-id` is the same shape.",
     '',
     '| Type | On an occupied parent | Evidence |',
     '| --- | --- | --- |'

@@ -15,6 +15,11 @@ function scopeHasStackInstanceId(): boolean {
   return stackScopeStore.getStore()?.stackInstanceId !== undefined;
 }
 
+/** `name` with each `-` turned into the rule's `separator`, if it has one. */
+function withSeparator(rule: GeneratedNameRule, name: string): string {
+  return rule.separator === undefined ? name : name.replaceAll('-', rule.separator);
+}
+
 /** `rule`'s name for `logicalId`, or `undefined` when a zone suffix has no zone id. */
 function deriveRuleName(
   rule: GeneratedNameRule,
@@ -34,7 +39,7 @@ function deriveRuleName(
   const reserved = (rule.reservedLength?.(input.properties ?? {}) ?? 0) + suffix.length;
   const options =
     reserved > 0 ? { ...rule.options, maxLength: rule.options.maxLength - reserved } : rule.options;
-  const name = `${rule.prefix ?? ''}${generateResourceName(logicalId, options)}${suffix}`;
+  const name = `${rule.prefix ?? ''}${withSeparator(rule, generateResourceName(logicalId, options))}${suffix}`;
   const prefixes =
     rule.refusedPrefix === undefined
       ? []
@@ -161,7 +166,7 @@ export function applyDefaultNameForFallback(
   const legacy = scopeHasStackInstanceId() ? undefined : rule.legacy?.cloudControl;
   if (legacy === 'none') return properties;
   if (legacy !== undefined) {
-    generatedName = generateResourceName(logicalId, legacy);
+    generatedName = withSeparator(rule, generateResourceName(logicalId, legacy));
   } else {
     const zoneId = rule.zoneSuffix === true ? directoryBucketZoneId(properties) : undefined;
     generatedName = deriveRuleName(rule, logicalId, {

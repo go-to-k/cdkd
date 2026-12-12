@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-10",
+  "generatedAt": "2026-12-11",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -1078,6 +1078,7 @@
     "AWS::Lambda::EventInvokeConfig": ["FunctionName","Qualifier"],
     "AWS::Lambda::EventSourceMapping": ["Id"],
     "AWS::Lambda::Function": ["FunctionName"],
+    "AWS::Lambda::Layer": ["Arn"],
     "AWS::Lambda::LayerVersion": ["LayerVersionArn"],
     "AWS::Lambda::LayerVersionPermission": ["Id"],
     "AWS::Lambda::MicrovmImage": ["ImageArn"],
@@ -1863,5 +1864,5 @@
     "AWS::XRay::SamplingRule": ["RuleARN"],
     "AWS::XRay::TransactionSearchConfig": ["AccountId"]
   },
-  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter","AWS::Lambda::Layer"]
+  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter"]
 }

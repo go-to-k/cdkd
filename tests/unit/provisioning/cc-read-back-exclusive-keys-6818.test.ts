@@ -169,7 +169,8 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6818, go-to-k/cdkd#68
     ]);
   });
 
-  it('pays no GetResource on an alias update that leaves DeploymentPreference alone', async () => {
+  // go-to-k/cdkd#8078: the one read is the pre-send undeclared-empty pass.
+  it('pays only the pre-send GetResource on an alias update that leaves DeploymentPreference alone', async () => {
     live = ALIAS_LIVE;
     await new CloudControlProvider()
       .update(
@@ -181,7 +182,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6818, go-to-k/cdkd#68
       )
       .catch(() => undefined);
 
-    expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(0);
+    expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(1);
     expect(sentPatch).toEqual([{ op: 'add', path: '/Description', value: 'new' }]);
   });
 

@@ -346,6 +346,142 @@
       "nameProperty": "Budget.BudgetName",
       "apiMaxLength": 100,
       "apiSource": "CreateBudget Budget.BudgetName"
+    },
+    "AWS::Backup::Framework": {
+      "nameProperty": "FrameworkName",
+      "schemaMaxLength": 256,
+      "schemaPattern": "[a-zA-Z][_a-zA-Z0-9]*",
+      "apiMaxLength": 256,
+      "apiSource": "CreateFramework FrameworkName: 1-256, letter first, [a-zA-Z0-9_] (go-to-k/cdkd#8086)"
+    },
+    "AWS::Backup::ReportPlan": {
+      "nameProperty": "ReportPlanName",
+      "schemaMaxLength": 256,
+      "schemaPattern": "[a-zA-Z][_a-zA-Z0-9]*",
+      "apiMaxLength": 256,
+      "apiSource": "CreateReportPlan ReportPlanName: 1-256, letter first, [a-zA-Z0-9_] (go-to-k/cdkd#8086)"
+    },
+    "AWS::DAX::Cluster": {
+      "nameProperty": "ClusterName",
+      "schemaMaxLength": 20,
+      "apiMaxLength": 20,
+      "apiSource": "CreateCluster ClusterName: 1-20 (go-to-k/cdkd#8086)"
+    },
+    "AWS::DAX::ParameterGroup": {
+      "nameProperty": "ParameterGroupName",
+      "apiMaxLength": 255,
+      "apiSource": "measured: 255 accepted, 256 refused (2026-12-12) (go-to-k/cdkd#8086)"
+    },
+    "AWS::DAX::SubnetGroup": {
+      "nameProperty": "SubnetGroupName",
+      "apiMaxLength": 255,
+      "apiSource": "measured: 255 accepted, 256 refused (2026-12-12) (go-to-k/cdkd#8086)"
+    },
+    "AWS::DMS::Endpoint": {
+      "nameProperty": "EndpointIdentifier",
+      "apiMaxLength": 255,
+      "apiSource": "measured: 255 accepted, 256 refused (2026-12-12) (go-to-k/cdkd#8086)"
+    },
+    "AWS::DMS::EventSubscription": {
+      "nameProperty": "SubscriptionName",
+      "apiMaxLength": 255,
+      "apiSource": "measured: 255 accepted, 256 refused (2026-12-12) (go-to-k/cdkd#8086)"
+    },
+    "AWS::DMS::ReplicationInstance": {
+      "nameProperty": "ReplicationInstanceIdentifier",
+      "apiMaxLength": 63,
+      "apiSource": "CreateReplicationInstance: 1-63 (go-to-k/cdkd#8086)"
+    },
+    "AWS::DMS::ReplicationSubnetGroup": {
+      "nameProperty": "ReplicationSubnetGroupIdentifier",
+      "apiMaxLength": 255,
+      "apiSource": "CreateReplicationSubnetGroup: at most 255 (go-to-k/cdkd#8086)"
+    },
+    "AWS::DMS::ReplicationTask": {
+      "nameProperty": "ReplicationTaskIdentifier",
+      "schemaPattern": "^[a-zA-Z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*$",
+      "apiMaxLength": 255,
+      "apiSource": "CreateReplicationTask: 1-255 (go-to-k/cdkd#8086)"
+    },
+    "AWS::DocDB::DBClusterParameterGroup": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 255,
+      "schemaPattern": "[a-zA-Z0-9-]*",
+      "apiMaxLength": 255,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::DocDB::EventSubscription": {
+      "nameProperty": "SubscriptionName",
+      "schemaMaxLength": 255,
+      "apiMaxLength": 255,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::ElastiCache::ReplicationGroup": {
+      "nameProperty": "ReplicationGroupId",
+      "apiMaxLength": 40,
+      "apiSource": "CreateReplicationGroup ReplicationGroupId: 1-40 (go-to-k/cdkd#8086)"
+    },
+    "AWS::Elasticsearch::Domain": {
+      "nameProperty": "DomainName",
+      "apiMaxLength": 28,
+      "apiSource": "CreateElasticsearchDomain DomainName: 3-28 (go-to-k/cdkd#8086)"
+    },
+    "AWS::OpenSearchService::Domain": {
+      "nameProperty": "DomainName",
+      "apiMaxLength": 28,
+      "apiSource": "CreateDomain DomainName: 3-28 (go-to-k/cdkd#8086)"
+    },
+    "AWS::NeptuneGraph::Graph": {
+      "nameProperty": "GraphName",
+      "schemaMaxLength": 63,
+      "schemaPattern": "^[a-zA-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$",
+      "apiMaxLength": 63,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::ObservabilityAdmin::TelemetryPipelines": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 28,
+      "schemaPattern": "[a-z][a-z0-9\\-]+",
+      "apiMaxLength": 28,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::OpenSearchServerless::SecurityConfig": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 32,
+      "schemaPattern": "^[a-z][a-z0-9-]{2,31}$",
+      "apiMaxLength": 32,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::RDS::DBShardGroup": {
+      "nameProperty": "DBShardGroupIdentifier",
+      "schemaMaxLength": 63,
+      "apiMaxLength": 63,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::Redshift::Cluster": {
+      "nameProperty": "ClusterIdentifier",
+      "schemaMaxLength": 63,
+      "apiMaxLength": 63,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::Timestream::InfluxDBCluster": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 40,
+      "schemaPattern": "^[a-zA-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$",
+      "apiMaxLength": 40,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::Timestream::InfluxDBInstance": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 40,
+      "schemaPattern": "^[a-zA-Z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*$",
+      "apiMaxLength": 40,
+      "apiSource": "schema maxLength (go-to-k/cdkd#8086)"
+    },
+    "AWS::DMS::Certificate": {
+      "nameProperty": "CertificateIdentifier",
+      "apiMaxLength": 255,
+      "apiSource": "ImportCertificate CertificateIdentifier: DMS identifier rule, at most 255 (go-to-k/cdkd#8086)"
     }
   }
 }

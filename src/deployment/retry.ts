@@ -14,6 +14,7 @@ import {
   hasReplayMayCollide,
   isAmbiguousOutcomeError,
   isIamPropagationError,
+  isFreshRoleRefusalError,
   isResourcePolicyPrincipalError,
   markReplayMayCollide,
   isNameCooldownError,
@@ -35,6 +36,13 @@ import {
 } from '../provisioning/auxiliary-failure.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { isAmbiguousSocketError } from './retryable-errors/transient.js';
+import {
+  FRESH_PRINCIPAL_OPAQUE_INITIAL_DELAY_MS,
+  FRESH_PRINCIPAL_OPAQUE_MAX_DELAY_MS,
+  FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES,
+  FRESH_PRINCIPAL_OPAQUE_WINDOW_MS,
+  isOpaqueHandlerFailure,
+} from './retryable-errors/fresh-principal-provenance.js';
 
 export interface RetryLogger {
   debug(message: string): void;
@@ -251,6 +259,17 @@ export interface WithRetryOptions {
    * not made twice. Not a schedule knob, so it keeps the default schedule.
    */
   replayAmbiguousSocketError?: boolean;
+  /**
+   * go-to-k/cdkd#8106: when (epoch ms) this deploy last wrote an IAM principal
+   * the wrapped create / update references. Set only by the deploy engine.
+   * A Cloud Control handler failure whose text explains nothing
+   * (`isOpaqueHandlerFailure`) is then retried while that principal is younger
+   * than `FRESH_PRINCIPAL_OPAQUE_WINDOW_MS`, at most
+   * `FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES` times. Not a schedule knob.
+   */
+  freshPrincipalWrittenAtMs?: number;
+  /** Clock override for the fresh-principal window (tests). */
+  now?: () => number;
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
@@ -372,6 +391,11 @@ export async function withRetry<T>(
   // go-to-k/cdkd#7141: retries spent replaying an ambiguous socket error on an
   // idempotent create, so a give-up after them says cdkd retried. Reporting only.
   let socketReplayRetries = 0;
+  // go-to-k/cdkd#8106: opaque handler failures retried because the write
+  // references a principal this deploy wrote seconds ago, and their backoff.
+  let freshPrincipalRetries = 0;
+  let freshPrincipalSleptMs = 0;
+  const now = opts.now ?? Date.now;
   // Issue #3972: latches once an attempt failed with an AUXILIARY-marked error
   // (`markAuxiliaryFailure`) and never clears. That attempt's main create had
   // SUCCEEDED, and a provider that does not retire what it materialized leaves
@@ -521,7 +545,9 @@ export async function withRetry<T>(
           ? opts.isRetryable(classifyText, error)
           : isRetryableTransientError(error, classifyText)) ||
         (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error));
-      const propagation = defaultSchedule && isIamPropagationError(classifyText);
+      const propagation =
+        defaultSchedule &&
+        (isIamPropagationError(classifyText) || isFreshRoleRefusalError(classifyText));
       if (propagation) {
         sawPropagation = true;
       }
@@ -533,8 +559,21 @@ export async function withRetry<T>(
       // lists share no substring, and if one is ever added the denser grid is
       // the safer of the two to apply.
       const nameCooldown = defaultSchedule && !propagation && isNameCooldownError(classifyText);
+      // go-to-k/cdkd#8106: decided on PROVENANCE, never on the text alone --
+      // the opaque sentence is shared by every failure of the handler. Only
+      // what no other classifier retries, and no retry starts once the
+      // principal is past the window, so a genuinely broken create against a
+      // fresh role fails within it.
+      const freshPrincipalOpaque =
+        !retryable &&
+        opts.freshPrincipalWrittenAtMs !== undefined &&
+        freshPrincipalRetries < FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES &&
+        now() - opts.freshPrincipalWrittenAtMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS &&
+        isOpaqueHandlerFailure(error);
+      // The opaque cap (6) sits inside the default 8, so the loop's own limit
+      // stays the one every other class reads.
       const attemptLimit = sawPropagation ? IAM_PROPAGATION_MAX_RETRIES : maxRetries;
-      if (!retryable || attempt >= attemptLimit) {
+      if ((!retryable && !freshPrincipalOpaque) || attempt >= attemptLimit) {
         // Issue #2018: a propagation sequence that gives up must SAY so, at
         // the default log level. Until this line the exhaustion was entirely
         // silent -- the user saw only the raw AWS sentence ("The role defined
@@ -556,7 +595,8 @@ export async function withRetry<T>(
           propagationRetries > 0 ||
           serverErrorRetries > 0 ||
           nameCooldownRetries > 0 ||
-          socketReplayRetries > 0
+          socketReplayRetries > 0 ||
+          freshPrincipalRetries > 0
         ) {
           // Whether the BUDGET ran out is a property of the loop's own exit
           // condition, NOT of the retry count. Keying it on
@@ -658,6 +698,13 @@ export async function withRetry<T>(
                 `${socketReplayRetries === 1 ? 'retry' : 'retries'} of an idempotent create`
             );
           }
+          if (freshPrincipalRetries > 0) {
+            spent.push(
+              `${freshPrincipalRetries} ${freshPrincipalRetries === 1 ? 'retry' : 'retries'} ` +
+                `over ${(freshPrincipalSleptMs / 1000).toFixed(2)}s of an unexplained handler ` +
+                `failure while an IAM principal it references was seconds old`
+            );
+          }
           const summary = (): string =>
             `${shownId}: gave up after ${spent.join(' and ')} - ${message}` +
             formatRetryClassificationSignals(error);
@@ -685,7 +732,12 @@ export async function withRetry<T>(
               NAME_COOLDOWN_INITIAL_DELAY_MS * Math.pow(2, attempt),
               NAME_COOLDOWN_MAX_DELAY_MS
             )
-          : Math.min(initialDelayMs * Math.pow(2, attempt), maxDelayMs);
+          : freshPrincipalOpaque
+            ? Math.min(
+                FRESH_PRINCIPAL_OPAQUE_INITIAL_DELAY_MS * Math.pow(2, freshPrincipalRetries),
+                FRESH_PRINCIPAL_OPAQUE_MAX_DELAY_MS
+              )
+            : Math.min(initialDelayMs * Math.pow(2, attempt), maxDelayMs);
       // Issue #2018: the cumulative figure is what makes a single line
       // answerable on its own ("how far into the 47.75s budget was this?").
       // Reading it off the attempt number instead requires the reader to know
@@ -741,6 +793,9 @@ export async function withRetry<T>(
       } else if (nameCooldown) {
         nameCooldownRetries++;
         nameCooldownSleptMs += delay;
+      } else if (freshPrincipalOpaque) {
+        freshPrincipalRetries++;
+        freshPrincipalSleptMs += delay;
       } else if (opts.isRetryable === undefined && isTransientServerError(error)) {
         // `opts.isRetryable === undefined` is load-bearing, not symmetry with
         // `defaultSchedule`. A caller with its OWN classifier is not using the

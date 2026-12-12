@@ -65,7 +65,11 @@ function baseBag(type: string, property: string): Record<string, unknown> {
 }
 
 /** Refused rows whose name ends in "key" but names no key material. */
-const NOT_KEY_MATERIAL = new Set(['AWS::ApiGatewayV2::RouteResponse RouteResponseKey']);
+const NOT_KEY_MATERIAL = new Set([
+  'AWS::ApiGatewayV2::RouteResponse RouteResponseKey',
+  // The S3 object key of a trust store's CA certificate bundle.
+  'AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3Key',
+]);
 
 function makeLogger() {
   const warn = vi.fn();

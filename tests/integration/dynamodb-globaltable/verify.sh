@@ -1658,61 +1658,64 @@ if [ "${FLIP_TABLE_WRITE}" != "6" ]; then
 fi
 echo "    billing flip with GSIs succeeded, dropped index gone, seed capacities applied, issue #1421 closed"
 
-echo "[verify] step 13f: cdkd deploy with unresolvable-capacity (issue #1511 — a DECLARED capacity that does not resolve must WARN, not silently deploy the 5/5 default)"
-# The provider derives a provisioned capacity through `toFiniteNumber`, so a
-# present-but-unparseable value (an unresolved intrinsic, `''`, an object)
-# yields `undefined` and the translation falls through to cdkd's 5 default —
-# a table the template explicitly sized deploys at 5, silently. The provider
-# now emits a diagnostic naming the member and the substituted default; this
-# step is what proves it against REAL AWS rather than against a mock.
+echo "[verify] step 13f: cdkd deploy with unresolvable-capacity (issue #1511 / #7897 — a DECLARED capacity that resolves to a non-integer string is REFUSED at create, as CloudFormation refuses it)"
+# Issue #1511 first made cdkd WARN and substitute its 5 default instead of
+# deploying the default silently. #7897 then made cdkd check every RESOLVED
+# value against the resource type's schema type, the check CloudFormation's
+# own schema validation runs: #7896 measured CFn refusing a non-integer string
+# on an integer property ("expected type: Integer, found: String";
+# `scripts/cfn-verdicts.ts` `schema-scalar-coerce`). So the table is now
+# refused before any AWS call, and the 5-default arm (throughput.ts) is only a
+# defensive fallback (issue #8133).
 #
 # The fixture table declares an unparseable READ capacity (`Fn::Join` over the
-# region pseudo-parameter -> `us-east-1-x`) and a VALID write capacity, so the
-# assertion is discriminating in both directions: read must land on cdkd's 5,
-# write on the template's 1.
+# region pseudo-parameter -> `<region>-x`) and a VALID write capacity. The
+# pre-#7897 code printed no such refusal and CREATED the table at read=5, so
+# every assertion below fails on the old behavior.
+# cdkd-generated table names carry no fixed logical-id spelling, so the AWS
+# half counts the stack's tables before and after the refused deploy.
+UNRESOLVABLE_TABLES_BEFORE="$(aws dynamodb list-tables --region "${REGION}" --query "length(TableNames[?starts_with(@, '${STACK}-')])" --output text </dev/null)"
 UNRESOLVABLE_LOG="$(mktemp)"
+set +e
 CDKD_TEST_UPDATE=ttl,tags,drop-gsi-ondemand-limits,drop-table-ondemand-limit,drop-table-ondemand-read-limit,gsi-billing-flip,unresolvable-capacity${OD_MODE_SUFFIX} \
-  ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose 2>&1 | tee "${UNRESOLVABLE_LOG}"
-
-# ONE line-coupled grep, not three independent ones: `did not resolve to a
-# number` is also emitted by the on-demand diagnostic and `ReadCapacityUnits`
-# appears throughout a --verbose log, so three separate greps can all pass on
-# sentences about other things. This ties the member, the block it lives in,
-# and the substitution together.
-if ! grep -q "Replicas\[local\].ReadProvisionedThroughputSettings.ReadCapacityUnits is declared but did not resolve to a number" "${UNRESOLVABLE_LOG}"; then
-  echo "FAIL: issue #1511 — no unresolved-capacity diagnostic naming the table-level read member" >&2
-  grep -i "did not resolve to a number" "${UNRESOLVABLE_LOG}" >&2 || echo "  (no such diagnostic at all)" >&2
+  ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${UNRESOLVABLE_LOG}" 2>&1
+UNRESOLVABLE_RC=$?
+set -e
+tail -30 "${UNRESOLVABLE_LOG}" | sed 's/^/  /' || true
+if [ "${UNRESOLVABLE_RC}" -eq 0 ]; then
+  rm -f "${UNRESOLVABLE_LOG}"
+  echo "FAIL: issue #8133 — the non-integer read capacity deployed (exit 0); CloudFormation refuses it" >&2
   exit 1
 fi
-if ! grep -q "capacity units instead" "${UNRESOLVABLE_LOG}"; then
-  echo "FAIL: issue #1511 — the diagnostic did not name the substituted default" >&2
+# ONE line-coupled check: the refused resource, the member path, the type
+# verdict and the CFn-parity clause on the same line, so a refusal of some
+# other resource or property cannot pass.
+if ! grep -F "#/Replicas[0].ReadProvisionedThroughputSettings.ReadCapacityUnits: expected type: Integer, found: String (CloudFormation refuses it too)" "${UNRESOLVABLE_LOG}" \
+    | grep -q "UnresolvableCapacityTable"; then
+  rm -f "${UNRESOLVABLE_LOG}"
+  echo "FAIL: issue #8133 — the deploy failed, but not with the schema-type refusal of UnresolvableCapacityTable Replicas[0] ReadCapacityUnits" >&2
   exit 1
 fi
 rm -f "${UNRESOLVABLE_LOG}"
 
-# Re-read state: this table is created by THIS deploy, so step 3's name lookup
-# ran before it existed.
+# Nothing was created: not in cdkd state, and no table of that logical id in AWS.
 UNRESOLVABLE_TABLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | python3 -c '
 import json, sys
 state = json.load(sys.stdin)
 for logical_id, resource in state.get("resources", {}).items():
-    if resource.get("resourceType") == "AWS::DynamoDB::GlobalTable" and logical_id.startswith("UnresolvableCapacityTable"):
-        print(resource["physicalId"])
-        break
+    if logical_id.startswith("UnresolvableCapacityTable"):
+        print(logical_id, resource.get("physicalId"))
 ')"
-if [ -z "${UNRESOLVABLE_TABLE}" ]; then
-  echo "FAIL: issue #1511 — no UnresolvableCapacityTable in cdkd state after the deploy" >&2
+if [ -n "${UNRESOLVABLE_TABLE}" ]; then
+  echo "FAIL: issue #8133 — the refused table is in cdkd state: ${UNRESOLVABLE_TABLE}" >&2
   exit 1
 fi
-UNRESOLVABLE_READ="$(aws dynamodb describe-table --table-name "${UNRESOLVABLE_TABLE}" --region "${REGION}" \
-  --query 'Table.ProvisionedThroughput.ReadCapacityUnits' --output text)"
-UNRESOLVABLE_WRITE="$(aws dynamodb describe-table --table-name "${UNRESOLVABLE_TABLE}" --region "${REGION}" \
-  --query 'Table.ProvisionedThroughput.WriteCapacityUnits' --output text)"
-if [ "${UNRESOLVABLE_READ}" != "5" ] || [ "${UNRESOLVABLE_WRITE}" != "1" ]; then
-  echo "FAIL: issue #1511 — expected read=5 (cdkd default) / write=1 (template), got read=${UNRESOLVABLE_READ} / write=${UNRESOLVABLE_WRITE}" >&2
+UNRESOLVABLE_TABLES_AFTER="$(aws dynamodb list-tables --region "${REGION}" --query "length(TableNames[?starts_with(@, '${STACK}-')])" --output text </dev/null)"
+if [ "${UNRESOLVABLE_TABLES_AFTER}" != "${UNRESOLVABLE_TABLES_BEFORE}" ]; then
+  echo "FAIL: issue #8133 — the refused deploy changed the stack's table count in AWS (${UNRESOLVABLE_TABLES_BEFORE} -> ${UNRESOLVABLE_TABLES_AFTER})" >&2
   exit 1
 fi
-echo "    unresolvable capacity warned and defaulted to 5 while the valid sibling kept 1, issue #1511 closed"
+echo "    non-integer read capacity refused at create (CloudFormation parity), nothing in state or AWS, issue #8133 closed"
 
 echo "[verify] step 13f2: stream-state-junk — refused on the template path (#3740); on a REVERT a SKIPPED StreamSpecification must record the PREVIOUS value (#1653)"
 # The warn-and-skip arm (issue #1551) leaves the live stream alone, so the
@@ -1724,7 +1727,7 @@ echo "[verify] step 13f2: stream-state-junk — refused on the template path (#3
 # reachable from a mocked client — the record has to be WRITTEN by a real
 # deploy and READ BACK by a real read-side run, which is what this step and
 # the next one do.
-STREAM_MODES="ttl,tags,drop-gsi-ondemand-limits,drop-table-ondemand-limit,drop-table-ondemand-read-limit,gsi-billing-flip,unresolvable-capacity${OD_MODE_SUFFIX}"
+STREAM_MODES="ttl,tags,drop-gsi-ondemand-limits,drop-table-ondemand-limit,drop-table-ondemand-read-limit,gsi-billing-flip${OD_MODE_SUFFIX}"
 
 # Capture the live stream BEFORE the junk deploy. The ARN is the discriminating
 # half: a re-pointed view type would also mint a NEW stream, so comparing the
@@ -1958,7 +1961,7 @@ echo "[verify] step 13g: gsi-state-junk — refused on the template path (#3740)
 # The fixture renders `GlobalSecondaryIndexes` as an unfolded `Fn::Join` over
 # the region pseudo-parameter, so cdkd resolves it at deploy time to the STRING
 # `us-east-1-x` — present, and not an array.
-GSI_RECOVERY_MODES="ttl,tags,drop-gsi-ondemand-limits,drop-table-ondemand-limit,drop-table-ondemand-read-limit,gsi-billing-flip,unresolvable-capacity${OD_MODE_SUFFIX}"
+GSI_RECOVERY_MODES="ttl,tags,drop-gsi-ondemand-limits,drop-table-ondemand-limit,drop-table-ondemand-read-limit,gsi-billing-flip${OD_MODE_SUFFIX}"
 # Issue #3740: the template-path half REFUSES the junk before any write, so
 # the #1571 / #1683 / #1738 arms below are driven through the REVERT arm: the
 # journal's previous records get exactly what the `gsi-state-junk` template

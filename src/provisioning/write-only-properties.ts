@@ -494,8 +494,18 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
       ],
     ]),
   ],
-  // Re-send called UpdateUser.
-  ['AWS::MemoryDB::User', new Map([['AuthenticationMode', []]])],
+  // Re-send of `AuthenticationMode` called UpdateUser. `AccessString` sent
+  // without it FAILED, unchanged or changed (InternalFailure, no message),
+  // while a patch omitting both succeeded, a changed `AccessString` beside
+  // `AuthenticationMode` succeeded, and `AuthenticationMode` sent without
+  // `AccessString` succeeded with the access string kept (go-to-k/cdkd#8085).
+  [
+    'AWS::MemoryDB::User',
+    new Map([
+      ['AuthenticationMode', ['AccessString']],
+      ['AccessString', []],
+    ]),
+  ],
   // Re-send called ModifyCluster with the password (407 s vs 8 s).
   ['AWS::Redshift::Cluster', new Map([['MasterUserPassword', ['ManageMasterPassword']]])],
   // Re-send made UpdateNamespace re-set the admin password. UpdateNamespace
@@ -513,6 +523,114 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   // write-only keys re-added: 25 s, code layer and CodeSha256 unchanged.
   ['AWS::Synthetics::Canary', new Map([['Code', ['RuntimeVersion']]])],
 ]);
+
+/**
+ * go-to-k/cdkd#8085: per type of {@link WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED}, the
+ * OTHER top-level write-only keys measured re-sent beside that row's omitted
+ * keys: the patch succeeded and the omitted values stayed. Any other declared
+ * write-only key of the type (one no row names) makes {@link keptWhenOmitted}
+ * omit nothing, so the update re-sends every write-only key as for a type
+ * with no row: a patch re-sending one write-only key without another is a
+ * combination no one measured, and a MemoryDB user's `AccessString` sent
+ * without `AuthenticationMode` failed every update. A key whose declared
+ * value holds an unreadable create-only path is never re-sent unchanged
+ * ({@link getTopLevelKeysHoldingUnreadableCreateOnly}) and needs no entry.
+ */
+const WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  // Re-sent beside an omitted `Code` on a Managed Instances image function:
+  // PublishVersion + PutFunctionScalingConfig only (go-to-k/cdkd#6709).
+  ['AWS::Lambda::Function', new Set(['PublishToLatestPublished'])],
+  // Each re-sent beside an omitted `Password` on a mysql, sqlserver and oracle
+  // endpoint: succeeded (us-east-1, go-to-k/cdkd#8085).
+  [
+    'AWS::DMS::Endpoint',
+    new Set(['ExtraConnectionAttributes', 'MicrosoftSqlServerSettings', 'OracleSettings']),
+  ],
+  // Both re-sent beside an omitted `Code` (what CDK's Canary always declares):
+  // succeeded (us-east-1, go-to-k/cdkd#8085).
+  ['AWS::Synthetics::Canary', new Set(['RunConfig', 'StartCanaryAfterCreation'])],
+  // All five re-sent beside an omitted `AuthToken` on a cluster-mode-disabled
+  // group: succeeded in 126 s, AuthTokenLastModifiedDate unchanged (us-east-1,
+  // go-to-k/cdkd#8085).
+  [
+    'AWS::ElastiCache::ReplicationGroup',
+    new Set([
+      'CacheParameterGroupName',
+      'EngineVersion',
+      'NotificationTopicArn',
+      'PreferredMaintenanceWindow',
+      'SecurityGroupIds',
+    ]),
+  ],
+  // AccessString re-sent beside an omitted `Passwords`, unchanged and changed:
+  // ModifyUser succeeded (us-east-1, go-to-k/cdkd#8085).
+  ['AWS::ElastiCache::User', new Set(['AccessString'])],
+  // Both re-sent beside an omitted `AdminUserPassword`: succeeded (us-east-1,
+  // go-to-k/cdkd#8085).
+  [
+    'AWS::RedshiftServerless::Namespace',
+    new Set(['FinalSnapshotName', 'FinalSnapshotRetentionPeriod']),
+  ],
+]);
+
+/**
+ * Row keys measured left out of the patch while another key of the same row
+ * changed and was sent (go-to-k/cdkd#8085). Any other row key is re-added
+ * beside a changed sibling row key, since that combination was never
+ * measured (an AmazonMQ broker's `Users` change re-adds its unchanged
+ * `Configuration` and `EngineVersion`).
+ */
+const ROW_KEYS_MEASURED_APART: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  // `AuthenticationMode` sent alone (a password change): succeeded, access
+  // string kept (us-east-1, go-to-k/cdkd#8085).
+  ['AWS::MemoryDB::User', new Set(['AccessString'])],
+]);
+
+/**
+ * The declared top-level write-only keys of `properties` that no row of
+ * {@link WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED} names for `resourceType` and that
+ * were never measured re-sent beside the row's omitted keys
+ * ({@link WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED}). Exported for the
+ * population test.
+ */
+export function unmeasuredWriteOnlyKeysBesideOmitted(
+  resourceType: string,
+  properties: Record<string, unknown>,
+  writeOnly: ReadonlySet<string>
+): string[] {
+  const row = WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED.get(resourceType);
+  if (row === undefined) return [];
+  const measured = WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED.get(resourceType);
+  const heldCreateOnly = getTopLevelKeysHoldingUnreadableCreateOnly(resourceType, properties);
+  return [...writeOnly].filter(
+    (key) =>
+      properties[key] !== undefined &&
+      !row.has(key) &&
+      measured?.has(key) !== true &&
+      !heldCreateOnly.has(key)
+  );
+}
+
+/** Each type's row keys and the keys measured beside them, for the population test. */
+export function writeOnlyKeysKeptWhenOmittedTable(): ReadonlyMap<
+  string,
+  {
+    readonly row: ReadonlySet<string>;
+    readonly measuredBeside: ReadonlySet<string>;
+    readonly measuredApart: ReadonlySet<string>;
+  }
+> {
+  return new Map(
+    [...WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED].map(([type, row]) => [
+      type,
+      {
+        row: new Set(row.keys()),
+        measuredBeside: WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED.get(type) ?? new Set<string>(),
+        measuredApart: ROW_KEYS_MEASURED_APART.get(type) ?? new Set<string>(),
+      },
+    ])
+  );
+}
 
 /**
  * Types whose row's keys stay out while UNCHANGED whatever sibling changed,
@@ -606,7 +724,9 @@ export function movedReferencesRefusedOnUpdate(
  * result: the caller re-adds that sibling, and the sibling sent without the
  * key is a patch no one measured (go-to-k/cdkd#6788). A type in
  * {@link KEPT_WHATEVER_SIBLING_CHANGED} whose two sides pass its check names
- * its whole row (go-to-k/cdkd#6822).
+ * its whole row (go-to-k/cdkd#6822). Otherwise a declared write-only key the
+ * row does not name, and that was never measured beside it, empties the
+ * result ({@link WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED}, go-to-k/cdkd#8085).
  */
 export function getWriteOnlyKeysKeptWhenOmitted(
   resourceType: string,
@@ -670,9 +790,20 @@ function keptWhenOmitted(
   if (keptWhateverChanged?.(properties) && keptWhateverChanged(previousProperties)) {
     return new Set(row.keys());
   }
+  // go-to-k/cdkd#8085: a declared write-only key re-sent beside the omitted
+  // ones in a combination no one measured: omit nothing.
+  if (unmeasuredWriteOnlyKeysBesideOmitted(resourceType, properties, writeOnly).length > 0) {
+    return new Set();
+  }
+  // go-to-k/cdkd#8085: a row key left out while ANOTHER row key changes (and
+  // is re-added) is a combination of its own: kept only where measured apart.
+  const measuredApart = ROW_KEYS_MEASURED_APART.get(resourceType);
+  const otherRowKeyChanged = (key: string): boolean =>
+    measuredApart?.has(key) !== true &&
+    [...row.keys()].some((other) => other !== key && siblingChanged(other));
   const result = new Set<string>();
   for (const [key, travelsWith] of row) {
-    if (!travelsWith.some(siblingChanged)) {
+    if (!travelsWith.some(siblingChanged) && !otherRowKeyChanged(key)) {
       result.add(key);
     }
   }
