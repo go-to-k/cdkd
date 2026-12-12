@@ -230,6 +230,7 @@ efs-standalone	2026-12-09T03:23:13Z	PASS	837	verify.sh	rc ok, orph clean
 elasticache-replicationgroup-getatt	2026-12-12T06:54:14Z	PASS	1414	verify.sh	rc ok, orph clean, state versions swept; Step 2e --replace recreation (#8124)
 elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph clean; #7208 full sweep
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
+elb-classic-policy-detach	2026-12-12T07:17:06Z	PASS	146	verify.sh	rc ok, orph clean, own state bucket
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-11T02:16:04Z	PASS	2025	verify.sh	rc ok, orph clean (#8024 UnhealthyNodeReplacement reset)
 emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
