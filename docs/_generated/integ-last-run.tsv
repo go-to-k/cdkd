@@ -405,7 +405,7 @@ local-start-service-watch-fast	2026-11-12T13:54:58Z	PASS	50	verify.sh	cdk-local 
 local-start-web-function	2026-11-10T16:12:55Z	PASS	20	verify.sh	rc ok, docker clean, orph clean
 local-start-web-function-from-state	2026-11-29T12:44:43Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 log-pipeline	2026-11-29T11:42:17Z	PASS	132	standard	rc ok, orph clean; #7208 full sweep
-loggroup-class-guard	2026-12-03T13:10:28Z	PASS	125	verify.sh	rc ok, orph clean (#7640 b3)
+loggroup-class-guard	2026-12-12T04:46:49Z	PASS	121	verify.sh	rc ok, orph clean (#8122 b1)
 loggroup-kms-associate	2026-11-29T13:00:29Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 loggroup-never-expire-guard	2026-12-09T00:57:14Z	PASS	141	verify.sh	rc ok, orph clean; #7896 string retention recorded as number
 logs-delivery	2026-12-03T13:10:28Z	PASS	130	verify.sh	rc ok, orph clean (#7640 b3)
