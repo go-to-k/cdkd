@@ -26,7 +26,7 @@ import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
 import { quietS3Logger } from '../../utils/sdk-call-log.js';
-import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { displayIdent, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
 import {
@@ -615,6 +615,10 @@ export async function updateInIdLogScope(
         onRetry: (refusals) =>
           idLog.debug(
             `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
+          ),
+        onRemovalRefused: (paths) =>
+          idLog.debug(
+            `${logicalId}: the update was refused over the removal of undeclared read-back empty ${paths.map((p) => displayIdent(p)).join(', ')}; re-sending it with those members kept (go-to-k/cdkd#8145)`
           ),
       });
     }
