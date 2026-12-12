@@ -15,11 +15,13 @@ import {
   OUT_JSON,
   PARENT_SLOT_FILE,
   PRIMARY_IDENTIFIERS_FILE,
+  CREATE_VERBS_FILE,
   OUT_MD,
   REGISTER_FILE,
   analyze,
   buildReport,
   nameAdoptingTypes,
+  isOwnNamespace,
   parentSlotPopulation,
   parentSlotTypes,
   registeredTypes,
@@ -29,6 +31,7 @@ import {
 } from '../../../scripts/gen-held-key-creates.ts';
 import {
   CLOUD_CONTROL_SLOTS,
+  SERVICE_NAMESPACES,
   FOREIGN_HOLDER,
   HELD_KEY_CREATES,
   type ForeignHolderRow,
@@ -72,6 +75,7 @@ function host(over: Record<string, string> = {}): SourceHost {
     [HOLDER_FILE]: HOLDING,
     // The real parent-slot population and table, which the fixture registry leaves whole.
     [PRIMARY_IDENTIFIERS_FILE]: REAL_CC_IDS,
+    [CREATE_VERBS_FILE]: disk(CREATE_VERBS_FILE),
     [PARENT_SLOT_FILE]: disk(PARENT_SLOT_FILE),
     ...over,
   };
@@ -193,55 +197,137 @@ describe('gen-held-key-creates (#7372)', () => {
   });
 });
 
-describe('the Cloud Control parent-slot population (#8076)', () => {
+describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
   const IDS = JSON.stringify({
     primaryIdentifiers: {
       'AWS::X::SlotAssociation': ['ValueId', 'ParentId'],
-      'AWS::X::ManyAttachment': ['ParentId', 'MemberId'],
-      'AWS::X::KeyAssociation': ['ParentId'],
       'AWS::X::Widget': ['ParentId', 'WidgetId'],
+      'AWS::X::RoleSetting': ['Id'],
+      'AWS::X::Thing': ['ThingId'],
+      'AWS::X::Uncaptured': ['Id'],
+      'AWS::X::Logged': ['Id'],
+      'AWS::X::Foreign': ['Id'],
+      'AWS::X::Started': ['Id'],
+      'AWS::Xy::Sibling': ['Id'],
+      'AWS::B::Upsert': ['ParentId', 'MemberId'],
+    },
+  });
+  const VERBS = JSON.stringify({
+    createVerbs: {
+      'AWS::X::SlotAssociation': ['x:Associate'],
+      'AWS::X::Widget': ['x:Create'],
+      'AWS::X::RoleSetting': ['iam:Pass', 'x:Set'],
+      'AWS::X::Thing': ['x:Create', 'x:Put'],
+      'AWS::X::Logged': ['iam:Create', 'logs:Create', 'x:Put'],
+      'AWS::X::Foreign': ['y:Create'],
+      'AWS::X::Started': ['x:Import', 'x:Start'],
+      'AWS::Xy::Sibling': ['x:Create', 'xy:Put'],
+      'AWS::B::Upsert': ['x:Put'],
     },
   });
   const SLOT_SRC = `export const PARENT_SLOT_TYPES: Readonly<Record<string, ParentSlotType>> = {\n  'AWS::X::SlotAssociation': x,\n};`;
-  const fixture = host({ [PRIMARY_IDENTIFIERS_FILE]: IDS, [PARENT_SLOT_FILE]: SLOT_SRC });
+  const fixture = host({ [PRIMARY_IDENTIFIERS_FILE]: IDS, [CREATE_VERBS_FILE]: VERBS, [PARENT_SLOT_FILE]: SLOT_SRC });
   const SLOTS = {
     'AWS::X::SlotAssociation': ['overwrites-slot', 'measured'],
-    'AWS::X::ManyAttachment': ['member', 'inferred'],
+    'AWS::X::Widget': ['member', 'inferred'],
+    'AWS::X::RoleSetting': ['same-id', 'inferred'],
+    'AWS::X::Uncaptured': ['minted-id', 'inferred'],
+    'AWS::X::Logged': ['same-id', 'inferred'],
+    'AWS::X::Foreign': ['minted-id', 'inferred'],
+    'AWS::X::Started': ['displaces', 'x (measured)'],
+    'AWS::Xy::Sibling': ['same-id', 'inferred'],
   } as const;
 
-  it('takes composite, Association / Attachment named types with no SDK provider', () => {
-    expect(parentSlotPopulation(IDS, ['AWS::X::ManyAttachment'])).toEqual(['AWS::X::SlotAssociation']);
+  it('takes every composite type and every single-id type whose create sends no create-family verb, whatever its name', () => {
+    // Widget: composite, though created by a Create call and named neither Association nor Attachment.
+    // RoleSetting: one identifier, its create only Sets. Thing: makes a new object. Upsert: an SDK provider.
+    // Uncaptured: a type the verb capture lacks is taken, so a stale capture cannot shrink the population.
+    // Logged: a helper service's Create (`iam:CreateServiceLinkedRole`) makes nothing of the type's own.
+    // Foreign: no action of its own service, so whether it creates is unknown: taken.
+    // Started: Start / Import write something that exists (`StartConfigurationPolicyAssociation`).
+    // Sibling: `x` is a sibling service of `Xy`, not its own, so `x:Create` makes nothing of it.
+    expect(parentSlotPopulation(IDS, VERBS, ['AWS::B::Upsert'])).toEqual([
+      'AWS::X::Foreign',
+      'AWS::X::Logged',
+      'AWS::X::RoleSetting',
+      'AWS::X::SlotAssociation',
+      'AWS::X::Started',
+      'AWS::X::Uncaptured',
+      'AWS::X::Widget',
+      'AWS::Xy::Sibling',
+    ]);
     expect(analyze(fixture, ROWS, FOREIGN, SLOTS).slots).toEqual([]);
   });
 
   it('fails on an unclassified type, and on a row naming no type of the population', () => {
-    const { 'AWS::X::ManyAttachment': _many, ...rest } = SLOTS;
+    const { 'AWS::X::RoleSetting': _role, ...rest } = SLOTS;
     expect(analyze(fixture, ROWS, FOREIGN, rest).slots).toEqual([
-      'AWS::X::ManyAttachment: no CLOUD_CONTROL_SLOTS row (what its create does on a parent another record holds a value in)',
+      'AWS::X::RoleSetting: no CLOUD_CONTROL_SLOTS row (what its create does on a parent another record holds a value in)',
     ]);
-    expect(analyze(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Widget': ['member', 'x'] }).slots).toEqual([
-      'AWS::X::Widget: a CLOUD_CONTROL_SLOTS row naming no type of the population',
+    expect(analyze(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Thing': ['minted-id', 'x'] }).slots).toEqual([
+      'AWS::X::Thing: a CLOUD_CONTROL_SLOTS row naming no type of the population',
+    ]);
+    expect(analyze(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Started': ['displaces', 'x (inferred)'] }).slots).toEqual([
+      'AWS::X::Started: a displaces row rests on a measurement (that the old identifier reads as NotFound), and names none',
     ]);
   });
 
   it('fails on an overwrites-slot row PARENT_SLOT_TYPES does not check, and on an entry without one', () => {
-    const unchecked = host({ [PRIMARY_IDENTIFIERS_FILE]: IDS, [PARENT_SLOT_FILE]: SLOT_SRC.replace('SlotAssociation', 'ManyAttachment') });
+    const unchecked = host({
+      [PRIMARY_IDENTIFIERS_FILE]: IDS,
+      [CREATE_VERBS_FILE]: VERBS,
+      [PARENT_SLOT_FILE]: SLOT_SRC.replace('SlotAssociation', 'Widget'),
+    });
     expect(analyze(unchecked, ROWS, FOREIGN, SLOTS).slots).toEqual([
       `AWS::X::SlotAssociation: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`,
-      'AWS::X::ManyAttachment: in PARENT_SLOT_TYPES without an overwrites-slot row',
+      'AWS::X::Widget: in PARENT_SLOT_TYPES without an overwrites-slot row',
     ]);
   });
 
+  it('reads an action as the type own service by a shared prefix or the namespace table', () => {
+    expect(isOwnNamespace('AWS::WAFv2::LoggingConfiguration', 'wafv2')).toBe(true);
+    expect(isOwnNamespace('AWS::ElasticLoadBalancingV2::Listener', 'elasticloadbalancing')).toBe(true);
+    expect(isOwnNamespace('AWS::Cognito::IdentityPoolRoleAttachment', 'cognito-identity')).toBe(true);
+    expect(isOwnNamespace('AWS::StepFunctions::Activity', 'states')).toBe(true);
+    expect(isOwnNamespace('AWS::WAFv2::LoggingConfiguration', 'iam')).toBe(false);
+    expect(isOwnNamespace('AWS::EC2::VPC', 'ecr')).toBe(false);
+    expect(isOwnNamespace('AWS::S3::StorageLens', 's3tables')).toBe(false);
+    expect(isOwnNamespace('AWS::SSM::Document', 'ssm-sap')).toBe(false);
+    expect(isOwnNamespace('AWS::Cognito::UserPool', 'cognito-sync')).toBe(false);
+  });
+
+  it('every SERVICE_NAMESPACES entry names a namespace its types actually send', () => {
+    const verbs = (JSON.parse(disk(CREATE_VERBS_FILE)) as { createVerbs: Record<string, string[]> }).createVerbs;
+    for (const [service, namespaces] of Object.entries(SERVICE_NAMESPACES)) {
+      const sent = new Set(
+        Object.entries(verbs)
+          .filter(([type]) => type.split('::')[1] === service)
+          .flatMap(([, v]) => v.map((e) => e.slice(0, e.indexOf(':'))))
+      );
+      for (const ns of namespaces) expect(sent, `${service} -> ${ns}`).toContain(ns);
+    }
+  });
+
   it('refuses an unreadable population or slot table rather than reading either as empty', () => {
-    expect(() => parentSlotPopulation('{}', [])).toThrow(/lists no primaryIdentifiers/);
+    expect(() => parentSlotPopulation('{}', VERBS, [])).toThrow(/lists no primaryIdentifiers/);
+    expect(() => parentSlotPopulation(IDS, '{}', [])).toThrow(/lists no createVerbs/);
     expect(() => parentSlotTypes('const OTHER = {};')).toThrow(/PARENT_SLOT_TYPES not found/);
   });
 
   it('classifies the real population, with floors', () => {
-    const population = parentSlotPopulation(disk(PRIMARY_IDENTIFIERS_FILE), registeredTypes(disk(REGISTER_FILE)));
+    const population = parentSlotPopulation(
+      disk(PRIMARY_IDENTIFIERS_FILE),
+      disk(CREATE_VERBS_FILE),
+      registeredTypes(disk(REGISTER_FILE))
+    );
     expect(Object.keys(CLOUD_CONTROL_SLOTS).sort()).toEqual(population);
-    // Literals, so a population that parsed to nothing cannot pass.
-    expect(population.length).toBeGreaterThanOrEqual(50);
+    // Literals, so a population that parsed to nothing, or lost either rule, cannot pass.
+    expect(population.length).toBeGreaterThanOrEqual(520);
+    expect(population).toContain('AWS::Cognito::IdentityPoolRoleAttachment');
+    expect(population).toContain('AWS::SecurityHub::PolicyAssociation');
+    expect(population).toContain('AWS::S3::StorageLens');
+    expect(population).toContain('AWS::QuickSight::Dashboard');
+    // Every candidate #8105 raised was measured; these two stay the only slot types.
     expect([...parentSlotTypes(disk(PARENT_SLOT_FILE))].sort()).toEqual([
       'AWS::EC2::VPCDHCPOptionsAssociation',
       'AWS::WAFv2::WebACLAssociation',

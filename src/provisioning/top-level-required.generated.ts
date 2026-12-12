@@ -5622,6 +5622,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
     'AWS::Cognito::UserPool',
     [
       'AccountRecoverySetting',
+      'AcrConfiguration',
       'AdminCreateUserConfig',
       'AliasAttributes',
       'Arn',

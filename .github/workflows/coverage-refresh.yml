@@ -104,7 +104,7 @@ jobs:
         if: steps.role.outputs.configured == 'true'
         run: |
           set -euo pipefail
-          files="docs/_generated/provider-coverage.json docs/_generated/provider-coverage.md docs/_generated/stateful-candidates.json docs/_generated/stateful-candidates.md src/provisioning/unsupported-types.generated.ts tests/fixtures/cfn-primary-identifiers.json docs/_generated/ref-segment-coverage.json docs/_generated/ref-segment-coverage.md"
+          files="docs/_generated/provider-coverage.json docs/_generated/provider-coverage.md docs/_generated/stateful-candidates.json docs/_generated/stateful-candidates.md src/provisioning/unsupported-types.generated.ts tests/fixtures/cfn-primary-identifiers.json tests/fixtures/cfn-create-handler-verbs.json docs/_generated/ref-segment-coverage.json docs/_generated/ref-segment-coverage.md"
           # Assigned on its own line: `set -e` does not fire inside an `if`
           # condition, so an inlined git failure would read as "no change".
           # shellcheck disable=SC2086
@@ -180,7 +180,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "${branch}"
-          git add docs/_generated/ src/provisioning/unsupported-types.generated.ts tests/fixtures/cfn-primary-identifiers.json
+          git add docs/_generated/ src/provisioning/unsupported-types.generated.ts tests/fixtures/cfn-primary-identifiers.json tests/fixtures/cfn-create-handler-verbs.json
           # The title follows what changed, as the repository's title check
           # requires: a Tier 3 move changes the pre-flight refusal list in
           # src/ and is a user-visible fix that needs a changelog entry; a

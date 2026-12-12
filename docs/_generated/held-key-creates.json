@@ -1102,6 +1102,191 @@
   ],
   "slots": [
     {
+      "type": "AWS::AccountAccess::Entitlement",
+      "verdict": "minted-id",
+      "evidence": "EntitlementId minted per create within ApplicationArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ACMPCA::Certificate",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create within CertificateAuthorityArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ACMPCA::CertificateAuthorityActivation",
+      "verdict": "same-id",
+      "evidence": "Id is the CA ARN; ImportCertificateAuthorityCertificate writes the CA one certificate (inferred)"
+    },
+    {
+      "type": "AWS::ACMPCA::Permission",
+      "verdict": "member",
+      "evidence": "Id is (CA ARN, principal); a CA holds many permissions (inferred)"
+    },
+    {
+      "type": "AWS::AmplifyUIBuilder::Component",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within AppId, EnvironmentName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::AmplifyUIBuilder::Form",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within AppId, EnvironmentName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::AmplifyUIBuilder::Theme",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within AppId, EnvironmentName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ApiGateway::BasePathMapping",
+      "verdict": "member",
+      "evidence": "Id is (domain, base path); a domain holds many mappings, a taken path refuses (inferred)"
+    },
+    {
+      "type": "AWS::ApiGateway::DocumentationPart",
+      "verdict": "member",
+      "evidence": "Id minted per location; an API holds many parts, a duplicate location is refused (inferred)"
+    },
+    {
+      "type": "AWS::ApiGateway::DocumentationVersion",
+      "verdict": "member",
+      "evidence": "Id is (API, version); an API holds many versions (inferred)"
+    },
+    {
+      "type": "AWS::ApiGateway::GatewayResponse",
+      "verdict": "same-id",
+      "evidence": "Id is (API, response type); a second create answers SUCCESS with the held identifier, and a read of it shows the newer values (measured, #8105)"
+    },
+    {
+      "type": "AWS::ApiGateway::Model",
+      "verdict": "member",
+      "evidence": "Id is (API, model name); an API holds many models (inferred)"
+    },
+    {
+      "type": "AWS::ApiGateway::RequestValidator",
+      "verdict": "minted-id",
+      "evidence": "RequestValidatorId minted per create within RestApiId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ApiGatewayV2::ApiGatewayManagedOverrides",
+      "verdict": "same-id",
+      "evidence": "Id is ApiId (the slot key); overrides patch the managed resources in place (inferred)"
+    },
+    {
+      "type": "AWS::ApiGatewayV2::ApiMapping",
+      "verdict": "refuses",
+      "evidence": "ApiMappingKey is unique per domain (empty key = root slot); a second mapping on the key is ConflictException (inferred)"
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Deployment",
+      "verdict": "minted-id",
+      "evidence": "DeploymentId minted per create within ApiId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ApiGatewayV2::IntegrationResponse",
+      "verdict": "member",
+      "evidence": "Id minted per response key; an integration holds many keys (inferred)"
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Model",
+      "verdict": "minted-id",
+      "evidence": "ModelId minted per create within ApiId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ApiGatewayV2::RouteResponse",
+      "verdict": "refuses",
+      "evidence": "A WebSocket route has one route response ($default); a second create is refused (inferred)"
+    },
+    {
+      "type": "AWS::APIPortal::DiscoveryConfiguration",
+      "verdict": "same-id",
+      "evidence": "Arn is the fixed account singleton ARN (pattern ends :discoveryconfiguration) (inferred)"
+    },
+    {
+      "type": "AWS::APIPortal::DiscoveryEnablement",
+      "verdict": "same-id",
+      "evidence": "Id is the discovery configuration ARN the run starts for (inferred)"
+    },
+    {
+      "type": "AWS::APIPortal::OrganizationDiscoveryConfiguration",
+      "verdict": "same-id",
+      "evidence": "Arn is the fixed org singleton ARN (pattern ends :orgdiscoveryconfiguration) (inferred)"
+    },
+    {
+      "type": "AWS::APIPortal::PortalPublication",
+      "verdict": "same-id",
+      "evidence": "Id is PortalArn (the slot key); publish status updates in place (inferred)"
+    },
+    {
+      "type": "AWS::APIPortal::ProductDisplayOrder",
+      "verdict": "same-id",
+      "evidence": "Id is ProductId (the slot key); UpdateProduct sets the order in place (inferred)"
+    },
+    {
+      "type": "AWS::APIPortal::ProductManagedApiAssociation",
+      "verdict": "same-id",
+      "evidence": "Id is ProductId (the slot key); the record owns the whole api set (inferred)"
+    },
+    {
+      "type": "AWS::APIPortal::ProductSharingPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is ProductId (the slot key); Put upserts the one policy (inferred)"
+    },
+    {
+      "type": "AWS::AppConfig::ConfigurationProfile",
+      "verdict": "minted-id",
+      "evidence": "ConfigurationProfileId minted per create within ApplicationId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::AppConfig::Deployment",
+      "verdict": "minted-id",
+      "evidence": "each deployment gets a new number; the delete is StopDeployment, which stops only one in progress (inferred)"
+    },
+    {
+      "type": "AWS::AppConfig::ExperimentDefinition",
+      "verdict": "minted-id",
+      "evidence": "ApplicationId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::AppConfig::ExperimentRun",
+      "verdict": "refuses",
+      "evidence": "One active run per experiment definition; a second StartExperimentRun is refused; delete re-deploys (inferred)"
+    },
+    {
+      "type": "AWS::AppConfig::HostedConfigurationVersion",
+      "verdict": "minted-id",
+      "evidence": "VersionNumber minted per create within ApplicationId, ConfigurationProfileId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::AppFlow::Connector",
+      "verdict": "same-id",
+      "evidence": "Id is ConnectorLabel (the whole key) (inferred)"
+    },
+    {
+      "type": "AWS::ApplicationAutoScaling::ScalableTarget",
+      "verdict": "same-id",
+      "evidence": "Id is (resource, dimension, namespace), the slot key; RegisterScalableTarget upserts it (inferred)"
+    },
+    {
+      "type": "AWS::ApplicationAutoScaling::ScalingPolicy",
+      "verdict": "member",
+      "evidence": "Arn carries the policy name; a scalable target holds many policies (inferred)"
+    },
+    {
+      "type": "AWS::ApplicationSignals::Discovery",
+      "verdict": "same-id",
+      "evidence": "Id is the account id; one discovery setting per account (inferred)"
+    },
+    {
+      "type": "AWS::ApplicationSignals::GroupingConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::ApplicationSignals::InstrumentationConfig",
+      "verdict": "same-id",
+      "evidence": "Id is the natural key plus a hash of Location; same props give one Id (inferred)"
+    },
+    {
       "type": "AWS::AppStream::ApplicationEntitlementAssociation",
       "verdict": "member",
       "evidence": "Id is the full tuple; each record names its own member (inferred)"
@@ -1110,6 +1295,11 @@
       "type": "AWS::AppStream::ApplicationFleetAssociation",
       "verdict": "member",
       "evidence": "Id is the full tuple (fleet, application); many per fleet (inferred)"
+    },
+    {
+      "type": "AWS::AppStream::Entitlement",
+      "verdict": "member",
+      "evidence": "Id is (stack, name); a stack holds many entitlements (inferred)"
     },
     {
       "type": "AWS::AppStream::StackFleetAssociation",
@@ -1122,9 +1312,189 @@
       "evidence": "Id is the full tuple (stack, user, auth type) (inferred)"
     },
     {
+      "type": "AWS::AppStream::User",
+      "verdict": "member",
+      "evidence": "Id is (user name, auth type); an account holds many users (inferred)"
+    },
+    {
+      "type": "AWS::AppSync::DomainNameApiAssociation",
+      "verdict": "same-id",
+      "evidence": "Id is the custom domain name (GetApiAssociation takes the domain); not measured: needs a validated custom domain (inferred)"
+    },
+    {
+      "type": "AWS::AppSync::SourceApiAssociation",
+      "verdict": "member",
+      "evidence": "AssociationArn minted per (source, merged) pair; a merged API holds many sources (inferred)"
+    },
+    {
+      "type": "AWS::APS::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::ARCZonalShift::AutoshiftObserverNotificationStatus",
+      "verdict": "same-id",
+      "evidence": "Account/region singleton; Id is (AccountId, Region) (inferred)"
+    },
+    {
+      "type": "AWS::Athena::PreparedStatement",
+      "verdict": "member",
+      "evidence": "Id is (workgroup, statement name); many per workgroup (inferred)"
+    },
+    {
+      "type": "AWS::AutoScaling::LifecycleHook",
+      "verdict": "member",
+      "evidence": "Id is (group, hook name); a group holds many hooks (inferred)"
+    },
+    {
+      "type": "AWS::AutoScaling::ScalingPolicy",
+      "verdict": "minted-id",
+      "evidence": "Arn carries a minted policy id; an ASG holds many policies (inferred)"
+    },
+    {
+      "type": "AWS::AutoScaling::ScheduledAction",
+      "verdict": "member",
+      "evidence": "Action name minted; a group holds many scheduled actions (inferred)"
+    },
+    {
+      "type": "AWS::AutoScaling::WarmPool",
+      "verdict": "same-id",
+      "evidence": "Id is AutoScalingGroupName (the slot key); PutWarmPool upserts (inferred)"
+    },
+    {
+      "type": "AWS::AutoScalingPlans::ScalingPlan",
+      "verdict": "refuses",
+      "evidence": "A scalable resource can belong to only one scaling plan; a second plan on the same resources is refused (documented)"
+    },
+    {
+      "type": "AWS::Backup::RestoreTestingSelection",
+      "verdict": "member",
+      "evidence": "Id is (plan, selection name); many per plan (inferred)"
+    },
+    {
+      "type": "AWS::BackupExternal::ApplianceNode",
+      "verdict": "member",
+      "evidence": "NodeArn minted per instance; an appliance holds many nodes (inferred)"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceTarget",
+      "verdict": "same-id",
+      "evidence": "Id is Arn of the target (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::BackupGateway::Hypervisor",
+      "verdict": "minted-id",
+      "evidence": "ImportHypervisorConfiguration mints an ARN per hypervisor; many per account (inferred)"
+    },
+    {
+      "type": "AWS::Batch::JobDefinition",
+      "verdict": "same-id",
+      "evidence": "Id is JobDefinitionName; each register adds a revision under the name (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::AgentAlias",
+      "verdict": "minted-id",
+      "evidence": "AgentAliasId minted per create within AgentId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::AutomatedReasoningPolicyVersion",
+      "verdict": "minted-id",
+      "evidence": "Version minted per create within PolicyArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::DataSource",
+      "verdict": "minted-id",
+      "evidence": "DataSourceId minted per create within KnowledgeBaseId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::EnforcedGuardrailConfiguration",
+      "verdict": "minted-id",
+      "evidence": "ConfigId minted per Put without a configId; an account holds many (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::FlowAlias",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create within FlowArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::FlowVersion",
+      "verdict": "minted-id",
+      "evidence": "Version minted per create within FlowArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::GuardrailVersion",
+      "verdict": "minted-id",
+      "evidence": "GuardrailId, Version minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::KnowledgeBasePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::Bedrock::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::GatewayRateLimit",
+      "verdict": "refuses",
+      "evidence": "RateLimitId minted if absent, but DimensionKeys unique per gateway: a second limit on them is refused (documented)"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::GatewayRule",
+      "verdict": "minted-id",
+      "evidence": "RuleId minted per create within GatewayIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::GatewayTarget",
+      "verdict": "minted-id",
+      "evidence": "TargetId minted per create within GatewayIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::Budgets::BudgetsAction",
+      "verdict": "minted-id",
+      "evidence": "ActionId minted per create within BudgetName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Cassandra::Table",
+      "verdict": "member",
+      "evidence": "Id is (keyspace, table); a keyspace holds many tables (inferred)"
+    },
+    {
+      "type": "AWS::Cassandra::Type",
+      "verdict": "member",
+      "evidence": "Id is (keyspace, type name); many per keyspace (inferred)"
+    },
+    {
+      "type": "AWS::CertificateManager::Account",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::Chime::Channel",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create within ChimeBearer; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::CleanRooms::AnalysisTemplate",
+      "verdict": "minted-id",
+      "evidence": "AnalysisTemplateIdentifier minted per create within MembershipIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
       "type": "AWS::CleanRooms::ConfiguredTableAssociation",
       "verdict": "member",
       "evidence": "Id plus membership; many table associations per membership (inferred)"
+    },
+    {
+      "type": "AWS::CleanRooms::IdMappingTable",
+      "verdict": "minted-id",
+      "evidence": "IdMappingTableIdentifier minted per create within MembershipIdentifier; many per parent, no shared slot (inferred)"
     },
     {
       "type": "AWS::CleanRooms::IdNamespaceAssociation",
@@ -1132,9 +1502,234 @@
       "evidence": "Id plus membership; many per membership (inferred)"
     },
     {
+      "type": "AWS::CleanRooms::IntermediateTable",
+      "verdict": "minted-id",
+      "evidence": "IntermediateTableIdentifier minted per create within MembershipIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::CleanRooms::PrivacyBudgetTemplate",
+      "verdict": "minted-id",
+      "evidence": "PrivacyBudgetTemplateIdentifier minted per create within MembershipIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::GuardHook",
+      "verdict": "same-id",
+      "evidence": "HookArn is derived from Alias (the type name) in the account; one activation per alias (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::HookDefaultVersion",
+      "verdict": "same-id",
+      "evidence": "Arn is the version ARN set as default; same props give one Arn; delete is a no-op (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::HookTypeConfig",
+      "verdict": "same-id",
+      "evidence": "ConfigurationArn is derived from (type, alias); SetTypeConfiguration upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::HookVersion",
+      "verdict": "minted-id",
+      "evidence": "RegisterType mints a new version Arn per create (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::LambdaHook",
+      "verdict": "same-id",
+      "evidence": "HookArn is derived from Alias (the type name); one activation per alias (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::ModuleDefaultVersion",
+      "verdict": "same-id",
+      "evidence": "Arn is the version ARN set as default; delete is a no-op (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::ModuleVersion",
+      "verdict": "minted-id",
+      "evidence": "RegisterType mints a new version Arn per create (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::Publisher",
+      "verdict": "same-id",
+      "evidence": "PublisherId is fixed per account (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::ResourceDefaultVersion",
+      "verdict": "same-id",
+      "evidence": "Arn is the version ARN set as default; delete is a no-op (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::ResourceVersion",
+      "verdict": "minted-id",
+      "evidence": "RegisterType mints a new version Arn per create (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::TypeActivation",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from the activated type alias in the account (inferred)"
+    },
+    {
+      "type": "AWS::CloudFormation::TypePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::CloudTrail::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::AccessProfile",
+      "verdict": "minted-id",
+      "evidence": "ProfileId minted per create within SpaceId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::AlarmMuteRule",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from Name (create-only); PutAlarmMuteRule upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::Alert",
+      "verdict": "minted-id",
+      "evidence": "AlertId minted per create within SpaceId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::CompositeAlarm",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::Dashboard",
+      "verdict": "same-id",
+      "evidence": "Id is DashboardName; PutDashboard upserts by name (documented)"
+    },
+    {
+      "type": "AWS::CloudWatch::InsightRule",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from RuleName; PutInsightRule upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::LogAlarm",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::MetricDataQueryDefinition",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::MetricStream",
+      "verdict": "same-id",
+      "evidence": "Id is Name; PutMetricStream upserts by name (documented)"
+    },
+    {
+      "type": "AWS::CloudWatch::OmniDashboard",
+      "verdict": "minted-id",
+      "evidence": "DashboardId minted per create within SpaceId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::CloudWatch::OTelEnrichment",
+      "verdict": "same-id",
+      "evidence": "Id is the account id; a singleton per account (documented in the schema)"
+    },
+    {
+      "type": "AWS::CodeBuild::SourceCredential",
+      "verdict": "same-id",
+      "evidence": "Id is the ARN of the server type token (token/<server type>); one credential per server type (inferred)"
+    },
+    {
+      "type": "AWS::CodeDeploy::DeploymentGroup",
+      "verdict": "member",
+      "evidence": "Id is (application, group name); many per application (inferred)"
+    },
+    {
+      "type": "AWS::CodeGuruReviewer::RepositoryAssociation",
+      "verdict": "refuses",
+      "evidence": "a repository is associated once; a second AssociateRepository on it is a ConflictException (inferred)"
+    },
+    {
+      "type": "AWS::CodePipeline::CustomActionType",
+      "verdict": "member",
+      "evidence": "Id is (category, provider, version); many per account (inferred)"
+    },
+    {
+      "type": "AWS::CodePipeline::Webhook",
+      "verdict": "minted-id",
+      "evidence": "Id minted; PutWebhook upserts by a per-record Name (inferred)"
+    },
+    {
+      "type": "AWS::CodeStarConnections::SyncConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is (resource name, sync type), the slot key; one config per resource and type (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::CIMDPolicy",
+      "verdict": "minted-id",
+      "evidence": "CIMDPolicyId minted per create within UserPoolId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::IdentityPoolPrincipalTag",
+      "verdict": "same-id",
+      "evidence": "Id is (pool, provider), the slot key; SetPrincipalTagAttributeMap upserts the one map (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::IdentityPoolRoleAttachment",
+      "verdict": "refuses",
+      "evidence": "Id is the identity pool id; a second create on the pool answers AlreadyExists (measured, #8105)"
+    },
+    {
+      "type": "AWS::Cognito::LogDeliveryConfiguration",
+      "verdict": "refuses",
+      "evidence": "Id is the user pool id; a second create on the pool answers AlreadyExists (measured, #8105)"
+    },
+    {
+      "type": "AWS::Cognito::ManagedLoginBranding",
+      "verdict": "refuses",
+      "evidence": "One branding style per app client; create on a styled client fails ManagedLoginBrandingExistsException (documented)"
+    },
+    {
+      "type": "AWS::Cognito::Terms",
+      "verdict": "refuses",
+      "evidence": "Terms are one per app client; a second create on the client is refused (TermsExists) (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolClient",
+      "verdict": "minted-id",
+      "evidence": "ClientId minted per create within UserPoolId; many per parent, no shared slot (inferred)"
+    },
+    {
       "type": "AWS::Cognito::UserPoolClientSessionConfigurationAttachment",
       "verdict": "same-id",
       "evidence": "Id is pool id plus client id (the slot key); settings update in place (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolDomain",
+      "verdict": "refuses",
+      "evidence": "A pool holds one prefix domain; CreateUserPoolDomain on a pool with a domain is refused (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolGroup",
+      "verdict": "member",
+      "evidence": "Id is (pool, group name); a pool holds many groups (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolIdentityProvider",
+      "verdict": "member",
+      "evidence": "Id is (pool, provider name); many per pool (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolRegionalConfigurationAttachment",
+      "verdict": "same-id",
+      "evidence": "Id is UserPoolId (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolReplica",
+      "verdict": "member",
+      "evidence": "Id is (pool, region); one replica per region, the region is in the id (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolResourceServer",
+      "verdict": "member",
+      "evidence": "Id is (pool, identifier); many per pool (inferred)"
     },
     {
       "type": "AWS::Cognito::UserPoolRiskConfigurationAttachment",
@@ -1142,9 +1737,19 @@
       "evidence": "Id is pool id plus client id (slot key); config updates in place (inferred)"
     },
     {
+      "type": "AWS::Cognito::UserPoolSessionConfigurationAttachment",
+      "verdict": "same-id",
+      "evidence": "Id is UserPoolId (the slot key) (inferred)"
+    },
+    {
       "type": "AWS::Cognito::UserPoolUICustomizationAttachment",
       "verdict": "same-id",
       "evidence": "Id is pool id plus client id (slot key); CSS updates in place (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolUser",
+      "verdict": "member",
+      "evidence": "Id is (pool, username); many per pool (inferred)"
     },
     {
       "type": "AWS::Cognito::UserPoolUserToGroupAttachment",
@@ -1152,14 +1757,279 @@
       "evidence": "Id is (pool, group, user); a pool holds many memberships (inferred)"
     },
     {
+      "type": "AWS::Config::AggregationAuthorization",
+      "verdict": "member",
+      "evidence": "Id is (account, region); many authorizations per account (inferred)"
+    },
+    {
+      "type": "AWS::Config::ConfigRule",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::Config::ConfigurationAggregator",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::Config::ConfigurationRecorder",
+      "verdict": "refuses",
+      "evidence": "one customer recorder per region: a second under another name answers MaxNumberOfConfigurationRecordersExceeded (documented)"
+    },
+    {
+      "type": "AWS::Config::ConformancePack",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::Config::Connector",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per PutConnector (inferred)"
+    },
+    {
+      "type": "AWS::Config::DeliveryChannel",
+      "verdict": "same-id",
+      "evidence": "Id is Name; one channel per region, same props give one Name (inferred)"
+    },
+    {
+      "type": "AWS::Config::OrganizationConfigRule",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::Config::OrganizationConformancePack",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::Config::RemediationConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is ConfigRuleName (the slot key); one remediation per rule (inferred)"
+    },
+    {
+      "type": "AWS::Config::StoredQuery",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::Connect::ApprovedOrigin",
+      "verdict": "member",
+      "evidence": "Id is (instance, origin); many origins per instance (inferred)"
+    },
+    {
       "type": "AWS::Connect::DataLakeAssociation",
       "verdict": "member",
       "evidence": "Id is (instance, dataset, target account); many per instance (inferred)"
     },
     {
+      "type": "AWS::Connect::DataTable",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create within InstanceArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Connect::DataTableAttribute",
+      "verdict": "minted-id",
+      "evidence": "AttributeId minted per create within InstanceArn, DataTableArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Connect::DataTableRecord",
+      "verdict": "minted-id",
+      "evidence": "RecordId minted per create within InstanceArn, DataTableArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Connect::InstanceStorageConfig",
+      "verdict": "refuses",
+      "evidence": "a second config of the resource type on the instance answers AlreadyExists: Storage Config is already associated (measured, #8105)"
+    },
+    {
       "type": "AWS::Connect::IntegrationAssociation",
       "verdict": "member",
       "evidence": "Id is (instance, type, integration ARN); many per instance (inferred)"
+    },
+    {
+      "type": "AWS::Connect::PhoneNumber",
+      "verdict": "minted-id",
+      "evidence": "ClaimPhoneNumber mints an ARN per number; an instance holds many (inferred)"
+    },
+    {
+      "type": "AWS::Connect::PredefinedAttribute",
+      "verdict": "member",
+      "evidence": "Id is (instance, name); many per instance (inferred)"
+    },
+    {
+      "type": "AWS::Connect::SecurityKey",
+      "verdict": "member",
+      "evidence": "AssociationId minted per key; an instance holds several keys (inferred)"
+    },
+    {
+      "type": "AWS::Connect::UseCase",
+      "verdict": "minted-id",
+      "evidence": "UseCaseId minted per create within InstanceId, IntegrationAssociationId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Connect::UserHierarchyStructure",
+      "verdict": "same-id",
+      "evidence": "Arn is instance/.../user-hierarchy-structure, fixed per instance (inferred)"
+    },
+    {
+      "type": "AWS::ConnectCampaignsV2::InstanceIntegration",
+      "verdict": "member",
+      "evidence": "Id is (instance, integration ARN); many per instance (inferred)"
+    },
+    {
+      "type": "AWS::ConnectCampaignsV2::InstanceOnboarding",
+      "verdict": "same-id",
+      "evidence": "Id is the Connect instance id; one onboarding per instance (inferred)"
+    },
+    {
+      "type": "AWS::ControlTower::EnabledBaseline",
+      "verdict": "refuses",
+      "evidence": "one enabled baseline per (baseline, target); a second enable on the target is refused (inferred)"
+    },
+    {
+      "type": "AWS::ControlTower::EnabledControl",
+      "verdict": "member",
+      "evidence": "Id is (target, control); a target holds many controls (inferred)"
+    },
+    {
+      "type": "AWS::CUR::ReportDefinition",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::CalculatedAttributeDefinition",
+      "verdict": "member",
+      "evidence": "Id is (domain, name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::DomainObjectType",
+      "verdict": "member",
+      "evidence": "Id is (domain, object type name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::EventStream",
+      "verdict": "member",
+      "evidence": "Id is (domain, stream name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::EventTrigger",
+      "verdict": "member",
+      "evidence": "Id is (domain, trigger name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::Integration",
+      "verdict": "member",
+      "evidence": "Id is (domain, URI); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::ObjectType",
+      "verdict": "member",
+      "evidence": "Id is (domain, object type name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::Recommender",
+      "verdict": "member",
+      "evidence": "Id is (domain, recommender name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::CustomerProfiles::SegmentDefinition",
+      "verdict": "member",
+      "evidence": "Id is (domain, segment name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::Connection",
+      "verdict": "minted-id",
+      "evidence": "DomainId, ConnectionId minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::DataSource",
+      "verdict": "minted-id",
+      "evidence": "DomainId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::DomainUnit",
+      "verdict": "minted-id",
+      "evidence": "DomainId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::Environment",
+      "verdict": "minted-id",
+      "evidence": "DomainId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::EnvironmentActions",
+      "verdict": "minted-id",
+      "evidence": "DomainId, EnvironmentId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::EnvironmentBlueprintConfiguration",
+      "verdict": "same-id",
+      "evidence": "Put keyed by (domain, blueprint); the slot key is the whole Id (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::EnvironmentProfile",
+      "verdict": "minted-id",
+      "evidence": "DomainId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::FormType",
+      "verdict": "minted-id",
+      "evidence": "FormTypeIdentifier minted per create within DomainIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::GroupProfile",
+      "verdict": "minted-id",
+      "evidence": "DomainId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::Owner",
+      "verdict": "member",
+      "evidence": "Id names the entity and the owner; an entity holds many owners (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::PolicyGrant",
+      "verdict": "member",
+      "evidence": "GrantId minted per grant; an entity holds many grants (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::Project",
+      "verdict": "minted-id",
+      "evidence": "DomainId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::ProjectMembership",
+      "verdict": "member",
+      "evidence": "Id names the project and the member; a project holds many members (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::ProjectProfile",
+      "verdict": "minted-id",
+      "evidence": "Identifier minted per create within DomainIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::SubscriptionTarget",
+      "verdict": "minted-id",
+      "evidence": "DomainId, EnvironmentId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DataZone::UserProfile",
+      "verdict": "minted-id",
+      "evidence": "DomainId, Id minted per create; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Deadline::Limit",
+      "verdict": "minted-id",
+      "evidence": "LimitId minted per create within FarmId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Deadline::MeteredProduct",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from (license endpoint, product) (inferred)"
+    },
+    {
+      "type": "AWS::Deadline::QueueEnvironment",
+      "verdict": "minted-id",
+      "evidence": "QueueEnvironmentId minted per create within FarmId, QueueId; many per parent, no shared slot (inferred)"
     },
     {
       "type": "AWS::Deadline::QueueFleetAssociation",
@@ -1172,9 +2042,64 @@
       "evidence": "Id is (farm, limit, queue); many per queue (inferred)"
     },
     {
+      "type": "AWS::Deadline::StorageProfile",
+      "verdict": "minted-id",
+      "evidence": "StorageProfileId minted per create within FarmId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Detective::MemberInvitation",
+      "verdict": "member",
+      "evidence": "Id is (graph, member account); many members per graph (inferred)"
+    },
+    {
+      "type": "AWS::Detective::OrganizationAdmin",
+      "verdict": "same-id",
+      "evidence": "Id is AccountId of the admin (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::DevOpsAgent::Asset",
+      "verdict": "minted-id",
+      "evidence": "AssetId minted per create within AgentSpaceId; many per parent, no shared slot (inferred)"
+    },
+    {
       "type": "AWS::DevOpsAgent::Association",
       "verdict": "minted-id",
       "evidence": "AssociationId minted within an agent space; many per space (inferred)"
+    },
+    {
+      "type": "AWS::DevOpsAgent::Service",
+      "verdict": "minted-id",
+      "evidence": "ServiceId minted per RegisterService (inferred)"
+    },
+    {
+      "type": "AWS::DevOpsAgent::Trigger",
+      "verdict": "minted-id",
+      "evidence": "TriggerId minted per create within AgentSpaceId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::DevOpsGuru::LogAnomalyDetectionIntegration",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::DevOpsGuru::NotificationChannel",
+      "verdict": "minted-id",
+      "evidence": "AddNotificationChannel mints an id per channel; an account holds many (inferred)"
+    },
+    {
+      "type": "AWS::DevOpsGuru::ResourceCollection",
+      "verdict": "same-id",
+      "evidence": "Id is ResourceCollectionType, the account slot key (inferred)"
+    },
+    {
+      "type": "AWS::DMS::Certificate",
+      "verdict": "minted-id",
+      "evidence": "ImportCertificate mints an ARN per certificate; many per account (inferred)"
+    },
+    {
+      "type": "AWS::EC2::ClientVpnAuthorizationRule",
+      "verdict": "refuses",
+      "evidence": "an identical (endpoint, cidr, group) rule is refused as a duplicate; distinct rules coexist (inferred)"
     },
     {
       "type": "AWS::EC2::ClientVpnTargetNetworkAssociation",
@@ -1182,9 +2107,69 @@
       "evidence": "AssociationId minted; a second association for the same AZ/subnet refuses (DuplicateSubnet/limit) (inferred)"
     },
     {
+      "type": "AWS::EC2::EIPAssociation",
+      "verdict": "refuses",
+      "evidence": "a second create on the instance answers AlreadyExists, an address already associated too (measured, #7372, #8105)"
+    },
+    {
       "type": "AWS::EC2::EnclaveCertificateIamRoleAssociation",
       "verdict": "member",
       "evidence": "Id is (certificate ARN, role ARN); a cert holds many role associations (inferred)"
+    },
+    {
+      "type": "AWS::EC2::FcaPolicyAssociation",
+      "verdict": "refuses",
+      "evidence": "a second policy on the resource answers AlreadyExists: ResourceAlreadyAssociated (measured, #8105)"
+    },
+    {
+      "type": "AWS::EC2::GatewayRouteTableAssociation",
+      "verdict": "same-id",
+      "evidence": "Id is GatewayId (the slot key); one route table per gateway (inferred)"
+    },
+    {
+      "type": "AWS::EC2::IPAMAllocation",
+      "verdict": "member",
+      "evidence": "Id minted per allocation; a pool holds many, overlapping CIDR refused (inferred)"
+    },
+    {
+      "type": "AWS::EC2::IPAMPoolCidr",
+      "verdict": "member",
+      "evidence": "Id minted per CIDR; a pool holds many CIDRs (inferred)"
+    },
+    {
+      "type": "AWS::EC2::IPAMResourceDiscoveryAssociation",
+      "verdict": "member",
+      "evidence": "minted id per (ipam, discovery); an IPAM holds many discoveries (inferred)"
+    },
+    {
+      "type": "AWS::EC2::IpPoolRouteTableAssociation",
+      "verdict": "minted-id",
+      "evidence": "AssociationId minted per AssociateRouteTable (inferred)"
+    },
+    {
+      "type": "AWS::EC2::LocalGatewayRoute",
+      "verdict": "member",
+      "evidence": "Id is (route table, CIDR); a table holds many routes, a taken CIDR refuses (inferred)"
+    },
+    {
+      "type": "AWS::EC2::NetworkInsightsAccessScopeAnalysis",
+      "verdict": "minted-id",
+      "evidence": "StartNetworkInsightsAccessScopeAnalysis mints an analysis id per run (inferred)"
+    },
+    {
+      "type": "AWS::EC2::NetworkInsightsAnalysis",
+      "verdict": "minted-id",
+      "evidence": "StartNetworkInsightsAnalysis mints an analysis id per run (inferred)"
+    },
+    {
+      "type": "AWS::EC2::NetworkInterfaceAttachment",
+      "verdict": "refuses",
+      "evidence": "an ENI attaches once and a device index holds one ENI; a second attach is refused (documented)"
+    },
+    {
+      "type": "AWS::EC2::NetworkPerformanceMetricSubscription",
+      "verdict": "member",
+      "evidence": "Id is the full tuple (source, destination, metric, statistic) (inferred)"
     },
     {
       "type": "AWS::EC2::RouteServerAssociation",
@@ -1192,9 +2177,49 @@
       "evidence": "Id is (route server, VPC); the VPC key is part of the id (inferred)"
     },
     {
+      "type": "AWS::EC2::RouteServerPropagation",
+      "verdict": "member",
+      "evidence": "Id is (route server, route table); many tables per server (inferred)"
+    },
+    {
+      "type": "AWS::EC2::SecurityGroupEgress",
+      "verdict": "refuses",
+      "evidence": "an identical rule is refused InvalidPermission.Duplicate; distinct rules coexist (documented)"
+    },
+    {
       "type": "AWS::EC2::SecurityGroupVpcAssociation",
       "verdict": "member",
       "evidence": "Id is (group, VPC); a group associates with many VPCs (inferred)"
+    },
+    {
+      "type": "AWS::EC2::SnapshotBlockPublicAccess",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::EC2::SqlHaStandbyDetectedInstance",
+      "verdict": "same-id",
+      "evidence": "Id is InstanceId (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::EC2::SubnetCidrBlock",
+      "verdict": "refuses",
+      "evidence": "a subnet holds one IPv6 CIDR; a second AssociateSubnetCidrBlock is refused (documented)"
+    },
+    {
+      "type": "AWS::EC2::SubnetCidrReservation",
+      "verdict": "member",
+      "evidence": "Id minted per reservation; a subnet holds many reservations (inferred)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayAttachmentNatConfiguration",
+      "verdict": "same-id",
+      "evidence": "Arn is synthetic from the attachment id (the slot key) (documented)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayMeteringPolicyEntry",
+      "verdict": "member",
+      "evidence": "Id is (policy, rule number); many entries per policy (inferred)"
     },
     {
       "type": "AWS::EC2::TransitGatewayMulticastDomainAssociation",
@@ -1202,9 +2227,29 @@
       "evidence": "Id is (domain, attachment, subnet); many subnets per domain (inferred)"
     },
     {
+      "type": "AWS::EC2::TransitGatewayMulticastGroupMember",
+      "verdict": "member",
+      "evidence": "Id is (domain, group IP, ENI); many members per group (inferred)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayMulticastGroupSource",
+      "verdict": "member",
+      "evidence": "Id is (domain, group IP, ENI); many sources per group (inferred)"
+    },
+    {
       "type": "AWS::EC2::TransitGatewayPolicyTableAssociation",
       "verdict": "refuses",
       "evidence": "Analogue of the RT association: attachment holds one policy table; id includes both (not read from API doc) (inferred)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayPolicyTableEntry",
+      "verdict": "member",
+      "evidence": "Id is (policy table, rule number); many entries per table (inferred)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayRoute",
+      "verdict": "member",
+      "evidence": "Id is (route table, CIDR); many routes per table, a taken CIDR refuses (inferred)"
     },
     {
       "type": "AWS::EC2::TransitGatewayRouteTableAssociation",
@@ -1212,9 +2257,24 @@
       "evidence": "API doc: \"You can associate only one route table with an attachment\"; id is (RT, attachment) so second create is refused, error code not documented (documented)"
     },
     {
+      "type": "AWS::EC2::TransitGatewayRouteTablePropagation",
+      "verdict": "member",
+      "evidence": "Id is (route table, attachment); an attachment propagates to many tables (inferred)"
+    },
+    {
       "type": "AWS::EC2::VolumeAttachment",
       "verdict": "refuses",
       "evidence": "Id is (volume, instance); non-multi-attach volume in use is refused (VolumeInUse); instance holds many volumes (inferred)"
+    },
+    {
+      "type": "AWS::EC2::VPCBlockPublicAccessOptions",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::EC2::VPCCidrBlock",
+      "verdict": "member",
+      "evidence": "Id minted per CIDR; a VPC holds many CIDR blocks, a duplicate CIDR is refused (inferred)"
     },
     {
       "type": "AWS::EC2::VPCDHCPOptionsAssociation",
@@ -1222,9 +2282,224 @@
       "evidence": "AssociateDhcpOptions replaces the one options set of the VPC; the delete of the old identifier puts the VPC on default (measured, #8076)"
     },
     {
+      "type": "AWS::EC2::VPNConnectionRoute",
+      "verdict": "member",
+      "evidence": "Id is (VPN connection, CIDR); many static routes per connection (inferred)"
+    },
+    {
+      "type": "AWS::ECR::PullTimeUpdateExclusion",
+      "verdict": "same-id",
+      "evidence": "Id is PrincipalArn (the whole key) (inferred)"
+    },
+    {
+      "type": "AWS::ECR::RegistryPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::ECR::RegistryScanningConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::ECR::ReplicationConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::ECR::SigningConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::ECS::ClusterCapacityProviderAssociations",
+      "verdict": "same-id",
+      "evidence": "Id is Cluster (the slot key); Put replaces the set in place (inferred)"
+    },
+    {
+      "type": "AWS::ECS::DaemonTaskDefinition",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per register (new revision) (inferred)"
+    },
+    {
       "type": "AWS::ECS::GatewayClusterAssociations",
       "verdict": "member",
       "evidence": "Id is (gateway, cluster) (inferred)"
+    },
+    {
+      "type": "AWS::ECS::PrimaryTaskSet",
+      "verdict": "same-id",
+      "evidence": "Id is (cluster, service), the slot key; TaskSetId (the value) is not in the id; delete is a no-op (inferred)"
+    },
+    {
+      "type": "AWS::ECS::TaskSet",
+      "verdict": "member",
+      "evidence": "Id minted per task set; an EXTERNAL service holds many task sets; primary is a separate type (inferred)"
+    },
+    {
+      "type": "AWS::EKS::AccessEntry",
+      "verdict": "member",
+      "evidence": "Id is (cluster, principal ARN); one entry per principal, the principal is in the id (inferred)"
+    },
+    {
+      "type": "AWS::EKS::Addon",
+      "verdict": "member",
+      "evidence": "Id is (cluster, addon name); many add-ons per cluster (inferred)"
+    },
+    {
+      "type": "AWS::EKS::CertificateAuthority",
+      "verdict": "refuses",
+      "evidence": "a cluster holds two CAs: a third create answers InvalidRequest; a new CA is not used until rotated, and its delete leaves the active one (measured, #8105)"
+    },
+    {
+      "type": "AWS::EKS::FargateProfile",
+      "verdict": "member",
+      "evidence": "Id is (cluster, profile name); many profiles per cluster (inferred)"
+    },
+    {
+      "type": "AWS::EKS::IdentityProviderConfig",
+      "verdict": "refuses",
+      "evidence": "One OIDC identity provider per cluster; a second AssociateIdentityProviderConfig is refused (documented)"
+    },
+    {
+      "type": "AWS::ElasticBeanstalk::ApplicationVersion",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within ApplicationName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ElasticBeanstalk::ConfigurationTemplate",
+      "verdict": "minted-id",
+      "evidence": "TemplateName minted per create within ApplicationName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingProxy::CertificateAssociation",
+      "verdict": "member",
+      "evidence": "minted ARN per certificate association; a proxy holds many certificates (inferred)"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::TrustStoreRevocation",
+      "verdict": "member",
+      "evidence": "RevocationId minted per revocation file; a trust store holds many (inferred)"
+    },
+    {
+      "type": "AWS::EMR::Step",
+      "verdict": "minted-id",
+      "evidence": "step Id minted per AddJobFlowSteps; a cluster holds many steps (inferred)"
+    },
+    {
+      "type": "AWS::EMR::StudioSessionMapping",
+      "verdict": "member",
+      "evidence": "Id is (studio, identity type, identity name); many per studio (inferred)"
+    },
+    {
+      "type": "AWS::EntityResolution::PolicyStatement",
+      "verdict": "member",
+      "evidence": "Id is (resource ARN, statement id); many statements per policy (inferred)"
+    },
+    {
+      "type": "AWS::Events::EventBusPolicy",
+      "verdict": "member",
+      "evidence": "Id is (bus, statement id); a bus policy holds many statements (inferred)"
+    },
+    {
+      "type": "AWS::EventSchemas::RegistryPolicy",
+      "verdict": "refuses",
+      "evidence": "Id is the registry name; a second create on the registry answers AlreadyExists (measured, #8105)"
+    },
+    {
+      "type": "AWS::EventsV2::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::FIS::TargetAccountConfiguration",
+      "verdict": "member",
+      "evidence": "Id is (template, account); many accounts per template (inferred)"
+    },
+    {
+      "type": "AWS::FMS::ApplicationsList",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per PutAppsList without a ListId (inferred)"
+    },
+    {
+      "type": "AWS::FMS::NotificationChannel",
+      "verdict": "same-id",
+      "evidence": "Id is SnsTopicArn; account holds one channel, same props give one Id (inferred)"
+    },
+    {
+      "type": "AWS::FMS::Policy",
+      "verdict": "minted-id",
+      "evidence": "Id minted per PutPolicy without a PolicyId (inferred)"
+    },
+    {
+      "type": "AWS::FMS::ProtocolsList",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per PutProtocolsList without a ListId (inferred)"
+    },
+    {
+      "type": "AWS::FMS::ResourceSet",
+      "verdict": "minted-id",
+      "evidence": "Id minted per PutResourceSet without an Id (inferred)"
+    },
+    {
+      "type": "AWS::FraudDetector::EntityType",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from Name; Put upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::FraudDetector::Label",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from Name; Put upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::FraudDetector::Outcome",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from Name; Put upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::Glue::ConnectionType",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from ConnectionType (the name) (inferred)"
+    },
+    {
+      "type": "AWS::Glue::DataCatalogEncryptionSettings",
+      "verdict": "same-id",
+      "evidence": "Id is CatalogId, the account catalog singleton (inferred)"
+    },
+    {
+      "type": "AWS::Glue::Integration",
+      "verdict": "minted-id",
+      "evidence": "IntegrationArn minted per create within IntegrationName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Glue::IntegrationResourceProperty",
+      "verdict": "refuses",
+      "evidence": "One property record per ResourceArn; a second create on the same resource is refused (inferred)"
+    },
+    {
+      "type": "AWS::Glue::Partition",
+      "verdict": "member",
+      "evidence": "Id carries the partition values; a table holds many partitions, duplicate values AlreadyExists (inferred)"
+    },
+    {
+      "type": "AWS::Glue::SchemaVersion",
+      "verdict": "same-id",
+      "evidence": "RegisterSchemaVersion returns the existing VersionId for an identical definition (documented)"
+    },
+    {
+      "type": "AWS::Glue::SchemaVersionMetadata",
+      "verdict": "member",
+      "evidence": "Id is (schema version, key, value); many pairs per version (inferred)"
+    },
+    {
+      "type": "AWS::Glue::TableOptimizer",
+      "verdict": "same-id",
+      "evidence": "Id is (catalog, database, table, type), the slot key; one optimizer per type per table (inferred)"
+    },
+    {
+      "type": "AWS::GroundStation::MissionProfile",
+      "verdict": "minted-id",
+      "evidence": "Id, Arn minted per create; many per parent, no shared slot (inferred)"
     },
     {
       "type": "AWS::GuardDuty::CustomDetectionRuleAssociation",
@@ -1232,9 +2507,109 @@
       "evidence": "AssociationId minted within a rule (inferred)"
     },
     {
+      "type": "AWS::GuardDuty::Filter",
+      "verdict": "member",
+      "evidence": "Id is (detector, filter name); many filters per detector (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::IPSet",
+      "verdict": "refuses",
+      "evidence": "Trusted IP sets quota is 1 per detector; a second CreateIPSet is refused (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::Master",
+      "verdict": "refuses",
+      "evidence": "A member account has one administrator; accepting a second while associated is refused (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::Member",
+      "verdict": "member",
+      "evidence": "Id is (detector, member account); many members per detector (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::PublishingDestination",
+      "verdict": "refuses",
+      "evidence": "Detector exports findings to one destination; a second CreatePublishingDestination is refused (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::ThreatEntitySet",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within DetectorId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::ThreatIntelSet",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within DetectorId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::TrustedEntitySet",
+      "verdict": "refuses",
+      "evidence": "Trusted entity sets are 1 per detector like trusted IP sets; a second create is refused (inferred)"
+    },
+    {
+      "type": "AWS::IAM::GroupPolicy",
+      "verdict": "member",
+      "evidence": "Id is (group, policy name); a group holds many inline policies (inferred)"
+    },
+    {
+      "type": "AWS::IAM::RolePolicy",
+      "verdict": "member",
+      "evidence": "Id is (role, policy name); a role holds many inline policies (inferred)"
+    },
+    {
+      "type": "AWS::IAM::ServerCertificate",
+      "verdict": "same-id",
+      "evidence": "Id is the user-given name (the whole key); a second create on it targets one record (inferred)"
+    },
+    {
+      "type": "AWS::IAM::UserPolicy",
+      "verdict": "member",
+      "evidence": "Id is (user, policy name); a user holds many inline policies (inferred)"
+    },
+    {
+      "type": "AWS::IdentityStore::Group",
+      "verdict": "minted-id",
+      "evidence": "GroupId minted per create within IdentityStoreId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::IdentityStore::GroupMembership",
+      "verdict": "member",
+      "evidence": "MembershipId minted per (group, member); a group holds many members (inferred)"
+    },
+    {
+      "type": "AWS::IoT::AccountAuditConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::IoT::CACertificate",
+      "verdict": "refuses",
+      "evidence": "registering the same CA PEM twice is refused ResourceAlreadyExists (inferred)"
+    },
+    {
+      "type": "AWS::IoT::EncryptionConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::IoT::Logging",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
       "type": "AWS::IoT::PolicyPrincipalAttachment",
       "verdict": "member",
       "evidence": "Id is (policy, principal); many principals per policy (inferred)"
+    },
+    {
+      "type": "AWS::IoT::ResourceSpecificLogging",
+      "verdict": "same-id",
+      "evidence": "TargetId is (TargetType, TargetName), the slot key (inferred)"
+    },
+    {
+      "type": "AWS::IoT::SoftwarePackageVersion",
+      "verdict": "member",
+      "evidence": "Id is (package, version name); many versions per package (inferred)"
     },
     {
       "type": "AWS::IoT::ThingPrincipalAttachment",
@@ -1242,9 +2617,289 @@
       "evidence": "Id is (thing, principal); many principals per thing (inferred)"
     },
     {
+      "type": "AWS::IoTSecureTunneling::Tunnel",
+      "verdict": "minted-id",
+      "evidence": "TunnelArn minted per OpenTunnel (inferred)"
+    },
+    {
+      "type": "AWS::IoTTwinMaker::ComponentType",
+      "verdict": "member",
+      "evidence": "Id is (workspace, component type id); many per workspace (inferred)"
+    },
+    {
+      "type": "AWS::IoTTwinMaker::Entity",
+      "verdict": "member",
+      "evidence": "Id is (workspace, entity id); many per workspace (inferred)"
+    },
+    {
+      "type": "AWS::IoTTwinMaker::Scene",
+      "verdict": "member",
+      "evidence": "Id is (workspace, scene id); many per workspace (inferred)"
+    },
+    {
+      "type": "AWS::IoTTwinMaker::SyncJob",
+      "verdict": "same-id",
+      "evidence": "Id is (workspace, sync source), the slot key; one job per source (inferred)"
+    },
+    {
+      "type": "AWS::IoTWireless::PartnerAccount",
+      "verdict": "same-id",
+      "evidence": "Id is PartnerAccountId (the whole key) (inferred)"
+    },
+    {
+      "type": "AWS::IoTWireless::WirelessDeviceImportTask",
+      "verdict": "minted-id",
+      "evidence": "StartWirelessDeviceImportTask mints a task id per run (inferred)"
+    },
+    {
+      "type": "AWS::IVS::PlaybackKeyPair",
+      "verdict": "minted-id",
+      "evidence": "ImportPlaybackKeyPair mints an ARN per key pair (inferred)"
+    },
+    {
+      "type": "AWS::IVS::PublicKey",
+      "verdict": "minted-id",
+      "evidence": "ImportPublicKey mints an ARN per key (inferred)"
+    },
+    {
+      "type": "AWS::Kendra::DataSource",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within IndexId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Kendra::Faq",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within IndexId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Kinesis::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::LakeFormation::DataCellsFilter",
+      "verdict": "member",
+      "evidence": "Id is (catalog, database, table, name); many filters per table (inferred)"
+    },
+    {
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "verdict": "refuses",
+      "evidence": "Id is (catalog, main) outside CloudFormation (APPEND is refused there); a second REPLACE create answers AlreadyExists (measured, #8105)"
+    },
+    {
+      "type": "AWS::LakeFormation::PrincipalPermissions",
+      "verdict": "same-id",
+      "evidence": "Id is derived from (principal, resource); grants on one pair carry one Id (inferred)"
+    },
+    {
+      "type": "AWS::LakeFormation::Resource",
+      "verdict": "same-id",
+      "evidence": "Id mirrors ResourceArn (the slot key) (documented)"
+    },
+    {
       "type": "AWS::LakeFormation::TagAssociation",
       "verdict": "member",
       "evidence": "Id is (resource, tags); a resource holds many LF-tags (inferred)"
+    },
+    {
+      "type": "AWS::Lambda::LayerVersionPermission",
+      "verdict": "member",
+      "evidence": "each record adds its own statement on the layer version; many coexist (inferred)"
+    },
+    {
+      "type": "AWS::Lambda::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::Lex::BotAlias",
+      "verdict": "minted-id",
+      "evidence": "BotAliasId minted per create within BotId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Lex::BotVersion",
+      "verdict": "minted-id",
+      "evidence": "BotVersion minted per create within BotId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per RegisterSubscriptionProvider (inferred)"
+    },
+    {
+      "type": "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint",
+      "verdict": "refuses",
+      "evidence": "One license server endpoint per identity provider; a second create is refused (inferred)"
+    },
+    {
+      "type": "AWS::Lightsail::LoadBalancerTlsCertificate",
+      "verdict": "member",
+      "evidence": "Id is (certificate, load balancer); a load balancer holds two certs and the delete of a detached one leaves the attached one (inferred)"
+    },
+    {
+      "type": "AWS::Location::TrackerConsumer",
+      "verdict": "member",
+      "evidence": "Id is (tracker, consumer ARN); many consumers per tracker (inferred)"
+    },
+    {
+      "type": "AWS::Logs::AccountPolicy",
+      "verdict": "refuses",
+      "evidence": "a second FIELD_INDEX_POLICY account policy under another name answers InvalidRequest (measured, #8105)"
+    },
+    {
+      "type": "AWS::Logs::Destination",
+      "verdict": "same-id",
+      "evidence": "Id is the destination name; PutDestination upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::Logs::Integration",
+      "verdict": "same-id",
+      "evidence": "Id is the integration name; PutIntegration upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::Logs::LogStream",
+      "verdict": "member",
+      "evidence": "Id is (log group, stream name); many streams per group (inferred)"
+    },
+    {
+      "type": "AWS::Logs::MetricFilter",
+      "verdict": "member",
+      "evidence": "Id is (log group, filter name); many filters per group (inferred)"
+    },
+    {
+      "type": "AWS::Logs::QueryDefinition",
+      "verdict": "minted-id",
+      "evidence": "PutQueryDefinition without an id mints a new definition; many per account (inferred)"
+    },
+    {
+      "type": "AWS::Logs::ResourcePolicy",
+      "verdict": "refuses",
+      "evidence": "the create answers AlreadyExists for a taken PolicyName (measured, #7372)"
+    },
+    {
+      "type": "AWS::Logs::StorageTierPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the account id; one policy per account (inferred)"
+    },
+    {
+      "type": "AWS::Logs::SubscriptionFilter",
+      "verdict": "member",
+      "evidence": "Id is (log group, filter name); a group holds up to two filters (documented)"
+    },
+    {
+      "type": "AWS::Logs::Transformer",
+      "verdict": "same-id",
+      "evidence": "Id is the log group; one transformer per log group (inferred)"
+    },
+    {
+      "type": "AWS::Macie::Session",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::BridgeOutput",
+      "verdict": "member",
+      "evidence": "Id is (bridge, name); many outputs per bridge (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::BridgeSource",
+      "verdict": "member",
+      "evidence": "Id is (bridge, name); many sources per bridge (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::DestinationEndpoint",
+      "verdict": "minted-id",
+      "evidence": "minted ARN per endpoint; many per account (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::FlowEntitlement",
+      "verdict": "member",
+      "evidence": "Arn minted per entitlement; a flow holds many, names unique per flow (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::FlowMediaStream",
+      "verdict": "member",
+      "evidence": "a flow holds many media streams; Arn per stream (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::FlowOutput",
+      "verdict": "member",
+      "evidence": "OutputArn minted per output; a flow holds many (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::FlowVpcInterface",
+      "verdict": "member",
+      "evidence": "Id is (flow, name); many VPC interfaces per flow (inferred)"
+    },
+    {
+      "type": "AWS::MediaConnect::SourceEndpoint",
+      "verdict": "minted-id",
+      "evidence": "minted ARN per endpoint; many per account (inferred)"
+    },
+    {
+      "type": "AWS::MediaConvert::CertificateAssociation",
+      "verdict": "same-id",
+      "evidence": "Id is the certificate Arn (the whole key) (inferred)"
+    },
+    {
+      "type": "AWS::MediaLive::ChannelPlacementGroup",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within ClusterId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::MediaLive::Multiplexprogram",
+      "verdict": "member",
+      "evidence": "Id is (multiplex, program name); many programs per multiplex (inferred)"
+    },
+    {
+      "type": "AWS::MediaPackageV2::ChannelPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is (channel group, channel), the slot key; PutChannelPolicy upserts the one policy (inferred)"
+    },
+    {
+      "type": "AWS::MediaPackageV2::OriginEndpointPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is (group, channel, endpoint), the slot key; PutOriginEndpointPolicy upserts the one policy (inferred)"
+    },
+    {
+      "type": "AWS::MediaTailor::ChannelPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::MediaTailor::Function",
+      "verdict": "same-id",
+      "evidence": "Id is FunctionId (user-given, the whole key) (inferred)"
+    },
+    {
+      "type": "AWS::MediaTailor::LiveSource",
+      "verdict": "member",
+      "evidence": "Id is (source location, name); many per location (inferred)"
+    },
+    {
+      "type": "AWS::MediaTailor::PlaybackConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is Name; Put upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::MediaTailor::VodSource",
+      "verdict": "member",
+      "evidence": "Id is (source location, name); many per location (inferred)"
+    },
+    {
+      "type": "AWS::MSK::BatchScramSecret",
+      "verdict": "same-id",
+      "evidence": "Id is ClusterArn (the slot key); the record owns the secret set (inferred)"
+    },
+    {
+      "type": "AWS::MSK::ClusterPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::NetworkFirewall::LoggingConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is FirewallArn (the slot key) (inferred)"
     },
     {
       "type": "AWS::NetworkManager::ContextStoreAssociation",
@@ -1262,9 +2917,34 @@
       "evidence": "Id is (global network, customer gateway ARN); DeviceId (the slot value) is not in the id (inferred)"
     },
     {
+      "type": "AWS::NetworkManager::Device",
+      "verdict": "minted-id",
+      "evidence": "DeviceId minted per create within GlobalNetworkId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::NetworkManager::Link",
+      "verdict": "minted-id",
+      "evidence": "LinkId minted per create within GlobalNetworkId; many per parent, no shared slot (inferred)"
+    },
+    {
       "type": "AWS::NetworkManager::LinkAssociation",
       "verdict": "member",
       "evidence": "Id is (global network, device, link) (inferred)"
+    },
+    {
+      "type": "AWS::NetworkManager::Site",
+      "verdict": "minted-id",
+      "evidence": "SiteId minted per create within GlobalNetworkId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::NetworkManager::TransitGatewayRegistration",
+      "verdict": "member",
+      "evidence": "Id is (global network, TGW ARN); a network registers many TGWs (inferred)"
+    },
+    {
+      "type": "AWS::NetworkMonitor::Probe",
+      "verdict": "minted-id",
+      "evidence": "ProbeId minted per create within MonitorName; many per parent, no shared slot (inferred)"
     },
     {
       "type": "AWS::Notifications::ChannelAssociation",
@@ -1282,14 +2962,214 @@
       "evidence": "Id is (channel ARN, configuration ARN) (inferred)"
     },
     {
+      "type": "AWS::Notifications::NotificationHub",
+      "verdict": "same-id",
+      "evidence": "Id is Region (the whole key) (inferred)"
+    },
+    {
       "type": "AWS::Notifications::OrganizationalUnitAssociation",
       "verdict": "member",
       "evidence": "Id is (configuration ARN, OU id) (inferred)"
     },
     {
-      "type": "AWS::RAM::PermissionAssociation",
+      "type": "AWS::ObservabilityAdmin::TelemetryEnrichment",
+      "verdict": "same-id",
+      "evidence": "Id is the scope; one enrichment setting per scope (inferred)"
+    },
+    {
+      "type": "AWS::OpenSearch::DataSource",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from (domain, Name) (inferred)"
+    },
+    {
+      "type": "AWS::OpenSearchServerless::AccessPolicy",
       "verdict": "member",
-      "evidence": "Id is (share ARN, permission ARN); a share holds one permission per resource type but the permission is in the id (inferred)"
+      "evidence": "Id is (type, name); many policies per account (inferred)"
+    },
+    {
+      "type": "AWS::OpenSearchServerless::CollectionIndex",
+      "verdict": "member",
+      "evidence": "Id is (collection, index name); many indexes per collection (inferred)"
+    },
+    {
+      "type": "AWS::OpenSearchServerless::Index",
+      "verdict": "member",
+      "evidence": "Id is (collection endpoint, index name); many indexes per collection (inferred)"
+    },
+    {
+      "type": "AWS::OpenSearchServerless::LifecyclePolicy",
+      "verdict": "member",
+      "evidence": "Id is (type, name); many policies per account (inferred)"
+    },
+    {
+      "type": "AWS::OpenSearchServerless::SecurityPolicy",
+      "verdict": "member",
+      "evidence": "Id is (type, name); many policies per account (inferred)"
+    },
+    {
+      "type": "AWS::OpenSearchService::ReplicationPeer",
+      "verdict": "member",
+      "evidence": "Id is (domain, peer domain ARN); many peers per domain (inferred)"
+    },
+    {
+      "type": "AWS::Organizations::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "PutResourcePolicy updates the organization one policy in place; not measured: needs an organization management account (inferred)"
+    },
+    {
+      "type": "AWS::Panorama::PackageVersion",
+      "verdict": "member",
+      "evidence": "Id is (package, version, patch); many versions per package (inferred)"
+    },
+    {
+      "type": "AWS::PCAConnectorAD::ServicePrincipalName",
+      "verdict": "member",
+      "evidence": "Id is (connector, directory registration); the full pair names the record (inferred)"
+    },
+    {
+      "type": "AWS::PCAConnectorAD::TemplateGroupAccessControlEntry",
+      "verdict": "member",
+      "evidence": "Id is (template, group SID); many entries per template (inferred)"
+    },
+    {
+      "type": "AWS::Polly::Lexicon",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from Name; PutLexicon upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::QBusiness::DataAccessor",
+      "verdict": "minted-id",
+      "evidence": "DataAccessorId minted per create within ApplicationId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::QBusiness::DataSource",
+      "verdict": "minted-id",
+      "evidence": "DataSourceId minted per create within ApplicationId, IndexId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::QBusiness::Index",
+      "verdict": "refuses",
+      "evidence": "One index per Q Business application (quota 1); a second CreateIndex is refused (inferred)"
+    },
+    {
+      "type": "AWS::QBusiness::Permission",
+      "verdict": "member",
+      "evidence": "Id is (application, statement id); many statements per application (inferred)"
+    },
+    {
+      "type": "AWS::QBusiness::Plugin",
+      "verdict": "minted-id",
+      "evidence": "PluginId minted per create within ApplicationId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::QBusiness::Retriever",
+      "verdict": "refuses",
+      "evidence": "One retriever per Q Business application; a second CreateRetriever is refused (inferred)"
+    },
+    {
+      "type": "AWS::QBusiness::WebExperience",
+      "verdict": "minted-id",
+      "evidence": "WebExperienceId minted per create within ApplicationId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::QLDB::Stream",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within LedgerName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::ActionConnector",
+      "verdict": "member",
+      "evidence": "Id is (account, connector id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Agent",
+      "verdict": "member",
+      "evidence": "Id is (account, agent id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Analysis",
+      "verdict": "member",
+      "evidence": "Id is (account, analysis id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::CustomPermissions",
+      "verdict": "member",
+      "evidence": "Id is (account, permissions name); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Dashboard",
+      "verdict": "member",
+      "evidence": "Id is (account, dashboard id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::DataSet",
+      "verdict": "member",
+      "evidence": "Id is (account, dataset id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::DataSource",
+      "verdict": "member",
+      "evidence": "Id is (account, data source id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::DLPSetting",
+      "verdict": "member",
+      "evidence": "Id is (account, setting id); the setting id is in the id (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Folder",
+      "verdict": "member",
+      "evidence": "Id is (account, folder id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::KnowledgeBase",
+      "verdict": "member",
+      "evidence": "Id is (account, knowledge base id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::LimitsProfile",
+      "verdict": "minted-id",
+      "evidence": "ProfileId minted per create within AccountId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::RefreshSchedule",
+      "verdict": "member",
+      "evidence": "Id is (account, dataset, schedule id); many schedules per dataset (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Space",
+      "verdict": "member",
+      "evidence": "Id is (account, space id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Template",
+      "verdict": "member",
+      "evidence": "Id is (account, template id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Theme",
+      "verdict": "member",
+      "evidence": "Id is (account, theme id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::Topic",
+      "verdict": "member",
+      "evidence": "Id is (account, topic id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::TopicV2",
+      "verdict": "member",
+      "evidence": "Id is (account, topic id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::QuickSight::VPCConnection",
+      "verdict": "member",
+      "evidence": "Id is (account, VPC connection id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::RAM::PermissionAssociation",
+      "verdict": "displaces",
+      "evidence": "Replace true swaps the share one permission for the type under a new identifier; the old identifier then reads and deletes as NotFound (measured, #8105)"
     },
     {
       "type": "AWS::RAM::PrincipalAssociation",
@@ -1307,6 +3187,261 @@
       "evidence": "Id is (share ARN, source id) (inferred)"
     },
     {
+      "type": "AWS::RDS::CustomDBEngineVersion",
+      "verdict": "member",
+      "evidence": "Id is (engine, engine version); many versions per engine (inferred)"
+    },
+    {
+      "type": "AWS::Redshift::EndpointAuthorization",
+      "verdict": "member",
+      "evidence": "Id is (cluster, account); many accounts per cluster (inferred)"
+    },
+    {
+      "type": "AWS::RedshiftServerless::ExpressConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the workgroup name; one configuration per workgroup (inferred)"
+    },
+    {
+      "type": "AWS::RefactorSpaces::Application",
+      "verdict": "minted-id",
+      "evidence": "ApplicationIdentifier minted per create within EnvironmentIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::RefactorSpaces::Route",
+      "verdict": "minted-id",
+      "evidence": "RouteIdentifier minted per create within EnvironmentIdentifier, ApplicationIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::RefactorSpaces::Service",
+      "verdict": "minted-id",
+      "evidence": "ServiceIdentifier minted per create within EnvironmentIdentifier, ApplicationIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ResilienceHubV2::ServiceFunction",
+      "verdict": "minted-id",
+      "evidence": "ServiceFunctionId minted per create within ServiceArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ResilienceHubV2::UserJourney",
+      "verdict": "minted-id",
+      "evidence": "UserJourneyId minted per create within SystemIdentifier; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::ResourceExplorer2::DefaultViewAssociation",
+      "verdict": "same-id",
+      "evidence": "Id is the associated principal (account), the slot key (inferred)"
+    },
+    {
+      "type": "AWS::RolesAnywhere::CRL",
+      "verdict": "minted-id",
+      "evidence": "ImportCrl mints a CRL id per import; a trust anchor holds many (inferred)"
+    },
+    {
+      "type": "AWS::Route53::DNSSEC",
+      "verdict": "same-id",
+      "evidence": "Id is HostedZoneId (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::Route53::KeySigningKey",
+      "verdict": "member",
+      "evidence": "Id is (zone, KSK name); a zone holds up to two KSKs (inferred)"
+    },
+    {
+      "type": "AWS::Route53::RecordSetProtection",
+      "verdict": "same-id",
+      "evidence": "Id is (zone, record name, type), the slot key; one protection flag per record set (inferred)"
+    },
+    {
+      "type": "AWS::Route53GlobalResolver::HostedZoneAssociation",
+      "verdict": "member",
+      "evidence": "minted id per (zone, resource); many per resource (inferred)"
+    },
+    {
+      "type": "AWS::Route53Profiles::ProfileAssociation",
+      "verdict": "refuses",
+      "evidence": "a VPC can be associated with only one Profile; a second AssociateProfile is refused (documented)"
+    },
+    {
+      "type": "AWS::Route53Profiles::ProfileResourceAssociation",
+      "verdict": "member",
+      "evidence": "a profile holds many resources; minted id per (profile, resource) (inferred)"
+    },
+    {
+      "type": "AWS::Route53Resolver::FirewallConfig",
+      "verdict": "same-id",
+      "evidence": "one config per VPC with a fixed id; Update edits it in place (inferred)"
+    },
+    {
+      "type": "AWS::Route53Resolver::FirewallRuleGroupAssociation",
+      "verdict": "refuses",
+      "evidence": "same group on a VPC, or same Priority on a VPC, is refused (inferred)"
+    },
+    {
+      "type": "AWS::Route53Resolver::ResolverConfig",
+      "verdict": "same-id",
+      "evidence": "Id is ResourceId (the VPC, slot key) (inferred)"
+    },
+    {
+      "type": "AWS::Route53Resolver::ResolverDNSSECConfig",
+      "verdict": "refuses",
+      "evidence": "Id is minted per VPC config; a second create on the VPC answers AlreadyExists (measured, #8105)"
+    },
+    {
+      "type": "AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation",
+      "verdict": "refuses",
+      "evidence": "a second association of another config with the VPC answers InvalidRequest (measured, #8105)"
+    },
+    {
+      "type": "AWS::Route53Resolver::ResolverRuleAssociation",
+      "verdict": "refuses",
+      "evidence": "the same rule on a VPC, or a second rule for one domain, is refused (inferred)"
+    },
+    {
+      "type": "AWS::S3::MultiRegionAccessPointPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::S3::StorageLens",
+      "verdict": "same-id",
+      "evidence": "Id is the configuration id the template names; PutStorageLensConfiguration upserts it (inferred)"
+    },
+    {
+      "type": "AWS::S3Express::BucketPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::S3Files::FileSystemPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::S3ObjectLambda::AccessPointPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::S3Outposts::BucketPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::S3Tables::TableBucketPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::S3Tables::TablePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::S3Vectors::VectorBucketPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::SageMaker::App",
+      "verdict": "member",
+      "evidence": "Id is (domain, profile, app type, app name); many per profile (inferred)"
+    },
+    {
+      "type": "AWS::SageMaker::Device",
+      "verdict": "same-id",
+      "evidence": "Id is DeviceName (the whole key) (inferred)"
+    },
+    {
+      "type": "AWS::SageMaker::EndpointPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::SageMaker::Space",
+      "verdict": "member",
+      "evidence": "Id is (domain, space name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::SageMaker::UserProfile",
+      "verdict": "member",
+      "evidence": "Id is (domain, profile name); many per domain (inferred)"
+    },
+    {
+      "type": "AWS::SecretsManager::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the secret ARN (the slot key) (documented)"
+    },
+    {
+      "type": "AWS::SecretsManager::RotationSchedule",
+      "verdict": "same-id",
+      "evidence": "Id is the secret ARN (the slot key) (documented)"
+    },
+    {
+      "type": "AWS::SecretsManager::SecretTargetAttachment",
+      "verdict": "same-id",
+      "evidence": "Id is the secret ARN (Ref returns it), the slot key (inferred)"
+    },
+    {
+      "type": "AWS::SecurityAgent::Artifact",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per AddArtifact (inferred)"
+    },
+    {
+      "type": "AWS::SecurityAgent::Pentest",
+      "verdict": "minted-id",
+      "evidence": "PentestId minted per create within AgentSpaceId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::DelegatedAdmin",
+      "verdict": "same-id",
+      "evidence": "Id is account/region (pattern), the org slot key (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::Hub",
+      "verdict": "same-id",
+      "evidence": "ARN is the account hub ARN, fixed per region (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::HubV2",
+      "verdict": "same-id",
+      "evidence": "HubV2Arn is fixed per account and region (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::OrganizationConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is account/region/securityhub-organization-configuration, fixed (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::PolicyAssociation",
+      "verdict": "same-id",
+      "evidence": "a target holds one configuration policy and the id names the target association; not measured: needs an organization (#8117) (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::ProductSubscription",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from the product ARN in the account (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::SecurityControl",
+      "verdict": "same-id",
+      "evidence": "Id is SecurityControlId (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::SecurityHub::Standard",
+      "verdict": "same-id",
+      "evidence": "StandardsSubscriptionArn is derived from the standard in the account (inferred)"
+    },
+    {
+      "type": "AWS::SecurityLake::AwsLogSource",
+      "verdict": "same-id",
+      "evidence": "Id is (source name, version), regionally unique per the schema; one record per source (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalog::AcceptedPortfolioShare",
+      "verdict": "same-id",
+      "evidence": "Id is PortfolioId (the slot key) (inferred)"
+    },
+    {
       "type": "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
       "verdict": "member",
       "evidence": "Id is (portfolio, principal ARN) (inferred)"
@@ -1315,6 +3450,11 @@
       "type": "AWS::ServiceCatalog::PortfolioProductAssociation",
       "verdict": "member",
       "evidence": "Id is (portfolio, product) (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalog::PortfolioShare",
+      "verdict": "member",
+      "evidence": "Id is (portfolio, account); many shares per portfolio (inferred)"
     },
     {
       "type": "AWS::ServiceCatalog::ServiceActionAssociation",
@@ -1337,9 +3477,264 @@
       "evidence": "Id is (application ARN, resource ARN, type) (inferred)"
     },
     {
+      "type": "AWS::ServiceDiscovery::Instance",
+      "verdict": "member",
+      "evidence": "Id is (service, instance id); many instances per service (inferred)"
+    },
+    {
+      "type": "AWS::SES::ConfigurationSetEventDestination",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within ConfigurationSetName; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::SES::EmailIdentityCertificate",
+      "verdict": "same-id",
+      "evidence": "Id is (identity, from address), the slot key; CertificateArn (the value) is not in the id (inferred)"
+    },
+    {
+      "type": "AWS::SES::ReceiptRule",
+      "verdict": "member",
+      "evidence": "Rule name minted; a rule set holds many rules (inferred)"
+    },
+    {
+      "type": "AWS::SES::VdmAttributes",
+      "verdict": "refuses",
+      "evidence": "Id is fixed per account (VdmAttributes_for_<account>); a second create answers AlreadyExists (measured, #8105)"
+    },
+    {
+      "type": "AWS::Shield::DRTAccess",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::Shield::ProactiveEngagement",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::Signer::ProfilePermission",
+      "verdict": "member",
+      "evidence": "Id is (profile, statement id); many statements per profile (inferred)"
+    },
+    {
+      "type": "AWS::Signer::SigningProfile",
+      "verdict": "minted-id",
+      "evidence": "Arn carries a minted profile version per create (inferred)"
+    },
+    {
+      "type": "AWS::SimSpaceWeaver::Simulation",
+      "verdict": "member",
+      "evidence": "Id is the simulation name; an account holds many (inferred)"
+    },
+    {
+      "type": "AWS::SMSVOICE::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::SMSVOICE::SenderId",
+      "verdict": "member",
+      "evidence": "Id is (country, sender id); many per account (inferred)"
+    },
+    {
+      "type": "AWS::SNS::TopicInlinePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::SQS::QueueInlinePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::SSM::DefaultHostManagementConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the account setting id; one per account and region (inferred)"
+    },
+    {
+      "type": "AWS::SSM::MaintenanceWindowTarget",
+      "verdict": "minted-id",
+      "evidence": "WindowTargetId minted per create within WindowId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::SSM::MaintenanceWindowTask",
+      "verdict": "minted-id",
+      "evidence": "WindowTaskId minted per create within WindowId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::SSM::ResourcePolicy",
+      "verdict": "refuses",
+      "evidence": "Only one policy can be attached to an OpsItemGroup (ResourcePolicyLimitExceededException); PolicyId minted (documented)"
+    },
+    {
+      "type": "AWS::SSM::ServiceSetting",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from SettingId (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::SSMContacts::Plan",
+      "verdict": "same-id",
+      "evidence": "Arn is the contact ARN (the slot key) (documented)"
+    },
+    {
+      "type": "AWS::SSMGuiConnect::Preferences",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::SSO::ApplicationAssignment",
+      "verdict": "member",
+      "evidence": "Id is (application, principal type, principal); many per application (inferred)"
+    },
+    {
+      "type": "AWS::SSO::Assignment",
+      "verdict": "member",
+      "evidence": "Id is the full tuple (instance, target, permission set, principal) (inferred)"
+    },
+    {
+      "type": "AWS::SSO::PermissionSet",
+      "verdict": "minted-id",
+      "evidence": "PermissionSetArn minted per create within InstanceArn; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::SupportApp::AccountAlias",
+      "verdict": "refuses",
+      "evidence": "Id is fixed per account (AccountAlias_for_<account>); a second create answers AlreadyExists (measured, #8105)"
+    },
+    {
+      "type": "AWS::SupportApp::SlackChannelConfiguration",
+      "verdict": "member",
+      "evidence": "Id is (team, channel); many channels per team (inferred)"
+    },
+    {
+      "type": "AWS::SupportApp::SlackWorkspaceConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is TeamId (the whole key) (inferred)"
+    },
+    {
+      "type": "AWS::SystemsManagerSAP::Application",
+      "verdict": "same-id",
+      "evidence": "Arn is derived from ApplicationId (user-given) (inferred)"
+    },
+    {
+      "type": "AWS::Timestream::Table",
+      "verdict": "member",
+      "evidence": "Id is (database, table); many tables per database (inferred)"
+    },
+    {
+      "type": "AWS::Transfer::Agreement",
+      "verdict": "minted-id",
+      "evidence": "AgreementId minted per create within ServerId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Transfer::Certificate",
+      "verdict": "minted-id",
+      "evidence": "ImportCertificate mints a certificate id per import (inferred)"
+    },
+    {
+      "type": "AWS::Transfer::HostKey",
+      "verdict": "minted-id",
+      "evidence": "ImportHostKey mints a host key id; a server holds several (inferred)"
+    },
+    {
+      "type": "AWS::Translate::Terminology",
+      "verdict": "same-id",
+      "evidence": "Id is the terminology name; ImportTerminology overwrites it by name (inferred)"
+    },
+    {
+      "type": "AWS::UXC::AccountCustomization",
+      "verdict": "same-id",
+      "evidence": "Id is the account (or region) singleton key; Put/Update upserts in place (inferred)"
+    },
+    {
+      "type": "AWS::VerifiedPermissions::IdentitySource",
+      "verdict": "refuses",
+      "evidence": "A policy store holds one identity source (quota 1); a second create is refused (inferred)"
+    },
+    {
+      "type": "AWS::VerifiedPermissions::Policy",
+      "verdict": "minted-id",
+      "evidence": "PolicyId minted per create within PolicyStoreId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::VerifiedPermissions::PolicyTemplate",
+      "verdict": "minted-id",
+      "evidence": "PolicyTemplateId minted per create within PolicyStoreId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::VpcLattice::AuthPolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::VpcLattice::DomainVerification",
+      "verdict": "minted-id",
+      "evidence": "StartDomainVerification mints an ARN per verification (inferred)"
+    },
+    {
+      "type": "AWS::VpcLattice::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::WAFv2::IPSet",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within Name, Scope; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::WAFv2::LoggingConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is the web ACL ResourceArn (the slot key) (inferred)"
+    },
+    {
+      "type": "AWS::WAFv2::RegexPatternSet",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within Name, Scope; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::WAFv2::RuleGroup",
+      "verdict": "minted-id",
+      "evidence": "Id minted per create within Name, Scope; many per parent, no shared slot (inferred)"
+    },
+    {
       "type": "AWS::WAFv2::WebACLAssociation",
       "verdict": "overwrites-slot",
       "evidence": "AssociateWebACL replaces the one web ACL of the resource; a read of the old identifier still answers, its delete answers NotFound (measured, #8076)"
+    },
+    {
+      "type": "AWS::WellArchitected::AgentProfilePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred)"
+    },
+    {
+      "type": "AWS::Wisdom::AIAgent",
+      "verdict": "minted-id",
+      "evidence": "AIAgentId minted per create within AssistantId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Wisdom::AIAgentVersion",
+      "verdict": "minted-id",
+      "evidence": "VersionNumber minted per create within AssistantId, AIAgentId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Wisdom::AIGuardrail",
+      "verdict": "minted-id",
+      "evidence": "AIGuardrailId minted per create within AssistantId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Wisdom::AIGuardrailVersion",
+      "verdict": "minted-id",
+      "evidence": "VersionNumber minted per create within AssistantId, AIGuardrailId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Wisdom::AIPrompt",
+      "verdict": "minted-id",
+      "evidence": "AIPromptId minted per create within AssistantId; many per parent, no shared slot (inferred)"
+    },
+    {
+      "type": "AWS::Wisdom::AIPromptVersion",
+      "verdict": "minted-id",
+      "evidence": "VersionNumber minted per create within AssistantId, AIPromptId; many per parent, no shared slot (inferred)"
     },
     {
       "type": "AWS::Wisdom::AssistantAssociation",
@@ -1347,9 +3742,24 @@
       "evidence": "Id minted within an assistant (inferred)"
     },
     {
+      "type": "AWS::WorkSpaces::Directory",
+      "verdict": "refuses",
+      "evidence": "RegisterWorkspaceDirectory refuses a directory already registered (inferred)"
+    },
+    {
       "type": "AWS::WorkspacesInstances::VolumeAssociation",
       "verdict": "member",
       "evidence": "Id is (instance, volume, device) (inferred)"
+    },
+    {
+      "type": "AWS::XRay::ResourcePolicy",
+      "verdict": "same-id",
+      "evidence": "Id is PolicyName; Put upserts by name (inferred)"
+    },
+    {
+      "type": "AWS::XRay::TransactionSearchConfig",
+      "verdict": "same-id",
+      "evidence": "Id is the account id; one configuration per account (inferred)"
     }
   ]
 }
