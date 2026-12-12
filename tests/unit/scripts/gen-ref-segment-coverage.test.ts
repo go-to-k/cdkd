@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   CREATE_VERBS_FILE,
+  DELETE_ACTIONS_FILE,
   IDENTIFIERS_FILE,
   MAPPING_TABLES,
   MIN_REF_DIVERGENT_TYPES,
@@ -11,8 +12,10 @@ import {
   SDK_COMPOUND_ID_TYPES,
   buildReport,
   buildCreateVerbSnapshot,
+  buildDeleteActionSnapshot,
   buildSnapshot,
   createHandlerVerbs,
+  deleteHandlerActions,
   findGaps,
   loadRefDivergentTypes,
   loadReport,
@@ -21,9 +24,11 @@ import {
   parseMappedTypes,
   refDivergentTypesOf,
   serializeCreateVerbSnapshot,
+  serializeDeleteActionSnapshot,
   serializeSnapshot,
   tableEntriesOf,
   type CreateVerbSnapshot,
+  type DeleteActionSnapshot,
   type IdentifierSnapshot,
 } from '../../../scripts/gen-ref-segment-coverage.ts';
 
@@ -358,5 +363,36 @@ describe('gen-ref-segment-coverage: snapshot capture', () => {
     // A literal floor, and the capture names nearly every type the identifier snapshot does.
     expect(Object.keys(snap.createVerbs).length).toBeGreaterThanOrEqual(1800);
     expect(snap.createVerbs['AWS::EC2::VPCDHCPOptionsAssociation']).toEqual(['ec2:Associate']);
+  });
+
+  it('captures each delete handler action whole, sorted and de-duplicated (#8172)', () => {
+    const schema = (permissions: unknown): string => JSON.stringify({ handlers: { delete: { permissions } } });
+    expect(
+      deleteHandlerActions(schema(['iam:DeleteVirtualMFADevice', 'iam:DeactivateMFADevice', 'iam:DeactivateMFADevice', 'Bare', 7]))
+    ).toEqual(['iam:DeactivateMFADevice', 'iam:DeleteVirtualMFADevice']);
+    expect(deleteHandlerActions(schema([]))).toEqual([]);
+    expect(deleteHandlerActions(JSON.stringify({ handlers: {} }))).toBeUndefined();
+    const snap = buildDeleteActionSnapshot(
+      { tier1: ['AWS::X::Y'], tier2: ['AWS::X::Z', 'AWS::X::Gone'] },
+      new Map([
+        ['aws-x-y.json', schema(['x:SetThing'])],
+        ['aws-x-z.json', JSON.stringify({})],
+      ]),
+      (t) => t.toLowerCase().replace(/::/g, '-') + '.json',
+      '2026-12-12'
+    );
+    expect(snap.deleteActions).toEqual({ 'AWS::X::Y': ['x:SetThing'] });
+    expect(JSON.parse(serializeDeleteActionSnapshot(snap))).toEqual(snap);
+  });
+
+  it('the committed delete-action capture round-trips byte for byte and matches the create capture (#8172)', () => {
+    const text = readFileSync(DELETE_ACTIONS_FILE, 'utf8');
+    const snap = JSON.parse(text) as DeleteActionSnapshot;
+    expect(serializeDeleteActionSnapshot(snap)).toBe(text);
+    expect(Object.keys(snap.deleteActions).length).toBeGreaterThanOrEqual(1800);
+    expect(snap.deleteActions['AWS::CloudFormation::HookTypeConfig']).toEqual(['cloudformation:SetTypeConfiguration']);
+    // Captured from the same bundle as the create verbs, by the same refresh.
+    const create = JSON.parse(readFileSync(CREATE_VERBS_FILE, 'utf8')) as CreateVerbSnapshot;
+    expect(snap.generatedAt).toBe(create.generatedAt);
   });
 });

@@ -699,6 +699,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-model-dependent-deletes",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-nested-create-only-update",
       "annotated": false,
       "scenarios": []
@@ -4807,6 +4812,7 @@
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",
     "cc-late-apply-rollback",
+    "cc-model-dependent-deletes",
     "cc-nested-create-only-update",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
