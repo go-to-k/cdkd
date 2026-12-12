@@ -252,7 +252,7 @@ jobs:
           vp run gen:cfn-registry-scalar-types 2>&1 | tee -a /tmp/refresh.log
           # go-to-k/cdkd#8095: every type's optional, writable top-level name
           # properties; a new row fails cc-handler-name-first-letter-8086
-          # until decided.
+          # and cc-handler-un-named-create-8071 until decided.
           vp run gen:cfn-registry-optional-names 2>&1 | tee -a /tmp/refresh.log
 
       # go-to-k/cdkd#8047: the CloudFormation reference's "Updates are not
@@ -466,7 +466,8 @@ jobs:
             vp test run \
               top-level-required-population \
               undeclared-and-nested-required-population \
-              cc-handler-name-first-letter-8086
+              cc-handler-name-first-letter-8086 \
+              cc-handler-un-named-create-8071
           # Through the environment FILE, not a shell variable: each `run:` is
           # its own shell, so a plain assignment here is simply gone by the
           # Diagnose step — and an absent `--failed-checks` reads as "nothing

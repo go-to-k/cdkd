@@ -8,7 +8,9 @@
  * template leaves it out, plus the references that share the suffix.
  * `tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts` decides
  * each one, so a type a refresh adds fails that test until someone decides
- * whether its handler may pick a digit-first name.
+ * whether its handler may pick a digit-first name, and
+ * `tests/unit/provisioning/cc-handler-un-named-create-8071.test.ts` until a
+ * live un-named create of it is recorded.
  *
  * us-east-1 only, unlike the create-only capture: the population the test's
  * frozen baseline was cut from is that bundle's, and a fallback region's

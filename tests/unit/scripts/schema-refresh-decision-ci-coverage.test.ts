@@ -319,7 +319,7 @@ const CI_COVERAGE: Record<
     command: 'vp run test',
     covers: ['failedChecks'],
     why:
-      'The refresh names the three registry population suites by filter because it has no ' +
+      'The refresh names the registry population suites by filter because it has no ' +
       'whole-suite run; CI reaches them through the unfiltered unit suite (go-to-k/cdkd#8095).',
   },
   'audit:nested-key-coverage:check': {
