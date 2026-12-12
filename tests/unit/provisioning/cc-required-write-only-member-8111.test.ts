@@ -14,10 +14,13 @@
  * The population is derived from the registry-wide fixtures
  * (`cfn-registry-secret-paths.json` writeOnly paths x
  * `cfn-registry-nested-required.json` x `cfn-registry-closed-objects.json`
- * members), never listed by hand. Each type in it is either kept off Cloud
- * Control (checked below, not asserted by a row) or carries a reason in
+ * members), never listed by hand. Each type in it is kept off Cloud Control
+ * (checked below, not asserted by a row), carries a row of
+ * `CC_UPDATE_REFUSED_MEMBERS` (go-to-k/cdkd#8140: the deploy refuses the
+ * update or warns about the re-send), or carries a measured reason in
  * {@link REASONS}. A type a schema refresh adds to the population fails here
- * until someone decides which.
+ * until someone decides which. A member that is also create-only needs a
+ * `refused` row: no Cloud Control patch can update such a resource.
  */
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
@@ -29,6 +32,7 @@ import {
 import { getPropertyCoverage } from '../../../src/provisioning/property-coverage.js';
 import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
+import { CC_UPDATE_REFUSED_MEMBERS } from '../../../src/provisioning/cc-update-refused-members.js';
 
 type TypesOf<T> = { types: Record<string, T> };
 const fixture = <T>(name: string): Record<string, T> =>
@@ -39,6 +43,27 @@ const NESTED_REQUIRED = fixture<Record<string, string[] | null> | null>(
   'cfn-registry-nested-required.json'
 );
 const CLOSED_MEMBERS = fixture<Record<string, string[]>>('cfn-registry-closed-objects.json');
+const CREATE_ONLY = fixture<string[][]>('cfn-registry-create-only-paths.json');
+
+/** Whether a create-only path of `type` equals or contains `path` (`a/b/c`). */
+function createOnlyCovers(type: string, path: string): boolean {
+  return (CREATE_ONLY[type] ?? []).some((createOnly) => {
+    const joined = createOnly.join('/');
+    return path === joined || path.startsWith(`${joined}/`);
+  });
+}
+
+/** Each row of `CC_UPDATE_REFUSED_MEMBERS` as `type -> [path, kind]`. */
+function tableRows(): Map<string, Array<[string, 'refused' | 'resent']>> {
+  const out = new Map<string, Array<[string, 'refused' | 'resent']>>();
+  for (const [type, rows] of CC_UPDATE_REFUSED_MEMBERS) {
+    out.set(
+      type,
+      rows.flatMap((row) => row.paths.map((path) => [path.join('/'), row.kind] as [string, 'refused' | 'resent']))
+    );
+  }
+  return out;
+}
 
 /** Each type's write-only paths that the mechanism above reaches. */
 function population(): Map<string, string[]> {
@@ -85,38 +110,17 @@ function keptOffCloudControl(type: string): boolean {
 }
 
 /**
- * Why each other type of the population may stay on Cloud Control. Not
- * measured unless the reason says so; go-to-k/cdkd#8140 carries the
- * measurement each needs.
+ * Why each type of the population with no row of `CC_UPDATE_REFUSED_MEMBERS`
+ * may stay on Cloud Control and re-send the member: each measured (us-east-1).
  */
 const REASONS: ReadonlyMap<string, string> = new Map([
   [
-    'AWS::AmplifyGen3::App',
-    'the member (ProductionBranch) is also create-only, so it is never re-added unchanged; whether a patch without it is refused is unmeasured (#8140)',
-  ],
-  [
     'AWS::AppStream::DirectoryConfig',
-    'no SDK provider; re-sends the same service account password, effect unmeasured (#8140)',
-  ],
-  [
-    'AWS::DevOpsAgent::AgentSpace',
-    'no SDK provider; re-sends the same identity provider client secret, effect unmeasured (#8140)',
-  ],
-  [
-    'AWS::EC2::ClientVpnEndpoint',
-    'not a credential: re-sends the declared DevicePostureOptions.Enabled (#8140)',
-  ],
-  [
-    'AWS::EMR::Cluster',
-    'kept on its SDK provider unless an SDK-unwired property routes it; KerberosAttributes is create-only, so whether a patch without it is refused is unmeasured (#8140)',
+    "no SDK provider; measured 2026-12-12 (#8140): a patch without ServiceAccountCredentials is refused, and re-adding it made UpdateDirectoryConfig carry the credentials, as CloudFormation's own update changing only the OU names did (CloudTrail): CloudFormation parity",
   ],
   [
     'AWS::Events::Connection',
-    'no SDK provider; measured on BASIC auth (#8140): a patch without AuthParameters is refused, and re-adding the same credentials succeeded with the connection AUTHORIZED and its secret on one version',
-  ],
-  [
-    'AWS::Wisdom::MessageTemplate',
-    'not a credential: re-sends the declared attachment presigned URL; whether the attachment is re-uploaded is unmeasured (#8140)',
+    'no SDK provider; measured 2026-12-12 on BASIC auth (#8111): a patch without AuthParameters is refused, and re-adding the same credentials succeeded with the connection AUTHORIZED and its secret on one version',
   ],
 ]);
 
@@ -127,15 +131,43 @@ describe('Cloud Control types whose read model omits a required write-only membe
     expect(POPULATION.get('AWS::IAM::User')).toEqual(['LoginProfile/Password']);
   });
 
-  it('every type is kept off Cloud Control or carries a reason, and no row is stale', () => {
+  it('every type is kept off Cloud Control, carries a #8140 row, or a measured reason, and no row is stale', () => {
+    const rows = tableRows();
     const unclassified = [...POPULATION.keys()].filter(
-      (type) => !keptOffCloudControl(type) && !REASONS.has(type)
+      (type) => !keptOffCloudControl(type) && !REASONS.has(type) && !rows.has(type)
     );
     expect(unclassified).toEqual([]);
     const stale = [...REASONS.keys()].filter((type) => !POPULATION.has(type));
     expect(stale).toEqual([]);
     // A reason never stands in for a type the SDK provider does keep off.
     expect([...REASONS.keys()].filter(keptOffCloudControl)).toEqual([]);
+    // One classification per type.
+    expect([...REASONS.keys()].filter((type) => rows.has(type))).toEqual([]);
+  });
+
+  it('each #8140 row names a member of the population', () => {
+    const offPopulation = [...tableRows()].flatMap(([type, paths]) =>
+      paths
+        .filter(([path]) => POPULATION.get(type)?.includes(path) !== true)
+        .map(([path]) => `${type}:${path}`)
+    );
+    expect(offPopulation).toEqual([]);
+  });
+
+  it('a member that is also create-only carries a refused row (#8140: no patch can update it)', () => {
+    const rows = tableRows();
+    const missing = [...POPULATION].flatMap(([type, paths]) =>
+      paths
+        .filter((path) => createOnlyCovers(type, path))
+        .filter((path) => !rows.get(type)?.some(([p, kind]) => p === path && kind === 'refused'))
+        .map((path) => `${type}:${path}`)
+    );
+    expect(missing).toEqual([]);
+    // The shape holds the two types measured and derived in #8140.
+    const shaped = [...POPULATION]
+      .filter(([type, paths]) => paths.some((path) => createOnlyCovers(type, path)))
+      .map(([type]) => type);
+    expect(shaped.sort()).toEqual(['AWS::AmplifyGen3::App', 'AWS::EMR::Cluster']);
   });
 
   it('keeps an IAM user with every login profile member on its SDK provider', () => {
