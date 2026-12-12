@@ -689,6 +689,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-late-apply-rollback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-nested-create-only-update",
       "annotated": false,
       "scenarios": []
@@ -1260,6 +1265,11 @@
     },
     {
       "name": "drift-ecs-capacity-association",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-firewall-rule-group",
       "annotated": false,
       "scenarios": []
     },
@@ -4755,6 +4765,7 @@
     "cc-ec2-volume-iops",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
+    "cc-late-apply-rollback",
     "cc-nested-create-only-update",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
@@ -4822,6 +4833,7 @@
     "docdb-restore",
     "drift-cc-read-only-props",
     "drift-ecs-capacity-association",
+    "drift-firewall-rule-group",
     "drift-json-string-content",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",

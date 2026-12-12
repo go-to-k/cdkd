@@ -25,6 +25,7 @@ import {
   unsettledItemsField,
   unsettledItemsOf,
   unsettledPropertiesOf,
+  withLeftUnsettled,
 } from '../../state/unsettled-properties.js';
 import {
   addedByFailedUpdateWarning,
@@ -681,9 +682,8 @@ export async function updateInPlace(
     }
   }
 
-  // go-to-k/cdkd#5487: an unsettled name is settled only on proof — AWS no
-  // longer changing it and holding what the template declares. Otherwise it
-  // stays on the record, and the next deploy converges it again.
+  // go-to-k/cdkd#5487: an unsettled name is settled only on proof (AWS no longer
+  // changing it, holding the template's value); else the next deploy converges it.
   const stillUnsettled = result.wasReplaced
     ? []
     : await unsettledAfterUpdate({
@@ -697,6 +697,7 @@ export async function updateInPlace(
       safeMsg`${logicalId} (${resourceType}): the update succeeded, but AWS does not yet show the template's ${stillUnsettled.join(', ')}; cdkd keeps ${stillUnsettled.length === 1 ? 'it' : 'them'} unsettled and converges again on the next deploy.`
     );
   }
+  const recordedUnsettled = withLeftUnsettled(stillUnsettled, result); // #8098: the provider warned
 
   // go-to-k/cdkd#4615: journaled on the completed op, so a rollback reverts an
   // in-place update in place even when it changed the physical id.
@@ -898,12 +899,11 @@ export async function updateInPlace(
     // go-to-k/cdkd#6309: positions of the bag this update wrote.
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
     ...customResourceStackIdField(currentResource.customResourceStackId), // #7400: carried
-    ...(stillUnsettled.length > 0 && {
-      unsettledProperties: stillUnsettled,
-      // go-to-k/cdkd#5498: a key that stays unsettled keeps its attempted names.
-      // go-to-k/cdkd#5498: the one rebuilt record that carries items — only
-      // those of the keys the proof kept unsettled, read off the old record.
-      ...unsettledItemsField(currentResource, stillUnsettled),
+    ...(recordedUnsettled.length > 0 && {
+      unsettledProperties: recordedUnsettled,
+      // go-to-k/cdkd#5498: a key that stays unsettled keeps its attempted names
+      // (the old record's, under the keys the proof kept unsettled).
+      ...unsettledItemsField(currentResource, recordedUnsettled),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,

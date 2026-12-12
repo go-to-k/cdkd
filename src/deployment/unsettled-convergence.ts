@@ -315,7 +315,12 @@ export async function unsettledAfterUpdate(
       const drift = calculateResourceDrift(
         canonical({ [name]: desired[name] }),
         canonical({ [name]: live[name] }),
-        { ignorePaths, unorderedPaths, resourceType: args.resourceType }
+        {
+          ignorePaths,
+          unorderedPaths,
+          resourceType: args.resourceType,
+          declaredProperties: desired,
+        }
       );
       if (drift.length > 0) kept.push(name);
     }

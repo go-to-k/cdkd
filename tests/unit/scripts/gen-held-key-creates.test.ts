@@ -13,17 +13,22 @@ import { describe, it, expect } from 'vite-plus/test';
 import {
   NAME_ADOPTING_FILE,
   OUT_JSON,
+  PARENT_SLOT_FILE,
+  PRIMARY_IDENTIFIERS_FILE,
   OUT_MD,
   REGISTER_FILE,
   analyze,
   buildReport,
   nameAdoptingTypes,
+  parentSlotPopulation,
+  parentSlotTypes,
   registeredTypes,
   renderMarkdown,
   serializeReport,
   type SourceHost,
 } from '../../../scripts/gen-held-key-creates.ts';
 import {
+  CLOUD_CONTROL_SLOTS,
   FOREIGN_HOLDER,
   HELD_KEY_CREATES,
   type ForeignHolderRow,
@@ -52,11 +57,22 @@ const ADOPTING = `const NAME_ADOPTING_SDK_CREATE_TYPES: ReadonlySet<string> = ne
 const HOLDER_FILE = 'src/provisioning/providers/b.ts';
 const HOLDING = `import { membersHeldBySurvivors } from '../surviving-holders.js';\nconst held = membersHeldBySurvivors(t, l, f);`;
 
+/** The real primary identifiers minus the real SDK types, which the fixture registry does not name. */
+const REAL_CC_IDS = (() => {
+  const sdk = new Set(registeredTypes(disk(REGISTER_FILE)));
+  const ids = (JSON.parse(disk(PRIMARY_IDENTIFIERS_FILE)) as { primaryIdentifiers: Record<string, unknown> })
+    .primaryIdentifiers;
+  return JSON.stringify({ primaryIdentifiers: Object.fromEntries(Object.entries(ids).filter(([t]) => !sdk.has(t))) });
+})();
+
 function host(over: Record<string, string> = {}): SourceHost {
   const files: Record<string, string> = {
     [REGISTER_FILE]: REGISTER,
     [NAME_ADOPTING_FILE]: ADOPTING,
     [HOLDER_FILE]: HOLDING,
+    // The real parent-slot population and table, which the fixture registry leaves whole.
+    [PRIMARY_IDENTIFIERS_FILE]: REAL_CC_IDS,
+    [PARENT_SLOT_FILE]: disk(PARENT_SLOT_FILE),
     ...over,
   };
   return (p) => {
@@ -77,7 +93,7 @@ const FOREIGN: Record<string, ForeignHolderRow> = {
   'AWS::B::Upsert': { verdict: 'cfn-adopts', evidence: 'measured' },
   'AWS::C::Named': { verdict: 'cfn-refuses', evidence: 'measured' },
 };
-const CLEAN = { gaps: [], stale: [], unguarded: [], brokenGuards: [], outside: [] };
+const CLEAN = { gaps: [], stale: [], unguarded: [], brokenGuards: [], outside: [], slots: [] };
 
 describe('gen-held-key-creates (#7372)', () => {
   it('is clean on a fully classified, guarded fixture', () => {
@@ -174,6 +190,62 @@ describe('gen-held-key-creates (#7372)', () => {
 
   it('refuses a deploy-name.ts without the name-adopting set rather than reading it as empty', () => {
     expect(() => nameAdoptingTypes('const OTHER = new Set([]);')).toThrow(/NAME_ADOPTING_SDK_CREATE_TYPES not found/);
+  });
+});
+
+describe('the Cloud Control parent-slot population (#8076)', () => {
+  const IDS = JSON.stringify({
+    primaryIdentifiers: {
+      'AWS::X::SlotAssociation': ['ValueId', 'ParentId'],
+      'AWS::X::ManyAttachment': ['ParentId', 'MemberId'],
+      'AWS::X::KeyAssociation': ['ParentId'],
+      'AWS::X::Widget': ['ParentId', 'WidgetId'],
+    },
+  });
+  const SLOT_SRC = `export const PARENT_SLOT_TYPES: Readonly<Record<string, ParentSlotType>> = {\n  'AWS::X::SlotAssociation': x,\n};`;
+  const fixture = host({ [PRIMARY_IDENTIFIERS_FILE]: IDS, [PARENT_SLOT_FILE]: SLOT_SRC });
+  const SLOTS = {
+    'AWS::X::SlotAssociation': ['overwrites-slot', 'measured'],
+    'AWS::X::ManyAttachment': ['member', 'inferred'],
+  } as const;
+
+  it('takes composite, Association / Attachment named types with no SDK provider', () => {
+    expect(parentSlotPopulation(IDS, ['AWS::X::ManyAttachment'])).toEqual(['AWS::X::SlotAssociation']);
+    expect(analyze(fixture, ROWS, FOREIGN, SLOTS).slots).toEqual([]);
+  });
+
+  it('fails on an unclassified type, and on a row naming no type of the population', () => {
+    const { 'AWS::X::ManyAttachment': _many, ...rest } = SLOTS;
+    expect(analyze(fixture, ROWS, FOREIGN, rest).slots).toEqual([
+      'AWS::X::ManyAttachment: no CLOUD_CONTROL_SLOTS row (what its create does on a parent another record holds a value in)',
+    ]);
+    expect(analyze(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Widget': ['member', 'x'] }).slots).toEqual([
+      'AWS::X::Widget: a CLOUD_CONTROL_SLOTS row naming no type of the population',
+    ]);
+  });
+
+  it('fails on an overwrites-slot row PARENT_SLOT_TYPES does not check, and on an entry without one', () => {
+    const unchecked = host({ [PRIMARY_IDENTIFIERS_FILE]: IDS, [PARENT_SLOT_FILE]: SLOT_SRC.replace('SlotAssociation', 'ManyAttachment') });
+    expect(analyze(unchecked, ROWS, FOREIGN, SLOTS).slots).toEqual([
+      `AWS::X::SlotAssociation: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`,
+      'AWS::X::ManyAttachment: in PARENT_SLOT_TYPES without an overwrites-slot row',
+    ]);
+  });
+
+  it('refuses an unreadable population or slot table rather than reading either as empty', () => {
+    expect(() => parentSlotPopulation('{}', [])).toThrow(/lists no primaryIdentifiers/);
+    expect(() => parentSlotTypes('const OTHER = {};')).toThrow(/PARENT_SLOT_TYPES not found/);
+  });
+
+  it('classifies the real population, with floors', () => {
+    const population = parentSlotPopulation(disk(PRIMARY_IDENTIFIERS_FILE), registeredTypes(disk(REGISTER_FILE)));
+    expect(Object.keys(CLOUD_CONTROL_SLOTS).sort()).toEqual(population);
+    // Literals, so a population that parsed to nothing cannot pass.
+    expect(population.length).toBeGreaterThanOrEqual(50);
+    expect([...parentSlotTypes(disk(PARENT_SLOT_FILE))].sort()).toEqual([
+      'AWS::EC2::VPCDHCPOptionsAssociation',
+      'AWS::WAFv2::WebACLAssociation',
+    ]);
   });
 });
 
