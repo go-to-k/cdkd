@@ -63,7 +63,8 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     'unmeasurable 2026-12-12: InternalFailure (the service endpoint no longer resolves)',
   'AWS::IoTAnalytics::Dataset': 'unmeasurable 2026-12-12: as AWS::IoTAnalytics::Channel',
   'AWS::IoTAnalytics::Datastore': 'unmeasurable 2026-12-12: as AWS::IoTAnalytics::Channel',
-  'AWS::Lightsail::Database': 'not measured: a throwaway database bills a month up front',
+  'AWS::Lightsail::Database':
+    'not measured: creating a throwaway database needs the maintainer\'s approval (refused 2026-12-12)',
   'AWS::Timestream::Database':
     'unmeasurable 2026-12-12: "Only existing Timestream for LiveAnalytics customers can access the service."',
 };
