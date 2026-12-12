@@ -13447,6 +13447,7 @@
         "drift-revert-nested-write-only",
         "drift-rotation-schedule-revert",
         "drift-verbatim-readback",
+        "elasticache-replicationgroup-getatt",
         "event-driven",
         "final-snapshot-delete-parameters",
         "full-stack-demo",
@@ -13509,6 +13510,9 @@
         ],
         "drift-verbatim-readback": [
           "l1"
+        ],
+        "elasticache-replicationgroup-getatt": [
+          "l2"
         ],
         "event-driven": [
           "l2"
