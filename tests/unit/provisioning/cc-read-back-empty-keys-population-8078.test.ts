@@ -366,37 +366,42 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
 
   it('a deploy never sends the undeclared empty member of a subtree carried from the live model (#8194)', () => {
     // The create-only / read-only carry copies an object the template op
-    // omits from the live model whole: every object member path at depth 2+
-    // (outside arrays) is carried, the member read back empty below it. The
-    // same op with the object declared (no carry) is sent as written.
+    // omits from the live model whole: EVERY object above the member, from
+    // the top-level key's child (#6561's topmost absent object) down to its
+    // parent, outside arrays, is carried in turn, the member read back empty
+    // below it. The same op with the object declared (no carry) is sent as written.
     const leaks: string[] = [];
     let carried = 0;
+    let deep = 0;
     for (const c of cases) {
       const arrayAt = c.path.indexOf('[]');
       const depth = arrayAt === -1 ? c.path.length - 1 : arrayAt - 1;
       if (depth < 2) continue;
-      const object = c.path.slice(0, depth);
       const live = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty, true) };
       const top = c.path[0]!;
-      const declared = structuredClone((live as Record<string, unknown>)[top]) as Record<string, unknown>;
-      const value = structuredClone(declared);
-      const parent = object.slice(1, -1).reduce<Record<string, unknown>>(
-        (node, s) => node[s] as Record<string, unknown>,
-        value
-      );
-      delete parent[object.at(-1)!];
-      const op: JsonPatchOp = { op: 'replace', path: `/${top}`, value };
-      const patch = withCarriedCreateOnlyMembers([op], [object], live);
-      const desired = { CdkdUnrelatedKey: 1, [top]: value };
+      const declared = (live as Record<string, unknown>)[top] as Record<string, unknown>;
       const kept = c.kept !== undefined || createOnlyOverlap(c.resourceType, c.path);
       const remove: JsonPatchOp = { op: 'remove', path: pointer(c.path) };
       const schema = schemas.get(c.resourceType)!;
-      carried++;
-      const sent = withUndeclaredEmptyMembersRemoved(patch, desired, live, schema);
-      if (JSON.stringify(sent) !== JSON.stringify(kept ? patch : [...patch, remove])) {
-        leaks.push(`carry ${c.resourceType} ${object.join('.')} -> ${c.path.join('.')}`);
+      for (let length = 2; length <= depth; length++) {
+        const object = c.path.slice(0, length);
+        const value = structuredClone(declared);
+        const parent = object.slice(1, -1).reduce<Record<string, unknown>>(
+          (node, s) => node[s] as Record<string, unknown>,
+          value
+        );
+        delete parent[object.at(-1)!];
+        const op: JsonPatchOp = { op: 'replace', path: `/${top}`, value };
+        const patch = withCarriedCreateOnlyMembers([op], [object], live);
+        const desired = { CdkdUnrelatedKey: 1, [top]: value };
+        carried++;
+        if (length < depth) deep++;
+        const sent = withUndeclaredEmptyMembersRemoved(patch, desired, live, schema);
+        if (JSON.stringify(sent) !== JSON.stringify(kept ? patch : [...patch, remove])) {
+          leaks.push(`carry ${c.resourceType} ${object.join('.')} -> ${c.path.join('.')}`);
+        }
       }
-      const written: JsonPatchOp = { ...op, value: declared };
+      const written: JsonPatchOp = { op: 'replace', path: `/${top}`, value: declared };
       const asWritten = withUndeclaredEmptyMembersRemoved([written], { [top]: declared }, live, schema);
       if (JSON.stringify(asWritten) !== JSON.stringify([written])) {
         leaks.push(`declared ${c.resourceType} ${c.path.join('.')}`);
@@ -404,6 +409,8 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     }
     expect(leaks.slice(0, 20)).toEqual([]);
     expect(leaks).toHaveLength(0);
+    // Members two or more levels below the carried object are reached too.
+    expect(deep).toBeGreaterThan(1_000);
     expect(carried).toBeGreaterThan(5_000);
   }, 120_000);
 

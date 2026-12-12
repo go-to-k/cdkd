@@ -154,6 +154,32 @@ describe('undeclared empty members inside a subtree carried from the live model 
     ]);
   });
 
+  it('re-sends without a carried removal the refusal names (#8145), keeping the carry', async () => {
+    const patch = carriedPatch();
+    const sends: Array<readonly JsonPatchOp[]> = [];
+    const refused = Object.assign(new Error('Updates are not allowed for property - InclusionFilters'), {
+      name: 'ValidationException',
+    });
+    await sendWithEmptyKeyRetry({
+      patch,
+      desired: TEMPLATE,
+      resourceType: 'AWS::Bedrock::DataSource',
+      removable: () => Promise.resolve(REMOVABLE),
+      send: (ops) => {
+        sends.push(ops);
+        return sends.length === 1 ? Promise.reject(refused) : Promise.resolve('ok');
+      },
+      readLiveModel: () => Promise.resolve(LIVE),
+      onRetry: () => undefined,
+    });
+    expect(sends).toEqual([
+      [...patch, { op: 'remove', path: `${AT}/InclusionFilters` }, { op: 'remove', path: `${AT}/Scope` }],
+      [...patch, { op: 'remove', path: `${AT}/Scope` }],
+    ]);
+    // The re-sent op is the carry's own object: its provenance is intact.
+    expect(sends[1]![0]).toBe(patch[0]);
+  });
+
   it('sends a template op value as written: a declared [] is the template', () => {
     const declared = {
       ...TEMPLATE,
