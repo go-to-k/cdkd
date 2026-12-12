@@ -6,7 +6,10 @@ import {
 } from '../provisioning/stateful-types.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
-import { keptDeclaredName } from './deploy-engine/update-replace/declared-name.js';
+import {
+  keptDeclaredName,
+  replaceFreesKeptName,
+} from './deploy-engine/update-replace/declared-name.js';
 import type { DeployEngineOptions } from './deploy-engine/options.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { shownType } from './recreate-target-readers.js';
@@ -126,6 +129,12 @@ export function refuseStatefulReplaceResourceTargets(input: {
   state: StackState;
   template: CloudFormationTemplate;
   forceStatefulRecreation: boolean;
+  /**
+   * go-to-k/cdkd#8125: the run's `--replace`. Its delete-first retry frees a
+   * kept name the holder proof keys (`replaceFreesKeptName`), so the target's
+   * line then names no collision. `cdkd diff` takes no `--replace`: `false`.
+   */
+  replace: boolean;
 }): void {
   if (input.forceStatefulRecreation) return;
   const lines: string[] = [];
@@ -142,8 +151,13 @@ export function refuseStatefulReplaceResourceTargets(input: {
     );
     if (reason === null) continue;
     // go-to-k/cdkd#8122: the target is replaced create-first, so a name the
-    // template declares and keeps collides on the advised re-run.
-    const declaredName = keptTargetName(record, input.template.Resources?.[logicalId]);
+    // template declares and keeps collides on the advised re-run. Not under
+    // `--replace` where its delete-first retry frees the name (#8125), as at
+    // the resource (`refuseStatefulPropertyReplacement`).
+    const declaredName =
+      input.replace && replaceFreesKeptName(record.resourceType)
+        ? undefined
+        : keptTargetName(record, input.template.Resources?.[logicalId]);
     lines.push(
       safeMsg`  - ${logicalId} (${shownType(record.resourceType)}): ${renderStatefulReason(reason)}` +
         (declaredName === undefined

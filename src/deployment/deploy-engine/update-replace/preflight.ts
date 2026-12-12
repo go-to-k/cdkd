@@ -201,10 +201,11 @@ export function refuseStatefulPropertyReplacement(
     forceStatefulRecreation: boolean;
     /**
      * `--replace` is set: the replacement deletes the old resource first, so
-     * a declared name it keeps is freed before the create. Absent (the plan
-     * check) words the named arm for a run without it.
+     * a declared name it keeps is freed before the create. Required
+     * (go-to-k/cdkd#8125): every caller passes the run's own flag, so the
+     * plan's refusal and the resource's word the named arm alike.
      */
-    replace?: boolean;
+    replace: boolean;
     stackRegion: string;
   },
   {

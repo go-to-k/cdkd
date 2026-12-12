@@ -150,7 +150,7 @@ function refusal(input: {
   } as ResourceChange;
   try {
     refuseStatefulPropertyReplacement(
-      { forceStatefulRecreation: false, replace: input.replace, stackRegion: 'us-east-1' },
+      { forceStatefulRecreation: false, replace: input.replace === true, stackRegion: 'us-east-1' },
       {
         change,
         currentProps: input.currentProps ?? {},
@@ -356,6 +356,7 @@ describe('the --replace-resource pre-flight (create-first too)', () => {
         } as unknown as StackState,
         template: { Resources: { Group: { Type: 'AWS::ElastiCache::ReplicationGroup', Properties: properties } } },
         forceStatefulRecreation: false,
+        replace: false,
       });
     } catch (error) {
       if (error instanceof CdkdError && error.code === 'STATEFUL_REPLACE_BLOCKED') return error.message;

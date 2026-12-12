@@ -104,6 +104,7 @@ export async function refuseUnsafePlan(
       state: currentState,
       template: effectiveTemplate,
       forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
+      replace: engine.options.replace === true,
     });
     // Its readers a create-only property makes replaced too, as a recreate
     // target's are (go-to-k/cdkd#4383).
@@ -326,6 +327,7 @@ export async function refuseUnsafePlan(
       state: currentState,
       template: effectiveTemplate,
       stackRegion: engine.stackRegion,
+      replace: engine.options.replace === true,
       exempt: new Set([
         ...(replaceResourceIds ?? []),
         ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
@@ -356,6 +358,12 @@ export function findStatefulTemplateReplacementRefusals(input: {
   state: Pick<StackState, 'resources'>;
   template: CloudFormationTemplate;
   stackRegion: string;
+  /**
+   * go-to-k/cdkd#8125: the run's `--replace`, which words the declared-name
+   * arm as the resource-level guard does. `cdkd diff` takes no `--replace`,
+   * so its preview passes `false`.
+   */
+  replace?: boolean;
   exempt?: ReadonlySet<string>;
 }): string[] {
   const refusals: string[] = [];
@@ -384,7 +392,11 @@ export function findStatefulTemplateReplacementRefusals(input: {
     if (!typeChanged && replacing.some(planCannotSettle)) continue;
     try {
       refuseStatefulPropertyReplacement(
-        { forceStatefulRecreation: false, stackRegion: input.stackRegion },
+        {
+          forceStatefulRecreation: false,
+          replace: input.replace === true,
+          stackRegion: input.stackRegion,
+        },
         {
           change,
           currentProps: change.currentProperties ?? {},

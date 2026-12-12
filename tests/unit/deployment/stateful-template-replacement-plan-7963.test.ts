@@ -354,7 +354,7 @@ function changeOf(shape: Shape, resourceType: string): ResourceChange {
 function guardRefuses(change: ResourceChange, record: ResourceState): boolean {
   try {
     refuseStatefulPropertyReplacement(
-      { forceStatefulRecreation: false, stackRegion: REGION },
+      { forceStatefulRecreation: false, replace: false, stackRegion: REGION },
       {
         change,
         currentProps: change.currentProperties ?? {},
