@@ -36,6 +36,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
 import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
+import { topLevelRequiredBlockingReasons } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -242,7 +243,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     ).toEqual([]);
   });
 
-  it('refuses every gate-decided population row through the deploy pre-flight (#8100)', () => {
+  it('refuses every gate-decided population row through the deploy pre-flight and the diff preview (#8100)', () => {
     const decided = [...population].flatMap(([type, props]) =>
       [...props].filter((p) => gateDecided(type).has(p)).map((property) => ({ type, property }))
     );
@@ -263,7 +264,30 @@ describe('Cloud Control top-level removal population (#8037)', () => {
         message = (error as Error).message;
       }
       if (!message.includes(`R (${type}): missing required property ${property}`)) {
-        wrong.push(`${type} ${property}`);
+        wrong.push(`${type} ${property}: deploy`);
+      }
+      // `cdkd diff` previews the same removal as a blocking reason.
+      const previewed = topLevelRequiredBlockingReasons(
+        new Map([
+          [
+            'R',
+            {
+              logicalId: 'R',
+              changeType: 'UPDATE',
+              resourceType: type,
+              desiredProperties: others,
+              propertyChanges: [
+                { path: property, oldValue: 'x', newValue: undefined, requiresReplacement: false },
+              ],
+            },
+          ],
+        ])
+      );
+      if (
+        previewed.length !== 1 ||
+        !previewed[0]!.startsWith(`R (${type}): missing required property ${property}.`)
+      ) {
+        wrong.push(`${type} ${property}: diff preview`);
       }
     }
     expect(wrong).toEqual([]);

@@ -18,8 +18,9 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
 } from '../../../src/provisioning/cc-top-level-removals.js';
+import { previewTypeAndServiceTokenRefusals } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { ResourceState, StackState } from '../../../src/types/state.js';
+import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -204,5 +205,59 @@ describe('DeployEngine - a required ListenerRule property removed (#8100, #8082)
     const p = provider();
     await makeEngine(p, backend()).deploy(STACK, template({ ...FULL, Priority: 11 }));
     expect(p['update']).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("cdkd diff's preview blocks on the same removal (#8100)", () => {
+  const record = (): Record<string, ResourceState> => ({
+    Rule: {
+      physicalId: 'p',
+      resourceType: TYPE,
+      properties: structuredClone(FULL),
+      attributes: {},
+      dependencies: [],
+    } as ResourceState,
+  });
+  const change = (
+    desiredProperties: Record<string, unknown> | undefined,
+    changeType: ResourceChange['changeType'] = 'UPDATE'
+  ): Map<string, ResourceChange> =>
+    new Map([
+      [
+        'Rule',
+        {
+          logicalId: 'Rule',
+          changeType,
+          resourceType: TYPE,
+          ...(desiredProperties !== undefined && { desiredProperties }),
+        },
+      ],
+    ]);
+  const blocking = (changes: Map<string, ResourceChange>) =>
+    previewTypeAndServiceTokenRefusals(changes, record(), (t) => t).blocking;
+  const { Actions: _a, ...withoutActions } = FULL as Record<string, unknown>;
+
+  it('adds one blocking reason naming the property, never its value', () => {
+    const reasons = blocking(change(withoutActions));
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toBe(
+      `Rule (${TYPE}): missing required property Actions. CloudFormation refuses the same ` +
+        'template, and cdkd deploy refuses it before any AWS call; declare the property.'
+    );
+    expect(reasons[0]).not.toContain('fixed-response');
+  });
+
+  it('blocks a property removed through AWS::NoValue, and an unchanged row missing one', () => {
+    expect(blocking(change({ ...FULL, Actions: { Ref: 'AWS::NoValue' } }))).toHaveLength(1);
+    expect(blocking(change(withoutActions, 'NO_CHANGE'))).toHaveLength(1);
+    expect(blocking(change(withoutActions, 'CREATE'))).toHaveLength(1);
+  });
+
+  it('adds nothing while every required property is declared, for an Fn::If, or a DELETE', () => {
+    expect(blocking(change(FULL))).toEqual([]);
+    expect(
+      blocking(change({ ...FULL, Actions: { 'Fn::If': ['C', ACTIONS, { Ref: 'AWS::NoValue' }] } }))
+    ).toEqual([]);
+    expect(blocking(change(undefined, 'DELETE'))).toEqual([]);
   });
 });
