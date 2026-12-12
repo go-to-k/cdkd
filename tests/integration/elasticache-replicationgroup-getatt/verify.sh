@@ -251,12 +251,19 @@ if [ "${NAMED_RC}" -eq 0 ]; then
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-# Any create-first collision refusal: while cdkd cannot compare a replication
-# group's name (go-to-k/cdkd#8124) it refuses unproven ("Nothing was deleted"),
-# afterwards as the proven holder (which names --replace instead). Either way
-# assert_group_kept below proves nothing was deleted.
-if ! grep -qF 'requires replacement, but the create-first attempt collided' "${DEPLOY_LOG}"; then
-  echo "FAIL: #8116: the deploy exited ${NAMED_RC} without the named-replacement collision refusal" >&2
+# go-to-k/cdkd#8124: the replication group's ReplicationGroupId is a measured
+# name key, so the holder proof shows the old group holds the name and the
+# refusal is the PROVEN one, which offers `--replace`. The unproven refusal
+# ("cdkd has no name property to compare ...") said --replace would refuse too.
+if ! grep -qF 'requires replacement, but the create-first attempt collided with the existing resource' "${DEPLOY_LOG}" \
+  || ! grep -qF -- '--replace' "${DEPLOY_LOG}"; then
+  echo "FAIL: #8116/#8124: the deploy exited ${NAMED_RC} without the proven-holder collision refusal naming --replace" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+if grep -qF 'cdkd has no name property to compare' "${DEPLOY_LOG}" \
+  || grep -qF 'would refuse the same way' "${DEPLOY_LOG}"; then
+  echo "FAIL: #8124: the replication group's holder is still unproven (pre-fix: no name key for ReplicationGroupId)" >&2
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi

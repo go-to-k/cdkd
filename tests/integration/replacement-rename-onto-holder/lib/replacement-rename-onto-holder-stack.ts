@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as backup from 'aws-cdk-lib/aws-backup';
 import { Construct } from 'constructs';
 import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -14,7 +15,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  *
  * covers: AWS::SQS::Queue, AWS::SNS::Topic, AWS::ECS::Cluster, AWS::ECR::Repository,
  * AWS::ElasticLoadBalancingV2::TargetGroup, AWS::ElasticLoadBalancingV2::LoadBalancer,
- * AWS::EC2::VPC, AWS::EC2::Subnet
+ * AWS::EC2::VPC, AWS::EC2::Subnet, AWS::Backup::BackupVault
  *
  * Every name is env-parameterized so verify.sh drives every phase from ONE
  * app, and each name is create-only, so changing it is a REPLACEMENT:
@@ -137,5 +138,19 @@ export class ReplacementRenameOntoHolderStack extends cdk.Stack {
     });
     repo.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     cdk.Tags.of(repo).add('cdkd:integ-fixture', 'replacement-rename-onto-holder');
+
+    // go-to-k/cdkd#8124: a named stateful vault replaced UNDER ITS OWN NAME.
+    // `VAULT_NAME` empty leaves it out (every phase before G); `VAULT_KEY_ARN`
+    // adds the create-only `EncryptionKeyArn`, a replacement that keeps the
+    // name, so the create-first attempt collides with the vault itself.
+    const vaultName = process.env.VAULT_NAME;
+    if (vaultName) {
+      const vaultKeyArn = process.env.VAULT_KEY_ARN;
+      const vault = new backup.CfnBackupVault(this, 'Vault', {
+        backupVaultName: vaultName,
+        ...(vaultKeyArn ? { encryptionKeyArn: vaultKeyArn } : {}),
+      });
+      vault.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    }
   }
 }
