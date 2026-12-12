@@ -526,6 +526,18 @@ describe('gen-update-path-coverage: a resource-type-keyed table referenced whole
     }
   });
 
+  it('a lookup by a literal key no type spells walks no entry', () => {
+    const rows = classify({
+      handled: ['A'],
+      prelude: `const BYTYPE = new Map([['AWS::Fake::Thing', ['A']]]);`,
+      classBody: `
+        async update(id, pid, resourceType, properties) {
+          await this.c.send(new PutCommand({ m: BYTYPE.get('AWS::Fake::Thing#Path'), v: properties }));
+        }`,
+    });
+    expect(statusOf(rows, 'A', 'AWS::Fake::Thing')).toBe('gap');
+  });
+
   it('walks whole an object table with a key that is not a type', () => {
     const rows = classify({
       handled: ['A', 'B'],

@@ -736,6 +736,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     {
       // Measured with the create-only Template.TemplateName declared, where
       // cdkd REPLACES and the row is skipped; it fires only without that name.
+      // That in-place shape is unmeasured: its failure is inferred from the
+      // handler's NPE on the measured replacement's create, on both engines.
       Tags: RESET,
       Template: refused(
         'the SES handler dereferences Template.TemplateName, so an update without the Template block fails; Cloud Control and CloudFormation both fail this update',

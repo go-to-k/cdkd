@@ -631,24 +631,24 @@ function mutatedRoot(n: ts.CallExpression): string | null {
 const TYPE_KEY = /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/;
 
 /**
- * The literal type key `n` is indexed by, when it is the table of
- * `n['AWS::X::Y']` or `n.get('AWS::X::Y')`; else `null`.
+ * The literal key `n` is indexed by, when it is the table of `n['<key>']`,
+ * `n.get('<key>')` or `n.has('<key>')`; else `null` (a whole reference, or a
+ * computed key).
  */
-function literalTypeIndex(n: ts.Identifier): string | null {
+function literalTableKey(n: ts.Identifier): string | null {
   const p = n.parent;
   if (ts.isElementAccessExpression(p) && p.expression === n) {
-    const key = p.argumentExpression;
-    return ts.isStringLiteralLike(key) && TYPE_KEY.test(key.text) ? key.text : null;
+    return ts.isStringLiteralLike(p.argumentExpression) ? p.argumentExpression.text : null;
   }
   if (
     ts.isPropertyAccessExpression(p) &&
     p.expression === n &&
-    p.name.text === 'get' &&
+    (p.name.text === 'get' || p.name.text === 'has') &&
     ts.isCallExpression(p.parent) &&
     p.parent.expression === p
   ) {
     const key = p.parent.arguments[0];
-    return key && ts.isStringLiteralLike(key) && TYPE_KEY.test(key.text) ? key.text : null;
+    return key && ts.isStringLiteralLike(key) ? key.text : null;
   }
   return null;
 }
@@ -1143,11 +1143,21 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
             // generic check looks a CHILD resource's type up in, #8040): an
             // entry of another type names that type's properties, never this
             // one's, so only this type's entry is walked. A lookup by a literal
-            // type (`T.get('AWS::Other::Type')`) walks that type's entry.
+            // key (`T.get('AWS::Other::Type')`) walks that key's entry, none for a
+            // key no type spells (`'AWS::Region'`, `'Type#Path'`).
             const entryFor = target ? typeKeyedTable(target.node) : null;
+            const key = entryFor ? literalTableKey(n) : null;
             const walked =
               target && entryFor
-                ? { node: entryFor(literalTypeIndex(n) ?? resourceType), file: target.file }
+                ? {
+                    node:
+                      key === null
+                        ? entryFor(resourceType)
+                        : TYPE_KEY.test(key)
+                          ? entryFor(key)
+                          : ts.factory.createNull(),
+                    file: target.file,
+                  }
                 : target;
             // A table under a negation in a guard (`!MUTABLE.has(key)`) names the
             // properties the guarded refusal EXEMPTS, which is no read of them.
