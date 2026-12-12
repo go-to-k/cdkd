@@ -278,6 +278,84 @@ describe('every Cloud Control type, every list / string path (go-to-k/cdkd#8078)
     expect(cases.some((c) => c.resourceType === 'AWS::Cognito::UserPool' && c.path.join('.') === 'AliasAttributes')).toBe(true);
   });
 
+  it('a drift --revert op value never carries the undeclared empty member below it (#8190)', async () => {
+    // A revert's bag is the read model, so any op it writes, whole-object or
+    // nested, holds the read model's empty members: every op on an ANCESTOR
+    // of the member is driven through the send wrapper. An op AT the member
+    // writes it as written; a template bag's op value is sent as written.
+    const leaks: string[] = [];
+    let ops = 0;
+    let nested = 0;
+    let moved = 0;
+    for (const c of cases) {
+      const live = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty, true) };
+      const kept = c.kept !== undefined || createOnlyOverlap(c.resourceType, c.path);
+      const remove: JsonPatchOp = { op: 'remove', path: pointer(c.path) };
+      for (let depth = 1; depth <= c.path.length; depth++) {
+        const prefix = c.path.slice(0, depth);
+        const value = prefix.reduce<unknown>(
+          (node, s) => (node as Record<string, unknown>)[s === '[]' ? 0 : s],
+          live
+        );
+        // `add` at an array index would insert a second element: replace it.
+        const verb = prefix.at(-1) === '[]' ? 'replace' : 'add';
+        const op: JsonPatchOp = { op: verb, path: pointer(prefix), value };
+        const atMember = depth === c.path.length;
+        ops++;
+        if (depth > 1 && !atMember) nested++;
+        for (const readBack of [true, false]) {
+          let sent: readonly JsonPatchOp[] | undefined;
+          await sendWithEmptyKeyRetry({
+            patch: [op],
+            desired: live,
+            resourceType: c.resourceType,
+            removable: () => Promise.resolve(schemas.get(c.resourceType)),
+            desiredIsReadBack: readBack,
+            send: (patch) => {
+              sent = patch;
+              return Promise.resolve('ok');
+            },
+            readLiveModel: () => Promise.resolve(live),
+            onRetry: () => undefined,
+          });
+          const expected = readBack && !atMember && !kept ? [op, remove] : [op];
+          if (JSON.stringify(sent) !== JSON.stringify(expected)) {
+            leaks.push(`${readBack ? 'revert' : 'deploy'} ${c.resourceType} ${pointer(prefix)} -> ${c.path.join('.')}`);
+          }
+        }
+        // The drift a revert undoes: AWS holds the member non-empty, so the
+        // read-back op's empty value is sent.
+        const drifted = { CdkdUnrelatedKey: 1, ...build(c.path, c.empty === '' ? 'x' : ['x'], true) };
+        const undone = withUndeclaredEmptyMembersRemoved([op], live, drifted, () => true, true);
+        if (JSON.stringify(undone) !== JSON.stringify([op])) {
+          leaks.push(`undo ${c.resourceType} ${pointer(prefix)} -> ${c.path.join('.')}`);
+        }
+        // An array element below the op that AWS holds differently (a
+        // reordered list): index matching is unreliable, the op goes as is.
+        const index = c.path.indexOf('[]', depth);
+        if (index !== -1) {
+          moved++;
+          const reordered = structuredClone(live) as Record<string, unknown>;
+          const element = c.path
+            .slice(0, index + 1)
+            .reduce<unknown>((node, s) => (node as Record<string, unknown>)[s === '[]' ? 0 : s], reordered);
+          if (Array.isArray(element)) element.push('CdkdMoved');
+          else (element as Record<string, unknown>)['CdkdMoved'] = 1;
+          const kept = withUndeclaredEmptyMembersRemoved([op], live, reordered, () => true, true);
+          if (JSON.stringify(kept) !== JSON.stringify([op])) {
+            leaks.push(`moved ${c.resourceType} ${pointer(prefix)} -> ${c.path.join('.')}`);
+          }
+        }
+      }
+    }
+    expect(leaks.slice(0, 20)).toEqual([]);
+    expect(leaks).toHaveLength(0);
+    // Whole-object, nested and at-member ops are all reached.
+    expect(ops).toBeGreaterThan(cases.length * 2);
+    expect(nested).toBeGreaterThan(10_000);
+    expect(moved).toBeGreaterThan(3_000);
+  });
+
   it('a declared non-empty member, or one an op writes, is sent as written', () => {
     const wrong: string[] = [];
     for (const c of cases) {

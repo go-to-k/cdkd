@@ -1359,6 +1359,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-revert-storage-lens",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-vpc",
       "annotated": true,
       "scenarios": [
@@ -4893,6 +4898,7 @@
     "drift-revert-firehose",
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
+    "drift-revert-storage-lens",
     "drift-rotation-schedule-revert",
     "drift-sg-sibling-rules",
     "drift-sns-sibling-subscription",

@@ -11046,6 +11046,7 @@
         "drift-revert-cloudfront-dependents",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
+        "drift-revert-storage-lens",
         "drift-verbatim-readback",
         "event-driven",
         "export",
@@ -11203,6 +11204,9 @@
           "l2"
         ],
         "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-revert-storage-lens": [
           "l2"
         ],
         "drift-verbatim-readback": [
@@ -14045,6 +14049,7 @@
     "AWS::Route53Resolver::FirewallRuleGroup",
     "AWS::Route53Resolver::ResolverRule",
     "AWS::S3::AccessPoint",
+    "AWS::S3::StorageLens",
     "AWS::S3Vectors::Index",
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
