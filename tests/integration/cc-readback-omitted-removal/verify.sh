@@ -5,7 +5,11 @@
 # model holds no Tags), then removes the Tags: `cdkd diff` must block and
 # `cdkd deploy` must refuse before any AWS call, with IAM keeping the tag.
 # Before the fix the deploy exited 0, the record dropped Tags and IAM kept the
-# tag. Destroys clean: the device's delete deactivates it first (issue #8172,
+# tag. Then the tag's value changes (issue #8181): before that fix Cloud
+# Control refused it with `required key [Users] not found` (its read model
+# omits the declared, unchanged Users); now cdkd re-sends it with Users and the
+# handler fails with IAM's 403, as CloudFormation fails every Tags change of the
+# type. Destroys clean: the device's delete deactivates it first (issue #8172,
 # fixed by PR #8177).
 
 set -euo pipefail
@@ -129,6 +133,26 @@ done
 N=$(tag_rows)
 [ "${N}" = "1" ] || { echo "FAIL: phase 2: the device carries ${N} 'cdkd-integ' tags after the refusal, expected 1" >&2; exit 1; }
 echo "    OK: refused, tag kept"
+
+echo "==> Deploy (phase 3: the tag's value changed) — fails at IAM, as under CloudFormation"
+set +e
+OUT=$(ROM_PHASE=3 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback 2>&1)
+RC=$?
+set -e
+echo "${OUT}"
+if grep -qF 'required key [Users] not found' <<<"${OUT}"; then
+  echo "FAIL: #8181: Cloud Control was sent the Tags change without the declared, unchanged Users" >&2
+  exit 1
+fi
+if [ "${RC}" = "0" ]; then
+  echo "NOTE: #8181: the Tags change deployed (rc=0); CloudFormation fails it with IAM 403"
+else
+  grep -qF 'The security token included in the request is invalid' <<<"${OUT}" || {
+    echo "FAIL: #8181: the Tags change failed (rc=${RC}) without IAM's 403 from the handler" >&2
+    exit 1
+  }
+fi
+echo "    OK: the Tags change reached the handler with Users (rc=${RC})"
 
 echo "==> Destroy"
 ROM_PHASE=1 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
