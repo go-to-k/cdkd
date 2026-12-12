@@ -386,6 +386,13 @@ describe('diff plan for each guarded removal and addition (go-to-k/cdkd#8092)', 
    * documentation, so a template without it is not one CloudFormation runs.
    */
   const IN_PLACE = new Set(['AWS::DynamoDB::GlobalTable#KeySchema']);
+  // Planned in place on a REMOVAL only (the provider's update() refuses it, #8112 / #8113;
+  // CloudFormation fails it); an addition still replaces.
+  const REMOVAL_IN_PLACE = new Set([
+    ...IN_PLACE,
+    'AWS::AppSync::GraphQLApi#ApiType',
+    'AWS::AppSync::GraphQLApi#Visibility',
+  ]);
 
   const planOf = async (
     row: GuardRow,
@@ -422,7 +429,7 @@ describe('diff plan for each guarded removal and addition (go-to-k/cdkd#8092)', 
 
   it.each(cases)('$row.type removal of $key: the plan', async ({ row, key, a }) => {
     const replaces = await planOf(row, { ...row.base, [key]: a }, { ...row.base }, key);
-    expect(replaces).toBe(!IN_PLACE.has(`${row.type}#${key}`));
+    expect(replaces).toBe(!REMOVAL_IN_PLACE.has(`${row.type}#${key}`));
   });
 
   it.each(cases)('$row.type addition of $key: the plan', async ({ row, key, a }) => {
