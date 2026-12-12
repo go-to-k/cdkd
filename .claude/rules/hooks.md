@@ -137,7 +137,8 @@ is ONE `apply_patch` call whose paths sit in the patch text, so an edit gate
 reads them through `lib/edit-paths.sh`; and `permissionDecision: "ask"` is
 unsupported (the hook counts as failed and the call runs), so a gate refuses
 with exit 2. Codex runs project hooks only after the user trusts each one in
-`/hooks`.
+`/hooks`, and from a linked worktree it reads the MAIN checkout's
+`.codex/hooks.json`; the commands still resolve scripts in the session's tree.
 
 **Every Bash-targeting `PreToolUse` entry uses the coarse `Bash` matcher and no
 per-hook `if:` condition.** The absent `if:` is the load-bearing half: each gate
