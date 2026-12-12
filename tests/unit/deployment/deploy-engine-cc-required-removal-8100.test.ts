@@ -263,6 +263,60 @@ describe("cdkd diff's preview blocks on the same removal (#8100)", () => {
   });
 });
 
+describe("a refusal on a row whose Condition the diff could not settle is a warning (#8100 review)", () => {
+  const withCondition = (props: Record<string, unknown>): CloudFormationTemplate => ({
+    Resources: { Rule: { Type: TYPE, Condition: 'Gate', Properties: props } },
+  });
+  const records = (): Record<string, ResourceState> => ({
+    Rule: { physicalId: 'p', resourceType: TYPE, properties: structuredClone(FULL), attributes: {}, dependencies: [] } as ResourceState,
+  });
+  const { Actions: _a, ...withoutActions } = FULL as Record<string, unknown>;
+  const changes = (): Map<string, ResourceChange> =>
+    new Map([
+      [
+        'Rule',
+        {
+          logicalId: 'Rule',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          desiredProperties: withoutActions,
+          propertyChanges: [
+            { path: 'Actions', oldValue: ACTIONS, newValue: undefined, requiresReplacement: false },
+          ],
+        },
+      ],
+    ]);
+
+  it('warns, hedged on the condition, when it is not settled', () => {
+    const { blocking, warnings } = previewTypeAndServiceTokenRefusals(
+      changes(),
+      records(),
+      (t) => t,
+      undefined,
+      { template: withCondition(withoutActions), conditionSettled: () => false }
+    );
+    expect(blocking).toEqual([]);
+    expect(warnings).toEqual([
+      `If condition Gate holds on deploy: Rule (${TYPE}): missing required property Actions. ` +
+        'CloudFormation refuses the same template, and cdkd deploy refuses it before any AWS call; declare the property.',
+    ]);
+  });
+
+  it('blocks when the condition is settled, or the row has none', () => {
+    for (const t of [withCondition(withoutActions), template(withoutActions)]) {
+      const { blocking, warnings } = previewTypeAndServiceTokenRefusals(
+        changes(),
+        records(),
+        (t) => t,
+        undefined,
+        { template: t, conditionSettled: () => true }
+      );
+      expect(blocking).toHaveLength(1);
+      expect(warnings).toEqual([]);
+    }
+  });
+});
+
 describe('cdkd diff end to end: a template without a required property blocks (#8100)', () => {
   const state = (): StackState => ({
     version: STATE_SCHEMA_VERSION_CURRENT,

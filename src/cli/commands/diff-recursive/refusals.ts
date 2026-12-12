@@ -297,22 +297,31 @@ export function deployRefusesDroppedOrphanRowsReason(
 
 export const EMPTY_ALLOW_SET: ReadonlySet<string> = new Set();
 
+/** Where the preview reads each row's `Condition`, and whether this diff settled it. */
+export interface TopLevelRequiredScope {
+  readonly template: CloudFormationTemplate;
+  /** True for a condition this diff evaluated; the deploy prunes by its value. */
+  readonly conditionSettled: (name: string) => boolean;
+}
+
 /**
  * The deploy's top-level required pre-flight (`top-level-required.ts`,
- * go-to-k/cdkd#7571, every registry type since #8082), previewed: one
- * `blocking` reason per resource this diff's template leaves without a
+ * go-to-k/cdkd#7571, every registry type since #8082), previewed:
+ * `[logicalId, reason]` per resource this diff's template leaves without a
  * property its type requires (go-to-k/cdkd#8100). Through the SAME finder the
  * deploy refuses on, over every row the template declares (a `NO_CHANGE` one
  * too, as the deploy checks it); a `DELETE` row has no template properties.
  *
  * The diff passes no condition values, so an `Fn::If` here is PRESENT
  * whichever branch it selects: the preview can miss a removal the deploy
- * refuses through a condition, never block one the deploy accepts.
+ * refuses through a condition, never refuse one it accepts. A row whose
+ * resource `Condition` the diff could not settle is the caller's warning
+ * ({@link previewTypeAndServiceTokenRefusals}).
  */
-export function topLevelRequiredBlockingReasons(
+export function topLevelRequiredRefusals(
   changes: ReadonlyMap<string, ResourceChange>
-): string[] {
-  const reasons: string[] = [];
+): Array<readonly [string, string]> {
+  const refused: Array<readonly [string, string]> = [];
   for (const [logicalId, change] of changes) {
     if (change.changeType === 'DELETE' || change.desiredProperties === undefined) continue;
     const violation = findTopLevelRequiredViolation(
@@ -321,14 +330,22 @@ export function topLevelRequiredBlockingReasons(
       undefined
     );
     if (violation === undefined) continue;
-    reasons.push(
+    refused.push([
+      logicalId,
       `${displayIdent(logicalId)} (${displayIdent(change.resourceType)}): missing required ` +
         `${violation.missing.length === 1 ? 'property' : 'properties'} ` +
         `${violation.missing.map((name) => displayIdent(name)).join(', ')}. CloudFormation refuses the same ` +
-        `template, and cdkd deploy refuses it before any AWS call; declare the property.`
-    );
+        `template, and cdkd deploy refuses it before any AWS call; declare the property.`,
+    ]);
   }
-  return reasons;
+  return refused;
+}
+
+/** {@link topLevelRequiredRefusals}' reasons, as `blocking` lines. */
+export function topLevelRequiredBlockingReasons(
+  changes: ReadonlyMap<string, ResourceChange>
+): string[] {
+  return topLevelRequiredRefusals(changes).map(([, reason]) => reason);
 }
 
 /**
@@ -347,32 +364,41 @@ export function topLevelRequiredBlockingReasons(
  * a ServiceToken row the preview cannot judge (the token reads a resource
  * this deploy replaces, or a value it could not resolve) is decided by the
  * deploy once resolved, so it is a warning (the caller masks and prints it).
+ *
+ * A refusal on a row whose `Condition` this diff could not settle (`scope`)
+ * is a warning: the deploy prunes such a row when the condition is false.
  */
 export function previewTypeAndServiceTokenRefusals(
   changes: Map<string, ResourceChange>,
   stateResources: Record<string, ResourceState>,
   maskForLog: MaskerFn,
   /** The deploy's route decision; without it no write-only row is previewed. */
-  createRouteOf?: CreateRouteOf
+  createRouteOf?: CreateRouteOf,
+  /** Where each row's `Condition` is read, and whether this diff settled it (#8100). */
+  scope?: TopLevelRequiredScope
 ): { blocking: string[]; warnings: string[] } {
-  const blocking = findNestedStackTypeChanges({ changes, stateResources }).map(
-    nestedStackTypeChangeReason
-  );
+  // [logicalId, reason] per refused row, partitioned by its condition below.
+  const refused: Array<readonly [string, string]> = findNestedStackTypeChanges({
+    changes,
+    stateResources,
+  }).map((tc) => [tc.logicalId, nestedStackTypeChangeReason(tc)] as const);
   const serviceTokens = findServiceTokenRefusals({ changes, stateResources });
-  blocking.push(
-    ...serviceTokens.refused.map((refusal) => serviceTokenBlockingReason(refusal, maskForLog))
+  refused.push(
+    ...serviceTokens.refused.map(
+      (refusal) => [refusal.logicalId, serviceTokenBlockingReason(refusal, maskForLog)] as const
+    )
   );
   // go-to-k/cdkd#8037: the deploy's plan-time refusal of a Cloud Control
   // removal AWS cannot apply. No flag lifts it, so it blocks.
-  blocking.push(
+  refused.push(
     ...findCcTopLevelRemovalRefusals({ changes, stateResources }).map(
-      ccTopLevelRemovalBlockingReason
+      (refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const
     )
   );
   // go-to-k/cdkd#8100: the deploy's top-level required pre-flight, which
   // refuses such a removal before the Cloud Control table is read. No flag
   // lifts it, so it blocks.
-  blocking.push(...topLevelRequiredBlockingReasons(changes));
+  refused.push(...topLevelRequiredRefusals(changes));
   // go-to-k/cdkd#8081: the deploy's plan-time refusal of a write-only removal
   // Cloud Control cannot send. No flag lifts it, so it blocks.
   // The in-place update's route, the record's sticky `provisionedBy` included.
@@ -388,13 +414,27 @@ export function previewTypeAndServiceTokenRefusals(
         previousProperties: record.properties,
         provisionedBy: record.provisionedBy,
       }).provisionedBy !== 'sdk';
-    blocking.push(
+    refused.push(
       ...findCcWriteOnlyRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
-        ccWriteOnlyRemovalBlockingReason
+        (refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const
       )
     );
   }
-  return { blocking, warnings: serviceTokens.deferred.map(deferredServiceTokenWarning) };
+  // A row whose `Condition` this diff could not settle (an unbindable
+  // parameter, a secret-fed condition) is kept by the diff, but the deploy
+  // prunes it when the condition is false, deleting or skipping the resource
+  // instead: its refusal is a warning, never blocking (#8100 review).
+  const blocking: string[] = [];
+  const warnings = serviceTokens.deferred.map(deferredServiceTokenWarning);
+  for (const [logicalId, reason] of refused) {
+    const condition = scope?.template.Resources?.[logicalId]?.Condition;
+    if (typeof condition === 'string' && !scope!.conditionSettled(condition)) {
+      warnings.push(`If condition ${displayIdent(condition)} holds on deploy: ${reason}`);
+    } else {
+      blocking.push(reason);
+    }
+  }
+  return { blocking, warnings };
 }
 
 /**
