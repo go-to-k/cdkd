@@ -2852,6 +2852,11 @@
       "scenarios": []
     },
     {
+      "name": "opaque-fresh-role",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "opensearch-domain-getatt",
       "annotated": true,
       "scenarios": [
@@ -5023,6 +5028,7 @@
     "noecho-named-producer",
     "noecho-parameter-masking",
     "noecho-restapi-body-mac",
+    "opaque-fresh-role",
     "orphan-getatt-takeover",
     "partial-create-handback",
     "perf-cross-backend-check",

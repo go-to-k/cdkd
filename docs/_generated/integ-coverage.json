@@ -8185,6 +8185,7 @@
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "noecho-parameter-masking",
+        "opaque-fresh-role",
         "orphan-getatt-takeover",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
@@ -8630,6 +8631,9 @@
           "l2"
         ],
         "noecho-parameter-masking": [
+          "l1"
+        ],
+        "opaque-fresh-role": [
           "l1"
         ],
         "orphan-getatt-takeover": [
@@ -13455,6 +13459,7 @@
         "drift-revert-nested-write-only",
         "drift-rotation-schedule-revert",
         "drift-verbatim-readback",
+        "elasticache-replicationgroup-getatt",
         "event-driven",
         "final-snapshot-delete-parameters",
         "full-stack-demo",
@@ -13517,6 +13522,9 @@
         ],
         "drift-verbatim-readback": [
           "l1"
+        ],
+        "elasticache-replicationgroup-getatt": [
+          "l2"
         ],
         "event-driven": [
           "l2"
@@ -13937,6 +13945,7 @@
     "AWS::Logs::SubscriptionFilter",
     "AWS::MSK::ClusterPolicy",
     "AWS::MSK::ServerlessCluster",
+    "AWS::MediaPackage::PackagingConfiguration",
     "AWS::MemoryDB::Cluster",
     "AWS::MemoryDB::SubnetGroup",
     "AWS::MemoryDB::User",
@@ -13969,6 +13978,7 @@
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",
+    "AWS::SageMaker::Image",
     "AWS::Scheduler::ScheduleGroup",
     "AWS::SecretsManager::ResourcePolicy",
     "AWS::SecretsManager::RotationSchedule",

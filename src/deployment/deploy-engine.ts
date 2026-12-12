@@ -79,6 +79,7 @@ import {
   rollbackDeps,
 } from './deploy-engine/engine-deps.js';
 import { deploy, doDeploy } from './deploy-engine/deploy-run.js';
+import { FreshPrincipalWrites } from './retryable-errors/fresh-principal-provenance.js';
 import { maskSecretsInEvent } from './deploy-engine/event-masking.js';
 export {
   DEFAULT_RESOURCE_TIMEOUT_MS,
@@ -564,6 +565,14 @@ export class DeployEngine {
    */
   /** @internal */
   inlinePolicyWriters = new Map<string, InlinePolicyWrite>();
+  /**
+   * go-to-k/cdkd#8106: when this deploy wrote each IAM principal, read by
+   * {@link withRetry}. Resets itself when `deployChanges` is replaced.
+   */
+  /** @internal */
+  freshPrincipalWrites = new FreshPrincipalWrites((value) =>
+    this.templateParser.extractReferences(value)
+  );
 
   /**
    * This deploy's #1852 heal, holding {@link healBaseline}; replaced by
@@ -773,6 +782,7 @@ export class DeployEngine {
   /** @internal */
   recordInlinePolicyWrite(logicalId: string, write: InlinePolicyWrite): void {
     this.inlinePolicyWriters.set(logicalId, write);
+    this.freshPrincipalWrites.noteWrite(this.deployChanges, logicalId);
   }
 
   /** @internal */
@@ -857,8 +867,16 @@ export class DeployEngine {
       // Single-shot — provider handles transient errors internally.
       return operation();
     }
+    // go-to-k/cdkd#8106: a create / update referencing a principal this deploy
+    // wrote seconds ago may retry an opaque handler failure. A delete, and
+    // every caller outside a deploy (rollback replay, destroy), has none.
+    const freshPrincipalWrittenAtMs = this.freshPrincipalWrites.writtenAtReferencedBy(
+      this.deployChanges,
+      logicalId
+    );
     return withRetry(operation, logicalId, {
       ...(maxRetries !== undefined && { maxRetries }),
+      ...(freshPrincipalWrittenAtMs !== undefined && { freshPrincipalWrittenAtMs }),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
       logger: this.maskingRetryLogger(logicalId),
