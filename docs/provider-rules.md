@@ -1726,8 +1726,8 @@ type's registry schema, a reviewed request-only argument
 `CC_TOP_LEVEL_REMOVALS` row decides
 (`src/provisioning/cc-readback-omitted-removals.ts`). A rollback revert
 through Cloud Control keeps a proven one from the forward record, with that
-record's proof for the same value, so the next deploy is refused; it warns on
-`--revert-failed` and on an unproven one (#8184).
+record's proof for the value it copies, so the next deploy is refused; it
+warns on a failed op's revert and on an unproven one (#8184).
 
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object

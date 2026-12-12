@@ -17,7 +17,7 @@
  * `ResourceState.ccReadModelOmittedKeys` names it: the provider reported
  * sending the key on a create or update of cdkd's (`sentTopLevelKeys`) and the
  * Cloud Control model read right after lacked it (written only by that
- * capture, or carried with the same value by a rollback keep from the forward
+ * capture, or carried with the value a rollback keep copies from the forward
  * record's proof, go-to-k/cdkd#8184: never minted). Refused, unless a later
  * read holds the key. A key no such proof names, but the record's
  * `observedProperties` lacks, is only WARNED about: that bag may come

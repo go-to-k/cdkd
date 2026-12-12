@@ -216,6 +216,24 @@ describe('completed op revert through Cloud Control (#8184)', () => {
     expect(run.warned).not.toContain('Tags');
   });
 
+  it.each([
+    ['a NoEcho leaf', { noEchoLeaves: [['Tags', 0, 'Value']] }],
+    ['a secret-derived leaf', { derivedSecretLeaves: [['Tags', 0, 'Value']] }],
+    ['a masked-observed leaf', { observedMaskedLeaves: [['Tags', 0, 'Value']] }],
+  ])('a plaintext proven value under %s is never copied and carries no proof', async (_l, marker) => {
+    const run = await runArm('revert', {
+      restored: { ...BASE },
+      current: { ...BASE, Tags: TAGS },
+      currentExtra: { ...PROVEN, ...(marker as Partial<ResourceState>) },
+    });
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'Tags')).toBe(false);
+    expect(run.record?.ccReadModelOmittedKeys).toBeUndefined();
+    expect(run.warned).toContain('AWS may keep the Tags');
+    expect(run.warned).toContain('which cdkd does not copy');
+    expect(run.warned).not.toContain('kept, not removed');
+    expect(run.warned).not.toContain('v1');
+  });
+
   it('a masked proven value is never copied and carries no proof', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
@@ -227,6 +245,27 @@ describe('completed op revert through Cloud Control (#8184)', () => {
     expect(run.warned).toContain('AWS may keep the Tags');
     expect(run.warned).not.toContain('kept, not removed');
   });
+});
+
+describe('a restored record the next deploy would not refuse on keeps nothing (#8184 review)', () => {
+  it.each([[undefined], ['sdk' as const]])(
+    'restored provisionedBy %s: not kept, no proof, warned as unproven',
+    (provisionedBy) => {
+      const warned: string[] = [];
+      const out = keepRecordedCcRemovals({
+        logicalId: 'R',
+        resourceType: MFA,
+        restored: res(MFA, { ...BASE }, { provisionedBy }),
+        current: res(MFA, { ...BASE, Tags: TAGS }, PROVEN),
+        warn: (m) => warned.push(m),
+        viaCloudControl: true,
+      });
+      expect(Object.hasOwn(out.properties ?? {}, 'Tags')).toBe(false);
+      expect(out.ccReadModelOmittedKeys).toBeUndefined();
+      expect(warned.join('\n')).toContain('the revert removes Tags');
+      expect(warned.join('\n')).not.toContain('kept, not removed');
+    }
+  );
 });
 
 describe('the carried proof is never minted (#8184)', () => {
@@ -341,6 +380,25 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
         if (decision.refused) {
           proven++;
           if (!kept || !carried || unprovenWarned) wrong.push(`${type}.${property} proven`);
+          // The round trip: the next deploy without the key refuses it.
+          const next = nextDeploy(out, property);
+          if (next.refused.join() !== property || next.warned.length > 0) {
+            wrong.push(`${type}.${property} next deploy ${JSON.stringify(next)}`);
+          }
+          // A restored record the next deploy would not refuse on keeps nothing.
+          for (const provisionedBy of [undefined, 'sdk' as const]) {
+            const other = keepRecordedCcRemovals({
+              logicalId: 'R',
+              resourceType: type,
+              restored: res(type, {}, { provisionedBy }),
+              current,
+              warn: () => undefined,
+              viaCloudControl: true,
+            });
+            if (Object.hasOwn(other.properties ?? {}, property) || other.ccReadModelOmittedKeys) {
+              wrong.push(`${type}.${property} kept over restored provisionedBy ${provisionedBy}`);
+            }
+          }
         } else if (earlier.keep.length > 0) {
           if (carried) wrong.push(`${type}.${property} carried for another arm`);
         } else {

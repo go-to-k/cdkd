@@ -363,25 +363,40 @@ export function keepRecordedCcRemovals(input: {
       )
     );
   }
-  for (const property of unproven) {
+  // go-to-k/cdkd#8184 review: the keep is decided on the forward record, but
+  // the next deploy judges the RESTORED one (its `provisionedBy`, its observed
+  // bag). A proven key that record would not refuse to remove (a pre-v7 or
+  // SDK-provisioned previous record) is not kept: the next deploy would drop
+  // it silently anyway, so it is warned about like an unproven one.
+  const build = (keys: readonly string[]): ResourceState =>
+    withCarriedReadbackProof(
+      withProperties(input.restored, new Map(keys.map((p) => [p, currentProps![p]]))),
+      input.current,
+      keys.filter(omitted)
+    );
+  const trial = build(kept);
+  const unrefused = kept.filter(
+    (p) => omitted(p) && !decideCcReadbackOmittedRemoval(input.resourceType, p, trial).refused
+  );
+  const final = kept.filter((p) => !unrefused.includes(p));
+  for (const property of [...unproven, ...unrefused]) {
     input.warn(unprovenOmissionWarning(input.logicalId, input.resourceType, property));
   }
-  if (kept.length === 0) return input.restored;
-  for (const property of kept) {
+  if (final.length === 0) return input.restored;
+  for (const property of final) {
     input.warn(
       keptRemovalWarning(input.logicalId, input.resourceType, property, table, omitted(property))
     );
   }
-  const withKept = withProperties(input.restored, new Map(kept.map((p) => [p, currentProps![p]])));
-  return withCarriedReadbackProof(withKept, input.current, kept.filter(omitted));
+  return unrefused.length === 0 ? trial : build(final);
 }
 
 /**
  * go-to-k/cdkd#8184: `restored` with the forward record's read-model proof
- * (`ccReadModelOmittedKeys`) for each kept key whose value it now holds
- * unchanged from that record, so the next deploy without the key is refused
- * as #8171 refuses it. Never minted: a key the forward record does not prove,
- * or a value that differs from the proven record's, carries nothing.
+ * (`ccReadModelOmittedKeys`) for each kept key, carried with the value it
+ * copies from that record, so the next deploy without the key is refused as
+ * #8171 refuses it. Never minted: a key the forward record does not prove, or
+ * a `restored` value differing from the proven record's, carries nothing.
  */
 export function withCarriedReadbackProof(
   restored: ResourceState,

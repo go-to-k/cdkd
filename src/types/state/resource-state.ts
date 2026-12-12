@@ -85,8 +85,8 @@ export interface ResourceState {
    * (`deploy-engine/observed-capture.ts`), or carried by a rollback keep
    * (`rollback-executor/replay-cc-removal-keep.ts`, go-to-k/cdkd#8184): a
    * completed op's revert that keeps a key the forward record proves omitted
-   * copies that record's entry for the key, only while the restored record
-   * holds the SAME value; never minted. Every other writer of
+   * copies that record's entry for the key along with the value it copies
+   * from that record; never minted. Every other writer of
    * `observedProperties` leaves it, and a rebuilt or re-created record drops it.
    * Key names only, never values. No schema bump: an older binary drops it, and
    * a key no entry names only warns.
