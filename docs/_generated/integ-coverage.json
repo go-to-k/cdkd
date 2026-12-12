@@ -14049,6 +14049,7 @@
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::ProtectConfiguration",
+    "AWS::SSM::Association",
     "AWS::SSM::MaintenanceWindow",
     "AWS::SSM::MaintenanceWindowTarget",
     "AWS::SSM::MaintenanceWindowTask",

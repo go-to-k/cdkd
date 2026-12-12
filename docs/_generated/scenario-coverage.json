@@ -694,6 +694,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-kept-removal-omission",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-late-apply-rollback",
       "annotated": false,
       "scenarios": []
@@ -4811,6 +4816,7 @@
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",
+    "cc-kept-removal-omission",
     "cc-late-apply-rollback",
     "cc-model-dependent-deletes",
     "cc-nested-create-only-update",
