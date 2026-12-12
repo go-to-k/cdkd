@@ -188,8 +188,7 @@ dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-11-29T11:45:15Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-fix-forward-orphan	2026-11-29T11:35:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
-dynamodb-globaltable	2026-12-12T05:20:51Z	FAIL	1108	verify.sh	#8092 PR #8112 sha cbd2d69fb; step 13f: schema-scalar-coerce.ts refuses string ReadCapacityUnits before the warn-and-default (not in PR diff, #7897); destroy 13 deleted 0 errors; orph clean
-dynamodb-globaltable	2026-12-12T06:54:59Z	PASS	2126	verify.sh	#8133 sha 284ff7255; step 13f refusal (#7897 parity) asserted; own state bucket; destroy 13 deleted 0 errors; orph clean
+dynamodb-globaltable	2026-12-12T07:54:39Z	PASS	1989	verify.sh	#8092 PR #8112 sha af3902e64 (merged main with #8133 fixture fix); own state bucket; destroy 0 errors; orph clean
 dynamodb-globaltable-implied-stream	2026-12-04T17:14:48Z	PASS	296	verify.sh	rc ok, orph clean; Phase 5b replica PITR period removal resets to 35 (#7680)
 dynamodb-globaltable-replica-settings	2026-12-01T02:14:36Z	PASS	4081	verify.sh	rc ok, orph clean (#7464 pre-rebase sha)
 dynamodb-globaltable-unsettled-index-insights	2026-12-12T02:02:32Z	PASS	115	verify.sh	rc ok, orph clean (#8094 branch)
