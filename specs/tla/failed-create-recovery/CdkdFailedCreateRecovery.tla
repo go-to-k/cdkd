@@ -19,16 +19,16 @@
      Handler  create.ts:126 waitForOperation; its FAILED event with no
               identifier is caught at create.ts:136
               recoverFailedCreateIdentifier (Recover = TRUE)
-     Gate     failed-create-recovery.ts:161 only a code that leaves open
+     Gate     failed-create-recovery.ts:163 only a code that leaves open
               that the handler acted is read
-     Read     failed-create-recovery.ts:215 one DescribeType per poll;
-              :232 a TimeCreated at or after acceptance (less the clock
-              skew, :185) is adopted; :235 an older one is polled like a
+     Read     failed-create-recovery.ts:227 one DescribeType per poll;
+              :242 a TimeCreated at or after acceptance (less the clock
+              skew, :187) is adopted; :252 an older one is polled like a
               miss (PollOnOlder = TRUE)
-     Wait     failed-create-recovery.ts:244 the bound (Budget polls) and
-              :246 one pause between reads; at the bound or on a Ctrl-C the
+     Wait     failed-create-recovery.ts:257 the bound (Budget polls) and
+              :259 one pause between reads; at the bound or on a Ctrl-C the
               type is named as possibly this request's, with the rule to
-              check it by (:265)
+              check it by (:278)
 
    AWS traits (per run):
      acted     the handler's ActivateType succeeded before it failed
@@ -46,9 +46,9 @@
      - No other writer upserts the same alias after acceptance: the
        timestamp rule cannot tell that writer from this request, and the
        successful create's upsert has the same exposure.
-     - A code the engine replays (handler Throttling, failed-create-
-       recovery.ts:188) is outside the model: one read, and the replay's
-       upsert records the type.
+     - A code the engine replays (handler Throttling,
+       failed-create-recovery.ts:190) is outside the model: one read, and
+       the replay's upsert records the type.
 
    Recover = FALSE is main before #8179: the FAILED create is surfaced and
    nothing is recorded or named.  PollOnOlder = FALSE is this PR's first

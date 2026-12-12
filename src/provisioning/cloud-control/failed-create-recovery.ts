@@ -27,8 +27,10 @@
  * and never touched. Nothing here re-activates.
  *
  * A code the engine replays (`isRetryableTransientError`: a handler
- * `Throttling`) gets one read and no advice: the replay's upsert records the
- * type when it succeeds.
+ * `Throttling`, or an ambiguous code whose text matches a retry pattern) gets
+ * one read and no removal advice: a successful replay's upsert records the
+ * type. Its warning still names the type and the rule, since the engine may
+ * not replay (its last attempt, an interrupt).
  *
  * Limit: the provenance rule cannot tell this request's activation from
  * another writer's upsert of the same name after the request was accepted.
@@ -202,8 +204,18 @@ export async function recoverFailedCreateIdentifier(
   let waited = 0;
   let reads = 0;
   let interrupted = false;
-  // The last read that found an activation this request cannot be shown to own.
+  // The last read's activation when this request cannot be shown to own it
+  // (undefined after a miss).
   let lastOlder: RegistryTypeRead | undefined;
+  // A replayed code's line: the engine may NOT replay (its last attempt, an
+  // interrupt), so it names the type and the rule at warn level, without
+  // removal advice for a type a successful retry records.
+  const replayedWarning = (what: string): void =>
+    input.warn(
+      `${subject}: ${name.kind} ${name.typeName} ${what}; a retry of the create that succeeds ` +
+        `records it. If the create's retries do not succeed, check: ${check} (a TimeCreated at ` +
+        `or after ${accepted.toISOString()} means this attempt activated it).`
+    );
   input.info(
     `${subject}: Cloud Control reported ${error.ccErrorCode} with no identifier; checking whether ` +
       `${name.kind} ${name.typeName} was activated by this request`
@@ -214,8 +226,11 @@ export async function recoverFailedCreateIdentifier(
       reads++;
       read = await reader(name.kind, name.typeName, region);
     } catch (readError) {
-      if (replayed) return undefined;
       const text = (readError as { name?: string } | undefined)?.name ?? 'Error';
+      if (replayed) {
+        replayedWarning(`could not be read (${text})`);
+        return undefined;
+      }
       input.warn(
         `${subject}: the failed create may have activated ${name.kind} ${name.typeName} in AWS, and ` +
           `cdkd could not read it (${text}); ${checkAdvice(check, accepted)}`
@@ -231,14 +246,12 @@ export async function recoverFailedCreateIdentifier(
         );
         return read.arn;
       }
-      // Possibly this request's upsert, not visible yet: polled like a miss.
-      lastOlder = read;
     }
+    // An older read is possibly this request's upsert, not visible yet:
+    // polled like a miss.
+    lastOlder = read;
     if (replayed) {
-      input.info(
-        `${subject}: ${name.kind} ${name.typeName} was not shown as activated by this attempt; ` +
-          `the create is retried, and a retry that succeeds records it.`
-      );
+      replayedWarning('was not shown as activated by this attempt');
       return undefined;
     }
     if (waited >= boundMs || enclosingDeadlineExpired()) break;
@@ -269,11 +282,11 @@ export async function recoverFailedCreateIdentifier(
   return undefined;
 }
 
-/** How to tell, by hand, whether this deploy activated the type. */
+/** How to tell, by hand, whether this attempt activated the type. */
 function checkAdvice(check: string, accepted: Date): string {
   return (
-    `check: ${check}. A TimeCreated at or after ${accepted.toISOString()} means this deploy ` +
-    `activated it (deactivate-type with the same arguments removes it); an earlier one is not ` +
-    `this deploy's.`
+    `check: ${check}. A TimeCreated at or after ${accepted.toISOString()} means this attempt ` +
+    `activated it (deactivate-type with the same arguments removes it); an earlier one predates ` +
+    `this attempt and may be an earlier attempt's of this deploy, or another writer's.`
   );
 }

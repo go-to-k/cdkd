@@ -243,6 +243,29 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
     expect(registry.calls()).toBe(3);
   });
 
+  it('reports the LAST read: an older activation that then reads not-found is reported as not found', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
+    scriptRegistry([OLDER, 'not-found']);
+    await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow(
+      'Resource Handler Internal Failure'
+    );
+    expect(warnings().filter((w) => w.includes('last read: not found'))).toHaveLength(1);
+  });
+
+  it('a replayed code whose read fails still names the type and the rule, without removal advice', async () => {
+    scriptCloudControl({ status: 'FAILED', code: 'Throttling' });
+    mockRegistrySend.mockImplementation(() =>
+      Promise.reject(Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }))
+    );
+    await expect(provider.create('HookActivation', TYPE, PROPS)).rejects.toThrow();
+    const named = warnings().filter(
+      (w) => w.includes('could not be read (AccessDeniedException)') && w.includes(`--type-name ${ALIAS}`)
+    );
+    expect(named).toHaveLength(1);
+    expect(named[0]).not.toContain('deactivate-type');
+    expect(sleeps).toEqual([]);
+  });
+
   it('a read reporting no TimeCreated is never adopted, and is named', async () => {
     scriptCloudControl({ status: 'FAILED', code: 'InternalFailure' });
     mockRegistrySend.mockImplementation(() => Promise.resolve({ Arn: DESCRIBE_TYPE_ARN, TypeName: ALIAS }));
@@ -286,7 +309,18 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
     scriptCloudControl({ status: 'SUCCESS' });
     const replay = await provider.create('HookActivation', TYPE, PROPS);
     expect(replay.physicalId).toBe(TYPE_ARN);
-    expect(warnings().filter((w) => w.includes('deactivate-type') || w.includes(ALIAS))).toEqual([]);
+    const lines = [...warnings(), ...mockLoggerInfo.mock.calls.map((c) => String(c[0]))];
+    expect(lines.some((l) => l.includes('deactivate-type'))).toBe(false);
+    // The engine may not replay (its last attempt, an interrupt): the attempt's
+    // warning still names the type and the rule.
+    expect(
+      warnings().filter(
+        (l) =>
+          l.includes(`describe-type --type HOOK --type-name ${ALIAS} --region us-east-1`) &&
+          l.includes(`TimeCreated at or after ${ACCEPTED.toISOString()}`) &&
+          l.includes("If the create's retries do not succeed")
+      )
+    ).toHaveLength(1);
   });
 
   it('never polls past the enclosing resource deadline', async () => {
@@ -342,7 +376,7 @@ describe('a TypeActivation create the handler failed after activating (#8179)', 
       expect(registry.calls()).toBe(1);
       expect(warnings().filter((w) => w.includes('the wait for it was interrupted'))).toHaveLength(1);
       expect(warnings().filter((w) => w.includes('the wait for it was interrupted'))[0]).toContain(
-        `TimeCreated at or after ${ACCEPTED.toISOString()} means this deploy activated it`
+        `TimeCreated at or after ${ACCEPTED.toISOString()} means this attempt activated it`
       );
     } finally {
       delete interruptWatchTestSeam.commandOwnsInterrupts;
@@ -415,6 +449,8 @@ describe('recoverFailedCreateIdentifier invariant (#8179)', () => {
     'ServiceLimitExceeded',
   ];
   const AMBIGUOUS = new Set(CODES.slice(0, 8));
+  // What the engine replays for these messages (none matches a retry
+  // pattern, so only the handler throttle).
   const REPLAYED = new Set(['Throttling']);
 
   beforeEach(() => {
