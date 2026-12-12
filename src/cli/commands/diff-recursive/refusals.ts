@@ -492,6 +492,8 @@ export async function deployRefusalWarnings(
     state: { resources: stateResources },
     template: options.template,
     stackRegion: options.stackRegion,
+    // `cdkd diff` takes no `--replace` (go-to-k/cdkd#8125).
+    replace: false,
     ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
   })) {
     reasons.push(

@@ -70,6 +70,8 @@ export async function previewReplaceResourceTargets(input: {
       state: input.state,
       template: input.template,
       forceStatefulRecreation: false,
+      // `cdkd diff` takes no `--replace` (go-to-k/cdkd#8125).
+      replace: false,
     })
   );
   await stateful(() =>
