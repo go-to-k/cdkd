@@ -67,8 +67,10 @@ function isExcludedConsumerType(type: string): boolean {
  * How old the newest referenced principal write may be for an opaque failure
  * to be retried. The #8059 measurement saw a role "about a minute old"
  * succeed where a seconds-old one failed every time; two minutes covers that
- * with margin. No retry STARTS once the principal is older, so a genuinely
- * broken create against a fresh role costs at most this long.
+ * with margin. No backoff starts once the principal is older, so a genuinely
+ * broken create against a fresh role starts its last attempt at most this
+ * window plus one backoff step (20 s) after the write; the added cost is the
+ * backoff (95 s at most) plus each retried attempt's own duration.
  */
 export const FRESH_PRINCIPAL_OPAQUE_WINDOW_MS = 120_000;
 
@@ -219,6 +221,16 @@ function opaqueCandidateText(link: Record<string, unknown>): string | undefined 
   if (code !== undefined && !(typeof code === 'string' && OPAQUE_HANDLER_ERROR_CODES.has(code))) {
     return undefined;
   }
+  // Every code but `InvalidRequest` (refused before anything was made) leaves
+  // open that the handler made the resource. The provider deletes such a
+  // remnant before the retry only when the FAILED event named it, so a
+  // replay without that identifier could leave one orphan per attempt.
+  if (
+    code !== 'InvalidRequest' &&
+    !(typeof link['physicalId'] === 'string' && link['physicalId'] !== '')
+  ) {
+    return undefined;
+  }
   const message = link['message'];
   if (typeof message !== 'string') return undefined;
   const at = message.indexOf(': ');
@@ -230,7 +242,8 @@ export function isOpaqueHandlerText(text: string): boolean {
   const stripped = text
     // A type name, with or without a bracketed identifier after it.
     .replace(/\bAWS::[A-Za-z0-9]+::[A-Za-z0-9]+(?:::[A-Za-z0-9]+)?/g, ' ')
-    .replace(/\[[^\]\n]*\]/g, ' ')
+    // A bracketed identifier only (no spaces): a bracketed SENTENCE is a reason.
+    .replace(/\[[^\]\s]*\]/g, ' ')
     .replace(/\barn:[^\s'"\])]+/g, ' ')
     // `ErrorCode:InternalFailure (the Cloud Control handler returned no message).`
     .replace(/\bCloud Control\b/gi, ' ');

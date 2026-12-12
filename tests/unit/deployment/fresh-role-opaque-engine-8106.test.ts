@@ -110,7 +110,7 @@ function makeEngine(
 const opaque = (): Error =>
   Object.assign(
     new Error("CREATE failed for G: Error occurred during operation 'AWS::MediaPackage::PackagingGroup'."),
-    { name: 'CloudControlOperationFailedError', ccOperation: 'CREATE', ccErrorCode: 'GeneralServiceException' }
+    { name: 'CloudControlOperationFailedError', ccOperation: 'CREATE', ccErrorCode: 'GeneralServiceException', physicalId: 'g' }
   );
 
 /** G fails opaque `failures` times, then succeeds. */

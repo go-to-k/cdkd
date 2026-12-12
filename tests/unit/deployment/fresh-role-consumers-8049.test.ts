@@ -700,7 +700,11 @@ describe('fresh-role consumer ledger (#8049)', () => {
   // the measured failure until the create succeeds; an older one, or none,
   // fails on the first attempt.
   const ccFailure = (code: string, text: string): Error =>
-    Object.assign(new Error(`CREATE failed for R: ${text}`), { ccOperation: 'CREATE', ccErrorCode: code });
+    Object.assign(new Error(`CREATE failed for R: ${text}`), {
+      ccOperation: 'CREATE',
+      ccErrorCode: code,
+      physicalId: 'r-remnant',
+    });
   it.each(opaque)('%s: an opaque failure is retried only against a fresh principal', async (_type, row) => {
     const attempt = async (writtenAtMs: number | undefined): Promise<number> => {
       let calls = 0;

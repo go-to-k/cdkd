@@ -64,6 +64,8 @@ const ccFailure = (
     ccOperation: op,
     ccErrorCode: code,
     logicalId: 'G',
+    // The identifier the FAILED event named: the provider deleted that remnant.
+    physicalId: 'g-remnant',
   });
 
 describe('isOpaqueHandlerText / isOpaqueHandlerFailure (#8106)', () => {
@@ -92,11 +94,36 @@ describe('isOpaqueHandlerText / isOpaqueHandlerFailure (#8106)', () => {
   });
 
   it.each(['DELETE', 'READ', undefined])('a %s handler failure is never opaque-retryable', (op) => {
-    const error = Object.assign(new Error("x failed for G: Error occurred during operation 'X'."), {
-      ccOperation: op,
-      ccErrorCode: 'GeneralServiceException',
+    for (const code of ['GeneralServiceException', 'InvalidRequest']) {
+      const error = Object.assign(new Error("x failed for G: Error occurred during operation 'X'."), {
+        ccOperation: op,
+        ccErrorCode: code,
+        physicalId: 'g-remnant',
+      });
+      expect(isOpaqueHandlerFailure(error)).toBe(false);
+    }
+  });
+
+  it.each(['GeneralServiceException', 'InternalFailure', 'NotStabilized', undefined])(
+    'a %s failure that may have made a resource the FAILED event did not name is not replayed',
+    (code) => {
+      const error = Object.assign(ccFailure("Error occurred during operation 'X'.", 'CREATE', code), {
+        physicalId: undefined,
+      });
+      expect(isOpaqueHandlerFailure(error)).toBe(false);
+    }
+  );
+
+  it('InvalidRequest made nothing, so it needs no identifier', () => {
+    const error = Object.assign(ccFailure('Invalid request provided: CREATE', 'CREATE', 'InvalidRequest'), {
+      physicalId: undefined,
     });
-    expect(isOpaqueHandlerFailure(error)).toBe(false);
+    expect(isOpaqueHandlerFailure(error)).toBe(true);
+  });
+
+  it('a reason inside brackets is a reason; a bracketed identifier is not', () => {
+    expect(isOpaqueHandlerText("Error occurred during operation 'AWS::A::B [arn:aws:x:y:1:z/a]'.")).toBe(true);
+    expect(isOpaqueHandlerText('Error occurred during operation [Role is not trusted].')).toBe(false);
   });
 
   it.each(['AlreadyExists', 'ServiceLimitExceeded', 'NotFound', 'AccessDenied', 'ResourceConflict'])(
@@ -286,6 +313,12 @@ describe('withRetry: the provenance-gated opaque retry (#8106)', () => {
     const r = await run(2, 1_000_000);
     expect(r).toMatchObject({ ok: true, calls: 3 });
     expect(r.slept).toBe(5_000 + 10_000);
+  });
+
+  it('never retries an opaque DELETE against a fresh principal (a replacement delete-first runs on the UPDATE row)', async () => {
+    const r = await run(1, 1_000_000, () => ccFailure("Error occurred during operation 'X'.", 'DELETE'));
+    const none = await run(1, undefined, () => ccFailure("Error occurred during operation 'X'.", 'DELETE'));
+    expect(r).toEqual(none);
   });
 
   it('never retries it without provenance', async () => {
