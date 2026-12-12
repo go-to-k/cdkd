@@ -265,6 +265,18 @@ implementation. Three details are worth copying:
     "A list whose removals are the gap between the two sides is the
     exception" above, #3948): warning and reading it as empty would remove
     everything the record holds.
+    A guard on a property AWS fixes at creation compares through
+    `immutablePropertyChange` (`src/provisioning/immutable-property-guard.ts`,
+    issue [#8092](https://github.com/go-to-k/cdkd/issues/8092)), never
+    through `next !== undefined && prev !== undefined && next !== prev`. That
+    shape skips a REMOVAL or ADDITION, so `update()` would exit 0 while AWS
+    kept the created value and the record dropped it. On the template path an
+    absent side is compared like any value, normalised by the guard's
+    `awsDefault` where AWS documents one. On a replay or a read-back revert an
+    absent key can mean "not read back", so only two declared values are
+    compared. Export the guard's table and add a row to
+    `tests/unit/provisioning/immutable-property-removal-guards.test.ts`; its
+    source scan refuses the old shape outside a reasoned allowlist.
     Separately, a create-only
     value such as `AWS::RDS::DBProxyTargetGroup` `TargetGroupName` or
     `AWS::Lambda::EventInvokeConfig` `Qualifier` keeps the warning on purpose,
