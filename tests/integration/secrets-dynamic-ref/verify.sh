@@ -4912,14 +4912,12 @@ echo "    OK: consumer Lambda is gone"
 assert_gone "Kinesis stream '${PIN_STREAM_NAME}' (go-to-k/cdkd#5063) still exists after destroy" aws kinesis describe-stream-summary --stream-name "${PIN_STREAM_NAME}" --region "${REGION}"
 echo "    OK: the #5063 Kinesis stream is gone"
 
-# SecretsManager DeleteSecret SCHEDULES deletion with a recovery window
-# (7-30 days) by default; cdkd's secret provider matches CloudFormation and does
-# NOT force-delete-without-recovery. So after destroy the secret is NOT gone
-# immediately: describe-secret still returns it with a non-empty DeletedDate
-# (ScheduledDeletionDate), and it disappears from a default list-secrets (which
-# excludes planned-deletion) but reappears under --include-planned-deletion.
-# Therefore "scheduled for deletion" (DeletedDate set) is a PASS; only a secret
-# that is still ACTIVE with no DeletedDate is a real failure.
+# cdkd's secret provider deletes with ForceDeleteWithoutRecovery
+# (src/provisioning/providers/secretsmanager-secret/delete.ts), but Secrets
+# Manager finishes that deletion asynchronously: right after destroy,
+# describe-secret can still return the secret with a non-empty DeletedDate.
+# Therefore "deleted" (DeletedDate set) is a PASS; only a secret that is still
+# ACTIVE with no DeletedDate is a real failure.
 if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}"; then
   SECRET_DELETED_DATE="GONE"
 elif ! SECRET_DELETED_DATE=$(aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" \
