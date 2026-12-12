@@ -455,10 +455,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::Cassandra::Table',
-    probe: 'DefaultTimeToLive, PointInTimeRecoveryEnabled (UpdateTable): deploy and drift --revert',
-    result: 'clean',
-    issue: 7798,
-    measured: '2026-12-06',
+    probe: 'BillingMode removed, PROVISIONED 5/5 -> on-demand (UpdateTable)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8078,
+    measured: '2026-12-12',
+    note: 'read-back WarmThroughput {5, 5} computed from the provisioned BillingMode the template omits; UpdateTable refuses it beside on-demand ("WarmThroughput ReadUnitsPerSecond cannot be less than on-demand default (12000)"), measured twice in #8040 batch 2; CloudFormation completes. DefaultTimeToLive / PointInTimeRecoveryEnabled updates and their drift --revert were measured clean (#7798, 2026-12-06)',
   },
   {
     type: 'AWS::Chatbot::SlackChannelConfiguration',
