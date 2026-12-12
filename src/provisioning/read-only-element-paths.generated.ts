@@ -308,6 +308,13 @@ export const READ_ONLY_ELEMENT_PATHS: ReadonlyMap<
   [
     'AWS::Route53Resolver::FirewallRuleGroup',
     [
+      [
+        'FirewallRules',
+        '*',
+        'FirewallRuleType',
+        'AutoAllowlist',
+        'AutoAllowlistFirewallDomainListId',
+      ],
       ['FirewallRules', '*', 'FirewallThreatProtectionId'],
       ['FirewallRules', '*', 'Status'],
     ],
