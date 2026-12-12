@@ -200,7 +200,8 @@ export async function update(
         log,
         context?.inlinePolicyClaimed,
         context?.recordedAttributes,
-        replay
+        replay,
+        context?.changedProperties
       );
     case 'AWS::IAM::Group':
       return this.updateGroup(

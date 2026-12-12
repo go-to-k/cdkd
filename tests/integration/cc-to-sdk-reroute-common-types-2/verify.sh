@@ -198,6 +198,17 @@ assert_live_values() { # usage: assert_live_values <phase-label> <a|b>
   done
 }
 
+# go-to-k/cdkd#8111: RerouteUser's login profile, as "<PasswordResetRequired> <MaxSigninSessionDuration>".
+login_profile() { # usage: login_profile <userName>
+  aws iam get-login-profile --user-name "$1" \
+    --query 'LoginProfile.[PasswordResetRequired,MaxSigninSessionDuration]' --output text | tr '\t' ' '
+}
+assert_login_profile() { # usage: assert_login_profile <phase-label> <expected>
+  local got
+  got=$(login_profile "$(record RerouteUser '.physicalId')")
+  [ "${got}" = "$2" ] || { echo "FAIL: $1: RerouteUser's login profile reads '${got}', expected '$2'" >&2; exit 1; }
+}
+
 assert_layers() { # usage: assert_layers <phase-label> <sdk|cc-api>
   local id layer
   for id in "${SUBJECTS[@]}"; do
@@ -273,6 +284,8 @@ for i in "${!SUBJECTS[@]}"; do
   [ -n "${W0[$i]}" ] && [ "${W0[$i]}" != "None" ] || { echo "FAIL: no identity witness for ${id}" >&2; exit 1; }
 done
 assert_live_values "phase 1 (SDK create)" a
+# The SDK provider sends MaxSigninSessionDuration (go-to-k/cdkd#8111).
+assert_login_profile "phase 1 (SDK create)" "True 7200"
 echo "    OK: all ${#SUBJECTS[@]} created on the SDK route"
 
 echo "==> Phase 2: force each resource onto Cloud Control (--recreate-via-cc-api)"
@@ -297,6 +310,7 @@ for i in "${!SUBJECTS[@]}"; do
   }
 done
 assert_live_values "phase 2 (CC recreate)" b
+assert_login_profile "phase 2 (CC recreate)" "True 7200"
 echo "    OK: all ${#SUBJECTS[@]} pinned to Cloud Control with fresh witnesses"
 
 echo "==> Phase 3: the plan ANNOUNCES each return"
@@ -337,6 +351,15 @@ for i in "${!SUBJECTS[@]}"; do
 done
 # Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 assert_live_values "phase 4 (CC update)" a
+# go-to-k/cdkd#8111: the user signs in and sets a password, which clears the
+# forced reset. A Cloud Control update would put it back (its handler re-sends
+# the password); the SDK update in phase 5 changes only Tags and must not.
+aws iam update-login-profile --user-name "$(record RerouteUser '.physicalId')" --no-password-reset-required
+for _ in $(seq 1 12); do
+  [ "$(login_profile "$(record RerouteUser '.physicalId')")" = "False 7200" ] && break
+  sleep 5
+done
+assert_login_profile "phase 4 (reset cleared out of band)" "False 7200"
 echo "    OK: all ${#SUBJECTS[@]} still on Cloud Control, updates applied via CC"
 
 echo "==> Phase 5: THE ARM -- redeploy unpinned; each flip must be churn-free"
@@ -359,6 +382,8 @@ for i in "${!SUBJECTS[@]}"; do
 done
 # The update reached AWS through the id Cloud Control recorded.
 assert_live_values "phase 5 (SDK update)" b
+# CloudFormation keeps the cleared reset on a Tags-only update (measured, #8111).
+assert_login_profile "phase 5 (SDK update)" "False 7200"
 [ "$(output HostVpcId)" != "null" ] || { echo "FAIL: no HostVpcId output after the flip" >&2; exit 1; }
 echo "    OK: same ids and witnesses, all ${#SUBJECTS[@]} records flipped to sdk, updates applied in place"
 

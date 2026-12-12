@@ -26,6 +26,7 @@ import type { InlinePolicyClaimed, ResourceUpdateResult } from '../../../types/r
 import { readPrincipalSides, userOrGroupIdentityToken } from './shared.js';
 import { pathToSend, type PathReplay } from './path-restore.js';
 import {
+  maxSigninSessionDurationToSend,
   noteUndeclaredResetFlagSent,
   passwordResetRequiredToSend,
 } from './login-profile-restore.js';
@@ -57,7 +58,8 @@ export async function updateUser(
   log: MaskedLogSinks,
   claimed: InlinePolicyClaimed | undefined,
   recordedAttributes?: Record<string, unknown>,
-  replay?: PathReplay
+  replay?: PathReplay,
+  changedProperties?: ReadonlySet<string>
 ): Promise<ResourceUpdateResult> {
   const { value: v } = log;
   log.debug(`Updating IAM user ${logicalId}: ${v(physicalId)}`);
@@ -187,12 +189,8 @@ export async function updateUser(
     }
 
     // Update login profile
-    const newLoginProfile = properties['LoginProfile'] as
-      | { Password: string; PasswordResetRequired?: boolean }
-      | undefined;
-    const oldLoginProfile = previousProperties['LoginProfile'] as
-      | { Password: string; PasswordResetRequired?: boolean }
-      | undefined;
+    const newLoginProfile = properties['LoginProfile'] as LoginProfileBag | undefined;
+    const oldLoginProfile = previousProperties['LoginProfile'] as LoginProfileBag | undefined;
     // go-to-k/cdkd#7898: a removed PasswordResetRequired sends nothing, as
     // CloudFormation keeps the live flag (`login-profile-restore.ts`); only a
     // rollback revert puts back the observed one.
@@ -205,12 +203,19 @@ export async function updateUser(
         (message) => log.warn(message),
         `IAM user ${v(physicalId)}`
       );
+    const duration =
+      newLoginProfile && maxSigninSessionDurationToSend(newLoginProfile, oldLoginProfile);
+    const passwordChanged =
+      newLoginProfile !== undefined &&
+      oldLoginProfile !== undefined &&
+      loginPasswordChanged(newLoginProfile, oldLoginProfile, changedProperties);
     if (newLoginProfile && !oldLoginProfile) {
       await this.iamClient.send(
         new CreateLoginProfileCommand({
           UserName: physicalId,
           Password: newLoginProfile.Password,
           PasswordResetRequired: resetFlag?.value,
+          ...duration?.members,
         })
       );
       log.debug(`Created login profile for user ${v(physicalId)}`);
@@ -219,12 +224,12 @@ export async function updateUser(
       newLoginProfile &&
       oldLoginProfile &&
       resetFlag &&
+      duration &&
       // Only on a CHANGE, as CloudFormation does (go-to-k/cdkd#4461): an
       // update reached for another reason -- a tag, or re-adding the user to
       // a group the deploy re-created -- must not reset the password and
-      // re-force a reset at the next sign-in. A secret-derived password is
-      // recorded as its reference, so it still compares unequal and is sent.
-      (loginPasswordChanged(newLoginProfile, oldLoginProfile) || resetFlag.changed)
+      // re-force a reset at the next sign-in.
+      (passwordChanged || resetFlag.changed || duration.changed)
     ) {
       // go-to-k/cdkd#6755: a side without a password is a drift readback,
       // which never holds one (write-only). The live password is unknown
@@ -232,10 +237,9 @@ export async function updateUser(
       await this.iamClient.send(
         new UpdateLoginProfileCommand({
           UserName: physicalId,
-          ...(loginPasswordChanged(newLoginProfile, oldLoginProfile) && {
-            Password: newLoginProfile.Password,
-          }),
+          ...(passwordChanged && { Password: newLoginProfile.Password }),
           ...(resetFlag.value !== undefined && { PasswordResetRequired: resetFlag.value }),
+          ...duration.members,
         })
       );
       log.debug(`Updated login profile for user ${v(physicalId)}`);
@@ -542,14 +546,32 @@ export async function updateUserInlinePolicies(
   }
 }
 
-type LoginProfileBag = { Password?: string; PasswordResetRequired?: boolean };
+type LoginProfileBag = {
+  Password?: string;
+  PasswordResetRequired?: boolean;
+  MaxSigninSessionDuration?: unknown;
+};
 
 /**
  * Whether the login profile's password changed: only when BOTH sides hold one
  * (go-to-k/cdkd#6755). A drift readback never holds the write-only password,
  * so a side without one says nothing about it.
+ *
+ * go-to-k/cdkd#8111: on a deploy's update, also only when `LoginProfile`
+ * changed as WRITTEN (`UpdateContext.changedProperties`). The record keeps a
+ * secret-derived password as its `{{resolve:...}}` reference while the
+ * desired side holds the value, so the two never compare equal, and every
+ * update of the user (a tag, a group) re-set the password and, with a declared
+ * `PasswordResetRequired: true`, forced a reset again. CloudFormation compares
+ * the templates and sends nothing there. A newer secret version read under the
+ * same reference counts as changed in that set.
  */
-function loginPasswordChanged(next: LoginProfileBag, previous: LoginProfileBag): boolean {
+function loginPasswordChanged(
+  next: LoginProfileBag,
+  previous: LoginProfileBag,
+  changedProperties: ReadonlySet<string> | undefined
+): boolean {
+  if (changedProperties !== undefined && !changedProperties.has('LoginProfile')) return false;
   return (
     next.Password !== undefined &&
     previous.Password !== undefined &&

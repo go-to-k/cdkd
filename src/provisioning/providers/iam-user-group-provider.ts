@@ -223,7 +223,8 @@ export class IAMUserGroupProvider implements ResourceProvider {
     log: MaskedLogSinks,
     claimed: InlinePolicyClaimed | undefined,
     recordedAttributes?: Record<string, unknown>,
-    replay?: PathReplay
+    replay?: PathReplay,
+    changedProperties?: ReadonlySet<string>
   ): Promise<ResourceUpdateResult> {
     return updateUser.call(
       this,
@@ -235,7 +236,8 @@ export class IAMUserGroupProvider implements ResourceProvider {
       log,
       claimed,
       recordedAttributes,
-      replay
+      replay,
+      changedProperties
     );
   }
 

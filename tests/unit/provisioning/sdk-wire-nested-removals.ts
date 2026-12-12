@@ -894,6 +894,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Policies.*.PolicyDocument.Statement.*': '#7683',
   },
   'AWS::IAM::User': {
+    // PasswordResetRequired; MaxSigninSessionDuration's removal A/B is #8111.
     'LoginProfile': '#7898',
     'Policies.*': REQUIRED_MEMBERS_ONLY,
     'Policies.*.PolicyDocument': '#7683',

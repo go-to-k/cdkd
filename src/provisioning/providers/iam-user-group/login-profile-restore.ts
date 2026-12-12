@@ -1,4 +1,4 @@
-import { coerceCfnBoolean } from '../../config-shape.js';
+import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import type { PathReplay } from './path-restore.js';
 import { recordOwnWriteRemoval, type OwnWriteRemovals } from '../../own-write-removals.js';
@@ -122,6 +122,63 @@ export function noteUndeclaredResetFlagSent(
 ): void {
   if (declares(next) || typeof sent !== 'boolean') return;
   recordOwnWriteRemoval('AWS::IAM::User', userName, SENT_FLAG_NOTE, String(sent));
+}
+
+/**
+ * go-to-k/cdkd#8111: the `MaxSigninSessionDuration` a login profile write
+ * sends. A declared value goes out on a create, and on an update whose
+ * recorded side declares none or a different one. A template that REMOVES it
+ * (the profile kept) sends `ResetMaxSigninSessionDuration`: CloudFormation
+ * returns it to the unset default there (real CloudFormation A/B: a user at
+ * 7200 read 43200 after the member was removed, the reading of a profile that
+ * never set it), and the reset is the API's documented way back. Unlike
+ * `PasswordResetRequired`, no live reading is needed on a rollback revert:
+ * the removal lands on the same default whichever deploy removes it.
+ */
+export interface MaxSigninSessionDurationPlan {
+  /** The members to spread into `CreateLoginProfile` / `UpdateLoginProfile`. */
+  members: { MaxSigninSessionDuration?: number; ResetMaxSigninSessionDuration?: boolean };
+  /** True when the duration alone is a reason to call `UpdateLoginProfile`. */
+  changed: boolean;
+}
+
+/** The login profile members the duration plan reads; `Password` is never read here. */
+export interface LoginProfileDurationBag {
+  MaxSigninSessionDuration?: unknown;
+}
+
+const durationOf = (bag: LoginProfileDurationBag | undefined): number | undefined => {
+  const raw = bag?.MaxSigninSessionDuration;
+  if (raw == null) return undefined;
+  // A malformed value is sent as written, for IAM to refuse with its own words.
+  return coerceCfnInteger(raw) ?? (raw as number);
+};
+
+/**
+ * @param next the desired `LoginProfile`.
+ * @param previous the recorded `LoginProfile`, or `undefined` when the
+ *   profile is created.
+ */
+export function maxSigninSessionDurationToSend(
+  next: LoginProfileDurationBag,
+  previous: LoginProfileDurationBag | undefined
+): MaxSigninSessionDurationPlan {
+  const desired = durationOf(next);
+  if (previous === undefined) {
+    return {
+      members: desired === undefined ? {} : { MaxSigninSessionDuration: desired },
+      changed: false,
+    };
+  }
+  const recorded = durationOf(previous);
+  if (desired !== undefined) {
+    return desired === recorded
+      ? { members: {}, changed: false }
+      : { members: { MaxSigninSessionDuration: desired }, changed: true };
+  }
+  return recorded === undefined
+    ? { members: {}, changed: false }
+    : { members: { ResetMaxSigninSessionDuration: true }, changed: true };
 }
 
 /** The flag {@link noteUndeclaredResetFlagSent} noted, from the capture's taken notes. */

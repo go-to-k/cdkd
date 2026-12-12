@@ -38,7 +38,7 @@ import { readPrincipalLists } from '../../iam-policy-targets.js';
 import { takeOwnWriteRemovals } from '../../own-write-removals.js';
 import { sentUndeclaredResetFlag } from './login-profile-restore.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
-import { coerceCfnBoolean } from '../../config-shape.js';
+import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 
 /**
  * go-to-k/cdkd#4606: whether the user or group a failed CREATE journaled is
@@ -464,9 +464,18 @@ async function readLoginProfile(
   // declared one is the baseline, whatever a (possibly foreign) note says.
   const flagDeclared = declared['PasswordResetRequired'] != null;
   if (flagDeclared) sentUndeclared = undefined;
-  const declaredShape = {
+  // go-to-k/cdkd#8111: `MaxSigninSessionDuration` only where the record
+  // declares it. IAM reads the unset default (43200) for every other profile,
+  // and a baseline captured before this member was read holds no key for it.
+  const durationDeclared = declared['MaxSigninSessionDuration'] != null;
+  const declaredDuration = durationDeclared
+    ? (coerceCfnInteger(declared['MaxSigninSessionDuration']) ??
+      declared['MaxSigninSessionDuration'])
+    : undefined;
+  const declaredShape: Record<string, unknown> = {
     PasswordResetRequired:
       sentUndeclared ?? coerceCfnBoolean(declared['PasswordResetRequired']) === true,
+    ...(durationDeclared && { MaxSigninSessionDuration: declaredDuration }),
   };
   let read: Record<string, unknown> | undefined;
   try {
@@ -477,11 +486,19 @@ async function readLoginProfile(
     // once, and `--revert` would force another reset. A declared `false`
     // read back `true` is still drift.
     const live = resp.LoginProfile?.PasswordResetRequired === true;
-    read = { PasswordResetRequired: live || declaredShape.PasswordResetRequired };
+    const liveDuration = resp.LoginProfile?.MaxSigninSessionDuration;
+    read = {
+      PasswordResetRequired: live || declaredShape['PasswordResetRequired'] === true,
+      ...(durationDeclared &&
+        typeof liveDuration === 'number' && { MaxSigninSessionDuration: liveDuration }),
+    };
   } catch (err) {
     if (!(err instanceof NoSuchEntityException)) throw err;
   }
   if (!afterOwnWrite) return read;
+  // The duration a write just sent, not a read that still shows the old one.
+  const durationSettled = (bag: Record<string, unknown>): boolean =>
+    !durationDeclared || bag['MaxSigninSessionDuration'] === declaredDuration;
   // go-to-k/cdkd#7898: a record without the flag sends none on a template
   // update, so IAM's flag is the one it held before; only a profile not
   // visible yet takes the declared shape. A flag the write DID send for it (a
@@ -492,9 +509,11 @@ async function readLoginProfile(
     sentUndeclared === undefined &&
     read !== undefined
   ) {
-    return read;
+    return durationSettled(read) ? read : { ...read, MaxSigninSessionDuration: declaredDuration };
   }
-  return read?.['PasswordResetRequired'] === declaredShape.PasswordResetRequired
+  return read !== undefined &&
+    read['PasswordResetRequired'] === declaredShape['PasswordResetRequired'] &&
+    durationSettled(read)
     ? read
     : declaredShape;
 }
