@@ -1082,7 +1082,7 @@
     {
       "type": "AWS::EC2::VPCDHCPOptionsAssociation",
       "verdict": "adopts-same-id",
-      "create": "the create answers SUCCESS with the held identifier, and a delete puts the VPC back on the default options (measured)"
+      "create": "the create answers SUCCESS with the held identifier, and a delete puts the VPC back on the default options (measured); a replacement under a new identifier is CLOUD_CONTROL_SLOTS (#8076)"
     },
     {
       "type": "AWS::EC2::EIPAssociation",
@@ -1098,6 +1098,258 @@
       "type": "AWS::Logs::ResourcePolicy",
       "verdict": "refuses",
       "create": "the create answers AlreadyExists for a taken PolicyName (measured)"
+    }
+  ],
+  "slots": [
+    {
+      "type": "AWS::AppStream::ApplicationEntitlementAssociation",
+      "verdict": "member",
+      "evidence": "Id is the full tuple; each record names its own member (inferred)"
+    },
+    {
+      "type": "AWS::AppStream::ApplicationFleetAssociation",
+      "verdict": "member",
+      "evidence": "Id is the full tuple (fleet, application); many per fleet (inferred)"
+    },
+    {
+      "type": "AWS::AppStream::StackFleetAssociation",
+      "verdict": "member",
+      "evidence": "Id is the full tuple (fleet, stack); many stacks per fleet (inferred)"
+    },
+    {
+      "type": "AWS::AppStream::StackUserAssociation",
+      "verdict": "member",
+      "evidence": "Id is the full tuple (stack, user, auth type) (inferred)"
+    },
+    {
+      "type": "AWS::CleanRooms::ConfiguredTableAssociation",
+      "verdict": "member",
+      "evidence": "Id plus membership; many table associations per membership (inferred)"
+    },
+    {
+      "type": "AWS::CleanRooms::IdNamespaceAssociation",
+      "verdict": "member",
+      "evidence": "Id plus membership; many per membership (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolClientSessionConfigurationAttachment",
+      "verdict": "same-id",
+      "evidence": "Id is pool id plus client id (the slot key); settings update in place (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolRiskConfigurationAttachment",
+      "verdict": "same-id",
+      "evidence": "Id is pool id plus client id (slot key); config updates in place (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolUICustomizationAttachment",
+      "verdict": "same-id",
+      "evidence": "Id is pool id plus client id (slot key); CSS updates in place (inferred)"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolUserToGroupAttachment",
+      "verdict": "member",
+      "evidence": "Id is (pool, group, user); a pool holds many memberships (inferred)"
+    },
+    {
+      "type": "AWS::Connect::DataLakeAssociation",
+      "verdict": "member",
+      "evidence": "Id is (instance, dataset, target account); many per instance (inferred)"
+    },
+    {
+      "type": "AWS::Connect::IntegrationAssociation",
+      "verdict": "member",
+      "evidence": "Id is (instance, type, integration ARN); many per instance (inferred)"
+    },
+    {
+      "type": "AWS::Deadline::QueueFleetAssociation",
+      "verdict": "member",
+      "evidence": "Id is (farm, fleet, queue); many per queue (inferred)"
+    },
+    {
+      "type": "AWS::Deadline::QueueLimitAssociation",
+      "verdict": "member",
+      "evidence": "Id is (farm, limit, queue); many per queue (inferred)"
+    },
+    {
+      "type": "AWS::DevOpsAgent::Association",
+      "verdict": "minted-id",
+      "evidence": "AssociationId minted within an agent space; many per space (inferred)"
+    },
+    {
+      "type": "AWS::EC2::ClientVpnTargetNetworkAssociation",
+      "verdict": "minted-id",
+      "evidence": "AssociationId minted; a second association for the same AZ/subnet refuses (DuplicateSubnet/limit) (inferred)"
+    },
+    {
+      "type": "AWS::EC2::EnclaveCertificateIamRoleAssociation",
+      "verdict": "member",
+      "evidence": "Id is (certificate ARN, role ARN); a cert holds many role associations (inferred)"
+    },
+    {
+      "type": "AWS::EC2::RouteServerAssociation",
+      "verdict": "member",
+      "evidence": "Id is (route server, VPC); the VPC key is part of the id (inferred)"
+    },
+    {
+      "type": "AWS::EC2::SecurityGroupVpcAssociation",
+      "verdict": "member",
+      "evidence": "Id is (group, VPC); a group associates with many VPCs (inferred)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayMulticastDomainAssociation",
+      "verdict": "member",
+      "evidence": "Id is (domain, attachment, subnet); many subnets per domain (inferred)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayPolicyTableAssociation",
+      "verdict": "refuses",
+      "evidence": "Analogue of the RT association: attachment holds one policy table; id includes both (not read from API doc) (inferred)"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayRouteTableAssociation",
+      "verdict": "refuses",
+      "evidence": "API doc: \"You can associate only one route table with an attachment\"; id is (RT, attachment) so second create is refused, error code not documented (documented)"
+    },
+    {
+      "type": "AWS::EC2::VolumeAttachment",
+      "verdict": "refuses",
+      "evidence": "Id is (volume, instance); non-multi-attach volume in use is refused (VolumeInUse); instance holds many volumes (inferred)"
+    },
+    {
+      "type": "AWS::EC2::VPCDHCPOptionsAssociation",
+      "verdict": "overwrites-slot",
+      "evidence": "AssociateDhcpOptions replaces the one options set of the VPC; the delete of the old identifier puts the VPC on default (measured, #8076)"
+    },
+    {
+      "type": "AWS::ECS::GatewayClusterAssociations",
+      "verdict": "member",
+      "evidence": "Id is (gateway, cluster) (inferred)"
+    },
+    {
+      "type": "AWS::GuardDuty::CustomDetectionRuleAssociation",
+      "verdict": "minted-id",
+      "evidence": "AssociationId minted within a rule (inferred)"
+    },
+    {
+      "type": "AWS::IoT::PolicyPrincipalAttachment",
+      "verdict": "member",
+      "evidence": "Id is (policy, principal); many principals per policy (inferred)"
+    },
+    {
+      "type": "AWS::IoT::ThingPrincipalAttachment",
+      "verdict": "member",
+      "evidence": "Id is (thing, principal); many principals per thing (inferred)"
+    },
+    {
+      "type": "AWS::LakeFormation::TagAssociation",
+      "verdict": "member",
+      "evidence": "Id is (resource, tags); a resource holds many LF-tags (inferred)"
+    },
+    {
+      "type": "AWS::NetworkManager::ContextStoreAssociation",
+      "verdict": "member",
+      "evidence": "Id is (context store, resource ARN) (inferred)"
+    },
+    {
+      "type": "AWS::NetworkManager::CoreNetworkPrefixListAssociation",
+      "verdict": "member",
+      "evidence": "Id is (core network, prefix list ARN) (inferred)"
+    },
+    {
+      "type": "AWS::NetworkManager::CustomerGatewayAssociation",
+      "verdict": "same-id",
+      "evidence": "Id is (global network, customer gateway ARN); DeviceId (the slot value) is not in the id (inferred)"
+    },
+    {
+      "type": "AWS::NetworkManager::LinkAssociation",
+      "verdict": "member",
+      "evidence": "Id is (global network, device, link) (inferred)"
+    },
+    {
+      "type": "AWS::Notifications::ChannelAssociation",
+      "verdict": "member",
+      "evidence": "Id is (channel ARN, configuration ARN); many per configuration (inferred)"
+    },
+    {
+      "type": "AWS::Notifications::ManagedNotificationAccountContactAssociation",
+      "verdict": "member",
+      "evidence": "Id is (configuration ARN, contact identifier) (inferred)"
+    },
+    {
+      "type": "AWS::Notifications::ManagedNotificationAdditionalChannelAssociation",
+      "verdict": "member",
+      "evidence": "Id is (channel ARN, configuration ARN) (inferred)"
+    },
+    {
+      "type": "AWS::Notifications::OrganizationalUnitAssociation",
+      "verdict": "member",
+      "evidence": "Id is (configuration ARN, OU id) (inferred)"
+    },
+    {
+      "type": "AWS::RAM::PermissionAssociation",
+      "verdict": "member",
+      "evidence": "Id is (share ARN, permission ARN); a share holds one permission per resource type but the permission is in the id (inferred)"
+    },
+    {
+      "type": "AWS::RAM::PrincipalAssociation",
+      "verdict": "member",
+      "evidence": "Id is (share ARN, principal) (inferred)"
+    },
+    {
+      "type": "AWS::RAM::ResourceAssociation",
+      "verdict": "member",
+      "evidence": "Id is (share ARN, resource ARN) (inferred)"
+    },
+    {
+      "type": "AWS::RAM::SourceAssociation",
+      "verdict": "member",
+      "evidence": "Id is (share ARN, source id) (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
+      "verdict": "member",
+      "evidence": "Id is (portfolio, principal ARN) (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalog::PortfolioProductAssociation",
+      "verdict": "member",
+      "evidence": "Id is (portfolio, product) (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalog::ServiceActionAssociation",
+      "verdict": "member",
+      "evidence": "Id is (product, artifact, service action) (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalog::TagOptionAssociation",
+      "verdict": "member",
+      "evidence": "Id is (tag option, resource) (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalogAppRegistry::AttributeGroupAssociation",
+      "verdict": "member",
+      "evidence": "Id is (application ARN, attribute group ARN) (inferred)"
+    },
+    {
+      "type": "AWS::ServiceCatalogAppRegistry::ResourceAssociation",
+      "verdict": "member",
+      "evidence": "Id is (application ARN, resource ARN, type) (inferred)"
+    },
+    {
+      "type": "AWS::WAFv2::WebACLAssociation",
+      "verdict": "overwrites-slot",
+      "evidence": "AssociateWebACL replaces the one web ACL of the resource; a read of the old identifier still answers, its delete answers NotFound (measured, #8076)"
+    },
+    {
+      "type": "AWS::Wisdom::AssistantAssociation",
+      "verdict": "minted-id",
+      "evidence": "Id minted within an assistant (inferred)"
+    },
+    {
+      "type": "AWS::WorkspacesInstances::VolumeAssociation",
+      "verdict": "member",
+      "evidence": "Id is (instance, volume, device) (inferred)"
     }
   ]
 }

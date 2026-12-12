@@ -260,7 +260,8 @@ export function getTopLevelReadOnlyProperties(
  * Unlike {@link getTopLevelReadOnlyProperties} there is no reduction: skipping
  * `Endpoint` for a read-only `Endpoint/Address` would hide a writable sibling.
  * A pointer through an array (`*`) or naming a key that holds a `.` is left
- * out, since a dotted path cannot spell it; it stays compared. Same
+ * out, since a dotted path cannot spell it; the drift comparator strips an
+ * array one from each list element instead (go-to-k/cdkd#8077). Same
  * `undefined` contract and cache; never throws.
  */
 export function getReadOnlyPropertyPaths(

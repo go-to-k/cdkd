@@ -313,6 +313,15 @@ disassociation and association. Each wait polls at most 30 times and honors
 interrupts and resource deadlines. A failed create wait enters the cleanup for
 the newly created subnet.
 
+A Cloud Control update that sends again a property an earlier update left
+unsettled (its read-back still showed the old value after the update reported
+success) waits in every mode: cdkd reads the resource until AWS has held the
+sent value for a minute, up to 3 minutes on a deploy (then it warns and keeps
+the property unsettled) and 5 minutes on a rollback (then the rollback fails),
+never more than half an explicit `--resource-timeout`. The service applies such
+a change after reporting success, so without the wait a rollback could report a
+resource restored while the failed deploy's value lands after it.
+
 A Lambda-backed custom resource is one wait that every mode keeps. Just before
 cdkd invokes the Lambda function behind an
 `AWS::CloudFormation::CustomResource`, it waits for the function to be
@@ -677,4 +686,3 @@ Each wait is there for a reason:
 - [cdkd deploy](cli-deploy.md): the modes and the table of affected types
 - [Choose a Wait Mode](wait-modes.md): the same choice, summarized for a first read
 - [cdkd deploy: tuning](cli-deploy-tuning.md#per-resource-timeout): `--resource-timeout` in full
-- [cdkd deploy: the stack lock](cli-deploy-lock.md): why a second deploy can start during these waits

@@ -30,6 +30,12 @@
  *                  `cfn-refuses` entry whose create-side refusal does not
  *                  hold: neither the row's `name-refusal` nor a `guard`
  *                  marker its file contains (go-to-k/cdkd#7433);
+ *   - slot       — a Cloud Control type of the parent-slot population (a
+ *                  composite primary identifier, an `Association(s)` /
+ *                  `Attachment` name, no SDK provider) with no
+ *                  `CLOUD_CONTROL_SLOTS` row, a row naming no such type, or an
+ *                  `overwrites-slot` row whose type `PARENT_SLOT_TYPES` lacks
+ *                  (and the reverse) (go-to-k/cdkd#8076);
  *   - stale file — `docs/_generated/held-key-creates.{json,md}` is not what
  *                  this script writes.
  *
@@ -47,7 +53,10 @@ import { fileURLToPath } from 'node:url';
 import { escapeCell } from './markdown-table.ts';
 import {
   CLOUD_CONTROL_MEASURED,
+  CLOUD_CONTROL_SLOTS,
   FOREIGN_HOLDER,
+  PARENT_SLOT_NAME,
+  type ParentSlotVerdict,
   HELD_KEY_CREATES,
   type ForeignHolderRow,
   type HeldKeyGuard,
@@ -62,6 +71,8 @@ export const OUT_JSON = resolve(repoRoot, 'docs/_generated/held-key-creates.json
 export const OUT_MD = resolve(repoRoot, 'docs/_generated/held-key-creates.md');
 export const REGISTER_FILE = 'src/provisioning/register-providers.ts';
 export const NAME_ADOPTING_FILE = 'src/deployment/replacement-name-holder/deploy-name.ts';
+export const PRIMARY_IDENTIFIERS_FILE = 'tests/fixtures/cfn-primary-identifiers.json';
+export const PARENT_SLOT_FILE = 'src/provisioning/cloud-control/parent-slot.ts';
 /** What a `holder-check` file must call. */
 export const HOLDER_HELPERS = [
   'otherSurvivingRecordsOfType',
@@ -91,12 +102,56 @@ export function nameAdoptingTypes(source: string): Set<string> {
   return new Set([...m[1]!.matchAll(/['"](AWS::[A-Za-z0-9:]+)['"]/g)].map((x) => x[1]!));
 }
 
+/** The types `PARENT_SLOT_TYPES` keys; throws when the table is not found. */
+export function parentSlotTypes(source: string): Set<string> {
+  const m = /PARENT_SLOT_TYPES[^=]*=\s*\{([^}]*)\}/.exec(source);
+  if (m === null) throw new Error(`PARENT_SLOT_TYPES not found in ${PARENT_SLOT_FILE}`);
+  return new Set([...m[1]!.matchAll(/['"](AWS::[A-Za-z0-9:]+)['"]\s*:/g)].map((x) => x[1]!));
+}
+
+/** go-to-k/cdkd#8076: the Cloud Control types `CLOUD_CONTROL_SLOTS` must classify. */
+export function parentSlotPopulation(primaryIdentifiersJson: string, registered: readonly string[]): string[] {
+  const parsed = JSON.parse(primaryIdentifiersJson) as { primaryIdentifiers?: Record<string, unknown> };
+  const ids = parsed.primaryIdentifiers;
+  if (ids === undefined || Object.keys(ids).length === 0) {
+    throw new Error(`${PRIMARY_IDENTIFIERS_FILE} lists no primaryIdentifiers`);
+  }
+  const sdk = new Set(registered);
+  return Object.entries(ids)
+    .filter(([type, id]) => Array.isArray(id) && id.length >= 2 && !sdk.has(type))
+    .filter(([type]) => PARENT_SLOT_NAME.test(type.split('::')[2] ?? ''))
+    .map(([type]) => type)
+    .sort();
+}
+
+function slotProblems(
+  population: readonly string[],
+  slots: Readonly<Record<string, readonly [ParentSlotVerdict, string]>>,
+  guarded: Set<string>
+): string[] {
+  const out: string[] = [];
+  for (const type of population) {
+    if (slots[type] === undefined) out.push(`${type}: no CLOUD_CONTROL_SLOTS row (what its create does on a parent another record holds a value in)`);
+  }
+  for (const [type, [verdict]] of Object.entries(slots).sort(([a], [b]) => a.localeCompare(b))) {
+    if (!population.includes(type)) out.push(`${type}: a CLOUD_CONTROL_SLOTS row naming no type of the population`);
+    if (verdict === 'overwrites-slot' && !guarded.has(type)) {
+      out.push(`${type}: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`);
+    }
+  }
+  for (const type of [...guarded].sort()) {
+    if (slots[type]?.[0] !== 'overwrites-slot') out.push(`${type}: in PARENT_SLOT_TYPES without an overwrites-slot row`);
+  }
+  return out;
+}
+
 export interface Findings {
   gaps: string[];
   stale: string[];
   unguarded: string[];
   brokenGuards: string[];
   outside: string[];
+  slots: string[];
 }
 
 const NEEDS_GUARD: ReadonlySet<HeldKeyVerdict> = new Set(['adopts-same-id', 'upserts-other-id']);
@@ -169,7 +224,8 @@ function outsideProblems(
 export function analyze(
   host: SourceHost = diskHost,
   rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES,
-  foreign: Readonly<Record<string, ForeignHolderRow>> = FOREIGN_HOLDER
+  foreign: Readonly<Record<string, ForeignHolderRow>> = FOREIGN_HOLDER,
+  slots: Readonly<Record<string, readonly [ParentSlotVerdict, string]>> = CLOUD_CONTROL_SLOTS
 ): Findings {
   const registered = registeredTypes(host(REGISTER_FILE));
   const adopting = nameAdoptingTypes(host(NAME_ADOPTING_FILE));
@@ -179,6 +235,11 @@ export function analyze(
     unguarded: [],
     brokenGuards: [],
     outside: outsideProblems(rows, foreign, host),
+    slots: slotProblems(
+      parentSlotPopulation(host(PRIMARY_IDENTIFIERS_FILE), registered),
+      slots,
+      parentSlotTypes(host(PARENT_SLOT_FILE))
+    ),
   };
   for (const type of registered) if (rows[type] === undefined) findings.gaps.push(type);
   for (const [type, row] of Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))) {
@@ -203,6 +264,7 @@ export interface Report {
     outside: string;
   }>;
   cloudControl: Array<{ type: string; verdict: HeldKeyVerdict; create: string }>;
+  slots: Array<{ type: string; verdict: ParentSlotVerdict; evidence: string }>;
 }
 
 function guardText(guard: HeldKeyGuard | undefined): string {
@@ -246,6 +308,9 @@ export function buildReport(
     counts,
     rows: out,
     cloudControl: CLOUD_CONTROL_MEASURED.map(([type, verdict, create]) => ({ type, verdict, create })),
+    slots: Object.entries(CLOUD_CONTROL_SLOTS)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([type, [verdict, evidence]]) => ({ type, verdict, evidence })),
   };
 }
 
@@ -295,6 +360,22 @@ export function renderMarkdown(report: Report): string {
   for (const r of report.cloudControl) {
     lines.push(`| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.create)} |`);
   }
+  lines.push(
+    '',
+    '## Cloud Control parent slots',
+    '',
+    'What a Cloud Control create does on a parent another record of the stack holds a value in',
+    '(go-to-k/cdkd#8076), for every type with no SDK provider whose primary identifier is composite',
+    'and whose name ends in `Association(s)` or `Attachment`. An `overwrites-slot` type replaces the',
+    "parent's one value under a new identifier: cdkd reads the slot before its delete and in a",
+    "rollback's survivor probe (`src/provisioning/cloud-control/parent-slot.ts`).",
+    '',
+    '| Type | On an occupied parent | Evidence |',
+    '| --- | --- | --- |'
+  );
+  for (const r of report.slots) {
+    lines.push(`| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.evidence)} |`);
+  }
   lines.push('');
   return lines.join('\n');
 }
@@ -338,6 +419,11 @@ function main(): void {
         'A create landing on an object held OUTSIDE the stack must refuse where CloudFormation does (#7433):\n',
         f.outside,
         'outside'
+      ) +
+      section(
+        'A Cloud Control parent-slot type needs a classification, and an overwrites-slot one a slot check (#8076):\n',
+        f.slots,
+        'slot'
       ) +
       section('Generated files are stale — run `vp run gen:held-key-creates`:\n', staleFiles, 'stale file');
     if (text !== '') {

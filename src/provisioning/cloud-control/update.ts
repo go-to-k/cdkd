@@ -9,6 +9,8 @@ import {
   CC_SILENT_NOOP_TAG,
   failsOnUnappliedUpdate,
   formatUnappliedPath,
+  resender,
+  unappliedTopLevelNames,
   unappliedUpdatePaths,
   withPreviousAtPaths,
 } from './unapplied-update.js';
@@ -79,6 +81,7 @@ import { stringifyJsonProperties, stripNullValues, s3RedirectRegion } from './sh
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { switchLakeFormationOffServiceLinkedRole } from './lakeformation-role-switch.js';
+import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
@@ -108,15 +111,21 @@ export async function update(
     holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(previousProperties, mask)
   );
   idLog.addId(physicalId);
+  // go-to-k/cdkd#8098: an update re-sending an unsettled property is confirmed (see the helper).
   return inIdLogScope(idLog, () =>
-    this.updateInIdLogScope(
-      logicalId,
-      physicalId,
-      resourceType,
-      properties,
-      previousProperties,
-      context,
-      idLog
+    confirmedUpdate(
+      this,
+      { logicalId, resourceType, physicalId, desired: properties, context, log: idLog },
+      () =>
+        this.updateInIdLogScope(
+          logicalId,
+          physicalId,
+          resourceType,
+          properties,
+          previousProperties,
+          context,
+          idLog
+        )
     )
   );
 }
@@ -136,13 +145,6 @@ export async function updateInIdLogScope(
   // Issue #2301 item 1. Ahead of EVERY call this method makes -- including
   // the `DescribeType` behind `getTopLevelWriteOnlyProperties` -- because a
   // refusal here should cost nothing and reach AWS with nothing.
-  //
-  // `context` is new on this method: `ResourceProvider.update` has taken an
-  // `UpdateContext` since issue #1732, but this provider never declared the
-  // parameter and the interface carried no region field until now. The
-  // consequence of the gap is a misapplied configuration rather than the
-  // delete path's unrecoverable destruction, which is why issue #2283 took
-  // delete first -- not because this path was safe.
   await this.assertRecordedRegionAgainstClient(
     'pre-update',
     context?.expectedRegion,
@@ -204,6 +206,8 @@ export async function updateInIdLogScope(
         cleanPreviousProperties[key] = desired;
       }
     }
+    // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
+    const gen = resender(this.patchGenerator, cleanProperties, context?.unsettledProperties);
 
     // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
     // change goes through CodeDeploy first; the patch then leaves it alone
@@ -223,7 +227,7 @@ export async function updateInIdLogScope(
     const sentNothing = shifted ? {} : { sentNothing: true as const };
 
     // Generate JSON Patch document
-    let patch = this.patchGenerator.generatePatch(cleanPreviousProperties, cleanProperties);
+    let patch = gen(cleanPreviousProperties);
 
     if (patch.length === 0) {
       // No changes detected
@@ -238,7 +242,7 @@ export async function updateInIdLogScope(
     // CloudFormation ignores it; see the helper. One cached DescribeType per type.
     const declaredReadOnly = await getReadOnlyPropertyPaths(resourceType);
     if (dropDeclaredReadOnlyPaths([cleanPreviousProperties, cleanProperties], declaredReadOnly)) {
-      patch = this.patchGenerator.generatePatch(cleanPreviousProperties, cleanProperties);
+      patch = gen(cleanPreviousProperties);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
@@ -335,7 +339,7 @@ export async function updateInIdLogScope(
         }
         delete previousWithoutWriteOnly[propertyName];
       }
-      patch = this.patchGenerator.generatePatch(previousWithoutWriteOnly, cleanProperties);
+      patch = gen(previousWithoutWriteOnly);
       if (patch.length === 0) {
         // The only "changes" were write-only properties REMOVED from the
         // desired properties — Cloud Control cannot remove what its read
@@ -617,10 +621,7 @@ export async function updateInIdLogScope(
 
     this.logger.debug(`Updated resource ${logicalId}`);
 
-    // Parse resource properties to extract attributes
-    // Resource replacement for immutable property changes is detected and handled
-    // by DeployEngine (immutable property detection + CREATE→DELETE flow) before
-    // reaching this update method, so wasReplaced is always false here.
+    // The engine handles a replacement before this method: never replaced here.
     const result: ResourceUpdateResult = {
       physicalId,
       wasReplaced: false,
@@ -705,10 +706,10 @@ export async function updateInIdLogScope(
           );
         }
         idLog.warn(
-          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value, so the next deploy sends the change again (AWS may have applied it after this read; the re-send is then a no-op). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
+          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
-        // Record what AWS holds, so the next diff re-plans the change.
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied);
+        result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
     }
 

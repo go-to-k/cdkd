@@ -53,11 +53,16 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete"
+CI_CONFIGS="$CI_CONFIGS parent-slot/S"
+BUG_CONFIGS="$BUG_CONFIGS parent-slot/S-prefix:StateMatchesSlot parent-slot/S-delete-prefix:StateMatchesSlot parent-slot/S-probe-prefix:StateMatchesSlot"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy"
+# late-apply/CdkdLateApply.tla (#8098).
+CI_CONFIGS="$CI_CONFIGS late-apply/LA"
+BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores"
 
 module_for() {
   case "$1" in
@@ -72,7 +77,9 @@ module_for() {
     esm-residue) echo CdkdEsmResidue.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
+    parent-slot) echo CdkdParentSlot.tla ;;
     segments) echo CdkdSegments.tla ;;
+    late-apply) echo CdkdLateApply.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }
