@@ -49,6 +49,8 @@ import type { ResourceState } from '../../types/state.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
   refusalAppliesBeside,
+  topLevelRequiredDecides,
+  topLevelRequiredRemovalMeasurement,
   type CcRemovalMeasurement,
 } from '../../provisioning/cc-top-level-removals.js';
 import {
@@ -131,6 +133,17 @@ export function classifyCcRemovals(
     sort(property);
   }
   if (!viaCloudControl) return { keep, secret };
+  // go-to-k/cdkd#8100: a required property the top-level pre-flight decides
+  // is no row of the table (its `requiredProperty` rows were folded into the
+  // pre-flight), but its revert is the same no-op: a record written before
+  // #8082 may lack it.
+  for (const property of Object.keys(removedFrom)) {
+    if (!topLevelRequiredDecides(resourceType, property)) continue;
+    if (keep.includes(property) || secret.includes(property)) continue;
+    if (restored !== undefined && restored[property] !== undefined) continue;
+    if (holdsNothing(removedFrom[property])) continue;
+    sort(property);
+  }
   for (const property of Object.keys(removedFrom)) {
     // The #8081 ledger's rows only: a #8040 `reset` row on a write-only key is one.
     if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) continue;
@@ -183,7 +196,11 @@ function removalText(
   property: string,
   verb: 'keep' | 'declare'
 ): { cause: string; nextStep: string } {
-  const m = table.get(resourceType)?.[property];
+  const m =
+    table.get(resourceType)?.[property] ??
+    (topLevelRequiredDecides(resourceType, property)
+      ? topLevelRequiredRemovalMeasurement(property)
+      : undefined);
   if (m?.verdict !== 'refuse-cfn-fails' && ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
     return ccWriteOnlyRemovalText(logicalId, resourceType, property);
   }

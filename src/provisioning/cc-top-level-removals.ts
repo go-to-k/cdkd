@@ -49,6 +49,7 @@ import type { PropertyChange, ResourceChange, ResourceState } from '../types/sta
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from './cc-top-level-removals-batch-2.js';
+import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
 export type CcRemovalVerdict = 'reset' | 'kept-cfn-parity' | 'refuse-cfn-fails';
@@ -610,6 +611,29 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcRemovalMeasurement>>
 > = measuredTable(BATCH_1_ROWS, CC_TOP_LEVEL_REMOVALS_BATCH_2);
+
+/**
+ * Whether the top-level required pre-flight (`./top-level-required.ts`)
+ * decides a removal of `property` from a `resourceType` resource: the deploy
+ * refuses a template without it before any removal ledger is read, so neither
+ * this table nor the write-only ledger (`./cc-write-only-removals.ts`) holds
+ * it (go-to-k/cdkd#8100). Read through the pre-flight's own finder, so a
+ * name cdkd generates and an unchecked type stay out.
+ */
+export function topLevelRequiredDecides(resourceType: string, property: string): boolean {
+  return (
+    findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing.includes(property) === true
+  );
+}
+
+/**
+ * The refusal text of a removal {@link topLevelRequiredDecides}: what the
+ * folded `requiredProperty` rows said (go-to-k/cdkd#8100), for a reader
+ * that explains one (the rollback replay's warning).
+ */
+export function topLevelRequiredRemovalMeasurement(property: string): CcRemovalMeasurement {
+  return { ...requiredProperty(property), measuredOn: '2026-12-11', evidence: '#8082' };
+}
 
 /**
  * One table from the batches' rows. A type measured in two batches would let

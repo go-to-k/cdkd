@@ -31,6 +31,7 @@ import {
   CC_TOP_LEVEL_REMOVALS,
   findCcTopLevelRemovalRefusals,
   measuredTable,
+  topLevelRequiredDecides,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
@@ -243,14 +244,34 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     ).toEqual([]);
   });
 
+  it('decides each gate-decided removal in exactly one place: the pre-flight, never a ledger (#8100)', () => {
+    // Over every registry type, write-only keys included (the population above
+    // leaves the write-only ledger's rows out).
+    const wrong: string[] = [];
+    let seen = 0;
+    for (const type of tier2) {
+      for (const property of gateDecided(type)) {
+        seen++;
+        if (!topLevelRequiredDecides(type, property)) wrong.push(`${type} ${property}: predicate`);
+        if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined) {
+          wrong.push(`${type} ${property}: #8040 row`);
+        }
+        if (ccWriteOnlyRemovalLedgerOwns(type, property)) wrong.push(`${type} ${property}: #8081`);
+      }
+    }
+    // 3,277 on 2026-12-12 (a literal, not read from the gate).
+    expect(seen).toBeGreaterThanOrEqual(3277);
+    expect(wrong).toEqual([]);
+  });
+
   it('refuses every gate-decided population row through the deploy pre-flight and the diff preview (#8100)', () => {
     const decided = [...population].flatMap(([type, props]) =>
       [...props].filter((p) => gateDecided(type).has(p)).map((property) => ({ type, property }))
     );
     // A literal floor, not read from the gate: #8100 folded 92 ledger rows
-    // into this set, and the Cloud Control population held 1,228 such
-    // removals on 2026-12-12 (after #8089 left the write-only rows out).
-    expect(decided.length).toBeGreaterThanOrEqual(1228);
+    // into this set, and the Cloud Control population held 1,261 such
+    // removals on 2026-12-12.
+    expect(decided.length).toBeGreaterThanOrEqual(1261);
     const wrong: string[] = [];
     for (const { type, property } of decided) {
       // Every other required property declared, this one removed.

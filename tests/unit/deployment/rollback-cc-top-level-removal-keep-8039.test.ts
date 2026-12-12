@@ -27,8 +27,12 @@ import {
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
+  topLevelRequiredDecides,
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
+import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
 
@@ -523,5 +527,72 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       expect(run.readCurrentState).not.toHaveBeenCalled();
       expect(run.update.mock.calls[0]![3][property]).toEqual(['sg-0old']);
     });
+  });
+});
+
+describe('a required property the top-level pre-flight decides is kept like a refused row (#8100)', () => {
+  // The Cloud Control types, and per type the properties the pre-flight
+  // refuses to see missing: the folded `requiredProperty` rows' class.
+  const tier2 = (
+    JSON.parse(
+      readFileSync(join(resolve(__dirname, '../../..'), 'docs/_generated/provider-coverage.json'), 'utf8')
+    ) as { tier2: unknown[] }
+  ).tier2.map((t) => (typeof t === 'string' ? t : (t as { type: string }).type));
+  const decided: Array<[string, string]> = tier2.flatMap((type) =>
+    (findTopLevelRequiredViolation(type, {}, undefined)?.missing ?? []).map(
+      (property): [string, string] => [type, property]
+    )
+  );
+
+  it('keeps every one on a revert through Cloud Control toward a record without it', () => {
+    // A literal floor, not read from the gate (3,277 on 2026-12-12).
+    expect(decided.length).toBeGreaterThanOrEqual(3277);
+    const wrong: string[] = [];
+    for (const [type, property] of decided) {
+      const removedFrom = { [property]: ['v'] };
+      if (!topLevelRequiredDecides(type, property)) wrong.push(`${type} ${property}: predicate`);
+      const viaCc = classifyCcRemovals(type, {}, removedFrom, CC_TOP_LEVEL_REMOVALS, [], true);
+      if (!viaCc.keep.includes(property)) wrong.push(`${type} ${property}: not kept`);
+      const held = classifyCcRemovals(type, { [property]: ['r'] }, removedFrom, CC_TOP_LEVEL_REMOVALS, [], true);
+      if (held.keep.includes(property)) wrong.push(`${type} ${property}: kept although restored holds it`);
+      const empty = classifyCcRemovals(type, {}, { [property]: [] }, CC_TOP_LEVEL_REMOVALS, [], true);
+      if (empty.keep.includes(property)) wrong.push(`${type} ${property}: kept an empty value`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('keeps nothing on an SDK revert, and sorts a secret-shaped value as secret', () => {
+    const type = 'AWS::ElasticLoadBalancingV2::ListenerRule';
+    expect(CC_TOP_LEVEL_REMOVALS.get(type)?.['Actions']).toBeUndefined();
+    expect(classifyCcRemovals(type, {}, { Actions: ['a'] }, CC_TOP_LEVEL_REMOVALS, [], false)).toEqual({
+      keep: [],
+      secret: [],
+    });
+    expect(
+      classifyCcRemovals(type, {}, { Actions: ['{{resolve:secretsmanager:s}}'] }, CC_TOP_LEVEL_REMOVALS, [], true)
+    ).toEqual({ keep: [], secret: ['Actions'] });
+  });
+
+  it("restores the forward record's value on a completed op's revert, warning with the required cause", () => {
+    const type = 'AWS::ElasticLoadBalancingV2::ListenerRule';
+    const warn = vi.fn();
+    const record = (properties: Record<string, unknown>): ResourceState =>
+      ({ physicalId: 'p', resourceType: type, properties, attributes: {}, dependencies: [] }) as ResourceState;
+    const restored = keepRecordedCcRemovals({
+      logicalId: 'Rule',
+      resourceType: type,
+      restored: record({ ListenerArn: 'l', Priority: 1 }),
+      current: record({ ListenerArn: 'l', Priority: 1, Actions: [{ Type: 'fixed-response' }] }),
+      warn,
+      viaCloudControl: true,
+    });
+    expect(restored.properties['Actions']).toEqual([{ Type: 'fixed-response' }]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain(
+      'Actions is kept, not removed: Actions is a required property, so CloudFormation and Cloud Control both reject the update'
+    );
+    expect(warn.mock.calls[0]![0]).toContain('Instead: keep Actions in the template.');
+    expect(warn.mock.calls[0]![0]).not.toContain('fixed-response');
+    expect(keptRemovalWarning('Rule', type, 'Actions')).toBe(warn.mock.calls[0]![0]);
   });
 });

@@ -47,7 +47,7 @@ import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
-import { CC_TOP_LEVEL_REMOVALS } from './cc-top-level-removals.js';
+import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { coerceCfnBoolean } from './config-shape.js';
 
 /** A measured write-only removal. */
@@ -218,12 +218,15 @@ export function snapshotWriteOnlyTopLevelKeys(resourceType: string): ReadonlySet
  * there. A `reset` row on such a key does not: its premise, that the plain
  * `remove` is right, cannot hold where no `remove` is sent (a lone removal
  * skips the update), so this ledger decides it and #8040's row is to go.
+ * A property the top-level required pre-flight decides is neither ledger's
+ * (go-to-k/cdkd#8100): the deploy refuses its removal first.
  */
 export function ccWriteOnlyRemovalLedgerOwns(resourceType: string, property: string): boolean {
   const row = CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[property];
   return (
     snapshotWriteOnlyTopLevelKeys(resourceType).has(property) &&
-    (row === undefined || row.verdict === 'reset')
+    (row === undefined || row.verdict === 'reset') &&
+    !topLevelRequiredDecides(resourceType, property)
   );
 }
 

@@ -19,6 +19,7 @@ import {
   findCcTopLevelRemovalRefusals,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { previewTypeAndServiceTokenRefusals } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -259,5 +260,47 @@ describe("cdkd diff's preview blocks on the same removal (#8100)", () => {
       blocking(change({ ...FULL, Actions: { 'Fn::If': ['C', ACTIONS, { Ref: 'AWS::NoValue' }] } }))
     ).toEqual([]);
     expect(blocking(change(undefined, 'DELETE'))).toEqual([]);
+  });
+});
+
+describe('cdkd diff end to end: a template without a required property blocks (#8100)', () => {
+  const state = (): StackState => ({
+    version: STATE_SCHEMA_VERSION_CURRENT,
+    region: REGION,
+    stackName: STACK,
+    outputs: {},
+    lastModified: 0,
+    resources: {
+      Rule: {
+        physicalId: 'p',
+        resourceType: TYPE,
+        provisionedBy: 'cc-api',
+        properties: structuredClone(FULL),
+        attributes: {},
+        dependencies: [],
+      } as ResourceState,
+    },
+  });
+  const diff = (props: Record<string, unknown>) =>
+    computeStackDiff(
+      state(),
+      template(props),
+      REGION,
+      STACK,
+      { getState: async () => null } as never,
+      new DiffCalculator()
+    );
+
+  it('names the missing property in the blocking reasons', async () => {
+    const { [`Actions`]: _gone, ...rest } = FULL as Record<string, unknown>;
+    const result = await diff(rest);
+    expect(result.blocking).toEqual([
+      `Rule (${TYPE}): missing required property Actions. CloudFormation refuses the same ` +
+        'template, and cdkd deploy refuses it before any AWS call; declare the property.',
+    ]);
+  });
+
+  it('blocks nothing when the template declares it', async () => {
+    expect((await diff({ ...FULL, Priority: 11 })).blocking).toEqual([]);
   });
 });
