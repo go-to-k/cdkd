@@ -302,6 +302,8 @@ describe('every alternative pair through the finder (#8196)', () => {
     expect(refused(API, 'BodyS3Location', 'Body')).toBe(false);
     // A sibling that is not an alternative lifts nothing.
     expect(refused(API, 'Body', 'Description')).toBe(true);
+    // The removed property never supersedes itself.
+    expect(supersedingAlternative(API, 'Body', () => true)).toBe('BodyS3Location');
   });
 
   it('keeps a group with a read-back member superseded only by that member', () => {

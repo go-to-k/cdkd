@@ -77,7 +77,7 @@ truncated, and the wrap-up names exactly which tests were not run.
    awk -F'\t' '$2>=12 && $2<=14 {n[15-$2]++} END{for (d in n) printf "%d\t%d tests expire in %dd\n",d,n[d],d}' "$AGES" |
      sort -n | cut -f2-
    ```
-   (The `date` line handles both BSD/macOS `-j -f` and GNU `-d`.)
+   (`date` handles BSD `-j -f` and GNU `-d`.)
 
 2. **Map recent changes to tests** (a changed path pulls in the listed tests;
    when in doubt, include the broad set):
@@ -87,7 +87,7 @@ truncated, and the wrap-up names exactly which tests were not run.
    | `src/deployment/deploy-engine.ts` (and `deploy-engine/**`, `deploy-value-equality.ts`, `label-routing.ts`, split out of it), `src/deployment/intrinsic-function-resolver.ts` (and the `intrinsic-resolver/*.ts` modules split out of it), `src/deployment/retry.ts`, `src/deployment/retryable-errors.ts` (and `retryable-errors/*.ts`), `src/deployment/rollback-executor.ts` (and `rollback-executor/*.ts`), `src/analyzer/dag-builder.ts`, `src/analyzer/template-parser.ts`, `src/cli/commands/{deploy,destroy,destroy-runner}.ts` (and the `destroy-runner/*.ts` modules split out of it), `src/provisioning/{provider-registry,register-providers}.ts` (and the `provider-registry/*.ts` modules split out of it) | **BROAD set** (`bench-cdk-sample`, `lambda`, `microservices`, `multi-resource`, `multi-stack-deps`, `drift-revert`, `drift-revert-vpc`, `remove-protection`, `export`) — cross-cutting deploy/destroy. Also `cross-stack-references` for any cross-stack/exports change. |
    | `src/state/**`, `src/state/export-index-store.ts` | `schema-v<N>-to-v<N+1>-migration` (latest), `cross-stack-references`, `import-value-strong-ref` |
    | `src/provisioning/providers/<Svc>*` | the matching service integ (`iam-managed-policy`, `dynamodb-*`, `s3-*`, `rds-*`, `kms-encryption`, `stepfunctions`, `eventbridge`, `sns-sqs-event`, `cognito`, `wafv2`, `route53`, …). Custom Resource changes → `custom-resource-provider`. |
-   | `src/provisioning/cloud-control-provider.ts` (and `cloud-control/*.ts`, split out of it) | `cc-api-fallback`, `cc-api-fallback-transitions`, `recreate-via-cc-api` |
+   | `src/provisioning/cloud-control-provider.ts` (and `cloud-control/*.ts`, split out of it), `src/provisioning/cc-*.ts` | `cc-api-fallback`, `cc-api-fallback-transitions`, `recreate-via-cc-api` |
    | `src/local/**`, `src/cli/commands/local-*.ts` | the matching `local-*` test; a cross-cutting `src/local/` change → at least `local-invoke` + `local-start-api`. |
    | `src/cli/commands/{export,import,retire-cfn-stack}*` | `export`, `export-nested-stack`, `migrate-from-cfn`, `import-nested-stack`, `import-value-strong-ref` |
    | `src/synthesis/macro-*` | `macro-expansion` |
@@ -95,8 +95,8 @@ truncated, and the wrap-up names exactly which tests were not run.
 
    **Every name is runnable from an agent session.** A
    fixture with no `verify.sh` takes its standard flow (`node dist/cli.js`
-   synth → deploy → destroy + orphan scan): it proves the deploy and destroy,
-   asserts nothing in between — say so beside such a name when the change
+   synth → deploy → destroy + orphan scan): it proves deploy and destroy,
+   nothing in between — say so beside such a name when the change
    needs a mid-run assertion.
 
 3. **Rank** the union of {changed-area} ∪ {failing} ∪ {stale >14d} ∪
