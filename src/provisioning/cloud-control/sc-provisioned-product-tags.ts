@@ -110,14 +110,47 @@ export interface ProvisionedProductTagClient {
     artifactId: string;
     pathId: string | undefined;
     parameterKeys: string[];
+    /** The declared `ProvisioningPreferences` (a StackSet product), sent as they are. */
+    preferences: Record<string, unknown> | undefined;
     tags: ScTag[];
   }): Promise<string>;
   destroy(): void;
 }
 
+/** The StackSet preference keys `UpdateProvisioningPreferences` takes, named as the template names them. */
+const PREFERENCE_KEYS = [
+  'StackSetAccounts',
+  'StackSetRegions',
+  'StackSetFailureToleranceCount',
+  'StackSetFailureTolerancePercentage',
+  'StackSetMaxConcurrencyCount',
+  'StackSetMaxConcurrencyPercentage',
+  'StackSetOperationType',
+] as const;
+
+/**
+ * The declared `ProvisioningPreferences`, for a StackSet product: Service
+ * Catalog defaults omitted ones to every account and region of the product's
+ * STACKSET constraint, so a tag-only call carries the template's, as the
+ * Cloud Control and CloudFormation updates do. `undefined` when none is declared.
+ */
+export function declaredPreferences(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of PREFERENCE_KEYS) {
+    const v = (value as Record<string, unknown>)[key];
+    if (v !== undefined) out[key] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Statuses of a provisioned product still applying an earlier operation. */
 const BUSY_STATUSES: ReadonlySet<string> = new Set(['UNDER_CHANGE', 'PLAN_IN_PROGRESS']);
-/** Record statuses with no further change to come. */
+/**
+ * Record statuses that end the wait: SUCCEEDED, FAILED, and
+ * IN_PROGRESS_IN_ERROR (the update failed and Service Catalog is remediating
+ * it, so the tags were not applied).
+ */
 const RECORD_DONE: ReadonlySet<string> = new Set(['SUCCEEDED', 'FAILED', 'IN_PROGRESS_IN_ERROR']);
 
 const POLL_MS = 5_000;
@@ -201,6 +234,9 @@ export async function buildProvisionedProductTagClient(
             Key,
             UsePreviousValue: true,
           })),
+          ...(input.preferences !== undefined
+            ? { ProvisioningPreferences: input.preferences }
+            : {}),
           Tags: input.tags,
         })
       );
@@ -237,6 +273,8 @@ export interface ProvisionedProductTagsDeps {
   ) => Promise<ProvisionedProductTagClient>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** One poll pause; false when Ctrl-C interrupted it. */
+  pause?: (ms: number, what: string) => Promise<boolean>;
 }
 
 const ACCESS_DENIED = /AccessDenied|UnauthorizedOperation|NotAuthorized/;
@@ -255,7 +293,7 @@ export function isTagUpdateRefusal(error: unknown): boolean {
 }
 
 const failureText = (error: unknown): string =>
-  maskCallerIdentity(displaySafe(describeAwsFailure(error).detail));
+  displaySafe(maskCallerIdentity(describeAwsFailure(error).detail));
 
 /**
  * After a successful Cloud Control update: apply a changed `Tags` through
@@ -280,6 +318,8 @@ export async function applyProvisionedProductTags(
   if (tags === undefined) return;
   const sleep = deps.sleep ?? ((ms: number) => provider.sleep(ms));
   const now = deps.now ?? Date.now;
+  const pause =
+    deps.pause ?? ((ms: number, what: string) => waitUnlessInterrupted(sleep, ms, what));
   const fail = (what: string, cause?: unknown): never => {
     const causeText = cause === undefined ? '' : ` (${failureText(cause)})`;
     const causeName = (cause as { name?: unknown } | undefined)?.name;
@@ -318,7 +358,7 @@ export async function applyProvisionedProductTags(
       if (state.status === undefined || !BUSY_STATUSES.has(state.status)) break;
       if (now() >= settleBy)
         return fail(`timed out waiting for it to leave status ${state.status}`);
-      if (!(await waitUnlessInterrupted(sleep, POLL_MS, 'the provisioned product to settle'))) {
+      if (!(await pause(POLL_MS, 'the provisioned product to settle'))) {
         return fail('was interrupted before it was sent');
       }
     }
@@ -341,6 +381,7 @@ export async function applyProvisionedProductTags(
         artifactId,
         pathId,
         parameterKeys,
+        preferences: declaredPreferences(input.properties['ProvisioningPreferences']),
         tags,
       });
     } catch (error) {
@@ -366,12 +407,15 @@ export async function applyProvisionedProductTags(
       }
       if (record.status === 'SUCCEEDED') return;
       if (record.status !== undefined && RECORD_DONE.has(record.status)) {
-        const errors = record.errors.length > 0 ? `: ${displaySafe(record.errors.join('; '))}` : '';
+        const errors =
+          record.errors.length > 0
+            ? `: ${displaySafe(maskCallerIdentity(record.errors.join('; ')))}`
+            : '';
         return fail(`ended ${record.status} (record ${recordId}${errors})`);
       }
       if (now() >= doneBy)
         return fail(`timed out with record ${recordId} still ${record.status ?? 'unknown'}`);
-      if (!(await waitUnlessInterrupted(sleep, POLL_MS, 'the provisioned product tag update'))) {
+      if (!(await pause(POLL_MS, 'the provisioned product tag update'))) {
         return fail(
           `was interrupted while record ${recordId} was still ${record.status ?? 'unknown'}`
         );

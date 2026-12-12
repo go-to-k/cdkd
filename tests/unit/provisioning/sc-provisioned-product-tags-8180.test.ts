@@ -11,6 +11,7 @@ import {
   type ScTag,
 } from '../../../src/provisioning/cloud-control/sc-provisioned-product-tags.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { ServiceCatalogClient } from '@aws-sdk/client-service-catalog';
 import { runUpdateSteps } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
@@ -79,7 +80,11 @@ async function run(
   previous: Record<string, unknown>,
   desired: Record<string, unknown>,
   fake: ReturnType<typeof fakeClient>,
-  extra: { readback?: boolean; type?: string } = {}
+  extra: {
+    readback?: boolean;
+    type?: string;
+    pause?: (ms: number, what: string) => Promise<boolean>;
+  } = {}
 ) {
   const sink = log();
   const unapplied: string[][] = [];
@@ -97,7 +102,12 @@ async function run(
       log: sink,
       reportUnapplied: (path) => unapplied.push(path),
     },
-    { buildClient: build, sleep: async () => {}, now: () => (clock += 1_000) }
+    {
+      buildClient: build,
+      sleep: async () => {},
+      now: () => (clock += 1_000),
+      ...(extra.pause !== undefined ? { pause: extra.pause } : {}),
+    }
   );
   return { promise, sink, unapplied, build };
 }
@@ -142,6 +152,7 @@ describe('applyProvisionedProductTags (go-to-k/cdkd#8180)', () => {
         artifactId: 'pa-live',
         pathId: 'lpv-1',
         parameterKeys: ['P1', 'P2'],
+        preferences: undefined,
         tags: [K2] satisfies ScTag[],
       },
     ]);
@@ -261,6 +272,76 @@ describe('applyProvisionedProductTags (go-to-k/cdkd#8180)', () => {
     await expect(promise).rejects.toThrow(/timed out with record rec-new still IN_PROGRESS/);
   });
 
+  it('forwards the declared StackSet ProvisioningPreferences, only the keys the API takes', async () => {
+    const fake = fakeClient();
+    const preferences = { StackSetAccounts: ['111111111111'], StackSetRegions: ['us-east-1'] };
+    const { promise } = await run(
+      { Tags: [K1], ProvisioningPreferences: preferences },
+      { Tags: [K2], ProvisioningPreferences: { ...preferences, Unknown: 1 } },
+      fake
+    );
+    await promise;
+    expect(fake.updates[0]?.preferences).toEqual(preferences);
+  });
+
+  const rejection = async (promise: Promise<void>) =>
+    promise.then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+
+  it('an interrupt before the send fails, non-retryable, and sends nothing', async () => {
+    const live = { productId: 'prod-live', provisioningArtifactId: 'pa-live', recordId: 'rec-last' };
+    const fake = fakeClient({ states: [{ status: 'UNDER_CHANGE', ...live }] });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake, { pause: async () => false });
+    const error = await rejection(promise);
+    expect(error?.message).toMatch(/was interrupted before it was sent/);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(fake.calls).not.toContain('update');
+  });
+
+  it('an interrupt while the record runs fails, non-retryable (never counted applied)', async () => {
+    const fake = fakeClient({ records: [{ status: 'IN_PROGRESS', pathId: undefined, errors: [] }] });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake, { pause: async () => false });
+    const error = await rejection(promise);
+    expect(error?.message).toMatch(/was interrupted while record rec-new was still IN_PROGRESS/);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+  });
+
+  it('a record IN_PROGRESS_IN_ERROR fails at once', async () => {
+    const fake = fakeClient({
+      records: [{ status: 'IN_PROGRESS_IN_ERROR', pathId: undefined, errors: [] }],
+    });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    const error = await rejection(promise);
+    expect(error?.message).toMatch(/ended IN_PROGRESS_IN_ERROR \(record rec-new\)/);
+    expect(fake.calls.filter((c) => c === 'record rec-new')).toHaveLength(1);
+  });
+
+  it('times out a provisioned product that never settles, sending nothing', async () => {
+    const live = { productId: 'prod-live', provisioningArtifactId: 'pa-live', recordId: 'rec-last' };
+    const fake = fakeClient({ states: [{ status: 'UNDER_CHANGE', ...live }] });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    await expect(promise).rejects.toThrow(/timed out waiting for it to leave status UNDER_CHANGE/);
+    expect(fake.calls).not.toContain('update');
+  });
+
+  it('masks the caller identity in a failed record\'s errors', async () => {
+    const fake = fakeClient({
+      records: [
+        {
+          status: 'FAILED',
+          pathId: undefined,
+          errors: ['AccessDenied: User: arn:aws:sts::123456789012:assumed-role/Deployer/s is not authorized'],
+        },
+      ],
+    });
+    const { promise } = await run({ Tags: [K1] }, { Tags: [K2] }, fake);
+    const error = await rejection(promise);
+    expect(error?.message).toMatch(/ended FAILED/);
+    expect(error?.message).not.toContain('123456789012');
+  });
+
   it('isTagUpdateRefusal matches only that refusal', () => {
     expect(isTagUpdateRefusal(new Error('Tag updates not permitted on ProvisionedProduct pp-1'))).toBe(true);
     expect(isTagUpdateRefusal(new Error('Access denied'))).toBe(false);
@@ -270,6 +351,7 @@ describe('applyProvisionedProductTags (go-to-k/cdkd#8180)', () => {
 
 describe('runUpdateSteps runs the tag step after the send (go-to-k/cdkd#8180)', () => {
   it('a failed send makes no Service Catalog call', async () => {
+    const scSend = vi.spyOn(ServiceCatalogClient.prototype, 'send');
     const cc = {
       cloudControlClient: { config: { region: async () => 'us-east-1' } },
       sleep: async () => {},
@@ -287,5 +369,7 @@ describe('runUpdateSteps runs the tag step after the send (go-to-k/cdkd#8180)', 
         throw new Error('update failed');
       })
     ).rejects.toThrow('update failed');
+    expect(scSend).not.toHaveBeenCalled();
+    scSend.mockRestore();
   });
 });
