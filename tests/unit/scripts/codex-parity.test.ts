@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { codexAgentDrift } from '../../../scripts/gen-codex-agents.ts';
+import { codexAgentDrift, renderCodexAgent } from '../../../scripts/gen-codex-agents.ts';
 
 /**
  * A Claude Code session and a Codex session in this repo get the same
@@ -79,6 +79,13 @@ describe('Claude Code / Codex parity', () => {
 
   it('every .claude/agents reviewer has an up-to-date .codex/agents TOML', () => {
     expect(codexAgentDrift(), 'run `vp run gen:codex-agents`').toEqual([]);
+  });
+
+  it('the generator refuses frontmatter it would copy raw', () => {
+    const md = (desc: string, body = 'body'): string => `---\nname: x\ndescription: ${desc}\n---\n${body}\n`;
+    expect(renderCodexAgent(md('plain text')).toml).toContain('description = "plain text"');
+    for (const bad of ['"quoted"', "'quoted'", '>', '|']) expect(() => renderCodexAgent(md(bad)), bad).toThrow();
+    expect(() => renderCodexAgent(md('ok', `a ${"'".repeat(3)} b`))).toThrow();
   });
 
   it('every Claude Code hook is registered for Codex, or listed as Claude-only', () => {

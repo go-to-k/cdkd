@@ -20,6 +20,7 @@ git -C "$tmp/repo" init -q -b main
 cat > "$tmp/bin/vp" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$tmp/vp.log"
+pwd -P > "$tmp/vp.pwd"
 echo "vp output that must not reach the hook's stdout"
 exit 1
 EOF
@@ -50,6 +51,12 @@ case_ "Codex apply_patch with a .ts path" run "$(patch "$tmp/repo" docs/a.md src
 case_ "Codex apply_patch without one" skip "$(patch "$tmp/repo" docs/a.md)"
 case_ "Bash payload is not an edit" skip '{"tool_name":"Bash","tool_input":{"command":"*** Begin Patch\n*** Add File: a.ts\n*** End Patch"}}'
 case_ "empty payload" skip ''
+
+# The edited file's tree is linted, not the hook's cwd (repo A here).
+mkdir -p "$tmp/repoB/src"
+git -C "$tmp/repoB" init -q -b main
+case_ "edit in another tree" run "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$tmp/repoB/src/new/a.ts\"}}"
+[ "$(cat "$tmp/vp.pwd")" = "$(cd "$tmp/repoB" && pwd -P)" ] && ok "lint:fix ran in the edited file's tree" || no "lint:fix ran in $(cat "$tmp/vp.pwd")"
 
 echo ""
 echo "lint-fix-on-edit.test: $pass passed, $fail failed"
