@@ -2,7 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
-/** The configuration id prefix; `verify.sh` sweeps leftovers by it. */
+/** The configuration id prefix; `verify.sh` builds this run's id (and deletes it on exit) from it. */
 export const LENS_ID_PREFIX = 'cdkd-integ-sl-';
 
 /**
