@@ -66,7 +66,7 @@ cc-patch-absent-key	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7
 cc-patch-read-back-paths	2026-12-12T02:01:06Z	PASS	230	verify.sh	rc ok, 8 deleted 0 errors, orph clean (#8073 PR #8084)
 cc-protection-flip	2026-12-11T03:03:40Z	PASS	556	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
-cc-read-back-empty-lists	2026-12-12T14:07:51Z	PASS	566	verify.sh	final sha 478cdcec7 rc 0 orph clean
+cc-read-back-empty-lists	2026-12-12T16:03:12Z	PASS	607	verify.sh	final sha 68c9e972c rc 0 orph clean
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute	2026-11-29T11:22:20Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep

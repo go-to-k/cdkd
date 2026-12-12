@@ -25,6 +25,8 @@
 #      version (issue #8165): assert each read model holds the AWS-filled
 #      `LATEST` (`ContainerProperties.FargatePlatformConfiguration` /
 #      `EcsProperties.TaskProperties[0].PlatformVersion`; the premise).
+#      Also `AmpApp`, an Amplify app declaring `CustomHeaders` as YAML (issue
+#      #8168): assert its read model spells them differently (the premise).
 #   2. UPDATE (CDKD_TEST_UPDATE=true): only the variable default x -> y.
 #      Assert both pipelines report `y`, keep the trigger (push to main), and
 #      the pipeline names are unchanged, and each keeps its empty-value tag
@@ -36,8 +38,16 @@
 #      `JdCont` / `JdEcs` drop `PlatformCapabilities`: assert Batch's latest
 #      ACTIVE revision of each is an EC2 one (before #8165's fix the read-back
 #      FARGATE platform version rode along and Batch refused it).
+#      `AmpApp` changes only `Description`: assert Amplify reports the new one
+#      and keeps the headers (before #8168's fix the read-back JSON spelling
+#      rode along and UpdateApp refused it as invalid YAML).
 #   3. drift --revert: set Trig1's default to `z` out of band, run
 #      `cdkd drift --revert`, assert it reports the revert and AWS holds `y`.
+#   3b. Amplify (#8168): drop `CustomHeaders` from the template
+#      (CDKD_TEST_AMP_STEP=removed, Description d3; AWS keeps the headers),
+#      then a Description-only update (CDKD_TEST_AMP_STEP=after, d4). Assert
+#      both land and the headers stay (before the fix the read-back JSON rode
+#      along on the second and UpdateApp refused it).
 #   4. Destroy. Assert the pipelines, the connection and the state are gone.
 #
 # Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
@@ -157,6 +167,21 @@ cleanup() {
           echo "WARN: could not list ${svc} event subscriptions: ${SUBS}" >&2
         fi
       done
+      # The Amplify app (#8168) by its stack-prefixed name.
+      if APPS="$(aws amplify list-apps --region "${REGION}" \
+        --query "apps[?name=='${STACK}-amp'].appId" --output text 2>&1)"; then
+        for app in ${APPS}; do
+          [ "${app}" = "None" ] && continue
+          if [ "${PRE_RUN}" = "1" ]; then
+            LEFT_BEHIND="${LEFT_BEHIND} amplify-app:${app}"
+          else
+            aws amplify delete-app --app-id "${app}" --region "${REGION}" >/dev/null 2>&1 ||
+              echo "WARN: could not delete Amplify app ${app}" >&2
+          fi
+        done
+      else
+        echo "WARN: could not list Amplify apps named ${STACK}-amp: ${APPS}" >&2
+      fi
       # The IAM roles by their stack-prefixed names (the pipeline role carries
       # no tag): inline / managed policies first, then the role.
       if ROLES="$(aws iam list-roles --query "Roles[?starts_with(RoleName, '${STACK}-')].RoleName" --output text 2>&1)"; then
@@ -376,12 +401,36 @@ else:
   echo "    ${logical} (${name}) FARGATE; its read model holds the AWS-filled platform version LATEST"
 done
 
+# An Amplify app declaring CustomHeaders as YAML (#8168).
+AMP_ARN="$(read_state "s['resources']['AmpApp']['physicalId']")"
+AMP_ID="${AMP_ARN##*/}"
+route="$(read_state "s['resources']['AmpApp'].get('provisionedBy', '')")"
+[ "${route}" = "cc-api" ] ||
+  { echo "FAIL: AmpApp provisionedBy='${route}', expected cc-api (the path #8168 is about)" >&2; exit 1; }
+read_back="$(aws cloudcontrol get-resource --type-name AWS::Amplify::App --identifier "${AMP_ARN}" --region "${REGION}" \
+  --query ResourceDescription.Properties --output text |
+  python3 -c "import json, sys; print(json.dumps(json.load(sys.stdin).get('CustomHeaders')))")"
+case "${read_back}" in
+  '"customHeaders:'*)
+    echo "FAIL [premise]: AmpApp's read model spells CustomHeaders as declared (${read_back}), so this fixture no longer exercises #8168" >&2
+    exit 1
+    ;;
+  *X-Cdkd-Test*) ;;
+  *)
+    echo "FAIL [premise]: AmpApp's read model CustomHeaders is ${read_back}, expected the declared header respelled" >&2
+    exit 1
+    ;;
+esac
+echo "    AmpApp (${AMP_ID}) created; its read model respells CustomHeaders: ${read_back}"
+
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
 # --- Phase 2: UPDATE --------------------------------------------------------
-echo "==> Phase 2: update (V1 x -> y, subscriptions Enabled false -> true, job definitions FARGATE -> EC2)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
-  { echo "FAIL [#8078/#8093/#8165]: the update failed (V2 pipelines' variables, the event subscriptions' Enabled flip, the job definitions' PlatformCapabilities removal)" >&2; exit 1; }
+echo "==> Phase 2: update (V1 x -> y, subscriptions Enabled false -> true, job definitions FARGATE -> EC2, Amplify Description)"
+if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  2>&1 | tee "${WORK}/update.log"; then
+  { echo "FAIL [#8078/#8093/#8165/#8168]: the update failed (V2 pipelines' variables, the event subscriptions' Enabled flip, the job definitions' PlatformCapabilities removal, the Amplify app's Description)" >&2; exit 1; }
+fi
 
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 i=0
@@ -434,6 +483,20 @@ sys.exit(0 if ok else 1)
   echo "    ${logical} now an EC2 revision"
 done
 
+amp="$(aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}" --query app --output json)"
+amp_description="$(printf '%s' "${amp}" | python3 -c "import json, sys; print(json.load(sys.stdin).get('description'))")"
+[ "${amp_description}" = "cdkd-8168-d2" ] ||
+  { echo "FAIL [#8168]: AmpApp description is '${amp_description}' after the update, expected cdkd-8168-d2" >&2; exit 1; }
+printf '%s' "${amp}" | python3 -c "import json, sys; sys.exit(0 if 'X-Cdkd-Test' in (json.load(sys.stdin).get('customHeaders') or '') else 1)" ||
+  { echo "FAIL [#8168]: AmpApp lost its custom headers across the update: ${amp}" >&2; exit 1; }
+# The measured row sends the declared YAML up front: the refusal-driven
+# re-send (the class net) must not have been needed.
+if grep -q "re-sending it once with the template's values" "${WORK}/update.log"; then
+  echo "FAIL [#8168]: AmpApp's update was refused and re-sent; the measured row should have sent the declared CustomHeaders up front" >&2
+  exit 1
+fi
+echo "    AmpApp updated in place: description cdkd-8168-d2, custom headers kept"
+
 # --- Phase 3: drift --revert ------------------------------------------------
 echo "==> Phase 3: drift --revert of an out-of-band V1 change on Trig1"
 TRIG1="${NAMES[0]}"
@@ -459,6 +522,30 @@ fi
 value="$(variable_default "${TRIG1}")"
 [ "${value}" = "y" ] || { echo "FAIL [#8078]: after drift --revert Trig1 V1 is '${value}', expected y" >&2; exit 1; }
 echo "    drift --revert restored V1 = y"
+
+# --- Phase 3b: Amplify CustomHeaders removed, then a later update ----------
+echo "==> Phase 3b: AmpApp drops CustomHeaders (d3), then a Description-only update (d4)"
+amp_check() { # $1 = expected description; no capture: a failed get-app fails the pipe
+  if ! aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}" --query app --output json |
+    python3 -c "
+import json, sys
+a = json.load(sys.stdin)
+ok = a.get('description') == '$1' and 'X-Cdkd-Test' in (a.get('customHeaders') or '')
+if not ok:
+    print(json.dumps(a), file=sys.stderr)
+sys.exit(0 if ok else 1)
+"; then
+    echo "FAIL [#8168]: AmpApp expected description $1 with its headers kept (get-app failed, or the app above differs)" >&2
+    exit 1
+  fi
+}
+CDKD_TEST_UPDATE=true CDKD_TEST_AMP_STEP=removed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+  { echo "FAIL [#8168]: removing AmpApp's CustomHeaders failed" >&2; exit 1; }
+amp_check cdkd-8168-d3
+CDKD_TEST_UPDATE=true CDKD_TEST_AMP_STEP=after node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+  { echo "FAIL [#8168]: AmpApp's Description-only update after CustomHeaders left the template failed (the read-back JSON rode along)" >&2; exit 1; }
+amp_check cdkd-8168-d4
+echo "    AmpApp updated after CustomHeaders left the template; AWS kept the headers"
 
 # --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
@@ -490,9 +577,11 @@ for name in "${STACK}-cont" "${STACK}-ecs"; do
   [ "$(latest_jd "${name}")" = "null" ] ||
     { echo "FAIL: job definition ${name} still has an ACTIVE revision after destroy" >&2; exit 1; }
 done
+assert_gone "Amplify app ${AMP_ID} still exists after destroy" \
+  aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS -- V2 CodePipelines with read-back empty trigger lists, event subscriptions with read-back empty EventCategories and FARGATE job definitions with a read-back platform version updated, destroy left nothing"
+echo "[verify] PASS -- V2 CodePipelines with read-back empty trigger lists, event subscriptions with read-back empty EventCategories and FARGATE job definitions with a read-back platform version and an Amplify app with read-back respelled CustomHeaders updated, destroy left nothing"

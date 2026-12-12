@@ -13878,6 +13878,7 @@
     }
   ],
   "unknownTypesInIntegs": [
+    "AWS::Amplify::App",
     "AWS::ApiGateway::ApiKey",
     "AWS::ApiGateway::ClientCertificate",
     "AWS::ApiGateway::GatewayResponse",

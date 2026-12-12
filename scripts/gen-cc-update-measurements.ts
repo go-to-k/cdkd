@@ -19,7 +19,9 @@
  *   (f) zero rows, or a helper module with zero parsed types (a parse that
  *       silently found nothing would make (c) and (d) pass vacuously);
  *   (g) a `*-patch` / `cc-read-back-*` module `cloud-control/update.ts`
- *       imports that is neither a fix nor in `NOT_READ_MODEL_FIX_MODULES`;
+ *       REACHES (its relative imports, followed transitively: a helper the
+ *       update path imports through another module, go-to-k/cdkd#8168) that
+ *       is neither a fix nor in `NOT_READ_MODEL_FIX_MODULES`;
  *   (h) the population (`cc-update-population.ts`, go-to-k/cdkd#7213): a type
  *       in neither the table nor the frozen `CC_UPDATE_NOT_YET_MEASURED`, a
  *       frozen entry that has a row or left the population, a frozen length
@@ -31,7 +33,7 @@
  *   node --experimental-strip-types scripts/gen-cc-update-measurements.ts --check  # verify
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CC_UPDATE_FIX_MODULES,
@@ -132,6 +134,7 @@ export function parseHelperTypes(fix: CcUpdateFix, text: string): string[] {
       'cc-read-back-empty-keys': 'CC_READ_BACK_EMPTY_KEYS',
       'cc-read-back-default-paths': 'CC_READ_BACK_DEFAULT_PATHS',
       'cc-read-back-exclusive-keys': 'CC_READ_BACK_EXCLUSIVE_KEYS',
+      'cc-read-back-respelled-strings': 'CC_READ_BACK_RESPELLED_KEYS',
     } as Partial<Record<CcUpdateFix, string>>
   )[fix];
   if (table) {
@@ -172,24 +175,97 @@ export function importedPatchModules(updateText: string): string[] {
   ].map((m) => `${m[1]!}.ts`);
 }
 
+const HELPER_NAME = /^(?:[a-z0-9-]+-patch|cc-read-back-[a-z0-9-]+)\.ts$/;
+
+/**
+ * go-to-k/cdkd#8168: the patch-helper modules (`*-patch.ts`, `cc-read-back-*.ts`,
+ * as paths relative to `src/`) reachable from `entry` through RELATIVE `.js` imports followed
+ * transitively, so a helper the update path imports through another module
+ * (the respelled-strings table, read by the empty-key retry) is paired with its
+ * measurement rows like a direct one. In practice the walk reaches nearly all
+ * of `src/` (1,567 modules at #8168), so ANY module named like a helper is
+ * held to the registries. Paths are relative to `src/`; `read`
+ * returns a module's text (`undefined` when there is none), and an import
+ * leaving `src/` is not followed. Every relative `.js` specifier counts, single
+ * or double quoted: `from`, a side-effect `import`, and a dynamic `import()`.
+ */
+export function reachablePatchModules(
+  entry: string,
+  read: (path: string) => string | undefined
+): string[] {
+  const seen = new Set<string>();
+  const helpers: string[] = [];
+  const queue = [entry];
+  while (queue.length > 0) {
+    const path = queue.shift()!;
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const text = read(path);
+    // A specifier inside a comment or string can name no module: only a file
+    // that exists counts.
+    if (text === undefined) continue;
+    if (path !== entry && HELPER_NAME.test(posix.basename(path))) helpers.push(path);
+    for (const m of text.matchAll(/\b(?:from|import)\s*\(?\s*(['"])(\.\.?\/[^'"]+)\.js\1/g)) {
+      const next = posix.normalize(posix.join(posix.dirname(path), `${m[2]!}.ts`));
+      if (!next.startsWith('../')) queue.push(next);
+    }
+  }
+  return helpers;
+}
+
+/**
+ * The helper modules `src/provisioning/cloud-control/update.ts` reaches in
+ * this checkout ({@link reachablePatchModules} over `src/`): what `--check`'s
+ * (g) reads.
+ */
+export function updatePathHelperModules(srcRoot = resolve(PROVISIONING_DIR, '..')): string[] {
+  return reachablePatchModules('provisioning/cloud-control/update.ts', (path) => {
+    const file = resolve(srcRoot, path);
+    return existsSync(file) ? readFileSync(file, 'utf-8') : undefined;
+  });
+}
+
 /** Every `--check` failure over the rows, helper module texts and `update.ts` (b-g). */
 export function findProblems(
   rows: readonly CcUpdateMeasurement[],
   helperTexts: HelperTexts,
-  updateText?: string
+  /**
+   * `update.ts`'s text (its direct imports, as basenames), or the modules it
+   * reaches as paths relative to `src/` ({@link reachablePatchModules}).
+   */
+  updateText?: string | readonly string[]
 ): string[] {
   const problems: string[] = [];
   if (updateText !== undefined) {
-    const imported = importedPatchModules(updateText);
+    const imported =
+      typeof updateText === 'string' ? importedPatchModules(updateText) : [...updateText];
     if (imported.length === 0) problems.push('cloud-control/update.ts: parsed zero patch-helper imports');
-    const known = new Set<string>([
+    const registered = [
       ...Object.values(CC_UPDATE_FIX_MODULES),
       ...Object.keys(NOT_READ_MODEL_FIX_MODULES),
-    ]);
+    ];
+    // A reached path is registered only as THE module the registries name,
+    // `src/provisioning/<file>`; a same-named one elsewhere is not it.
+    const known = new Set<string>(
+      typeof updateText === 'string' ? registered : registered.map((f) => `provisioning/${f}`)
+    );
+    // go-to-k/cdkd#8168: every registered fix must be on the update path, or
+    // its table changes nothing (and a reader that stopped following imports
+    // transitively would lose the indirect ones).
+    for (const file of Object.values(CC_UPDATE_FIX_MODULES)) {
+      const want = typeof updateText === 'string' ? file : `provisioning/${file}`;
+      if (imported.length > 0 && !imported.includes(want)) {
+        problems.push(`cloud-control/update.ts does not reach the registered fix ${file}`);
+      }
+    }
     for (const module of imported) {
-      if (!known.has(module)) {
+      if (!known.has(module) && typeof updateText !== 'string' && registered.includes(posix.basename(module))) {
         problems.push(
-          `cloud-control/update.ts imports ${module}: register it in CC_UPDATE_FIX_MODULES or NOT_READ_MODEL_FIX_MODULES`
+          `cloud-control/update.ts reaches ${module}, named like the registered src/provisioning/${posix.basename(module)} but not it: rename it or register it`
+        );
+      } else if (!known.has(module)) {
+        problems.push(
+          `cloud-control/update.ts reaches ${module} (directly or transitively): register it in CC_UPDATE_FIX_MODULES or NOT_READ_MODEL_FIX_MODULES`
         );
       }
     }
@@ -355,7 +431,7 @@ function main(): void {
     const problems = findProblems(
       CC_UPDATE_MEASUREMENTS,
       loadHelperTexts(),
-      readFileSync(resolve(PROVISIONING_DIR, 'cloud-control/update.ts'), 'utf-8')
+      updatePathHelperModules()
     );
     problems.push(
       ...findPopulationProblems(
