@@ -576,9 +576,9 @@ export function sslPoliciesSpelledAsReadModel(
  * values. That is the read model's spelling (measured), so the reference
  * alone creates exactly the policy the entry describes, and its read-back
  * equals the entry. Any other mix of the reference and attributes (a
- * template's, which CloudFormation's create refuses too, even one that
- * agrees with the reference), or an entry whose reference could not be
- * described, is sent as it is.
+ * template's, even one that agrees with the reference), or an entry whose
+ * reference could not be described, is sent as it is, and Elastic Load
+ * Balancing answers it as it answers that template on create (400).
  */
 export function respellSslPolicies(
   patch: readonly PatchOp[],
