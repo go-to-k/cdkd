@@ -238,7 +238,8 @@ Five things in this method apply to every provider:
 
 - **The name.** When the template gives no name, `generatedNameFor`
   (`src/provisioning/resource-name.ts`) names the resource by the type's rule
-  in `FALLBACK_NAME_RULES` (length, characters, case, any prefix, any suffix
+  in `FALLBACK_NAME_RULES` (length, characters, case, a separator other than
+  `-`, such as a Backup report plan's `_`, any prefix, any suffix
   the properties require, such as a FIFO queue's `.fifo`: pass the properties
   as `{ properties }`). A Cloud
   Control create fills the name from the same rule, so the resource is named

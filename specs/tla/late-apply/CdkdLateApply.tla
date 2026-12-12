@@ -51,7 +51,7 @@
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:755, desired = the restored record, previous
+     Revert  (replay-revert.ts:756, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:568); ClassifyGate = TRUE (main) keeps a record naming

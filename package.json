@@ -1,6 +1,6 @@
 {
   "name": "@cdkd/cli",
-  "version": "0.379.9",
+  "version": "0.379.10",
   "description": "Drop-in CDK CLI for existing CDK apps - up to 15x faster deploys via direct AWS SDK calls instead of CloudFormation",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -75,6 +75,7 @@
     "@aws-sdk/client-ecs": "^3.1178.0",
     "@aws-sdk/client-efs": "^3.1178.0",
     "@aws-sdk/client-eks": "^3.1181.0",
+    "@aws-sdk/client-elastic-load-balancing": "^3.1178.0",
     "@aws-sdk/client-elastic-load-balancing-v2": "^3.1178.0",
     "@aws-sdk/client-elasticache": "^3.1178.0",
     "@aws-sdk/client-emr": "^3.1178.0",

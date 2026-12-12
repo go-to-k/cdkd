@@ -603,6 +603,8 @@ describe('the case-insensitive name spaces are a reviewed list', () => {
       'AWS::DocDB::DBInstance',
       'AWS::DocDB::DBSubnetGroup',
       'AWS::ElastiCache::CacheCluster',
+      'AWS::ElastiCache::ReplicationGroup',
+      'AWS::ElastiCache::ServerlessCache',
       'AWS::ElastiCache::SubnetGroup',
       'AWS::IAM::Group',
       'AWS::IAM::InstanceProfile',

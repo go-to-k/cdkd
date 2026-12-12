@@ -545,6 +545,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     restored: previousState,
     current,
     warn: (message) => keptWarnings.push(message),
+    viaCloudControl: revertVia !== 'sdk',
   });
   // Re-resolve the redacted secret expressions in BOTH sides of the diff
   // to the concrete secret for the provider call (GHSA fix): a patch-based

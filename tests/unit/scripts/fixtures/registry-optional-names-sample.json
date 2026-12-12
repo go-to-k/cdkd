@@ -1,0 +1,1279 @@
+{
+ "_about": [
+  "Excerpts of AWS public CloudFormation registry schemas (us-east-1 bundle, go-to-k/cdkd#8095):",
+  "typeName, properties (description kept only on *Name / *Identifier / *Id), required and",
+  "readOnlyProperties, verbatim. `expected` holds the rows the first, hand-run capture of",
+  "tests/fixtures/cfn-registry-optional-names.json recorded for each type; the refresh script",
+  "must reproduce them from `schemas`. Pinned here, not read from the capture, so a refresh",
+  "that changes one of these types does not redden the script test."
+ ],
+ "expected": {
+  "AWS::AgentRegistry::RegistryRecord": [
+   {
+    "maxLength": 2048,
+    "pattern": "^(arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/)?[a-zA-Z0-9]{12,16}$",
+    "property": "RegistryId"
+   },
+   {
+    "maxLength": 255,
+    "property": "DisplayName"
+   }
+  ],
+  "AWS::AmplifyUIBuilder::Component": [
+   {
+    "property": "AppId"
+   },
+   {
+    "property": "EnvironmentName"
+   },
+   {
+    "maxLength": 255,
+    "property": "Name"
+   },
+   {
+    "property": "SourceId"
+   }
+  ],
+  "AWS::Backup::ReportPlan": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 256,
+    "pattern": "[a-zA-Z][_a-zA-Z0-9]*",
+    "property": "ReportPlanName"
+   }
+  ],
+  "AWS::DMS::Endpoint": [
+   {
+    "property": "DatabaseName"
+   },
+   {
+    "letterFirstBySchema": true,
+    "property": "EndpointIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "ResourceIdentifier"
+   },
+   {
+    "property": "ServerName"
+   }
+  ],
+  "AWS::DMS::ReplicationInstance": [
+   {
+    "letterFirstBySchema": true,
+    "property": "ReplicationInstanceIdentifier"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "ReplicationSubnetGroupIdentifier"
+   },
+   {
+    "property": "ResourceIdentifier"
+   }
+  ],
+  "AWS::DocDB::DBClusterParameterGroup": [
+   {
+    "maxLength": 255,
+    "pattern": "[a-zA-Z0-9-]*",
+    "property": "Name"
+   }
+  ],
+  "AWS::ECR::Repository": [
+   {
+    "letterFirstBySchema": true,
+    "maxLength": 256,
+    "pattern": "^(?=.{2,256}$)([a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(\\/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*)$",
+    "property": "RepositoryName"
+   }
+  ],
+  "AWS::RDS::DBInstance": [
+   {
+    "property": "AutomaticBackupReplicationKmsKeyId"
+   },
+   {
+    "property": "CACertificateIdentifier"
+   },
+   {
+    "property": "CharacterSetName"
+   },
+   {
+    "property": "DBClusterIdentifier"
+   },
+   {
+    "property": "DBClusterSnapshotIdentifier"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^$|^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+    "property": "DBInstanceIdentifier"
+   },
+   {
+    "letterFirstBySchema": true,
+    "property": "DBName"
+   },
+   {
+    "property": "DBParameterGroupName"
+   },
+   {
+    "property": "DBSnapshotIdentifier"
+   },
+   {
+    "property": "DBSubnetGroupName"
+   },
+   {
+    "property": "DBSystemId"
+   },
+   {
+    "property": "DomainIAMRoleName"
+   },
+   {
+    "property": "KmsKeyId"
+   },
+   {
+    "property": "NcharCharacterSetName"
+   },
+   {
+    "property": "OptionGroupName"
+   },
+   {
+    "property": "PerformanceInsightsKMSKeyId"
+   },
+   {
+    "property": "SourceDBClusterIdentifier"
+   },
+   {
+    "property": "SourceDbiResourceId"
+   },
+   {
+    "property": "SourceDBInstanceIdentifier"
+   }
+  ],
+  "AWS::SCN::Instance": [
+   {
+    "maxLength": 63,
+    "pattern": "^(?![ _\u02bc'%-])[a-zA-Z0-9 _\u02bc'%-]{0,62}[a-zA-Z0-9]$",
+    "property": "InstanceName"
+   }
+  ]
+ },
+ "schemas": {
+  "AWS::AgentRegistry::RegistryRecord": {
+   "typeName": "AWS::AgentRegistry::RegistryRecord",
+   "properties": {
+    "RegistryId": {
+     "type": "string",
+     "description": "The identifier of the registry in which to create the record. You can specify either the registry ID or the registry Amazon Resource Name (ARN). Use the ARN form to reference a registry shared from another account via AWS Resource Access Manager (RAM).",
+     "minLength": 1,
+     "maxLength": 2048,
+     "pattern": "^(arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/)?[a-zA-Z0-9]{12,16}$"
+    },
+    "RecordId": {
+     "type": "string",
+     "description": "The unique identifier of the registry record.",
+     "minLength": 12,
+     "maxLength": 12,
+     "pattern": "^[a-zA-Z0-9]{12}$"
+    },
+    "RecordArn": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 2048,
+     "pattern": "^arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/[a-zA-Z0-9]{12,16}/record/[a-zA-Z0-9]{12}$"
+    },
+    "RegistryArn": {
+     "type": "string",
+     "minLength": 46,
+     "maxLength": 2048,
+     "pattern": "^arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/[a-zA-Z0-9]{12,16}$"
+    },
+    "Name": {
+     "type": "string",
+     "description": "The name of the registry record.",
+     "minLength": 1,
+     "maxLength": 255,
+     "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_\\-\\.\\/]*$"
+    },
+    "DisplayName": {
+     "type": "string",
+     "description": "The human-readable display name of the registry record.",
+     "minLength": 1,
+     "maxLength": 255
+    },
+    "Description": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4096
+    },
+    "RecordType": {
+     "$ref": "#/definitions/RecordType"
+    },
+    "Descriptors": {
+     "$ref": "#/definitions/Descriptors"
+    },
+    "RecordVersion": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 255,
+     "pattern": "^[a-zA-Z0-9.-]+$"
+    },
+    "Status": {
+     "$ref": "#/definitions/RegistryRecordStatus"
+    },
+    "CreatedAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "UpdatedAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "Tags": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Tag"
+     },
+     "maxItems": 50,
+     "insertionOrder": false
+    },
+    "CreatedBy": {
+     "type": "string",
+     "minLength": 12,
+     "maxLength": 12,
+     "pattern": "^[0-9]{12}$"
+    },
+    "CustomMetadata": {
+     "type": "object"
+    },
+    "Artifact": {
+     "$ref": "#/definitions/RegistryRecordArtifact"
+    },
+    "SynchronizedSource": {
+     "$ref": "#/definitions/RegistryRecordSynchronizedSource"
+    },
+    "QuarantineStatus": {
+     "$ref": "#/definitions/QuarantineStatus"
+    },
+    "QuarantinedBy": {
+     "type": "string",
+     "minLength": 12,
+     "maxLength": 12,
+     "pattern": "^[0-9]{12}$"
+    },
+    "QuarantinedAt": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "Name",
+    "RecordType",
+    "Descriptors"
+   ],
+   "readOnlyProperties": [
+    "/properties/RecordId",
+    "/properties/RecordArn",
+    "/properties/RegistryArn",
+    "/properties/Status",
+    "/properties/CreatedAt",
+    "/properties/UpdatedAt",
+    "/properties/CreatedBy",
+    "/properties/Artifact",
+    "/properties/SynchronizedSource",
+    "/properties/QuarantineStatus",
+    "/properties/QuarantinedBy",
+    "/properties/QuarantinedAt"
+   ]
+  },
+  "AWS::AmplifyUIBuilder::Component": {
+   "typeName": "AWS::AmplifyUIBuilder::Component",
+   "properties": {
+    "AppId": {
+     "type": "string"
+    },
+    "BindingProperties": {
+     "$ref": "#/definitions/ComponentBindingProperties"
+    },
+    "Children": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/ComponentChild"
+     }
+    },
+    "CollectionProperties": {
+     "$ref": "#/definitions/ComponentCollectionProperties"
+    },
+    "ComponentType": {
+     "type": "string",
+     "maxLength": 255,
+     "minLength": 1
+    },
+    "CreatedAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "EnvironmentName": {
+     "type": "string"
+    },
+    "Events": {
+     "$ref": "#/definitions/ComponentEvents"
+    },
+    "Id": {
+     "type": "string"
+    },
+    "ModifiedAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "Name": {
+     "type": "string",
+     "maxLength": 255,
+     "minLength": 1
+    },
+    "Overrides": {
+     "$ref": "#/definitions/ComponentOverrides"
+    },
+    "Properties": {
+     "$ref": "#/definitions/ComponentProperties"
+    },
+    "SchemaVersion": {
+     "type": "string"
+    },
+    "SourceId": {
+     "type": "string"
+    },
+    "Tags": {
+     "$ref": "#/definitions/Tags"
+    },
+    "Variants": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/ComponentVariant"
+     }
+    }
+   },
+   "readOnlyProperties": [
+    "/properties/CreatedAt",
+    "/properties/Id",
+    "/properties/ModifiedAt"
+   ]
+  },
+  "AWS::Backup::ReportPlan": {
+   "typeName": "AWS::Backup::ReportPlan",
+   "properties": {
+    "ReportPlanName": {
+     "type": "string",
+     "description": "The unique name of the report plan. The name must be between 1 and 256 characters, starting with a letter, and consisting of letters (a-z, A-Z), numbers (0-9), and underscores (_).",
+     "minLength": 1,
+     "maxLength": 256,
+     "pattern": "[a-zA-Z][_a-zA-Z0-9]*"
+    },
+    "ReportPlanArn": {
+     "type": "string"
+    },
+    "ReportPlanDescription": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 1024,
+     "pattern": ".*\\S.*"
+    },
+    "ReportPlanTags": {
+     "type": "array",
+     "insertionOrder": false,
+     "items": {
+      "$ref": "#/definitions/Tag"
+     }
+    },
+    "ReportDeliveryChannel": {
+     "type": "object",
+     "properties": {
+      "Formats": {
+       "type": "array",
+       "description": "A list of the format of your reports: CSV, JSON, or both. If not specified, the default format is CSV.",
+       "uniqueItems": true,
+       "insertionOrder": false,
+       "items": {
+        "type": "string"
+       }
+      },
+      "S3BucketName": {
+       "type": "string",
+       "description": "The unique name of the S3 bucket that receives your reports."
+      },
+      "S3KeyPrefix": {
+       "type": "string",
+       "description": "The prefix for where AWS Backup Audit Manager delivers your reports to Amazon S3. The prefix is this part of the following path: s3://your-bucket-name/prefix/Backup/us-west-2/year/month/day/report-name. If not specified, there is no prefix."
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "S3BucketName"
+     ]
+    },
+    "ReportSetting": {
+     "type": "object",
+     "properties": {
+      "ReportTemplate": {
+       "type": "string",
+       "description": "Identifies the report template for the report. Reports are built using a report template. The report templates are: `BACKUP_JOB_REPORT | COPY_JOB_REPORT | RESTORE_JOB_REPORT`"
+      },
+      "FrameworkArns": {
+       "type": "array",
+       "description": "The Amazon Resource Names (ARNs) of the frameworks a report covers.",
+       "insertionOrder": false,
+       "uniqueItems": true,
+       "items": {
+        "type": "string"
+       }
+      },
+      "Accounts": {
+       "type": "array",
+       "description": "The list of AWS accounts that a report covers.",
+       "insertionOrder": false,
+       "uniqueItems": true,
+       "items": {
+        "type": "string"
+       }
+      },
+      "OrganizationUnits": {
+       "type": "array",
+       "description": "The list of AWS organization units that a report covers.",
+       "insertionOrder": false,
+       "uniqueItems": true,
+       "items": {
+        "type": "string"
+       }
+      },
+      "Regions": {
+       "type": "array",
+       "description": "The list of AWS regions that a report covers.",
+       "insertionOrder": false,
+       "uniqueItems": true,
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "ReportTemplate"
+     ]
+    }
+   },
+   "required": [
+    "ReportDeliveryChannel",
+    "ReportSetting"
+   ],
+   "readOnlyProperties": [
+    "/properties/ReportPlanArn"
+   ]
+  },
+  "AWS::DMS::Endpoint": {
+   "typeName": "AWS::DMS::Endpoint",
+   "properties": {
+    "CertificateArn": {
+     "type": "string"
+    },
+    "DatabaseName": {
+     "description": "The name of the endpoint database. For a MySQL source or target endpoint, don't specify DatabaseName. To migrate to a specific database, use this setting and targetDbType.",
+     "type": "string"
+    },
+    "DocDbSettings": {
+     "$ref": "#/definitions/DocDbSettings"
+    },
+    "DynamoDbSettings": {
+     "$ref": "#/definitions/DynamoDbSettings"
+    },
+    "ElasticsearchSettings": {
+     "$ref": "#/definitions/ElasticsearchSettings"
+    },
+    "EndpointArn": {
+     "type": "string"
+    },
+    "EndpointIdentifier": {
+     "description": "The database endpoint identifier. Identifiers must begin with a letter and must contain only ASCII letters, digits, and hyphens. They can't end with a hyphen, or contain two consecutive hyphens.",
+     "type": "string"
+    },
+    "EndpointType": {
+     "type": "string"
+    },
+    "EngineName": {
+     "description": "The type of engine for the endpoint, depending on the EndpointType value.",
+     "type": "string"
+    },
+    "ExternalId": {
+     "description": "A value that can be used for cross-account validation.",
+     "type": "string"
+    },
+    "ExtraConnectionAttributes": {
+     "type": "string"
+    },
+    "GcpMySQLSettings": {
+     "$ref": "#/definitions/GcpMySQLSettings"
+    },
+    "IbmDb2Settings": {
+     "$ref": "#/definitions/IbmDb2Settings"
+    },
+    "KafkaSettings": {
+     "$ref": "#/definitions/KafkaSettings"
+    },
+    "KinesisSettings": {
+     "$ref": "#/definitions/KinesisSettings"
+    },
+    "KmsKeyId": {
+     "description": "An AWS KMS key identifier that is used to encrypt the connection parameters for the endpoint.If you don't specify a value for the KmsKeyId parameter, AWS DMS uses your default encryption key.",
+     "type": "string"
+    },
+    "MicrosoftSqlServerSettings": {
+     "$ref": "#/definitions/MicrosoftSqlServerSettings"
+    },
+    "MongoDbSettings": {
+     "$ref": "#/definitions/MongoDbSettings"
+    },
+    "MySqlSettings": {
+     "$ref": "#/definitions/MySqlSettings"
+    },
+    "NeptuneSettings": {
+     "$ref": "#/definitions/NeptuneSettings"
+    },
+    "OracleSettings": {
+     "$ref": "#/definitions/OracleSettings"
+    },
+    "Password": {
+     "type": "string"
+    },
+    "Port": {
+     "type": "integer"
+    },
+    "PostgreSqlSettings": {
+     "$ref": "#/definitions/PostgreSqlSettings"
+    },
+    "RedisSettings": {
+     "$ref": "#/definitions/RedisSettings"
+    },
+    "RedshiftSettings": {
+     "$ref": "#/definitions/RedshiftSettings"
+    },
+    "ResourceIdentifier": {
+     "description": "A display name for the resource identifier at the end of the EndpointArn response parameter that is returned in the created Endpoint object.",
+     "type": "string"
+    },
+    "S3Settings": {
+     "$ref": "#/definitions/S3Settings"
+    },
+    "ServerName": {
+     "description": "The name of the server where the endpoint database resides.",
+     "type": "string"
+    },
+    "SslMode": {
+     "type": "string"
+    },
+    "SybaseSettings": {
+     "$ref": "#/definitions/SybaseSettings"
+    },
+    "Tags": {
+     "items": {
+      "$ref": "#/definitions/Tag"
+     },
+     "type": "array",
+     "uniqueItems": false
+    },
+    "Username": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "EndpointType",
+    "EngineName"
+   ],
+   "readOnlyProperties": [
+    "/properties/EndpointArn",
+    "/properties/ExternalId"
+   ]
+  },
+  "AWS::DMS::ReplicationInstance": {
+   "typeName": "AWS::DMS::ReplicationInstance",
+   "properties": {
+    "DnsNameServers": {
+     "type": "string"
+    },
+    "ReplicationInstanceIdentifier": {
+     "type": "string",
+     "description": "The replication instance identifier. This parameter is stored as a lowercase string.\n\nConstraints:\n- Must contain 1-63 alphanumeric characters or hyphens.\n- First character must be a letter.\n- Can't end with a hyphen or contain two consecutive hyphens.\n\nExample: `myrepinstance`"
+    },
+    "EngineVersion": {
+     "type": "string"
+    },
+    "KmsKeyId": {
+     "type": "string",
+     "description": "An AWS KMS key identifier that is used to encrypt the data on the replication instance.\n\nIf you don't specify a value for the `KmsKeyId` parameter, AWS DMS uses your default encryption key.\n\nAWS KMS creates the default encryption key for your AWS account. Your AWS account has a different default encryption key for each AWS Region."
+    },
+    "AvailabilityZone": {
+     "type": "string"
+    },
+    "PreferredMaintenanceWindow": {
+     "type": "string"
+    },
+    "AutoMinorVersionUpgrade": {
+     "type": "boolean"
+    },
+    "ReplicationSubnetGroupIdentifier": {
+     "type": "string",
+     "description": "A subnet group to associate with the replication instance."
+    },
+    "ReplicationInstancePrivateIpAddresses": {
+     "type": "string"
+    },
+    "AllocatedStorage": {
+     "type": "integer"
+    },
+    "ResourceIdentifier": {
+     "type": "string",
+     "description": "A display name for the resource identifier at the end of the `EndpointArn` response parameter that is returned in the created `Endpoint` object. The value for this parameter can have up to 31 characters. It can contain only ASCII letters, digits, and hyphen ('-'). Also, it can't end with a hyphen or contain two consecutive hyphens, and can only begin with a letter, such as `Example-App-ARN1`. For example, this value might result in the `EndpointArn` value `arn:aws:dms:eu-west-1:012345678901:rep:Example-App-ARN1`. If you don't specify a `ResourceIdentifier` value, AWS DMS generates a default identifier value for the end of `EndpointArn`."
+    },
+    "VpcSecurityGroupIds": {
+     "type": "array",
+     "uniqueItems": false,
+     "items": {
+      "type": "string"
+     }
+    },
+    "NetworkType": {
+     "type": "string"
+    },
+    "AllowMajorVersionUpgrade": {
+     "type": "boolean"
+    },
+    "ReplicationInstanceClass": {
+     "type": "string"
+    },
+    "PubliclyAccessible": {
+     "type": "boolean"
+    },
+    "ReplicationInstanceArn": {
+     "type": "string",
+     "pattern": "^arn:.*"
+    },
+    "MultiAZ": {
+     "type": "boolean"
+    },
+    "ReplicationInstancePublicIpAddresses": {
+     "type": "string"
+    },
+    "Tags": {
+     "type": "array",
+     "uniqueItems": false,
+     "items": {
+      "$ref": "#/definitions/Tag"
+     }
+    }
+   },
+   "required": [
+    "ReplicationInstanceClass"
+   ],
+   "readOnlyProperties": [
+    "/properties/ReplicationInstancePublicIpAddresses",
+    "/properties/ReplicationInstanceArn",
+    "/properties/ReplicationInstancePrivateIpAddresses"
+   ]
+  },
+  "AWS::DocDB::DBClusterParameterGroup": {
+   "typeName": "AWS::DocDB::DBClusterParameterGroup",
+   "properties": {
+    "Description": {
+     "minLength": 1,
+     "type": "string",
+     "maxLength": 255
+    },
+    "Parameters": {
+     "type": "object"
+    },
+    "Family": {
+     "minLength": 1,
+     "type": "string",
+     "maxLength": 255
+    },
+    "Tags": {
+     "uniqueItems": false,
+     "insertionOrder": false,
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Tag"
+     }
+    },
+    "Name": {
+     "minLength": 1,
+     "pattern": "[a-zA-Z0-9-]*",
+     "description": "The name of the DB cluster parameter group. If omitted, CloudFormation generates a unique name. The name is stored as lowercase.",
+     "type": "string",
+     "maxLength": 255
+    }
+   },
+   "required": [
+    "Family",
+    "Description",
+    "Parameters"
+   ]
+  },
+  "AWS::ECR::Repository": {
+   "typeName": "AWS::ECR::Repository",
+   "properties": {
+    "EmptyOnDelete": {
+     "$ref": "#/definitions/EmptyOnDelete"
+    },
+    "LifecyclePolicy": {
+     "$ref": "#/definitions/LifecyclePolicy"
+    },
+    "RepositoryName": {
+     "type": "string",
+     "description": "The name to use for the repository. The repository name may be specified on its own (such as ``nginx-web-app``) or it can be prepended with a namespace to group the repository into a category (such as ``project-a/nginx-web-app``). If you don't specify a name, CFNlong generates a unique physical ID and uses that ID for the repository name. For more information, see [Name type](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-name.html).\n The repository name must start with a letter and can only contain lowercase letters, numbers, hyphens, underscores, and forward slashes.\n  If you specify a name, you cannot perform updates that require replacement of this resource. You can perform updates that require no or some interruption. If you must replace the resource, specify a new name.",
+     "minLength": 2,
+     "maxLength": 256,
+     "pattern": "^(?=.{2,256}$)([a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(\\/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*)$"
+    },
+    "RepositoryPolicyText": {
+     "type": [
+      "object",
+      "string"
+     ]
+    },
+    "Tags": {
+     "type": "array",
+     "maxItems": 50,
+     "uniqueItems": true,
+     "insertionOrder": false,
+     "items": {
+      "$ref": "#/definitions/Tag"
+     }
+    },
+    "Arn": {
+     "type": "string"
+    },
+    "RepositoryUri": {
+     "type": "string"
+    },
+    "ImageTagMutability": {
+     "type": "string",
+     "enum": [
+      "MUTABLE",
+      "IMMUTABLE",
+      "MUTABLE_WITH_EXCLUSION",
+      "IMMUTABLE_WITH_EXCLUSION"
+     ]
+    },
+    "ImageTagMutabilityExclusionFilters": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 5,
+     "insertionOrder": true,
+     "items": {
+      "$ref": "#/definitions/ImageTagMutabilityExclusionFilter"
+     }
+    },
+    "ImageScanningConfiguration": {
+     "$ref": "#/definitions/ImageScanningConfiguration"
+    },
+    "EncryptionConfiguration": {
+     "$ref": "#/definitions/EncryptionConfiguration"
+    }
+   },
+   "readOnlyProperties": [
+    "/properties/Arn",
+    "/properties/RepositoryUri"
+   ]
+  },
+  "AWS::RDS::DBInstance": {
+   "typeName": "AWS::RDS::DBInstance",
+   "properties": {
+    "AllocatedStorage": {
+     "type": "string",
+     "pattern": "^[0-9]*$"
+    },
+    "AllowMajorVersionUpgrade": {
+     "type": "boolean"
+    },
+    "AssociatedRoles": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/DBInstanceRole"
+     }
+    },
+    "AutoMinorVersionUpgrade": {
+     "type": "boolean"
+    },
+    "AutomaticBackupReplicationRegion": {
+     "type": "string"
+    },
+    "AutomaticBackupReplicationKmsKeyId": {
+     "type": "string",
+     "description": "The AWS KMS key identifier for encryption of the replicated automated backups. The KMS key ID is the Amazon Resource Name (ARN) for the KMS encryption key in the destination AWS-Region, for example, ``arn:aws:kms:us-east-1:123456789012:key/AKIAIOSFODNN7EXAMPLE``."
+    },
+    "AutomaticBackupReplicationRetentionPeriod": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "AutomaticRestartTime": {
+     "type": "string"
+    },
+    "AvailabilityZone": {
+     "type": "string"
+    },
+    "BackupRetentionPeriod": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "BackupTarget": {
+     "type": "string"
+    },
+    "CACertificateIdentifier": {
+     "type": "string",
+     "description": "The identifier of the CA certificate for this DB instance.\n For more information, see [Using SSL/TLS to encrypt a connection to a DB instance](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) in the *Amazon RDS User Guide* and [Using SSL/TLS to encrypt a connection to a DB cluster](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/UsingWithRDS.SSL.html) in the *Amazon Aurora User Guide*."
+    },
+    "CertificateDetails": {
+     "$ref": "#/definitions/CertificateDetails"
+    },
+    "CertificateRotationRestart": {
+     "type": "boolean"
+    },
+    "CharacterSetName": {
+     "type": "string",
+     "description": "For supported engines, indicates that the DB instance should be associated with the specified character set.\n  *Amazon Aurora* \n Not applicable. The character set is managed by the DB cluster. For more information, see [AWS::RDS::DBCluster](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-rds-dbcluster.html)."
+    },
+    "CopyTagsToSnapshot": {
+     "type": "boolean"
+    },
+    "CustomIAMInstanceProfile": {
+     "type": "string"
+    },
+    "DatabaseInsightsMode": {
+     "type": "string"
+    },
+    "DBClusterIdentifier": {
+     "type": "string",
+     "description": "The identifier of the DB cluster that this DB instance will belong to.\n This setting doesn't apply to RDS Custom DB instances."
+    },
+    "DBClusterSnapshotIdentifier": {
+     "type": "string",
+     "description": "The identifier for the Multi-AZ DB cluster snapshot to restore from.\n For more information on Multi-AZ DB clusters, see [Multi-AZ DB cluster deployments](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html) in the *Amazon RDS User Guide*.\n Constraints:\n  +  Must match the identifier of an existing Multi-AZ DB cluster snapshot.\n  +  Can't be specified when ``DBSnapshotIdentifier`` is specified.\n  +  Must be specified when ``DBSnapshotIdentifier`` isn't specified.\n  +  If you are restoring from a shared manual Multi-AZ DB cluster snapshot, the ``DBClusterSnapshotIdentifier`` must be the ARN of the shared snapshot.\n  +  Can't be the identifier of an Aurora DB cluster snapshot."
+    },
+    "DBInstanceArn": {
+     "type": "string"
+    },
+    "DBInstanceClass": {
+     "type": "string"
+    },
+    "DBInstanceIdentifier": {
+     "type": "string",
+     "pattern": "^$|^[a-zA-Z]{1}(?:-?[a-zA-Z0-9]){0,62}$",
+     "minLength": 1,
+     "maxLength": 63,
+     "description": "A name for the DB instance. If you specify a name, AWS CloudFormation converts it to lowercase. If you don't specify a name, AWS CloudFormation generates a unique physical ID and uses that ID for the DB instance. For more information, see [Name Type](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-name.html).\n For information about constraints that apply to DB instance identifiers, see [Naming constraints in Amazon RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html#RDS_Limits.Constraints) in the *Amazon RDS User Guide*.\n  If you specify a name, you can't perform updates that require replacement of this resource. You can perform updates that require no or some interruption. If you must replace the resource, specify a new name."
+    },
+    "DBInstanceStatus": {
+     "type": "string"
+    },
+    "DbiResourceId": {
+     "type": "string",
+     "description": ""
+    },
+    "DBName": {
+     "type": "string",
+     "description": "The meaning of this parameter differs according to the database engine you use.\n  If you specify the ``DBSnapshotIdentifier`` property, this property only applies to RDS for Oracle.\n   *Amazon Aurora* \n Not applicable. The database name is managed by the DB cluster.\n  *Db2* \n The name of the database to create when the DB instance is created. If this parameter isn't specified, no database is created in the DB instance.\n Constraints:\n  +  Must contain 1 to 64 letters or numbers.\n  +  Must begin with a letter. Subsequent characters can be letters, underscores, or digits (0-9).\n  +  Can't be a word reserved by the specified database engine.\n  \n  *MySQL* \n The name of the database to create when the DB instance is created. If this parameter is not specified, no database is created in the DB instance.\n Constraints:\n  +  Must contain 1 to 64 letters or numbers.\n  +  Can't be a word reserved by the specified database engine\n  \n  *MariaDB* \n The name of the database to create when the DB instance is created. If this parameter is not specified, no database is created in the DB instance.\n Constraints:\n  +  Must contain 1 to 64 letters or numbers.\n  +  Can't be a word reserved by the specified database engine\n  \n  *PostgreSQL* \n The name of the database to create when the DB instance is created. If this parameter is not specified, the default ``postgres`` database is created in the DB instance.\n Constraints:\n  +  Must begin with a letter. Subsequent characters can be letters, underscores, or digits (0-9).\n  +  Must contain 1 to 63 characters.\n  +  Can't be a word reserved by the specified database engine\n  \n  *Oracle* \n The Oracle System ID (SID) of the created DB instance. If you specify ``null``, the default value ``ORCL`` is used. You can't specify the string NULL, or any other reserved word, for ``DBName``. \n Default: ``ORCL``\n Constraints:\n  +  Can't be longer than 8 characters\n  \n  *SQL Server* \n Not applicable. Must be null."
+    },
+    "DBParameterGroupName": {
+     "type": "string",
+     "description": "The name of an existing DB parameter group or a reference to an [AWS::RDS::DBParameterGroup](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-rds-dbparametergroup.html) resource created in the template.\n To list all of the available DB parameter group names, use the following command:\n  ``aws rds describe-db-parameter-groups --query \"DBParameterGroups[].DBParameterGroupName\" --output text`` \n  If any of the data members of the referenced parameter group are changed during an update, the DB instance might need to be restarted, which causes some interruption. If the parameter group contains static parameters, whether they were changed or not, an update triggers a reboot.\n  If you don't specify a value for ``DBParameterGroupName`` property, the default DB parameter group for the specified engine and engine version is used."
+    },
+    "DBSecurityGroups": {
+     "type": "array",
+     "uniqueItems": true,
+     "items": {
+      "type": "string"
+     }
+    },
+    "DBSnapshotIdentifier": {
+     "type": "string",
+     "description": "The name or Amazon Resource Name (ARN) of the DB snapshot that's used to restore the DB instance. If you're restoring from a shared manual DB snapshot, you must specify the ARN of the snapshot.\n By specifying this property, you can create a DB instance from the specified DB snapshot. If the ``DBSnapshotIdentifier`` property is an empty string or the ``AWS::RDS::DBInstance`` declaration has no ``DBSnapshotIdentifier`` property, AWS CloudFormation creates a new database. If the property contains a value (other than an empty string), AWS CloudFormation creates a database from the specified snapshot. If a snapshot with the specified name doesn't exist, AWS CloudFormation can't create the database and it rolls back the stack.\n Some DB instance properties aren't valid when you restore from a snapshot, such as the ``MasterUsername`` and ``MasterUserPassword`` properties, and the point-in-time recovery properties ``RestoreTime`` and ``UseLatestRestorableTime``. For information about the properties that you can specify, see the [RestoreDBInstanceFromDBSnapshot](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_RestoreDBInstanceFromDBSnapshot.html) action in the *Amazon RDS API Reference*.\n When you specify the same ``DBSnapshotIdentifier`` property value for an update, the DB instance is not restored from the DB snapshot again, and the data in the database is not changed. If you specify a different ``DBSnapshotIdentifier`` value, a new DB instance is restored from the specified snapshot, and the original DB instance is deleted.\n If you specify the ``DBSnapshotIdentifier`` property to restore a DB instance (as opposed to specifying it for DB instance updates), then don't specify the following properties:\n  +   ``CharacterSetName`` \n  +   ``DBClusterIdentifier`` \n  +   ``DBName`` \n  +   ``KmsKeyId`` \n  +   ``MasterUsername`` \n  +   ``MasterUserPassword`` \n  +   ``PromotionTier`` \n  +   ``SourceDBInstanceIdentifier`` \n  +   ``SourceRegion`` \n  +  ``StorageEncrypted`` (for an unencrypted snapshot)\n  +   ``Timezone`` \n  \n  *Amazon Aurora* \n Not applicable. Snapshot restore is managed by the DB cluster."
+    },
+    "DBSubnetGroupName": {
+     "type": "string",
+     "description": "A DB subnet group to associate with the DB instance. If you update this value, the new subnet group must be a subnet group in a new VPC. \n If you don't specify a DB subnet group, RDS uses the default DB subnet group if one exists. If a default DB subnet group does not exist, and you don't specify a ``DBSubnetGroupName``, the DB instance fails to launch. \n For more information about using Amazon RDS in a VPC, see [Amazon VPC and Amazon RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.html) in the *Amazon RDS User Guide*. \n This setting doesn't apply to Amazon Aurora DB instances. The DB subnet group is managed by the DB cluster. If specified, the setting must match the DB cluster setting."
+    },
+    "DBSystemId": {
+     "type": "string",
+     "description": "The Oracle system identifier (SID), which is the name of the Oracle database instance that manages your database files. In this context, the term \"Oracle database instance\" refers exclusively to the system global area (SGA) and Oracle background processes. If you don't specify a SID, the value defaults to ``RDSCDB``. The Oracle SID is also the name of your CDB."
+    },
+    "DedicatedLogVolume": {
+     "type": "boolean"
+    },
+    "DeleteAutomatedBackups": {
+     "type": "boolean"
+    },
+    "DeletionProtection": {
+     "type": "boolean"
+    },
+    "Domain": {
+     "type": "string"
+    },
+    "DomainAuthSecretArn": {
+     "type": "string"
+    },
+    "DomainDnsIps": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "DomainFqdn": {
+     "type": "string"
+    },
+    "DomainIAMRoleName": {
+     "type": "string",
+     "description": "The name of the IAM role to use when making API calls to the Directory Service.\n This setting doesn't apply to the following DB instances:\n  +  Amazon Aurora (The domain is managed by the DB cluster.)\n  +  RDS Custom"
+    },
+    "DomainOu": {
+     "type": "string"
+    },
+    "EnableCloudwatchLogsExports": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "EnableIAMDatabaseAuthentication": {
+     "type": "boolean"
+    },
+    "EnablePerformanceInsights": {
+     "type": "boolean"
+    },
+    "Endpoint": {
+     "$ref": "#/definitions/Endpoint"
+    },
+    "Engine": {
+     "type": "string"
+    },
+    "EngineLifecycleSupport": {
+     "type": "string"
+    },
+    "EngineVersion": {
+     "type": "string"
+    },
+    "ManageMasterUserPassword": {
+     "type": "boolean"
+    },
+    "InstanceCreateTime": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "Iops": {
+     "type": "integer"
+    },
+    "IsStorageConfigUpgradeAvailable": {
+     "type": "boolean"
+    },
+    "KmsKeyId": {
+     "type": "string",
+     "description": "The ARN of the AWS KMS key that's used to encrypt the DB instance, such as ``arn:aws:kms:us-east-1:012345678910:key/abcd1234-a123-456a-a12b-a123b4cd56ef``. If you enable the StorageEncrypted property but don't specify this property, AWS CloudFormation uses the default KMS key. If you specify this property, you must set the StorageEncrypted property to true. \n If you specify the ``SourceDBInstanceIdentifier`` or ``SourceDbiResourceId`` property, don't specify this property. The value is inherited from the source DB instance, and if the DB instance is encrypted, the specified ``KmsKeyId`` property is used. However, if the source DB instance is in a different AWS Region, you must specify a KMS key ID.\n If you specify the ``SourceDBInstanceAutomatedBackupsArn`` property, don't specify this property. The value is inherited from the source DB instance automated backup, and if the automated backup is encrypted, the specified ``KmsKeyId`` property is used.\n If you create an encrypted read replica in a different AWS Region, then you must specify a KMS key for the destination AWS Region. KMS encryption keys are specific to the region that they're created in, and you can't use encryption keys from one region in another region.\n If you specify the ``DBSnapshotIdentifier`` property, don't specify this property. The ``StorageEncrypted`` property value is inherited from the snapshot. If the DB instance is encrypted, the specified ``KmsKeyId`` property is also inherited from the snapshot.\n If you specify ``DBSecurityGroups``, AWS CloudFormation ignores this property. To specify both a security group and this property, you must use a VPC security group. For more information about Amazon RDS and VPC, see [Using Amazon RDS with Amazon VPC](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.html) in the *Amazon RDS User Guide*.\n  *Amazon Aurora* \n Not applicable. The KMS key identifier is managed by the DB cluster."
+    },
+    "LatestRestorableTime": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "LicenseModel": {
+     "type": "string"
+    },
+    "ListenerEndpoint": {
+     "$ref": "#/definitions/Endpoint"
+    },
+    "MasterUserAuthenticationType": {
+     "type": "string"
+    },
+    "MasterUsername": {
+     "type": "string",
+     "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,127}$",
+     "minLength": 1,
+     "maxLength": 128
+    },
+    "MasterUserPassword": {
+     "type": "string"
+    },
+    "MasterUserSecret": {
+     "$ref": "#/definitions/MasterUserSecret"
+    },
+    "MaxAllocatedStorage": {
+     "type": "integer"
+    },
+    "MonitoringInterval": {
+     "type": "integer"
+    },
+    "MonitoringRoleArn": {
+     "type": "string"
+    },
+    "MultiAZ": {
+     "type": "boolean"
+    },
+    "NcharCharacterSetName": {
+     "type": "string",
+     "description": "The name of the NCHAR character set for the Oracle DB instance.\n This setting doesn't apply to RDS Custom DB instances."
+    },
+    "NetworkType": {
+     "type": "string"
+    },
+    "OptionGroupName": {
+     "type": "string",
+     "description": "Indicates that the DB instance should be associated with the specified option group.\n Permanent options, such as the TDE option for Oracle Advanced Security TDE, can't be removed from an option group. Also, that option group can't be removed from a DB instance once it is associated with a DB instance."
+    },
+    "PercentProgress": {
+     "type": "string"
+    },
+    "PerformanceInsightsKMSKeyId": {
+     "type": "string",
+     "description": "The AWS KMS key identifier for encryption of Performance Insights data.\n The KMS key identifier is the key ARN, key ID, alias ARN, or alias name for the KMS key.\n If you do not specify a value for ``PerformanceInsightsKMSKeyId``, then Amazon RDS uses your default KMS key. There is a default KMS key for your AWS account. Your AWS account has a different default KMS key for each AWS Region.\n  *Update behavior:* Once Performance Insights is enabled with a KMS key, you cannot change to a different physical KMS key without replacing the DB instance. However, the following updates do not require replacement:\n  +  Enabling or disabling Performance Insights using the ``EnablePerformanceInsights`` property\n  +  Changing between different identifier formats (key ARN, key ID, alias ARN, alias name) of the same physical KMS key\n  +  Removing the ``PerformanceInsightsKMSKeyId`` property from your template\n  \n   *Drift behavior:* If you specify ``PerformanceInsightsKMSKeyId`` while ``EnablePerformanceInsights`` is set to ``false``, CloudFormation will report drift. This occurs because the RDS API does not allow setting a KMS key when Performance Insights is disabled. CloudFormation ignores the ``PerformanceInsightsKMSKeyId`` value during instance creation to avoid API errors, resulting in a mismatch between your template and the actual instance configuration.\n To avoid drift, omit both ``EnablePerformanceInsights`` and ``PerformanceInsightsKMSKeyId`` during initial instance creation, then set both properties together when you're ready to enable Performance Insights.\n  For information about enabling Performance Insights, see [EnablePerformanceInsights](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-rds-database-instance.html#cfn-rds-dbinstance-enableperformanceinsights)."
+    },
+    "PerformanceInsightsRetentionPeriod": {
+     "type": "integer"
+    },
+    "Port": {
+     "type": "string",
+     "pattern": "^\\d*$"
+    },
+    "PreferredBackupWindow": {
+     "type": "string"
+    },
+    "PreferredMaintenanceWindow": {
+     "type": "string"
+    },
+    "ProcessorFeatures": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/ProcessorFeature"
+     }
+    },
+    "PromotionTier": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "PubliclyAccessible": {
+     "type": "boolean"
+    },
+    "ReadReplicaDBClusterIdentifiers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "ReadReplicaDBInstanceIdentifiers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "ReplicaMode": {
+     "type": "string"
+    },
+    "RestoreTime": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "ResumeFullAutomationModeTime": {
+     "type": "string"
+    },
+    "SecondaryAvailabilityZone": {
+     "type": "string"
+    },
+    "SourceDBClusterIdentifier": {
+     "description": "The identifier of the Multi-AZ DB cluster that will act as the source for the read replica. Each DB cluster can have up to 15 read replicas.\n Constraints:\n  +  Must be the identifier of an existing Multi-AZ DB cluster.\n  +  Can't be specified if the ``SourceDBInstanceIdentifier`` parameter is also specified.\n  +  The specified DB cluster must have automatic backups enabled, that is, its backup retention period must be greater than 0.\n  +  The source DB cluster must be in the same AWS-Region as the read replica. Cross-Region replication isn't supported.",
+     "type": "string"
+    },
+    "SourceDbiResourceId": {
+     "type": "string",
+     "description": "The resource ID of the source DB instance from which to restore."
+    },
+    "SourceDBInstanceAutomatedBackupsArn": {
+     "type": "string"
+    },
+    "SourceDBInstanceIdentifier": {
+     "type": "string",
+     "description": "If you want to create a read replica DB instance, specify the ID of the source DB instance. Each DB instance can have a limited number of read replicas. For more information, see [Working with Read Replicas](https://docs.aws.amazon.com/AmazonRDS/latest/DeveloperGuide/USER_ReadRepl.html) in the *Amazon RDS User Guide*.\n For information about constraints that apply to DB instance identifiers, see [Naming constraints in Amazon RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html#RDS_Limits.Constraints) in the *Amazon RDS User Guide*.\n The ``SourceDBInstanceIdentifier`` property determines whether a DB instance is a read replica. If you remove the ``SourceDBInstanceIdentifier`` property from your template and then update your stack, AWS CloudFormation promotes the read replica to a standalone DB instance.\n If you specify the ``UseLatestRestorableTime`` or ``RestoreTime`` properties in conjunction with the ``SourceDBInstanceIdentifier`` property, RDS restores the DB instance to the requested point in time, thereby creating a new DB instance.\n   +  If you specify a source DB instance that uses VPC security groups, we recommend that you specify the ``VPCSecurityGroups`` property. If you don't specify the property, the read replica inherits the value of the ``VPCSecurityGroups`` property from the source DB when you create the replica. However, if you update the stack, AWS CloudFormation reverts the replica's ``VPCSecurityGroups`` property to the default value because it's not defined in the stack's template. This change might cause unexpected issues.\n  +  Read replicas don't support deletion policies. AWS CloudFormation ignores any deletion policy that's associated with a read replica.\n  +  If you specify ``SourceDBInstanceIdentifier``, don't specify the ``DBSnapshotIdentifier`` property. You can't create a read replica from a snapshot.\n  +  Don't set the ``BackupRetentionPeriod``, ``DBName``, ``MasterUsername``, ``MasterUserPassword``, and ``PreferredBackupWindow`` properties. The database attributes are inherited from the source DB instance, and backups are disabled for read replicas.\n  +  If the source DB instance is in a different region than the read replica, specify the source region in ``SourceRegion``, and specify an ARN for a valid DB instance in ``SourceDBInstanceIdentifier``. For more information, see [Constructing a Amazon RDS Amazon Resource Name (ARN)](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_Tagging.html#USER_Tagging.ARN) in the *Amazon RDS User Guide*.\n  +  For DB instances in Amazon Aurora clusters, don't specify this property. Amazon RDS automatically assigns writer and reader DB instances."
+    },
+    "SourceRegion": {
+     "type": "string"
+    },
+    "StatusInfos": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/DBInstanceStatusInfo"
+     }
+    },
+    "StorageEncrypted": {
+     "type": "boolean"
+    },
+    "StorageOperationStatus": {
+     "type": "string"
+    },
+    "StorageOperationPercentProgress": {
+     "type": "integer"
+    },
+    "StorageType": {
+     "type": "string"
+    },
+    "StorageThroughput": {
+     "type": "integer"
+    },
+    "Tags": {
+     "type": "array",
+     "insertionOrder": false,
+     "uniqueItems": false,
+     "items": {
+      "$ref": "#/definitions/Tag"
+     }
+    },
+    "TdeCredentialArn": {
+     "type": "string"
+    },
+    "TdeCredentialPassword": {
+     "type": "string"
+    },
+    "Timezone": {
+     "type": "string"
+    },
+    "UseDefaultProcessorFeatures": {
+     "type": "boolean"
+    },
+    "UseLatestRestorableTime": {
+     "type": "boolean"
+    },
+    "VPCSecurityGroups": {
+     "type": "array",
+     "uniqueItems": true,
+     "items": {
+      "type": "string"
+     }
+    },
+    "ApplyImmediately": {
+     "type": "boolean"
+    },
+    "AdditionalStorageVolumes": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/AdditionalStorageVolume"
+     }
+    }
+   },
+   "readOnlyProperties": [
+    "/properties/AdditionalStorageVolumes/*/StorageOperationStatus",
+    "/properties/AdditionalStorageVolumes/*/StorageOperationPercentProgress",
+    "/properties/AutomaticRestartTime",
+    "/properties/CertificateDetails",
+    "/properties/CertificateDetails/CAIdentifier",
+    "/properties/CertificateDetails/ValidTill",
+    "/properties/Endpoint",
+    "/properties/Endpoint/Address",
+    "/properties/Endpoint/Port",
+    "/properties/Endpoint/HostedZoneId",
+    "/properties/DbiResourceId",
+    "/properties/DBInstanceArn",
+    "/properties/DBInstanceStatus",
+    "/properties/InstanceCreateTime",
+    "/properties/IsStorageConfigUpgradeAvailable",
+    "/properties/LatestRestorableTime",
+    "/properties/ListenerEndpoint",
+    "/properties/ListenerEndpoint/Address",
+    "/properties/ListenerEndpoint/Port",
+    "/properties/ListenerEndpoint/HostedZoneId",
+    "/properties/MasterUserSecret/SecretArn",
+    "/properties/PercentProgress",
+    "/properties/ReadReplicaDBClusterIdentifiers",
+    "/properties/ReadReplicaDBInstanceIdentifiers",
+    "/properties/ResumeFullAutomationModeTime",
+    "/properties/SecondaryAvailabilityZone",
+    "/properties/StatusInfos",
+    "/properties/StorageOperationStatus",
+    "/properties/StorageOperationPercentProgress"
+   ]
+  },
+  "AWS::SCN::Instance": {
+   "typeName": "AWS::SCN::Instance",
+   "properties": {
+    "Arn": {
+     "type": "string",
+     "minLength": 20,
+     "maxLength": 1011,
+     "pattern": "^arn:aws:scn(?::([a-z0-9-]+):([0-9]+):instance)?/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})[-_./A-Za-z0-9]*$"
+    },
+    "InstanceId": {
+     "type": "string",
+     "description": "The instance identifier.",
+     "minLength": 36,
+     "maxLength": 36,
+     "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    },
+    "InstanceName": {
+     "type": "string",
+     "description": "The instance name.",
+     "minLength": 0,
+     "maxLength": 63,
+     "pattern": "^(?![ _\u02bc'%-])[a-zA-Z0-9 _\u02bc'%-]{0,62}[a-zA-Z0-9]$"
+    },
+    "InstanceDescription": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 501,
+     "pattern": "^([a-zA-Z0-9., _\u02bc'%-]){0,500}$"
+    },
+    "WebAppDnsDomain": {
+     "type": "string",
+     "pattern": "^(?![-])[a-zA-Z0-9-]{1,62}[a-zA-Z0-9]$"
+    },
+    "State": {
+     "type": "string",
+     "enum": [
+      "Initializing",
+      "Active",
+      "CreateFailed",
+      "DeleteFailed",
+      "Deleting",
+      "Deleted"
+     ]
+    },
+    "AwsAccountId": {
+     "type": "string",
+     "description": "The AWS account ID that owns the instance.",
+     "pattern": "^[0-9]{12}$"
+    },
+    "CreatedTime": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "LastModifiedTime": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "VersionNumber": {
+     "type": "number"
+    },
+    "Tags": {
+     "type": "array",
+     "uniqueItems": true,
+     "insertionOrder": false,
+     "items": {
+      "$ref": "#/definitions/Tag"
+     },
+     "maxItems": 200
+    }
+   },
+   "readOnlyProperties": [
+    "/properties/Arn",
+    "/properties/InstanceId",
+    "/properties/State",
+    "/properties/AwsAccountId",
+    "/properties/CreatedTime",
+    "/properties/LastModifiedTime",
+    "/properties/VersionNumber"
+   ]
+  }
+ }
+}

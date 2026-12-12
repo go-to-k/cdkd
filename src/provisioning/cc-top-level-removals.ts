@@ -404,7 +404,8 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::EC2::LaunchTemplate',
     {
       TagSpecifications: KEPT,
-      VersionDescription: RESET,
+      // VersionDescription is write-only, so no `remove` is ever sent: the
+      // #8081 ledger decides it (`cc-write-only-removals.ts`).
     },
   ],
   [

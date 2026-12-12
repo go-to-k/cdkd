@@ -6,6 +6,7 @@ import {
 } from '../provisioning/stateful-types.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
+import { keptDeclaredName } from './deploy-engine/update-replace/declared-name.js';
 import type { DeployEngineOptions } from './deploy-engine/options.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { shownType } from './recreate-target-readers.js';
@@ -140,8 +141,16 @@ export function refuseStatefulReplaceResourceTargets(input: {
       record.observedProperties
     );
     if (reason === null) continue;
+    // go-to-k/cdkd#8122: the target is replaced create-first, so a name the
+    // template declares and keeps collides on the advised re-run.
+    const declaredName = keptTargetName(record, input.template.Resources?.[logicalId]);
     lines.push(
-      safeMsg`  - ${logicalId} (${shownType(record.resourceType)}): ${renderStatefulReason(reason)}`
+      safeMsg`  - ${logicalId} (${shownType(record.resourceType)}): ${renderStatefulReason(reason)}` +
+        (declaredName === undefined
+          ? ''
+          : safeMsg`; the template declares ${declaredName}, which the replacement, created ` +
+            safeMsg`before the old resource is deleted, would ask for again and collide on: ` +
+            `change or remove it as well`)
     );
   }
   if (lines.length === 0) return;
@@ -153,6 +162,30 @@ export function refuseStatefulReplaceResourceTargets(input: {
         `--replace-resource for it.`,
       'STATEFUL_REPLACE_BLOCKED'
     )
+  );
+}
+
+/**
+ * The declared name a `--replace-resource` target's replacement keeps
+ * (`keptDeclaredName`), comparing the template with the record: a property
+ * whose two values differ in any spelling, an unresolved intrinsic included,
+ * counts as changed, so an undecidable name reads as moved and keeps the
+ * plain advice.
+ */
+function keptTargetName(
+  record: StackState['resources'][string],
+  declared: { Type?: string; Properties?: Record<string, unknown> } | undefined
+): string | undefined {
+  if (declared?.Type === undefined) return undefined;
+  const desired = declared.Properties ?? {};
+  const recorded = record.properties ?? {};
+  const propertyChanges = [...new Set([...Object.keys(desired), ...Object.keys(recorded)])]
+    .filter((key) => JSON.stringify(desired[key]) !== JSON.stringify(recorded[key]))
+    .map((key) => ({ path: key, oldValue: recorded[key], newValue: desired[key] }));
+  return keptDeclaredName(
+    { desiredProperties: desired, propertyChanges },
+    record.resourceType,
+    declared.Type
   );
 }
 

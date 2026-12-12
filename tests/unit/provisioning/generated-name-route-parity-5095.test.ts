@@ -16,6 +16,7 @@ import {
 } from '../../../src/provisioning/resource-name.js';
 import { companionFiles } from '../../../scripts/provider-companion-files.ts';
 import { reverseReplacementRewrittenNameTypes } from '../../../src/deployment/replacement-name-holder.js';
+import { CC_HANDLER_LETTER_FIRST_TYPES } from './cc-handler-name-first-letter-8086.fixture.js';
 
 /**
  * go-to-k/cdkd#5095: an un-named resource gets the same name whether its SDK
@@ -68,6 +69,8 @@ const CC_ONLY = [
   // go-to-k/cdkd#8063
   'AWS::VpcLattice::TargetGroup',
   'AWS::VpcLattice::Service',
+  // go-to-k/cdkd#8086
+  ...CC_HANDLER_LETTER_FIRST_TYPES,
 ];
 
 /**

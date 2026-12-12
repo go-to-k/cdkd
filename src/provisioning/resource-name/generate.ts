@@ -343,7 +343,8 @@ export function looksLikeCdkdGeneratedName(
   const actual = skeleton(name);
   if (actual === derived) return true;
   if (stackInstanceId !== undefined) {
-    const suffixed = /^(.*)-([0-9a-f]{12})$/.exec(name.toLowerCase());
+    // `_`: a rule's `separator` (go-to-k/cdkd#8086, a Backup report plan).
+    const suffixed = /^(.*)[-_]([0-9a-f]{12})$/.exec(name.toLowerCase());
     if (suffixed !== null) {
       const base = skeleton(suffixed[1]!);
       const through = Math.min(
@@ -359,7 +360,7 @@ export function looksLikeCdkdGeneratedName(
   // Truncated form: `{prefix}-{8 hex}` where prefix is a cut of the same
   // derivation. Require BOTH halves — a bare prefix match would accept a
   // template-supplied name that merely starts the same way.
-  const truncated = /^(.*)-([0-9a-f]{8})$/.exec(name.toLowerCase());
+  const truncated = /^(.*)[-_]([0-9a-f]{8})$/.exec(name.toLowerCase());
   if (!truncated) return false;
   const prefix = skeleton(truncated[1]!);
   return prefix.length > 0 && derived.startsWith(prefix);

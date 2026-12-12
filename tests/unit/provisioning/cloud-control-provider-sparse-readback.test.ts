@@ -246,7 +246,8 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
 
     expect(result.attributes?.['Arn']).toBe('arn:aws:fake:us-east-1:123456789012:thing/my-thing');
     expect(result.attributes?.['Status']).toBe('UPDATED');
-    expect(getResourceCallCount()).toBe(1);
+    // The pre-send read (go-to-k/cdkd#8078), then the sparse read-back.
+    expect(getResourceCallCount()).toBe(2);
   });
 
   it('composes with the per-type enrichment gating: one GetResource total for a Pipes create', async () => {

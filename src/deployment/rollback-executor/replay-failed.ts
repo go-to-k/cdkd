@@ -665,10 +665,10 @@ export async function replayFailedOperationsUnbound(
             resourceType: op.resourceType,
             provisionedBy: op.provisionedBy ?? current.provisionedBy,
           });
-          // go-to-k/cdkd#8039: a removal AWS cannot apply is not sent (`replay-cc-removal-keep.ts`).
           const keptWarnings: string[] = []; // logged once nothing below refused
           const kept: string[] = []; // asked again once the masker is full
-          prev = await keepLiveCcRemovals(provider, op, current.physicalId, prev, {
+          const keepOp = { ...op, revertVia }; // #8039, #8081: a removal AWS keeps is not sent
+          prev = await keepLiveCcRemovals(provider, keepOp, current.physicalId, prev, {
             ...{ removedFrom: attemptedBag ?? current.properties, current, mask, held: kept },
             warn: (message) => keptWarnings.push(message),
           });

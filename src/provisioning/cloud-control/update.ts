@@ -80,7 +80,7 @@ import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import { stringifyJsonProperties, stripNullValues, s3RedirectRegion } from './shared.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
-import { switchLakeFormationOffServiceLinkedRole } from './lakeformation-role-switch.js';
+import { runPreUpdateSteps } from './elb-classic-policy-detach.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
@@ -371,8 +371,8 @@ export async function updateInIdLogScope(
 
     // go-to-k/cdkd#6569: some read models spell "not set" as an empty
     // collection the update API refuses (an Image Builder infrastructure
-    // configuration's `ResourceTags: {}`); see the helper. The live model is
-    // read ONLY for a listed type, so no other type pays a GetResource. It is
+    // configuration's `ResourceTags: {}`); see the helper. Every type reads the
+    // live model before the send anyway (go-to-k/cdkd#8078). It is
     // read rather than taken from `cleanPreviousProperties`, which is the
     // template's view on a deploy and so never holds the read-back value.
     // go-to-k/cdkd#6581: this and the gap carry below share ONE GetResource;
@@ -558,17 +558,17 @@ export async function updateInIdLogScope(
     // A reimport that left Cloud Control nothing to apply skips it; the
     // attribute read-back below still runs.
     let progressEvent: ProgressEvent | undefined;
-    // go-to-k/cdkd#7121: a Lake Formation location moving off the
-    // service-linked role is re-registered (deregister + register), as
-    // CloudFormation does; Cloud Control's update refuses it. See the helper.
-    // Its create's event takes the update's place, so the attribute tail
+    // The type-specific pre-update steps (see the helper): go-to-k/cdkd#8080's
+    // Classic ELB policy detach, then #7121's Lake Formation re-registration,
+    // whose create's event takes the update's place, so the attribute tail
     // below (read-back, #7099 check, enrichment, masking) runs as usual.
-    const reRegistered = await switchLakeFormationOffServiceLinkedRole(this, {
+    const reRegistered = await runPreUpdateSteps(this, {
       logicalId,
       physicalId,
       resourceType,
       properties: cleanProperties,
       previousProperties: cleanPreviousProperties,
+      desiredFromAwsReadback: context?.desiredFromAwsReadback,
       log: idLog,
     });
     if (reRegistered !== undefined) {
@@ -577,13 +577,16 @@ export async function updateInIdLogScope(
       // Start the update and wait for it. go-to-k/cdkd#7799, #8033: a refusal
       // of a member the read model holds empty (Cloud Control's synchronous
       // model validation, or the service's validation in the FAILED event) is
-      // re-sent once with the member removed; the live read happens only
-      // after that refusal.
+      // re-sent once with the member removed (#8078: undeclared ones go up front).
       progressEvent = await sendWithEmptyKeyRetry({
         patch,
         desired: cleanProperties,
+        resourceType,
+        desiredIsReadBack: context?.desiredFromAwsReadback === true,
         readLiveModel,
         send: async (ops) => {
+          // A retry reads afresh (a write before a failure; a failed pre-read).
+          live.invalidate();
           const updateResponse = await this.cloudControlClient.send(
             new UpdateResourceCommand({
               TypeName: resourceType,
@@ -591,9 +594,6 @@ export async function updateInIdLogScope(
               PatchDocument: JSON.stringify(ops),
             })
           );
-          // The handler runs from here on and may write before it fails, so
-          // a retry's decision reads the model afresh.
-          live.invalidate();
           if (!updateResponse.ProgressEvent?.RequestToken) {
             throw new ProvisioningError(
               `Failed to update resource ${logicalId}: No request token received`,

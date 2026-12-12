@@ -677,23 +677,30 @@ export default defineConfig({
       },
       // go-to-k/cdkd#7061 slice (c): every type's write-only and secret-named
       // property paths, read OFFLINE by the schema redaction invariant.
-      // Network-only, refreshed weekly beside the create-only snapshot.
+      // Network-only, refreshed daily beside the create-only snapshot.
       'gen:cfn-registry-secret-paths': {
         command: 'node --experimental-strip-types scripts/refresh-registry-secret-paths.ts',
         cache: false,
       },
       // go-to-k/cdkd#7271: every type's `insertionOrder: false` array paths,
-      // rendered by `gen:unordered-paths`. Network-only, refreshed weekly
+      // rendered by `gen:unordered-paths`. Network-only, refreshed daily
       // beside the create-only snapshot.
       'gen:cfn-registry-unordered-paths': {
         command: 'node --experimental-strip-types scripts/refresh-registry-unordered-paths.ts',
         cache: false,
       },
       // go-to-k/cdkd#7896: every type's single-scalar property paths, rendered
-      // by `gen:property-scalar-types`. Network-only, refreshed weekly beside
+      // by `gen:property-scalar-types`. Network-only, refreshed daily beside
       // the create-only snapshot.
       'gen:cfn-registry-scalar-types': {
         command: 'node --experimental-strip-types scripts/refresh-registry-scalar-types.ts',
+        cache: false,
+      },
+      // go-to-k/cdkd#8095: every type's optional, writable top-level name
+      // properties, the rows cc-handler-name-first-letter-8086.test.ts decides.
+      // Network-only, run by the daily schema-refresh job.
+      'gen:cfn-registry-optional-names': {
+        command: 'node --experimental-strip-types scripts/refresh-registry-optional-names.ts',
         cache: false,
       },
       // go-to-k/cdkd#8047: every property the CloudFormation reference marks

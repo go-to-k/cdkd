@@ -16,9 +16,10 @@
  *   the top-level required pre-flight refuses ({@link gateDecided},
  *   go-to-k/cdkd#8100), or a property named in {@link BASELINE_FILE}; every
  *   name there is an unmeasured population row. No measured row duplicates a
- *   gate-decided one. A measurement drops its name; a row the snapshots stop yielding fails
- *   until its name is removed; a row a snapshot refresh adds fails, naming the
- *   exact `<Type>.<Property>` to add, until it is added (or measured). The
+ *   gate-decided one. A measurement drops its name; a row the snapshots stop
+ *   yielding fails until its name is removed; a row a snapshot refresh adds
+ *   fails, naming the exact `<Type>.<Property>` to add, until it is added (or
+ *   measured). The
  *   file is sorted and is re-rendered byte for byte, so it stays deterministic.
  * - Every `refuse-cfn-fails` row is refused through the deploy's finder, on
  *   every row, and only on a removal.
@@ -35,6 +36,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
 import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
+import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -119,7 +121,10 @@ for (const type of tier2) {
     ...firstSegments(secret[type]?.writeOnly),
   ]);
   const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
-  const updatable = new Set([...keys].filter((k) => !fixed.has(k)));
+  // A write-only key the #8081 ledger owns is decided there, never here.
+  const updatable = new Set(
+    [...keys].filter((k) => !fixed.has(k) && !ccWriteOnlyRemovalLedgerOwns(type, k))
+  );
   if (updatable.size > 0) population.set(type, updatable);
 }
 
@@ -176,6 +181,20 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     }
   });
 
+  it('decides each (type, property) in exactly one ledger (#8081)', () => {
+    // A write-only key is #8040's only when measured kept or refused here; a
+    // `reset` row would rest on a \`remove\` cdkd never sends for it.
+    const both = rows
+      .filter(({ type, property }) => ccWriteOnlyRemovalLedgerOwns(type, property))
+      .map(({ type, property, measurement }) => `${type} ${property} ${measurement.verdict}`);
+    expect(both).toEqual([]);
+    const writeOnlyHere = rows.filter(
+      ({ type, property }) =>
+        (secret[type]?.writeOnly ?? []).some((path) => path[0] === property)
+    );
+    expect(writeOnlyHere.length).toBeGreaterThanOrEqual(17);
+  });
+
   it('holds every measured row inside the population', () => {
     const outside = rows
       .filter(({ type, property }) => population.get(type)?.has(property) !== true)
@@ -228,9 +247,9 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       [...props].filter((p) => gateDecided(type).has(p)).map((property) => ({ type, property }))
     );
     // A literal floor, not read from the gate: #8100 folded 92 ledger rows
-    // into this set, and the Cloud Control population held 1,261 such
-    // removals on 2026-12-12.
-    expect(decided.length).toBeGreaterThanOrEqual(1261);
+    // into this set, and the Cloud Control population held 1,228 such
+    // removals on 2026-12-12 (after #8089 left the write-only rows out).
+    expect(decided.length).toBeGreaterThanOrEqual(1228);
     const wrong: string[] = [];
     for (const { type, property } of decided) {
       // Every other required property declared, this one removed.
@@ -254,8 +273,9 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
     const { keys, header, body } = parseBaseline(text);
     expect(header).toEqual(BASELINE_HEADER);
-    // Gate-decided removals left the baseline in #8100 (4,773 names remained).
-    expect(keys.size).toBeGreaterThanOrEqual(4500);
+    // Write-only removals left the baseline in #8089 and gate-decided ones in
+    // #8100: 4,247 names remained.
+    expect(keys.size).toBeGreaterThanOrEqual(4000);
     expect(body).toEqual(renderBaselineBody(keys));
     expect(text.endsWith('\n')).toBe(true);
   });
