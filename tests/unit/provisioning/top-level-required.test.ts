@@ -15,6 +15,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   CFN_ENFORCED_TOP_LEVEL_TYPES,
   buildTopLevelRequiredMessage,
+  enforcedTopLevelRequired,
   findTopLevelRequiredViolation,
 } from '../../../src/provisioning/top-level-required.js';
 import { TOP_LEVEL_REQUIRED } from '../../../src/provisioning/top-level-required.generated.js';
@@ -23,10 +24,10 @@ import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js
 const URL = 'AWS::Lambda::Url';
 
 /**
- * The top-level `required` list of every enforced type AS MEASURED (us-east-1,
- * 2026-12-02): the gate is per TYPE, so a schema refresh that adds a property
- * to one of these lists would refuse it unmeasured. Re-measure before
- * updating a row.
+ * The top-level `required` list of every type enforced before #8082, AS
+ * MEASURED (us-east-1, 2026-12-02): #8082's population-wide measurement must
+ * keep each, so a regression of the generator or the measurement fails here.
+ * Re-measure before updating a row.
  */
 const MEASURED_REQUIRED: Record<string, readonly string[]> = {
   'AWS::ApiGateway::Authorizer': ['Name',  'RestApiId',  'Type'],
@@ -251,13 +252,17 @@ describe('findTopLevelRequiredViolation against the shipped table', () => {
     expect(missing('AWS::CloudFormation::CustomResource', {})).toBeUndefined();
   });
 
-  it('refuses only the properties that were measured: each enforced list equals its measured one', () => {
-    expect([...CFN_ENFORCED_TOP_LEVEL_TYPES].sort()).toEqual(Object.keys(MEASURED_REQUIRED).sort());
-    for (const type of CFN_ENFORCED_TOP_LEVEL_TYPES) {
-      expect(TOP_LEVEL_REQUIRED.get(type), `${type}: re-measure the changed list`).toEqual(
-        MEASURED_REQUIRED[type]
-      );
+  it('keeps every type enforced before #8082 enforced, with exactly its measured list', () => {
+    for (const [type, list] of Object.entries(MEASURED_REQUIRED)) {
+      expect(CFN_ENFORCED_TOP_LEVEL_TYPES.has(type), type).toBe(true);
+      expect(enforcedTopLevelRequired(type), `${type}: re-measure the changed list`).toEqual(list);
     }
+  });
+
+  it('refuses a ListenerRule without Actions, a type with no schema fixture (#8082)', () => {
+    const rule = 'AWS::ElasticLoadBalancingV2::ListenerRule';
+    expect(missing(rule, { ListenerArn: 'arn', Conditions: [], Priority: 1 })).toEqual(['Actions']);
+    expect(missing(rule, {})).toEqual(['Actions', 'Conditions', 'Priority']);
   });
 
   it('has a table entry for every enforced type (a rename or removal would silently disable it)', () => {
