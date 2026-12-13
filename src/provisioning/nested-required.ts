@@ -313,7 +313,10 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
  * {@link CFN_ENFORCED_TYPES}: a type's whole-type measurement emptied only
  * the blocks of `NESTED_REQUIRED`, so a combinator path a schema refresh adds
  * passes until measured, even on a type enforced whole (issue
- * [#7953](https://github.com/go-to-k/cdkd/issues/7953)).
+ * [#7953](https://github.com/go-to-k/cdkd/issues/7953)). Every combinator and
+ * orphan path of the whole registry carries a measurement here or a line of
+ * `scripts/preflight-unmeasured-baseline.txt`, so a path a refresh adds fails
+ * `preflight-verdict-population-8241.test.ts` until measured (#8241).
  *
  * BedrockAgentCore Runtime's `PrivateEndpoint` declares `ManagedVpcResource`
  * and `SelfManagedLatticeResource` only in its arms. Every member of each was

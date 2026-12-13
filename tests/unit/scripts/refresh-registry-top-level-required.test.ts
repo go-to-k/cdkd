@@ -9,9 +9,11 @@ import {
   buildTopLevelPropertiesSnapshot,
   buildTopLevelDefaultsSnapshot,
   buildTopLevelRequiredSnapshot,
+  buildUnreachedNestedRequiredSnapshot,
   extractTopLevelDefaults,
   extractNestedRequiredOrNull,
   extractTopLevelRequiredPaths,
+  extractUnreachedNestedRequiredOrNull,
 } from '../../../scripts/refresh-registry-create-only-paths.ts';
 
 const schema = (typeName: string, required?: unknown): string =>
@@ -86,6 +88,45 @@ describe('the #8099 captures (top-level properties, nested required, closed obje
     });
     expect(extractNestedRequiredOrNull(conditional)).toBeNull();
     expect(extractNestedRequiredOrNull(rich('AWS::X::Y'))).toEqual({ A: ['N'] });
+  });
+});
+
+describe('the unreached nested-required capture (#8241)', () => {
+  const unreached = (typeName: string): string =>
+    JSON.stringify({
+      typeName,
+      properties: {
+        A: {
+          type: 'object',
+          oneOf: [{ properties: { S: { $ref: '#/definitions/Arm' } } }, { properties: { T: {} } }],
+        },
+      },
+      definitions: {
+        Arm: { type: 'object', properties: { M: {} }, required: ['M'] },
+        Dead: { type: 'object', properties: { Inner: { $ref: '#/definitions/Leaf' } } },
+        Leaf: { type: 'object', properties: { L: {} }, required: ['L'] },
+      },
+    });
+
+  it('captures the combinator and orphan lists of every type, a fallback region filling what us-east-1 lacks', () => {
+    const entries = new Map<string, string>();
+    for (let i = 0; i < 1500; i++) entries.set(`t${i}`, unreached(`AWS::T::N${i}`));
+    const snapshot = buildUnreachedNestedRequiredSnapshot(entries, [
+      ['us-west-2', new Map([['w', unreached('AWS::West::Only')]])],
+    ]);
+    const row = snapshot.types['AWS::T::N0']!;
+    expect(row).toEqual(extractUnreachedNestedRequiredOrNull(unreached('AWS::T::N0')));
+    expect(row!.combinator).toEqual({ 'A.S': ['M'] });
+    expect(row!.orphan).toEqual({ 'Dead.Inner': ['L'] });
+    expect(snapshot.homeRegions).toEqual({ 'AWS::West::Only': 'us-west-2' });
+  });
+
+  it('records null, never a throw, for a schema the walk refuses to model', () => {
+    const conditional = JSON.stringify({
+      typeName: 'AWS::C::D',
+      properties: { A: { type: 'object', properties: {}, dependencies: { X: { required: ['Y'] } } } },
+    });
+    expect(extractUnreachedNestedRequiredOrNull(conditional)).toBeNull();
   });
 });
 

@@ -27,7 +27,7 @@
  * it so the top-level required pre-flight covers the whole population, not
  * only the types with a schema fixture.
  *
- * The same run writes four more captures for the undeclared-property and
+ * The same run writes five more captures for the undeclared-property and
  * nested-required pre-flights (go-to-k/cdkd#8099), so they too cover the
  * whole population:
  * - `tests/fixtures/cfn-registry-top-level-properties.json`: every type's
@@ -35,6 +35,9 @@
  * - `tests/fixtures/cfn-registry-nested-required.json`: per nested path, the
  *   members its object requires (`extractNestedRequired`), `null` for a
  *   schema the walk refuses to model (a conditional `dependencies` schema);
+ * - `tests/fixtures/cfn-registry-unreached-nested-required.json`: the nested
+ *   `required` lists reached only through a combinator arm or under an
+ *   unreferenced definition (go-to-k/cdkd#8241), so each needs a verdict;
  * - `tests/fixtures/cfn-registry-closed-objects.json`: per CLOSED nested
  *   object path, the members it may carry (`extractClosedObjectMembers`, the
  *   live confirmation's own parse);
@@ -53,9 +56,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   downloadSchemaBundle,
+  extractCombinatorNestedRequired,
   extractCreateOnlyPropertyPaths,
   extractDefinitionRequired,
   extractNestedRequired,
+  extractOrphanNestedRequired,
   extractPropertyShapes,
   extractReadOnlyPropertyPaths,
   extractTopLevelProperties,
@@ -80,6 +85,10 @@ export const TOP_LEVEL_PROPERTIES_SNAPSHOT_PATH = resolve(
 export const NESTED_REQUIRED_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-nested-required.json'
+);
+export const UNREACHED_NESTED_REQUIRED_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-unreached-nested-required.json'
 );
 export const PROPERTY_SHAPES_SNAPSHOT_PATH = resolve(
   repoRoot,
@@ -258,6 +267,43 @@ export function buildNestedRequiredSnapshot(
   ]);
 }
 
+/**
+ * The nested `required` lists a schema reaches only through a combinator arm
+ * ({@link extractCombinatorNestedRequired}) or under a definition no property
+ * reaches ({@link extractOrphanNestedRequired}), or `null` when the walk
+ * refuses to model the schema, as {@link extractNestedRequiredOrNull}
+ * (go-to-k/cdkd#7953, #8241).
+ */
+export function extractUnreachedNestedRequiredOrNull(schemaJson: string): {
+  combinator: Record<string, string[]>;
+  orphan: Record<string, string[]>;
+} | null {
+  try {
+    return {
+      combinator: extractCombinatorNestedRequired(schemaJson),
+      orphan: extractOrphanNestedRequired(schemaJson),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The combinator / orphan nested `required` twin of {@link buildSnapshot} (go-to-k/cdkd#8241). */
+export function buildUnreachedNestedRequiredSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<ReturnType<typeof extractUnreachedNestedRequiredOrNull>> {
+  return buildCapture(entries, fallbacks, extractUnreachedNestedRequiredOrNull, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with the nested \`required\` lists its schema`,
+    'reaches only through a oneOf / anyOf arm or an allOf member (combinator) or under a definition',
+    'no property reaches (orphan, keyed <Definition>.<path>); null where the walk refuses a',
+    'conditional schema. Every row needs a verdict or a line in',
+    'scripts/preflight-unmeasured-baseline.txt (preflight-verdict-population-8241.test.ts,',
+    'go-to-k/cdkd#8241). Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
 /** The closed nested object twin of {@link buildSnapshot} (go-to-k/cdkd#8099). */
 export function buildClosedObjectsSnapshot(
   entries: ReadonlyMap<string, string>,
@@ -359,6 +405,7 @@ async function main(): Promise<void> {
     [TOP_LEVEL_REQUIRED_SNAPSHOT_PATH, required],
     [TOP_LEVEL_PROPERTIES_SNAPSHOT_PATH, buildTopLevelPropertiesSnapshot(entries, fallbacks)],
     [NESTED_REQUIRED_SNAPSHOT_PATH, buildNestedRequiredSnapshot(entries, fallbacks)],
+    [UNREACHED_NESTED_REQUIRED_SNAPSHOT_PATH, buildUnreachedNestedRequiredSnapshot(entries, fallbacks)],
     [CLOSED_OBJECTS_SNAPSHOT_PATH, buildClosedObjectsSnapshot(entries, fallbacks)],
     [PROPERTY_SHAPES_SNAPSHOT_PATH, buildPropertyShapesSnapshot(entries, fallbacks)],
     [TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH, buildTopLevelDefaultsSnapshot(entries, fallbacks)],
@@ -370,7 +417,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, read-only, top-level required and properties, nested required, closed-object, property-shape and top-level default captures)\n`
+      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape and top-level default captures)\n`
   );
 }
 

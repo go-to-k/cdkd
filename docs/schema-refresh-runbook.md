@@ -399,6 +399,7 @@ measurement is re-run:
 | `cfn-registry-top-level-required.json` | `scripts/measure-top-level-required.ts` | `vp run gen:all-matrices` | `top-level-required-population` |
 | `cfn-registry-top-level-properties.json`, `cfn-registry-nested-required.json`, `cfn-registry-closed-objects.json` | `scripts/measure-undeclared-and-nested-required.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
 | `cfn-registry-property-shapes.json` | `scripts/measure-property-shape.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
+| `cfn-registry-unreached-nested-required.json`, or any measure script above recording `unrecognized` | no script for a combinator / orphan path: measure it with a change set and list it in `src/provisioning/nested-required.ts`; a region-only type: re-run its measure script in its `homeRegions` region | `vp run gen:all-matrices` | `preflight-verdict-population-8241` (never add a line to its baseline) |
 | `cfn-registry-optional-names.json` | no script: decide each new row, and create it once un-named | — | `cc-handler-name-first-letter-8086`, `cc-handler-un-named-create-8071` |
 
 Each measure script needs AWS credentials and runs against us-east-1:
