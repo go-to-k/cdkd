@@ -71,6 +71,8 @@ INTEGRATION="cdkd-integ-logs-int-${RUN_ID}"
 export CDKD_TEST_INTEGRATION_NAME="${INTEGRATION}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK="$(mktemp -d)"
+# The record (GetIntegration details) of the integration that exists now, if any.
+CURRENT_RECORD=""
 
 # Reads the integration's details into <file>; fails when it does not exist.
 read_details() { # usage: read_details <file>
@@ -150,7 +152,22 @@ cleanup() {
   # This run's integration (its name is this run's own): read what it names
   # BEFORE anything deletes it -- the delete erases the link to its
   # collection, policies and data source.
-  read_details "${WORK}/cleanup.json" 2>/dev/null || rm -f "${WORK}/cleanup.json"
+  # Retried: a throttle must not read as "gone". Without the details (or a
+  # record of the current integration, or proof it does not exist) nothing
+  # below may delete it, or the collection's id is lost with it.
+  integ="unknown"
+  for _ in 1 2 3 4 5; do
+    if out="$(aws logs get-integration --integration-name "${INTEGRATION}" --region "${REGION}" --output json 2>&1)"; then
+      printf '%s\n' "${out}" >"${WORK}/cleanup.json"; integ="read"; break
+    fi
+    case "${out}" in
+      *ResourceNotFoundException*) integ="absent"; break ;;
+    esac
+    sleep 5
+  done
+  if [ "${integ}" = unknown ] && [ -n "${CURRENT_RECORD:-}" ] && [ -s "${CURRENT_RECORD}" ]; then
+    integ="recorded"
+  fi
   # The role this run's state recorded, read before the state goes.
   if [ ! -s "${WORK}/role" ] && [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - 2>/dev/null \
@@ -159,14 +176,25 @@ cleanup() {
   # This run's own state prefix only. A failed destroy keeps the state and
   # its lock, so the record of what is left survives.
   destroyed=false
-  if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] \
+  if [ "${integ}" = unknown ]; then
+    echo "    WARN: could not read integration ${INTEGRATION} (${out:-no answer}); left it and this run's state in place." >&2
+    echo "    WARN: by hand: aws logs get-integration --integration-name ${INTEGRATION} --region ${REGION}, delete each collection/policy/data source it names, then delete the integration and s3://${STATE_BUCKET:-<unset>}/${STATE_PREFIX}/" >&2
+  elif [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] \
     && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1; then
     destroyed=true
-  elif [ -n "${STATE_BUCKET:-}" ] && ! aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" >/dev/null 2>&1; then
-    destroyed=true # no state to destroy (the run's own destroy already removed it)
+  elif [ -n "${STATE_BUCKET:-}" ]; then
+    # No state to destroy only on a CONFIRMED 404; a throttle or timeout keeps it.
+    if head="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1)"; then
+      :
+    elif grep -qE '\(404\)|Not Found' <<<"${head}"; then
+      destroyed=true # the run's own destroy already removed it
+    else
+      echo "    WARN: could not confirm the state is gone (${head}); keeping it" >&2
+    fi
   fi
-  aws logs delete-integration --integration-name "${INTEGRATION}" --force --region "${REGION}" >/dev/null 2>&1
+  [ "${integ}" != unknown ] \
+    && aws logs delete-integration --integration-name "${INTEGRATION}" --force --region "${REGION}" >/dev/null 2>&1
   for f in "${WORK}/cleanup.json" "${WORK}"/phase*.json; do [ -s "${f}" ] && sweep_survivors "${f}"; done
   role="$(cat "${WORK}/role" 2>/dev/null)"
   case "${role}" in
@@ -280,6 +308,7 @@ env -u CDKD_TEST_REMOVE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "$
 wait_active
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.DataSourceRole4B8362A3.physicalId // empty' >"${WORK}/role"
 read_details "${WORK}/phase1.json"
+CURRENT_RECORD="${WORK}/phase1.json"
 [ -n "$(collection_id "${WORK}/phase1.json")" ] || { cat "${WORK}/phase1.json"; echo "FAIL: premise: GetIntegration names no collection" >&2; exit 1; }
 echo "    OK: ACTIVE, collection $(collection_id "${WORK}/phase1.json")"
 
@@ -296,10 +325,12 @@ grep -qF "delete-application" "${WORK}/phase2.log" \
 echo "    OK: the removal deploy named each survivor; its printed commands deleted them"
 
 echo "==> Phase 3: deploy the integration again"
+CURRENT_RECORD="" # a new integration: phase 1's record no longer describes it
 env -u CDKD_TEST_REMOVE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --require-approval never
 wait_active
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.DataSourceRole4B8362A3.physicalId // empty' >"${WORK}/role"
 read_details "${WORK}/phase3.json"
+CURRENT_RECORD="${WORK}/phase3.json"
 echo "    OK: ACTIVE, collection $(collection_id "${WORK}/phase3.json")"
 
 echo "==> Phase 4: destroy"
