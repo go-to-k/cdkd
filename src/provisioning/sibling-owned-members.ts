@@ -596,9 +596,9 @@ export function tableMembersSiblingsStoppedWriting(
  * `bag` without the {@link tableMembersSiblingsStoppedWriting} members the
  * resource's own `properties` do not declare. A whole-key LIST is left EMPTY
  * (`[]`), what the parent reads once its writer is gone; any other whole key
- * takes its row's `unwrittenValue` (a hosted zone's `{}`) or, with none (an
- * EIP's `InstanceId`), leaves the bag, as a read of an unassociated address
- * omits it. Returned by identity when nothing changes.
+ * reads `{}` when its row says so (`unwrittenIsEmptyObject`, a hosted zone's
+ * query logging config) or else (an EIP's `InstanceId`) leaves the bag, as a
+ * read of an unassociated address omits it. Returned by identity when nothing changes.
  */
 export function withoutStoppedTableMembers(
   bag: Record<string, unknown>,
@@ -621,7 +621,7 @@ export function withoutStoppedTableMembers(
     out = setAt(
       out,
       path,
-      Array.isArray(value) ? [] : row.unwrittenValue ? { ...row.unwrittenValue } : REMOVE
+      Array.isArray(value) ? [] : row.unwrittenIsEmptyObject === true ? {} : REMOVE
     );
   }
   return out;

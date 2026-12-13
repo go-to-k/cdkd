@@ -30,10 +30,11 @@ export interface SiblingOwnedRow {
    */
   emptyMeansAbsent?: boolean;
   /**
-   * For a whole-key row: what the parent's read returns once no sibling writes
-   * the key (a hosted zone's `{}`). Absent: a list reads `[]`, a scalar leaves the bag.
+   * A whole-key row whose parent reads the key as `{}` once no sibling writes
+   * it (a hosted zone's query logging config). Absent: a list reads `[]`, any
+   * other value leaves the bag.
    */
-  unwrittenValue?: Record<string, never>;
+  unwrittenIsEmptyObject?: boolean;
   /**
    * A list element's NAME, for a row whose identity carries more than it
    * (an inline policy's document). A baseline member whose name a sibling
@@ -378,7 +379,7 @@ export const SIBLING_OWNED_ROWS: readonly SiblingOwnedRow[] = [
     parent: 'AWS::Route53::HostedZone',
     key: 'QueryLoggingConfig',
     writes: queryLoggingConfigWrites,
-    unwrittenValue: {},
+    unwrittenIsEmptyObject: true,
   },
   // go-to-k/cdkd#8241: Cloud Control reads every archive rule of the analyzer
   // (its physical id is the ARN) into `ArchiveRules`.
