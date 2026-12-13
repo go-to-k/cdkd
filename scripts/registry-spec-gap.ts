@@ -108,12 +108,25 @@ export const SPEC_ONLY: Readonly<Record<string, string>> = {
   'member AWS::WAFv2::LoggingConfiguration RedactedFields.JsonBody': REMOVED,
 };
 
-/** The type definitions a property type reaches: a reference, through arrays and unions. */
-function definitionIds(type: SpecPropertyType | undefined): string[] {
+type Members = Readonly<Record<string, { readonly type: SpecPropertyType }>>;
+const STRING: SpecPropertyType = { type: 'string' };
+/** A `tag`: the `{Key, Value}` object CloudFormation's `Tags` lists carry. */
+const TAG_MEMBERS: Members = { Key: { type: STRING }, Value: { type: STRING } };
+/** The member a map's entries share, under any key (no CloudFormation name holds a space). */
+const ANY_KEY = ' any key';
+
+/** The member sets a property type reaches: a reference or a tag, through arrays, maps and unions. */
+function memberSets(spec: SpecView, type: SpecPropertyType | undefined): Members[] {
   if (type === undefined) return [];
-  if (type.type === 'ref' && type.reference) return [type.reference.$ref];
-  if (type.type === 'array') return definitionIds(type.element);
-  if (type.type === 'union') return (type.types ?? []).flatMap(definitionIds);
+  if (type.type === 'ref' && type.reference) {
+    const definition = spec.typeDefinition(type.reference.$ref);
+    return definition === undefined ? [] : [definition.properties];
+  }
+  if (type.type === 'tag') return [TAG_MEMBERS];
+  if (type.type === 'array') return memberSets(spec, type.element);
+  // A map's keys are free: the next path segment is any key, its value the element.
+  if (type.type === 'map' && type.element) return [{ [ANY_KEY]: { type: type.element } }];
+  if (type.type === 'union') return (type.types ?? []).flatMap((t) => memberSets(spec, t));
   return [];
 }
 
@@ -122,12 +135,22 @@ export interface Gaps {
   readonly forward: readonly string[];
   /** Registry types the spec lacks. */
   readonly reverse: readonly string[];
+  /** Closed-object paths compared with the spec, and those the spec walk cannot follow. */
+  readonly walked: number;
+  readonly unwalked: number;
 }
 
-/** Every spec entry the captures lack, and every captured type the spec lacks. */
+/**
+ * Every spec entry the captures lack, and every captured type the spec lacks.
+ * Nested members are compared under the paths the closed-object capture
+ * lists: closedness is the registry's alone, so a closed path the capture
+ * drops entirely is outside this check.
+ */
 export function computeGaps(spec: SpecView, captures: Captures): Gaps {
   const forward: string[] = [];
   const specTypes = new Set<string>();
+  let walked = 0;
+  let unwalked = 0;
   for (const resource of spec.resources) {
     const type = resource.cloudFormationType;
     specTypes.add(type);
@@ -141,28 +164,34 @@ export function computeGaps(spec: SpecView, captures: Captures): Gaps {
       if (!names.has(property)) forward.push(`property ${type} ${property}`);
     }
     for (const [path, members] of Object.entries(captures.closedObjects[type] ?? {})) {
-      let level: Array<Readonly<Record<string, { readonly type: SpecPropertyType }>>> = [resource.properties];
+      let level: Members[] = [resource.properties];
       for (const segment of path.split('.')) {
         level = level.flatMap((properties) =>
-          definitionIds(Object.hasOwn(properties, segment) ? properties[segment]!.type : undefined)
-            .map((id) => spec.typeDefinition(id)?.properties)
-            .filter((p): p is NonNullable<typeof p> => p !== undefined)
+          memberSets(
+            spec,
+            Object.hasOwn(properties, segment)
+              ? properties[segment]!.type
+              : Object.hasOwn(properties, ANY_KEY)
+                ? properties[ANY_KEY]!.type
+                : undefined
+          )
         );
       }
+      if (level.length === 0) {
+        unwalked++;
+        continue;
+      }
+      walked++;
       const known = new Set(members);
-      const seen = new Set<string>();
       for (const properties of level) {
         for (const member of Object.keys(properties)) {
-          if (!known.has(member) && !seen.has(member)) {
-            seen.add(member);
-            forward.push(`member ${type} ${path}.${member}`);
-          }
+          if (member !== ANY_KEY && !known.has(member)) forward.push(`member ${type} ${path}.${member}`);
         }
       }
     }
   }
   const reverse = Object.keys(captures.topLevelProperties).filter((type) => !specTypes.has(type));
-  return { forward: [...new Set(forward)].sort(), reverse: reverse.sort() };
+  return { forward: [...new Set(forward)].sort(), reverse: reverse.sort(), walked, unwalked };
 }
 
 export interface Baseline {
@@ -175,9 +204,9 @@ const HEADER = [
   '# Spec entries the registry captures lack for a reason a later schema refresh clears',
   '# (a capture older than the bundle, a us-east-1 schema behind the regions the spec',
   '# read). `vp run gen:registry-spec-gap` drops a cleared line and lowers the ceiling.',
-  '# A line is added by hand only for such an entry, raising BASELINE_CAP in',
-  '# registry-spec-completeness-8241.test.ts in a reviewed PR; any other gap is fixed at',
-  '# its cause or given a SPEC_ONLY reason.',
+  '# The prune never raises the ceiling. A line is added by hand only for such an entry,',
+  '# raising the ceiling in a reviewed PR; any other gap is fixed at its cause or given',
+  '# a SPEC_ONLY reason.',
 ];
 
 export function parseBaseline(text: string): Baseline {
@@ -190,8 +219,8 @@ export function parseBaseline(text: string): Baseline {
   return { ceiling: Number(match[1]), lines };
 }
 
-export function serializeBaseline(lines: readonly string[]): string {
-  return [...HEADER, `# Ceiling: ${lines.length}`, ...[...lines].sort(), ''].join('\n');
+export function serializeBaseline(lines: readonly string[], ceiling = lines.length): string {
+  return [...HEADER, `# Ceiling: ${ceiling}`, ...[...lines].sort(), ''].join('\n');
 }
 
 /** Each way the gaps disagree with the reasons and the baseline. Empty means clean. */
@@ -203,7 +232,7 @@ export function problems(gaps: Gaps, baseline: Baseline): string[] {
     const type = entry.split(' ')[1]!;
     if (isTransformType(type) || Object.hasOwn(SPEC_ONLY, entry) || listed.has(entry)) continue;
     out.push(
-      `${entry}: in @aws-cdk/aws-service-spec, absent from the registry captures — find why: fix a refresh script dropping it or a region missing from FALLBACK_REGIONS at that cause, give an entry no regional bundle carries a SPEC_ONLY reason in scripts/registry-spec-gap.ts, and list one a later refresh clears in scripts/registry-spec-gap-baseline.txt (raising BASELINE_CAP in a reviewed PR)`
+      `${entry}: in @aws-cdk/aws-service-spec, absent from the registry captures — find why: fix a refresh script dropping it or a region missing from FALLBACK_REGIONS at that cause, give an entry no regional bundle carries a SPEC_ONLY reason in scripts/registry-spec-gap.ts, and list one a later refresh clears in scripts/registry-spec-gap-baseline.txt (raising its ceiling line in a reviewed PR)`
     );
   }
   for (const entry of Object.keys(SPEC_ONLY)) {
@@ -222,6 +251,18 @@ export function problems(gaps: Gaps, baseline: Baseline): string[] {
     );
   }
   return out;
+}
+
+/**
+ * The baseline after a refresh: the lines still a gap, never a new one, and a
+ * ceiling that never rises, so a hand-added line beyond it stays a problem.
+ */
+export function pruneBaseline(baseline: Baseline, gaps: Gaps): Baseline {
+  const forward = new Set(gaps.forward);
+  const lines = [
+    ...new Set(baseline.lines.filter((line) => forward.has(line) && !Object.hasOwn(SPEC_ONLY, line))),
+  ];
+  return { lines, ceiling: Math.min(baseline.ceiling, lines.length) };
 }
 
 export function loadSpecView(): SpecView {
@@ -249,12 +290,10 @@ function main(): void {
   const gaps = computeGaps(loadSpecView(), loadCaptures());
   const baseline = parseBaseline(readFileSync(BASELINE_FILE, 'utf8'));
   if (!process.argv.includes('--check')) {
-    // Prune only: keep the lines still a gap, never add one.
-    const forward = new Set(gaps.forward);
-    const kept = baseline.lines.filter((line) => forward.has(line) && !Object.hasOwn(SPEC_ONLY, line));
-    writeFileSync(BASELINE_FILE, serializeBaseline([...new Set(kept)]));
+    const kept = pruneBaseline(baseline, gaps);
+    writeFileSync(BASELINE_FILE, serializeBaseline(kept.lines, kept.ceiling));
     process.stderr.write(
-      `registry-spec-gap: kept ${kept.length} of ${baseline.lines.length} baseline lines\n`
+      `registry-spec-gap: kept ${kept.lines.length} of ${baseline.lines.length} baseline lines\n`
     );
   }
   const found = problems(gaps, parseBaseline(readFileSync(BASELINE_FILE, 'utf8')));

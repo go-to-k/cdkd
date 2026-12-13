@@ -2,9 +2,9 @@
 # Spec entries the registry captures lack for a reason a later schema refresh clears
 # (a capture older than the bundle, a us-east-1 schema behind the regions the spec
 # read). `vp run gen:registry-spec-gap` drops a cleared line and lowers the ceiling.
-# A line is added by hand only for such an entry, raising BASELINE_CAP in
-# registry-spec-completeness-8241.test.ts in a reviewed PR; any other gap is fixed at
-# its cause or given a SPEC_ONLY reason.
+# The prune never raises the ceiling. A line is added by hand only for such an entry,
+# raising the ceiling in a reviewed PR; any other gap is fixed at its cause or given
+# a SPEC_ONLY reason.
 # Ceiling: 8
 member AWS::APIPortal::Product ApiSelectionConfiguration.RuleFilters
 member AWS::SageMaker::Space SpaceSettings.CodeEditorAppSettings.DefaultResourceSpec.TrainingPlanArn

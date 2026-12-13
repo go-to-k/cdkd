@@ -1078,7 +1078,7 @@ export const CHECK_GUIDANCE = {
     'that cause; an entry every regional bundle dropped gets a `SPEC_ONLY` reason in',
     '`scripts/registry-spec-gap.ts`. A line of `scripts/registry-spec-gap-baseline.txt`',
     'is only for an entry a later refresh clears (the us-east-1 schema behind other',
-    'regions), raising `BASELINE_CAP` in a reviewed PR.',
+    'regions), raising its `# Ceiling:` line in a reviewed PR.',
   ],
 };
 

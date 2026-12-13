@@ -17,6 +17,7 @@ import {
   loadSpecView,
   parseBaseline,
   problems,
+  pruneBaseline,
   serializeBaseline,
   SPEC_ONLY,
   type Captures,
@@ -29,12 +30,11 @@ import { FALLBACK_REGIONS as UNORDERED_REGIONS } from '../../../scripts/refresh-
 import { FALLBACK_REGIONS as SCALAR_REGIONS } from '../../../scripts/refresh-registry-scalar-types.ts';
 
 /**
- * The most lines the baseline may hold. `gen:registry-spec-gap` lowers the
- * file's own ceiling as lines clear, and `problems` holds the line count EQUAL
- * to that ceiling, so this cap only bounds the file's ceiling: raising it is
- * a reviewed edit here. Lower it when the baseline shrinks.
+ * Fewer closed-object paths compared than this means the spec walk broke on
+ * part of the population (a spec bump reshaping its type references) while
+ * every path it still follows stays green.
  */
-const BASELINE_CAP = 8;
+const MIN_WALKED_PATHS = 31000;
 
 describe('the committed registry captures against the pinned spec', () => {
   const gaps = computeGaps(loadSpecView(), loadCaptures());
@@ -45,9 +45,13 @@ describe('the committed registry captures against the pinned spec', () => {
     expect(problems(gaps, baseline)).toEqual([]);
   });
 
-  it('keep the baseline at or below its reviewed cap', () => {
-    expect(baseline.ceiling).toBeLessThanOrEqual(BASELINE_CAP);
+  it('hold the baseline to exactly its ceiling', () => {
     expect(baseline.lines).toHaveLength(baseline.ceiling);
+  });
+
+  it('compare the closed-object paths, not a shrinking part of them', () => {
+    expect(gaps.walked).toBeGreaterThanOrEqual(MIN_WALKED_PATHS);
+    expect(gaps.unwalked).toBeLessThan(gaps.walked / 20);
   });
 
   it('keep the baseline in its generated form, so a prune of a clean tree writes nothing', () => {
@@ -85,10 +89,24 @@ describe('the registry captures agree with one another', () => {
     for (const capture of others) {
       const data = read(capture.path);
       for (const type of Object.keys(data.types)) expect(known.has(type), `${capture.path}: ${type}`).toBe(true);
-      for (const [type, region] of Object.entries(data.homeRegions ?? {})) {
-        expect(anchor.homeRegions?.[type], `${capture.path}: ${type}`).toBe(region);
+      // A capture recording home regions records every listed type's, the
+      // anchor's; one without them reads the same list (the identity check below).
+      if (data.homeRegions === undefined) continue;
+      for (const type of new Set([...Object.keys(data.types), ...Object.keys(data.homeRegions)])) {
+        expect(data.homeRegions[type], `${capture.path}: ${type}`).toBe(anchor.homeRegions?.[type]);
       }
     }
+  });
+
+  it('the schema refresh prunes the baseline after regenerating, before the suite holds it', () => {
+    const workflow = readFileSync(join(process.cwd(), '.github/workflows/cfn-schema-refresh.yml'), 'utf8');
+    const matrices = workflow.indexOf('vp run gen:all-matrices\n');
+    const prune = workflow.indexOf('vp run gen:registry-spec-gap\n');
+    const suite = workflow.indexOf('registry-spec-completeness-8241\n');
+    expect(matrices).toBeGreaterThan(-1);
+    expect(prune).toBeGreaterThan(matrices);
+    expect(suite).toBeGreaterThan(prune);
+    expect(workflow).toMatch(/git add[^\n]*\n(?:\s+\S+ \\\n)*\s+scripts\/registry-spec-gap-baseline\.txt \\/);
   });
 
   it('every refresh script reads the one fallback region list', () => {
@@ -109,6 +127,8 @@ describe('computeGaps / problems', () => {
           Extra: { type: { type: 'string' } },
           Rules: { type: { type: 'array', element: ref('rule') } },
           Either: { type: { type: 'union', types: [{ type: 'string' }, ref('either')] } },
+          Tags: { type: { type: 'array', element: { type: 'tag' } } },
+          Policy: { type: { type: 'map', element: ref('rule') } },
         },
       },
       { cloudFormationType: 'AWS::A::Gone', properties: {} },
@@ -124,22 +144,44 @@ describe('computeGaps / problems', () => {
   };
   const captures: Captures = {
     topLevelProperties: {
-      'AWS::A::Kept': [['Name'], ['Rules'], ['Either'], ['Arn']],
+      'AWS::A::Kept': [['Name'], ['Rules'], ['Either'], ['Tags'], ['Policy'], ['Arn']],
       'AWS::A::RegistryOnly': [['Name']],
     },
-    closedObjects: { 'AWS::A::Kept': { Rules: ['Kind'], Either: [], Unwalkable: ['X'] } },
+    closedObjects: {
+      'AWS::A::Kept': {
+        Rules: ['Kind'],
+        Either: [],
+        Tags: ['Key'],
+        Policy: ['AZ'],
+        'Policy.AZ': ['Kind', 'New'],
+        Unwalkable: ['X'],
+      },
+    },
   };
   const gaps = computeGaps(spec, captures);
 
-  it('names a missing type, property and member (through an array and a union), and the reverse', () => {
+  it('names a missing type, property and member (through an array, a union, a tag and a map), and the reverse', () => {
     expect(gaps.forward).toEqual([
       'member AWS::A::Kept Either.Arm',
       'member AWS::A::Kept Rules.New',
+      'member AWS::A::Kept Tags.Value',
       'property AWS::A::Kept Extra',
       'type AWS::A::Gone',
       'type AWS::Serverless::Function',
     ]);
     expect(gaps.reverse).toEqual(['AWS::A::RegistryOnly']);
+    // `Policy` lists map keys (no spec member to compare); `Policy.AZ` walks the map element.
+    expect(gaps.walked).toBe(5);
+    expect(gaps.unwalked).toBe(1);
+  });
+
+  it('prunes cleared lines and never raises the ceiling over a hand-added line', () => {
+    const pruned = pruneBaseline(
+      { ceiling: 1, lines: ['type AWS::A::Gone', 'type AWS::A::Cleared', 'property AWS::A::Kept Extra'] },
+      gaps
+    );
+    expect(pruned).toEqual({ ceiling: 1, lines: ['type AWS::A::Gone', 'property AWS::A::Kept Extra'] });
+    expect(problems(gaps, pruned).some((p) => p.includes('Ceiling: 1'))).toBe(true);
   });
 
   it('fails an unclassified gap, passes a SAM type, and fails a stale line or ceiling', () => {
