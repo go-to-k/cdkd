@@ -54,15 +54,35 @@ gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 10
 
 Then use the area hint, else 3-5 common-but-untested patterns, from any
 resource type. Without an area hint, each run differs from the previous one in
-resource families AND in the operation it leans on. The common operations are
-deploy (create and update), destroy, `diff` and `drift` (especially
-`drift --revert`), and they come first. They are not the limit: any cdkd
-command or flag counts (list them from `node dist/cli.js --help` and each
-command's `--help`, not from memory), and when recent hunts already leaned on
-the common ones, pick one they have not used. Update and destroy are still
-tested every run (principle 2). Among common patterns (principle 1), prefer
-the fragile paths: replacement, rollback, cross-resource references, custom
-resources, delete ordering.
+resource families AND in the operations its scenarios lean on. The common
+operations are deploy (create and update), destroy, `diff` and `drift`
+(especially `drift --revert`), and they come first. They are not the limit:
+any cdkd command or flag counts (list them from `node dist/cli.js --help` and
+each command's `--help`, not from memory), and when recent hunts already
+leaned on the common ones, pick one they have not used. Update and destroy are
+still tested every run (principle 2). Among common patterns (principle 1),
+prefer the fragile paths: replacement, rollback, cross-resource references,
+custom resources, delete ordering.
+
+**A pattern is a user scenario, not one command over some resources.** It is a
+set of resources plus a sequence of two or more cdkd operations a user would
+run in a row, besides the deploy that creates them and the destroy that
+removes them, where each step acts on the state the previous one left, with
+the failures and out-of-band changes real use brings. Two shapes, as examples
+only: an update deploy under `--no-rollback` that fails partway, then
+`cdkd rollback`; a resource orphaned, then imported back. Before scaffolding,
+write each pattern's plan: the steps, and after each one what AWS and the
+state should hold and what the command itself should print or exit with (a
+`diff` line, a refusal). A plan that reads as one command over several
+resources is too thin; extend its sequence.
+
+**Start each pattern from a hypothesis of where a bug may be**, not from a
+resource. Two sources that have paid off, among others:
+- A recent fix that covered one path, type or flag: try the other paths that
+  reach the same mechanism
+  (`gh pr list --state merged --search "fix in:title" --limit 50`).
+- A promise a `docs/` page makes about a command's behavior: design a scenario
+  that would break it, and check the promise at each step.
 
 ### 2. Scaffold a throwaway app
 
@@ -89,6 +109,15 @@ stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
 `node dist/cli.js deploy <Stack> -a <path-to-cdk.out> --state-bucket <bucket>`,
 each to its own log. Where cheap, add a **functional** check (put an S3
 object, confirm the notification fired): a clean summary proves nothing.
+Then run each pattern's planned steps in order, and after each one check AWS,
+the state (`cdkd state show`) and the command's own output and exit code
+against the plan. A step that changes the template uses an app variant
+synthesized up front to its own directory
+(`npx cdk synth -q -o cdk.out.<step>`, then `-a` that directory): never
+re-synth while deploys run (principle 4). Judge each difference against the
+docs' promises and CloudFormation's behavior before calling it a finding: what
+CloudFormation does the same way is not one; what breaks a documented promise
+is. §4's update and §5's destroy come on top of these steps.
 
 **Secrets, where the pattern takes one.** When a resource takes a secret in
 real use (a database or user password, an API key or token, a connection's
@@ -132,7 +161,8 @@ nothing leaked, then clear the sentinel:
 ```bash
 # state-side: no state.json for this run (deployments/*.jsonl legitimately survives)
 aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
-# resource-side: sweep by the CdkdBughunt${RUN} naming (Lambdas, tables,
+# resource-side: sweep by the CdkdBughunt${RUN} naming, including anything a
+# scenario orphaned and never imported back (Lambdas, tables,
 # buckets, roles, log groups, SSM params), and by resource family for any
 # create that failed: a handler-named remnant carries no prefix (#8063)
 .claude/skills/hunt-bugs/bughunt-track.sh verify   # asserts each tracked stack's state.json is gone
@@ -156,8 +186,9 @@ Filing shapes and the mint-vs-fold decision are in
 [../work-issues/references/filing.md](../work-issues/references/filing.md).
 
 When you then WORK an issue — this hunt's own or one already filed — **run
-`/work-issues` and follow it** (its §0 screens untrusted comments; its §4
-claims the issue BEFORE the first edit). Then fix:
+the work-issues skill and follow it** (`/work-issues` or `$work-issues`; its
+§0 screens untrusted comments, its §4 claims the issue BEFORE the first edit,
+and its `implement.md` §5-b closes the class, not the instance). Then fix:
 
 1. **Root-cause it** in `src/` (replacement-rules, the provider's
    create/update/delete, the diff calculator, the DAG, the intrinsic resolver).
