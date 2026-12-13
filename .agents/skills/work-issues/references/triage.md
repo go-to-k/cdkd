@@ -134,8 +134,8 @@ consumes cdkd's output too, from `node_modules` (#5871). An integ-FAIL
 issue's premise starts at its fixture's ledger rows (`git log -p --
 docs/_generated/integ-last-run.tsv`): a `flow`, bucket or `note` unlike every
 PASS's, or a last PASS older than an intended `src/**` change to what it
-asserts, puts the fix in the FIXTURE — 6 of sweep #7208's 7 (#7305, #7308,
-#7309, #7304, #7307), three of whose body premises were wrong. Grep the
+asserts, puts the fix in the FIXTURE (#7208: #7305, #7308,
+#7309, #7304, #7307). Grep the
 asserted SYMBOL, not the body's paths or line numbers; a `src/local/` hit
 headed `Shim:` puts the fix in go-to-k/cdk-local, which the claim names, and a
 cdkd bump PR closes the issue (#6717); a body PROPOSING a mechanism has no symbol, so resolve its EFFECT — what on
@@ -145,9 +145,9 @@ cdkd bump PR closes the issue (#6717); a body PROPOSING a mechanism has no symbo
 update, or a backfill wiring a shape (#5204), has a CFn premise:
 `aws cloudformation describe-type --type RESOURCE --type-name <T> --query
 Schema` (`required`, `createOnlyProperties`), else a throwaway change set
-(never `update-stack`: it skips EarlyValidation, #8040 batch 3; set `SkipFinalBackup` / `FinalBackup: false` where the type allows; delete its
+(`cdk deploy`'s path, never `update-stack`, #8040; set `SkipFinalBackup` / `FinalBackup: false` where the type allows; delete its
 stack, then its leftovers — FSx final backups carry no tags: sweep them by
-the persisted fs id, #5206; a cross-region RDS
+the persisted fs id before reporting zero, #5206; a cross-region RDS
 backup replication survives `DeleteAutomatedBackups: true`, so list
 `describe-db-instance-automated-backups` in the DESTINATION region, #7538),
 BEFORE design (#3769): measure a removal ALONE — ONE property at a time, in the

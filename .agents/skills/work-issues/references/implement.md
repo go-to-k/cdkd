@@ -101,8 +101,8 @@ Fix in the lane's tree, matching the existing pattern (mechanics: AGENTS.md). Ma
 integ-found regression is bisected on that test (`git bisect run`), not on
 AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
-lines gets a sibling module BEFORE you grow it (#6255); a lane queued behind a
-peer's split builds its module and tests meanwhile (#8175 behind #8204).
+lines gets a sibling module BEFORE you grow it (#6255); a lane whose claim waits on a
+peer's split builds its module and tests meanwhile (#8175).
 
 **Classify the bug before closing the design.** A value or shape mismatch
 gets the unit test alone. A BEHAVIORAL one — ordering, timing, a crash or
@@ -140,7 +140,7 @@ one-member refusal is a PER-PROPERTY verdict only when no sibling can lift
 it: name the CFn message's sibling, re-measure the COMBINED removal, and
 record it conditioned (`onlyWhileDeclared` / `onlyWhileUndeclared`) or, when
 a sibling's VALUE decides, leave the row unrecorded — refusing per property
-refuses what CFn accepts (batch 1: 19 such rows across 5 lanes). A lifted
+refuses what CFn accepts. A lifted
 refusal gets an integ arm on the newly allowed shape: #8053's found #8055.
 Record a refusal only from a cdkd log with AWS's error (a dropped required
 member fails `CfnInclude`'s synth — deploy a pre-synthesized assembly via
@@ -150,7 +150,7 @@ before EVERY deploy, else use the pre-synthesized assembly. Any L1 drops nested
 members it does not model, stale (#7883) or current (false DIVERGE, batch 10).
 `MAX_NESTED_UNMEASURED` is an exact count every row change moves: merge the
 batch ledger PR FIRST; a fix lane records its own row after that merge and
-rebases to the actual count (batches 5, 7, 8 re-conflicted every PR). A brief
+rebases to the actual count. A brief
 inserting `cfn-verdict:` markers puts each at the END of a comment block (else
 they split a JSDoc from its declaration, mid-sentence, #8006).
 
@@ -214,10 +214,11 @@ never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
 the empty `verify.md` §8-c grep ruling one out, and its §5-c class, a
 BEHAVIORAL one with its `specs/tla/` config pair (#7624). **Name the parent's `SendMessage` address, `main`**, and say a
 mid-task report ends NOTHING: the lane goes on unless the parent SAYS stop.
-Never wait on quiet lanes: send "REPORT ONLY" to any
+Never wait on quiet lanes: list the agents; send "REPORT ONLY" to any
 `completed`, or running with a frozen tool count and its PR green (#5593); ask
 any lane silent past 30 min what is pending plus an ETA, saying "reply, then
-continue — this is not a handback" (#6282), and relay it to the user. Check the PR and tree before believing a completion;
+continue — this is not a handback" (#6282), and relay it to the user
+unasked. Check the PR and tree before believing a completion;
 a table's counts and verdicts come from its ROWS, not its headline
 (#6628); a
 completion still waiting on a reply you already sent crossed it: resend the
@@ -234,7 +235,7 @@ A subagent's Bash bypasses the PreToolUse hooks.
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
   Remote `rx --vitest` runs the FULL suite (capped) whatever files follow:
   named files go `rx -- vp test run <files>` (#6928), as must any run over 20
-  files (#8176's lane ran 84 locally). **ONE rx per lane at a
+  files (#8176). **ONE rx per lane at a
   time**: stop the previous sha's run before starting the next; never pass
   `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
@@ -252,20 +253,20 @@ A subagent's Bash bypasses the PreToolUse hooks.
 - **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**:
   none of its cases is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
-  with a log redirect and wake on ITS exit, never a per-line watcher (`tail -F`, a line-emitting `Monitor`).
+  via `run_in_background` with a log redirect and wake on ITS exit, never a per-line watcher (`tail -F`, a line-emitting `Monitor`).
   A turn ended with nothing in the background is final, so a lane's last
   message is its push or a blocker, never "waiting", and leaves nothing
   there, CI watchers included: the parent's integ takes that tree (#5114).
 - **Every ad hoc `aws` call, probes included, carries
   `AWS_CLI_AUTO_PROMPT=off AWS_PAGER=`**: the profile's auto-prompt hangs on a
   rejected command, and `/run-integ` sets them on `verify.sh` alone. Make
-  no account-level or out-of-stack change beyond the lane's own throwaway
-  probe, cleanup included: if one seems needed, STOP and report (#6628). Measuring a region-level SETTING: use a region at
+  no account-level change, nor an out-of-stack one beyond the lane's own
+  throwaway probe, cleanup included: if one seems needed, STOP and report (#6628). Measuring a region-level SETTING: use a region at
   defaults, save its FULL read to a file, restore from it — a CC delete
   writes the handler's default, not the prior state (#8105).
 - Never force-push over a commit you did not author: `git fetch`, inspect, and
   STOP on work that is not yours. **Never a bare `git stash` / `pop`**: the
-  stack is shared across sessions, so a `pop` applies a PEER's
+  stack is shared by every worktree and session, so a `pop` applies a PEER's
   entry (#7538); restore by a byte-exact `cp` copy (§5-e). gotchas.md's
   labeled, path-scoped push is the one exception.
 - **A reviewer's mutation probe never touches the lane tree**.

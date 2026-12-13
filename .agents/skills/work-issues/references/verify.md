@@ -54,8 +54,8 @@ A split of a file THIS branch changes stales the marker and re-runs (ship.md §9
 
 ### 8-c. The live-test tiers
 
-`/verify-pr` adds a **live-test of the changed behavior** to `/check`; run
-`/check-docs` ONCE per PR, at the FINAL sha.
+Run `/verify-pr`, which adds a **live-test of the changed behavior** to
+`/check`; `/check-docs` ONCE per PR, at the FINAL sha.
 
 - **Deletion / DAG-order / state-cleanup change** → unmergeable until an
   integ's **destroy** step completes cleanly (`integ-destroy`); a CROSS-CUTTING
@@ -115,8 +115,8 @@ that PASS, else AFTER it, never BESIDE any run of that fixture in any region
 (`ship.md` §9), the merge waiting on the probe's RED (#5827) —
 revert the fix, rebuild, run, confirm the arm goes RED
 **at YOUR assertion — the probe's report QUOTES the line that fired**
-(#6652); a red at ANOTHER of the arm's assertions means the claim was wrong:
-rewrite PR body, changelog and messages to what fired (#8198). A red
+(#6652); one at ANOTHER assertion proving the claim false (no unrelated
+limitation) means rewriting the claim to what fired (#8198). A red
 ELSEWHERE proves nothing: at the CREATE, a refusal of the shape under test
 means it is unreachable, so redo `triage.md`'s CFn premise (#5204), while a
 feature hitting an UNRELATED pre-fix limitation is dropped or worked around in
@@ -168,7 +168,7 @@ fix round. For §8-c's hook / CI
 BEFORE tree, replace `src/` with the changed command's own paths. A file NEW in
 the PR stays, unimported by pre-fix code; one the fix DELETED or moved is
 restored by hand. The pre-fix run can mint resources the fixture's sweep cannot
-name: scan the account by stack prefix and type too. Probe each HALF
+name: scan the account by stack prefix and resource family too. Probe each HALF
 of a multi-part fix separately (per-resource checks collect FAILs and exit
 after the last, #6169; a DEPLOY failure stops the run: drop that phase to prove
 the next; where the kept half WAITS for the dropped call's effect, the RED is
@@ -186,7 +186,7 @@ test. More vacuity shapes:
   could only pass AFTER it, guarded against vacuity — a `NOTE` naming your
   issue is that slot: make it a `FAIL` before the run (#4548).
 - **When a fix REMOVES a behaviour, an assertion that it HAPPENS goes
-  over-determined.**
+  over-determined, not red.**
 - **A self-compared baseline, or a 0 count with no prior 1, proves nothing**: change the value out of band first (#5649).
 
 ### 8-e. Watching runs and pollers
@@ -228,8 +228,8 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
 - **Fix what a reviewer DEMONSTRATES, nits included** — "pre-existing" or "not
   a regression" is no decline in a file the PR holds (#3640;
   `filing.md`'s scope tripwire still applies); WITHDRAW an addition whose part
-  draws new findings, of any severity, three rounds running (#7392) or more in
-ONE round than it closed: cut it, record the residue (#8206). A right
+  draws new findings, of any severity, three rounds running (#7392) or, in a FIX
+  round, more than it closed: cut it, record the residue (#8206). A right
   finding can carry a wrong FIX: check the
   PREMISE (the live `gh pr view --json body`, #6198), and record a
   decline in the PR body.
@@ -265,8 +265,7 @@ create-only drops only, #5730), to read by explicit sha after
 shared across worktrees; `fetch.prune` deletes a short `pull/<N>/head` ref). A later fix round goes with the delta to the reviewer whose finding it fixes —
 a security finding's fix to the SECURITY reviewer (#5890). **The reviewer set is
 `/review-pr`'s**, which sizes `src/**` only: count the FIXTURE into it too.
-Add ONE cross-provider reviewer, same brief (it caught must-fixes Opus missed,
-#8204, #8206): `perl -e 'alarm 1500; exec @ARGV' codex exec -s
-read-only -m gpt-6.3-astra -c model_reasoning_effort=high -o <existing
-dir>/codex.md "<brief>" </dev/null` — without `</dev/null` it waits on stdin
-forever when backgrounded (6 h, #8204).
+Add ONE reviewer from the provider that did NOT implement, same brief: it
+catches must-fixes same-provider ones pass (#8206). From Claude: `perl -e 'alarm 1500;
+exec @ARGV' codex exec -s read-only -o <existing dir>/codex.md "<brief>"
+</dev/null` — without `</dev/null` it waits on stdin forever (#8204).

@@ -58,7 +58,7 @@ normalize, #6852); the parent appends them per `/run-integ` step 11 (normalize,
 commit) after its own push (#6610) —
 names only fixtures `ls tests/integration/` lists in the PR's OWN repo, PASTES `/run-integ` step 5's block
 with its `<region>` / `<bucket>` filled — PASTES, never names
-(launchers dropped `STATE_BUCKET` 4x, a brief NAMING it a 5th: #5150, #6852, #7538) —
+(#5150, #6852, #7538) —
 for the runner to run AS WRITTEN and UNWRAPPED in ONE launch call per fixture (its `wait` works only in the
 shell that ran the `&`), never step 5's SET loop (zsh leaves `set -- $p` unsplit;
 the brief QUOTES this ban, #6438) under the budget the PARENT computed with that block, named per
@@ -68,7 +68,7 @@ verdict from that fixture's stdout file's `verify.sh rc=` line
 every wait it started (integ, rx, CI) exits (#7506) — and stop every
 background Monitor before the final report (#5413), bans attribution
 lines in the ledger commit (#5104), sets no env var beyond `AWS_REGION`,
-`STATE_BUCKET` and what the fixture's `verify.sh` header documents, keeps its logs and scripts in a lane-unique `<scratch>/<lane>/` (#7883: two runners shared `run1.log`), relaunches (stdout under a NEW name, `.run2.log`; never `rm` by glob)
+`STATE_BUCKET` and what the fixture's `verify.sh` header documents, keeps its logs and scripts in a lane-unique `<scratch>/<lane>/` (#7883), relaunches (stdout under a NEW name, `.run2.log`; never `rm` by glob)
 only after `pgrep -f verify.sh`
 plus each PID's cwd (`lsof -a -p <pid> -d cwd`) shows no `tests/integration/<fixture>` (#5695), and STOPs on an unreadable state record (`/run-integ` step 7). A FAIL names the file EMITTING its message (`grep -rlF` a `${}`-free fragment over `src/`
 and the fixture): the PR is blamed when that file is in its diff — unless that file
@@ -181,7 +181,7 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
 
 ```bash
 # Must print EXACTLY the issues this PR closes; fix the body first (#6766: a rewrite
-# dropped one; #8103: "close #8037-shaped" added one, so say "shut")
+# dropped one; #8103: "close #8037-shaped" added one: no close/fix/resolve before a #N it does not close)
 gh pr view <n> -R <owner>/<repo> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'
 gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 # -R on every gh call below too: "Could not resolve to a PullRequest" is no permissions error
@@ -255,8 +255,8 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 - **Merge the release PR from `<MAIN_CHECKOUT>`**, or any tree whose branch
   delta against `origin/main` is empty: `integ-destroy-gate` judges the TREE's
   delta, so a lane tree touching its scope refuses it (#6470). An OUTSIDE
-  reporter's issue is thanked after that RELEASE, not the fix PR's merge, in
-  English with the npm version (#3624).
+  reporter's issue is thanked after that RELEASE, not the fix PR's merge:
+  confirm the npm version, then thank them in English with it (#3624).
 
 ### Pull, then rebuild the linked binary
 
