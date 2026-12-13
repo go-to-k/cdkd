@@ -1112,12 +1112,12 @@
     },
     {
       "type": "AWS::ImageBuilder::DistributionConfiguration",
-      "probe": "Description or Tags removed (UpdateDistributionConfiguration)",
+      "probe": "Description or Tags removed, Distributions restored (UpdateDistributionConfiguration)",
       "result": "refuses",
       "fix": "cc-read-back-default-paths",
       "issue": 8219,
       "measured": "2026-12-13",
-      "note": "Each AMI distribution without tags reads back AmiTags as {}. Image Builder rejects the empty map on update."
+      "note": "Image Builder rejects the empty AmiTags map on update. Restoring the list also fails on empty TargetAccountIds, FastLaunchConfigurations and LaunchTemplateConfigurations."
     },
     {
       "type": "AWS::ImageBuilder::InfrastructureConfiguration",

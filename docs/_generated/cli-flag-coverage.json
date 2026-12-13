@@ -3893,6 +3893,7 @@
     "--distance-metric",
     "--distribution-config",
     "--distribution-configuration-arn",
+    "--distributions",
     "--dns-name",
     "--domain",
     "--domain-id",

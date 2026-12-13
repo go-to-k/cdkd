@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # verify.sh -- cdkd AWS::ImageBuilder::InfrastructureConfiguration update and
-# drift revert without `ResourceTags` (issue #6569).
+# drift revert without `ResourceTags` (#6569), and DistributionConfiguration
+# updates with an untagged AMI next to a tagged one (#8219).
 #
 # The type has no SDK provider, so it goes through Cloud Control, whose read
 # model for a configuration created without `ResourceTags` carries
@@ -21,7 +22,8 @@
 #      reached AWS and the configuration kept its ARN and creation date.
 #   3. Change InstanceTypes out of band (t3.large). Assert `cdkd drift` reports
 #      the configuration drifted, then `cdkd drift --revert` restores
-#      t3.small + t3.medium and a second drift no longer reports it.
+#      t3.small + t3.medium. Also drop one distribution and check both
+#      regions and their AMI tags after restoring the whole list.
 #   4. Destroy. Assert the configuration, the instance profile, the role and
 #      the state file are gone.
 #
@@ -78,13 +80,13 @@ REVERT_DIR=""
 REVERT_PFX=""
 
 CLEANED_UP=0
-PRE_RUN=0
+PRE_RUN=1
 cleanup() {
   if [ "${CLEANED_UP:-0}" = "1" ]; then
     return 0
   fi
   CLEANED_UP=1
-  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  if [ "${PRE_RUN}" = "0" ]; then echo "==> Cleanup: dropping any leftover state + AWS resources"; fi
   set +eu
   rm -f "${DRIFT_OUT}"
   if [ -n "${REVERT_DIR:-}" ]; then
@@ -102,7 +104,11 @@ cleanup() {
       STATE_LEFT=1
     fi
   fi
-  if [ "${STATE_LEFT}" = "1" ] && [ -f "${LOCAL_DIST}" ] &&
+  # Never destroy a peer's state or lock, even if the preflight read failed.
+  if [ "${PRE_RUN}" = "1" ]; then
+    [ "${STATE_LEFT}" = "0" ] || { echo "FAIL: state already exists or cannot be read" >&2; exit 1; }
+    assert_gone "stack lock exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"
+  elif [ "${STATE_LEFT}" = "1" ] && [ -f "${LOCAL_DIST}" ] &&
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
@@ -126,6 +132,7 @@ cleanup() {
         done
       else
         echo "WARN: could not list distribution configurations of ${STACK}: ${SWEPT_DIST}" >&2
+        [ "${PRE_RUN}" = "0" ] || exit 1
       fi
       if SWEPT_INFRA="$(aws imagebuilder list-infrastructure-configurations --region "${REGION}" \
         --query "infrastructureConfigurationSummaryList[?starts_with(name, '${STACK}-')].arn" --output text 2>&1)"; then
@@ -140,6 +147,7 @@ cleanup() {
         done
       else
         echo "WARN: could not list infrastructure configurations of ${STACK}: ${SWEPT_INFRA}" >&2
+        [ "${PRE_RUN}" = "0" ] || exit 1
       fi
       if SWEPT_PROFILES="$(aws iam list-instance-profiles \
         --query "InstanceProfiles[?starts_with(InstanceProfileName, '${STACK}-')].InstanceProfileName" --output text 2>&1)"; then
@@ -158,6 +166,7 @@ cleanup() {
         done
       else
         echo "WARN: could not list instance profiles of ${STACK}: ${SWEPT_PROFILES}" >&2
+        [ "${PRE_RUN}" = "0" ] || exit 1
       fi
       if SWEPT_ROLES="$(aws iam list-roles \
         --query "Roles[?starts_with(RoleName, '${STACK}-')].RoleName" --output text 2>&1)"; then
@@ -176,6 +185,7 @@ cleanup() {
         done
       else
         echo "WARN: could not list roles of ${STACK}: ${SWEPT_ROLES}" >&2
+        [ "${PRE_RUN}" = "0" ] || exit 1
       fi
       ;;
     *)
@@ -186,7 +196,7 @@ cleanup() {
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
-  if [ -n "${STATE_BUCKET:-}" ]; then
+  if [ "${PRE_RUN}" = "0" ] && [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   set -eu
@@ -195,23 +205,21 @@ cleanup() {
     exit 1
   fi
 }
-trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
 
 if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
 if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
 
 echo "==> Installing fixture deps"
 [ -d node_modules ] || npm install
-echo "==> Pre-run cleanup"
-PRE_RUN=1
+echo "==> Pre-run checks"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
 REVERT_DIR="$(mktemp -d)"
 REVERT_PFX="${REVERT_DIR}/revert"
 PRE_RUN=0
 CLEANED_UP=0
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 read_state() { # $1 = python expression over `s` (the state fetched into STATE_JSON)
   printf '%s' "${STATE_JSON}" | python3 -c "import json, sys; s = json.load(sys.stdin); print($1)"
@@ -328,6 +336,16 @@ TYPES_OOB="$(infra_types)"
   { echo "FAIL: the out-of-band update did not set instanceTypes to t3.large, got '${TYPES_OOB}'" >&2; exit 1; }
 assert_empty_resource_tags_premise "after the out-of-band update"
 
+# Shorten the list so the revert must restore the untagged region from
+# the saved read model, without forwarding its invalid empty map (#8219).
+aws imagebuilder update-distribution-configuration --region "${REGION}" \
+  --distribution-configuration-arn "${DIST_ARN}" \
+  --distributions '[{"region":"us-west-2","amiDistributionConfiguration":{"name":"west-{{ imagebuilder:buildDate }}","amiTags":{"Project":"keep"}}}]' >/dev/null
+aws imagebuilder get-distribution-configuration --region "${REGION}" \
+  --distribution-configuration-arn "${DIST_ARN}" --output json |
+  jq -e '[.distributionConfiguration.distributions[].region] == ["us-west-2"]' >/dev/null ||
+  { echo "FAIL: out-of-band distribution change did not reach AWS" >&2; exit 1; }
+
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DRIFT_OUT}" 2>&1
 DRIFT_RC=$?
@@ -339,12 +357,15 @@ grep -qF "~ ${INFRA_LOGICAL} (AWS::ImageBuilder::InfrastructureConfiguration)" "
   { echo "FAIL: drift exited ${DRIFT_RC} on a drifted stack, expected 1" >&2; exit 1; }
 echo "    drift reports ${INFRA_LOGICAL} drifted"
 
-revert_identity_snapshot "${REVERT_PFX}.ids-before" "${STACK}" "${INFRA_LOGICAL}" || exit 1
+grep -qF "~ Distribution (AWS::ImageBuilder::DistributionConfiguration)" "${DRIFT_OUT}" ||
+  { echo "FAIL: drift did not report the missing distribution" >&2; exit 1; }
+revert_identity_snapshot "${REVERT_PFX}.ids-before" "${STACK}" "${INFRA_LOGICAL}" Distribution || exit 1
 REVERT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes >"${REVERT_PFX}.log" 2>&1 || REVERT_RC=$?
 cat "${REVERT_PFX}.log"
-revert_identity_verify "${REVERT_PFX}.ids-before" "${REVERT_PFX}.ids-after" 1 "${REVERT_PFX}.log" || exit 1
+revert_identity_verify "${REVERT_PFX}.ids-before" "${REVERT_PFX}.ids-after" 2 "${REVERT_PFX}.log" || exit 1
 [ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: cdkd drift --revert failed" >&2; exit 1; }
+assert_distribution ""
 TYPES_REVERT="$(infra_types)"
 [ "${TYPES_REVERT}" = "t3.medium t3.small" ] ||
   { echo "FAIL: drift --revert left instanceTypes '${TYPES_REVERT}', expected 't3.medium t3.small' (go-to-k/cdkd#6569)" >&2; exit 1; }
@@ -354,10 +375,11 @@ TERMINATE_REVERT="$(infra_field terminateInstanceOnFailure)"
 
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DRIFT_OUT}" 2>&1
+AFTER_RC=$?
 set -e
-if grep -qF "~ ${INFRA_LOGICAL} (AWS::ImageBuilder::InfrastructureConfiguration)" "${DRIFT_OUT}"; then
+if [ "${AFTER_RC}" -ne 0 ]; then
   cat "${DRIFT_OUT}"
-  echo "FAIL: ${INFRA_LOGICAL} still reports drift after drift --revert" >&2
+  echo "FAIL: drift after revert exited ${AFTER_RC}, expected a clean stack" >&2
   exit 1
 fi
 # Sentinel: the report must have run and named the stack, or the absence above

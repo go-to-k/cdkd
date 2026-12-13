@@ -213,11 +213,27 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
   ],
   // #8219: an AMI distribution without tags reads as AmiTags: {}.
   // UpdateDistributionConfiguration rejects that map even on a change
-  // to an unrelated property. A populated tag map must survive untouched.
+  // to an unrelated property. Restoring the list also resends three
+  // empty arrays, each independently refused by the same API.
   'AWS::ImageBuilder::DistributionConfiguration': [
     {
       path: ['Distributions', '*', 'AmiDistributionConfiguration', 'AmiTags'],
       value: {},
+      pruneWhateverLive: true,
+    },
+    {
+      path: ['Distributions', '*', 'AmiDistributionConfiguration', 'TargetAccountIds'],
+      value: [],
+      pruneWhateverLive: true,
+    },
+    {
+      path: ['Distributions', '*', 'FastLaunchConfigurations'],
+      value: [],
+      pruneWhateverLive: true,
+    },
+    {
+      path: ['Distributions', '*', 'LaunchTemplateConfigurations'],
+      value: [],
       pruneWhateverLive: true,
     },
   ],
@@ -329,6 +345,7 @@ export function withCcReadBackDefaultRemovals(
     : [];
   if (defaults.length === 0 || patch.length === 0 || liveModel === undefined) return patch;
   let out = patch;
+  let requestModel: Record<string, unknown> | undefined;
   const extra: JsonPatchOp[] = [];
   for (const listed of defaults) {
     // A whole-list write can reorder, add or drop elements. Expand its
@@ -336,7 +353,7 @@ export function withCcReadBackDefaultRemovals(
     const arrayPlaceholder = listed.pruneWhateverLive && listed.path.includes('*');
     const model =
       arrayPlaceholder && desiredFromAwsReadback
-        ? (appliedModel(liveModel, patch) ?? liveModel)
+        ? (requestModel ??= appliedModel(liveModel, patch) ?? liveModel)
         : liveModel;
     for (const path of concretePaths(listed.path, model)) {
       const entry: CcReadBackDefault = { ...listed, path };

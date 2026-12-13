@@ -177,6 +177,8 @@ _revert_identity_probe() {
       cls=unique; val="$(_revert_identity_aws rds describe-db-clusters --region "${region}" --db-cluster-identifier "${pid}" --query 'DBClusters[0].DbClusterResourceId')" || rc=$? ;;
     AWS::AutoScaling::AutoScalingGroup)
       cls=unique; val="$(_revert_identity_aws autoscaling describe-auto-scaling-groups --region "${region}" --auto-scaling-group-names "${pid}" --query 'AutoScalingGroups[0].CreatedTime')" || rc=$? ;;
+    AWS::ImageBuilder::DistributionConfiguration)
+      cls=unique; val="$(_revert_identity_aws imagebuilder get-distribution-configuration --region "${region}" --distribution-configuration-arn "${pid}" --query 'distributionConfiguration.dateCreated')" || rc=$? ;;
     AWS::ImageBuilder::InfrastructureConfiguration)
       cls=unique; val="$(_revert_identity_aws imagebuilder get-infrastructure-configuration --region "${region}" --infrastructure-configuration-arn "${pid}" --query 'infrastructureConfiguration.dateCreated')" || rc=$? ;;
     AWS::KinesisVideo::Stream)

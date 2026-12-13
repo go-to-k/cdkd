@@ -192,7 +192,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::HealthImaging::Datastore | no-mutable-property | none: DatastoreName, KmsKeyArn and Tags createOnly, the rest read-only, no update handler (not deployed) |  | #6676 | 2026-11-20 |  |
 | AWS::IAM::OIDCProvider | clean | ClientIdList (AddClientIDToOpenIDConnectProvider) |  | #7213 | 2026-11-29 |  |
 | AWS::IAM::SAMLProvider | clean | SamlMetadataDocument (UpdateSAMLProvider) |  | #7213 | 2026-11-29 |  |
-| AWS::ImageBuilder::DistributionConfiguration | refuses | Description or Tags removed (UpdateDistributionConfiguration) | `cc-read-back-default-paths` | #8219 | 2026-12-13 | Each AMI distribution without tags reads back AmiTags as {}. Image Builder rejects the empty map on update. |
+| AWS::ImageBuilder::DistributionConfiguration | refuses | Description or Tags removed, Distributions restored (UpdateDistributionConfiguration) | `cc-read-back-default-paths` | #8219 | 2026-12-13 | Image Builder rejects the empty AmiTags map on update. Restoring the list also fails on empty TargetAccountIds, FastLaunchConfigurations and LaunchTemplateConfigurations. |
 | AWS::ImageBuilder::InfrastructureConfiguration | refuses | Description (UpdateInfrastructureConfiguration) | `cc-read-back-empty-keys` | #6569 | 2026-11-18 | Read-back empty ResourceTags |
 | AWS::IoT::TopicRule | clean | TopicRulePayload.Description (ReplaceTopicRule) |  | #6676 | 2026-11-20 |  |
 | AWS::Kinesis::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |

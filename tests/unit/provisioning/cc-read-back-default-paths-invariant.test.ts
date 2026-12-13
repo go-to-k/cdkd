@@ -175,6 +175,18 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
     const populated = distribution('us-west-2', { Project: 'keep' });
     const empty = distribution('us-east-1', {});
     const omitted = distribution('us-east-1');
+    const readBack = {
+      ...empty,
+      AmiDistributionConfiguration: { ...empty.AmiDistributionConfiguration, TargetAccountIds: [] },
+      FastLaunchConfigurations: [],
+      LaunchTemplateConfigurations: [],
+    };
+    const configured = {
+      ...populated,
+      AmiDistributionConfiguration: { ...populated.AmiDistributionConfiguration, TargetAccountIds: ['123456789012'] },
+      FastLaunchConfigurations: [{ Enabled: true }],
+      LaunchTemplateConfigurations: [{ LaunchTemplateId: 'lt-1234567890abcdef0' }],
+    };
 
     it('matches the live indices when the template lists regions in a different order', () => {
       const live = { Description: 'old', Distributions: [empty, populated] };
@@ -184,11 +196,13 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
       expect(applyPatch(live, out)).toEqual({ Distributions: [omitted, populated] });
     });
 
-    it('leaves explicit template writes for the service to validate', () => {
+    it.each(['add', 'replace'] as const)('leaves explicit template %s for the service to validate', (op) => {
       const live = { Distributions: [populated] };
-      const desired = { Distributions: [empty] };
-      const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Distributions', value: desired.Distributions }];
+      const desired = { Distributions: [readBack] };
+      const before = clone(desired);
+      const patch: JsonPatchOp[] = [{ op, path: '/Distributions', value: desired.Distributions }];
       expect(withCcReadBackDefaultRemovals(type, patch, desired, live)).toBe(patch);
+      expect(desired).toEqual(before);
     });
 
     it.each([false, true])('drops only the empty map on a sibling update (revert=%s)', (revert) => {
@@ -199,14 +213,14 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
       expect(applyPatch(live, out)).toEqual({ Distributions: [populated, omitted] });
     });
 
-    it('prunes a longer replacement without modifying its snapshot or populated maps', () => {
+    it.each(['add', 'replace'] as const)('prunes a longer %s without modifying its snapshot or populated maps', (op) => {
       const live = { Distributions: [populated] };
-      const desired = { Distributions: [empty, populated, distribution('us-east-2', {})] };
+      const desired = { Distributions: [readBack, configured, distribution('us-east-2', {})] };
       const before = clone(desired);
-      const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Distributions', value: desired.Distributions }];
+      const patch: JsonPatchOp[] = [{ op, path: '/Distributions', value: desired.Distributions }];
       const out = withCcReadBackDefaultRemovals(type, patch, desired, live, true);
       expect(applyPatch(live, out)).toEqual({
-        Distributions: [omitted, populated, distribution('us-east-2')],
+        Distributions: [omitted, configured, distribution('us-east-2')],
       });
       expect(desired).toEqual(before);
     });
