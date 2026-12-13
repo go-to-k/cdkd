@@ -114,10 +114,10 @@ the state (`cdkd state show`) and the command's own output and exit code
 against the plan. A step that changes the template uses an app variant
 synthesized up front to its own directory
 (`npx cdk synth -q -o cdk.out.<step>`, then `-a` that directory): never
-re-synth while deploys run (principle 4). Judge each difference against the
-docs' promises and CloudFormation's behavior before calling it a finding: what
-CloudFormation does the same way is not one; what breaks a documented promise
-is. §4's update and §5's destroy come on top of these steps.
+re-synth while deploys run (principle 4). Judge each difference by reading the
+command's `docs/` page first: what breaks a documented promise is a finding,
+even where CloudFormation behaves the same (`cdkd drift` promises more than
+CloudFormation's drift). Parity clears only what the docs do not promise. §4's update and §5's destroy come on top of these steps.
 
 **Secrets, where the pattern takes one.** When a resource takes a secret in
 real use (a database or user password, an API key or token, a connection's
