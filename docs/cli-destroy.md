@@ -204,7 +204,16 @@ destroy keeps (`RemovalPolicy.RETAIN`) is listed in `retained.json` beside
 the record's key. The next deploy starts a new lifetime of the stack, whose
 generated names differ, so it creates new resources beside the kept ones (as
 CloudFormation does) and warns once, naming `cdkd import` for adopting them.
-`cdkd state orphan` empties that list. A destroy by an older cdkd wrote no
+`cdkd state orphan` empties that list.
+
+A destroy that keeps nothing still leaves `retained.json` in place, holding an
+empty list (`{"retainedVersion":1,"resources":[]}`). The file is never
+deleted: its presence tells the next deploy that this cdkd destroyed the stack,
+so the deploy does not fall back to the older-cdkd history below. Leave the
+file alone; [One stack name per account and region, internals](state-store-internals.md)
+has the full rules.
+
+A destroy by an older cdkd wrote no
 `retained.json`; the next deploy then finds what it kept in the stack's
 earlier `state.json` versions and deployment history, and gives the same
 warning.
