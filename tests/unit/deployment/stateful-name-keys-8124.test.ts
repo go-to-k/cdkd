@@ -63,22 +63,9 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     'unmeasurable 2026-12-12: InternalFailure (the service endpoint no longer resolves)',
   'AWS::IoTAnalytics::Dataset': 'unmeasurable 2026-12-12: as AWS::IoTAnalytics::Channel',
   'AWS::IoTAnalytics::Datastore': 'unmeasurable 2026-12-12: as AWS::IoTAnalytics::Channel',
-  'AWS::Lightsail::Database':
-    'not measured: creating a throwaway database needs the maintainer\'s approval (refused 2026-12-12)',
-  'AWS::Lightsail::DatabaseSnapshot':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Lightsail::Disk':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Lightsail::DiskSnapshot':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Lightsail::InstanceSnapshot':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Location::Tracker':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
   'AWS::Omics::AnnotationStore':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Omics::VariantStore':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+    'unmeasurable 2026-12-14: AccessDenied "Unable to determine service/operation name to be authorized" (the store APIs refuse the account)',
+  'AWS::Omics::VariantStore': 'unmeasurable 2026-12-14: as AWS::Omics::AnnotationStore',
   'AWS::Timestream::Database':
     'unmeasurable 2026-12-12: "Only existing Timestream for LiveAnalytics customers can access the service."',
 };
@@ -145,7 +132,7 @@ describe('every measured row matches its schema and cites its measurement', () =
   });
 
   it('is never empty, and the snapshot measured in one namespace stays scoped by it', () => {
-    expect(rows.length).toBeGreaterThanOrEqual(18);
+    expect(rows.length).toBeGreaterThanOrEqual(24);
     expect(MEASURED_STATEFUL_NAME_KEYS['AWS::RedshiftServerless::Snapshot']?.scope).toBe(
       'NamespaceName'
     );
@@ -204,6 +191,36 @@ describe('the holder proof decides a measured type on both directions', () => {
       holderVia: CC,
     });
     expect(bare.holds).toBe(false);
+    // An unscoped row was measured region-wide (#8246): renaming another
+    // name-shaped create-only property (a snapshot's source, say) still leaves
+    // the name with this holder, on both directions.
+    if (scope === undefined) {
+      const others = (CREATE_ONLY[type] ?? [])
+        .filter((p) => p.length === 1 && p[0] !== property && /(Name|Identifier)$/.test(p[0]!))
+        .map((p) => p[0]!);
+      for (const other of others) {
+        const args = {
+          requested: { [property]: name, [other]: 'parent-b' },
+          recorded: { [property]: name, [other]: 'parent-a' },
+          observed: { [property]: name, [other]: 'parent-a' },
+          physicalId: name,
+          createdVia: CC,
+          holderVia: CC,
+        };
+        expect(
+          replacementOldHoldsSentName({ createType: type, holderType: type, ...args }),
+          other
+        ).toEqual({ holds: true });
+        expect(
+          reverseReplacementNewHoldsName({
+            oldResourceType: type,
+            newResourceType: type,
+            ...args,
+          }),
+          other
+        ).toEqual({ holds: true });
+      }
+    }
     // A scoped name under another parent is never this holder's.
     if (scope !== undefined) {
       const moved = replacementOldHoldsSentName({
