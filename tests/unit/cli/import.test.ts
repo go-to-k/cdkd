@@ -3261,6 +3261,9 @@ describe('cdkd import', () => {
 
     it.each([
       ['keeps the properties CloudFormation deployed', 50, 50],
+      // Unchanged code since the last deploy: the synthesized properties ARE
+      // the deployed ones, so an out-of-band change stays (CloudFormation parity).
+      ['keeps an unchanged row (synthesized = deployed)', 45, 45],
       // A row the deployed template does not hold keeps the template's
       // properties, so it is reconciled like a plain import's.
       ['reconciles a row CloudFormation never deployed', undefined, 30],

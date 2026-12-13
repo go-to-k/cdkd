@@ -895,6 +895,7 @@ export function overlayDeployedProperties(
   );
   const resources: Record<string, TemplateResource> = {};
   const pending: string[] = [];
+  const unchanged: string[] = [];
   for (const [logicalId, resource] of Object.entries(synthTemplate.Resources)) {
     // Own-key writes: a logical id is template text, and `__proto__` assigned
     // with `=` would become the bag's prototype.
@@ -904,7 +905,11 @@ export function overlayDeployedProperties(
     if (deployed === null || typeof deployed !== 'object') continue;
     const synthProperties = resource.Properties ?? {};
     const deployedProperties = deployed.Properties ?? {};
-    if (isDeepStrictEqual(synthProperties, deployedProperties)) continue;
+    if (isDeepStrictEqual(synthProperties, deployedProperties)) {
+      // The synthesized properties ARE what CloudFormation deployed.
+      unchanged.push(logicalId);
+      continue;
+    }
     const blocker =
       deployed.Type !== resource.Type
         ? safeMsg`CloudFormation deployed it as ${resourceTypeShown(String(deployed.Type))}`
@@ -939,7 +944,11 @@ export function overlayDeployedProperties(
         `CloudFormation deployed, so the next 'cdkd diff' shows the change and 'cdkd deploy' applies it.`
     );
   }
-  return { template: { ...synthTemplate, Resources: resources }, overlaid: new Set(pending) };
+  return {
+    template: { ...synthTemplate, Resources: resources },
+    overlaid: new Set(pending),
+    recordsDeployed: new Set([...pending, ...unchanged]),
+  };
 }
 
 /**
@@ -971,6 +980,13 @@ export interface DeployedPropertiesOverlay {
    * `AWS::IAM::Policy` records its deployed `PolicyName`, not a renamed one).
    */
   overlaid: ReadonlySet<string>;
+  /**
+   * The logical ids whose recorded `Properties` are what CloudFormation
+   * DEPLOYED: the overlaid ones, plus those whose synthesized properties equal
+   * the deployed ones. Every other row records the template's, which
+   * CloudFormation never applied (go-to-k/cdkd#8212).
+   */
+  recordsDeployed: ReadonlySet<string>;
 }
 
 /**

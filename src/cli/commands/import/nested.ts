@@ -450,7 +450,7 @@ export async function importNestedStackChildrenRecursive(args: {
       // go-to-k/cdkd#8212: the rows recorded with CloudFormation's DEPLOYED
       // properties; the rest keep the template's and are reconciled with AWS.
       let childDeployedSourcedIds: ReadonlySet<string> = new Set([
-        ...childOverlay.overlaid,
+        ...childOverlay.recordsDeployed,
         ...childDeployedOnlyIds,
       ]);
       let childRecordTemplate = await applyStackTagsToTemplate(
@@ -518,7 +518,7 @@ export async function importNestedStackChildrenRecursive(args: {
           settled.adopted,
           childParentFed.secret
         );
-        childDeployedSourcedIds = new Set([...reOverlay.overlaid, ...settled.adopted]);
+        childDeployedSourcedIds = new Set([...reOverlay.recordsDeployed, ...settled.adopted]);
         childRecordTemplate = await applyStackTagsToTemplate(
           withDeployedOnlyResources(
             reOverlay.template,

@@ -223,7 +223,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     );
     recordTemplate = withDeployedOnlyResources(overlay.template, deployedOnly.adoptable);
     deployedSourcedIds = new Set([
-      ...overlay.overlaid,
+      ...overlay.recordsDeployed,
       ...deployedOnly.adoptable.map((r) => r.logicalId),
     ]);
     dispatchResources = [
@@ -295,7 +295,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         displaySafe(stackInfo.stackName),
         settled.adopted
       );
-      deployedSourcedIds = new Set([...reOverlay.overlaid, ...settled.adopted]);
+      deployedSourcedIds = new Set([...reOverlay.recordsDeployed, ...settled.adopted]);
       recordTemplate = await applyStackTagsToTemplate(
         withDeployedOnlyResources(
           reOverlay.template,

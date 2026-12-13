@@ -267,6 +267,16 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(log.text()).toContain('Queue (Tags)');
   });
 
+  it('Tags the comparison leaves out (unreadable / write-only) are never recorded empty', async () => {
+    const { state, log } = await capture({
+      resources: { Queue: record({ Tags: [{ Key: 'team', Value: 'a' }] }) },
+      read: () => ({ VisibilityTimeout: 30 }),
+      unknownPaths: ['Tags'],
+    });
+    expect(state.resources['Queue']!.properties['Tags']).toEqual([{ Key: 'team', Value: 'a' }]);
+    expect(log.info).not.toHaveBeenCalled();
+  });
+
   it('Tags in the map shape merge the same way', async () => {
     const { state } = await capture({
       resources: { Param: record({ Tags: { team: 'a', env: 'prod' } }) },
@@ -306,7 +316,8 @@ describe('cdkd import records AWS value for a property the template changes (#82
       Password: '{{resolve:secretsmanager:s:SecretString:p}}',
       Port: 1,
     });
-    expect(log.text()).toContain('Password (holds a secret, not compared)');
+    expect(log.text()).toContain("Password hold a secret, so 'cdkd import' did not compare them");
+    expect(log.text()).not.toContain('differs from the template');
     expect(log.text()).not.toContain('live-plaintext');
   });
 

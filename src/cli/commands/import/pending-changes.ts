@@ -119,9 +119,11 @@ export async function reconcileImportedProperties(args: {
     }),
   });
   const differing = new Set<string>();
+  let tagsCompared = false;
   for (const change of changes) {
     const key = topLevelKeyOf(change.path, declared);
-    if (key !== undefined && key !== TAGS) differing.add(key);
+    if (key === TAGS) tagsCompared = true;
+    else if (key !== undefined) differing.add(key);
   }
   const unrecorded: PendingChangeOutcome['unrecorded'] = [];
   const candidate: Record<string, unknown> = structuredClone(declared);
@@ -136,8 +138,9 @@ export async function reconcileImportedProperties(args: {
     pending.push(key);
   }
   // `Tags` merge, whatever the comparator said about tags only AWS holds. A
-  // read reporting no `Tags` key reports no tags.
-  if (hasOwnKey(declared, TAGS)) {
+  // read reporting no `Tags` key reports no tags, unless the comparison left
+  // `Tags` out (a write-only or unreadable path: never evidence).
+  if (hasOwnKey(declared, TAGS) && (hasOwnKey(observed, TAGS) || tagsCompared)) {
     const tags = mergedTags(declared[TAGS], hasOwnKey(observed, TAGS) ? observed[TAGS] : undefined);
     if (tags === 'shape') {
       unrecorded.push({ key: TAGS, reason: 'tags-shape' });
@@ -291,14 +294,26 @@ export function reportImportedPendingChanges(
     );
   }
   for (const [id, o] of [...outcomes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    if (o.outcome.unrecorded.length === 0) continue;
-    const keys = o.outcome.unrecorded.map((u) => `${u.key} (${reasonText(u.reason)})`).join(', ');
-    logger.warn(
-      safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel} differs from the ` +
-        safeMsg`template in AWS at ${keys}. State records the template's value there, so the next ` +
-        `'cdkd diff' does not show the difference and 'cdkd deploy' will not apply it: compare the ` +
-        `resource in AWS with the template, and change one of them to match.`
-    );
+    const differing = o.outcome.unrecorded.filter((u) => u.reason !== 'secret-not-compared');
+    const notCompared = o.outcome.unrecorded.filter((u) => u.reason === 'secret-not-compared');
+    if (differing.length > 0) {
+      const keys = differing.map((u) => `${u.key} (${reasonText(u.reason)})`).join(', ');
+      logger.warn(
+        safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel} differs from the ` +
+          safeMsg`template in AWS at ${keys}. State records the template's value there, so the next ` +
+          `'cdkd diff' does not show the difference and 'cdkd deploy' will not apply it: compare the ` +
+          `resource in AWS with the template, and change one of them to match.`
+      );
+    }
+    // No comparison was made here, so nothing is claimed to differ.
+    if (notCompared.length > 0) {
+      const keys = notCompared.map((u) => u.key).join(', ');
+      logger.warn(
+        safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel}: ${keys} ` +
+          `hold a secret, so 'cdkd import' did not compare them with AWS. If AWS holds another ` +
+          `value there, 'cdkd diff' does not show it and 'cdkd deploy' will not apply it.`
+      );
+    }
   }
   if (uncompared.size > 0) {
     const listed = [...uncompared]
