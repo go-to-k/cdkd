@@ -8,8 +8,10 @@ argument-hint: "[area hint, e.g. 'custom resources' | 'UPDATE paths' | 'CFn intr
 
 Find latent cdkd bugs the way real users hit them: write a small CDK app using a
 resource / config / CFn notation **cdkd has not exercised yet**, deploy it to
-real AWS, and watch what breaks — on deploy AND destroy. Every deployed
-resource is destroyed and verified gone (§5).
+real AWS, and watch what breaks — on deploy AND destroy. Reading the source finds
+*suspected* bugs; deploying finds *real* ones. Exploratory and possibly
+expensive, acceptable only because every deployed resource is destroyed and
+verified gone ("Cleanup is non-negotiable" below).
 
 ## Core principles
 
@@ -54,9 +56,9 @@ list (S3 / SSM / IAM / Lambda / DynamoDB / SNS / SQS / Logs / Events / API
 GW) is a cost preference, not a menu; run slow ones (RDS / ElastiCache /
 CloudFront) sparingly. Without an area hint, each run differs from the
 previous one in resource families AND in the operation it leans on: update, delete, rollback,
-`drift` / `drift --revert`, or `diff` / `--require-approval`. Prefer fragile
-paths (replacement, rollback, cross-resource references, custom resources,
-delete ordering) over a single-property toggle.
+`drift` / `drift --revert`, or `diff` / `--require-approval`. Among common
+patterns (principle 1), prefer the fragile paths: replacement, rollback,
+cross-resource references, custom resources, delete ordering.
 
 ### 2. Scaffold a throwaway app
 
