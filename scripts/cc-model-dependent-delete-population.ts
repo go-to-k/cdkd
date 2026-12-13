@@ -135,7 +135,10 @@ const SIDE_ACTION =
  * `AWS::IAM::ServiceLinkedRole`'s own delete), but beside another removal it does not make the
  * delete a `multi-removal`: the role is the service's, never a model member.
  */
-const SERVICE_LINKED_ROLE_DELETE = 'deleteservicelinkedrole';
+const SERVICE_LINKED_ROLE_DELETE = 'iam:deleteservicelinkedrole';
+
+/** A well-formed IAM action: `service:Action`, or a `*` wildcard on either side of the name. */
+export const IAM_ACTION = /^[A-Za-z0-9-]+:(?:\*|[A-Za-z][A-Za-z0-9]*\*?)$/;
 
 /** The leading verb of an action name, lower-cased, after an optional `Batch` / `Admin`. */
 export function actionVerb(name: string): string {
@@ -169,11 +172,15 @@ export type ModelDependentShape = 'no-removal' | 'detach-first' | 'write-first' 
 
 /** The shape of a delete handler's declared actions, or `undefined` when it is outside the population. */
 export function deleteShape(actions: readonly string[]): ModelDependentShape | undefined {
-  const names = actions
-    .filter((a) => typeof a === 'string' && a.indexOf(':') > 0)
-    .map((a) => a.slice(a.indexOf(':') + 1));
-  const roles = names.map(actionRole);
-  const removals = new Set(names.filter((_, i) => roles[i] === 'removal').map((n) => n.toLowerCase()));
+  // Keyed by the whole lower-cased `service:Action`: two services' `DeleteApplication` are two
+  // removals. An action that is not `service:Action` reads as a write (fail closed).
+  const parsed = actions.map((a) =>
+    typeof a === 'string' && IAM_ACTION.test(a)
+      ? { key: a.toLowerCase(), role: actionRole(a.slice(a.indexOf(':') + 1)) }
+      : { key: String(a), role: 'write' as const }
+  );
+  const roles = parsed.map((p) => p.role);
+  const removals = new Set(parsed.filter((p) => p.role === 'removal').map((p) => p.key));
   if (removals.size === 0) return 'no-removal';
   if (roles.includes('detach')) return 'detach-first';
   if (roles.includes('write')) return 'write-first';
@@ -224,7 +231,7 @@ export function unclassifiedVerbs(deleteActionsJson: string): string[] {
       continue;
     }
     for (const a of actions as unknown[]) {
-      if (typeof a !== 'string' || a.indexOf(':') <= 0) {
+      if (typeof a !== 'string' || !IAM_ACTION.test(a)) {
         out.add(`malformed: ${JSON.stringify(a)}`);
         continue;
       }

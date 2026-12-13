@@ -21,6 +21,7 @@ AWS::APS::Scraper
 AWS::APS::Workspace
 AWS::ARCZonalShift::AutoshiftObserverNotificationStatus
 AWS::ARCZonalShift::ZonalAutoshiftConfiguration
+AWS::AccountAccess::Application
 AWS::AgentRegistry::Registry
 AWS::AmazonMQ::Broker
 AWS::Amplify::App
@@ -231,6 +232,7 @@ AWS::EMR::Step
 AWS::EMR::Studio
 AWS::EMR::StudioSessionMapping
 AWS::EMRContainers::Endpoint
+AWS::EMRServerless::Application
 AWS::EVS::Environment
 AWS::ElastiCache::CacheCluster
 AWS::ElastiCache::GlobalReplicationGroup
@@ -292,6 +294,7 @@ AWS::IoT::SoftwarePackageVersion
 AWS::IoT::ThingGroup
 AWS::IoT::ThingPrincipalAttachment
 AWS::IoT::ThingType
+AWS::IoTSiteWise::Application
 AWS::IoTSiteWise::Asset
 AWS::IoTSiteWise::Portal
 AWS::IoTWireless::PartnerAccount
@@ -373,6 +376,7 @@ AWS::Pipes::Pipe
 AWS::PricingPlanManager::Subscription
 AWS::Proton::EnvironmentTemplate
 AWS::Proton::ServiceTemplate
+AWS::QBusiness::Application
 AWS::QBusiness::DataAccessor
 AWS::QBusiness::Permission
 AWS::QuickSight::DataSet
@@ -459,6 +463,7 @@ AWS::SageMaker::Workforce
 AWS::Scheduler::ScheduleGroup
 AWS::SecretsManager::Secret
 AWS::SecretsManager::SecretTargetAttachment
+AWS::SecurityAgent::Application
 AWS::SecurityAgent::SecurityRequirementPack
 AWS::SecurityHub::DelegatedAdmin
 AWS::SecurityHub::Hub
@@ -498,6 +503,7 @@ AWS::WAFv2::WebACLAssociation
 AWS::Wisdom::KnowledgeBase
 AWS::Wisdom::MessageTemplate
 AWS::WorkSpacesWeb::Portal
+AWS::WorkspacesInstances::Volume
 AWS::WorkspacesInstances::VolumeAssociation
 AWS::WorkspacesInstances::WorkspaceInstance
 AWS::XRay::TransactionSearchConfig

@@ -97,7 +97,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(491);
+    expect(baseline.length).toBe(497);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {
@@ -141,6 +141,10 @@ describe('deleteShape (#8172)', () => {
     [['iam:CreateServiceLinkedRole', 'iam:DeleteServiceLinkedRole', 'x:DeleteThing'], undefined],
     [['iam:DeleteServiceLinkedRole', 'iam:GetServiceLinkedRoleDeletionStatus'], undefined],
     [['ec2:DeleteTags', 'ec2:DisassociateIpamResourceDiscovery'], 'no-removal'],
+    // Two services' same-named removals are two removals (review of #8241).
+    [['sso:DeleteApplication', 'cloudwatch:DeleteApplication'], 'multi-removal'],
+    // A malformed action reads as a write, never as its verb.
+    [['svc:GetItem:bad', 'x:DeleteThing'], 'write-first'],
   ] as const)('%j -> %s', (actions, shape) => {
     expect(deleteShape(actions)).toBe(shape);
   });
@@ -155,9 +159,14 @@ describe('deleteShape (#8172)', () => {
   it('reports an unlisted verb and an action it cannot read', () => {
     expect(
       unclassifiedVerbs(
-        JSON.stringify({ deleteActions: { 'AWS::A::B': ['x:FrobnicateThing', 'DeleteThing'], 'AWS::A::C': 'x' } })
+        JSON.stringify({ deleteActions: { 'AWS::A::B': ['x:FrobnicateThing', 'DeleteThing', 'svc:GetItem:bad'], 'AWS::A::C': 'x' } })
       )
-    ).toEqual(['frobnicate', 'malformed: "DeleteThing"', 'malformed: AWS::A::C']);
+    ).toEqual([
+      'frobnicate',
+      'malformed: "DeleteThing"',
+      'malformed: "svc:GetItem:bad"',
+      'malformed: AWS::A::C',
+    ]);
   });
 
   it('refuses an empty capture instead of reading an empty population', () => {

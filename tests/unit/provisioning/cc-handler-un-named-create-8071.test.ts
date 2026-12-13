@@ -116,6 +116,6 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
     // together fails here. Lower it when a row is measured (go-to-k/cdkd#8241
     // raised it once, for the rows found outside the name suffix).
     const unmeasured = entries.filter(([, row]) => row.verdict === 'unmeasured');
-    expect(unmeasured.length).toBe(145);
+    expect(unmeasured.length).toBe(148);
   });
 });

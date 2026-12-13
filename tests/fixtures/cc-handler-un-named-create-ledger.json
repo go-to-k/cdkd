@@ -1328,6 +1328,10 @@
       "verdict": "notGenerated",
       "detail": "platform selector, not a name"
     },
+    "AWS::ElasticBeanstalk::Environment.CNAMEPrefix": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::ElasticBeanstalk::Environment.EnvironmentName": {
       "verdict": "handlerNamed",
       "detail": "otQOzh2zUt-QdG2kV1UwQov",
@@ -1391,11 +1395,11 @@
     },
     "AWS::EventsV2::EventSource.Configuration/WebhookEventsConfiguration/AuthConfiguration/HmacAuthConfiguration/SecretValue": {
       "verdict": "notGenerated",
-      "detail": "a generated secret, no name"
+      "detail": "generated per create, but a secret, not a name"
     },
     "AWS::EventsV2::EventSource.Configuration/WebhookEventsConfiguration/AuthConfiguration/StaticTokenAuthConfiguration/SecretValue": {
       "verdict": "notGenerated",
-      "detail": "a generated secret, no name"
+      "detail": "generated per create, but a secret, not a name"
     },
     "AWS::FSx::Backup.FileSystemId": {
       "verdict": "notGenerated",
@@ -2048,6 +2052,10 @@
       "verdict": "notGenerated",
       "detail": "reference to KMS key"
     },
+    "AWS::M2::Environment.PreferredMaintenanceWindow": {
+      "verdict": "notGenerated",
+      "detail": "a maintenance window the service picks, no name"
+    },
     "AWS::MWAAServerless::Workflow.Name": {
       "verdict": "unmeasured",
       "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
@@ -2591,6 +2599,10 @@
       "verdict": "notGenerated",
       "detail": "reference to existing dataset"
     },
+    "AWS::QuickSight::RefreshSchedule.Schedule/ScheduleId": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::QuickSight::Template.Name": {
       "verdict": "unmeasured",
       "detail": "account has no QuickSight subscription (DescribeAccountSubscription: not found)"
@@ -2888,6 +2900,10 @@
     "AWS::Route53RecoveryReadiness::ResourceSet.ResourceSetName": {
       "verdict": "unmeasured",
       "detail": "ap-southeast-2: TypeNotFound; us-east-1: operation unavailable for new accounts (403)"
+    },
+    "AWS::Route53RecoveryReadiness::ResourceSet.Resources/*/ComponentId": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::Route53Resolver::FirewallDomainList.Name": {
       "verdict": "handlerNamed",

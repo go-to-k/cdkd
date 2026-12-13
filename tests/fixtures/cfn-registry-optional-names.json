@@ -2193,6 +2193,10 @@
    },
    {
     "property": "SolutionStackName"
+   },
+   {
+    "property": "CNAMEPrefix",
+    "signal": "description"
    }
   ],
   "AWS::ElasticLoadBalancing::LoadBalancer": [
@@ -3298,6 +3302,11 @@
    {
     "maxLength": 2048,
     "property": "KmsKeyId"
+   },
+   {
+    "pattern": "^\\S{1,50}$",
+    "property": "PreferredMaintenanceWindow",
+    "signal": "description"
    }
   ],
   "AWS::MWAAServerless::Workflow": [
@@ -4053,6 +4062,11 @@
    },
    {
     "property": "DataSetId"
+   },
+   {
+    "maxLength": 128,
+    "property": "Schedule/ScheduleId",
+    "signal": "primaryIdentifier"
    }
   ],
   "AWS::QuickSight::Template": [
@@ -4664,6 +4678,10 @@
   "AWS::Route53RecoveryReadiness::ResourceSet": [
    {
     "property": "ResourceSetName"
+   },
+   {
+    "property": "Resources/*/ComponentId",
+    "signal": "description"
    }
   ],
   "AWS::Route53Resolver::FirewallDomainList": [

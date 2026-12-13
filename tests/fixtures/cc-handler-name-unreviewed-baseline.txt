@@ -403,6 +403,7 @@ AWS::ElastiCache::Snapshot.ReplicationGroupId
 AWS::ElasticBeanstalk::Application.ApplicationName
 AWS::ElasticBeanstalk::ConfigurationTemplate.EnvironmentId
 AWS::ElasticBeanstalk::ConfigurationTemplate.SolutionStackName
+AWS::ElasticBeanstalk::Environment.CNAMEPrefix
 AWS::ElasticBeanstalk::Environment.EnvironmentName
 AWS::ElasticBeanstalk::Environment.SolutionStackName
 AWS::ElasticBeanstalk::Environment.TemplateName
@@ -710,6 +711,7 @@ AWS::QuickSight::Folder.Name
 AWS::QuickSight::OAuthClientApplication.ClientId
 AWS::QuickSight::RefreshSchedule.AwsAccountId
 AWS::QuickSight::RefreshSchedule.DataSetId
+AWS::QuickSight::RefreshSchedule.Schedule/ScheduleId
 AWS::QuickSight::Template.Name
 AWS::QuickSight::Topic.AwsAccountId
 AWS::QuickSight::Topic.Name
@@ -817,6 +819,7 @@ AWS::Route53RecoveryReadiness::ReadinessCheck.ReadinessCheckName
 AWS::Route53RecoveryReadiness::ReadinessCheck.ResourceSetName
 AWS::Route53RecoveryReadiness::RecoveryGroup.RecoveryGroupName
 AWS::Route53RecoveryReadiness::ResourceSet.ResourceSetName
+AWS::Route53RecoveryReadiness::ResourceSet.Resources/*/ComponentId
 AWS::Route53Resolver::FirewallDomainList.Name
 AWS::Route53Resolver::FirewallRuleGroup.Name
 AWS::Route53Resolver::FirewallRuleGroupAssociation.Name
