@@ -18,8 +18,8 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
  * to a population read from `@aws-cdk/aws-service-spec`, not to the pairs an
  * audit happened to examine. #7510 got past the hand-written table.
  *
- * A CANDIDATE pair (child C, parent P) is one where C names P — a top-level
- * `relationshipRefs` entry, or, within P's service, a property spelled
+ * A CANDIDATE pair (child C, parent P) is one where C names P — a
+ * `relationshipRefs` entry at any depth, or, within P's service, a property spelled
  * `<P>`/`<P>s`/`<P>Id`/`<P>Name`/`<P>Arn`... or P's one primary identifier —
  * or C shares P's service, and one of these says C sets what P models:
  *  - shape: a struct reached from P's properties has at least two members,
@@ -43,7 +43,7 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/sibling-owned-unreviewed-baseline.txt';
-const BASELINE_CEILING = 344;
+const BASELINE_CEILING = 363;
 const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 
 /** Member names too common to say one type sets another's property. */
@@ -143,6 +143,26 @@ function linkProperties(child: SpecResource, parent: SpecResource): string[] {
     .map(([key]) => key);
 }
 
+/** The types C names below its top level (a `relationshipRefs` entry inside a struct). */
+function nestedReferences(spec: SpecDb, resource: SpecResource): Set<string> {
+  const out = new Set<string>();
+  const visit = (props: Record<string, SpecProperty>, seen: ReadonlySet<string>, depth: number): void => {
+    for (const prop of Object.values(props)) {
+      if (depth > 0) for (const ref of prop.relationshipRefs ?? []) out.add(ref.cloudFormationType);
+      const leaf = (t: SpecType): void => {
+        if ('element' in t) leaf(t.element);
+        else if ('types' in t) t.types.forEach(leaf);
+        else if ('reference' in t && !seen.has(t.reference.$ref)) {
+          visit(spec.get('typeDefinition', t.reference.$ref).properties, new Set([...seen, t.reference.$ref]), depth + 1);
+        }
+      };
+      leaf(prop.type);
+    }
+  };
+  visit(resource.properties, new Set(), 0);
+  return out;
+}
+
 /** One candidate: its signals, and the parent paths they point at (for {@link mechanicalVerdict}). */
 interface Candidate {
   readonly signals: string[];
@@ -171,6 +191,8 @@ function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
     for (const prop of Object.values(child.properties)) {
       for (const ref of prop.relationshipRefs ?? []) parents.add(ref.cloudFormationType);
     }
+    const nested = nestedReferences(spec, child);
+    for (const t of nested) parents.add(t);
     parents.delete(c);
     for (const p of [...parents].sort()) {
       const parent = byType.get(p);
@@ -186,7 +208,7 @@ function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
           parentPaths.push(shape.path);
         }
       }
-      if (links.length > 0) {
+      if (links.length > 0 || nested.has(p)) {
         const pProps = parent.properties;
         const mutable = (k: string): boolean =>
           !(pProps[k]!.causesReplacement === 'yes' && SCALAR.has(pProps[k]!.type.type));
@@ -293,6 +315,10 @@ const REVIEWED: Readonly<Record<string, string>> = {
     'the share\'s ResourceArns are write-only; ResourceShareConfiguration is the share\'s own',
   'AWS::RAM::SourceAssociation AWS::RAM::ResourceShare':
     'the share\'s Sources and ResourceArns are write-only; ResourceShareConfiguration is the share\'s own',
+  'AWS::SNS::Topic AWS::Lambda::Function': 'an inline subscription endpoint names the function; the topic writes nothing into it',
+  'AWS::SNS::Topic AWS::SQS::Queue': 'an inline subscription endpoint names the queue; the topic writes nothing into it',
+  'AWS::Lambda::Function AWS::SNS::Topic': 'a dead-letter or destination target names the topic; the function writes nothing into it',
+  'AWS::ApiGateway::ApiKey AWS::ApiGateway::RestApi': 'StageKeys name the API; the key writes nothing into it (usage plans hold the association)',
   'AWS::DynamoDB::Table AWS::DynamoDB::GlobalTable': 'two table types sharing a shape; a table writes no global table',
   'AWS::DynamoDB::GlobalTable AWS::DynamoDB::Table': 'two table types sharing a shape; a global table writes no table',
   'AWS::Route53::RecordSet AWS::Route53::RecordSetGroup': 'a record set writes its zone, never a record set group',
