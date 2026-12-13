@@ -838,8 +838,8 @@ function siblingDeclared(
  * resource this deploy CERTAINLY replaces (a property change requiring
  * replacement on the template's own word, which is how `--replace-resource`
  * marks its targets), a `--recreate-via-*` target, and a record of another
- * type. Every row's type has no SDK provider (the population test pins it to
- * tier 2), so its update always goes through Cloud Control, whatever
+ * type. Every row's type has no SDK provider (the population test checks
+ * this), so its update always goes through Cloud Control, whatever
  * `provisionedBy` a record carries (`cdkd import` writes `sdk`). A
  * replacement CEILING (a promoted reader whose referent may keep its value)
  * is still refused: when the value does not move, the engine updates in

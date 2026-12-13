@@ -312,6 +312,7 @@ AWS::CustomerProfiles::DomainObjectType Description EncryptionKey Tags
 AWS::CustomerProfiles::EventStream Tags
 AWS::CustomerProfiles::EventTrigger Description EventTriggerLimits IntentFilterDefinition SegmentFilter Tags
 AWS::CustomerProfiles::Integration EventTriggerNames ObjectTypeName ObjectTypeNames Scope Tags
+AWS::CustomerProfiles::IntentDefinition Intents Tags
 AWS::CustomerProfiles::ObjectType EncryptionKey Fields Keys SourceLastUpdatedTimestampFormat TemplateId
 AWS::CustomerProfiles::Recommender Description RecommenderConfig Tags
 AWS::CustomerProfiles::RecommenderFilter Tags
@@ -383,6 +384,12 @@ AWS::DevOpsAgent::Association Capabilities
 AWS::DevOpsAgent::PrivateConnection Tags
 AWS::DevOpsAgent::Service Name Tags
 AWS::DevOpsAgent::Trigger Status
+AWS::DeviceFarm::DevicePool Description MaxDevices Name Rules Tags
+AWS::DeviceFarm::InstanceProfile Description ExcludeAppPackagesFromCleanup Name PackageCleanup RebootAfterUse Tags
+AWS::DeviceFarm::NetworkProfile Description DownlinkBandwidthBits DownlinkDelayMs DownlinkJitterMs DownlinkLossPercent Name Tags UplinkBandwidthBits UplinkDelayMs UplinkJitterMs UplinkLossPercent
+AWS::DeviceFarm::Project DefaultJobTimeoutMinutes EnvironmentVariables ExecutionRoleArn Name Tags VpcConfig
+AWS::DeviceFarm::TestGridProject Description Name Tags
+AWS::DeviceFarm::VPCEConfiguration ServiceDnsName Tags VpceConfigurationDescription VpceConfigurationName VpceServiceName
 AWS::DirectConnect::Connection LagId Tags
 AWS::DirectConnect::DirectConnectGateway Tags
 AWS::DirectConnect::DirectConnectGatewayAssociation AllowedPrefixesToDirectConnectGateway
@@ -567,6 +574,8 @@ AWS::GameLift::GameServerGroup BalancingStrategy GameServerGroupName GameServerP
 AWS::GameLift::GameSessionQueue Destinations FilterConfiguration LogConfiguration NotificationTarget PriorityConfiguration
 AWS::GameLift::MatchmakingConfiguration AdditionalPlayerCount BackfillMode CreationTime FlexMatchMode GameProperties GameSessionData GameSessionQueueArns NotificationTarget RuleSetArn
 AWS::GameLift::Script Name Tags Version
+AWS::GameLiftStreams::Application ApplicationLogOutputUri ApplicationLogPaths Description Tags
+AWS::GameLiftStreams::StreamGroup DefaultApplication Description LocationConfigurations Tags
 AWS::GlobalAccelerator::Accelerator FlowLogsS3Bucket FlowLogsS3Prefix IpAddresses
 AWS::GlobalAccelerator::CrossAccountAttachment Name Principals Tags
 AWS::Glue::Catalog AllowFullTableExternalDataAccess CreateDatabaseDefaultPermissions CreateTableDefaultPermissions Description FederatedCatalog Parameters Tags TargetRedshiftCatalog
@@ -675,6 +684,12 @@ AWS::IoTFleetWise::ModelManifest Description Nodes Status Tags
 AWS::IoTFleetWise::SignalCatalog Description NodeCounts Nodes Tags
 AWS::IoTFleetWise::StateTemplate DataExtraDimensions Description MetadataExtraDimensions Tags
 AWS::IoTFleetWise::Vehicle Attributes StateTemplates Tags
+AWS::IoTManagedIntegrations::AccountAssociation Description Name Tags
+AWS::IoTManagedIntegrations::CloudConnector Description Name
+AWS::IoTManagedIntegrations::CredentialLocker Tags
+AWS::IoTManagedIntegrations::ManagedThing Brand CapabilityReport Classification CredentialLockerId MetaData Model Name Owner Tags WiFiSimpleSetupConfiguration
+AWS::IoTManagedIntegrations::OtaTask Description Tags TaskConfigurationId
+AWS::IoTManagedIntegrations::ProvisioningProfile Tags
 AWS::IoTSecureTunneling::Tunnel Tags
 AWS::IoTSiteWise::Application Tags
 AWS::IoTSiteWise::Asset AssetModelId AssetName
@@ -878,6 +893,7 @@ AWS::NetworkSecurityManager::Policy AssociatedTemplateAndRuleList PolicyDescript
 AWS::NetworkSecurityManager::Rule Configuration RuleDescription Tags
 AWS::NetworkSecurityManager::Scope ScopeConfiguration ScopeDescription Tags
 AWS::NetworkSecurityManager::Template AssociatedRuleList Tags TemplateDescription
+AWS::NimbleStudio::Studio AdminRoleArn DisplayName StudioEncryptionConfiguration UserRoleArn
 AWS::Notifications::EventRule EventPattern
 AWS::Notifications::ManagedNotificationAccountContactAssociation IsSensitiveEventsSubscribed
 AWS::Notifications::ManagedNotificationAdditionalChannelAssociation IsSensitiveEventsSubscribed
@@ -957,6 +973,7 @@ AWS::QBusiness::Plugin CustomPluginConfiguration ServerUrl State Tags
 AWS::QBusiness::Retriever RoleArn Tags
 AWS::QBusiness::WebExperience BrowserExtensionConfiguration CustomizationConfiguration IdentityProviderConfiguration Origins RoleArn SamplePromptsControlMode Subtitle Tags Title WelcomeMessage
 AWS::QLDB::Stream Tags
+AWS::QuickSight::Account NotificationEmail TerminationProtectionEnabled
 AWS::QuickSight::ActionConnector Description Permissions Tags
 AWS::QuickSight::Agent ActionConnectors Description IconId Spaces StarterPrompts Tags WelcomeMessage
 AWS::QuickSight::Analysis Errors Permissions Sheets Tags ThemeArn
