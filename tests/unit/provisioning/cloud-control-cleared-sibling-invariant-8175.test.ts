@@ -437,8 +437,11 @@ describe('settleClearedSiblings (#8175)', () => {
     // The refusal names the handler code (C12).
     expect(warn.mock.calls[0]?.[0]).toContain('CloudControlOperationFailedError AccessDenied');
     // A re-run whose pre-send read failed proves it again: the spent budget must not hand it on.
-    const rerun = await run({ budget, send: vi.fn() });
+    const debug = vi.fn();
+    const rerun = await run({ budget, send: vi.fn(), debug });
     expect(rerun.stillLost).toEqual([]);
+    // Never told it will be sent again (C14).
+    expect(debug.mock.calls.some(([m]) => String(m).includes('next deploy sends'))).toBe(false);
   });
 
   it('never sends on a drift --revert or a rollback replay', async () => {
