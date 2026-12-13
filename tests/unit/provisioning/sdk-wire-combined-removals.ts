@@ -18,11 +18,12 @@
  * sends the same request for "remove A and B" as for "remove A from a bag
  * that never had B", because it resets an omitted field. So the check looks
  * for what B's removal TARGETS (`skippedResetUnits`): the request members
- * (`command location value`) B's solo removal adds, minus A's own values and
- * minus what the removal of A alone sends anyway. A whole request that relies
- * on omission adds nothing of its own; a reset call or an explicit reset
- * value does. A pair is flagged only when the combined removal lacks one of
- * those members.
+ * (`command location value`) B's solo removal adds, minus A's own values.
+ * What the removal of A alone sends too is owed once, not twice, and each
+ * request of B's solo removal must have its own members sent together by
+ * one combined request. A whole request that relies on omission adds
+ * nothing of its own; a reset call or an explicit reset value does. A pair
+ * is flagged only when the combined removal lacks one of those members.
  *
  * - A NEW pair: decide whether skipping B's reset beside A's removal is
  *   right. Where CloudFormation resets B on the combined removal (measure it:
@@ -66,7 +67,9 @@
  * request-identity check is per request, not per list entry.
  * What the single-removal verdicts already account for is not flagged
  * (`unexplained`): a member riding a call A's removal never makes, A's own
- * list entry, A's own value, a kept member re-shaped.
+ * empty value, a kept member re-shaped. A member of A's own list entry (a
+ * patch re-asserted under a new key) is a row, not derived: what an entry
+ * member means is the landing tracer's to say, not a name match.
  */
 
 /** The legacy marker: a flagged pair with no measurement cited yet. */
@@ -312,17 +315,9 @@ const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9
  *   (its own verdict is the removal-reset ledger's), and B's removal from a
  *   bag that never had A makes none either (`soloWithoutA`): B needs the
  *   call only for A.
- * - A's list entry: the member sits directly in a list entry (a patch
- *   operation, a change-batch item, a group pair) that holds one of A's
- *   values, and is not named like B (its own name or a registered wire
- *   rename; an unregistered rename fails the landing tracer): A's entry
- *   re-asserted (a method setting's patch re-sent under its new key once B,
- *   part of the key, is removed). A member nested deeper in the entry is not
- *   covered.
  * - A's own value: an empty container (`{}` / `[]`, which no variation can
  *   vary) named like A, under no member named like B, that B's removal from
- *   a bag without A does not send. A list entry inside a serialized
- *   document is never taken for A's entry.
+ *   a bag without A does not send.
  * - A kept member re-shaped: the value is one a scalar member directly in
  *   B's struct still declares in the combined template, and the combined
  *   removal sends that member name and value at another location (a
@@ -336,41 +331,28 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
   const sentCommands = new Set(
     [...sent.keys(), ...requestUnits(runs.combinedKept).keys()].map((u) => split(u)[0])
   );
-  // Each solo-removal leaf as its unit, the list entry nearest it, and
-  // whether it sits directly in that entry.
-  const entriesOf = (line: string, i: number) => {
+  // Each solo-removal leaf (indexed) -> its unit (indices as `*`).
+  const leavesOf = (line: string): Map<string, string> => {
     const [command, input] = JSON.parse(line) as [string, unknown];
     const out: string[] = [];
     leaves(input, [], out, true);
     return new Map(
       out.map((leaf) => {
         const [location, value] = leaf.split('\t') as [string, string];
-        const segs = JSON.parse(location) as (string | number)[];
-        const at = segs.map((seg) => typeof seg === 'number').lastIndexOf(true);
-        const starred = segs.map((seg) => (typeof seg === 'number' ? '*' : seg));
-        return [
-          leaf,
-          {
-            unit: `${command}\t${JSON.stringify(starred)}\t${value}`,
-            entry: at < 0 ? undefined : `${i}\t${JSON.stringify(segs.slice(0, at + 1))}`,
-            direct: at === segs.length - 2,
-          },
-        ];
+        const starred = (JSON.parse(location) as (string | number)[]).map((seg) =>
+          typeof seg === 'number' ? '*' : seg
+        );
+        return [leaf, `${command}\t${JSON.stringify(starred)}\t${value}`];
       })
     );
   };
-  const solo = runs.soloRemoved.map(entriesOf);
-  // A's values: the solo-removal leaves its variation changes, by request.
+  const solo = runs.soloRemoved.map(leavesOf);
+  // The solo removal's requests that carry A's values: those its variation changes.
   const aRequests = new Set<number>();
-  const aEntries = new Set<string>();
   if (runs.soloRemoved.length === runs.soloVaried.length) {
     runs.soloVaried.forEach((line, i) => {
-      const varied = entriesOf(line, i);
-      for (const [leaf, { entry }] of solo[i]!) {
-        if (varied.has(leaf)) continue;
-        aRequests.add(i);
-        if (entry !== undefined) aEntries.add(entry);
-      }
+      const varied = leavesOf(line);
+      if ([...solo[i]!.keys()].some((leaf) => !varied.has(leaf))) aRequests.add(i);
     });
   }
   const kept = keptSiblings(runs);
@@ -398,19 +380,12 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       (seg): seg is string => typeof seg === 'string'
     );
     const name = names.length > 0 ? memberKey(names[names.length - 1]!) : undefined;
-    const at = solo.flatMap((m, i) =>
-      [...m.values()].filter((l) => l.unit === unit).map((l) => ({ ...l, i }))
-    );
+    const at = solo.flatMap((m, i) => ([...m.values()].includes(unit) ? [i] : []));
     const ofACall =
       bAloneCommands !== undefined &&
       !bAloneCommands.has(command) &&
       !sentCommands.has(command) &&
-      at.some((l) => aRequests.has(l.i));
-    const ofAEntry =
-      name !== undefined &&
-      !bNames.has(name) &&
-      !location.includes(JSON.stringify(DOCUMENT)) &&
-      at.some((l) => l.direct && l.entry !== undefined && aEntries.has(l.entry));
+      at.some((i) => aRequests.has(i));
     // Moved, not reset: never under B, and the combined removal sends the
     // same member name and value at another location.
     const segments = JSON.parse(location) as (string | number)[];
@@ -439,7 +414,7 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       ) &&
       bAlone !== undefined &&
       !bAlone.has(unit);
-    if (!ofACall && !ofAEntry && !reshaped && !ofAName) out.set(unit, n);
+    if (!ofACall && !reshaped && !ofAName) out.set(unit, n);
   }
   return out;
 }
@@ -585,11 +560,190 @@ export function unrecordedCombinedRemovalMessage(
 
 /** Resource type -> `<A>+<B>` -> why B's reset is skipped beside A's removal, and what is. */
 export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
+  'AWS::Route53::RecordSetGroup': {
+    'RecordSets.*.{others}+RecordSets.*.MultiValueAnswer': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.MultiValueAnswer': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.AZAffinity': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.AZAffinity': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.CidrRoutingConfig': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.CidrRoutingConfig': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.GeoProximityLocation.LocalZoneGroup': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.GeoProximityLocation.Coordinates': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.GeoProximityLocation': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.GeoProximityLocation': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.GeoLocation.ContinentCode': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.GeoLocation': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.GeoLocation': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.Failover': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.Failover': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.Region': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.Region': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.HealthCheckId': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.HealthCheckId': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.Weight': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.Weight': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.ResourceRecords': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.ResourceRecords': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.{others}+RecordSets.*.TTL': {
+      evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+    'RecordSets.*.SetIdentifier+RecordSets.*.TTL': {
+      evidence: `${BY_DESIGN}SetIdentifier is the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,
+      skips: [
+        'ChangeResourceRecordSetsCommand ["ChangeBatch","Changes","*","Action"] "UPSERT"',
+      ],
+    },
+  },
   'AWS::ApiGateway::Stage': {
+    'MethodSettings.*.{others}+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped members are the removed settings' own patches, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+      ],
+    },
+    'MethodSettings.*.{others}+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped members are the removed settings' own patches, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+      ],
+    },
     'MethodSettings.*.CacheDataEncrypted+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed CacheDataEncrypted's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/caching/dataEncrypted"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.CacheDataEncrypted+MethodSettings.*.ResourcePath': {
@@ -597,12 +751,14 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/caching/dataEncrypted"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/caching/dataEncrypted"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.CacheTtlInSeconds+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed CacheTtlInSeconds's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/caching/ttlInSeconds"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.CacheTtlInSeconds+MethodSettings.*.ResourcePath': {
@@ -610,12 +766,14 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/caching/ttlInSeconds"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/caching/ttlInSeconds"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.CachingEnabled+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed CachingEnabled's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/caching/enabled"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.CachingEnabled+MethodSettings.*.ResourcePath': {
@@ -623,12 +781,14 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/caching/enabled"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/caching/enabled"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.DataTraceEnabled+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed DataTraceEnabled's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/logging/dataTrace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.DataTraceEnabled+MethodSettings.*.ResourcePath': {
@@ -636,12 +796,14 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/logging/dataTrace"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/logging/dataTrace"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.LoggingLevel+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed LoggingLevel's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/logging/loglevel"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.LoggingLevel+MethodSettings.*.ResourcePath': {
@@ -649,12 +811,14 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/logging/loglevel"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/logging/loglevel"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.MetricsEnabled+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed MetricsEnabled's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/metrics/enabled"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.MetricsEnabled+MethodSettings.*.ResourcePath': {
@@ -662,12 +826,14 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/metrics/enabled"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/metrics/enabled"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.ThrottlingBurstLimit+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed ThrottlingBurstLimit's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/throttling/burstLimit"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.ThrottlingBurstLimit+MethodSettings.*.ResourcePath': {
@@ -675,12 +841,14 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/throttling/burstLimit"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/throttling/burstLimit"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.ThrottlingRateLimit+MethodSettings.*.HttpMethod': {
       evidence: `${BY_DESIGN}the skipped path is the removed ThrottlingRateLimit's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/throttling/rateLimit"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
     'MethodSettings.*.ThrottlingRateLimit+MethodSettings.*.ResourcePath': {
@@ -688,6 +856,7 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/throttling/rateLimit"',
         'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/throttling/rateLimit"',
+        'UpdateStageCommand ["patchOperations","*","op"] "replace"',
       ],
     },
   },
@@ -794,6 +963,42 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     },
   },
   'AWS::EC2::SecurityGroup': {
+    'SecurityGroupEgress.*.CidrIp+SecurityGroupEgress.*.ToPort': {
+      evidence: `${BY_DESIGN}the removed CidrIp is the rule's source: without it the re-authorized rule names no source, which EC2 refuses, so nothing of the source is sent`,
+      skips: [
+        'AuthorizeSecurityGroupEgressCommand ["IpPermissions","*","IpRanges","*","Description"] "e"',
+      ],
+    },
+    'SecurityGroupEgress.*.CidrIp+SecurityGroupEgress.*.FromPort': {
+      evidence: `${BY_DESIGN}the removed CidrIp is the rule's source: without it the re-authorized rule names no source, which EC2 refuses, so nothing of the source is sent`,
+      skips: [
+        'AuthorizeSecurityGroupEgressCommand ["IpPermissions","*","IpRanges","*","Description"] "e"',
+      ],
+    },
+    'SecurityGroupIngress.*.SourceSecurityGroupId+SecurityGroupIngress.*.ToPort': {
+      evidence: `${BY_DESIGN}the removed SourceSecurityGroupId is the rule's source: without it the re-authorized rule names no source, which EC2 refuses, so nothing of the source is sent`,
+      skips: [
+        'AuthorizeSecurityGroupIngressCommand ["IpPermissions","*","UserIdGroupPairs","*","UserId"] "123456789012"',
+      ],
+    },
+    'SecurityGroupIngress.*.SourceSecurityGroupId+SecurityGroupIngress.*.FromPort': {
+      evidence: `${BY_DESIGN}the removed SourceSecurityGroupId is the rule's source: without it the re-authorized rule names no source, which EC2 refuses, so nothing of the source is sent`,
+      skips: [
+        'AuthorizeSecurityGroupIngressCommand ["IpPermissions","*","UserIdGroupPairs","*","UserId"] "123456789012"',
+      ],
+    },
+    'SecurityGroupIngress.*.CidrIp+SecurityGroupIngress.*.ToPort': {
+      evidence: `${BY_DESIGN}the removed CidrIp is the rule's source: without it the re-authorized rule names no source, which EC2 refuses, so nothing of the source is sent`,
+      skips: [
+        'AuthorizeSecurityGroupIngressCommand ["IpPermissions","*","IpRanges","*","Description"] "a"',
+      ],
+    },
+    'SecurityGroupIngress.*.CidrIp+SecurityGroupIngress.*.FromPort': {
+      evidence: `${BY_DESIGN}the removed CidrIp is the rule's source: without it the re-authorized rule names no source, which EC2 refuses, so nothing of the source is sent`,
+      skips: [
+        'AuthorizeSecurityGroupIngressCommand ["IpPermissions","*","IpRanges","*","Description"] "a"',
+      ],
+    },
     'SecurityGroupEgress.*.CidrIp+SecurityGroupEgress.*.Description': {
       evidence: `${BY_DESIGN}the removed CidrIp changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
@@ -808,6 +1013,8 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","ToPort"] 80',
       ],
     },
     'SecurityGroupEgress.*.ToPort+SecurityGroupEgress.*.Description': {
@@ -815,12 +1022,15 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","FromPort"] 80',
       ],
     },
     'SecurityGroupEgress.*.{others}+SecurityGroupEgress.*.Description': {
       evidence: `${BY_DESIGN}the removed members change the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
       ],
     },
     'SecurityGroupIngress.*.CidrIp+SecurityGroupIngress.*.Description': {
@@ -837,6 +1047,8 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","ToPort"] 80',
       ],
     },
     'SecurityGroupIngress.*.ToPort+SecurityGroupIngress.*.Description': {
@@ -844,12 +1056,15 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: [
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","FromPort"] 80',
       ],
     },
     'SecurityGroupIngress.*.{others}+SecurityGroupIngress.*.Description': {
       evidence: `${BY_DESIGN}the removed members change the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
       ],
     },
   },

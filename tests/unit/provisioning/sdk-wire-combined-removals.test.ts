@@ -424,7 +424,7 @@ describe('skippedResetUnits', () => {
   const metrics = { op: 'replace', path: '/p/*/metrics/enabled', value: 'true' };
   const caching = (value: string) => ({ op: 'replace', path: '/p/*/caching/enabled', value });
 
-  it("passes A's own list entry re-asserted beside B's change", () => {
+  it("flags A's own list entry re-asserted beside B's change: a row, never derived", () => {
     expect(
       skippedResetUnits({
         soloRemoved: [patch([moved, caching('true'), metrics])],
@@ -432,10 +432,12 @@ describe('skippedResetUnits', () => {
         soloVaried: [patch([moved, caching('false'), metrics])],
         combinedRemoved: [patch([moved, metrics])],
         combinedKept: [],
-        // B's removal from a bag that never had A sends no caching patch.
         soloWithoutA: [patch([moved, metrics])],
       })
-    ).toEqual([]);
+    ).toEqual([
+      'UpdateStageCommand ["patchOperations","*","op"] "replace"',
+      'UpdateStageCommand ["patchOperations","*","path"] "/p/*/caching/enabled"',
+    ]);
   });
 
   it("flags B's own member in A's list entry (named like B)", () => {

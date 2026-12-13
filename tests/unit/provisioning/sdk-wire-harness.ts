@@ -1484,6 +1484,8 @@ async function combinedRemovalsOf(
     const wireNames = [
       String(b[b.length - 1]),
       ...(c.renames?.members?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
+      // A struct B's children sit under on the wire (`containers`).
+      ...(c.renames?.containers?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
     ].map(memberKey);
     const sendsB =
       Object.hasOwn(c.renames?.transformed ?? {}, bLabel) ||
