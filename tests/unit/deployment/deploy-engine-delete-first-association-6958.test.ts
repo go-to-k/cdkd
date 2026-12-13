@@ -22,6 +22,7 @@ import type {
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan.js';
+import { foreignHolderRefusal, stackRecordHoldingKey } from '../../../src/provisioning/foreign-create-holder.js';
 
 const printed = vi.hoisted(() => ({ info: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', async () => {
@@ -151,6 +152,13 @@ describe('a gateway attachment or a route table association is replaced delete-f
         for (const [otherId, other] of live) {
           if (other[shape.holder] !== props[shape.holder]) continue;
           if (shape.createReplaces === true) {
+            // Exercise the EC2 provider's ownership check with the deploy's
+            // actual view, where Link is an in-flight UPDATE (#8236).
+            const holder = stackRecordHoldingKey(
+              false,
+              (write) => write.resourceType === _type && write.physicalId === otherId
+            );
+            if (holder === undefined) throw foreignHolderRefusal('foreign association', _type, _logicalId);
             live.delete(otherId);
             continue;
           }
@@ -335,7 +343,43 @@ describe('a gateway attachment or a route table association is replaced delete-f
     const result = await deploy();
 
     expect(order[0]).toBe('create link-b');
+    expect(result.state.resources['Link']?.physicalId).toBe('link-b');
     expect(linkOp(result.completedOperations)?.oldDeletedBeforeCreate).not.toBe(true);
+  });
+
+  it('refuses an unsupported Snapshot before create can consume the old association', async () => {
+    shape = SHAPES['acl']!;
+    live = new Map([['link-a', { SubnetId: 'h-1', NetworkAclId: 'a' }]]);
+    await expect(deploy({ updateReplacePolicy: 'Snapshot' })).rejects.toMatchObject({
+      cause: { code: 'FINAL_SNAPSHOT_UNSUPPORTED' },
+    });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect([...live.keys()]).toEqual(['link-a']);
+    expect(saved.at(-1)!.resources['Link']!.physicalId).toBe('link-a');
+    const failed = journaledFailed[0]!.find((op) => op.logicalId === 'Link');
+    expect(failed).toBeDefined();
+    expect(failed).not.toHaveProperty('attemptedProperties');
+  });
+
+  it('honors --skip-final-snapshot when replacing an association', async () => {
+    shape = SHAPES['acl']!;
+    live = new Map([['link-a', { SubnetId: 'h-1', NetworkAclId: 'a' }]]);
+    const result = await deploy({
+      engine: makeEngine({ skipFinalSnapshot: true }),
+      updateReplacePolicy: 'Snapshot',
+    });
+    expect(result.state.resources['Link']!.physicalId).toBe('link-b');
+    expect([...live.keys()]).toEqual(['link-b']);
+  });
+
+  it.each(['foreign', 'retained'])('does not take over a %s ACL association', async (kind) => {
+    shape = SHAPES['acl']!;
+    const id = kind === 'foreign' ? 'link-outside' : 'link-a';
+    live = new Map([[id, { SubnetId: 'h-1', NetworkAclId: 'a' }]]);
+    await expect(deploy(kind === 'retained' ? { updateReplacePolicy: 'Retain' } : {}))
+      .rejects.toMatchObject({ cause: { message: 'foreign association' } });
+    expect([...live.keys()]).toEqual([id]);
   });
 
   it('UpdateReplacePolicy: Retain keeps the old link and the create-first order', async () => {
