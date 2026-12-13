@@ -159,7 +159,8 @@ export async function resolveRef(
   resolver: IntrinsicFunctionResolver,
   logicalId: string,
   context: ResolverContext,
-  onParameter?: () => void
+  onParameter?: () => void,
+  fallback?: 'GetAtt'
 ): Promise<unknown> {
   // `Object.hasOwn`, not a bare property read (issue #2767). `logicalId` is
   // template-controlled, and a plain-object read walks the PROTOTYPE chain:
@@ -392,7 +393,8 @@ export async function resolveRef(
   //    fixture. The builder is the identity on every legitimate id.
   const loggedLogicalId = displayMasked(resolver, logicalId, context);
   const notFoundMsg = `Ref ${loggedLogicalId} not found (not a resource, parameter, or pseudo parameter)`;
-  if (context.bestEffort) {
+  // A dotted Sub variable still has an attribute lookup to try (#8225).
+  if (context.bestEffort || fallback === 'GetAtt') {
     resolver.logger.debug(notFoundMsg);
   } else {
     resolver.logger.warn(notFoundMsg);

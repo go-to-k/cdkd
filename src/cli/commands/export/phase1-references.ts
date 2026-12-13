@@ -2,6 +2,7 @@ import {
   mentionsDynamicReference,
   recordedSecrecyOf,
 } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { subTarget } from '../../../utils/sub-target.js';
 import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
 import { secretNameNeedlesOf } from '../../../deployment/secret-name-needles.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -113,17 +114,13 @@ function readsAnotherStack(value: unknown): boolean {
 }
 
 /** Every `${X}` / `${X.attr}` placeholder of an `Fn::Sub` string, `${!...}` literals excepted. */
-function subPlaceholders(text: string): Phase1Reference[] {
+function subPlaceholders(text: string, bound: ReadonlySet<string>): Phase1Reference[] {
   const out: Phase1Reference[] = [];
   for (const m of text.matchAll(/\$\{([^}]*)\}/g)) {
     const inner = m[1]!;
-    if (inner.startsWith('!')) continue;
-    const dot = inner.indexOf('.');
-    out.push(
-      dot < 0
-        ? { target: inner, attribute: 'Ref' }
-        : { target: inner.slice(0, dot), attribute: inner.slice(dot + 1) }
-    );
+    const target = subTarget(inner, bound);
+    if (target)
+      out.push({ target, attribute: target === inner ? 'Ref' : inner.slice(target.length + 1) });
   }
   return out;
 }
@@ -175,9 +172,7 @@ function omittedReferences(
         const text = typeof arg === 'string' ? arg : Array.isArray(arg) ? arg[0] : undefined;
         const vars = Array.isArray(arg) && isPlainObject(arg[1]) ? arg[1] : {};
         if (typeof text === 'string') {
-          for (const ref of subPlaceholders(text)) {
-            if (!Object.hasOwn(vars, ref.target)) add(ref);
-          }
+          for (const ref of subPlaceholders(text, new Set(Object.keys(vars)))) add(ref);
         }
         if (Array.isArray(arg)) walk(arg.slice(1));
         return;

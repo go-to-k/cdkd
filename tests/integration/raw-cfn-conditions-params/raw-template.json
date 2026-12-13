@@ -7,6 +7,11 @@
       "Default": "dev",
       "AllowedValues": ["dev", "prod"]
     },
+    "WriteEnvParam": {
+      "Type": "String",
+      "Default": "yes",
+      "AllowedValues": ["yes", "no"]
+    },
     "RetentionSeconds": {
       "Type": "Number",
       "Default": 120
@@ -20,7 +25,8 @@
   },
   "Conditions": {
     "IsProd": { "Fn::Equals": [{ "Ref": "Env" }, "prod"] },
-    "IsDev": { "Fn::Not": [{ "Condition": "IsProd" }] }
+    "WriteEnv": { "Fn::Equals": [{ "Ref": "WriteEnvParam" }, "yes"] },
+    "IsDev": { "Fn::And": [{ "Condition": "WriteEnv" }, { "Fn::Not": [{ "Condition": "IsProd" }] }] }
   },
   "Resources": {
     "WorkQueue": {
@@ -58,12 +64,24 @@
     },
     "EnvParam": {
       "Type": "AWS::SSM::Parameter",
-      "Condition": "IsDev",
+      "Condition": "WriteEnv",
       "Properties": {
         "Name": "/cdkd-raw-cfn-cond/env",
         "Type": "String",
         "Value": {
-          "Fn::Sub": "${Env}:${WorkQueue.QueueName}:${AWS::StackName}"
+          "Fn::If": [
+            "IsProd",
+            { "Ref": "ProdOnlyParam" },
+            {
+              "Fn::Sub": [
+                "${WorkQueue}:${WorkQueue.QueueName}:${ProdOnlyParam.Arn}",
+                {
+                  "WorkQueue": { "Ref": "Env" },
+                  "ProdOnlyParam.Arn": { "Ref": "AWS::StackName" }
+                }
+              ]
+            }
+          ]
         }
       }
     }

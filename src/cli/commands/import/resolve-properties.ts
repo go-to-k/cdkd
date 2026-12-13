@@ -1,3 +1,4 @@
+import { subTarget } from '../../../utils/sub-target.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -935,11 +936,12 @@ function referencedIds(value: unknown, conditions: Record<string, boolean>): str
         // `${Name}` / `${Name.Attr}` in the string, less the names its own
         // variable map binds; `${!Literal}` is an escape, not a reference.
         const [body, vars] = Array.isArray(child) ? child : [child, undefined];
-        const bound = vars !== null && typeof vars === 'object' ? Object.keys(vars) : [];
+        const bound =
+          vars !== null && typeof vars === 'object' ? new Set(Object.keys(vars)) : undefined;
         if (typeof body === 'string') {
           for (const m of body.matchAll(/\$\{([^!}][^}]*)\}/g)) {
-            const id = m[1]!.split('.')[0]!;
-            if (!bound.includes(id)) targets.push(id);
+            const id = subTarget(m[1]!, bound);
+            if (id) targets.push(id);
           }
         }
       }

@@ -3272,15 +3272,19 @@ return {
 
 Used to determine proper deletion order in `destroy` command.
 
-**Dependency Recording Timing**: Extracted from DAG during deployment
+On deploy, cdkd reads `DependsOn` and references such as `Ref`, `Fn::GetAtt`
+and `Fn::Sub` from the template. It walks both branches of `Fn::If` and
+keeps only logical IDs in the resource set after condition evaluation.
+Parameters and resources excluded by a false `Condition` leave no entry.
 
-```typescript
-// deploy-engine.ts
-const resourceState: ResourceState = {
-  // ...
-  dependencies: dagNode.dependencies.map(dep => dep.logicalId),
-};
-```
+Deploy refreshes these lists for each stack it processes successfully, even
+when no resource changed. Destroying an older stack before such a refresh
+can still report a missing dependency. Import updates the lists on records
+it rebuilds and keeps references to resources already tracked in state.
+Import also keeps a dependency when a parameter default or an unknown stack
+identity could make the condition differ from the deployed value.
+Scheduling edges added by the deployment graph are separate. At destroy
+time, cdkd rebuilds the graph from state and adds implicit deletion edges.
 
 **Determining Deletion Order**: Topological sort in reverse of dependencies
 
