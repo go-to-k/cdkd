@@ -5,8 +5,8 @@
  *
  * A child can be stored inside (or attached to) a parent only if it NAMES the
  * parent, so a CANDIDATE pair (child C, parent P) is one where a top-level
- * property of C names P: a `relationshipRefs` entry for P, or, within P's
- * service, a property spelled `<P>` / `<P>s` / `<P>Id` / `<P>Name` / `<P>Arn`
+ * property of C names P: a `relationshipRefs` entry for P at any depth of its
+ * value, or, within P's service (and P not C itself), a property spelled `<P>` / `<P>s` / `<P>Id` / `<P>Name` / `<P>Arn`
  * (and plurals), or P's one primary identifier.
  *
  * Every candidate carries a verdict: a table entry (`mayBeStoredIn`), a
@@ -26,29 +26,37 @@ import {
   mayBeStoredIn,
 } from '../../../src/deployment/child-of-recreated-parent.js';
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/child-of-recreated-parent-unreviewed-baseline.txt';
-const BASELINE_CEILING = 1233;
+const BASELINE_CEILING = 1934;
 
 interface SpecProperty {
   readonly relationshipRefs?: ReadonlyArray<{ readonly cloudFormationType: string }>;
+  readonly type: SpecType;
 }
+type SpecType =
+  | { readonly type: 'array' | 'map'; readonly element: SpecType }
+  | { readonly type: 'union'; readonly types: readonly SpecType[] }
+  | { readonly type: 'ref'; readonly reference: { readonly $ref: string } }
+  | { readonly type: string };
 interface SpecResource {
   readonly cloudFormationType: string;
   readonly primaryIdentifier?: readonly string[];
   readonly properties: Record<string, SpecProperty>;
 }
 
-const RESOURCES: readonly SpecResource[] = (
+const SPEC = (
   createRequire(import.meta.url)('@aws-cdk/aws-service-spec') as {
-    loadAwsServiceSpecSync: () => { all(kind: 'resource'): readonly SpecResource[] };
+    loadAwsServiceSpecSync: () => {
+      all(kind: 'resource'): readonly SpecResource[];
+      get(kind: 'typeDefinition', id: string): { readonly properties: Record<string, SpecProperty> };
+    };
   }
-)
-  .loadAwsServiceSpecSync()
-  .all('resource')
-  .filter((r) => !r.cloudFormationType.startsWith('AWS::Serverless::'));
+).loadAwsServiceSpecSync();
+const RESOURCES: readonly SpecResource[] = SPEC.all('resource').filter((r) => !r.cloudFormationType.startsWith('AWS::Serverless::'));
 const BY_TYPE = new Map(RESOURCES.map((r) => [r.cloudFormationType, r]));
 
 /** Member names too common to say one type names another. */
@@ -57,15 +65,45 @@ const REFERENCE_SUFFIX = /^(Ids?|Names?|Arns?|ARNs?|Identifiers?)?$/;
 const service = (type: string): string => type.split('::').slice(0, 2).join('::');
 const shortName = (type: string): string => type.split('::')[2] ?? '';
 
-/** C's top-level properties that name P. */
+/**
+ * The types a top-level property names through a `relationshipRefs` entry at
+ * any depth of its value (`ApiGateway::Method` `Integration.Uri` names a
+ * function): the engine reads references anywhere in the value.
+ */
+function referencedTypes(prop: SpecProperty): Set<string> {
+  const out = new Set<string>();
+  const visit = (p: SpecProperty, seen: ReadonlySet<string>): void => {
+    for (const ref of p.relationshipRefs ?? []) out.add(ref.cloudFormationType);
+    const leaf = (t: SpecType): void => {
+      if ('element' in t) leaf(t.element);
+      else if ('types' in t) t.types.forEach(leaf);
+      else if ('reference' in t && !seen.has(t.reference.$ref) && seen.size < 6) {
+        const next = new Set([...seen, t.reference.$ref]);
+        for (const member of Object.values(SPEC.get('typeDefinition', t.reference.$ref).properties)) {
+          visit(member, next);
+        }
+      }
+    };
+    leaf(p.type);
+  };
+  visit(prop, new Set());
+  return out;
+}
+
+/**
+ * C's top-level properties that name P. A type naming its own type (an API
+ * Gateway resource's `ParentId`, a read replica's `SourceDBInstanceIdentifier`)
+ * counts through `relationshipRefs` only: its name spellings are its own.
+ */
 function linkProperties(child: SpecResource, parent: SpecResource): string[] {
   const p = parent.cloudFormationType;
   const s = shortName(p);
   const ids = parent.primaryIdentifier ?? [];
+  const self = p === child.cloudFormationType;
   return Object.entries(child.properties)
     .filter(([key, prop]) => {
-      if ((prop.relationshipRefs ?? []).some((r) => r.cloudFormationType === p)) return true;
-      if (service(p) !== service(child.cloudFormationType)) return false;
+      if (referencedTypes(prop).has(p)) return true;
+      if (self || service(p) !== service(child.cloudFormationType)) return false;
       return (
         (key.startsWith(s) && REFERENCE_SUFFIX.test(key.slice(s.length))) ||
         key === `${s}s` ||
@@ -87,9 +125,8 @@ function deriveCandidates(): Set<string> {
     const c = child.cloudFormationType;
     const parents = new Set(byService.get(service(c)) ?? []);
     for (const prop of Object.values(child.properties)) {
-      for (const ref of prop.relationshipRefs ?? []) parents.add(ref.cloudFormationType);
+      for (const t of referencedTypes(prop)) parents.add(t);
     }
-    parents.delete(c);
     for (const p of parents) {
       const parent = BY_TYPE.get(p);
       if (parent !== undefined && linkProperties(child, parent).length > 0) out.add(`${c} ${p}`);
@@ -99,21 +136,15 @@ function deriveCandidates(): Set<string> {
 }
 
 /**
- * A verdict read from the spec and the code, not reviewed by hand:
- *  - cdkd refuses to create the child or the parent (`isNonProvisionable`);
- *  - the parent's identity is minted by AWS (no primary identifier member is
- *    a property, and it has no `*Name` property): a re-create never keeps its
- *    physical id, so the child's reference changes and takes the ordinary
- *    replacement, which this table exists to bypass.
+ * A verdict read from the code, not reviewed by hand: cdkd refuses to create
+ * the child or the parent (`isNonProvisionable`). Whether the parent keeps its
+ * physical id across a re-create is NOT decided mechanically: an identity can
+ * be deterministic without a name property (an account singleton, an ARN
+ * derived from a URL, an EIP declaring its `Address`).
  */
 function mechanicalVerdict(pair: string): string | undefined {
   const [child, parent] = pair.split(' ') as [string, string];
   if (isNonProvisionable(child) || isNonProvisionable(parent)) return 'not provisionable';
-  const p = BY_TYPE.get(parent)!;
-  const settable = (p.primaryIdentifier ?? []).some((m) => Object.hasOwn(p.properties, m));
-  if (!settable && !Object.keys(p.properties).some((k) => k.endsWith('Name'))) {
-    return 'parent identity minted by AWS: a re-create gets a new physical id';
-  }
   return undefined;
 }
 
@@ -177,6 +208,48 @@ describe('child-of-recreated-parent: one verdict per spec-derived candidate (#82
         'parent (#8229) and add a CHILD_STORED_IN_PARENT entry (src/deployment/' +
         `child-of-recreated-parent.ts) or a REVIEWED reason here (never a line of ${BASELINE_FILE})`
     ).toEqual([]);
+  });
+});
+
+/**
+ * Registry types the spec does not carry: no candidate can be derived for
+ * them, so they are named here rather than dropped silently. A type the spec
+ * gains leaves this list (its pairs then become candidates above); a registry
+ * type new to the snapshot and missing from the spec is added here, in the
+ * PR that refreshes the snapshot.
+ */
+const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
+  'AWS::Assurance::Environment',
+  'AWS::BackupExternal::Appliance',
+  'AWS::BackupExternal::ApplianceNode',
+  'AWS::BackupExternal::ResourceProvider',
+  'AWS::BackupExternal::ResourceTarget',
+  'AWS::CloudExtensions::Profile',
+  'AWS::CloudExtensions::ProfileEntry',
+  'AWS::CloudFormation::TypePolicy',
+  'AWS::CloudWatch::Experiment',
+  'AWS::ConnectCampaignsV2::InstanceIntegration',
+  'AWS::ConnectCampaignsV2::InstanceOnboarding',
+  'AWS::CustomerProfiles::IntentDefinition',
+  'AWS::DSQL::Stream',
+  'AWS::IoTManagedIntegrations::AccountAssociation',
+  'AWS::IoTManagedIntegrations::CloudConnector',
+  'AWS::IoTManagedIntegrations::CredentialLocker',
+  'AWS::IoTManagedIntegrations::ManagedThing',
+  'AWS::IoTManagedIntegrations::OtaTask',
+  'AWS::IoTManagedIntegrations::ProvisioningProfile',
+  'AWS::Lambda::Layer',
+  'AWS::ObservabilityAdmin::Connector',
+  'AWS::QuickSight::Account',
+  'AWS::RedshiftServerless::ExpressConfiguration',
+];
+
+describe('registry types outside the spec (#8241)', () => {
+  it('are exactly the named list', () => {
+    const absent = [...WRITE_ONLY_PATHS_SNAPSHOT.keys()]
+      .filter((t) => !t.startsWith('AWS::Serverless::') && !BY_TYPE.has(t))
+      .sort();
+    expect(absent, 'update REGISTRY_TYPES_NOT_IN_SPEC').toEqual(REGISTRY_TYPES_NOT_IN_SPEC);
   });
 });
 

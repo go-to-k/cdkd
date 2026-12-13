@@ -44,6 +44,10 @@
 #   2d. Create a child volume under the root volume, outside the stack
 #      (go-to-k/cdkd#5431). FSx refuses to delete a file system with child
 #      volumes unless DeleteFileSystem carries the Options above.
+#      It also snapshots the stack's AWS::FSx::Volume (declared from Phase 2
+#      with the same Options, go-to-k/cdkd#8241): the volume is Cloud
+#      Control-routed, and FSx refuses DeleteVolume on a volume with a
+#      snapshot unless the call carries the option.
 #   3. Destroy + assert the file system is GONE from AWS (by id AND by the
 #      fixture's constant tag — an FSx file system bills per hour, so a
 #      leftover is never acceptable) and the cdkd state file is removed.
@@ -123,6 +127,9 @@ PHASE2C_LOG=""
 DESTROY_LOG=""
 # Set by Phase 2d once the child volume exists (go-to-k/cdkd#5431).
 CHILD_VOLUME_ID=""
+# Set by Phase 2d: the stack volume and its snapshot (go-to-k/cdkd#8241).
+STACK_VOLUME_ID=""
+VOLUME_SNAPSHOT_ID=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -680,6 +687,34 @@ if [ "${CHILD_LIFECYCLE}" != "AVAILABLE" ]; then
 fi
 echo "    child volume ${CHILD_VOLUME_ID} is AVAILABLE"
 
+# go-to-k/cdkd#8241: a snapshot of the stack's volume, so its delete needs the
+# declared OpenZFSConfiguration.Options.
+STACK_VOLUME_ID="$(output_value VolumeId)"
+if [ -z "${STACK_VOLUME_ID}" ]; then
+  echo "FAIL [phase 2d]: the stack recorded no VolumeId output (the Vol arm did not deploy)" >&2
+  exit 1
+fi
+VOLUME_SNAPSHOT_ID="$(aws fsx create-snapshot --name cdkd_vol_snap --volume-id "${STACK_VOLUME_ID}" \
+  --tags "Key=${CLEANUP_TAG_KEY},Value=${CLEANUP_TAG_VALUE}" \
+  --region "${REGION}" --query 'Snapshot.SnapshotId' --output text)"
+if [ -z "${VOLUME_SNAPSHOT_ID}" ] || [ "${VOLUME_SNAPSHOT_ID}" = "None" ]; then
+  echo "FAIL [phase 2d]: create-snapshot returned no snapshot id" >&2
+  exit 1
+fi
+SNAP_LIFECYCLE=""
+SNAP_DEADLINE=$((SECONDS + 900))
+while [ ${SECONDS} -lt ${SNAP_DEADLINE} ]; do
+  SNAP_LIFECYCLE="$(aws fsx describe-snapshots --snapshot-ids "${VOLUME_SNAPSHOT_ID}" --region "${REGION}" \
+    --query 'Snapshots[0].Lifecycle' --output text)"
+  case "${SNAP_LIFECYCLE}" in AVAILABLE) break ;; esac
+  sleep 15
+done
+if [ "${SNAP_LIFECYCLE}" != "AVAILABLE" ]; then
+  echo "FAIL [phase 2d]: snapshot ${VOLUME_SNAPSHOT_ID} of ${STACK_VOLUME_ID} did not become AVAILABLE (last '${SNAP_LIFECYCLE}')" >&2
+  exit 1
+fi
+echo "    snapshot ${VOLUME_SNAPSHOT_ID} of stack volume ${STACK_VOLUME_ID} is AVAILABLE"
+
 # --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy (FSx deletion takes a few minutes)"
 DESTROY_LOG="$(mktemp)"
@@ -692,7 +727,9 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   # delete the file system because the file system root volume has child
   # volumes ... DELETE_CHILD_VOLUMES_AND_SNAPSHOTS option has been provided.")
   # shows only under --verbose; cdkd prints the error class.
-  if sed 's/\x1b\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -qF "Failed to delete FSx FileSystem Fs: BadRequest"; then
+  if sed 's/\x1b\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -q "Vol.*AWS::FSx::Volume\|AWS::FSx::Volume.*Vol"; then
+    echo "FAIL [phase 3]: the stack volume ${STACK_VOLUME_ID} with snapshot ${VOLUME_SNAPSHOT_ID} failed to delete (go-to-k/cdkd#8241: DeleteVolume must carry the recorded OpenZFSConfiguration.Options)" >&2
+  elif sed 's/\x1b\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -qF "Failed to delete FSx FileSystem Fs: BadRequest"; then
     echo "FAIL [phase 3]: FSx refused to delete the file system with child volume ${CHILD_VOLUME_ID} present (issue #5431: DeleteFileSystem must carry the recorded OpenZFSConfiguration.Options)" >&2
   else
     echo "FAIL [phase 3]: destroy exited ${DESTROY_RC}" >&2
@@ -704,6 +741,9 @@ assert_gone "FSx file system ${FS_ID_P2} still exists after destroy" aws fsx des
 echo "    file system deleted (by id)"
 assert_gone "child volume ${CHILD_VOLUME_ID} still exists after destroy" aws fsx describe-volumes --volume-ids "${CHILD_VOLUME_ID}" --region "${REGION}"
 echo "    child volume deleted with it"
+assert_gone "stack volume ${STACK_VOLUME_ID} still exists after destroy" aws fsx describe-volumes --volume-ids "${STACK_VOLUME_ID}" --region "${REGION}"
+assert_gone "snapshot ${VOLUME_SNAPSHOT_ID} still exists after destroy" aws fsx describe-snapshots --snapshot-ids "${VOLUME_SNAPSHOT_ID}" --region "${REGION}"
+echo "    stack volume and its snapshot deleted (go-to-k/cdkd#8241)"
 
 # DeleteFileSystem keeps the API's final-backup default, as CloudFormation
 # does, so a final backup of the file system is expected; it is billed, so the
@@ -724,4 +764,4 @@ echo "    no file system with the fixture tag remains"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — AWS::FSx::FileSystem OpenZFS variant: deploy + in-place update (incl. tag removal) + clean-drift + top-level removal + ThroughputCapacity removal (#1160) + destroy all passed"
+echo "[verify] PASS — AWS::FSx::FileSystem OpenZFS variant: deploy + in-place update (incl. tag removal) + clean-drift + top-level removal + ThroughputCapacity removal (#1160) + volume delete with its snapshot (#8241) + destroy all passed"

@@ -38,11 +38,13 @@ interface Served {
   readonly primaryIdentifier: readonly string[];
 }
 
-const served = (
-  JSON.parse(readFileSync(resolve(REPO, 'docs/_generated/sdk-attr-coverage.json'), 'utf8')) as {
-    readonly servedIdentifierAttributes: readonly Served[];
-  }
-).servedIdentifierAttributes;
+const REPORT = JSON.parse(
+  readFileSync(resolve(REPO, 'docs/_generated/sdk-attr-coverage.json'), 'utf8')
+) as {
+  readonly servedIdentifierAttributes: readonly Served[];
+  readonly summary: { readonly classifiedCount: number };
+};
+const served = REPORT.servedIdentifierAttributes;
 
 const key = (s: Served): string => `${s.resourceType}.${s.attribute}`;
 
@@ -52,11 +54,12 @@ const baseline = readFileSync(resolve(REPO, BASELINE_FILE), 'utf8')
   .filter((line) => line !== '' && !line.startsWith('#'));
 
 describe('GetAtt identifier attributes served as the physical id (#8241)', () => {
-  it('the generated list is present and non-trivial', () => {
-    // A floor, so a generator change that lists nothing cannot pass as "no
-    // entry lacks a verdict".
+  it('the generated list is present over a non-trivial input population', () => {
+    // A floor on the INPUT, so a generator change that classifies nothing
+    // cannot pass as "no entry lacks a verdict", while the last measured
+    // entry can still leave the list.
     expect(Array.isArray(served)).toBe(true);
-    expect(served.length).toBeGreaterThan(0);
+    expect(REPORT.summary.classifiedCount).toBeGreaterThanOrEqual(100);
   });
 
   it('never serves the physical id for one member of a multi-member identifier', () => {
@@ -64,8 +67,9 @@ describe('GetAtt identifier attributes served as the physical id (#8241)', () =>
     expect(
       composite,
       "the physical id of a type with a multi-member primaryIdentifier is not one member's value: " +
-        'record the attribute in the provider, add a resolver arm, or add the type to ' +
-        'IDENTIFIER_NOT_PHYSICAL_ID_TYPES (src/deployment/intrinsic-resolver/getatt-refusals.ts)'
+        'record the attribute in the provider, add a resolver arm, list a measured match in ' +
+        'PHYSICAL_ID_ATTRIBUTES, or add the type to IDENTIFIER_NOT_PHYSICAL_ID_TYPES ' +
+        '(src/deployment/intrinsic-resolver/getatt-refusals.ts)'
     ).toEqual([]);
   });
 

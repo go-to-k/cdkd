@@ -94,7 +94,7 @@ describe('sdk-attr-coverage refused attributes (#6242)', () => {
   it('fails --check on a multi-member identifier, and on a single-member one the baseline lacks (#8241)', () => {
     const report = {
       servedIdentifierAttributes: collectServedIdentifierAttributes(...identifierArgs),
-    } as Parameters<typeof findServedIdentifierGaps>[0];
+    } as unknown as Parameters<typeof findServedIdentifierGaps>[0];
     const baseline = parseServedIdentifierBaseline('# header\nAWS::X::Single.Id\nAWS::X::Pair.Cidr\n');
     expect(findServedIdentifierGaps(report, baseline)).toStrictEqual([
       'AWS::X::Pair.Cidr (identifier: Cidr, TableId)',
