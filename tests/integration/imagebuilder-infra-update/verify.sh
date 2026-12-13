@@ -218,8 +218,8 @@ REVERT_PFX="${REVERT_DIR}/revert"
 PRE_RUN=0
 CLEANED_UP=0
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
 
 read_state() { # $1 = python expression over `s` (the state fetched into STATE_JSON)
   printf '%s' "${STATE_JSON}" | python3 -c "import json, sys; s = json.load(sys.stdin); print($1)"
