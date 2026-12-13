@@ -35,6 +35,7 @@ import { renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadSchemaBundle, readSchemaBundle } from './refresh-cfn-schemas.mjs';
+import { FALLBACK_REGIONS } from './refresh-registry-create-only-paths.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-unordered-paths.json');
@@ -46,8 +47,8 @@ export const POSITIONAL_SETS_PATH = resolve(
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
 const BUNDLE_URL = bundleUrl('us-east-1');
-/** The create-only snapshot's regions, in its order, for a type us-east-1 lacks. */
-export const FALLBACK_REGIONS = ['us-west-2', 'eu-west-1', 'eu-central-1', 'ap-northeast-1'] as const;
+/** The create-only snapshot's regions, the one list every capture reads (go-to-k/cdkd#8241). */
+export { FALLBACK_REGIONS };
 /** Fewer types than this is a truncated or replaced bundle, never a refresh. */
 const MIN_TYPES = 1500;
 /** Deeper than any registry schema nests a property; a cyclic `$ref` stops here. */

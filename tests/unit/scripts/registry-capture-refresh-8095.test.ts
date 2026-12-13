@@ -109,11 +109,12 @@ describe('the refresh capture list (go-to-k/cdkd#8095)', () => {
 
   it('runs every population suite in registry-population-tests, derived from what reads a measurement', () => {
     // The family: suites outside tests/unit/scripts that read a measure
-    // script's output, or the optional-name capture they decide row by row.
+    // script's output, the optional-name capture they decide row by row, or
+    // the spec gap the captures are held to (go-to-k/cdkd#8241).
     const measured = readdirSync(join(REPO_ROOT, 'scripts'))
       .filter((f) => /^measure-.*\.ts$/.test(f))
       .flatMap((f) => [...read(`scripts/${f}`).matchAll(/cfn-[a-z-]+-measured\.json/g)].map((m) => m[0]));
-    const needles = [...new Set([...measured, 'cfn-registry-optional-names.json'])];
+    const needles = [...new Set([...measured, 'cfn-registry-optional-names.json', 'scripts/registry-spec-gap.ts'])];
     expect(needles.length).toBeGreaterThanOrEqual(5);
     const walk = (dir: string): string[] =>
       readdirSync(join(REPO_ROOT, dir), { withFileTypes: true }).flatMap((e) =>

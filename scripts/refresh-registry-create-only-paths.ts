@@ -110,8 +110,18 @@ const BUNDLE_URL = bundleUrl('us-east-1');
 /**
  * Regions read, in order, for a type the us-east-1 bundle lacks: a type
  * offered only elsewhere (Device Farm is us-west-2 only) still has a schema.
+ * Every registry capture reads this one list. A region joins at the END, so
+ * no type already captured changes its home region; `us-east-2` holds
+ * `AWS::SSO::TrustedTokenIssuer`, which no region before it offers
+ * (go-to-k/cdkd#8241, `registry-spec-completeness-8241.test.ts`).
  */
-export const FALLBACK_REGIONS = ['us-west-2', 'eu-west-1', 'eu-central-1', 'ap-northeast-1'] as const;
+export const FALLBACK_REGIONS = [
+  'us-west-2',
+  'eu-west-1',
+  'eu-central-1',
+  'ap-northeast-1',
+  'us-east-2',
+] as const;
 /** Fewer types than this is a truncated or replaced bundle, never a refresh. */
 const MIN_TYPES = 1500;
 
