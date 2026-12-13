@@ -191,7 +191,6 @@ const walk = (dir: string): string[] =>
   });
 
 interface Scan {
-  program: ts.Program;
   /** `file#function` -> site count, every writer outside {@link PROVIDER_WRITE_PATH}. */
   writers: Map<string, number>;
   /** Writers under {@link PROVIDER_WRITE_PATH}. */
@@ -237,8 +236,15 @@ function outermost(node: ts.Node): ts.Node | undefined {
   return found;
 }
 
-function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.Program): Scan {
-  const roots = walk(join(REPO_ROOT, 'src'));
+/**
+ * `onlyRoots`: scan just these files (and what they import), not every src
+ * file. A probe needs only its substituted files, and a second full program in
+ * one worker runs out of heap.
+ */
+function scan(sources: ReadonlyMap<string, string> = new Map(), onlyRoots?: readonly string[]): Scan {
+  const roots = onlyRoots
+    ? onlyRoots.map((file) => join(REPO_ROOT, file))
+    : walk(join(REPO_ROOT, 'src'));
   const config = ts.parseJsonConfigFileContent(
     ts.readConfigFile(join(REPO_ROOT, 'tsconfig.json'), (p) => ts.sys.readFile(p)).config,
     ts.sys,
@@ -249,7 +255,7 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
   // A probe substitutes a file's text without touching the tree.
   const readFile = host.readFile.bind(host);
   host.readFile = (file) => sources.get(relative(REPO_ROOT, file).split('\\').join('/')) ?? readFile(file);
-  const program = ts.createProgram(roots, options, host, oldProgram);
+  const program = ts.createProgram(roots, options, host);
   const checker = program.getTypeChecker();
 
   const stateFile = program.getSourceFile(join(REPO_ROOT, 'src/types/state/resource-state.ts'));
@@ -398,7 +404,7 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
     };
     visit(sf);
   }
-  return { program, writers, providerPathSites, importCallers };
+  return { writers, providerPathSites, importCallers };
 }
 
 /** A member name however it is spelled: `properties`, `'properties'`, `['properties']`. */
@@ -420,15 +426,12 @@ const expected = (): Record<string, number> =>
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   );
 
-/** The real tree's scan, built once: each scan is a full type-checked program. */
-let base: Scan | undefined;
-const realTree = (): Scan => (base ??= scan());
 
 describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () => {
   it(
     'lists every writer outside the provider write path, and every import writer reconciles',
     () => {
-      const { writers, providerPathSites, importCallers } = realTree();
+      const { writers, providerPathSites, importCallers } = scan();
       // Literal floors, so a scan that reads nothing cannot pass.
       expect(providerPathSites).toBeGreaterThanOrEqual(10);
       expect(writers.size).toBeGreaterThanOrEqual(20);
@@ -490,7 +493,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
           [callerFile, callersAdded],
           [lockedFile, withoutReconcile],
         ]),
-        realTree().program
+        [writerFile, callerFile, lockedFile]
       );
       for (const fn of [
         'probeAssign',
