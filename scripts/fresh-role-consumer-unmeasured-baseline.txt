@@ -224,8 +224,8 @@ AWS::MediaConnect::FlowVpcInterface RoleArn
 AWS::MediaPackage::Asset SourceRoleArn
 # UNAVAILABLE: cloudformation describe-type: TypeNotFoundException (service discontinued)
 AWS::NimbleStudio::Studio AdminRoleArn UserRoleArn
-# COST: Oracle Exadata infrastructure prerequisite, far above $2
 AWS::ODB::AutonomousDatabase AdminPasswordSourceConfiguration.IamRoleArn EncryptionKeyConfiguration.AwsEncryptionKey.IamRoleArn Role
+# COST: Oracle Exadata infrastructure prerequisite, far above $2
 AWS::ODB::CloudAutonomousVmCluster IamRoles[].IamRoleArn
 # COST: Oracle Exadata infrastructure prerequisite, far above $2
 AWS::ODB::CloudVmCluster IamRoles[].IamRoleArn
