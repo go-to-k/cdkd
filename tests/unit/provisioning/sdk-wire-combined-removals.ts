@@ -60,10 +60,13 @@
  * One whose members change with A's values is taken for A's own, as is one
  * whose list position moves when A's values change (a reset after an entry
  * A's variation drops: compared by index, it is taken for A's own too). So a
- * reset whose VALUE derives from A's is taken for A's own and not seen.
+ * reset whose VALUE derives from A's is taken for A's own and not seen. A
+ * serialized JSON document's members are members too (`{json}` in a
+ * location), so A's and B's parts of one document compare apart. The
+ * request-identity check is per request, not per list entry.
  * What the single-removal verdicts already account for is not flagged
  * (`unexplained`): a member riding a call A's removal never makes, A's own
- * list entry, a JSON document carrying both, a kept member re-shaped.
+ * list entry, A's own value, a kept member re-shaped.
  */
 
 /** The legacy marker: a flagged pair with no measurement cited yet. */
@@ -134,8 +137,25 @@ function leaves(
     value.forEach((v, i) => leaves(v, [...prefix, indexed ? i : '*'], out, indexed));
   } else if (value !== null && typeof value === 'object' && Object.keys(value).length > 0) {
     for (const [k, v] of Object.entries(value)) leaves(v, [...prefix, k], out, indexed);
+  } else if (typeof value === 'string' && /^\s*[[{]/.test(value) && parsesToContainer(value)) {
+    // A serialized JSON document (a policy, an attribute value): its members
+    // are members too, so A's part and B's part of one document compare
+    // apart (go-to-k/cdkd#8241).
+    leaves(JSON.parse(value) as unknown, [...prefix, DOCUMENT], out, indexed);
   } else {
     out.push(`${JSON.stringify(prefix)}\t${JSON.stringify(value)}`);
+  }
+}
+
+/** The location segment that opens a serialized JSON document's members. */
+const DOCUMENT = '{json}';
+
+function parsesToContainer(text: string): boolean {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    return false;
   }
 }
 
@@ -222,6 +242,8 @@ export interface CombinedRuns {
   combinedBag?: unknown;
   /** B's path in the bag: its struct and its name scope the derived verdicts. */
   b?: ReadonlyArray<string | number>;
+  /** A's paths (one, or every other member of B's struct). */
+  a?: ReadonlyArray<ReadonlyArray<string | number>>;
   /**
    * `update(full - A - B, full - A)`: B removed from a bag that never had A.
    * Run only for a pair already flagged; without it no member is taken for
@@ -251,19 +273,6 @@ function keptSiblings(runs: CombinedRuns): Set<string> {
   return out;
 }
 
-/** A JSON document's leaves (`leaves`, indexed), or undefined for a non-document. */
-function documentLeaves(value: string): Set<string> | undefined {
-  try {
-    const text = JSON.parse(value) as unknown;
-    if (typeof text !== 'string' || !/^[[{]/.test(text)) return undefined;
-    const out: string[] = [];
-    leaves(JSON.parse(text), [], out, true);
-    return new Set(out);
-  } catch {
-    return undefined;
-  }
-}
-
 /** A member name as both a template and an SDK spell it: case and separators dropped. */
 const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -283,10 +292,8 @@ const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9
  *   values, and is not named like B: A's entry re-asserted (a method
  *   setting's patch re-sent under its new key once B, part of the key, is
  *   removed). A member nested deeper in the entry is not covered.
- * - One serialized document: the combined removal re-sends the same request
- *   (every other member equal) with another document at that member, whose
- *   leaves are all the solo removal's: only A's part dropped, B's kept as
- *   the solo removal sent it.
+ * - A's own value: the member is named like A (never like B): an empty
+ *   container no variation can vary, removed with A.
  * - A kept member re-shaped: the value is one a scalar member directly in
  *   B's struct still declares in the combined template, sent under another
  *   location (a lifecycle filter's remaining member moved out of `And`).
@@ -298,7 +305,6 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
   const sentCommands = new Set(
     [...sent.keys(), ...requestUnits(runs.combinedKept).keys()].map((u) => split(u)[0])
   );
-  const sentAt = new Set([...sent.keys()].map((u) => split(u).slice(0, 2).join('\t')));
   // Each solo-removal leaf as its unit, the list entry nearest it, and
   // whether it sits directly in that entry.
   const entriesOf = (line: string, i: number) => {
@@ -337,18 +343,15 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
     });
   }
   const kept = keptSiblings(runs);
+  const aNames = new Set(
+    (runs.a ?? []).map((path) => memberKey(String(path[path.length - 1])))
+  );
   const bName = runs.b === undefined ? undefined : memberKey(String(runs.b[runs.b.length - 1]));
   // Commands B's removal sends from a bag that never had A: B's own need.
   const bAloneCommands =
     runs.soloWithoutA === undefined
       ? undefined
       : new Set([...requestUnits(runs.soloWithoutA).keys()].map((u) => split(u)[0]));
-  // A request's members other than those at `location`.
-  const restOf = (line: string, location: string): string =>
-    [...requestUnits([line]).keys()]
-      .filter((u) => split(u)[1] !== location)
-      .sort()
-      .join('\n');
   const out: Units = new Map();
   for (const [unit, n] of missing) {
     const [command, location, value] = split(unit);
@@ -367,36 +370,12 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
     const ofAEntry =
       name !== bName &&
       at.some((l) => l.direct && l.entry !== undefined && aEntries.has(l.entry));
-    // The same request re-sent with another document, whose leaves are all
-    // the solo removal's: B's part reset or gone, only A's part dropped.
-    const soloDoc = documentLeaves(value);
-    const document =
-      sentAt.has(`${command}\t${location}`) &&
-      soloDoc !== undefined &&
-      at.some(({ i }) =>
-        runs.combinedRemoved.some((line) => {
-          if ((JSON.parse(line) as [string])[0] !== command) return false;
-          if (restOf(line, location) !== restOf(runs.soloRemoved[i]!, location)) return false;
-          const sentDoc = [...requestUnits([line]).keys()]
-            .filter((u) => split(u)[1] === location)
-            .map((u) => documentLeaves(split(u)[2]));
-          // ...and B's own leaves of the solo document are all still there.
-          const bLeaves = [...soloDoc].filter((leaf) => {
-            const segs = JSON.parse(leaf.split('\t')[0]!) as (string | number)[];
-            const last = segs.filter((seg): seg is string => typeof seg === 'string').pop();
-            return last !== undefined && memberKey(last) === bName;
-          });
-          return sentDoc.some(
-            (d) =>
-              d !== undefined &&
-              [...d].every((leaf) => soloDoc.has(leaf)) &&
-              bLeaves.every((leaf) => d.has(leaf))
-          );
-        })
-      );
     const reshaped =
       name !== undefined && kept.has(`${name}\t${String(JSON.parse(value) as unknown)}`);
-    if (!ofACall && !ofAEntry && !document && !reshaped) out.set(unit, n);
+    // A member named like A (and not like B) is A's own value: an empty
+    // container no variation can vary, or one A's variation could not reach.
+    const ofAName = name !== undefined && name !== bName && aNames.has(name);
+    if (!ofACall && !ofAEntry && !reshaped && !ofAName) out.set(unit, n);
   }
   return out;
 }
@@ -605,10 +584,6 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       evidence: `${BY_DESIGN}the skipped projectVisibility is the removed Visibility's own value, sent beside the role reset`,
       skips: ['UpdateProjectVisibilityCommand ["projectVisibility"] "PUBLIC_READ"'],
     },
-    '{others}+Visibility': {
-      evidence: `${BY_DESIGN}the skipped resourceAccessRole is the removed ResourceAccessRole's own value, sent beside the visibility reset`,
-      skips: ['UpdateProjectVisibilityCommand ["resourceAccessRole"] "arn:aws:iam::123456789012:role/cb"'],
-    },
   },
   'AWS::DynamoDB::GlobalTable': {
     // The replica stream's tags live on the stream ARN; the removed
@@ -694,15 +669,33 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       ],
     },
   },
-  'AWS::Logs::DeliveryDestination': {
-    'DeliveryDestinationPolicy.DeliveryDestinationPolicy.Statement+DeliveryDestinationPolicy.DeliveryDestinationPolicy.Version': {
-      evidence: `${BY_DESIGN}the skipped document is the removed Statement's own empty value, which no variation can vary`,
+  'AWS::S3::Bucket': {
+    'AnalyticsConfigurations.*.Prefix+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.Destination.Format': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept TagFilters entry, sent outside And once the removed Prefix leaves it alone`,
       skips: [
-        'PutDeliveryDestinationPolicyCommand ["deliveryDestinationPolicy"] "{\\"Statement\\":[]}"',
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Key"] "ank"',
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Value"] "anv"',
       ],
     },
-  },
-  'AWS::S3::Bucket': {
+    'AnalyticsConfigurations.*.TagFilters+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.Destination.Format': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept Prefix, sent outside And once the removed TagFilters leaves it alone`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Prefix"] "ap/"',
+      ],
+    },
+    'AnalyticsConfigurations.*.Prefix+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.Destination.Prefix': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept TagFilters entry, sent outside And once the removed Prefix leaves it alone`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Key"] "ank"',
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Value"] "anv"',
+      ],
+    },
+    'AnalyticsConfigurations.*.TagFilters+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.Destination.Prefix': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept Prefix, sent outside And once the removed TagFilters leaves it alone`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Prefix"] "ap/"',
+      ],
+    },
     'AnalyticsConfigurations.*.Prefix+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.OutputSchemaVersion': {
       evidence: `${BY_DESIGN}the skipped filter member is the kept TagFilters entry, sent outside And once the removed Prefix leaves it alone`,
       skips: [

@@ -1477,25 +1477,22 @@ async function combinedRemovalsOf(
     // its enclosing structs' pairs are not run.
     // Never for an explicit default: B's own member sent while the template
     // omits it (a retention period's `14`) keeps every pair.
-    // B's member and its struct's name (when it has one), as the wire spells
-    // them: a same-named member of another struct is not B.
-    // List indices count: a same-named member of another element is not B.
     const tag = (seg: string | number): string =>
       typeof seg === 'number' || /^\d+$/.test(seg) ? `#${seg}` : memberKey(seg);
-    const named = b.flatMap((seg, i) => (typeof seg === 'string' ? [i] : []));
-    const bTail = b.slice(named.length > 1 ? named[named.length - 2]! : 0).map(tag);
-    const bKey = bTail.join('.');
+    const bName = tag(b[b.length - 1]!);
     const sendsB = inputsOfOutcome(soloRemoved.outcome).some((line) => {
       const out: Path[] = [];
+      // Every location, containers included (an explicit `{}` reset), by
+      // B's member name alone: the wire may wrap or rename B's struct, and a
+      // false match only costs runtime, never a pair.
       const walk = (v: unknown, at: Path): void => {
+        out.push(at);
         if (v !== null && typeof v === 'object') {
           for (const [k, x] of Object.entries(v)) walk(x, [...at, k]);
-        } else out.push(at);
+        }
       };
       walk((JSON.parse(line) as [string, unknown])[1], []);
-      return out.some((at) => {
-        return at.map(tag).slice(-bTail.length).join('.') === bKey;
-      });
+      return out.some((at) => at.length > 0 && tag(at[at.length - 1]!) === bName);
     });
     const ownStructOnly =
       !sendsB &&
@@ -1523,6 +1520,7 @@ async function combinedRemovalsOf(
         combinedKept: inputsOfOutcome(combinedKept.outcome),
         combinedBag: neither,
         b,
+        a: group,
       };
       let skipped = skippedResetUnits(runs);
       if (skipped.length > 0) {
@@ -1947,9 +1945,9 @@ export function describeWireCases(cases: TypeCase[]): void {
         expect(messages[label], `${label}: ${expected.why}`).toMatch(expected.says);
       }
       // Deterministic CPU work, no I/O: the combined removals (#8241) run
-      // three updates per member pair, about 5 s for the largest bag on a
-      // loaded runner, past the default timeout.
-    }, 30_000);
+      // three updates per member pair, about 11 s locally for the largest bag
+      // (Pipes) and more than twice that on a loaded runner.
+    }, 60_000);
 
     it.each(t.targets)('removing $path sends $command naming only $names', async (target) => {
       const full = t.bags[0]!.bag;

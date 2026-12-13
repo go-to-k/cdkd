@@ -261,51 +261,58 @@ describe('skippedResetUnits', () => {
     ]);
   });
 
-  it('passes one serialized document carrying A and B, re-sent with another value', () => {
-    const doc = (value: string): string =>
-      call('SetTopicAttributesCommand', { AttributeName: 'DataProtectionPolicy', AttributeValue: value });
+  const attr = (name: string, value: string): string =>
+    call('SetTopicAttributesCommand', { AttributeName: name, AttributeValue: value });
+
+  it("compares a serialized document member by member: B's leaf dropped with A's (Codex review)", () => {
+    // A = `A`, B = `B`, both in one policy document; varying A changes the
+    // document string, but no longer hides B's leaf.
+    const doc = (fields: Record<string, unknown>): string =>
+      attr('Policy', JSON.stringify({ Kept: 1, ...fields }));
     expect(
       skippedResetUnits({
-        soloRemoved: [doc('{"Version":"1","Statement":[]}')],
+        soloRemoved: [doc({ A: 7, B: false })],
         soloKept: [],
-        soloVaried: [doc('{"Version":"1","Statement":[]}')],
-        combinedRemoved: [doc('{"Statement":[]}')],
-        combinedKept: [],
+        soloVaried: [doc({ A: 8, B: false })],
+        combinedRemoved: [doc({})],
+        combinedKept: [doc({})],
+        a: [['Policy', 'A']],
+        b: ['Policy', 'B'],
+      })
+    ).toEqual(['SetTopicAttributesCommand ["AttributeValue","{json}","B"] false']);
+  });
+
+  it("passes the document when the combined removal keeps B's reset leaf", () => {
+    const doc = (fields: Record<string, unknown>): string =>
+      attr('Policy', JSON.stringify({ Kept: 1, ...fields }));
+    expect(
+      skippedResetUnits({
+        soloRemoved: [doc({ A: 7, B: false })],
+        soloKept: [],
+        soloVaried: [doc({ A: 8, B: false })],
+        combinedRemoved: [doc({ B: false })],
+        combinedKept: [doc({})],
+        a: [['Policy', 'A']],
+        b: ['Policy', 'B'],
       })
     ).toEqual([]);
   });
 
-  const attr = (name: string, value: string): string =>
-    call('SetTopicAttributesCommand', { AttributeName: name, AttributeValue: value });
-
-  it('flags a re-sent document that still carries what the solo removal dropped', () => {
+  it("passes A's own empty value, which no variation can vary", () => {
     expect(
       skippedResetUnits({
-        soloRemoved: [attr('DataProtectionPolicy', '{"Version":"1","Statement":[]}')],
+        soloRemoved: [attr('Policy', '{"Statement":[]}')],
         soloKept: [],
-        soloVaried: [attr('DataProtectionPolicy', '{"Version":"1","Statement":[]}')],
-        combinedRemoved: [attr('DataProtectionPolicy', '{"Name":"old","Statement":[]}')],
-        combinedKept: [],
+        soloVaried: [attr('Policy', '{"Statement":[]}')],
+        combinedRemoved: [attr('Policy', '{}')],
+        combinedKept: [attr('Policy', '{}')],
+        a: [['Policy', 'Statement']],
+        b: ['Policy', 'Version'],
       })
-    ).toEqual([
-      'SetTopicAttributesCommand ["AttributeValue"] "{\\"Version\\":\\"1\\",\\"Statement\\":[]}"',
-    ]);
+    ).toEqual([]);
   });
 
-  it("flags a re-sent document that drops B's own reset leaf", () => {
-    expect(
-      skippedResetUnits({
-        soloRemoved: [attr('Policy', '{"Kept":1,"B":false}')],
-        soloKept: [],
-        soloVaried: [attr('Policy', '{"Kept":1,"B":false}')],
-        combinedRemoved: [attr('Policy', '{"Kept":1}')],
-        combinedKept: [],
-        b: ['Policy', 'B'],
-      })
-    ).toEqual(['SetTopicAttributesCommand ["AttributeValue"] "{\\"Kept\\":1,\\"B\\":false}"']);
-  });
-
-  it("flags a document reset when another request sends that member (Codex review)", () => {
+  it('flags a document reset when another request sends that member (Codex review)', () => {
     expect(
       skippedResetUnits({
         soloRemoved: [attr('ReplayPolicy', '{}')],
@@ -316,7 +323,7 @@ describe('skippedResetUnits', () => {
       })
     ).toEqual([
       'SetTopicAttributesCommand ["AttributeName"] "ReplayPolicy"',
-      'SetTopicAttributesCommand ["AttributeValue"] "{}"',
+      'SetTopicAttributesCommand ["AttributeValue","{json}"] {}',
     ]);
   });
 
@@ -537,7 +544,7 @@ describe('the combined-removal ledger', () => {
 
   it("accepts a row's pinned members only: another member skipped beside them fails", () => {
     const type = 'AWS::CodeBuild::Project';
-    const key = '{others}+Visibility';
+    const key = '{others}+ResourceAccessRole';
     const pinned = COMBINED_REMOVALS[type]![key]!.skips;
     expect(unpinnedCombinedRemovals(type, { [key]: [...pinned] })).toEqual({});
     const extra = 'PutRestApiCommand ["failOnWarnings"] false';
@@ -555,14 +562,17 @@ describe('the combined-removal ledger', () => {
   });
 
   it('reports a row nobody flags, and a pinned member nobody skips, as stale', () => {
-    const type = 'AWS::Logs::DeliveryDestination';
-    const key =
-      'DeliveryDestinationPolicy.DeliveryDestinationPolicy.Statement+DeliveryDestinationPolicy.DeliveryDestinationPolicy.Version';
+    const type = 'AWS::DynamoDB::Table';
+    const key = 'OnDemandThroughput.MaxReadRequestUnits+OnDemandThroughput.MaxWriteRequestUnits';
     const pinned = COMBINED_REMOVALS[type]![key]!.skips;
+    // The type's other rows, all seen, so only `key` is judged.
+    const others = Object.entries(COMBINED_REMOVALS[type]!)
+      .filter(([k]) => k !== key)
+      .map(([k, row]) => [k, new Map(row.skips.map((u) => [u, row.skips.length]))] as const);
     const seen = (units: readonly string[], n: number) =>
-      new Map([[key, new Map(units.map((u) => [u, n]))]]);
+      new Map([...others, [key, new Map(units.map((u) => [u, n]))] as const]);
     expect(staleCombinedRemovals(type, seen(pinned, 1))).toEqual({});
-    expect(staleCombinedRemovals(type, new Map())).toEqual({ [key]: [...pinned] });
+    expect(staleCombinedRemovals(type, new Map(others))).toEqual({ [key]: [...pinned] });
     expect(staleCombinedRemovals(type, seen([], 1))).toEqual({ [key]: [...pinned] });
     // A member pinned twice that no bag skips twice any more is stale once.
     const twice = { ...COMBINED_REMOVALS[type]![key]!, skips: [...pinned, ...pinned] };

@@ -1791,9 +1791,10 @@ together with every other optional, updatable member of its struct and of
 each struct enclosing it, and with all other members of its struct at once.
 It fails when the combined removal lacks a request member the solo removal
 sends, minus the other member's own values, and lacks a reset either
-removal sends alone. A member riding a call the other removal never makes,
-the other member's own list entry, one JSON document carrying both, and a
-kept member re-shaped are derived, not flagged. A member whose removal sends
+removal sends alone. Requests are compared one by one, and a serialized JSON
+document member by member. A member riding a call the other removal never
+makes, the other member's own list entry or own value, and a kept member
+re-shaped are derived, not flagged. A member whose removal sends
 only what any nearby change sends (a whole request relying on omission),
 and never sends its own member while omitted, is paired within its own
 struct only. The pairs it
@@ -1804,8 +1805,7 @@ measurement or decision; an assumption that AWS may refuse the reset is not
 one. A `by design:` row instead explains a pair whose skipped members are not
 the reset at all: the sibling's own call, or an option of a call the
 sibling's removal no longer makes. Out of its sight: a reset whose value
-derives from the sibling's, or one serialized into the same member as the
-sibling (one JSON document carrying both), is taken for the sibling's own.
+derives from the sibling's is taken for the sibling's own.
 
 `drift --revert` injects nothing: its previous side is an AWS readback, not a
 template, so `UpdateContext.removedProperties` is empty there. A local
