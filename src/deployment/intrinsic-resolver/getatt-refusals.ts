@@ -361,6 +361,7 @@ export function guardedPhysicalIdFallback(
   // so the verdict depends on nothing recorded: decided first, before the heal
   // probe (a re-read cannot change it) and the strict arm (whose "drop
   // --strict-getatt" remedy would not help).
+  // cfn-verdict: getatt-cfn-rejected-attributes (dated in scripts/cfn-verdicts.ts, #8006)
   if (CFN_REJECTED_GETATT_ATTRIBUTES.has(`${resourceType}.${attributeName}`)) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(

@@ -32,7 +32,10 @@
  *
  * Each row's `id` appears as `cfn-verdict: <id>` in a comment of `file` (under
  * `src/` or `scripts/`), at the verdict; `cfn-verdicts.test.ts` fails on a marker with no row and on a
- * row with no marker. Re-measuring a row means running its `remeasure` A/B
+ * row with no marker. `cfn-verdict-population-8241.test.ts` finds the sites
+ * that state no such phrase: every file naming a CloudFormation refusal in an
+ * identifier or literal (`CFN_REFUSED_*`, `'refuse-cfn-fails'`) carries a
+ * marker or a reviewed reason. Re-measuring a row means running its `remeasure` A/B
  * and setting `measuredOn` to that day. Where CloudFormation now succeeds,
  * fix cdkd instead (as #8000 did) and delete the row with its marker.
  */
@@ -1097,5 +1100,27 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-12-12',
     evidence: '#8173',
     remeasure: 'a single-instance environment whose OperationsRole holds only AWSElasticBeanstalkService + AWSElasticBeanstalkManagedUpdatesCustomerRolePolicy (no ec2:CreateTags); expect CREATE_FAILED "The stack ... associated with environment ... is in CREATE_FAILED state"',
+  },
+  // Found by the refusal-table population (go-to-k/cdkd#8241): each table was
+  // dated in its own comment but had no row.
+  {
+    id: 'getatt-cfn-rejected-attributes',
+    file: 'src/deployment/intrinsic-resolver/getatt-refusals.ts',
+    subject:
+      '`CFN_REJECTED_GETATT_ATTRIBUTES`: an `Fn::GetAtt` of an attribute CloudFormation rejects at template validation (two types\' `Id`, a nested stack\'s attributes other than `Outputs.<Key>`)',
+    kind: 'plan-time',
+    measuredOn: '2026-11-14',
+    evidence: '#6242',
+    remeasure: 'per listed attribute, a change set whose template reads it with `Fn::GetAtt`; expect a validation error "does not support attribute type"',
+  },
+  {
+    id: 'export-import-refused-despite-registry',
+    file: 'src/cli/commands/export/type-schema.ts',
+    subject:
+      '`CFN_IMPORT_REFUSED_DESPITE_REGISTRY`: `cdkd export` refuses `AWS::AppSync::GraphQLApi`, which an IMPORT change set refused although its registry schema reads importable',
+    kind: 'plan-time',
+    measuredOn: '2026-09-18',
+    evidence: '#3414',
+    remeasure: 'an IMPORT change set carrying one AppSync GraphQL API by its ARN; expect "ResourceTypes [AWS::AppSync::GraphQLApi] are not supported for Import"',
   },
 ];

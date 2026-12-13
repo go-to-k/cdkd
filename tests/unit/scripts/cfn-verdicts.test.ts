@@ -1,7 +1,7 @@
 /**
  * The CloudFormation verdict ledger's fences (go-to-k/cdkd#8006): every row is
  * dated and anchored by a `cfn-verdict:` marker in its file, every marker
- * names a row, and every comment in `src/` stating that CloudFormation
+ * names a row, and every comment in `src/` or `scripts/` stating that CloudFormation
  * refuses or fails the same input carries a marker or a recorded reason why
  * it is not a verdict.
  *
@@ -24,12 +24,16 @@ function sourceFiles(dir: string): string[] {
     .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)));
 }
 
-const SRC = sourceFiles('src');
+/**
+ * Every source file a verdict can sit in: `src/`, and `scripts/` for the
+ * generators' measured tables (#8241). The ledger itself is left out.
+ */
+const SCANNED = [...sourceFiles('src'), ...sourceFiles('scripts').filter((f) => f !== 'scripts/cfn-verdicts.ts')];
 
 /** Every `cfn-verdict:` marker in `src/` and `scripts/`, as `file -> ids`. */
 function markersByFile(): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const file of [...SRC, ...sourceFiles('scripts').filter((f) => f !== 'scripts/cfn-verdicts.ts')]) {
+  for (const file of SCANNED) {
     const ids = [...readFileSync(join(ROOT, file), 'utf8').matchAll(VERDICT_MARKER)].map((m) => m[1]!);
     if (ids.length > 0) out.set(file, ids);
   }
@@ -240,7 +244,8 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
   },
   'src/deployment/intrinsic-resolver/getatt-refusals.ts': {
     hits: 2,
-    reason: 'An Fn::GetAtt of an attribute the schema does not define is template-language semantics.',
+    reason:
+      'An Fn::GetAtt of an attribute the schema does not define is template-language semantics; the other hit sits at the getatt-cfn-rejected-attributes marker.',
   },
   'src/deployment/intrinsic-resolver/params-conditions.ts': {
     hits: 1,
@@ -434,6 +439,26 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'A template declaring both secret members is template semantics.',
   },
+  'scripts/gen-sdk-create-defaults.ts': {
+    hits: 16,
+    reason: 'The `cfn-refuses` site table, dated as one campaign at its sdk-create-defaults-cfn-refuses marker.',
+  },
+  'scripts/cc-update-measurements.ts': {
+    hits: 1,
+    reason: 'A Cloud Control update measurement note: AWS fails the update for cdkd and CloudFormation alike; cdkd refuses nothing.',
+  },
+  'scripts/gen-held-key-creates.ts': {
+    hits: 1,
+    reason: 'Safety guard: a create must not take over a holder outside the stack.',
+  },
+  'scripts/gen-sdk-attr-coverage.ts': {
+    hits: 1,
+    reason: 'Reads the getatt-cfn-rejected-attributes set to leave it out of a coverage report.',
+  },
+  'scripts/measure-property-shape.ts': {
+    hits: 1,
+    reason: 'The measurement script behind the property-shape row.',
+  },
 };
 
 describe('cfn-verdicts ledger (#8006)', () => {
@@ -469,9 +494,10 @@ describe('cfn-verdicts ledger (#8006)', () => {
     expect(orphans).toEqual([]);
   });
 
-  it('finds a marker near every "CloudFormation fails the same" comment in src', () => {
+  it('finds a marker near every "CloudFormation fails the same" comment in src and scripts', () => {
     const unmarked: string[] = [];
-    for (const file of SRC) {
+    expect(SCANNED.filter((file) => file.startsWith('scripts/')).length).toBeGreaterThan(50);
+    for (const file of SCANNED) {
       if (file in NOT_A_VERDICT) continue;
       const text = readFileSync(join(ROOT, file), 'utf8');
       const lines = text.split('\n');
@@ -491,7 +517,7 @@ describe('cfn-verdicts ledger (#8006)', () => {
     const counts = Object.fromEntries(
       Object.keys(NOT_A_VERDICT).map((file) => [
         file,
-        SRC.includes(file) ? phraseLines(readFileSync(join(ROOT, file), 'utf8')).length : -1,
+        SCANNED.includes(file) ? phraseLines(readFileSync(join(ROOT, file), 'utf8')).length : -1,
       ])
     );
     const pinned = Object.fromEntries(Object.entries(NOT_A_VERDICT).map(([file, entry]) => [file, entry.hits]));
