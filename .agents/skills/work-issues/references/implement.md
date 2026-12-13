@@ -89,8 +89,8 @@ done                                                               # RIGHT
      mechanism could still surface, through ONE shared helper.
   3. **A generated invariant test over the class's input space** (write
      sites: a fence over all), in its own file, never the known instances
-     (secret values × literal positions → `NO_CHANGE`, no plaintext);
-     breaking the mechanism must fail cases neither covered. Several entry
+     alone (secret values × literal positions → `NO_CHANGE`, no plaintext);
+     breaking the mechanism must fail cases neither instance covered. Several entry
      points: drive EACH one's own input selection, not the core (#7339).
 - A defect this lane is NOT fixing gets FILED (§5-f): a PR-body
   note is never read again once merged (#6871).
