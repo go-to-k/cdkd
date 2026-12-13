@@ -174,7 +174,7 @@ drift-cc-unset-keys	2026-12-13T14:40:16Z	PASS	176	verify.sh	rc ok, orph clean
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-11T19:20:10Z	PASS	266	verify.sh	rc ok, orph clean, 5f7078b8d
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
-drift-revert	2026-12-13T15:41:29Z	PASS	867	verify.sh	us-east-1; #8236 PR #8239
+drift-revert	2026-12-13T17:08:50Z	PASS	871	verify.sh	rc ok, orph clean (#8252 sha be278165f)
 drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
 drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph clean; 4 phases, #7510 at cd8265bc1 (base not rebased onto origin/main)
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -185,9 +185,10 @@ drift-revert-firehose	2026-12-05T08:15:27Z	PASS	757	verify.sh	PR #7738 sha 6a272
 drift-revert-nested-write-only	2026-12-12T20:33:08Z	PASS	255	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-storage-lens	2026-12-12T20:33:08Z	PASS	90	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
-drift-revert-vpc	2026-12-13T15:34:15Z	PASS	411	verify.sh	us-west-2; #8236 PR #8239
+drift-revert-vpc	2026-12-13T17:08:50Z	PASS	446	verify.sh	rc ok, orph clean (#8252 sha be278165f)
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
+drift-sibling-query-logging-archive-rule	2026-12-13T17:08:50Z	FAIL	56	verify.sh	Phase 1 deploy: Route53 CreateHostedZone InvalidDomainName for cdkd-drift-sibling-qlc.example.com; rollback clean, 0 orphans
 drift-sns-sibling-subscription	2026-11-29T11:05:56Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-verbatim-readback	2026-11-29T19:52:15Z	PASS	1855	verify.sh	rc ok, orph clean; SecretsManager ResourcePolicy revert (#7311)
 dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
