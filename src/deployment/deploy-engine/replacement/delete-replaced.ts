@@ -1,9 +1,12 @@
 /**
- * The delete of the OLD resource after a create-first replacement
- * (`deleteReplacedAfterCreate`).
+ * The delete of the OLD resource after a create-first replacement.
  * Moved out of `deploy-engine/replacement.ts` (go-to-k/cdkd#5835), which
  * re-exports every symbol it exported, so no importer changes.
  */
+import {
+  projectCleanupTarget,
+  retainedReferences,
+} from '../../../analyzer/implicit-delete-deps.js';
 import type { NoEchoDeleteValues } from '../../noecho-delete-reresolution.js';
 import { secretNameBagFor } from '../masking.js';
 import type { ResourceDeleteResult, ResourceProvider } from '../../../types/resource.js';
@@ -146,6 +149,8 @@ export async function deleteReplacedAfterCreate(
         dependencies: currentResource.dependencies,
       }),
       properties: currentResource.properties,
+      ...projectCleanupTarget(currentResource),
+      retainedRefs: retainedReferences(currentResource),
       retry: () =>
         deleteReplacedAfterCreate(
           run,
@@ -291,6 +296,8 @@ export async function deleteReplacedAfterCreate(
           dependencies: currentResource.dependencies,
         }),
         properties: currentResource.properties,
+        ...projectCleanupTarget(currentResource),
+        retainedRefs: retainedReferences(currentResource),
         retry: () =>
           deleteReplacedAfterCreate(
             run,

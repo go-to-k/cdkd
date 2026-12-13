@@ -10,6 +10,7 @@
  * in `deploy-engine/superseded-retry.ts`, the destroy's in
  * `cli/commands/destroy-runner.ts`.
  */
+import { computeRetainedReferenceEdges } from '../analyzer/implicit-delete-deps.js';
 import {
   type PreDeleteSnapshotClients,
   PRE_DELETE_SNAPSHOT_TYPES,
@@ -50,28 +51,60 @@ export function supersededResourcesOf(
 }
 
 /**
+ * Old copies can share a logical id. A recorded dependency reaches every
+ * copy of that id, a retained reference only the exact physical copy (#8260).
+ * Use the same edges both to choose destroy slots and to order each slot.
+ */
+export function supersededDeleteDependencies<T extends SupersededResourceRecord>(
+  entries: readonly T[]
+): Map<T, Set<T>> {
+  const byId = new Map<string, number[]>();
+  entries.forEach(({ logicalId }, i) => {
+    const indices = byId.get(logicalId);
+    if (indices) indices.push(i);
+    else byId.set(logicalId, [i]);
+  });
+  const dependencies = new Map<T, Set<T>>();
+  const records = Object.fromEntries(
+    entries.map((entry, index) => {
+      const deps: unknown = entry.state.dependencies;
+      const targets = new Set<number>();
+      if (Array.isArray(deps)) {
+        for (const dep of deps) {
+          if (typeof dep !== 'string' || dep === entry.logicalId) continue;
+          for (const i of byId.get(dep) ?? []) targets.add(i);
+        }
+      }
+      dependencies.set(entry, new Set([...targets].map((i) => entries[i]!)));
+      return [index, { ...entry.state, dependencies: [...targets].map(String) }];
+    })
+  );
+  for (const { before, after } of computeRetainedReferenceEdges(records)) {
+    dependencies.get(entries[Number(before)]!)!.add(entries[Number(after)]!);
+  }
+  return dependencies;
+}
+
+/**
  * `entries` in the order their deletes must run (go-to-k/cdkd#6770): an entry
  * goes once no other remaining entry depends on it, by its record's
- * `dependencies` — a replaced instance profile before the replaced role it
+ * dependencies — a replaced instance profile before the replaced role it
  * holds, a replaced `UserToGroupAddition` before its group — as the cleanup
  * phase orders a deploy's own deferred deletes. Entries no dependency orders
  * keep their order; a cycle keeps what is left in its order.
  */
 export function supersededDependentsFirst<T extends SupersededResourceRecord>(
-  entries: readonly T[]
+  entries: readonly T[],
+  dependencies = supersededDeleteDependencies(entries)
 ): T[] {
   const ordered: T[] = [];
   let pending = [...entries];
   while (pending.length > 0) {
-    const dependedOn = new Set<string>();
+    const dependedOn = new Set<T>();
     for (const entry of pending) {
-      const deps: unknown = entry.state.dependencies;
-      if (!Array.isArray(deps)) continue;
-      for (const dep of deps) {
-        if (typeof dep === 'string' && dep !== entry.logicalId) dependedOn.add(dep);
-      }
+      for (const dep of dependencies.get(entry)!) dependedOn.add(dep);
     }
-    const wave = pending.filter((entry) => !dependedOn.has(entry.logicalId));
+    const wave = pending.filter((entry) => !dependedOn.has(entry));
     if (wave.length === 0) {
       ordered.push(...pending);
       break;

@@ -55,6 +55,8 @@ CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
+CI_CONFIGS="$CI_CONFIGS retained-reference/R"
+BUG_CONFIGS="$BUG_CONFIGS retained-reference/R-prefix:NoDeleteInUse retained-reference/R-slot-prefix:NoDeleteInUse"
 CI_CONFIGS="$CI_CONFIGS parent-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS parent-slot/S-prefix:StateMatchesSlot parent-slot/S-delete-prefix:StateMatchesSlot parent-slot/S-probe-prefix:StateMatchesSlot"
 CI_CONFIGS="$CI_CONFIGS replacement-holder/H"
@@ -93,6 +95,7 @@ module_for() {
     parent-slot) echo CdkdParentSlot.tla ;;
     sibling-recapture) echo CdkdSiblingRecapture.tla ;;
     replacement-holder) echo CdkdReplacementHolder.tla ;;
+    retained-reference) echo CdkdRetainedReference.tla ;;
     segments) echo CdkdSegments.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;

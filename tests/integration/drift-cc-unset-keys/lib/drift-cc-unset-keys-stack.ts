@@ -12,7 +12,7 @@ import type { Construct } from 'constructs';
  *   deployed on the SDK route and moved to Cloud Control by
  *   `--recreate-via-cc-api` in phase 2 (the `phase` tag changes so the deploy
  *   has a difference to plan). Out of band: versioning enabled, a display
- *   name set. No measured reset on removal, so `--revert` refuses them.
+ *   name set. Only the topic has a measured reset (#8040 batch 8).
  * - `Wg` (`AWS::Athena::WorkGroup`) is Cloud Control routed by default. Out of
  *   band: a description set. Its `Description` removal is measured to reset
  *   (`cc-top-level-removals-batch-5.ts`), so `--revert` removes it.

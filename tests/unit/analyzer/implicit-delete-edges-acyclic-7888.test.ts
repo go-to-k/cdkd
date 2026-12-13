@@ -4,6 +4,7 @@ import {
   IMPLICIT_DELETE_EDGE_KINDS,
   advisoryTypePairEdges,
   computeImplicitDeleteEdges,
+  retainedReferences,
   type DeleteOrderingResource,
 } from '../../../src/analyzer/implicit-delete-deps.js';
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
@@ -48,6 +49,7 @@ function stateOf(resources: Records): StackState {
           physicalId: r.physicalId ?? `${id.toLowerCase()}-physical`,
           resourceType: r.resourceType,
           properties: r.properties ?? {},
+          ...(r.observedProperties !== undefined && { observedProperties: r.observedProperties }),
           dependencies: [...(r.dependencies ?? [])],
         },
       ])
@@ -142,6 +144,7 @@ function assertEveryGraph(records: Records, before: string, after: string): void
       resourceType: r.resourceType,
       dependencies: r.dependencies ?? [],
       physicalId: state.resources[id]!.physicalId,
+      retainedRefs: retainedReferences(r),
       ...(r.properties !== undefined && { properties: r.properties }),
     }));
     const waitsFor = cleanupDeleteOrder(nodes, removal);
@@ -234,6 +237,9 @@ describe('advisoryTypePairEdges reports what it drops (go-to-k/cdkd#7888)', () =
   });
 });
 
+const policyArn =
+  'arn:aws:resiliencehub:us-east-1:<ACCOUNT_ID>:resiliency-policy/00000000-0000-0000-0000-000000000001';
+
 /**
  * Per kind: records producing exactly the edge `before` -> `after`. A kind
  * added to `IMPLICIT_DELETE_EDGE_KINDS` without a fixture here fails below.
@@ -281,6 +287,17 @@ const KIND_FIXTURES: Record<string, { records: Records; before: string; after: s
     },
     before: 'Stage',
     after: 'Deployment',
+  },
+  'retained-reference': {
+    records: {
+      App: {
+        resourceType: 'AWS::ResilienceHub::App',
+        observedProperties: { ResiliencyPolicyArn: policyArn },
+      },
+      Policy: { resourceType: 'AWS::ResilienceHub::ResiliencyPolicy', physicalId: policyArn },
+    },
+    before: 'App',
+    after: 'Policy',
   },
   'lambda-vpc-eni': {
     records: {
@@ -378,15 +395,13 @@ describe('an old VPC Lambda keeps its ENI order without the type pair (go-to-k/c
         dependencies: ['Vpc'],
       },
     } as unknown as SupersededResourceRecord;
-    const { executionLevels } = buildDeleteGraph(state, logger as never);
-    // Deletion steps: 0 {Param}, 1 {Vpc, Fn}. The row must follow Fn and
-    // precede Vpc: the bounds cross, so it goes after every level.
-    const slots = scheduleSupersededDeletes(
+    const { slots } = scheduleSupersededDeletes(
       { ...state, supersededResources: [row] } as StackState,
-      executionLevels,
+      buildDeleteGraph(state, logger as never),
       new Set()
     );
-    expect(slots.findIndex((slot) => slot.includes(row))).toBe(executionLevels.length);
+    // Fn and Vpc shared a level. There is no cycle: Fn -> old Subnet -> Vpc.
+    expect(slots).toEqual([[], [], [row], []]);
   });
 
   it('deploy: a kept old VPC Lambda holds a removed security group its VpcConfig names', () => {

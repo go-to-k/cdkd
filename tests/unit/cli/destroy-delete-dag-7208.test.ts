@@ -291,10 +291,9 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
         dependencies: ['Subnet'],
       },
     } as unknown as SupersededResourceRecord;
-    const { executionLevels } = buildDeleteGraph(state, logger as never);
-    const slots = scheduleSupersededDeletes(
+    const { slots } = scheduleSupersededDeletes(
       { ...state, supersededResources: [row] } as StackState,
-      executionLevels,
+      buildDeleteGraph(state, logger as never),
       new Set()
     );
     expect(slots.findIndex((slot) => slot.includes(row))).toBe(1);

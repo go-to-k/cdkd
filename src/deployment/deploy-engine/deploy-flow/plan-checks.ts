@@ -238,6 +238,19 @@ export async function refuseUnsafePlan(
     );
   }
 
+  // The in-place update's own route, including `--pin-cc-api`.
+  const routesToCloudControl = (
+    logicalId: string,
+    change: ResourceChange,
+    record: ResourceState
+  ): boolean =>
+    engine.providerRegistry.getProviderFor({
+      resourceType: change.resourceType,
+      properties: change.desiredProperties ?? {},
+      provisionedBy: record.provisionedBy,
+      previousProperties: record.properties,
+      ...(isPinnedToCcApi(engine.options, stackName, logicalId) && { forceCcApi: true }),
+    }).provisionedBy !== 'sdk';
   // go-to-k/cdkd#8037: a top-level removal a Cloud Control-routed type
   // cannot apply (its handler keeps the value and reports success) and
   // CloudFormation fails, refused before any provider call and before the
@@ -245,6 +258,7 @@ export async function refuseUnsafePlan(
   // `cc-top-level-removals.ts`.
   const ccRemovalRefusals = findCcTopLevelRemovalRefusals({
     changes,
+    routesToCloudControl,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
   });
@@ -260,19 +274,6 @@ export async function refuseUnsafePlan(
   // go-to-k/cdkd#8081: a write-only top-level removal Cloud Control cannot
   // send (the update strips write-only keys), where CloudFormation's handler
   // acts on it; refused the same way. The route is the in-place update's own.
-  // `update-in-place.ts`'s call, `--pin-cc-api` included.
-  const routesToCloudControl = (
-    logicalId: string,
-    change: ResourceChange,
-    record: ResourceState
-  ): boolean =>
-    engine.providerRegistry.getProviderFor({
-      resourceType: change.resourceType,
-      properties: change.desiredProperties ?? {},
-      provisionedBy: record.provisionedBy,
-      previousProperties: record.properties,
-      ...(isPinnedToCcApi(engine.options, stackName, logicalId) && { forceCcApi: true }),
-    }).provisionedBy !== 'sdk';
   const writeOnlyRemovalRefusals = findCcWriteOnlyRemovalRefusals({
     changes,
     stateResources: currentState.resources,

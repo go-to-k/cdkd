@@ -1,0 +1,467 @@
+/**
+ * NoDeleteInUse (CdkdRetainedReference.tla:84) -> each policy waits for every
+ * live app naming it, including after the template removed the reference.
+ * The model's Drop and DeletePolicy have no equivalent in the MBT harnesses.
+ */
+import fc from 'fast-check';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import {
+  computeImplicitDeleteEdges,
+  retainedReferences,
+} from '../../../src/analyzer/implicit-delete-deps.js';
+import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
+import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
+import { runDeletesInDependencyOrder } from '../../../src/cli/commands/destroy-runner/delete-dag.js';
+import { scheduleSupersededDeletes } from '../../../src/cli/commands/destroy-runner/superseded-schedule.js';
+import { buildDeletionDependencies } from '../../../src/deployment/deploy-engine/dependencies.js';
+import { holdRemovalsOfKeptRows } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
+import {
+  cleanupDeleteOrder,
+  removalNodeId,
+} from '../../../src/deployment/deploy-engine/replacement/cleanup-order.js';
+import { supersededDependentsFirst } from '../../../src/deployment/superseded-resources.js';
+import type { ResourceState, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
+
+const logger = { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
+const appType = 'AWS::ResilienceHub::App';
+const policyType = 'AWS::ResilienceHub::ResiliencyPolicy';
+const prefix = 'arn:aws:resiliencehub:us-east-1:<ACCOUNT_ID>:';
+const policyArn = `${prefix}resiliency-policy/00000000-0000-0000-0000-000000000001`;
+const groupName = '/service/reader';
+const groupArn = `arn:aws:logs:us-east-1:<ACCOUNT_ID>:log-group:${groupName}`;
+const group: ResourceState = {
+  resourceType: 'AWS::Logs::LogGroup', physicalId: groupName, properties: {},
+  attributes: { Arn: `${groupArn}:*` },
+};
+const detector: ResourceState = {
+  resourceType: 'AWS::Logs::LogAnomalyDetector', physicalId: 'detector', properties: {},
+  observedProperties: { LogGroupArnList: [groupArn] },
+};
+const app: ResourceState = {
+  resourceType: appType,
+  physicalId: `${prefix}app/00000000-0000-0000-0000-000000000002`,
+  properties: { Name: 'app' },
+  observedProperties: { ResiliencyPolicyArn: policyArn },
+};
+const policy: ResourceState = { resourceType: policyType, physicalId: policyArn, properties: {} };
+const old = (logicalId: string, state: ResourceState): SupersededResourceRecord => ({
+  logicalId,
+  supersededAt: 1,
+  state,
+});
+
+function stack(resources: StackState['resources']): StackState {
+  return { version: 18, stackName: 'Stack', resources, outputs: {}, lastModified: 0 };
+}
+
+describe('delete a retained reference before its target (#8260)', () => {
+  it('both deletes wait for the app after the template dropped its policy', () => {
+    // The recorded state after the update. The old dependency and property
+    // are gone. Cloud Control still reads back the association.
+    const state = stack({ App: app, Policy: policy });
+    // Pin the edge itself. A level index could give the same order by chance.
+    const { dagBuilder, graph, blockingGraph } = buildDeleteGraph(state, logger as never);
+    for (const g of [graph, blockingGraph]) {
+      expect(dagBuilder.getDirectDependencies(g, 'App')).toContain('Policy');
+    }
+    const removal = buildDeletionDependencies(new Set(['Policy', 'App']), state, logger);
+    expect(removal.get('Policy')).toEqual(new Set(['App']));
+    const nodes = Object.entries(state.resources).map(([logicalId, record]) => ({
+      id: removalNodeId(logicalId),
+      kind: 'removal' as const,
+      logicalId,
+      resourceType: record.resourceType,
+      dependencies: record.dependencies ?? [],
+    }));
+    expect(cleanupDeleteOrder(nodes, removal).get(removalNodeId('Policy'))).toEqual(
+      new Set([removalNodeId('App')])
+    );
+    expect(state.resources['App']?.dependencies).toBeUndefined();
+  });
+
+  it('orders measured ARN fields and lists, ignoring reset, refused and unrelated keys', () => {
+    let scalar = 0;
+    let list = 0;
+    let reset = 0;
+    const other = `${policyArn}0`;
+    for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
+      for (const [key, row] of Object.entries(rows)) {
+        const plural = /arn(?:s|list)$/i.test(key);
+        const isArn = plural || key.toLowerCase().endsWith('arn');
+        const kept = row.verdict === 'kept-cfn-parity';
+        if (!isArn && !kept) continue;
+        if (isArn && kept) {
+          if (plural) list++;
+          else scalar++;
+        }
+        if (isArn && row.verdict === 'reset') reset++;
+        const logGroups = key === 'LogGroupArnList';
+        const observed = logGroups ? [groupArn, `${groupArn}0:*`] : plural ? [other, policyArn, policyArn] : policyArn;
+        const records = {
+          Holder: { resourceType, properties: {}, observedProperties: { [key]: observed } },
+          Target: logGroups ? group : policy,
+          Other: logGroups
+            ? { ...group, physicalId: groupName + '0', attributes: { Arn: groupArn + '0' } }
+            : { ...policy, physicalId: other },
+        };
+        const edges = computeImplicitDeleteEdges(records).map((edge) => edge.after);
+        const targets = plural ? ['Target', 'Other'] : ['Target'];
+        expect(edges, `${resourceType}.${key}`).toEqual(isArn && kept ? targets : []);
+      }
+    }
+    expect(scalar).toBeGreaterThanOrEqual(14);
+    expect(list).toBeGreaterThanOrEqual(2);
+    expect(reset).toBeGreaterThan(0);
+  });
+
+  it('classifies every measured kept Id(s) and orders only the matching physical resource and type', () => {
+    const network = 'global-network-0123456789abcdef0';
+    const site = 'site-0123456789abcdef0';
+    const kms = '00000000-0000-0000-0000-000000000001';
+    const cases = new Map<string, [string, string, string] | undefined>([
+      // User metadata and a build image, not physical ids of stack resources.
+      ['AWS::ApiGateway::ApiKey.CustomerId', undefined],
+      ['AWS::IoTSiteWise::Asset.AssetExternalId', undefined],
+      ['AWS::CodeBuild::Fleet.ImageId', undefined],
+      ['AWS::EC2::VPNConnection.TransitGatewayId', ['AWS::EC2::TransitGateway', 'tgw-abcd1234', 'tgw-abcd1234']],
+      ['AWS::EC2::VPNConnection.VpnGatewayId', ['AWS::EC2::VPNGateway', 'vgw-abcd1234', 'vgw-abcd1234']],
+      ['AWS::NetworkManager::Device.SiteId', ['AWS::NetworkManager::Site', site, `${network}|${site}`]],
+      ['AWS::KinesisVideo::Stream.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::Logs::LogAnomalyDetector.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
+    ]);
+    for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
+      for (const [key, row] of Object.entries(rows)) {
+        if (row.verdict !== 'kept-cfn-parity' || !/ids?$/i.test(key)) continue;
+        const name = `${resourceType}.${key}`;
+        const entry = cases.get(name);
+        expect(cases.delete(name), name).toBe(true);
+        const [type, value, physicalId] = entry ?? ['AWS::EC2::VPNGateway', 'vgw-abcd1234', 'vgw-abcd1234'];
+        const holder = {
+          resourceType,
+          physicalId: 'holder',
+          properties: { GlobalNetworkId: network },
+          observedProperties: { [key]: value },
+        };
+        const target = { resourceType: type, physicalId, properties: {} };
+        const state = stack({
+          Holder: holder,
+          Target: target,
+          WrongType: { ...target, resourceType: 'AWS::SSM::Parameter' },
+          WrongId: { ...target, physicalId: physicalId + '0' },
+          OtherNetwork: { ...target, physicalId: `${network}0|${site}` },
+        });
+        expect(computeImplicitDeleteEdges(state.resources), name).toEqual(
+          entry ? [{ before: 'Holder', after: 'Target' }] : []
+        );
+        const order = buildDeleteGraph(state, logger as never);
+        const { slots } = scheduleSupersededDeletes(
+          { ...state, supersededResources: [old('Old', holder)] }, order, new Set()
+        );
+        expect(slots[entry ? 1 : order.executionLevels.length]?.[0]?.logicalId, name).toBe('Old');
+        const invalid = { ...holder, observedProperties: { [key]: 'misleading' } };
+        expect(retainedReferences(invalid), name).toEqual(new Set());
+      }
+    }
+    expect([...cases.keys()]).toEqual([]);
+  });
+
+  it('matches key, replica and alias ARNs against their own stored ARN or their exact bare id', () => {
+    const mrk = 'mrk-' + '0'.repeat(32);
+    for (const [type, physicalId, attr] of [
+      ['AWS::KMS::Key', mrk, 'Arn'],
+      ['AWS::KMS::ReplicaKey', mrk, 'Arn'],
+      ['AWS::KMS::Alias', 'alias/example', 'AliasArn'],
+    ] as const) {
+      const arn = `arn:aws:kms:us-east-1:<ACCOUNT_ID>:${physicalId.startsWith('alias/') ? physicalId : 'key/' + physicalId}`;
+      const holder = { resourceType: 'AWS::KinesisVideo::Stream', observedProperties: { KmsKeyId: arn } };
+      const target = { resourceType: type, physicalId, attributes: { [attr]: arn } };
+      expect(computeImplicitDeleteEdges({
+        Holder: holder,
+        Target: target,
+        NoArn: { resourceType: type, physicalId },
+        OtherRegion: { ...target, attributes: { [attr]: arn.replace('east', 'west') } },
+        OtherAccount: { ...target, attributes: { [attr]: arn.replace('<ACCOUNT_ID>', '<OTHER>') } },
+        WrongType: { ...target, resourceType: 'AWS::SSM::Parameter', attributes: { Arn: arn } },
+        WrongCopy: { ...target, physicalId: physicalId + '0' },
+      })).toEqual([{ before: 'Holder', after: 'Target' }]);
+      expect(computeImplicitDeleteEdges({
+        Holder: { ...holder, observedProperties: { KmsKeyId: physicalId } },
+        Target: { resourceType: type, physicalId },
+      })).toEqual([{ before: 'Holder', after: 'Target' }]);
+    }
+  });
+
+  it('matches the exact log group, including import and the two ARN spellings, never a stream or another type', () => {
+    for (const arn of [groupArn, groupArn + ':*']) {
+      const holder = { ...detector, observedProperties: { LogGroupArnList: [arn] } };
+      const state = stack({
+        Detector: holder,
+        Group: group,
+        Imported: { ...group, attributes: { LogGroupIdentity: `${groupArn}@1000` } },
+        WrongType: { ...group, resourceType: 'AWS::SSM::Parameter', attributes: { Arn: arn } },
+        WrongGroup: { ...group, physicalId: groupName + '0' },
+        WrongRegion: { ...group, attributes: { Arn: groupArn.replace('east', 'west') } },
+        WrongAccount: { ...group, attributes: { Arn: groupArn.replace('<ACCOUNT_ID>', '<OTHER>') } },
+        Unknown: { ...group, attributes: {} },
+      });
+      expect(computeImplicitDeleteEdges(state.resources)).toEqual([
+        { before: 'Detector', after: 'Group' }, { before: 'Detector', after: 'Imported' },
+      ]);
+      expect(buildDeletionDependencies(new Set(['Detector', 'Group']), state, logger).get('Group'))
+        .toEqual(new Set(['Detector']));
+    }
+    const stream = { ...detector, observedProperties: { LogGroupArnList: [groupArn + ':log-stream:reader'] } };
+    expect(computeImplicitDeleteEdges({ Detector: stream, Group: group })).toEqual([]);
+  });
+
+  it('compares an own ARN only, never an ARN in a sibling attribute, or injected cleanup data', () => {
+    const arn = 'arn:aws:iam::<ACCOUNT_ID>:role/service';
+    const holder = { resourceType: 'AWS::CloudWatch::Integration', observedProperties: { RoleArn: arn } };
+    const role = { resourceType: 'AWS::IAM::Role', physicalId: 'service' };
+    const spoof = { ...role, retainedTargetArn: arn };
+    expect(computeImplicitDeleteEdges({
+      Holder: holder,
+      Role: { ...role, attributes: { Arn: arn } },
+      Other: { ...role, attributes: { ServiceRoleArn: arn } },
+      Spoof: spoof,
+    })).toEqual([{ before: 'Holder', after: 'Role' }]);
+  });
+
+  it('ignores stale readbacks, non-references and records outside the removal set', () => {
+    for (const observed of [undefined, policyArn + '0', '***', { Ref: 'Policy' }, [null, 4]]) {
+      const holder = { ...app, observedProperties: { ResiliencyPolicyArn: observed } };
+      expect(computeImplicitDeleteEdges({ App: holder, Policy: policy })).toEqual([]);
+    }
+    const changed = { ...app, properties: { ResiliencyPolicyArn: policyArn + '0' } };
+    expect(computeImplicitDeleteEdges({ App: changed, Policy: policy })).toEqual([]);
+    const otherType = { ...app, resourceType: 'Custom::App' };
+    expect(computeImplicitDeleteEdges({ App: otherType, Policy: policy })).toEqual([]);
+    // The projection belongs only to cleanup nodes. A stored bag cannot
+    // supply or override it, even if it has a key of the same name.
+    const extra = { ...app, observedProperties: {}, retainedRefs: [policyArn] };
+    expect(computeImplicitDeleteEdges({ App: extra, Policy: policy })).toEqual([]);
+    const stale = { ...app, retainedRefs: [] };
+    expect(computeImplicitDeleteEdges({ App: stale, Policy: policy })).toEqual([
+      { before: 'App', after: 'Policy' },
+    ]);
+    const mask = { ...app, observedProperties: { ResiliencyPolicyArn: '***' } };
+    expect(retainedReferences(mask)).toEqual(new Set());
+    expect(computeImplicitDeleteEdges({ App: mask, Policy: { ...policy, physicalId: '***' } })).toEqual([]);
+    const state = stack({ App: app, Policy: policy });
+    for (const id of ['App', 'Policy']) {
+      const order = buildDeletionDependencies(new Set([id]), state, logger);
+      expect(order).toEqual(new Map([[id, new Set()]]));
+    }
+  });
+
+  it.each([null, undefined])('recovers the retained ARN after removing it with %s', (value) => {
+    const holder = { ...app, properties: { ResiliencyPolicyArn: value } };
+    expect(retainedReferences(holder)).toEqual(new Set([policyArn]));
+  });
+
+  it('NoDeleteInUse: each target waits for exactly its declared and retained users', () => {
+    const seed = Number(process.env['CDKD_PBT_SEED'] ?? 8260);
+    const numRuns = Number(process.env['CDKD_PBT_RUNS'] ?? 200);
+    const association = fc.record({
+      first: fc.boolean(),
+      declared: fc.boolean(),
+      removed: fc.constantFrom({}, { ResiliencyPolicyArn: null }, { ResiliencyPolicyArn: undefined }),
+      deleting: fc.boolean(),
+    });
+    let shared = 0;
+    fc.assert(
+      fc.property(fc.array(association, { minLength: 2, maxLength: 8 }), (associations) => {
+        const resources: StackState['resources'] = {
+          First: policy,
+          Second: { ...policy, physicalId: policyArn + '0' },
+        };
+        const ids = new Set(['First', 'Second']);
+        const users = { First: new Set<string>(), Second: new Set<string>() };
+        associations.forEach(({ first, declared, deleting, removed }, index) => {
+          const id = `App${index}`;
+          const target = first ? 'First' : 'Second';
+          const reference = { ResiliencyPolicyArn: resources[target]!.physicalId };
+          resources[id] = {
+            ...app,
+            physicalId: `${prefix}app/${index}`,
+            observedProperties: reference,
+            properties: declared ? reference : removed,
+            ...(declared && { dependencies: [target] }),
+          };
+          if (deleting) {
+            ids.add(id);
+            users[target].add(id);
+          }
+        });
+        if (associations.filter((a) => a.first && !a.declared && a.deleting).length >= 2) shared++;
+        const state = stack(resources);
+        const { dagBuilder, graph } = buildDeleteGraph(state, logger as never);
+        associations.forEach(({ first }, index) => {
+          const target = first ? 'First' : 'Second';
+          expect(dagBuilder.getDirectDependencies(graph, `App${index}`)).toEqual([target]);
+        });
+        const removal = buildDeletionDependencies(ids, state, logger);
+        expect(removal.get('First')).toEqual(users.First);
+        expect(removal.get('Second')).toEqual(users.Second);
+        // The replacement pass receives only the projected ARNs. It must
+        // recover the same order without carrying the old snapshot.
+        const deferred = [...ids].map((id) => {
+          const record = resources[id]!;
+          return {
+            id,
+            logicalId: id,
+            kind: 'deferred' as const,
+            resourceType: record.resourceType,
+            properties: record.properties,
+            physicalId: record.physicalId,
+            dependencies: record.dependencies ?? [],
+            retainedRefs: retainedReferences(record),
+          };
+        });
+        const cleanup = cleanupDeleteOrder(deferred);
+        expect(cleanup.get('First')).toEqual(users.First);
+        expect(cleanup.get('Second')).toEqual(users.Second);
+      }),
+      { seed, numRuns, timeout: 1000 }
+    );
+    if (seed === 8260 && numRuns === 200) expect(shared).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('pins the TLC witness: two apps dropped the same policy, both must finish first', () => {
+    const state = stack({
+      App1: app, App2: { ...app, physicalId: app.physicalId + '0' },
+      Policy1: policy, Policy2: { ...policy, physicalId: policyArn + '0' },
+    });
+    const removal = buildDeletionDependencies(new Set(Object.keys(state.resources)), state, logger);
+    expect(removal.get('Policy1')).toEqual(new Set(['App1', 'App2']));
+    expect(removal.get('Policy2')).toEqual(new Set());
+  });
+
+  it('uses physical copies when scheduling old entries and yields to the recorded order', () => {
+    const holder = old('App', app);
+    const target = old('Policy', policy);
+    const other = old('Policy', { ...policy, physicalId: policyArn + '0' });
+    const rows = [target, other, holder];
+    expect(supersededDependentsFirst(rows)).toEqual([other, holder, target]);
+    const reversed = old('Policy', { ...policy, dependencies: ['App'] });
+    expect(supersededDependentsFirst([holder, reversed])).toEqual([reversed, holder]);
+    const plan = (resources: StackState['resources'], supersededResources: SupersededResourceRecord[]) => {
+      const state = { ...stack(resources), supersededResources };
+      return scheduleSupersededDeletes(state, buildDeleteGraph(state, logger as never), new Set()).slots;
+    };
+    expect(plan({ Policy: policy }, [holder])).toEqual([[holder], []]);
+    const beforeBase = old('Policy', { ...policy, dependencies: ['Base'] });
+    const base = { resourceType: 'AWS::SSM::Parameter', physicalId: 'base', properties: {} };
+    expect(plan({ Base: base, App: app }, [beforeBase])).toEqual([[], [beforeBase], []]);
+    expect(plan({ Base: base }, [beforeBase, holder])).toEqual([[holder, beforeBase], []]);
+    // The current app holds only the current policy. The old policy can
+    // precede the app, even though its replacement must follow that app.
+    const beforeApp = old('Policy', { ...other.state, dependencies: ['App'] });
+    expect(plan({ App: app, Policy: policy }, [beforeApp])).toEqual([[beforeApp], [], []]);
+  });
+
+  it('NoDeleteInUse: current and superseded copies interleave across real destroy levels', async () => {
+    const seed = Number(process.env['CDKD_PBT_SEED'] ?? 8260);
+    const numRuns = Number(process.env['CDKD_PBT_RUNS'] ?? 200);
+    await fc.assert(
+      fc.asyncProperty(fc.record({
+        pair: fc.constantFrom(
+          { holder: app, target: policy },
+          { holder: detector, target: group },
+          {
+            holder: {
+              resourceType: 'AWS::EC2::VPNConnection', physicalId: 'vpn-abc12345', properties: {},
+              observedProperties: { VpnGatewayId: 'vgw-abc12345' },
+            },
+            target: { resourceType: 'AWS::EC2::VPNGateway', physicalId: 'vgw-abc12345', properties: {} },
+          },
+          {
+            holder: {
+              resourceType: 'AWS::NetworkManager::Device', physicalId: 'device-abc12345', properties: {},
+              observedProperties: { SiteId: 'site-1234abcd', GlobalNetworkId: 'global-network-1234abcd' },
+            },
+            target: { resourceType: 'AWS::NetworkManager::Site', physicalId: 'global-network-1234abcd|site-1234abcd', properties: {} },
+          }
+        ),
+        oldHolder: fc.boolean(),
+        oldTarget: fc.boolean(),
+        depth: fc.integer({ min: 0, max: 4 }),
+        reverse: fc.boolean(),
+      }), async ({ pair: { holder, target }, oldHolder, oldTarget, depth, reverse }) => {
+        const base = { resourceType: 'AWS::SSM::Parameter', properties: {} };
+        const resources: StackState['resources'] = {
+          Holder: oldHolder ? { ...base, resourceType: holder.resourceType, physicalId: 'new-app' } : holder,
+          Target: oldTarget ? { ...base, resourceType: target.resourceType, physicalId: target.physicalId + '0' } : { ...target, dependencies: ['Base'] },
+          Base: { ...base, physicalId: 'base', dependencies: depth ? ['Extra1'] : [] },
+          User: { ...base, physicalId: 'user', dependencies: ['Holder'] },
+        };
+        for (let i = 1; i <= depth; i++) {
+          resources[`Extra${i}`] = { ...base, physicalId: `extra-${i}`, dependencies: i === depth ? [] : [`Extra${i + 1}`] };
+        }
+        const rows: SupersededResourceRecord[] = [];
+        if (oldHolder) rows.push(old('Holder', holder));
+        if (oldTarget) rows.push(old('Target', { ...target, dependencies: ['Base'] }));
+        const state = { ...stack(resources), supersededResources: reverse ? rows.reverse() : rows };
+        const graph = buildDeleteGraph(state, logger as never);
+        const { executionLevels, slots } = scheduleSupersededDeletes(state, graph, new Set());
+        const order: string[] = [];
+        await runDeletesInDependencyOrder({
+          ...graph,
+          executionLevels,
+          supersededSlots: slots,
+          interrupted: () => false,
+          deleteResource: async (id) => { order.push(resources[id]!.physicalId); },
+          deleteSupersededRow: async (entry) => { order.push(entry.state.physicalId); },
+        });
+        for (const row of slots[executionLevels.length] ?? []) order.push(row.state.physicalId);
+        const path = ['user', holder.physicalId, target.physicalId, 'base'];
+        expect(order.filter((id) => path.includes(id))).toEqual(path);
+        expect(order).toHaveLength(Object.keys(resources).length + rows.length);
+      }),
+      { seed, numRuns, timeout: 3000 }
+    );
+  }, 30_000);
+
+  it('a kept old app holds its policy alone', () => {
+    const held = new Map<string, string>();
+    const removals = [policyArn, policyArn + '0'].map((physicalId, i) => ({
+      logicalId: `Policy${i}`,
+      physicalId,
+      resourceType: policyType,
+      dependencies: [],
+      remove: async () => {},
+    }));
+    holdRemovalsOfKeptRows([old('App', app)], { held, removals, order: new Map(), unsent: () => {} });
+    expect(held).toEqual(new Map([['Policy0', 'App']]));
+  });
+
+  it('an old app edge yields to an opposite removal path through a kept record', () => {
+    const base = { resourceType: 'AWS::SSM::Parameter', properties: {} };
+    const state = stack({
+      Policy: { ...policy, dependencies: ['Kept'] },
+      Kept: { ...base, physicalId: 'k', dependencies: ['User'] },
+      User: { ...base, physicalId: 'u', dependencies: ['App'] },
+    });
+    const ids = new Set(['User', 'Policy']);
+    const order = buildDeletionDependencies(ids, state, logger);
+    const nodes = [...ids].map((logicalId) => ({
+      ...state.resources[logicalId]!,
+      logicalId,
+      id: removalNodeId(logicalId),
+      dependencies: state.resources[logicalId]!.dependencies!,
+      kind: 'removal' as const,
+    }));
+    const holder = {
+      resourceType: appType,
+      id: 'old',
+      logicalId: 'App',
+      kind: 'deferred' as const,
+      dependencies: [],
+      retainedRefs: retainedReferences(app),
+    };
+    const waits = cleanupDeleteOrder([...nodes, holder], order);
+    expect(waits.get('old')).toEqual(new Set([removalNodeId('User')]));
+    expect(waits.get(removalNodeId('User'))).toEqual(new Set([removalNodeId('Policy')]));
+    expect(waits.get(removalNodeId('Policy'))).toEqual(new Set());
+  });
+});

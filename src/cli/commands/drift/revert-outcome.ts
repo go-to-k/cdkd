@@ -37,7 +37,7 @@ import {
 } from './revert-payload.js';
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
-import { unsetKeyRevertRefusal } from './revert-unset-keys.js';
+import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
@@ -196,10 +196,10 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   // worse than none. The payload build below IS guarded, because that one
   // is reachable: `readCurrentState` is provider-authored and its output
   // is not vetted.
-  const provider: ResourceProvider = scope.registry.getProviderFor({
+  const { provider, provisionedBy } = scope.registry.getProviderFor({
     resourceType: outcome.resourceType,
     provisionedBy: stateResource.provisionedBy,
-  }).provider;
+  });
   // The baseline drift was computed against — `observedProperties`
   // when present, else `properties` — is the right "desired" value
   // to push back to AWS. Using `properties` alone would push the
@@ -511,7 +511,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     // rides in from it; it leaves the send bag as it left the baseline. Only
     // the undeclared-only rules: a #6497 pair here can hold the member the
     // overlay restored beside a live one, and the strip would drop that one.
-    const overlaid = stripDerivedEchoMembers(
+    let overlaid = stripDerivedEchoMembers(
       outcome.resourceType,
       buildRevertNewProperties(
         outcome.changes,
@@ -541,6 +541,14 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       stateResource.properties ?? {},
       { undeclaredOnlyRules: true }
     );
+    if (provisionedBy === 'sdk' && outcome.resourceType === 'AWS::EC2::Route') {
+      overlaid = narrowSdkRouteRevert(
+        stateResource,
+        outcome.changes,
+        overlaid,
+        outcome.awsProperties
+      );
+    }
     // Issue #3595: nothing is reverted at an uncertified-baseline
     // position — AWS's own value goes back — and this runs FIRST, so the
     // mask walk below never meets those masks. Identity when there are

@@ -382,7 +382,10 @@ export const CLOUD_CONTROL_MEASURED: ReadonlyArray<readonly [string, HeldKeyVerd
  */
 export {
   CLOUD_CONTROL_SLOTS,
+  CREATE_ACTION_ROLES,
   CREATE_FAMILY_VERBS,
+  CREATE_WRITE_SLOTS,
+  type CreateWriteRow,
   SERVICE_NAMESPACES,
   type ParentSlotVerdict,
 } from './parent-slot-classification.ts';

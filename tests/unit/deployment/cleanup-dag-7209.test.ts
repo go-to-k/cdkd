@@ -8,7 +8,9 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import { runCleanupPhase } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
+import { removalCleanup } from '../../../src/deployment/deploy-engine/execute/cleanup-removals.js';
+import { holdRemovalsOfKeptRows, runCleanupPhase } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
+import { retainedReferences } from '../../../src/analyzer/implicit-delete-deps.js';
 import {
   type CarriedOldCopy,
   type DeferredReplacedDelete,
@@ -509,6 +511,121 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       await phase(engine, host, [role]);
       expect(deleted).toEqual(['profile-older', 'role-old']);
       expect(host.supersededResources).toBeUndefined();
+    });
+
+    it.each(['carried', 'removal'])('orders a %s app before its policy (#8260)', async (kind) => {
+      const engine = makeEngine();
+      const arn =
+        'arn:aws:resiliencehub:us-east-1:<ACCOUNT_ID>:resiliency-policy/00000000-0000-0000-0000-000000000001';
+      const app = record('App', 'app-old');
+      app.state = {
+        ...app.state,
+        resourceType: 'AWS::ResilienceHub::App',
+        observedProperties: { ResiliencyPolicyArn: arn },
+      };
+      engine.replacementRun.deferredReplacedDeletes = new Map([
+        ['Policy', {
+          ...deferred(arn, async () => void deleted.push(arn)),
+          resourceType: 'AWS::ResilienceHub::ResiliencyPolicy',
+        }],
+      ]);
+      if (kind === 'carried') {
+        await phase(engine, { supersededResources: [app] }, [app]);
+      } else {
+        const pass = removalCleanup({
+          engine,
+          currentState: { resources: { App: app.state } },
+          changes: new Map([['App', { resourceType: app.state.resourceType }]]),
+          deleteChanges: new Set(['App']),
+          stackName: 'S',
+        } as never)!.pass();
+        expect(pass.removals[0]?.retainedRefs).toEqual(new Set([arn]));
+        expect(pass.removals[0]).not.toHaveProperty('observedProperties');
+        const removals = pass.removals.map((node) => ({
+          ...node,
+          remove: async () => void deleted.push(node.physicalId!),
+        }));
+        await retryDeferredReplacedDeletes(
+          engine.replacementRun,
+          engine.replacementDeps(),
+          'S',
+          counts(),
+          [],
+          { ...pass, removals }
+        );
+      }
+      expect(deleted).toEqual(['app-old', arn]);
+    });
+
+    it.each(['carried', 'removal'])('waits for the old detector before deleting its %s log group (#8260)', async (kind) => {
+      const engine = makeEngine();
+      const arn = 'arn:aws:logs:us-east-1:<ACCOUNT_ID>:log-group:reader';
+      const group = record('Group', 'reader');
+      group.state = {
+        ...group.state,
+        resourceType: 'AWS::Logs::LogGroup',
+        attributes: { Arn: arn + ':*', Unrelated: 'not projected' },
+      };
+      const detector = record('Detector', 'detector');
+      detector.state = {
+        ...detector.state,
+        resourceType: 'AWS::Logs::LogAnomalyDetector',
+        observedProperties: { LogGroupArnList: [arn] },
+      };
+      if (kind === 'carried') {
+        await phase(engine, { supersededResources: [group, detector] }, [group, detector]);
+      } else {
+        engine.replacementRun.deferredReplacedDeletes = new Map([
+          ['Detector', {
+            ...deferred('detector', async () => {
+              await new Promise<void>((resolve) => setImmediate(resolve));
+              deleted.push('detector');
+            }),
+            resourceType: detector.state.resourceType,
+            retainedRefs: retainedReferences(detector.state),
+          }],
+        ]);
+        const pass = removalCleanup({
+          engine,
+          currentState: { resources: { Group: group.state } },
+          changes: new Map([['Group', { resourceType: group.state.resourceType }]]),
+          deleteChanges: new Set(['Group']),
+          stackName: 'S',
+        } as never)!.pass();
+        expect(pass.removals[0]).not.toHaveProperty('attributes');
+        const held = new Map<string, string>();
+        holdRemovalsOfKeptRows([detector], { ...pass, held });
+        expect(held).toEqual(new Map([['Group', 'Detector']]));
+        const removals = pass.removals.map((node) => ({
+          ...node,
+          remove: async () => void deleted.push(node.physicalId!),
+        }));
+        await retryDeferredReplacedDeletes(
+          engine.replacementRun, engine.replacementDeps(), 'S', counts(), [], { ...pass, removals }
+        );
+      }
+      expect(deleted).toEqual(['detector', 'reader']);
+    });
+
+    it('does not project an observed-only stage canary into old-copy ordering (#8260)', async () => {
+      const engine = makeEngine();
+      const stage = record('Stage', 'stage-old');
+      stage.state = {
+        ...stage.state,
+        resourceType: 'AWS::ApiGateway::Stage',
+        properties: { RestApiId: 'api' },
+        observedProperties: { CanarySetting: { DeploymentId: 'deployment-old' } },
+      };
+      engine.replacementRun.deferredReplacedDeletes = new Map([
+        ['Deployment', {
+          ...deferred('deployment-old', async () => void deleted.push('deployment-old')),
+          resourceType: 'AWS::ApiGateway::Deployment',
+          properties: { RestApiId: 'api' },
+        }],
+      ]);
+      await phase(engine, { supersededResources: [stage] }, [stage]);
+      // A carried row without an edge still runs after the deferred nodes.
+      expect(deleted).toEqual(['deployment-old', 'stage-old']);
     });
 
     it('deletes two carried entries of one logical id, dropping both rows', async () => {

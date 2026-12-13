@@ -84,6 +84,7 @@ export const IDENTIFIERS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-primary-id
 /** go-to-k/cdkd#8105: captured beside the identifiers, read by `scripts/gen-held-key-creates.ts`. */
 export const CREATE_VERBS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-verbs.json');
 export const DELETE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-delete-handler-actions.json');
+export const CREATE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-actions.json');
 const OUT_JSON = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.json');
 const OUT_MD = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.md');
 const PUBLIC_SCHEMA_ZIP_URL =
@@ -785,22 +786,33 @@ export function serializeCreateVerbSnapshot(s: CreateVerbSnapshot): string {
   );
 }
 
+/** A schema handler's IAM actions, `namespace:Action`, sorted and de-duplicated; `undefined` without the handler. */
+function handlerActions(schemaJson: string, handler: 'create' | 'delete'): string[] | undefined {
+  const schema = JSON.parse(schemaJson) as { handlers?: Record<string, { permissions?: unknown } | undefined> };
+  const permissions = schema.handlers?.[handler]?.permissions;
+  if (!Array.isArray(permissions)) return undefined;
+  const actions = new Set<string>();
+  for (const p of permissions) {
+    // A bare `*` (every action) is kept: dropping it would read the handler as sending nothing.
+    if (typeof p === 'string' && (p === '*' || p.indexOf(':') > 0)) actions.add(p);
+  }
+  return [...actions].sort();
+}
+
 /**
  * go-to-k/cdkd#8172: a schema's delete-handler IAM actions, `namespace:Action`, sorted and
  * de-duplicated; `undefined` when the schema has no delete handler. The full action, not its
  * verb, so a reader sees what the delete sends (`cloudformation:SetTypeConfiguration`,
  * `iam:DeactivateMFADevice`) and can tell a delete from a reset or a detach.
  */
-export function deleteHandlerActions(schemaJson: string): string[] | undefined {
-  const schema = JSON.parse(schemaJson) as { handlers?: { delete?: { permissions?: unknown } } };
-  const permissions = schema.handlers?.delete?.permissions;
-  if (!Array.isArray(permissions)) return undefined;
-  const actions = new Set<string>();
-  for (const p of permissions) {
-    if (typeof p === 'string' && p.indexOf(':') > 0) actions.add(p);
-  }
-  return [...actions].sort();
-}
+export const deleteHandlerActions = (schemaJson: string): string[] | undefined => handlerActions(schemaJson, 'delete');
+
+/**
+ * go-to-k/cdkd#8241: a schema's create-handler IAM actions, in full (`cfn-create-handler-verbs.json`
+ * keeps only the verb), so a reader of a create that also writes something existing sees what it
+ * writes (`ec2:AssociateRouteTable` beside `ec2:CreateRoute`).
+ */
+export const createHandlerActions = (schemaJson: string): string[] | undefined => handlerActions(schemaJson, 'create');
 
 export interface DeleteActionSnapshot {
   readonly source: string;
@@ -809,33 +821,66 @@ export interface DeleteActionSnapshot {
   readonly deleteActions: Readonly<Record<string, readonly string[]>>;
 }
 
+export interface CreateActionSnapshot {
+  readonly source: string;
+  readonly generatedAt: string;
+  /** Every Tier 1 / Tier 2 type with a create handler: the IAM actions it declares. */
+  readonly createActions: Readonly<Record<string, readonly string[]>>;
+}
+
+function actionsByType(
+  tiers: TierLists,
+  entries: ReadonlyMap<string, string>,
+  entryName: (type: string) => string,
+  read: (schemaJson: string) => string[] | undefined
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const t of [...new Set([...tiers.tier1, ...tiers.tier2])].sort()) {
+    const schema = entries.get(entryName(t));
+    const actions = schema === undefined ? undefined : read(schema);
+    if (actions !== undefined) out[t] = actions;
+  }
+  return out;
+}
+
 export function buildDeleteActionSnapshot(
   tiers: TierLists,
   entries: ReadonlyMap<string, string>,
   entryName: (type: string) => string,
   generatedAt: string
 ): DeleteActionSnapshot {
-  const deleteActions: Record<string, string[]> = {};
-  for (const t of [...new Set([...tiers.tier1, ...tiers.tier2])].sort()) {
-    const schema = entries.get(entryName(t));
-    const actions = schema === undefined ? undefined : deleteHandlerActions(schema);
-    if (actions !== undefined) deleteActions[t] = actions;
-  }
+  const deleteActions = actionsByType(tiers, entries, entryName, deleteHandlerActions);
   return { source: PUBLIC_SCHEMA_ZIP_URL, generatedAt, deleteActions };
 }
 
-export function serializeDeleteActionSnapshot(s: DeleteActionSnapshot): string {
-  const rows = Object.entries(s.deleteActions)
+export function buildCreateActionSnapshot(
+  tiers: TierLists,
+  entries: ReadonlyMap<string, string>,
+  entryName: (type: string) => string,
+  generatedAt: string
+): CreateActionSnapshot {
+  const createActions = actionsByType(tiers, entries, entryName, createHandlerActions);
+  return { source: PUBLIC_SCHEMA_ZIP_URL, generatedAt, createActions };
+}
+
+function serializeActions(source: string, generatedAt: string, key: string, byType: Readonly<Record<string, readonly string[]>>): string {
+  const rows = Object.entries(byType)
     .map(([t, v]) => `    ${JSON.stringify(t)}: ${JSON.stringify(v)}`)
     .join(',\n');
   return (
     '{\n' +
-    `  "source": ${JSON.stringify(s.source)},\n` +
-    `  "generatedAt": ${JSON.stringify(s.generatedAt)},\n` +
-    `  "deleteActions": {\n${rows}\n  }\n` +
+    `  "source": ${JSON.stringify(source)},\n` +
+    `  "generatedAt": ${JSON.stringify(generatedAt)},\n` +
+    `  ${JSON.stringify(key)}: {\n${rows}\n  }\n` +
     '}\n'
   );
 }
+
+export const serializeDeleteActionSnapshot = (s: DeleteActionSnapshot): string =>
+  serializeActions(s.source, s.generatedAt, 'deleteActions', s.deleteActions);
+
+export const serializeCreateActionSnapshot = (s: CreateActionSnapshot): string =>
+  serializeActions(s.source, s.generatedAt, 'createActions', s.createActions);
 
 /** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(s: IdentifierSnapshot): string {
@@ -871,11 +916,14 @@ async function refreshIdentifiers(): Promise<void> {
   atomicWrite(CREATE_VERBS_FILE, serializeCreateVerbSnapshot(verbs));
   const deletes = buildDeleteActionSnapshot(tiers, entries, zipEntryName, generatedAt);
   atomicWrite(DELETE_ACTIONS_FILE, serializeDeleteActionSnapshot(deletes));
+  const creates = buildCreateActionSnapshot(tiers, entries, zipEntryName, generatedAt);
+  atomicWrite(CREATE_ACTIONS_FILE, serializeCreateActionSnapshot(creates));
   process.stderr.write(
     `ref-segment-coverage: wrote ${Object.keys(snapshot.primaryIdentifiers).length} identifiers ` +
       `(${snapshot.absentFromBundle.length} type(s) absent from the bundle), ` +
       `${Object.keys(verbs.createVerbs).length} create-handler verb lists and ` +
-      `${Object.keys(deletes.deleteActions).length} delete-handler action lists.\n`
+      `${Object.keys(deletes.deleteActions).length} delete-handler action lists and ` +
+      `${Object.keys(creates.createActions).length} create-handler action lists.\n`
   );
 }
 

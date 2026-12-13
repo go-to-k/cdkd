@@ -281,6 +281,7 @@ outside cdkd is drift, and `cdkd drift --revert` clears it again:
 | Resource type | Keys compared even when recorded empty |
 | --- | --- |
 | `AWS::BedrockAgentCore::Runtime` | `FilesystemConfigurations`, `HooksConfiguration`, `RequestHeaderConfiguration`, `ResourceConfigurations` |
+| `AWS::CloudWatch::Alarm` | `Metrics` |
 
 A value added there is drift only when cdkd's recorded snapshot carries the
 key. A runtime last deployed by an older cdkd may not have `HooksConfiguration`

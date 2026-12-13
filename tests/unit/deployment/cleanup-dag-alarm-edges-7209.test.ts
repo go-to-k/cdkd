@@ -207,6 +207,55 @@ describe('the cleanup pass orders replaced alarms by their old records (go-to-k/
     expect(deleted).toEqual(['parent-v1', 'child-v1']);
   });
 
+  it.each([false, true])('keeps only retained ARNs (inline retry %s, #8260)', async (retry) => {
+    const engine = makeEngine();
+    const run = engine.replacementRun;
+    run.deferredReplacedDeletes = new Map();
+    run.supersededHost = {};
+    const arn = 'arn:aws:iam::<ACCOUNT_ID>:role/reader';
+    if (retry) {
+      const inUse = () => Object.assign(new Error('still associated'), { ccErrorCode: 'ResourceConflict' });
+      vi.mocked(provider.delete).mockRejectedValueOnce(inUse()).mockRejectedValueOnce(inUse());
+    }
+    const defer = (logicalId: string, record: ResourceState) =>
+      deleteReplacedAfterCreate(
+        run,
+        engine.replacementDeps(),
+        logicalId,
+        record.resourceType,
+        record,
+        provider,
+        record.properties,
+        undefined,
+        undefined,
+        new Map(),
+        'cc-api',
+        undefined,
+        false,
+        retry
+      );
+    await defer('Role', {
+      resourceType: 'AWS::IAM::Role', physicalId: 'reader', properties: {},
+      attributes: { Arn: arn, RoleId: 'unrelated' },
+    });
+    await defer('Integration', {
+      resourceType: 'AWS::CloudWatch::Integration',
+      physicalId: 'app',
+      properties: {},
+      observedProperties: { RoleArn: arn },
+    });
+    expect([...run.deferredReplacedDeletes.keys()]).toEqual(['Role', 'Integration']);
+    expect(run.deferredReplacedDeletes.get('Role')).not.toHaveProperty('attributes');
+    const deferredApp = run.deferredReplacedDeletes.get('Integration');
+    expect(deferredApp?.retainedRefs).toEqual(new Set([arn]));
+    expect(deferredApp).not.toHaveProperty('observedProperties');
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'MyStack', {
+      updated: 2,
+      updatePartial: 0,
+    });
+    expect(deleted).toEqual(['app', 'reader']);
+  });
+
   it('a failed inline delete retried in the cleanup phase: the old composite goes first', async () => {
     const engine = makeEngine();
     const run = engine.replacementRun;

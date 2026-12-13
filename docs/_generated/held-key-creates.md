@@ -16,161 +16,165 @@ object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 
 153 types: 87 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
 
-| Type | On a held key | What the create does | Guard | Held outside the stack |
-| --- | --- | --- | --- | --- |
-| `AWS::ApiGateway::Account` | adopts-same-id | UpdateAccount overwrites the one account setting; fixed id ApiGatewayAccount | #7322: its delete sends nothing, so no record removes the shared object | cfn-adopts: a region singleton every stack writes; CloudFormation updates it in place too (#7322) |
-| `AWS::ApiGateway::Authorizer` | unique | an AWS-minted id per create |  |  |
-| `AWS::ApiGateway::Deployment` | unique | an AWS-minted id per create |  |  |
-| `AWS::ApiGateway::Method` | refuses | PutMethod answers ConflictException for a method the resource has |  |  |
-| `AWS::ApiGateway::Resource` | refuses | CreateResource answers ConflictException for a path part the parent has |  |  |
-| `AWS::ApiGateway::RestApi` | unique | an AWS-minted id per create |  |  |
-| `AWS::ApiGateway::Stage` | refuses | CreateStage: a key its parent already holds is refused (conflict) |  |  |
-| `AWS::ApiGatewayV2::Api` | unique | an AWS-minted id per create |  |  |
-| `AWS::ApiGatewayV2::Authorizer` | unique | an AWS-minted id per create |  |  |
-| `AWS::ApiGatewayV2::Integration` | unique | an AWS-minted id per create |  |  |
-| `AWS::ApiGatewayV2::Route` | refuses | CreateRoute: a key its parent already holds is refused (conflict) (route key) |  |  |
-| `AWS::ApiGatewayV2::Stage` | refuses | CreateStage: a key its parent already holds is refused (conflict) |  |  |
-| `AWS::AppConfig::Environment` | unique | an AWS-minted id per create |  |  |
-| `AWS::AppSync::ApiKey` | unique | an AWS-minted id per create |  |  |
-| `AWS::AppSync::DataSource` | refuses | CreateDataSource: a key its parent already holds is refused (conflict) (name) |  |  |
-| `AWS::AppSync::GraphQLApi` | unique | an AWS-minted id per create |  |  |
-| `AWS::AppSync::GraphQLSchema` | adopts-same-id | StartSchemaCreation replaces the one schema of the API; the id is the API id | schema deleted with its API: its delete sends nothing, so no record removes the shared object | cfn-adopts: StartSchemaCreation replaces the API's schema under both (measured, A/B comments on #7433) |
-| `AWS::AppSync::Resolver` | refuses | CreateResolver: a key its parent already holds is refused (conflict) (type and field) |  |  |
-| `AWS::AutoScaling::AutoScalingGroup` | refuses | CreateAutoScalingGroup: a taken name is refused (already-exists) |  |  |
-| `AWS::BedrockAgentCore::Browser` | adopts-same-id | reads the AWS-managed default browser; nothing is created | AWS-managed default: its delete sends nothing, so no record removes the shared object | no-outside-holder: reads the AWS-managed default; nothing is created or deleted |
-| `AWS::BedrockAgentCore::CodeInterpreter` | adopts-same-id | reads the AWS-managed default code interpreter; nothing is created | AWS-managed default: its delete sends nothing, so no record removes the shared object | no-outside-holder: reads the AWS-managed default; nothing is created or deleted |
-| `AWS::BedrockAgentCore::Evaluator` | refuses | CreateEvaluator: a taken name is refused (already-exists) (ConflictException, SDK model) |  |  |
-| `AWS::BedrockAgentCore::Runtime` | refuses | CreateAgentRuntime: a taken name is refused (ConflictException); a template-declared ClientToken reused inside the service idempotency window is answered with the runtime it made, as CloudFormation sends it too |  |  |
-| `AWS::Budgets::Budget` | refuses | CreateBudget: a taken name is refused (already-exists) (DuplicateRecordException) |  |  |
-| `AWS::CertificateManager::Certificate` | unique | an AWS-minted id per create (the idempotency token is per create) |  |  |
-| `AWS::CloudFormation::Stack` | unique | a cdkd child stack keyed on the parent and the logical id |  |  |
-| `AWS::CloudFormation::WaitCondition` | unique | a cdkd id with a random part per create |  |  |
-| `AWS::CloudFormation::WaitConditionHandle` | unique | a signal URL with a random key per create |  |  |
-| `AWS::CloudFront::CloudFrontOriginAccessIdentity` | unique | an AWS-minted id per create (a fresh CallerReference) |  |  |
-| `AWS::CloudFront::Distribution` | unique | an AWS-minted id per create (a fresh CallerReference); a taken alias is refused |  |  |
-| `AWS::CloudFront::OriginAccessControl` | refuses | CreateOriginAccessControl: a taken name is refused (already-exists) |  |  |
-| `AWS::CloudTrail::Trail` | refuses | CreateTrail: a taken name is refused (already-exists) |  |  |
-| `AWS::CloudWatch::Alarm` | adopts-same-id | PutMetricAlarm overwrites the alarm of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::CloudWatch::AnomalyDetector` | adopts-same-id | PutAnomalyDetector upserts the model of a metric descriptor, which the id encodes (measured) | delete asks the surviving records (src/provisioning/providers/cloudwatch-anomaly-detector-provider.ts) | cfn-adopts: PutAnomalyDetector upserts under both, and both deletes remove it (measured on #7432) |
-| `AWS::CodeBuild::Project` | refuses | CreateProject: a taken name is refused (already-exists) |  |  |
-| `AWS::CodeCommit::Repository` | refuses | CreateRepository: a taken name is refused (already-exists) |  |  |
-| `AWS::Cognito::UserPool` | unique | an AWS-minted id per create |  |  |
-| `AWS::Connect::Instance` | unique | an AWS-minted id per create; a taken InstanceAlias is refused |  |  |
-| `AWS::DLM::LifecyclePolicy` | unique | an AWS-minted id per create; a second default policy of a resource type is refused |  |  |
-| `AWS::DocDB::DBCluster` | refuses | CreateDBCluster: a taken name is refused (already-exists) |  |  |
-| `AWS::DocDB::DBInstance` | refuses | CreateDBInstance: a taken name is refused (already-exists) |  |  |
-| `AWS::DocDB::DBSubnetGroup` | refuses | CreateDBSubnetGroup: a taken name is refused (already-exists) |  |  |
-| `AWS::DynamoDB::GlobalTable` | refuses | CreateTable: a taken name is refused (already-exists) (ResourceInUseException) |  |  |
-| `AWS::DynamoDB::Table` | refuses | CreateTable: a taken name is refused (already-exists) (ResourceInUseException) |  |  |
-| `AWS::EC2::EIP` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::Instance` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::InternetGateway` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::NatGateway` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::NetworkAcl` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::NetworkAclEntry` | refuses | CreateNetworkAclEntry refuses a rule number the ACL has |  |  |
-| `AWS::EC2::Route` | refuses | CreateRoute answers RouteAlreadyExists |  |  |
-| `AWS::EC2::RouteTable` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::SecurityGroup` | refuses | CreateSecurityGroup: a taken name is refused (already-exists) (InvalidGroup.Duplicate); a generated name carries the logical id |  |  |
-| `AWS::EC2::SecurityGroupIngress` | adopts-same-id | an identical rule is shared: the create meets InvalidPermission.Duplicate and adopts the rule a stack record holds | #4492: its delete leaves a rule a surviving record of the stack holds | cfn-refuses: a duplicate rule is InvalidPermission.Duplicate; cdkd takes one back only on its own evidence (#4355, #4492) |
-| `AWS::EC2::Subnet` | refuses | CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict) |  |  |
-| `AWS::EC2::SubnetNetworkAclAssociation` | upserts-other-id | ReplaceNetworkAclAssociation moves the subnet whatever association it is on, and mints a new association id | delete asks the surviving records (src/provisioning/providers/ec2/network-acl.ts) | cfn-refuses: a subnet on a non-default network ACL refuses with AlreadyExists (measured, A/B comments on #7433) |
-| `AWS::EC2::SubnetRouteTableAssociation` | refuses | AssociateRouteTable answers Resource.AlreadyAssociated |  |  |
-| `AWS::EC2::VPC` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::VPCEndpoint` | unique | an AWS-minted id per create |  |  |
-| `AWS::EC2::VPCGatewayAttachment` | adopts-same-id | AttachVpnGateway succeeds on a gateway attached to the same VPC (measured); AttachInternetGateway answers Resource.AlreadyAssociated (measured) | delete asks the surviving records (src/provisioning/providers/ec2/gateway-attachment.ts) | aws-refuses: AttachInternetGateway refuses a gateway already attached (measured, A/B comments on #7433) |
-| `AWS::EC2::VPNGatewayRoutePropagation` | upserts-other-id | EnableVgwRoutePropagation succeeds on a table already propagating the gateway (measured) | delete asks the surviving records (src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts) | cfn-adopts: EnableVgwRoutePropagation succeeds on a propagation already enabled under both (measured, A/B comments on #7433) |
-| `AWS::ECR::Repository` | refuses | CreateRepository: a taken name is refused (already-exists) |  |  |
-| `AWS::ECS::Cluster` | adopts-same-id | CreateCluster hands back the cluster of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::ECS::Service` | adopts-same-id | CreateService with identical parameters hands back the ACTIVE service of that name | delete asks the surviving records (src/provisioning/providers/ecs/service-delete.ts) | aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (AWS refusal measured live, comment on #7433) |
-| `AWS::ECS::TaskDefinition` | unique | RegisterTaskDefinition mints a new revision |  |  |
-| `AWS::EFS::AccessPoint` | unique | an AWS-minted id per create (the client token carries the logical id) |  |  |
-| `AWS::EFS::FileSystem` | unique | an AWS-minted id per create (the creation token carries the logical id) |  |  |
-| `AWS::EFS::MountTarget` | refuses | CreateMountTarget answers MountTargetConflict for an AZ the file system has one in |  |  |
-| `AWS::ElastiCache::CacheCluster` | refuses | CreateCacheCluster: a taken name is refused (already-exists) |  |  |
-| `AWS::ElastiCache::SubnetGroup` | refuses | CreateCacheSubnetGroup: a taken name is refused (already-exists) |  |  |
-| `AWS::ElasticLoadBalancingV2::Listener` | adopts-same-id | CreateListener with identical settings hands back the listener on the port; other settings answer DuplicateListener | delete asks the surviving records (src/provisioning/providers/elbv2/listener.ts) | cfn-refuses: an identical listener on the port refuses with AlreadyExists (measured, A/B comments on #7433) |
-| `AWS::ElasticLoadBalancingV2::ListenerCertificate` | upserts-other-id | AddListenerCertificates succeeds on a certificate the listener holds | delete asks the surviving records (src/provisioning/providers/elbv2-listener-certificate-provider.ts) | cfn-adopts: AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (measured, A/B comments on #7433) |
-| `AWS::ElasticLoadBalancingV2::LoadBalancer` | adopts-same-id | CreateLoadBalancer with identical settings hands back the load balancer of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::ElasticLoadBalancingV2::TargetGroup` | adopts-same-id | CreateTargetGroup with identical settings hands back the target group of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::EMR::Cluster` | unique | an AWS-minted id per create |  |  |
-| `AWS::EMR::InstanceFleetConfig` | refuses | AddInstanceFleet refuses a second fleet of a type |  |  |
-| `AWS::EMR::InstanceGroupConfig` | refuses | AddInstanceGroups refuses a second MASTER / CORE group; a TASK group is new each time |  |  |
-| `AWS::Events::Archive` | refuses | CreateArchive: a taken name is refused (already-exists) |  |  |
-| `AWS::Events::EventBus` | refuses | CreateEventBus: a taken name is refused (already-exists) |  |  |
-| `AWS::Events::Rule` | adopts-same-id | PutRule overwrites the rule of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::FSx::FileSystem` | unique | an AWS-minted id per create (the client token carries the logical id) |  |  |
-| `AWS::GameLift::GameServerGroup` | refuses | CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException) |  |  |
-| `AWS::Glue::Connection` | refuses | CreateConnection: a taken name is refused (already-exists) |  |  |
-| `AWS::Glue::Crawler` | refuses | CreateCrawler: a taken name is refused (already-exists) |  |  |
-| `AWS::Glue::Database` | refuses | CreateDatabase: a taken name is refused (already-exists) |  |  |
-| `AWS::Glue::Job` | refuses | CreateJob: a taken name is refused (already-exists) |  |  |
-| `AWS::Glue::SecurityConfiguration` | refuses | CreateSecurityConfiguration: a taken name is refused (already-exists) |  |  |
-| `AWS::Glue::Table` | refuses | CreateTable: a taken name is refused (already-exists) |  |  |
-| `AWS::Glue::Trigger` | refuses | CreateTrigger: a taken name is refused (already-exists) |  |  |
-| `AWS::Glue::Workflow` | refuses | CreateWorkflow: a taken name is refused (already-exists) |  |  |
-| `AWS::IAM::AccessKey` | unique | an AWS-minted id per create |  |  |
-| `AWS::IAM::Group` | refuses | CreateGroup: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  |
-| `AWS::IAM::InstanceProfile` | refuses | CreateInstanceProfile: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  |
-| `AWS::IAM::ManagedPolicy` | refuses | CreatePolicy: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  |
-| `AWS::IAM::Policy` | adopts-same-id | Put*Policy overwrites an inline policy of an explicit name on a shared principal | #4156: its delete keeps a policy name another resource of the deploy has written | cfn-refuses: a principal holding the inline policy name refuses ("The policy X already exists on the role Y", measured on #7432) |
-| `AWS::IAM::Role` | refuses | CreateRole: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  |
-| `AWS::IAM::User` | refuses | CreateUser: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  |
-| `AWS::IAM::UserToGroupAddition` | upserts-other-id | AddUserToGroup succeeds for a member of the group (measured); the id is the logical id | delete asks the surviving records (src/provisioning/providers/iam-user-group/user-to-group-addition.ts) | cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured, A/B comments on #7433) |
-| `AWS::Kinesis::Stream` | refuses | CreateStream: a taken name is refused (already-exists) (ResourceInUseException) |  |  |
-| `AWS::Kinesis::StreamConsumer` | refuses | RegisterStreamConsumer: a taken name is refused (already-exists) (ResourceInUseException) |  |  |
-| `AWS::KinesisFirehose::DeliveryStream` | refuses | CreateDeliveryStream: a taken name is refused (already-exists) (ResourceInUseException) |  |  |
-| `AWS::KMS::Alias` | refuses | CreateAlias: a taken name is refused (already-exists) |  |  |
-| `AWS::KMS::Key` | unique | an AWS-minted id per create |  |  |
-| `AWS::Lambda::EventInvokeConfig` | adopts-same-id | PutFunctionEventInvokeConfig upserts the configuration of a function + qualifier, which the id names | delete asks the surviving records (src/provisioning/providers/lambda-event-invoke-config-provider.ts) | cfn-adopts: PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432) |
-| `AWS::Lambda::EventSourceMapping` | refuses | an AWS-minted id per create; a second mapping of one source and function is refused (ResourceConflictException) |  |  |
-| `AWS::Lambda::Function` | refuses | CreateFunction: a taken name is refused (already-exists) (ResourceConflictException) |  |  |
-| `AWS::Lambda::LayerVersion` | unique | PublishLayerVersion mints a new version |  |  |
-| `AWS::Lambda::MicrovmImage` | refuses | CreateMicrovmImage: a taken name is refused (already-exists) (ConflictException, SDK model) |  |  |
-| `AWS::Lambda::NetworkConnector` | refuses | CreateNetworkConnector: a taken name is refused (already-exists) (conflict) |  |  |
-| `AWS::Lambda::Permission` | unique | the statement id carries the logical id |  |  |
-| `AWS::Lambda::Url` | refuses | CreateFunctionUrlConfig refuses a function that has one (ResourceConflictException) |  |  |
-| `AWS::Lambda::WebFunctionEndpoint` | refuses | CreateWebFunctionEndpoint: a key its parent already holds is refused (conflict) (ConflictException, SDK model) |  |  |
-| `AWS::Lambda::WebFunctionRevision` | unique | CreateWebFunctionRevision mints a new revision |  |  |
-| `AWS::Lightsail::Alarm` | adopts-same-id | PutAlarm overwrites the alarm of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::Logs::Delivery` | refuses | CreateDelivery refuses a source and destination pair that has one (ConflictException) |  |  |
-| `AWS::Logs::DeliveryDestination` | refuses | PutDeliveryDestination would upsert, so cdkd reads the name first and refuses a taken one | refuseExisting: its create refuses a name any resource holds |  |
-| `AWS::Logs::DeliverySource` | refuses | PutDeliverySource would upsert, so cdkd reads the name first and refuses a taken one | refuseExisting: its create refuses a name any resource holds |  |
-| `AWS::Logs::LogGroup` | adopts-same-id | CreateLogGroup refuses a taken name itself (#6655); kept in the set for the create-time question | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::Neptune::DBCluster` | refuses | CreateDBCluster: a taken name is refused (already-exists) |  |  |
-| `AWS::Neptune::DBInstance` | refuses | CreateDBInstance: a taken name is refused (already-exists) |  |  |
-| `AWS::Neptune::DBSubnetGroup` | refuses | CreateDBSubnetGroup: a taken name is refused (already-exists) |  |  |
-| `AWS::Pipes::Pipe` | refuses | CreatePipe: a taken name is refused (already-exists) (ConflictException) |  |  |
-| `AWS::RDS::DBCluster` | refuses | CreateDBCluster: a taken name is refused (already-exists) |  |  |
-| `AWS::RDS::DBInstance` | refuses | CreateDBInstance: a taken name is refused (already-exists) |  |  |
-| `AWS::RDS::DBProxy` | refuses | CreateDBProxy: a taken name is refused (already-exists) |  |  |
-| `AWS::RDS::DBProxyEndpoint` | refuses | CreateDBProxyEndpoint: a taken name is refused (already-exists) |  |  |
-| `AWS::RDS::DBProxyTargetGroup` | refuses | RegisterDBProxyTargets refuses a target the proxy has (DBProxyTargetAlreadyRegisteredFault, SDK model); a group declaring no target registers and deregisters nothing |  |  |
-| `AWS::RDS::DBSubnetGroup` | refuses | CreateDBSubnetGroup: a taken name is refused (already-exists) |  |  |
-| `AWS::Route53::HostedZone` | unique | an AWS-minted id per create (the CallerReference carries the logical id) |  |  |
-| `AWS::Route53::RecordSet` | refuses | ChangeResourceRecordSets CREATE refuses a record that exists |  |  |
-| `AWS::Route53::RecordSetGroup` | refuses | ChangeResourceRecordSets CREATE refuses a record that exists |  |  |
-| `AWS::S3::Bucket` | adopts-same-id | CreateBucket answers BucketAlreadyOwnedByYou for a bucket of this account | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::S3::BucketPolicy` | refuses | another record holding the bucket policy is refused before PutBucketPolicy | #6109: its create refuses a bucket whose policy another record holds |  |
-| `AWS::S3Express::DirectoryBucket` | refuses | CreateBucket: a taken name is refused (already-exists) |  |  |
-| `AWS::S3Tables::Namespace` | refuses | CreateNamespace: a key its parent already holds is refused (conflict) |  |  |
-| `AWS::S3Tables::Table` | refuses | CreateTable: a key its parent already holds is refused (conflict) |  |  |
-| `AWS::S3Tables::TableBucket` | refuses | CreateTableBucket: a taken name is refused (already-exists) |  |  |
-| `AWS::S3Vectors::VectorBucket` | refuses | CreateVectorBucket: a taken name is refused (already-exists) |  |  |
-| `AWS::Scheduler::Schedule` | refuses | CreateSchedule: a taken name is refused (already-exists) (ConflictException) |  |  |
-| `AWS::SecretsManager::Secret` | refuses | CreateSecret: a taken name is refused (already-exists) (ResourceExistsException) |  |  |
-| `AWS::ServiceDiscovery::HttpNamespace` | refuses | CreateHttpNamespace: a taken name is refused (already-exists) |  |  |
-| `AWS::ServiceDiscovery::PrivateDnsNamespace` | refuses | CreatePrivateDnsNamespace: a taken name is refused (already-exists) |  |  |
-| `AWS::ServiceDiscovery::PublicDnsNamespace` | refuses | CreatePublicDnsNamespace: a taken name is refused (already-exists) |  |  |
-| `AWS::ServiceDiscovery::Service` | refuses | CreateService: a taken name is refused (already-exists) in the namespace |  |  |
-| `AWS::SNS::Subscription` | adopts-same-id | Subscribe hands back the subscription of a topic + endpoint (#7371) | delete asks the surviving records (src/provisioning/providers/sns-subscription-provider.ts) | cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured, A/B comments on #7433) |
-| `AWS::SNS::Topic` | adopts-same-id | CreateTopic hands back the topic of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::SNS::TopicPolicy` | upserts-other-id | SetTopicAttributes overwrites the one policy of each topic (#7371) | delete asks the surviving records (src/provisioning/providers/sns-topic-policy-provider.ts) | cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433) |
-| `AWS::SQS::Queue` | adopts-same-id | CreateQueue hands back the queue of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::SQS::QueuePolicy` | upserts-other-id | SetQueueAttributes overwrites the one policy of each queue (#7371) | delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts) | cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433) |
-| `AWS::SSM::Document` | refuses | CreateDocument answers DocumentAlreadyExists on a taken name |  |  |
-| `AWS::SSM::Parameter` | refuses | PutParameter with Overwrite false answers ParameterAlreadyExists |  |  |
-| `AWS::StepFunctions::StateMachine` | adopts-same-id | CreateStateMachine hands back an identical state machine of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
-| `AWS::WAFv2::WebACL` | refuses | CreateWebACL: a taken name is refused (already-exists) (WAFDuplicateItemException) |  |  |
+The `Sends` column is the SDK commands the create can send (reads and tagging left out),
+read from the provider's source: a create that sends another one fails CI until its verdict
+is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).
+
+| Type | On a held key | What the create does | Guard | Held outside the stack | Sends |
+| --- | --- | --- | --- | --- | --- |
+| `AWS::ApiGateway::Account` | adopts-same-id | UpdateAccount overwrites the one account setting; fixed id ApiGatewayAccount | #7322: its delete sends nothing, so no record removes the shared object | cfn-adopts: a region singleton every stack writes; CloudFormation updates it in place too (#7322) | UpdateAccountCommand |
+| `AWS::ApiGateway::Authorizer` | unique | an AWS-minted id per create |  |  | CreateAuthorizerCommand |
+| `AWS::ApiGateway::Deployment` | unique | an AWS-minted id per create |  |  | CreateDeploymentCommand |
+| `AWS::ApiGateway::Method` | refuses | PutMethod answers ConflictException for a method the resource has |  |  | DeleteMethodCommand, PutIntegrationCommand, PutIntegrationResponseCommand, PutMethodCommand, PutMethodResponseCommand |
+| `AWS::ApiGateway::Resource` | refuses | CreateResource answers ConflictException for a path part the parent has |  |  | CreateResourceCommand |
+| `AWS::ApiGateway::RestApi` | unique | an AWS-minted id per create |  |  | CreateRestApiCommand, DeleteRestApiCommand, ImportRestApiCommand, PutRestApiCommand, UpdateRestApiCommand |
+| `AWS::ApiGateway::Stage` | refuses | CreateStage: a key its parent already holds is refused (conflict) |  |  | CreateStageCommand, DeleteStageCommand, UpdateStageCommand |
+| `AWS::ApiGatewayV2::Api` | unique | an AWS-minted id per create |  |  | CreateApiCommand |
+| `AWS::ApiGatewayV2::Authorizer` | unique | an AWS-minted id per create |  |  | CreateAuthorizerCommand |
+| `AWS::ApiGatewayV2::Integration` | unique | an AWS-minted id per create |  |  | CreateIntegrationCommand |
+| `AWS::ApiGatewayV2::Route` | refuses | CreateRoute: a key its parent already holds is refused (conflict) (route key) |  |  | CreateRouteCommand |
+| `AWS::ApiGatewayV2::Stage` | refuses | CreateStage: a key its parent already holds is refused (conflict) |  |  | CreateStageCommand |
+| `AWS::AppConfig::Environment` | unique | an AWS-minted id per create |  |  | CreateEnvironmentCommand |
+| `AWS::AppSync::ApiKey` | unique | an AWS-minted id per create |  |  | CreateApiKeyCommand |
+| `AWS::AppSync::DataSource` | refuses | CreateDataSource: a key its parent already holds is refused (conflict) (name) |  |  | CreateDataSourceCommand |
+| `AWS::AppSync::GraphQLApi` | unique | an AWS-minted id per create |  |  | CreateGraphqlApiCommand, DeleteGraphqlApiCommand, PutGraphqlApiEnvironmentVariablesCommand |
+| `AWS::AppSync::GraphQLSchema` | adopts-same-id | StartSchemaCreation replaces the one schema of the API; the id is the API id | schema deleted with its API: its delete sends nothing, so no record removes the shared object | cfn-adopts: StartSchemaCreation replaces the API's schema under both (measured, A/B comments on #7433) | StartSchemaCreationCommand |
+| `AWS::AppSync::Resolver` | refuses | CreateResolver: a key its parent already holds is refused (conflict) (type and field) |  |  | CreateResolverCommand |
+| `AWS::AutoScaling::AutoScalingGroup` | refuses | CreateAutoScalingGroup: a taken name is refused (already-exists) |  |  | CreateAutoScalingGroupCommand, DeleteAutoScalingGroupCommand, EnableMetricsCollectionCommand, ModifyInstanceAttributeCommand, PutNotificationConfigurationCommand, UpdateAutoScalingGroupCommand |
+| `AWS::BedrockAgentCore::Browser` | adopts-same-id | reads the AWS-managed default browser; nothing is created | AWS-managed default: its delete sends nothing, so no record removes the shared object | no-outside-holder: reads the AWS-managed default; nothing is created or deleted |  |
+| `AWS::BedrockAgentCore::CodeInterpreter` | adopts-same-id | reads the AWS-managed default code interpreter; nothing is created | AWS-managed default: its delete sends nothing, so no record removes the shared object | no-outside-holder: reads the AWS-managed default; nothing is created or deleted |  |
+| `AWS::BedrockAgentCore::Evaluator` | refuses | CreateEvaluator: a taken name is refused (already-exists) (ConflictException, SDK model) |  |  | CreateEvaluatorCommand |
+| `AWS::BedrockAgentCore::Runtime` | refuses | CreateAgentRuntime: a taken name is refused (ConflictException); a template-declared ClientToken reused inside the service idempotency window is answered with the runtime it made, as CloudFormation sends it too |  |  | CreateAgentRuntimeCommand, DeleteAgentRuntimeCommand |
+| `AWS::Budgets::Budget` | refuses | CreateBudget: a taken name is refused (already-exists) (DuplicateRecordException) |  |  | CreateBudgetCommand |
+| `AWS::CertificateManager::Certificate` | unique | an AWS-minted id per create (the idempotency token is per create) |  |  | ChangeResourceRecordSetsCommand, DeleteCertificateCommand, RequestCertificateCommand |
+| `AWS::CloudFormation::Stack` | unique | a cdkd child stack keyed on the parent and the logical id |  |  | AssumeRoleCommand, CancelUpdateStackCommand, ContinueUpdateRollbackCommand, CreateAliasCommand, CreateKeyCommand, CreateStackCommand, DeleteObjectCommand, DeleteObjectsCommand, DeleteStackCommand, GenerateMacCommand, PutObjectCommand, ScheduleKeyDeletionCommand, UpdateAliasCommand, UpdateStackCommand |
+| `AWS::CloudFormation::WaitCondition` | unique | a cdkd id with a random part per create |  |  |  |
+| `AWS::CloudFormation::WaitConditionHandle` | unique | a signal URL with a random key per create |  |  |  |
+| `AWS::CloudFront::CloudFrontOriginAccessIdentity` | unique | an AWS-minted id per create (a fresh CallerReference) |  |  | CreateCloudFrontOriginAccessIdentityCommand |
+| `AWS::CloudFront::Distribution` | unique | an AWS-minted id per create (a fresh CallerReference); a taken alias is refused |  |  | CreateDistributionCommand, CreateDistributionWithTagsCommand |
+| `AWS::CloudFront::OriginAccessControl` | refuses | CreateOriginAccessControl: a taken name is refused (already-exists) |  |  | CreateOriginAccessControlCommand |
+| `AWS::CloudTrail::Trail` | refuses | CreateTrail: a taken name is refused (already-exists) |  |  | CreateTrailCommand, PutEventConfigurationCommand, PutEventSelectorsCommand, PutInsightSelectorsCommand, StartLoggingCommand |
+| `AWS::CloudWatch::Alarm` | adopts-same-id | PutMetricAlarm overwrites the alarm of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | PutMetricAlarmCommand |
+| `AWS::CloudWatch::AnomalyDetector` | adopts-same-id | PutAnomalyDetector upserts the model of a metric descriptor, which the id encodes (measured) | delete asks the surviving records (src/provisioning/providers/cloudwatch-anomaly-detector-provider.ts) | cfn-adopts: PutAnomalyDetector upserts under both, and both deletes remove it (measured on #7432) | PutAnomalyDetectorCommand |
+| `AWS::CodeBuild::Project` | refuses | CreateProject: a taken name is refused (already-exists) |  |  | CreateProjectCommand, CreateWebhookCommand, UpdateProjectVisibilityCommand |
+| `AWS::CodeCommit::Repository` | refuses | CreateRepository: a taken name is refused (already-exists) |  |  | CreateCommitCommand, CreateRepositoryCommand, DeleteRepositoryCommand, PutRepositoryTriggersCommand |
+| `AWS::Cognito::UserPool` | unique | an AWS-minted id per create |  |  | CreateUserPoolCommand, DeleteUserPoolCommand, SetUserPoolMfaConfigCommand |
+| `AWS::Connect::Instance` | unique | an AWS-minted id per create; a taken InstanceAlias is refused |  |  | CreateInstanceCommand, DeleteInstanceCommand, UpdateInstanceAttributeCommand |
+| `AWS::DLM::LifecyclePolicy` | unique | an AWS-minted id per create; a second default policy of a resource type is refused |  |  | CreateLifecyclePolicyCommand |
+| `AWS::DocDB::DBCluster` | refuses | CreateDBCluster: a taken name is refused (already-exists) |  |  | CreateDBClusterCommand, ModifyDBClusterCommand, RestoreDBClusterFromSnapshotCommand, RestoreDBClusterToPointInTimeCommand |
+| `AWS::DocDB::DBInstance` | refuses | CreateDBInstance: a taken name is refused (already-exists) |  |  | CreateDBInstanceCommand |
+| `AWS::DocDB::DBSubnetGroup` | refuses | CreateDBSubnetGroup: a taken name is refused (already-exists) |  |  | CreateDBSubnetGroupCommand |
+| `AWS::DynamoDB::GlobalTable` | refuses | CreateTable: a taken name is refused (already-exists) (ResourceInUseException) |  |  | CreateTableCommand, DeleteResourcePolicyCommand, DeleteScalingPolicyCommand, DeleteTableCommand, DeregisterScalableTargetCommand, DisableKinesisStreamingDestinationCommand, EnableKinesisStreamingDestinationCommand, PutResourcePolicyCommand, PutScalingPolicyCommand, RegisterScalableTargetCommand, UpdateContinuousBackupsCommand, UpdateContributorInsightsCommand, UpdateKinesisStreamingDestinationCommand, UpdateTableCommand, UpdateTimeToLiveCommand |
+| `AWS::DynamoDB::Table` | refuses | CreateTable: a taken name is refused (already-exists) (ResourceInUseException) |  |  | CreateTableCommand, DeleteResourcePolicyCommand, DeleteTableCommand, DisableKinesisStreamingDestinationCommand, EnableKinesisStreamingDestinationCommand, PutResourcePolicyCommand, UpdateContinuousBackupsCommand, UpdateContributorInsightsCommand, UpdateKinesisStreamingDestinationCommand, UpdateTimeToLiveCommand |
+| `AWS::EC2::EIP` | unique | an AWS-minted id per create |  |  | AllocateAddressCommand, AssociateAddressCommand, ReleaseAddressCommand |
+| `AWS::EC2::Instance` | unique | an AWS-minted id per create |  |  | AssociateIamInstanceProfileCommand, AttachVolumeCommand, CreateAssociationCommand, DeleteAssociationCommand, ModifyInstanceAttributeCommand, RunInstancesCommand, TerminateInstancesCommand |
+| `AWS::EC2::InternetGateway` | unique | an AWS-minted id per create |  |  | CreateInternetGatewayCommand |
+| `AWS::EC2::NatGateway` | unique | an AWS-minted id per create |  |  | CreateNatGatewayCommand |
+| `AWS::EC2::NetworkAcl` | unique | an AWS-minted id per create |  |  | CreateNetworkAclCommand |
+| `AWS::EC2::NetworkAclEntry` | refuses | CreateNetworkAclEntry refuses a rule number the ACL has |  |  | CreateNetworkAclEntryCommand |
+| `AWS::EC2::Route` | refuses | CreateRoute answers RouteAlreadyExists |  |  | CreateRouteCommand |
+| `AWS::EC2::RouteTable` | unique | an AWS-minted id per create |  |  | CreateRouteTableCommand |
+| `AWS::EC2::SecurityGroup` | refuses | CreateSecurityGroup: a taken name is refused (already-exists) (InvalidGroup.Duplicate); a generated name carries the logical id |  |  | AuthorizeSecurityGroupEgressCommand, AuthorizeSecurityGroupIngressCommand, CreateSecurityGroupCommand, DeleteSecurityGroupCommand, RevokeSecurityGroupEgressCommand |
+| `AWS::EC2::SecurityGroupIngress` | adopts-same-id | an identical rule is shared: the create meets InvalidPermission.Duplicate and adopts the rule a stack record holds | #4492: its delete leaves a rule a surviving record of the stack holds | cfn-refuses: a duplicate rule is InvalidPermission.Duplicate; cdkd takes one back only on its own evidence (#4355, #4492) | AuthorizeSecurityGroupIngressCommand |
+| `AWS::EC2::Subnet` | refuses | CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict) |  |  | CreateSubnetCommand, DeleteSubnetCommand, ModifySubnetAttributeCommand |
+| `AWS::EC2::SubnetNetworkAclAssociation` | upserts-other-id | ReplaceNetworkAclAssociation moves the subnet whatever association it is on, and mints a new association id | delete asks the surviving records (src/provisioning/providers/ec2/network-acl.ts) | cfn-refuses: a subnet on a non-default network ACL refuses with AlreadyExists (measured, A/B comments on #7433) | ReplaceNetworkAclAssociationCommand |
+| `AWS::EC2::SubnetRouteTableAssociation` | refuses | AssociateRouteTable answers Resource.AlreadyAssociated |  |  | AssociateRouteTableCommand |
+| `AWS::EC2::VPC` | unique | an AWS-minted id per create |  |  | CreateVpcCommand, DeleteVpcCommand, ModifyVpcAttributeCommand |
+| `AWS::EC2::VPCEndpoint` | unique | an AWS-minted id per create |  |  | CreateVpcEndpointCommand |
+| `AWS::EC2::VPCGatewayAttachment` | adopts-same-id | AttachVpnGateway succeeds on a gateway attached to the same VPC (measured); AttachInternetGateway answers Resource.AlreadyAssociated (measured) | delete asks the surviving records (src/provisioning/providers/ec2/gateway-attachment.ts) | aws-refuses: AttachInternetGateway refuses a gateway already attached (measured, A/B comments on #7433) | AttachInternetGatewayCommand, AttachVpnGatewayCommand |
+| `AWS::EC2::VPNGatewayRoutePropagation` | upserts-other-id | EnableVgwRoutePropagation succeeds on a table already propagating the gateway (measured) | delete asks the surviving records (src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts) | cfn-adopts: EnableVgwRoutePropagation succeeds on a propagation already enabled under both (measured, A/B comments on #7433) | EnableVgwRoutePropagationCommand |
+| `AWS::ECR::Repository` | refuses | CreateRepository: a taken name is refused (already-exists) |  |  | CreateRepositoryCommand, PutLifecyclePolicyCommand, SetRepositoryPolicyCommand |
+| `AWS::ECS::Cluster` | adopts-same-id | CreateCluster hands back the cluster of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateClusterCommand |
+| `AWS::ECS::Service` | adopts-same-id | CreateService with identical parameters hands back the ACTIVE service of that name | delete asks the surviving records (src/provisioning/providers/ecs/service-delete.ts) | aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (AWS refusal measured live, comment on #7433) | CreateServiceCommand, DeleteServiceCommand |
+| `AWS::ECS::TaskDefinition` | unique | RegisterTaskDefinition mints a new revision |  |  | RegisterTaskDefinitionCommand |
+| `AWS::EFS::AccessPoint` | unique | an AWS-minted id per create (the client token carries the logical id) |  |  | CreateAccessPointCommand |
+| `AWS::EFS::FileSystem` | unique | an AWS-minted id per create (the creation token carries the logical id) |  |  | CreateFileSystemCommand, DeleteFileSystemCommand, PutBackupPolicyCommand, PutFileSystemPolicyCommand, PutLifecycleConfigurationCommand, UpdateFileSystemProtectionCommand |
+| `AWS::EFS::MountTarget` | refuses | CreateMountTarget answers MountTargetConflict for an AZ the file system has one in |  |  | CreateMountTargetCommand |
+| `AWS::ElastiCache::CacheCluster` | refuses | CreateCacheCluster: a taken name is refused (already-exists) |  |  | CreateCacheClusterCommand |
+| `AWS::ElastiCache::SubnetGroup` | refuses | CreateCacheSubnetGroup: a taken name is refused (already-exists) |  |  | CreateCacheSubnetGroupCommand |
+| `AWS::ElasticLoadBalancingV2::Listener` | adopts-same-id | CreateListener with identical settings hands back the listener on the port; other settings answer DuplicateListener | delete asks the surviving records (src/provisioning/providers/elbv2/listener.ts) | cfn-refuses: an identical listener on the port refuses with AlreadyExists (measured, A/B comments on #7433) | CreateListenerCommand, DeleteListenerCommand, ModifyListenerAttributesCommand |
+| `AWS::ElasticLoadBalancingV2::ListenerCertificate` | upserts-other-id | AddListenerCertificates succeeds on a certificate the listener holds | delete asks the surviving records (src/provisioning/providers/elbv2-listener-certificate-provider.ts) | cfn-adopts: AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (measured, A/B comments on #7433) | AddListenerCertificatesCommand |
+| `AWS::ElasticLoadBalancingV2::LoadBalancer` | adopts-same-id | CreateLoadBalancer with identical settings hands back the load balancer of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateLoadBalancerCommand, DeleteLoadBalancerCommand, ModifyCapacityReservationCommand, ModifyLoadBalancerAttributesCommand, SetSecurityGroupsCommand |
+| `AWS::ElasticLoadBalancingV2::TargetGroup` | adopts-same-id | CreateTargetGroup with identical settings hands back the target group of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateTargetGroupCommand, DeleteTargetGroupCommand, ModifyTargetGroupAttributesCommand, RegisterTargetsCommand |
+| `AWS::EMR::Cluster` | unique | an AWS-minted id per create |  |  | RunJobFlowCommand, SetTerminationProtectionCommand, TerminateJobFlowsCommand |
+| `AWS::EMR::InstanceFleetConfig` | refuses | AddInstanceFleet refuses a second fleet of a type |  |  | AddInstanceFleetCommand |
+| `AWS::EMR::InstanceGroupConfig` | refuses | AddInstanceGroups refuses a second MASTER / CORE group; a TASK group is new each time |  |  | AddInstanceGroupsCommand, ModifyInstanceGroupsCommand |
+| `AWS::Events::Archive` | refuses | CreateArchive: a taken name is refused (already-exists) |  |  | CreateArchiveCommand, DeleteArchiveCommand |
+| `AWS::Events::EventBus` | refuses | CreateEventBus: a taken name is refused (already-exists) |  |  | CreateEventBusCommand, PutPermissionCommand |
+| `AWS::Events::Rule` | adopts-same-id | PutRule overwrites the rule of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | DeleteRuleCommand, PutRuleCommand, PutTargetsCommand, RemoveTargetsCommand |
+| `AWS::FSx::FileSystem` | unique | an AWS-minted id per create (the client token carries the logical id) |  |  | CreateFileSystemCommand, CreateFileSystemFromBackupCommand, DeleteFileSystemCommand |
+| `AWS::GameLift::GameServerGroup` | refuses | CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException) |  |  | CreateGameServerGroupCommand, DeleteGameServerGroupCommand |
+| `AWS::Glue::Connection` | refuses | CreateConnection: a taken name is refused (already-exists) |  |  | CreateConnectionCommand |
+| `AWS::Glue::Crawler` | refuses | CreateCrawler: a taken name is refused (already-exists) |  |  | CreateCrawlerCommand |
+| `AWS::Glue::Database` | refuses | CreateDatabase: a taken name is refused (already-exists) |  |  | CreateDatabaseCommand |
+| `AWS::Glue::Job` | refuses | CreateJob: a taken name is refused (already-exists) |  |  | CreateJobCommand |
+| `AWS::Glue::SecurityConfiguration` | refuses | CreateSecurityConfiguration: a taken name is refused (already-exists) |  |  | CreateSecurityConfigurationCommand |
+| `AWS::Glue::Table` | refuses | CreateTable: a taken name is refused (already-exists) |  |  | CreateTableCommand |
+| `AWS::Glue::Trigger` | refuses | CreateTrigger: a taken name is refused (already-exists) |  |  | CreateTriggerCommand |
+| `AWS::Glue::Workflow` | refuses | CreateWorkflow: a taken name is refused (already-exists) |  |  | CreateWorkflowCommand |
+| `AWS::IAM::AccessKey` | unique | an AWS-minted id per create |  |  | CreateAccessKeyCommand, DeleteAccessKeyCommand, UpdateAccessKeyCommand |
+| `AWS::IAM::Group` | refuses | CreateGroup: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  | AttachGroupPolicyCommand, CreateGroupCommand, DeleteGroupCommand, DeleteGroupPolicyCommand, DetachGroupPolicyCommand, PutGroupPolicyCommand |
+| `AWS::IAM::InstanceProfile` | refuses | CreateInstanceProfile: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  | AddRoleToInstanceProfileCommand, CreateInstanceProfileCommand, DeleteInstanceProfileCommand, RemoveRoleFromInstanceProfileCommand |
+| `AWS::IAM::ManagedPolicy` | refuses | CreatePolicy: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  | AttachGroupPolicyCommand, AttachRolePolicyCommand, AttachUserPolicyCommand, CreatePolicyCommand, DeletePolicyCommand, DeletePolicyVersionCommand, DetachGroupPolicyCommand, DetachRolePolicyCommand, DetachUserPolicyCommand |
+| `AWS::IAM::Policy` | adopts-same-id | Put*Policy overwrites an inline policy of an explicit name on a shared principal | #4156: its delete keeps a policy name another resource of the deploy has written | cfn-refuses: a principal holding the inline policy name refuses ("The policy X already exists on the role Y", measured on #7432) | DeleteGroupPolicyCommand, DeleteRolePolicyCommand, DeleteUserPolicyCommand, PutGroupPolicyCommand, PutRolePolicyCommand, PutUserPolicyCommand |
+| `AWS::IAM::Role` | refuses | CreateRole: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  | AttachRolePolicyCommand, CreateRoleCommand, DeleteRoleCommand, DeleteRolePolicyCommand, DetachRolePolicyCommand, PutRolePolicyCommand |
+| `AWS::IAM::User` | refuses | CreateUser: a taken name is refused (already-exists) (EntityAlreadyExists) |  |  | AddUserToGroupCommand, AttachUserPolicyCommand, CreateLoginProfileCommand, CreateUserCommand, DeleteLoginProfileCommand, DeleteUserCommand, DeleteUserPermissionsBoundaryCommand, DeleteUserPolicyCommand, DetachUserPolicyCommand, PutUserPermissionsBoundaryCommand, PutUserPolicyCommand, RemoveUserFromGroupCommand, UpdateLoginProfileCommand |
+| `AWS::IAM::UserToGroupAddition` | upserts-other-id | AddUserToGroup succeeds for a member of the group (measured); the id is the logical id | delete asks the surviving records (src/provisioning/providers/iam-user-group/user-to-group-addition.ts) | cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured, A/B comments on #7433) | AddUserToGroupCommand |
+| `AWS::Kinesis::Stream` | refuses | CreateStream: a taken name is refused (already-exists) (ResourceInUseException) |  |  | CreateStreamCommand, DecreaseStreamRetentionPeriodCommand, EnableEnhancedMonitoringCommand, IncreaseStreamRetentionPeriodCommand, StartStreamEncryptionCommand |
+| `AWS::Kinesis::StreamConsumer` | refuses | RegisterStreamConsumer: a taken name is refused (already-exists) (ResourceInUseException) |  |  | RegisterStreamConsumerCommand |
+| `AWS::KinesisFirehose::DeliveryStream` | refuses | CreateDeliveryStream: a taken name is refused (already-exists) (ResourceInUseException) |  |  | CreateDeliveryStreamCommand |
+| `AWS::KMS::Alias` | refuses | CreateAlias: a taken name is refused (already-exists) |  |  | CreateAliasCommand |
+| `AWS::KMS::Key` | unique | an AWS-minted id per create |  |  | CreateKeyCommand, DisableKeyCommand, EnableKeyRotationCommand |
+| `AWS::Lambda::EventInvokeConfig` | adopts-same-id | PutFunctionEventInvokeConfig upserts the configuration of a function + qualifier, which the id names | delete asks the surviving records (src/provisioning/providers/lambda-event-invoke-config-provider.ts) | cfn-adopts: PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432) | PutFunctionEventInvokeConfigCommand |
+| `AWS::Lambda::EventSourceMapping` | refuses | an AWS-minted id per create; a second mapping of one source and function is refused (ResourceConflictException) |  |  | CreateEventSourceMappingCommand |
+| `AWS::Lambda::Function` | refuses | CreateFunction: a taken name is refused (already-exists) (ResourceConflictException) |  |  | CreateFunctionCommand, DeleteFunctionCommand, PutFunctionConcurrencyCommand, PutFunctionRecursionConfigCommand, PutFunctionScalingConfigCommand, PutRuntimeManagementConfigCommand |
+| `AWS::Lambda::LayerVersion` | unique | PublishLayerVersion mints a new version |  |  | PublishLayerVersionCommand |
+| `AWS::Lambda::MicrovmImage` | refuses | CreateMicrovmImage: a taken name is refused (already-exists) (ConflictException, SDK model) |  |  | CreateMicrovmImageCommand |
+| `AWS::Lambda::NetworkConnector` | refuses | CreateNetworkConnector: a taken name is refused (already-exists) (conflict) |  |  | CreateNetworkConnectorCommand |
+| `AWS::Lambda::Permission` | unique | the statement id carries the logical id |  |  | AddPermissionCommand |
+| `AWS::Lambda::Url` | refuses | CreateFunctionUrlConfig refuses a function that has one (ResourceConflictException) |  |  | CreateFunctionUrlConfigCommand |
+| `AWS::Lambda::WebFunctionEndpoint` | refuses | CreateWebFunctionEndpoint: a key its parent already holds is refused (conflict) (ConflictException, SDK model) |  |  | CreateWebFunctionEndpointCommand |
+| `AWS::Lambda::WebFunctionRevision` | unique | CreateWebFunctionRevision mints a new revision |  |  | CreateWebFunctionRevisionCommand, DeleteWebFunctionRevisionCommand |
+| `AWS::Lightsail::Alarm` | adopts-same-id | PutAlarm overwrites the alarm of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | PutAlarmCommand |
+| `AWS::Logs::Delivery` | refuses | CreateDelivery refuses a source and destination pair that has one (ConflictException) |  |  | CreateDeliveryCommand |
+| `AWS::Logs::DeliveryDestination` | refuses | PutDeliveryDestination would upsert, so cdkd reads the name first and refuses a taken one | refuseExisting: its create refuses a name any resource holds |  | PutDeliveryDestinationCommand, PutDeliveryDestinationPolicyCommand |
+| `AWS::Logs::DeliverySource` | refuses | PutDeliverySource would upsert, so cdkd reads the name first and refuses a taken one | refuseExisting: its create refuses a name any resource holds |  | PutDeliverySourceCommand |
+| `AWS::Logs::LogGroup` | adopts-same-id | CreateLogGroup refuses a taken name itself (#6655); kept in the set for the create-time question | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateLogGroupCommand, DeleteLogGroupCommand, PutBearerTokenAuthenticationCommand, PutDataProtectionPolicyCommand, PutIndexPolicyCommand, PutRetentionPolicyCommand |
+| `AWS::Neptune::DBCluster` | refuses | CreateDBCluster: a taken name is refused (already-exists) |  |  | AddRoleToDBClusterCommand, CreateDBClusterCommand, ModifyDBClusterCommand, RemoveRoleFromDBClusterCommand, RestoreDBClusterFromSnapshotCommand, RestoreDBClusterToPointInTimeCommand |
+| `AWS::Neptune::DBInstance` | refuses | CreateDBInstance: a taken name is refused (already-exists) |  |  | CreateDBInstanceCommand |
+| `AWS::Neptune::DBSubnetGroup` | refuses | CreateDBSubnetGroup: a taken name is refused (already-exists) |  |  | CreateDBSubnetGroupCommand |
+| `AWS::Pipes::Pipe` | refuses | CreatePipe: a taken name is refused (already-exists) (ConflictException) |  |  | CreatePipeCommand, DeletePipeCommand |
+| `AWS::RDS::DBCluster` | refuses | CreateDBCluster: a taken name is refused (already-exists) |  |  | AddRoleToDBClusterCommand, AddRoleToDBInstanceCommand, CreateDBClusterCommand, DeleteDBClusterCommand, DeleteDBInstanceCommand, DisableHttpEndpointCommand, EnableHttpEndpointCommand, ModifyDBClusterCommand, RemoveRoleFromDBClusterCommand, RemoveRoleFromDBInstanceCommand, RestoreDBClusterFromSnapshotCommand, RestoreDBClusterToPointInTimeCommand |
+| `AWS::RDS::DBInstance` | refuses | CreateDBInstance: a taken name is refused (already-exists) |  |  | AddRoleToDBClusterCommand, AddRoleToDBInstanceCommand, CreateDBInstanceCommand, CreateDBInstanceReadReplicaCommand, ModifyDBInstanceCommand, RebootDBInstanceCommand, RemoveRoleFromDBClusterCommand, RemoveRoleFromDBInstanceCommand, RestoreDBInstanceFromDBSnapshotCommand, RestoreDBInstanceToPointInTimeCommand, StartDBInstanceAutomatedBackupsReplicationCommand, StopDBInstanceAutomatedBackupsReplicationCommand |
+| `AWS::RDS::DBProxy` | refuses | CreateDBProxy: a taken name is refused (already-exists) |  |  | CreateDBProxyCommand |
+| `AWS::RDS::DBProxyEndpoint` | refuses | CreateDBProxyEndpoint: a taken name is refused (already-exists) |  |  | CreateDBProxyEndpointCommand |
+| `AWS::RDS::DBProxyTargetGroup` | refuses | RegisterDBProxyTargets refuses a target the proxy has (DBProxyTargetAlreadyRegisteredFault, SDK model); a group declaring no target registers and deregisters nothing |  |  | DeregisterDBProxyTargetsCommand, ModifyDBProxyTargetGroupCommand, RegisterDBProxyTargetsCommand |
+| `AWS::RDS::DBSubnetGroup` | refuses | CreateDBSubnetGroup: a taken name is refused (already-exists) |  |  | CreateDBSubnetGroupCommand |
+| `AWS::Route53::HostedZone` | unique | an AWS-minted id per create (the CallerReference carries the logical id) |  |  | AssociateVPCWithHostedZoneCommand, CreateHostedZoneCommand, CreateQueryLoggingConfigCommand, DeleteHostedZoneCommand, DeleteQueryLoggingConfigCommand, UpdateHostedZoneFeaturesCommand |
+| `AWS::Route53::RecordSet` | refuses | ChangeResourceRecordSets CREATE refuses a record that exists |  |  | ChangeResourceRecordSetsCommand |
+| `AWS::Route53::RecordSetGroup` | refuses | ChangeResourceRecordSets CREATE refuses a record that exists |  |  | ChangeResourceRecordSetsCommand |
+| `AWS::S3::Bucket` | adopts-same-id | CreateBucket answers BucketAlreadyOwnedByYou for a bucket of this account | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateBucketCommand, CreateBucketMetadataConfigurationCommand, DeleteBucketCommand, DeleteBucketMetadataConfigurationCommand, PutBucketAbacCommand, PutBucketAccelerateConfigurationCommand, PutBucketAnalyticsConfigurationCommand, PutBucketCorsCommand, PutBucketDefaultStorageClassCommand, PutBucketEncryptionCommand, PutBucketIntelligentTieringConfigurationCommand, PutBucketInventoryConfigurationCommand, PutBucketLifecycleConfigurationCommand, PutBucketLoggingCommand, PutBucketMetricsConfigurationCommand, PutBucketNotificationConfigurationCommand, PutBucketOwnershipControlsCommand, PutBucketReplicationCommand, PutBucketVersioningCommand, PutBucketWebsiteCommand, PutObjectLockConfigurationCommand, PutPublicAccessBlockCommand, UpdateBucketMetadataAnnotationTableConfigurationCommand, UpdateBucketMetadataInventoryTableConfigurationCommand, UpdateBucketMetadataJournalTableConfigurationCommand |
+| `AWS::S3::BucketPolicy` | refuses | another record holding the bucket policy is refused before PutBucketPolicy | #6109: its create refuses a bucket whose policy another record holds |  | DeleteBucketPolicyCommand, PutBucketPolicyCommand |
+| `AWS::S3Express::DirectoryBucket` | refuses | CreateBucket: a taken name is refused (already-exists) |  |  | CreateBucketCommand, DeleteBucketEncryptionCommand, DeleteBucketInventoryConfigurationCommand, DeleteBucketLifecycleCommand, DeleteBucketMetricsConfigurationCommand, PutBucketEncryptionCommand, PutBucketInventoryConfigurationCommand, PutBucketLifecycleConfigurationCommand, PutBucketMetricsConfigurationCommand |
+| `AWS::S3Tables::Namespace` | refuses | CreateNamespace: a key its parent already holds is refused (conflict) |  |  | CreateNamespaceCommand |
+| `AWS::S3Tables::Table` | refuses | CreateTable: a key its parent already holds is refused (conflict) |  |  | CreateTableCommand, PutTableMaintenanceConfigurationCommand |
+| `AWS::S3Tables::TableBucket` | refuses | CreateTableBucket: a taken name is refused (already-exists) |  |  | CreateTableBucketCommand, PutTableBucketLoggingCommand, PutTableBucketMaintenanceConfigurationCommand, PutTableBucketMetricsConfigurationCommand, PutTableBucketReplicationCommand |
+| `AWS::S3Vectors::VectorBucket` | refuses | CreateVectorBucket: a taken name is refused (already-exists) |  |  | CreateVectorBucketCommand |
+| `AWS::Scheduler::Schedule` | refuses | CreateSchedule: a taken name is refused (already-exists) (ConflictException) |  |  | CreateScheduleCommand |
+| `AWS::SecretsManager::Secret` | refuses | CreateSecret: a taken name is refused (already-exists) (ResourceExistsException) |  |  | CreateSecretCommand |
+| `AWS::ServiceDiscovery::HttpNamespace` | refuses | CreateHttpNamespace: a taken name is refused (already-exists) |  |  | CreateHttpNamespaceCommand |
+| `AWS::ServiceDiscovery::PrivateDnsNamespace` | refuses | CreatePrivateDnsNamespace: a taken name is refused (already-exists) |  |  | CreatePrivateDnsNamespaceCommand |
+| `AWS::ServiceDiscovery::PublicDnsNamespace` | refuses | CreatePublicDnsNamespace: a taken name is refused (already-exists) |  |  | CreatePublicDnsNamespaceCommand |
+| `AWS::ServiceDiscovery::Service` | refuses | CreateService: a taken name is refused (already-exists) in the namespace |  |  | CreateServiceCommand, DeleteServiceCommand, UpdateServiceAttributesCommand |
+| `AWS::SNS::Subscription` | adopts-same-id | Subscribe hands back the subscription of a topic + endpoint (#7371) | delete asks the surviving records (src/provisioning/providers/sns-subscription-provider.ts) | cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured, A/B comments on #7433) | SubscribeCommand |
+| `AWS::SNS::Topic` | adopts-same-id | CreateTopic hands back the topic of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateTopicCommand, DeleteTopicCommand, SetTopicAttributesCommand, SubscribeCommand, UnsubscribeCommand |
+| `AWS::SNS::TopicPolicy` | upserts-other-id | SetTopicAttributes overwrites the one policy of each topic (#7371) | delete asks the surviving records (src/provisioning/providers/sns-topic-policy-provider.ts) | cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433) | SetTopicAttributesCommand |
+| `AWS::SQS::Queue` | adopts-same-id | CreateQueue hands back the queue of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateQueueCommand |
+| `AWS::SQS::QueuePolicy` | upserts-other-id | SetQueueAttributes overwrites the one policy of each queue (#7371) | delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts) | cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433) | SetQueueAttributesCommand |
+| `AWS::SSM::Document` | refuses | CreateDocument answers DocumentAlreadyExists on a taken name |  |  | CreateDocumentCommand, DeleteDocumentCommand |
+| `AWS::SSM::Parameter` | refuses | PutParameter with Overwrite false answers ParameterAlreadyExists |  |  | PutParameterCommand |
+| `AWS::StepFunctions::StateMachine` | adopts-same-id | CreateStateMachine hands back an identical state machine of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | CreateStateMachineCommand |
+| `AWS::WAFv2::WebACL` | refuses | CreateWebACL: a taken name is refused (already-exists) (WAFDuplicateItemException) |  |  | CreateWebACLCommand |
 
 ## Cloud Control types measured
 
@@ -731,3 +735,431 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::WorkspacesInstances::VolumeAssociation` | member | Id is (instance, volume, device) (inferred) |
 | `AWS::XRay::ResourcePolicy` | same-id | Id is PolicyName; Put upserts by name (inferred) |
 | `AWS::XRay::TransactionSearchConfig` | same-id | Id is the account id; one configuration per account (inferred) |
+
+## Cloud Control creates that also write something existing
+
+Every other Cloud Control-routed type (no SDK provider, region-limited, or an SDK type a record
+can still route through Cloud Control) whose create handler, beside its create
+verb, sends an action that may write something that exists already (`CREATE_ACTION_ROLES` in
+`scripts/parent-slot-classification.ts`: a Put, Set, Associate, Attach, Register, Update, ...),
+of its own service or of one its delete handler also writes through (go-to-k/cdkd#8241), so the
+old record's delete can undo what the new one wrote. Each verdict is pinned to the actions it
+was read against (`tests/fixtures/cfn-create-handler-actions.json`): a schema refresh that
+changes them fails CI until the row is re-read. `own-object`: the actions configure the object
+the create itself makes.
+
+| Type | On an occupied parent | Evidence | Actions read |
+| --- | --- | --- | --- |
+| `AWS::AIOps::InvestigationGroup` | own-object | PutInvestigationGroupPolicy act on the InvestigationGroup its own create makes (inferred) | aiops:PutInvestigationGroupPolicy |
+| `AWS::AmazonMQ::Configuration` | own-object | UpdateConfiguration act on the Configuration its own create makes (inferred) | mq:UpdateConfiguration |
+| `AWS::AmplifyGen3::App` | own-object | PutEnvironmentVariables, UpdateEnvironment act on the App its own create makes (inferred) | amplifygen3:PutEnvironmentVariables, amplifygen3:UpdateEnvironment |
+| `AWS::AmplifyGen3::Environment` | own-object | PutEnvironmentVariables, UpdateEnvironment act on the Environment its own create makes (inferred) | amplifygen3:PutEnvironmentVariables, amplifygen3:UpdateEnvironment |
+| `AWS::ApiGateway::ApiKey` | own-object | PUT act on the ApiKey its own create makes (inferred) | apigateway:PUT |
+| `AWS::ApiGateway::ClientCertificate` | own-object | PUT act on the ClientCertificate its own create makes (inferred) | apigateway:PUT |
+| `AWS::ApiGateway::DomainName` | own-object | AddCertificateToDomain, PUT act on the DomainName its own create makes (inferred) | apigateway:AddCertificateToDomain, apigateway:PUT |
+| `AWS::ApiGateway::DomainNameAccessAssociation` | own-object | PUT act on the DomainNameAccessAssociation its own create makes (inferred) | apigateway:PUT |
+| `AWS::ApiGateway::DomainNameV2` | own-object | PUT, UpdateDomainNamePolicy act on the DomainNameV2 its own create makes (inferred) | apigateway:PUT, apigateway:UpdateDomainNamePolicy |
+| `AWS::ApiGateway::UsagePlan` | own-object | PUT act on the UsagePlan its own create makes (inferred) | apigateway:PUT |
+| `AWS::ApiGatewayV2::DomainName` | own-object | AddCertificateToDomain, PUT act on the DomainName its own create makes (inferred) | apigateway:AddCertificateToDomain, apigateway:PUT |
+| `AWS::AppFlow::Flow` | own-object | StartFlow act on the Flow its own create makes (inferred) | appflow:StartFlow |
+| `AWS::ApplicationInsights::Application` | own-object | UpdateComponentConfiguration act on the Application its own create makes (inferred) | applicationinsights:UpdateComponentConfiguration |
+| `AWS::ApplicationSignals::ServiceLevelObjective` | own-object | BatchUpdateExclusionWindows act on the ServiceLevelObjective its own create makes (inferred) | application-signals:BatchUpdateExclusionWindows |
+| `AWS::AppStream::AppBlockBuilder` | own-object | AssociateAppBlockBuilderAppBlock, StartAppBlockBuilder act on the AppBlockBuilder its own create makes (inferred) | appstream:AssociateAppBlockBuilderAppBlock, appstream:StartAppBlockBuilder |
+| `AWS::AppStream::Fleet` | own-object | StartFleet act on the Fleet its own create makes (inferred) | appstream:StartFleet |
+| `AWS::ARCZonalShift::ZonalAutoshiftConfiguration` | same-id | Id is ResourceIdentifier, the resource the setting belongs to; two records on one resource carry one identifier (inferred) | arc-zonal-shift:UpdateZonalAutoshiftConfiguration |
+| `AWS::Athena::CapacityReservation` | own-object | PutCapacityAssignmentConfiguration act on the CapacityReservation its own create makes (inferred) | athena:PutCapacityAssignmentConfiguration |
+| `AWS::Backup::BackupVault` | own-object | PutBackupVaultAccessPolicy, PutBackupVaultLockConfiguration, PutBackupVaultNotifications act on the BackupVault its own create makes (inferred) | backup:PutBackupVaultAccessPolicy, backup:PutBackupVaultLockConfiguration, backup:PutBackupVaultNotifications |
+| `AWS::Backup::LogicallyAirGappedBackupVault` | own-object | AssociateBackupVaultMpaApprovalTeam, PutBackupVaultAccessPolicy, PutBackupVaultNotifications act on the LogicallyAirGappedBackupVault its own create makes (inferred) | backup:AssociateBackupVaultMpaApprovalTeam, backup:PutBackupVaultAccessPolicy, backup:PutBackupVaultNotifications |
+| `AWS::BcmPricingCalculator::BillEstimate` | own-object | UpdateBillEstimate act on the BillEstimate its own create makes (inferred) | bcm-pricing-calculator:UpdateBillEstimate |
+| `AWS::BcmPricingCalculator::BillScenario` | own-object | UpdateBillScenario act on the BillScenario its own create makes (inferred) | bcm-pricing-calculator:UpdateBillScenario |
+| `AWS::BcmPricingCalculator::WorkloadEstimate` | own-object | UpdateWorkloadEstimate act on the WorkloadEstimate its own create makes (inferred) | bcm-pricing-calculator:UpdateWorkloadEstimate |
+| `AWS::Bedrock::Agent` | own-object | AssociateAgentCollaborator, AssociateAgentKnowledgeBase, PrepareAgent act on the Agent its own create makes (inferred) | bedrock:AssociateAgentCollaborator, bedrock:AssociateAgentKnowledgeBase, bedrock:PrepareAgent |
+| `AWS::Bedrock::Flow` | own-object | PrepareFlow act on the Flow its own create makes (inferred) | bedrock:PrepareFlow |
+| `AWS::Bedrock::KnowledgeBase` | own-object | AssociateThirdPartyKnowledgeBase act on the KnowledgeBase its own create makes (inferred) | bedrock:AssociateThirdPartyKnowledgeBase |
+| `AWS::BedrockAgentCore::Harness` | own-object | DeleteAgentRuntime, DeleteAgentRuntimeEndpoint, DeleteMemory, DeleteWorkloadIdentity, UpdateAgentRuntime, UpdateAgentRuntimeEndpoint act on the Harness its own create makes (inferred) | bedrock-agentcore:DeleteAgentRuntime, bedrock-agentcore:DeleteAgentRuntimeEndpoint, bedrock-agentcore:DeleteMemory, bedrock-agentcore:DeleteWorkloadIdentity, bedrock-agentcore:UpdateAgentRuntime, bedrock-agentcore:UpdateAgentRuntimeEndpoint |
+| `AWS::BedrockAgentCore::HarnessEndpoint` | own-object | UpdateAgentRuntimeEndpoint act on the HarnessEndpoint its own create makes (inferred) | bedrock-agentcore:UpdateAgentRuntimeEndpoint |
+| `AWS::BedrockAgentCore::Memory` | own-object | UpdateMemoryRecordExpirySpecification act on the Memory its own create makes (inferred) | bedrock-agentcore:UpdateMemoryRecordExpirySpecification |
+| `AWS::BedrockAgentCore::Policy` | own-object | ManageAdminPolicy, ManageResourceScopedPolicy act on the Policy its own create makes (inferred) | bedrock-agentcore:ManageAdminPolicy, bedrock-agentcore:ManageResourceScopedPolicy |
+| `AWS::Billing::BillingView` | own-object | AssociateSourceViews act on the BillingView its own create makes (inferred) | billing:AssociateSourceViews |
+| `AWS::BillingConductor::CustomLineItem` | own-object | BatchAssociateResourcesToCustomLineItem act on the CustomLineItem its own create makes (inferred) | billingconductor:BatchAssociateResourcesToCustomLineItem |
+| `AWS::BillingConductor::PricingPlan` | own-object | AssociatePricingRules act on the PricingPlan its own create makes (inferred) | billingconductor:AssociatePricingRules |
+| `AWS::Chatbot::MicrosoftTeamsChannelConfiguration` | own-object | AssociateToConfiguration act on the MicrosoftTeamsChannelConfiguration its own create makes (inferred) | chatbot:AssociateToConfiguration |
+| `AWS::Chatbot::SlackChannelConfiguration` | own-object | AssociateToConfiguration act on the SlackChannelConfiguration its own create makes (inferred) | chatbot:AssociateToConfiguration |
+| `AWS::Chime::AppInstanceUser` | own-object | PutAppInstanceUserExpirationSettings act on the AppInstanceUser its own create makes (inferred) | chime:PutAppInstanceUserExpirationSettings |
+| `AWS::CleanRooms::ConfiguredTable` | own-object | DeleteConfiguredTable, DeleteConfiguredTableAnalysisRule act on the ConfiguredTable its own create makes (inferred) | cleanrooms:DeleteConfiguredTable, cleanrooms:DeleteConfiguredTableAnalysisRule |
+| `AWS::CloudTrail::Dashboard` | own-object | StartDashboardRefresh, StartQuery act on the Dashboard its own create makes (inferred) | CloudTrail:StartDashboardRefresh, CloudTrail:StartQuery |
+| `AWS::CodeArtifact::Domain` | own-object | PutDomainPermissionsPolicy act on the Domain its own create makes (inferred) | codeartifact:PutDomainPermissionsPolicy |
+| `AWS::CodeArtifact::PackageGroup` | own-object | UpdatePackageGroup, UpdatePackageGroupOriginConfiguration act on the PackageGroup its own create makes (inferred) | codeartifact:UpdatePackageGroup, codeartifact:UpdatePackageGroupOriginConfiguration |
+| `AWS::CodeArtifact::Repository` | own-object | AssociateExternalConnection, AssociateWithDownstreamRepository, PutRepositoryPermissionsPolicy act on the Repository its own create makes (inferred) | codeartifact:AssociateExternalConnection, codeartifact:AssociateWithDownstreamRepository, codeartifact:PutRepositoryPermissionsPolicy |
+| `AWS::CodeGuruProfiler::ProfilingGroup` | own-object | AddNotificationChannels, PutPermission act on the ProfilingGroup its own create makes (inferred) | codeguru-profiler:AddNotificationChannels, codeguru-profiler:PutPermission |
+| `AWS::CodePipeline::Pipeline` | own-object | DisableStageTransition act on the Pipeline its own create makes (inferred) | codepipeline:DisableStageTransition |
+| `AWS::Connect::EvaluationForm` | own-object | ActivateEvaluationForm act on the EvaluationForm its own create makes (inferred) | connect:ActivateEvaluationForm |
+| `AWS::Connect::Queue` | own-object | AssociateQueueEmailAddresses, AssociateQueueQuickConnects act on the Queue its own create makes (inferred) | connect:AssociateQueueEmailAddresses, connect:AssociateQueueQuickConnects |
+| `AWS::Connect::RoutingProfile` | own-object | AssociateRoutingProfileQueues act on the RoutingProfile its own create makes (inferred) | connect:AssociateRoutingProfileQueues |
+| `AWS::Connect::Rule` | own-object | DeleteRule act on the Rule its own create makes (inferred) | connect:DeleteRule |
+| `AWS::Connect::TaskTemplate` | own-object | DeleteTaskTemplate act on the TaskTemplate its own create makes (inferred) | connect:DeleteTaskTemplate |
+| `AWS::Connect::User` | own-object | AssociateUserProficiencies act on the User its own create makes (inferred) | connect:AssociateUserProficiencies |
+| `AWS::DataPipeline::Pipeline` | own-object | ActivatePipeline, PutPipelineDefinition act on the Pipeline its own create makes (inferred) | datapipeline:ActivatePipeline, datapipeline:PutPipelineDefinition |
+| `AWS::DAX::ParameterGroup` | own-object | UpdateParameterGroup act on the ParameterGroup its own create makes (inferred) | dax:UpdateParameterGroup |
+| `AWS::Detective::Graph` | own-object | UpdateOrganizationConfiguration act on the Graph its own create makes (inferred) | detective:UpdateOrganizationConfiguration |
+| `AWS::DirectConnect::PrivateVirtualInterface` | own-object | ConfirmPrivateVirtualInterface act on the PrivateVirtualInterface its own create makes (inferred) | directconnect:ConfirmPrivateVirtualInterface |
+| `AWS::DirectConnect::PublicVirtualInterface` | own-object | ConfirmPublicVirtualInterface act on the PublicVirtualInterface its own create makes (inferred) | directconnect:ConfirmPublicVirtualInterface |
+| `AWS::DirectConnect::TransitVirtualInterface` | own-object | ConfirmTransitVirtualInterface act on the TransitVirtualInterface its own create makes (inferred) | directconnect:ConfirmTransitVirtualInterface |
+| `AWS::DocDB::DBClusterParameterGroup` | own-object | ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred) | rds:ModifyDBClusterParameterGroup |
+| `AWS::DSQL::Cluster` | own-object | AddPeerCluster, DeleteClusterPolicy, PutClusterPolicy, PutMultiRegionProperties, PutWitnessRegion, UpdateCluster, UpdateClusterRecoveryConfiguration act on the Cluster its own create makes (inferred) | dsql:AddPeerCluster, dsql:DeleteClusterPolicy, dsql:PutClusterPolicy, dsql:PutMultiRegionProperties, dsql:PutWitnessRegion, dsql:UpdateCluster, dsql:UpdateClusterRecoveryConfiguration |
+| `AWS::EC2::CapacityReservation` | own-object | CancelCapacityReservation act on the CapacityReservation its own create makes (inferred) | ec2:CancelCapacityReservation |
+| `AWS::EC2::CapacityReservationFleet` | own-object | CancelCapacityReservation, CancelCapacityReservationFleets, ModifyCapacityReservationFleet act on the CapacityReservationFleet its own create makes (inferred) | ec2:CancelCapacityReservation, ec2:CancelCapacityReservationFleets, ec2:ModifyCapacityReservationFleet |
+| `AWS::EC2::ClientVpnEndpoint` | own-object | ModifyClientVpnEndpointAuthorizationPolicy act on the ClientVpnEndpoint its own create makes (inferred) | ec2:ModifyClientVpnEndpointAuthorizationPolicy |
+| `AWS::EC2::IPAM` | own-object | ModifyIpamResourceDiscovery act on the IPAM its own create makes (inferred) | ec2:ModifyIpamResourceDiscovery |
+| `AWS::EC2::IPAMPrefixListResolverTarget` | minted-id | IpamPrefixListResolverTargetId minted per create; ModifyManagedPrefixList syncs CIDRs into the list, and the delete sends no prefix-list write (inferred) | ec2:ModifyManagedPrefixList |
+| `AWS::EC2::IPAMResourceDiscovery` | own-object | ModifyIpamResourceDiscovery act on the IPAMResourceDiscovery its own create makes (inferred) | ec2:ModifyIpamResourceDiscovery |
+| `AWS::EC2::NetworkInterface` | own-object | ModifyNetworkInterfaceAttribute, ModifyPublicIpDnsNameOptions act on the NetworkInterface its own create makes (inferred) | ec2:ModifyNetworkInterfaceAttribute, ec2:ModifyPublicIpDnsNameOptions |
+| `AWS::EC2::RouteServerEndpoint` | own-object | AuthorizeSecurityGroupIngress act on the RouteServerEndpoint its own create makes (inferred) | ec2:AuthorizeSecurityGroupIngress |
+| `AWS::EC2::TrafficMirrorFilter` | own-object | ModifyTrafficMirrorFilterNetworkServices act on the TrafficMirrorFilter its own create makes (inferred) | ec2:ModifyTrafficMirrorFilterNetworkServices |
+| `AWS::EC2::TransitGateway` | own-object | ModifyTransitGateway, ModifyTransitGatewayOptions act on the TransitGateway its own create makes (inferred) | ec2:ModifyTransitGateway, ec2:ModifyTransitGatewayOptions |
+| `AWS::EC2::Volume` | own-object | ModifyVolumeAttribute act on the Volume its own create makes (inferred) | ec2:ModifyVolumeAttribute |
+| `AWS::EC2::VPCEndpointServicePermissions` | same-id | Id is ServiceId; the record owns the service's one allowed-principal set (inferred) | ec2:DeleteVpcEndpointServicePermissions, ec2:ModifyVpcEndpointServicePermissions |
+| `AWS::EC2::VPCPeeringConnection` | own-object | AcceptVpcPeeringConnection, ModifyVpcPeeringConnectionOptions act on the VPCPeeringConnection its own create makes (inferred) | ec2:AcceptVpcPeeringConnection, ec2:ModifyVpcPeeringConnectionOptions |
+| `AWS::ECR::PublicPremiumRepository` | own-object | SetPremiumRepositoryPolicy, SetRepositoryState act on the PublicPremiumRepository its own create makes (inferred) | ecr-public:SetPremiumRepositoryPolicy, ecr-public:SetRepositoryState |
+| `AWS::ECR::PublicRepository` | own-object | PutRepositoryCatalogData, SetRepositoryPolicy act on the PublicRepository its own create makes (inferred) | ecr-public:PutRepositoryCatalogData, ecr-public:SetRepositoryPolicy |
+| `AWS::ECR::PullThroughCacheRule` | own-object | DeletePullThroughCacheRule act on the PullThroughCacheRule its own create makes (inferred) | ecr:DeletePullThroughCacheRule |
+| `AWS::ECR::RepositoryCreationTemplate` | own-object | PutLifecyclePolicy, SetRepositoryPolicy act on the RepositoryCreationTemplate its own create makes (inferred) | ecr:PutLifecyclePolicy, ecr:SetRepositoryPolicy |
+| `AWS::ECS::ExpressGatewayService` | own-object | RegisterTaskDefinition act on the ExpressGatewayService its own create makes (inferred) | ecs:RegisterTaskDefinition |
+| `AWS::ElastiCache::ParameterGroup` | own-object | ModifyCacheParameterGroup act on the ParameterGroup its own create makes (inferred) | elasticache:ModifyCacheParameterGroup |
+| `AWS::ElastiCache::ReplicationGroup` | own-object | ModifyReplicationGroup act on the ReplicationGroup its own create makes (inferred) | elasticache:ModifyReplicationGroup |
+| `AWS::ElasticLoadBalancing::LoadBalancer` | own-object | ConfigureHealthCheck, ModifyLoadBalancerAttributes, RegisterInstancesWithLoadBalancer, SetLoadBalancerPoliciesForBackendServer, SetLoadBalancerPoliciesOfListener act on the LoadBalancer its own create makes (inferred) | elasticloadbalancing:ConfigureHealthCheck, elasticloadbalancing:ModifyLoadBalancerAttributes, elasticloadbalancing:RegisterInstancesWithLoadBalancer, elasticloadbalancing:SetLoadBalancerPoliciesForBackendServer, elasticloadbalancing:SetLoadBalancerPoliciesOfListener |
+| `AWS::Evidently::Experiment` | own-object | StartExperiment act on the Experiment its own create makes (inferred) | evidently:StartExperiment |
+| `AWS::Evidently::Launch` | own-object | StartLaunch act on the Launch its own create makes (inferred) | evidently:StartLaunch |
+| `AWS::FraudDetector::List` | own-object | UpdateList act on the List its own create makes (inferred) | frauddetector:UpdateList |
+| `AWS::GameLift::ContainerFleet` | own-object | PutScalingPolicy, StopFleetActions, UpdateFleetCapacity act on the ContainerFleet its own create makes (inferred) | gamelift:PutScalingPolicy, gamelift:StopFleetActions, gamelift:UpdateFleetCapacity |
+| `AWS::GameLift::Fleet` | own-object | PutScalingPolicy, UpdateFleetCapacity act on the Fleet its own create makes (inferred) | gamelift:PutScalingPolicy, gamelift:UpdateFleetCapacity |
+| `AWS::Grafana::Workspace` | own-object | UpdateWorkspaceAuthentication act on the Workspace its own create makes (inferred) | grafana:UpdateWorkspaceAuthentication |
+| `AWS::IAM::VirtualMFADevice` | member | EnableMFADevice binds the new device to a user, who can hold several MFA devices (inferred) | iam:EnableMFADevice |
+| `AWS::ImageBuilder::Image` | own-object | StartImagePipelineExecution act on the Image its own create makes (inferred) | imagebuilder:StartImagePipelineExecution |
+| `AWS::Interconnect::Connection` | own-object | AcceptConnectionProposal act on the Connection its own create makes (inferred) | interconnect:AcceptConnectionProposal |
+| `AWS::IoT::Certificate` | same-id | Id is the certificate id, a hash of the certificate: registering one certificate twice gives one identifier (inferred) | iot:RegisterCertificate, iot:RegisterCertificateWithoutCA |
+| `AWS::IoT::DomainConfiguration` | own-object | UpdateDomainConfiguration act on the DomainConfiguration its own create makes (inferred) | iot:UpdateDomainConfiguration |
+| `AWS::IoT::SecurityProfile` | member | AttachSecurityProfile adds the new profile to each target; a target holds many profiles (inferred) | iot:AttachSecurityProfile |
+| `AWS::IoT::ThingType` | own-object | DeprecateThingType act on the ThingType its own create makes (inferred) | iot:DeprecateThingType |
+| `AWS::IoT::TopicRuleDestination` | own-object | UpdateTopicRuleDestination act on the TopicRuleDestination its own create makes (inferred) | iot:UpdateTopicRuleDestination |
+| `AWS::IoTFleetWise::DecoderManifest` | own-object | UpdateDecoderManifest act on the DecoderManifest its own create makes (inferred) | iotfleetwise:UpdateDecoderManifest |
+| `AWS::IoTFleetWise::ModelManifest` | own-object | UpdateModelManifest act on the ModelManifest its own create makes (inferred) | iotfleetwise:UpdateModelManifest |
+| `AWS::IoTSiteWise::AssetModel` | own-object | PutAssetModelInterfaceRelationship, UpdateAssetModel, UpdateAssetModelCompositeModel act on the AssetModel its own create makes (inferred) | iotsitewise:PutAssetModelInterfaceRelationship, iotsitewise:UpdateAssetModel, iotsitewise:UpdateAssetModelCompositeModel |
+| `AWS::IoTSiteWise::Gateway` | own-object | UpdateGatewayCapabilityConfiguration act on the Gateway its own create makes (inferred) | iotsitewise:UpdateGatewayCapabilityConfiguration |
+| `AWS::Kendra::Index` | own-object | UpdateIndex act on the Index its own create makes (inferred) | kendra:UpdateIndex |
+| `AWS::KendraRanking::ExecutionPlan` | own-object | UpdateRescoreExecutionPlan act on the ExecutionPlan its own create makes (inferred) | kendra-ranking:UpdateRescoreExecutionPlan |
+| `AWS::Kinesis::Channel` | own-object | AssociateStreamsWithChannel act on the Channel its own create makes (inferred) | kinesis:AssociateStreamsWithChannel |
+| `AWS::Kinesis::Queue` | own-object | AssociateStreamsWithQueue act on the Queue its own create makes (inferred) | kinesis:AssociateStreamsWithQueue |
+| `AWS::KinesisAnalyticsV2::Application` | own-object | UpdateApplicationMaintenanceConfiguration act on the Application its own create makes (inferred) | kinesisanalytics:UpdateApplicationMaintenanceConfiguration |
+| `AWS::KinesisAnalyticsV2::Snapshot` | own-object | ImportSnapshot act on the Snapshot its own create makes (inferred) | kinesisanalytics:ImportSnapshot |
+| `AWS::KMS::ReplicaKey` | own-object | DisableKey, ReplicateKey act on the ReplicaKey its own create makes (inferred) | kms:DisableKey, kms:ReplicateKey |
+| `AWS::Lambda::Alias` | own-object | PutProvisionedConcurrencyConfig act on the Alias its own create makes (inferred) | lambda:PutProvisionedConcurrencyConfig |
+| `AWS::Lambda::Version` | own-object | PutFunctionScalingConfig, PutProvisionedConcurrencyConfig, PutRuntimeManagementConfig act on the Version its own create makes (inferred) | lambda:PutFunctionScalingConfig, lambda:PutProvisionedConcurrencyConfig, lambda:PutRuntimeManagementConfig |
+| `AWS::Lex::Bot` | own-object | BuildBotLocale, DeleteBotLocale, DeleteBotReplica, DeleteCustomVocabulary, DeleteIntent, DeleteSlot, DeleteSlotType, StartImport, UpdateBot, UpdateBotAlias, UpdateBotLocale, UpdateCustomVocabulary, UpdateIntent, UpdateSlot, UpdateSlotType act on the Bot its own create makes (inferred) | lex:BuildBotLocale, lex:DeleteBotLocale, lex:DeleteBotReplica, lex:DeleteCustomVocabulary, lex:DeleteIntent, lex:DeleteSlot, lex:DeleteSlotType, lex:StartImport, lex:UpdateBot, lex:UpdateBotAlias, lex:UpdateBotLocale, lex:UpdateCustomVocabulary, lex:UpdateIntent, lex:UpdateSlot, lex:UpdateSlotType |
+| `AWS::LicenseManager::ReportGenerator` | minted-id | Arn minted per create; UpdateServiceSettings writes the account setting reports need, and the delete (DeleteLicenseManagerReportGenerator alone) leaves it (inferred) | license-manager:UpdateServiceSettings |
+| `AWS::Lightsail::Bucket` | member | SetResourceAccessForBucket grants instances access to the new bucket; an instance can reach many buckets (inferred) | lightsail:SetResourceAccessForBucket, lightsail:UpdateBucket, lightsail:UpdateBucketBundle |
+| `AWS::Lightsail::Container` | own-object | UpdateContainerService act on the Container its own create makes (inferred) | lightsail:UpdateContainerService |
+| `AWS::Lightsail::Database` | own-object | UpdateRelationalDatabase, UpdateRelationalDatabaseParameters act on the Database its own create makes (inferred) | lightsail:UpdateRelationalDatabase, lightsail:UpdateRelationalDatabaseParameters |
+| `AWS::Lightsail::Disk` | own-object | DisableAddOn, EnableAddOn act on the Disk its own create makes (inferred) | lightsail:DisableAddOn, lightsail:EnableAddOn |
+| `AWS::Lightsail::Distribution` | own-object | AttachCertificateToDistribution, DetachCertificateFromDistribution, UpdateDistribution, UpdateDistributionBundle act on the Distribution its own create makes (inferred) | lightsail:AttachCertificateToDistribution, lightsail:DetachCertificateFromDistribution, lightsail:UpdateDistribution, lightsail:UpdateDistributionBundle |
+| `AWS::Lightsail::LoadBalancer` | own-object | AttachInstancesToLoadBalancer, DetachInstancesFromLoadBalancer, UpdateLoadBalancerAttribute act on the LoadBalancer its own create makes (inferred) | lightsail:AttachInstancesToLoadBalancer, lightsail:DetachInstancesFromLoadBalancer, lightsail:UpdateLoadBalancerAttribute |
+| `AWS::Logs::ScheduledQuery` | own-object | StartQuery act on the ScheduledQuery its own create makes (inferred) | logs:StartQuery |
+| `AWS::MediaConnect::Bridge` | own-object | AddBridgeOutputs, AddBridgeSources act on the Bridge its own create makes (inferred) | mediaconnect:AddBridgeOutputs, mediaconnect:AddBridgeSources |
+| `AWS::MediaConnect::Flow` | own-object | AddFlowMediaStreams, AddFlowSources, AddFlowVpcInterfaces act on the Flow its own create makes (inferred) | mediaconnect:AddFlowMediaStreams, mediaconnect:AddFlowSources, mediaconnect:AddFlowVpcInterfaces |
+| `AWS::MediaConnect::FlowSource` | member | AddFlowSources adds a named source to the flow; a flow holds several sources, each its own ARN (inferred) | mediaconnect:AddFlowSources |
+| `AWS::MediaLive::Node` | own-object | UpdateNode act on the Node its own create makes (inferred) | medialive:UpdateNode |
+| `AWS::MediaPackage::Channel` | own-object | ConfigureLogs, UpdateChannel act on the Channel its own create makes (inferred) | mediapackage:ConfigureLogs, mediapackage:UpdateChannel |
+| `AWS::MediaPackage::PackagingGroup` | own-object | ConfigureLogs act on the PackagingGroup its own create makes (inferred) | mediapackage-vod:ConfigureLogs |
+| `AWS::MediaTailor::Channel` | own-object | ConfigureLogsForChannel act on the Channel its own create makes (inferred) | mediatailor:ConfigureLogsForChannel |
+| `AWS::MGN::Connector` | minted-id | Arn minted per create; InitializeService is the account's idempotent one-time setup, which no delete reverses (inferred) | mgn:InitializeService |
+| `AWS::MGN::NetworkMigrationDefinition` | minted-id | Arn minted per create; InitializeService is the account's idempotent one-time setup, which no delete reverses (inferred) | mgn:InitializeService |
+| `AWS::MSK::Cluster` | own-object | UpdateConnectivity act on the Cluster its own create makes (inferred) | kafka:UpdateConnectivity |
+| `AWS::Neptune::DBClusterParameterGroup` | own-object | ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred) | rds:ModifyDBClusterParameterGroup |
+| `AWS::Neptune::DBParameterGroup` | own-object | ModifyDBParameterGroup act on the DBParameterGroup its own create makes (inferred) | rds:ModifyDBParameterGroup |
+| `AWS::NetworkManager::ConnectAttachment` | own-object | UpdateAttachmentNatConfiguration act on the ConnectAttachment its own create makes (inferred) | networkmanager:UpdateAttachmentNatConfiguration |
+| `AWS::NetworkManager::DirectConnectGatewayAttachment` | own-object | UpdateAttachmentNatConfiguration act on the DirectConnectGatewayAttachment its own create makes (inferred) | networkmanager:UpdateAttachmentNatConfiguration |
+| `AWS::NetworkManager::SiteToSiteVpnAttachment` | own-object | UpdateAttachmentNatConfiguration act on the SiteToSiteVpnAttachment its own create makes (inferred) | networkmanager:UpdateAttachmentNatConfiguration |
+| `AWS::NetworkManager::VpcAttachment` | own-object | UpdateAttachmentNatConfiguration act on the VpcAttachment its own create makes (inferred) | networkmanager:UpdateAttachmentNatConfiguration |
+| `AWS::Notifications::EventRule` | own-object | UpdateEventRule act on the EventRule its own create makes (inferred) | notifications:UpdateEventRule |
+| `AWS::Notifications::NotificationConfiguration` | own-object | UpdateNotificationConfiguration act on the NotificationConfiguration its own create makes (inferred) | notifications:UpdateNotificationConfiguration |
+| `AWS::Oam::Sink` | own-object | PutSinkPolicy act on the Sink its own create makes (inferred) | oam:PutSinkPolicy |
+| `AWS::ObservabilityAdmin::Connector` | own-object | DeleteConnector, PutConnectorTelemetryManifest act on the Connector its own create makes (inferred) | observabilityadmin:DeleteConnector, observabilityadmin:PutConnectorTelemetryManifest |
+| `AWS::ODB::AutonomousDatabase` | own-object | UpdateAutonomousDatabase act on the AutonomousDatabase its own create makes (inferred) | odb:UpdateAutonomousDatabase |
+| `AWS::ODB::CloudAutonomousVmCluster` | own-object | AssociateIamRoleToResource act on the CloudAutonomousVmCluster its own create makes (inferred) | odb:AssociateIamRoleToResource |
+| `AWS::ODB::CloudVmCluster` | own-object | AssociateIamRoleToResource act on the CloudVmCluster its own create makes (inferred) | odb:AssociateIamRoleToResource |
+| `AWS::Omics::SequenceStore` | own-object | PutS3AccessPolicy act on the SequenceStore its own create makes (inferred) | omics:PutS3AccessPolicy |
+| `AWS::OpenSearchServerless::Collection` | member | AddCollectionToCollectionGroup adds the new collection to a group that holds many (inferred) | aoss:AddCollectionToCollectionGroup |
+| `AWS::Organizations::Account` | own-object | MoveAccount act on the Account its own create makes (inferred) | organizations:MoveAccount |
+| `AWS::Organizations::Policy` | member | AttachPolicy adds the new policy to each target; a target holds many policies (inferred) | organizations:AttachPolicy |
+| `AWS::OSIS::Pipeline` | own-object | PutResourcePolicy act on the Pipeline its own create makes (inferred) | osis:PutResourcePolicy |
+| `AWS::PaymentCryptography::Key` | own-object | PutResourcePolicy act on the Key its own create makes (inferred) | payment-cryptography:PutResourcePolicy |
+| `AWS::PricingPlanManager::Subscription` | own-object | CancelSubscriptionChange act on the Subscription its own create makes (inferred) | pricingplanmanager:CancelSubscriptionChange |
+| `AWS::Rbin::Rule` | own-object | LockRule act on the Rule its own create makes (inferred) | rbin:LockRule |
+| `AWS::RDS::DBClusterParameterGroup` | own-object | ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred) | rds:ModifyDBClusterParameterGroup |
+| `AWS::RDS::DBParameterGroup` | own-object | ModifyDBParameterGroup act on the DBParameterGroup its own create makes (inferred) | rds:ModifyDBParameterGroup |
+| `AWS::RDS::OptionGroup` | own-object | ModifyOptionGroup act on the OptionGroup its own create makes (inferred) | rds:ModifyOptionGroup |
+| `AWS::Redshift::Cluster` | own-object | EnableLogging, ModifyClusterMaintenance, PutResourcePolicy act on the Cluster its own create makes (inferred) | redshift:EnableLogging, redshift:ModifyClusterMaintenance, redshift:PutResourcePolicy |
+| `AWS::Redshift::ClusterParameterGroup` | own-object | ModifyClusterParameterGroup act on the ClusterParameterGroup its own create makes (inferred) | redshift:ModifyClusterParameterGroup |
+| `AWS::ResilienceHub::App` | own-object | AddDraftAppVersionResourceMappings, PutDraftAppVersionTemplate act on the App its own create makes (inferred) | resiliencehub:AddDraftAppVersionResourceMappings, resiliencehub:PutDraftAppVersionTemplate |
+| `AWS::ResourceExplorer2::Index` | own-object | DeleteIndex, UpdateIndexType act on the Index its own create makes (inferred) | resource-explorer-2:DeleteIndex, resource-explorer-2:UpdateIndexType |
+| `AWS::ResourceGroups::Group` | member | GroupResources adds resources to the new group; a resource can be in many groups (inferred) | resource-groups:GroupResources |
+| `AWS::ResourceGroups::TagSyncTask` | own-object | StartTagSyncTask act on the TagSyncTask its own create makes (inferred) | resource-groups:StartTagSyncTask |
+| `AWS::RoboMaker::Robot` | member | RegisterRobot adds the new robot to a fleet that holds many (inferred) | robomaker:RegisterRobot |
+| `AWS::RolesAnywhere::Profile` | own-object | DeleteAttributeMapping, PutAttributeMapping act on the Profile its own create makes (inferred) | rolesanywhere:DeleteAttributeMapping, rolesanywhere:PutAttributeMapping |
+| `AWS::Route53::CidrCollection` | own-object | ChangeCidrCollection act on the CidrCollection its own create makes (inferred) | route53:ChangeCidrCollection |
+| `AWS::Route53GlobalResolver::FirewallDomainList` | own-object | ImportFirewallDomains, UpdateFirewallDomains act on the FirewallDomainList its own create makes (inferred) | route53globalresolver:ImportFirewallDomains, route53globalresolver:UpdateFirewallDomains |
+| `AWS::Route53Resolver::FirewallDomainList` | own-object | ImportFirewallDomains, UpdateFirewallDomains act on the FirewallDomainList its own create makes (inferred) | route53resolver:ImportFirewallDomains, route53resolver:UpdateFirewallDomains |
+| `AWS::Route53Resolver::FirewallRuleGroup` | own-object | DeleteFirewallRule act on the FirewallRuleGroup its own create makes (inferred) | route53resolver:DeleteFirewallRule |
+| `AWS::RTBFabric::ResponderGateway` | own-object | AssociateCertificate act on the ResponderGateway its own create makes (inferred) | rtbfabric:AssociateCertificate |
+| `AWS::S3::AccessGrantsInstance` | own-object | AssociateAccessGrantsIdentityCenter act on the AccessGrantsInstance its own create makes (inferred) | s3:AssociateAccessGrantsIdentityCenter |
+| `AWS::S3::AccessPoint` | own-object | PutAccessPointPolicy, PutAccessPointPublicAccessBlock act on the AccessPoint its own create makes (inferred) | s3:PutAccessPointPolicy, s3:PutAccessPointPublicAccessBlock |
+| `AWS::S3Express::AccessPoint` | own-object | PutAccessPointPolicy, PutAccessPointScope act on the AccessPoint its own create makes (inferred) | s3express:PutAccessPointPolicy, s3express:PutAccessPointScope |
+| `AWS::S3ObjectLambda::AccessPoint` | own-object | PutAccessPointConfigurationForObjectLambda act on the AccessPoint its own create makes (inferred) | s3:PutAccessPointConfigurationForObjectLambda |
+| `AWS::S3Outposts::AccessPoint` | own-object | PutAccessPointPolicy act on the AccessPoint its own create makes (inferred) | s3-outposts:PutAccessPointPolicy |
+| `AWS::S3Outposts::Bucket` | own-object | PutLifecycleConfiguration act on the Bucket its own create makes (inferred) | s3-outposts:PutLifecycleConfiguration |
+| `AWS::S3Tables::StorageLens` | same-id | StorageLensArn carries the configuration id; PutStorageLensConfiguration upserts by id, and PutTableBucketPolicy writes the policy of the export table bucket the create itself makes (inferred) | s3tables:PutStorageLensConfiguration, s3tables:PutTableBucketPolicy |
+| `AWS::SageMaker::ModelPackage` | own-object | UpdateModelPackage act on the ModelPackage its own create makes (inferred) | sagemaker:UpdateModelPackage |
+| `AWS::SageMaker::ModelPackageGroup` | own-object | PutModelPackageGroupPolicy act on the ModelPackageGroup its own create makes (inferred) | sagemaker:PutModelPackageGroupPolicy |
+| `AWS::SecurityAgent::AgentSpace` | own-object | UpdateIntegratedResources act on the AgentSpace its own create makes (inferred) | securityagent:UpdateIntegratedResources |
+| `AWS::SES::EmailIdentity` | own-object | PutEmailIdentityDkimAttributes, PutEmailIdentityFeedbackAttributes, PutEmailIdentityMailFromAttributes act on the EmailIdentity its own create makes (inferred) | ses:PutEmailIdentityDkimAttributes, ses:PutEmailIdentityFeedbackAttributes, ses:PutEmailIdentityMailFromAttributes |
+| `AWS::SES::Tenant` | own-object | UpdateReputationEntityPolicy act on the Tenant its own create makes (inferred) | ses:UpdateReputationEntityPolicy |
+| `AWS::Shield::Protection` | own-object | AssociateHealthCheck, DeleteProtection, EnableApplicationLayerAutomaticResponse act on the Protection its own create makes (inferred) | shield:AssociateHealthCheck, shield:DeleteProtection, shield:EnableApplicationLayerAutomaticResponse |
+| `AWS::SMSVOICE::ConfigurationSet` | own-object | AssociateProtectConfiguration, SetDefaultMessageFeedbackEnabled, SetDefaultSenderId, UpdateEventDestination act on the ConfigurationSet its own create makes (inferred) | sms-voice:AssociateProtectConfiguration, sms-voice:SetDefaultMessageFeedbackEnabled, sms-voice:SetDefaultSenderId, sms-voice:UpdateEventDestination |
+| `AWS::SMSVOICE::PhoneNumber` | own-object | PutKeyword, UpdatePhoneNumber act on the PhoneNumber its own create makes (inferred) | sms-voice:PutKeyword, sms-voice:UpdatePhoneNumber |
+| `AWS::SMSVOICE::ProtectConfiguration` | own-object | UpdateProtectConfigurationCountryRuleSet act on the ProtectConfiguration its own create makes (inferred) | sms-voice:UpdateProtectConfigurationCountryRuleSet |
+| `AWS::SMSVOICE::RcsAgent` | own-object | UpdateRcsAgent act on the RcsAgent its own create makes (inferred) | sms-voice:UpdateRcsAgent |
+| `AWS::SSMContacts::Contact` | own-object | AssociateContact act on the Contact its own create makes (inferred) | ssm-contacts:AssociateContact |
+| `AWS::SSMIncidents::ReplicationSet` | own-object | UpdateDeletionProtection act on the ReplicationSet its own create makes (inferred) | ssm-incidents:UpdateDeletionProtection |
+| `AWS::SSO::InstanceAccessControlAttributeConfiguration` | same-id | Id is InstanceArn; the instance holds one configuration (inferred) | sso:UpdateApplicationProfileForAWSAccountInstance |
+| `AWS::SupportAuthZ::SupportPermit` | own-object | RegisterKey act on the SupportPermit its own create makes (inferred) | supportauthz:RegisterKey |
+| `AWS::Synthetics::Group` | member | AssociateResource adds canaries to the new group; a canary can be in several groups (inferred) | synthetics:AssociateResource |
+| `AWS::Transfer::User` | own-object | ImportSshPublicKey act on the User its own create makes (inferred) | transfer:ImportSshPublicKey |
+| `AWS::VerifiedPermissions::PolicyStore` | own-object | PutSchema act on the PolicyStore its own create makes (inferred) | verifiedpermissions:PutSchema |
+| `AWS::WellArchitected::Lens` | own-object | ImportLens act on the Lens its own create makes (inferred) | wellarchitected:ImportLens |
+| `AWS::Wisdom::MessageTemplate` | own-object | DeleteMessageTemplateAttachment act on the MessageTemplate its own create makes (inferred) | wisdom:DeleteMessageTemplateAttachment |
+| `AWS::WorkSpacesWeb::Portal` | own-object | AssociateBrowserSettings, AssociateDataProtectionSettings, AssociateIpAccessSettings, AssociateNetworkSettings, AssociateSessionLogger, AssociateTrustStore, AssociateUserAccessLoggingSettings, AssociateUserSettings act on the Portal its own create makes (inferred) | workspaces-web:AssociateBrowserSettings, workspaces-web:AssociateDataProtectionSettings, workspaces-web:AssociateIpAccessSettings, workspaces-web:AssociateNetworkSettings, workspaces-web:AssociateSessionLogger, workspaces-web:AssociateTrustStore, workspaces-web:AssociateUserAccessLoggingSettings, workspaces-web:AssociateUserSettings |
+
+Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which only shrinks): 222 types.
+
+- `AWS::APS::Scraper`
+- `AWS::APS::Workspace`
+- `AWS::AccountAccess::Application`
+- `AWS::AmazonMQ::Broker`
+- `AWS::Amplify::App`
+- `AWS::Amplify::Branch`
+- `AWS::ApiGateway::Account`
+- `AWS::ApiGateway::Deployment`
+- `AWS::ApiGateway::Method`
+- `AWS::ApiGateway::RestApi`
+- `AWS::ApiGateway::Stage`
+- `AWS::ApiGateway::VpcLink`
+- `AWS::ApiGatewayV2::Api`
+- `AWS::ApiGatewayV2::VpcLink`
+- `AWS::AppIntegrations::DataIntegration`
+- `AWS::AppStream::ImageBuilder`
+- `AWS::AppSync::GraphQLApi`
+- `AWS::Assurance::Environment`
+- `AWS::Athena::DataCatalog`
+- `AWS::AutoScaling::AutoScalingGroup`
+- `AWS::B2BI::Profile`
+- `AWS::B2BI::Transformer`
+- `AWS::Backup::BackupAccessPoint`
+- `AWS::Batch::ComputeEnvironment`
+- `AWS::BedrockAgentCore::Gateway`
+- `AWS::BedrockAgentCore::OAuth2CredentialProvider`
+- `AWS::BedrockAgentCore::Runtime`
+- `AWS::BillingConductor::BillingGroup`
+- `AWS::Budgets::Budget`
+- `AWS::CertificateManager::AcmeDomainValidation`
+- `AWS::CloudHSM::Cluster`
+- `AWS::CloudTrail::EventDataStore`
+- `AWS::CloudTrail::Trail`
+- `AWS::CloudWatch::Alarm`
+- `AWS::CloudWatch::Domain`
+- `AWS::CloudWatch::DomainForOrganization`
+- `AWS::CodeBuild::Project`
+- `AWS::CodeCommit::Repository`
+- `AWS::CodeConnections::Host`
+- `AWS::Cognito::UserPool`
+- `AWS::Connect::EmailAddress`
+- `AWS::Connect::Instance`
+- `AWS::Connect::Workspace`
+- `AWS::ControlTower::LandingZone`
+- `AWS::CredentialBroker::CredentialProviderPool`
+- `AWS::CustomerProfiles::Domain`
+- `AWS::CustomerProfiles::IntentDefinition`
+- `AWS::DMS::ReplicationConfig`
+- `AWS::DataSync::LocationAzureBlob`
+- `AWS::DataSync::LocationFSxONTAP`
+- `AWS::DataSync::LocationFSxWindows`
+- `AWS::DataSync::LocationHDFS`
+- `AWS::DataSync::LocationObjectStorage`
+- `AWS::DataSync::LocationSMB`
+- `AWS::DataSync::Task`
+- `AWS::DataZone::Domain`
+- `AWS::Deadline::Monitor`
+- `AWS::DevOpsAgent::AgentSpace`
+- `AWS::DeviceFarm::DevicePool`
+- `AWS::DeviceFarm::InstanceProfile`
+- `AWS::DeviceFarm::NetworkProfile`
+- `AWS::DeviceFarm::Project`
+- `AWS::DeviceFarm::TestGridProject`
+- `AWS::DeviceFarm::Upload`
+- `AWS::DeviceFarm::VPCEConfiguration`
+- `AWS::DirectConnect::Lag`
+- `AWS::DirectConnect::ResiliencyGroup`
+- `AWS::DirectoryService::MicrosoftAD`
+- `AWS::DirectoryService::SimpleAD`
+- `AWS::DocDBElastic::Cluster`
+- `AWS::DynamoDB::GlobalTable`
+- `AWS::DynamoDB::Table`
+- `AWS::EC2::EIP`
+- `AWS::EC2::Instance`
+- `AWS::EC2::KeyPair`
+- `AWS::EC2::RouteServerPeer`
+- `AWS::EC2::SecurityGroup`
+- `AWS::EC2::SecurityGroupIngress`
+- `AWS::EC2::Subnet`
+- `AWS::EC2::SubnetNetworkAclAssociation`
+- `AWS::EC2::SubnetRouteTableAssociation`
+- `AWS::EC2::VPC`
+- `AWS::EC2::VPCEndpointService`
+- `AWS::EC2::VPCGatewayAttachment`
+- `AWS::EC2::VerifiedAccessEndpoint`
+- `AWS::EC2::VerifiedAccessInstance`
+- `AWS::ECR::Repository`
+- `AWS::ECS::CapacityProvider`
+- `AWS::ECS::TaskDefinition`
+- `AWS::EFS::FileSystem`
+- `AWS::EKS::Capability`
+- `AWS::EMR::InstanceFleetConfig`
+- `AWS::EMR::InstanceGroupConfig`
+- `AWS::EMR::Studio`
+- `AWS::EMRContainers::Endpoint`
+- `AWS::EMRServerless::Application`
+- `AWS::EVS::Environment`
+- `AWS::ElastiCache::CacheCluster`
+- `AWS::ElasticLoadBalancingV2::Listener`
+- `AWS::ElasticLoadBalancingV2::LoadBalancer`
+- `AWS::ElasticLoadBalancingV2::TargetGroup`
+- `AWS::EntityResolution::MatchingWorkflow`
+- `AWS::EventSchemas::Discoverer`
+- `AWS::Events::EventBus`
+- `AWS::Events::Rule`
+- `AWS::EventsV2::EventSource`
+- `AWS::FSx::S3AccessPointAttachment`
+- `AWS::FraudDetector::Detector`
+- `AWS::FraudDetector::EventType`
+- `AWS::GameLift::GameSessionQueue`
+- `AWS::GameLiftStreams::Application`
+- `AWS::GameLiftStreams::StreamGroup`
+- `AWS::GlobalAccelerator::Accelerator`
+- `AWS::Glue::Catalog`
+- `AWS::Glue::IdentityCenterConfiguration`
+- `AWS::GreengrassV2::Deployment`
+- `AWS::HealthLake::FHIRDatastore`
+- `AWS::IAM::Group`
+- `AWS::IAM::InstanceProfile`
+- `AWS::IAM::ManagedPolicy`
+- `AWS::IAM::Role`
+- `AWS::IAM::User`
+- `AWS::IVS::StorageConfiguration`
+- `AWS::IVSChat::LoggingConfiguration`
+- `AWS::IoTManagedIntegrations::AccountAssociation`
+- `AWS::IoTManagedIntegrations::CloudConnector`
+- `AWS::IoTManagedIntegrations::CredentialLocker`
+- `AWS::IoTManagedIntegrations::ManagedThing`
+- `AWS::IoTManagedIntegrations::OtaTask`
+- `AWS::IoTManagedIntegrations::ProvisioningProfile`
+- `AWS::IoTSiteWise::Application`
+- `AWS::IoTSiteWise::Asset`
+- `AWS::IoTSiteWise::Project`
+- `AWS::KMS::Key`
+- `AWS::KafkaConnect::Connector`
+- `AWS::Kinesis::Stream`
+- `AWS::Kinesis::StreamConsumer`
+- `AWS::Lambda::Function`
+- `AWS::Lambda::Permission`
+- `AWS::Lambda::WebFunctionRevision`
+- `AWS::LaunchWizard::Deployment`
+- `AWS::Lightsail::Alarm`
+- `AWS::Lightsail::Instance`
+- `AWS::Lightsail::StaticIp`
+- `AWS::Logs::DeliveryDestination`
+- `AWS::Logs::DeliverySource`
+- `AWS::Logs::LogGroup`
+- `AWS::M2::Deployment`
+- `AWS::M2::Environment`
+- `AWS::MPA::IdentitySource`
+- `AWS::MSK::Channel`
+- `AWS::MSK::Replicator`
+- `AWS::MSK::VpcConnection`
+- `AWS::MediaConnect::RouterInput`
+- `AWS::MediaConnect::RouterOutput`
+- `AWS::MediaLive::Cluster`
+- `AWS::Neptune::DBCluster`
+- `AWS::Neptune::DBInstance`
+- `AWS::NeptuneGraph::PrivateGraphEndpoint`
+- `AWS::NetworkFirewall::ContainerAssociation`
+- `AWS::NetworkFirewall::Firewall`
+- `AWS::NimbleStudio::Studio`
+- `AWS::ODB::OdbNetwork`
+- `AWS::ODB::OdbPeeringConnection`
+- `AWS::ObservabilityAdmin::TelemetryPipelines`
+- `AWS::OpenSearchServerless::SecurityConfig`
+- `AWS::OpenSearchServerless::VpcEndpoint`
+- `AWS::PCAConnectorAD::DirectoryRegistration`
+- `AWS::Panorama::ApplicationInstance`
+- `AWS::Panorama::Package`
+- `AWS::Proton::EnvironmentTemplate`
+- `AWS::Proton::ServiceTemplate`
+- `AWS::QBusiness::Application`
+- `AWS::QuickSight::Account`
+- `AWS::RDS::DBCluster`
+- `AWS::RDS::DBInstance`
+- `AWS::RDS::Integration`
+- `AWS::RUM::AppMonitor`
+- `AWS::Redshift::ClusterSubnetGroup`
+- `AWS::Redshift::QEV2IdcApplication`
+- `AWS::Redshift::RedshiftIdcApplication`
+- `AWS::Redshift::ScheduledAction`
+- `AWS::RedshiftServerless::Namespace`
+- `AWS::RefactorSpaces::Environment`
+- `AWS::Route53::HostedZone`
+- `AWS::Route53::RecordSet`
+- `AWS::S3::Bucket`
+- `AWS::S3::BucketPolicy`
+- `AWS::S3Express::DirectoryBucket`
+- `AWS::S3Files::FileSystem`
+- `AWS::S3Tables::Table`
+- `AWS::S3Tables::TableBucket`
+- `AWS::SCN::Instance`
+- `AWS::SMSVOICE::Pool`
+- `AWS::SNS::Subscription`
+- `AWS::SNS::Topic`
+- `AWS::SSM::CloudConnector`
+- `AWS::SSM::Parameter`
+- `AWS::SSM::PatchBaseline`
+- `AWS::SSMQuickSetup::ConfigurationManager`
+- `AWS::SageMaker::Cluster`
+- `AWS::SageMaker::ClusterSchedulerConfig`
+- `AWS::SageMaker::ComputeQuota`
+- `AWS::SageMaker::NotebookInstance`
+- `AWS::SageMaker::ProcessingJob`
+- `AWS::SageMaker::Project`
+- `AWS::SageMaker::Workforce`
+- `AWS::SecretsManager::Secret`
+- `AWS::SecurityAgent::Application`
+- `AWS::SecurityLake::DataLake`
+- `AWS::SecurityLake::Subscriber`
+- `AWS::SecurityLake::SubscriberNotification`
+- `AWS::ServiceDiscovery::Service`
+- `AWS::StorageGateway::NFSFileShare`
+- `AWS::StorageGateway::SMBFileShare`
+- `AWS::Synthetics::Canary`
+- `AWS::Transfer::Server`
+- `AWS::Transfer::WebApp`
+- `AWS::Transfer::Workflow`
+- `AWS::VpcLattice::AccessLogSubscription`
+- `AWS::VpcLattice::TargetGroup`
+- `AWS::Wisdom::KnowledgeBase`

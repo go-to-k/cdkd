@@ -103,6 +103,7 @@ ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval nev
 read -r Q_ROUTE QUEUE_URL Q_ABSENT Q_LISTED <<<"$(record_of Queue RedriveAllowPolicy)"
 read -r S_ROUTE SUB_ARN S_ABSENT S_LISTED <<<"$(record_of Sub FilterPolicy)"
 read -r F_ROUTE FN F_ABSENT F_LISTED <<<"$(record_of Fn ReservedConcurrentExecutions)"
+read -r A_ROUTE ALARM A_ABSENT A_LISTED <<<"$(record_of Alarm ExtendedStatistic)"
 TOPIC_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['Topic']['physicalId'])")"
 ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['FnRole']['physicalId'])")"
 echo "[verify] queue=${QUEUE_URL} (${Q_ROUTE} ${Q_ABSENT} ${Q_LISTED}) sub=${SUB_ARN} (${S_ROUTE} ${S_ABSENT} ${S_LISTED}) fn=${FN} (${F_ROUTE} ${F_ABSENT} ${F_LISTED})"
@@ -115,6 +116,35 @@ for row in "Queue:${Q_ROUTE}:${Q_ABSENT}" "Sub:${S_ROUTE}:${S_ABSENT}" "Fn:${F_R
 done
 
 echo "[verify] step 3: cdkd drift is clean after the deploy (no phantom drift on unset keys)"
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+
+echo "[verify] restore a mutually exclusive alarm statistic (#8266)"
+[ "${A_ROUTE}:${A_ABSENT}:${A_LISTED}" = sdk:absent:listed ] || { echo "FAIL: missing SDK alarm baseline"; exit 1; }
+alarm_stats() {
+  aws cloudwatch describe-alarms --region "${REGION}" --alarm-names "${ALARM}" \
+    --query 'MetricAlarms[0].[Statistic,ExtendedStatistic]' --output json | jq -c .
+}
+aws cloudwatch put-metric-alarm --region "${REGION}" --alarm-name "${ALARM}" \
+  --namespace Cdkd/Drift --metric-name Latency --comparison-operator GreaterThanThreshold \
+  --evaluation-periods 1 --threshold 10 --period 60 --extended-statistic p99
+[ "$(alarm_stats)" = '[null,"p99"]' ] || { echo "FAIL: alarm statistic did not change"; exit 1; }
+expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+grep -qF ExtendedStatistic "${LOG}" || { echo "FAIL: statistic change missed"; exit 1; }
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+[ "$(alarm_stats)" = '["Average",null]' ] || { echo "FAIL: alarm statistic was not restored"; exit 1; }
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+
+echo "[verify] restore a single metric over an out-of-band metric query"
+aws cloudwatch put-metric-alarm --region "${REGION}" --alarm-name "${ALARM}" \
+  --comparison-operator GreaterThanThreshold --evaluation-periods 1 --threshold 10 \
+  --metrics '[{"Id":"m","MetricStat":{"Metric":{"Namespace":"Cdkd/Drift","MetricName":"Latency"},"Period":60,"Stat":"Sum"},"ReturnData":true}]'
+alarm_metric() {
+  aws cloudwatch describe-alarms --region "${REGION}" --alarm-names "${ALARM}" \
+    --query 'MetricAlarms[0].[MetricName,Metrics[0].Id]' --output json | jq -c .
+}
+[ "$(alarm_metric)" = '[null,"m"]' ] || { echo "FAIL: alarm query did not change"; exit 1; }
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+[ "$(alarm_metric)" = '["Latency",null]' ] || { echo "FAIL: alarm query was not cleared"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
 echo "[verify] step 4: set the three properties out of band"
@@ -164,6 +194,7 @@ assert_gone "queue ${QUEUE_URL} leaked" aws sqs get-queue-attributes --queue-url
 assert_gone "topic ${TOPIC_ARN} leaked" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "function ${FN} leaked" aws lambda get-function --function-name "${FN}" --region "${REGION}"
 assert_gone "role ${ROLE} leaked" aws iam get-role --role-name "${ROLE}"
+[ "$(alarm_stats)" = null ] || { echo "FAIL: alarm survived destroy"; exit 1; }
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>"${LOG}"; then
   echo "[verify] FAIL: state.json survived the destroy"
   exit 1
