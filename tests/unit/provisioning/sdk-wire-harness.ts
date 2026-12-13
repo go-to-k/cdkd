@@ -25,6 +25,9 @@ import {
   COMBINED_REMOVAL_LEDGER_FILE,
   combinedRemovalKey,
   noteCombinedRemovals,
+  sendsMemberNamed,
+  sendsNoResetOfItsOwn,
+  type CombinedRuns,
   skippedResetUnits,
   staleCombinedRemovals,
   unpinnedCombinedRemovals,
@@ -1216,6 +1219,7 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   const usedRenames = new Set<string>();
   const repeated = new Set<string>();
   const removalResets: string[] = [];
+  const memberResets: Path[] = [];
   const nestedRemovals: string[] = [];
   const nestedEmptySends: string[] = [];
   // Through `traceLanding`, the seam sdk-wire-tracer.test.ts pins.
@@ -1279,6 +1283,16 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
       // property) only because the previous bag carried it.
       if (!removed.threw && !kept.threw && path.length === 1 && removed.wire !== kept.wire) {
         removalResets.push(label);
+      }
+      // ...and every member, at any depth, whose removal the wire sees: the B
+      // of a combined removal (`combinedRemovalsOf`).
+      if (
+        !removed.threw &&
+        !kept.threw &&
+        removed.wire !== kept.wire &&
+        (path.length === 1 || nestedRemovalStruct(path) !== undefined)
+      ) {
+        memberResets.push(path);
       }
       // A NESTED member's removal, whatever update() sends for it (#7683): an
       // API that keeps an omitted member and one that resets it look alike on
@@ -1348,32 +1362,79 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
     removalResets,
     nestedRemovals,
     nestedEmptySends,
-    combinedRemovals: await combinedRemovalsOf(c, removalResets, update),
+    combinedRemovals: await combinedRemovalsOf(c, memberResets, update),
     refuseCreateMismatches,
   };
 }
 
 /**
- * go-to-k/cdkd#7683: each pair `<A>+<B>` of top-level properties whose
- * combined removal lacks a reset B's removal alone targets
- * (`skippedResetUnits`, the shape of #7677), with the request members it
- * lacks. B ranges over `resets` (top-levels whose solo removal sends
- * something), A over every other top-level an update reaches that the
- * schema does not require.
+ * The A sides `combinedRemovalsOf` removes beside member `b`, each a set of
+ * paths removed together (go-to-k/cdkd#8241): every member of `b`'s struct
+ * and of each struct enclosing it (a sibling of `b` or of one of its
+ * ancestors, never an ancestor itself, whose removal would remove `b`), one
+ * at a time; and, where `b`'s struct holds two or more, all of them at once
+ * (the struct left with `b`'s removal at its required members only, `{}`
+ * where it has none). A list's elements are not members: its writer replaces
+ * the whole list. A member is left out where its removal changes a
+ * create-only path (the engine replaces) or the schema requires it: the
+ * top level's `required`, or the nested `required` list at its struct's path.
+ */
+export function combinedPartners(
+  c: Pick<ProbeCase, 'bag' | 'createOnly'>,
+  b: Path,
+  topRequired: ReadonlySet<string>,
+  nestedRequired: Readonly<Record<string, readonly string[]>>
+): Path[][] {
+  const singles: Path[][] = [];
+  let ownStruct: Path[] = [];
+  for (let depth = b.length - 1; depth >= 0; depth--) {
+    const struct = b.slice(0, depth);
+    let node: unknown = c.bag;
+    for (const seg of struct) node = (node as Record<string | number, unknown>)[seg];
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) continue;
+    const schemaPath = struct.filter((seg) => typeof seg === 'string').join('.');
+    const required = new Set(depth === 0 ? topRequired : (nestedRequired[schemaPath] ?? []));
+    const members = Object.keys(node)
+      .filter((k) => k !== b[depth] && !required.has(k))
+      .map((k) => [...struct, k])
+      .filter((a) => !touchesCreateOnly(c.createOnly, a, c.bag));
+    if (depth === b.length - 1) ownStruct = members;
+    singles.push(...members.map((a) => [a]));
+  }
+  return ownStruct.length >= 2 ? [...singles, ownStruct] : singles;
+}
+
+/** `flagged[key]` raised to hold each member of `units` as often as `units` does. */
+function mergeMost(flagged: Record<string, string[]>, key: string, units: readonly string[]): void {
+  const most = new Map<string, number>();
+  for (const list of [flagged[key] ?? [], units]) {
+    const n = new Map<string, number>();
+    for (const u of list) n.set(u, (n.get(u) ?? 0) + 1);
+    for (const [u, k] of n) most.set(u, Math.max(k, most.get(u) ?? 0));
+  }
+  flagged[key] = [...most].flatMap(([u, n]) => Array<string>(n).fill(u));
+}
+
+/**
+ * go-to-k/cdkd#7683, widened by #8241: each `<A>+<B>` whose combined removal
+ * lacks a reset B's removal alone targets (`skippedResetUnits`, the shape of
+ * #7677), with the request members it lacks. B ranges over `resets`: every
+ * member, top-level or nested, whose solo removal sends something. A over
+ * `combinedPartners(B)`.
  */
 async function combinedRemovalsOf(
   c: ProbeCase,
-  resets: readonly string[],
+  resets: readonly Path[],
   update: (next: Bag, prev: Bag) => () => Promise<unknown>
 ): Promise<Record<string, string[]>> {
   const fixture = fixtureOf(c.resourceType);
   const enums = fixture.propertyEnums ?? {};
   // A required top-level is never removed from a valid template.
   const required = new Set(fixture.definitionRequired?.['#top'] ?? []);
-  // `bag` with every scalar leaf at or under `top` varied.
-  const variedAt = (bag: Bag, top: string): Bag =>
+  // `bag` with every scalar leaf at or under `at` varied.
+  const variedAt = (bag: Bag, at: Path): Bag =>
     paths(bag)
-      .filter((p) => p[0] === top)
+      .filter((p) => p.length >= at.length && at.every((seg, i) => p[i] === seg))
       .reduce((out, p) => {
         const label = p.join('.');
         const variant = c.variants && label in c.variants ? { value: c.variants[label] } : undefined;
@@ -1389,19 +1450,59 @@ async function combinedRemovalsOf(
     return { outcome, replaced };
   };
   const flagged: Record<string, string[]> = {};
-  const tops = Object.keys(c.bag).filter(
-    (k) => !required.has(k) && !touchesCreateOnly(c.createOnly, [k], c.bag)
-  );
   for (const b of resets) {
-    const withoutB = without(c.bag, [b]);
+    const withoutB = without(c.bag, b);
     const soloRemoved = await run(withoutB, c.bag);
     const soloKept = await run(withoutB, withoutB);
     if (soloRemoved.outcome.threw || soloKept.outcome.threw) continue;
-    for (const a of tops) {
-      if (a === b) continue;
-      const neither = without(withoutB, [a]);
-      const aVaried = variedAt(c.bag, a);
-      const soloVaried = await run(without(aVaried, [b]), aVaried);
+    // Two updates with B absent on both sides, each changing another leaf,
+    // the nearest to B first (so they send B's request field whenever it is
+    // sent per field): where B's removal sends nothing beyond them, it resets
+    // nothing itself.
+    const shared = (p: Path): number => {
+      let n = 0;
+      while (n < p.length && n < b.length && p[n] === b[n]) n++;
+      return n;
+    };
+    const unrelated: string[][] = [];
+    for (const p of paths(withoutB).sort((x, y) => shared(y) - shared(x))) {
+      if (unrelated.length === 2) break;
+      if (touchesCreateOnly(c.createOnly, p, withoutB)) continue;
+      const alt = varied(withoutB, p, undefined, enums[schemaKey(p)]);
+      if (alt === undefined) continue;
+      const other = await run(withoutB, alt);
+      if (!other.outcome.threw) unrelated.push([...inputsOfOutcome(other.outcome)]);
+    }
+    // Such a B keeps its own struct's pairs (a default re-sent with every
+    // change can still be dropped beside a sibling's removal, #7677); only
+    // its enclosing structs' pairs are not run.
+    // Never for an explicit default: B's own member sent while the template
+    // omits it (a retention period's `14`) keeps every pair.
+    // Under its own name or any registered wire rename; a member the wire
+    // transforms (no member to trace) keeps every pair.
+    const bLabel = b.filter((seg) => typeof seg === 'string').join('.');
+    const wireNames = [
+      String(b[b.length - 1]),
+      ...(c.renames?.members?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
+      // The member B's children sit under on the wire (`containers`), for
+      // the derived verdicts' "under B" checks.
+      ...(c.renames?.containers?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
+    ].map(memberKey);
+    // A registered container rename (which may name the carrying command
+    // rather than a member) keeps every pair too.
+    const sendsB =
+      Object.hasOwn(c.renames?.transformed ?? {}, bLabel) ||
+      Object.hasOwn(c.renames?.containers ?? {}, bLabel) ||
+      wireNames.some((n) => sendsMemberNamed(inputsOfOutcome(soloRemoved.outcome), n));
+    const ownStructOnly =
+      !sendsB &&
+      unrelated.length === 2 &&
+      sendsNoResetOfItsOwn(inputsOfOutcome(soloRemoved.outcome), unrelated);
+    for (const group of combinedPartners(c, b, required, fixture.nestedRequired ?? {})) {
+      if (ownStructOnly && group[0]!.length !== b.length) continue;
+      const neither = group.reduce((bag, a) => without(bag, a), withoutB);
+      const aVaried = group.reduce((bag, a) => variedAt(bag, a), c.bag);
+      const soloVaried = await run(without(aVaried, b), aVaried);
       const combinedRemoved = await run(neither, c.bag);
       const combinedKept = await run(neither, withoutB);
       // A combined removal that REPLACES the resource owes no reset: the new
@@ -1410,15 +1511,28 @@ async function combinedRemovalsOf(
       if (combinedRemoved.replaced || combinedRemoved.outcome.threw || combinedKept.outcome.threw) {
         continue;
       }
-      const skipped = skippedResetUnits({
+      const runs: CombinedRuns = {
         soloRemoved: inputsOfOutcome(soloRemoved.outcome),
         soloKept: inputsOfOutcome(soloKept.outcome),
         // A refused variation strips nothing: A's own members then show up.
         soloVaried: inputsOfOutcome((soloVaried.outcome.threw ? soloRemoved : soloVaried).outcome),
         combinedRemoved: inputsOfOutcome(combinedRemoved.outcome),
         combinedKept: inputsOfOutcome(combinedKept.outcome),
-      });
-      if (skipped.length > 0) flagged[combinedRemovalKey(a, b)] = skipped;
+        combinedBag: neither,
+        b,
+        bWireNames: wireNames,
+        a: group,
+      };
+      let skipped = skippedResetUnits(runs);
+      if (skipped.length > 0) {
+        // Only now: what B's removal sends from a bag that never had A.
+        const withoutA = group.reduce((bag, a) => without(bag, a), c.bag);
+        const alone = await run(neither, withoutA);
+        if (!alone.outcome.threw) {
+          skipped = skippedResetUnits({ ...runs, soloWithoutA: inputsOfOutcome(alone.outcome) });
+        }
+      }
+      if (skipped.length > 0) mergeMost(flagged, combinedRemovalKey(group, b), skipped);
     }
   }
   return flagged;
@@ -1511,6 +1625,8 @@ interface SchemaFixture {
   propertyEnums?: Record<string, unknown[]>;
   /** Definition -> its required members; `#top` holds the top level's. */
   definitionRequired?: Record<string, string[]>;
+  /** Dotted struct path (no list indices) -> its required members. */
+  nestedRequired?: Record<string, string[]>;
 }
 
 /** A type's committed schema fixture. */
@@ -1829,7 +1945,10 @@ export function describeWireCases(cases: TypeCase[]): void {
       for (const [label, expected] of Object.entries(b.expectedRemovalThrows ?? {})) {
         expect(messages[label], `${label}: ${expected.why}`).toMatch(expected.says);
       }
-    });
+      // Deterministic CPU work, no I/O: the combined removals (#8241) run
+      // three updates per member pair, about 11 s locally for the largest bag
+      // (Pipes) and more than twice that on a loaded runner.
+    }, 60_000);
 
     it.each(t.targets)('removing $path sends $command naming only $names', async (target) => {
       const full = t.bags[0]!.bag;

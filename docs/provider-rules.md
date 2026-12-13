@@ -1807,10 +1807,19 @@ member that is also create-only.
 
 A reset must survive a SIBLING's removal in the same update too (#7677: SNS
 skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed
-beside it). The harness removes each such property together with every
-other optional, updatable top-level property. It fails when the combined
-removal lacks a request member the solo removal sends, minus the other
-property's own values and what its removal sends anyway. The pairs it
+beside it). The harness removes each such member, top-level or nested,
+together with every other optional, updatable member of its struct and of
+each struct enclosing it, and with all other members of its struct at once.
+It fails when the combined removal lacks a request member the solo removal
+sends, minus the other member's own values, and lacks a reset either
+removal sends alone. Requests are compared one by one, and a serialized JSON
+document member by member. A member riding a call the other removal never
+makes, the other member's own empty value, and a kept member re-shaped are
+derived, not flagged; the other member's own list entry (a patch re-asserted
+under a new key) is a row. A member whose removal sends
+only what any nearby change sends (a whole request relying on omission),
+and never sends its own member while omitted, is paired within its own
+struct only. The pairs it
 accepts are rows of `tests/unit/provisioning/sdk-wire-combined-removals.ts`,
 each pinning the members it skips, so a later change skipping another member
 fails. A row that skips the reset cites the issue or PR carrying the
@@ -1818,8 +1827,7 @@ measurement or decision; an assumption that AWS may refuse the reset is not
 one. A `by design:` row instead explains a pair whose skipped members are not
 the reset at all: the sibling's own call, or an option of a call the
 sibling's removal no longer makes. Out of its sight: a reset whose value
-derives from the sibling's, or one serialized into the same member as the
-sibling (one JSON document carrying both), is taken for the sibling's own.
+derives from the sibling's is taken for the sibling's own.
 
 `drift --revert` injects nothing: its previous side is an AWS readback, not a
 template, so `UpdateContext.removedProperties` is empty there. A local
