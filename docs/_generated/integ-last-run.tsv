@@ -170,6 +170,7 @@ docdb-neptune	2026-12-03T13:10:28Z	PASS	5192	verify.sh	rc ok, orph clean (#7640 
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
+drift-cc-unset-keys	2026-12-13T14:21:31Z	FAIL	120	verify.sh	step 3 premise: the v2 phase tag change updated Wg through Cloud Control, whose read then holds Description "" (measured), not absent; fixture now keeps Wg unchanged; destroy clean, orph clean
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-11T19:20:10Z	PASS	266	verify.sh	rc ok, orph clean, 5f7078b8d
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)

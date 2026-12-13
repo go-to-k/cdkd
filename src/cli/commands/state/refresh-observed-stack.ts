@@ -38,6 +38,7 @@ import {
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { formatStackRefSafe } from './refs.js';
+import { stampCcUnsetKeysAtCapture } from '../../../provisioning/cc-unset-at-capture.js';
 
 /** A `--accept-refused` run's target (issue #3466). */
 export interface AcceptRefusedRequest {
@@ -534,6 +535,8 @@ export async function refreshObservedForStack(
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
+            // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
+            stampCcUnsetKeysAtCapture(resource);
             // Issue #3466: BOTH fields, and only once a baseline was captured —
             // a marker left without its reason is re-stamped by the next deploy,
             // and a failed read keeps the refusal.

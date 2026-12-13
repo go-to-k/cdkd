@@ -58,13 +58,13 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:480) is drained on the
-              success path (deploy-flow.ts:790, observed-capture.ts:238-301),
+              success path (deploy-flow.ts:790, observed-capture.ts:239-302),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:85, :447).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:420, observed-capture.ts:390) and drained on
+              (deploy-flow.ts:420, observed-capture.ts:394) and drained on
               success only.
        UPDATE  (update-in-place.ts:428) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
@@ -223,7 +223,7 @@
           the declared config (FwdSends), so the next update turns the kept
           level off.
           The restored record's snapshot is re-read after the revert, only
-          when it has one (replay-observed-refresh.ts:104-111); P stays
+          when it has one (replay-observed-refresh.ts:105-112); P stays
           unsettled only if declared and not shown (replay-revert.ts:819).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
@@ -385,7 +385,7 @@ Revert(prev, failedDecl, u, cur) ==
       after == IF sent THEN x[1] ELSE cur
       uns == (u \/ prev.uns) /\ prev.decl # None /\ after # prev.decl
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:111: re-read only a record that has a snapshot
+       \* replay-observed-refresh.ts:112: re-read only a record that has a snapshot
        Rec(prev.decl, IF prev.obs # None THEN after ELSE None, uns)>>
 
 \* A capture clears the out-of-band flag only when AWS holds what the record

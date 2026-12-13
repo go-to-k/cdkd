@@ -288,6 +288,8 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
     noEchoValueMacs: _staleMacs,
     // go-to-k/cdkd#8171: the key list read after the deleted copy's own write.
     ccReadModelOmittedKeys: _staleReadModelKeys,
+    // go-to-k/cdkd#8224: the unset keys of the dropped baseline's read.
+    ccUnsetKeysAtCapture: _staleUnsetKeys,
     ...prevRecord
   } = prev;
   const restoredProperties =

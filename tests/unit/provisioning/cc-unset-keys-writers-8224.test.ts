@@ -1,0 +1,120 @@
+/**
+ * go-to-k/cdkd#8224: `ResourceState.ccUnsetKeysAtCapture` describes ONE full
+ * Cloud Control read, so it is stamped only beside a writer that installs one,
+ * and only through `stampCcUnsetKeysAtCapture`.
+ *
+ * Generated over the tree: every `src/` file that assigns `observedProperties`
+ * must carry a decision below, so a NEW writer fails until someone decides
+ * whether it installs a full read (stamp) or transforms an existing bag
+ * (leave: a key the list names and the bag holds is compared as recorded).
+ */
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { describe, it, expect } from 'vite-plus/test';
+import { stampCcUnsetKeysAtCapture } from '../../../src/provisioning/cc-unset-at-capture.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const ROOT = resolve(__dirname, '../../..');
+
+/** The writers that install a full read and stamp the list beside it. */
+const STAMPS = [
+  'src/cli/commands/import/observed-capture.ts',
+  'src/cli/commands/state/refresh-observed-stack.ts',
+  'src/deployment/deploy-engine/observed-capture.ts',
+  'src/deployment/rollback-executor/replay-observed-refresh.ts',
+];
+
+/** Every other writer of `observedProperties`, and why it leaves the list. */
+const LEAVES: Readonly<Record<string, string>> = {
+  'src/cli/commands/drift/accept.ts':
+    'writes accepted live values into the bag; listAcceptedRemovals adds a key it accepts as removed',
+  'src/cli/commands/drift/revert.ts': 'writes the reverted values back; keys it adds are compared',
+  'src/cli/commands/scrub/noecho.ts': 'masks values of the same bag; keys unchanged',
+  'src/cli/commands/scrub/stack-resolve.ts': 'reads the bag for scrubbing',
+  'src/cli/commands/scrub/stack-rewrite.ts': 'masks values of the same bag; keys unchanged',
+  'src/cli/commands/scrub/twin-references.ts': 'masks values of the same bag; keys unchanged',
+  'src/cli/commands/scrub/unpositioned.ts': 'masks values of the same bag; keys unchanged',
+  'src/deployment/deploy-engine/noecho.ts': 'masks values of the same bag; keys unchanged',
+  'src/deployment/secret-redaction/off-template-echo.ts': 'redacts the same bag; keys unchanged',
+  'src/deployment/secret-redaction/redact-state/scrub-record.ts':
+    'redacts the same bag at persist; keys unchanged',
+  'src/deployment/secret-redaction/stored-reference-positions.ts':
+    'redacts the same bag; keys unchanged',
+  'src/deployment/ssm-slashed-name-heal.ts': 'respells one value of the same bag',
+  'src/deployment/stack-records-scope.ts':
+    'drops sibling-owned members; a dropped key the list names stays unset to this record',
+  'src/deployment/rollback-executor/revision-readers.ts':
+    'restores an older revision whole, its own list with it',
+  'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts':
+    'drops the deleted copy stale bag AND its list',
+  'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts':
+    'drops the deleted copy stale bag AND its list',
+};
+
+const strip = (text: string): string =>
+  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+const srcFiles = execFileSync('git', ['ls-files', 'src'], { cwd: ROOT, encoding: 'utf8' })
+  .trim()
+  .split('\n')
+  .filter((f) => f.endsWith('.ts') && !f.startsWith('src/types/'));
+const code = new Map(srcFiles.map((f) => [f, strip(readFileSync(join(ROOT, f), 'utf8'))]));
+
+const WRITES_OBSERVED =
+  /\bobservedProperties\s*=(?!=)|[{,(\s]observedProperties:\s*(?!Record|undefined\b)[^\s]|\[\s*['"`]observedProperties['"`]\s*\]\s*=(?!=)/;
+const WRITES_LIST =
+  /\bccUnsetKeysAtCapture\s*=(?!=)|[{,(\s]ccUnsetKeysAtCapture:\s*(?!_)[^\s]|\[\s*['"`]ccUnsetKeysAtCapture['"`]\s*\]\s*=(?!=)|defineProperty\([^)]*['"`]ccUnsetKeysAtCapture/;
+
+describe('who writes the unset-key list (#8224)', () => {
+  it('decides every writer of observedProperties', () => {
+    const writers = [...code].filter(([, t]) => WRITES_OBSERVED.test(t)).map(([f]) => f).sort();
+    expect(writers.length).toBeGreaterThanOrEqual(20);
+    expect(writers).toEqual([...STAMPS, ...Object.keys(LEAVES)].sort());
+  });
+
+  it('stamps only through the helper, at each full-read writer', () => {
+    const assigners = [...code].filter(([, t]) => WRITES_LIST.test(t)).map(([f]) => f);
+    expect(assigners).toEqual(['src/provisioning/cc-unset-at-capture.ts']);
+    // The two rollback re-create paths drop the deleted copy's list with its bag.
+    for (const file of [
+      'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts',
+      'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts',
+    ]) {
+      expect(code.get(file)).toMatch(/ccUnsetKeysAtCapture:\s*_\w+,[\s\S]*?\.\.\.prevRecord\s*\}\s*=\s*prev/);
+    }
+    const stampers = [...code]
+      .filter(([f, t]) => f !== 'src/provisioning/cc-unset-at-capture.ts' && /\bstampCcUnsetKeysAtCapture\(/.test(t))
+      .map(([f]) => f)
+      .sort();
+    expect(stampers).toEqual(STAMPS);
+  });
+});
+
+describe('stampCcUnsetKeysAtCapture (#8224)', () => {
+  const base = (over: Partial<ResourceState>): ResourceState => ({
+    physicalId: 'p',
+    resourceType: 'AWS::SNS::Topic',
+    properties: { TopicName: 't' },
+    observedProperties: { TopicName: 't', TopicArn: 'arn' },
+    provisionedBy: 'cc-api',
+    ...over,
+  });
+
+  it('lists the snapshot keys a cc-api read lacked and the template did not declare', () => {
+    const record = base({});
+    stampCcUnsetKeysAtCapture(record);
+    expect(record.ccUnsetKeysAtCapture).toContain('DisplayName');
+    expect(record.ccUnsetKeysAtCapture).not.toContain('TopicName');
+    expect(record.ccUnsetKeysAtCapture).not.toContain('TopicArn');
+    expect(record.ccUnsetKeysAtCapture).toEqual([...record.ccUnsetKeysAtCapture!].sort());
+  });
+
+  it('removes a list off the Cloud Control route, or for a type the snapshot lacks', () => {
+    const sdk = base({ provisionedBy: 'sdk', ccUnsetKeysAtCapture: ['DisplayName'] });
+    stampCcUnsetKeysAtCapture(sdk);
+    expect(sdk).not.toHaveProperty('ccUnsetKeysAtCapture');
+    const custom = base({ resourceType: 'Custom::Thing', ccUnsetKeysAtCapture: ['X'] });
+    stampCcUnsetKeysAtCapture(custom);
+    expect(custom).not.toHaveProperty('ccUnsetKeysAtCapture');
+  });
+});

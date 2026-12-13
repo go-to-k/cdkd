@@ -450,6 +450,22 @@ describe('withRefreshedObservedBaseline (go-to-k/cdkd#6526)', () => {
     }
   );
 
+  it('stamps the unset-key list from the re-read on a cc-api record, none on an SDK one (go-to-k/cdkd#8224)', async () => {
+    const cc = { ...res(V1, V1_OBSERVED), provisionedBy: 'cc-api' as const };
+    const out = await withRefreshedObservedBaseline(
+      cc,
+      args(cc, vi.fn().mockResolvedValue({ ...RESTORED_LIVE }))
+    );
+    expect(out.ccUnsetKeysAtCapture).toContain('VersioningConfiguration');
+    expect(out.ccUnsetKeysAtCapture).not.toContain(Object.keys(RESTORED_LIVE)[0]);
+    const sdk = { ...res(V1, V1_OBSERVED), ccUnsetKeysAtCapture: ['X'] };
+    const outSdk = await withRefreshedObservedBaseline(
+      sdk,
+      args(sdk, vi.fn().mockResolvedValue({ ...RESTORED_LIVE }))
+    );
+    expect(outSdk).not.toHaveProperty('ccUnsetKeysAtCapture');
+  });
+
   it('never aliases the object the provider returned', async () => {
     const live = { ...RESTORED_LIVE };
     const restored = res(V1, V1_OBSERVED);
