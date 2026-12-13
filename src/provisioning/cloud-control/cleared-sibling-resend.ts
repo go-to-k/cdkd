@@ -221,7 +221,11 @@ export async function settleClearedSiblings(input: SettleInput): Promise<SettleO
   // never handed to the next deploy.
   const budget = input.budget;
   const restored = out.resent.filter((key) => !out.stillLost.includes(key));
-  const stillLost = union(budget.pending, out.stillLost).filter(
+  // A carried key the NEWEST model holds landed after all (an interrupted send
+  // that completed late): it is no longer lost. No model keeps it.
+  const newest = out.live ?? input.live;
+  const pending = budget.pending.filter((key) => newest === undefined || isEmpty(newest[key]));
+  const stillLost = union(pending, out.stillLost).filter(
     (key) => !budget.refused.includes(key) && !restored.includes(key)
   );
   budget.pending = stillLost;
@@ -248,11 +252,14 @@ async function settleCore(input: SettleInput): Promise<SettleOutcome> {
   // The one extra send of this update() call is spent (a #8098 re-run of the
   // update): report the keys still lost without sending again.
   if (input.budget.used) {
-    const relost = keys.filter((key) => input.budget.restored.includes(key));
+    // A key AWS refused is reported already and never handed on (see the wrapper).
+    const carry = keys.filter((key) => !input.budget.refused.includes(key));
+    const relost = carry.filter((key) => input.budget.restored.includes(key));
     if (relost.length > 0)
       input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, relost));
-    else input.debug(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, keys));
-    return { resent: [], stillLost: keys, live: fresh };
+    else if (carry.length > 0)
+      input.debug(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, carry));
+    return { resent: [], stillLost: carry, live: fresh };
   }
   input.budget.used = true;
   let outcome: { stillLost: string[]; live: Readonly<Record<string, unknown>> | undefined };

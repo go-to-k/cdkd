@@ -365,6 +365,61 @@ describe('CloudControlProvider.update sends back a declared key the update clear
       // Run 2 cleared it again: the key run 1 restored is reported, once.
       expect(logged.warn.filter((m) => m.includes('[cc-cleared-sibling]'))).toHaveLength(1);
     });
+
+    /**
+     * Run 1: the update clears Description, its Tags write lands late, and the
+     * extra add is throttled (interrupted). Run 2 (the #8098 re-send) then
+     * reads Description back (`landsLate`) or still lacks it.
+     */
+    async function interruptedThenRerun(landsLate: boolean) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const base = mockCloudControlSend.getMockImplementation()!;
+      let accepted = 0;
+      mockCloudControlSend.mockImplementation((cmd: unknown) => {
+        if (commandName(cmd) === 'UpdateResourceCommand') {
+          const ops = JSON.parse(
+            (cmd as { input: { PatchDocument: string } }).input.PatchDocument
+          ) as JsonPatchOp[];
+          if (ops.some((op) => op.op === 'add' && op.path === '/Description')) {
+            // Throttled to cdkd; when it lands late, AWS applies it anyway,
+            // and no later write clears it.
+            if (landsLate) {
+              live['Description'] = DESC;
+              clearsDescription = false;
+            }
+            return Promise.reject(
+              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+            );
+          }
+          const before = live['Tags'];
+          const out = base(cmd) as Promise<unknown>;
+          accepted += 1;
+          if (accepted === 1) live['Tags'] = before;
+          return out;
+        }
+        return base(cmd);
+      });
+      const provider = new CloudControlProvider();
+      provider.sleep = async (ms: number) => {
+        vi.setSystemTime(Date.now() + ms);
+      };
+      return provider.update('SS', ID, SS, { ...v1, Tags: [{ Key: 'k1', Value: 'v2' }] }, v0, {
+        observedBeforeUpdate: observedV0,
+        unsettledProperties: new Set(['Tags']),
+      });
+    }
+
+    it('a key an interrupted send left lost, which the re-run reads back, is no longer lost (C13)', async () => {
+      const result = await interruptedThenRerun(true);
+      expect(live['Description']).toBe(DESC);
+      expect(result.leftUnsettled ?? []).not.toContain('Description');
+    });
+
+    it('a key an interrupted send left lost, which the re-run still lacks, stays unsettled (C11)', async () => {
+      const result = await interruptedThenRerun(false);
+      expect(live['Description']).toBeUndefined();
+      expect(result.leftUnsettled).toContain('Description');
+    });
   });
 
   it('composes with #8181: its in-send re-send first, then ours once; three sends at most', async () => {

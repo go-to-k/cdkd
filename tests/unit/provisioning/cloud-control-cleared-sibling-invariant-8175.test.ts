@@ -441,13 +441,6 @@ describe('settleClearedSiblings (#8175)', () => {
     expect(rerun.stillLost).toEqual([]);
   });
 
-  it('a key a later run restores leaves the pending set', async () => {
-    const budget = { used: false, restored: [], pending: ['Description'], refused: [] };
-    const out = await run({ budget, send: vi.fn().mockResolvedValue({ Description: DECLARED }) });
-    expect(out.stillLost).toEqual([]);
-    expect(budget.pending).toEqual([]);
-  });
-
   it('never sends on a drift --revert or a rollback replay', async () => {
     for (const flag of [{ desiredFromAwsReadback: true }, { replayingState: true }]) {
       const send = vi.fn();
