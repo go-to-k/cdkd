@@ -289,7 +289,8 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
   ]);
   const refersTo = (name: ts.Node, declarations: ReadonlySet<ts.Declaration>): boolean => {
     // `{ buildStackState }` names the object member; its VALUE is the function.
-    let symbol = ts.isShorthandPropertyAssignment(name.parent)
+    let symbol =
+      ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
       ? checker.getShorthandAssignmentValueSymbol(name.parent)
       : checker.getSymbolAtLocation(name);
     if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) {
@@ -473,6 +474,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         `export function probeHandedOn() {\n  return [probeAssemble];\n}\n` +
         `export function probeElementCall(...a: Parameters<typeof probeAssemble>) {\n  return probeStackState['buildStackState'](...a);\n}\n` +
         `export function probeShorthand() {\n  return { probeAssemble };\n}\n` +
+        `export function probeDefault(obj: { other?: unknown }) {\n  let other: unknown;\n  ({ other = probeAssemble } = obj);\n  return other;\n}\n` +
         `export type ProbeTypeOnly = ReturnType<typeof probeAssemble>;\n`;
       // The real caller with its reconcile call removed.
       const lockedFile = 'src/cli/commands/import/locked-import.ts';
@@ -508,6 +510,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
           .sort()
       ).toEqual([
         `${callerFile}#probeAliased`,
+        `${callerFile}#probeDefault`,
         `${callerFile}#probeElementCall`,
         `${callerFile}#probeHandedOn`,
         `${callerFile}#probeNamespaced`,
