@@ -49,6 +49,12 @@ import {
 } from './cloud-control/delete.js';
 import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
 import {
+  captureDeleteCompanions,
+  defaultDeleteCompanionDeps,
+  reportDeleteCompanions,
+} from './cloud-control/delete-companions.js';
+import { REMNANT_COMPANION_READERS } from './cloud-control/remnant-companions.js';
+import {
   agentCoreClientIn,
   failCopiedTagReconcile,
   reconcileCopiedNestedTagsAfterCcCreate,
@@ -381,14 +387,41 @@ export class CloudControlProvider implements ResourceProvider {
     );
   }
 
-  delete(
+  async delete(
     logicalId: string,
     physicalId: string,
     resourceType: string,
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
-    return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
+    // go-to-k/cdkd#8232: what the service created for the resource, read
+    // before the delete erases the link and named after it succeeds. Every
+    // delete path (destroy, removal, replacement, rollback) comes through
+    // here; an unlisted type makes no call. The failed-CREATE remnant's own
+    // sweep removes what its type's remnant row names, so none is reported.
+    const companions =
+      context?.remnantOfFailedCreate === true && REMNANT_COMPANION_READERS[resourceType]
+        ? undefined
+        : await captureDeleteCompanions(
+            resourceType,
+            physicalId,
+            logicalId,
+            properties,
+            () => defaultDeleteCompanionDeps(this.cloudControlClient),
+            this.logger
+          );
+    const result = await deleteImpl.call(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      properties,
+      context
+    );
+    if (companions !== undefined && !(result && result.outcome === 'skipped')) {
+      await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
+    }
+    return result;
   }
 
   deleteInIdLogScope(

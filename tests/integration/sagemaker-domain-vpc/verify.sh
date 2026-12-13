@@ -361,8 +361,22 @@ echo "    refused with the flag (DomainName collision); domain ${DOMAIN_ID} unto
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
+P3_LOG="$(mktemp)"
 node "${LOCAL_DIST}" destroy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${P3_LOG}" 2>&1 \
+  || { cat "${P3_LOG}"; echo "FAIL: destroy failed" >&2; exit 1; }
+# go-to-k/cdkd#8232: the destroy names what the domain leaves, each with the
+# command that deletes it (the EFS's mount targets, the EFS, both groups).
+P3_NEEDLES=("aws efs delete-mount-target --mount-target-id fsmt-"
+  "aws efs delete-file-system --file-system-id ${EFS_ID} --region ${REGION}")
+for sg in $(printf '%s\n' "${NFS_SGS}" | tr '\t' '\n' | grep '^sg-'); do
+  P3_NEEDLES+=("aws ec2 delete-security-group --group-id ${sg} --region ${REGION}")
+done
+for needle in "${P3_NEEDLES[@]}"; do
+  grep -qF -- "${needle}" "${P3_LOG}" \
+    || { cat "${P3_LOG}"; echo "FAIL: #8232: the destroy did not name: ${needle}" >&2; exit 1; }
+done
+echo "    destroy named the home EFS, its mount targets and both NFS groups (#8232)"
 
 if ! wait_domain_gone "${DOMAIN_ID}"; then
   echo "FAIL: domain ${DOMAIN_ID} still exists 10 minutes after destroy" >&2

@@ -2698,6 +2698,11 @@
       "scenarios": []
     },
     {
+      "name": "logs-integration-companions",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "logs-loggroup-fix-forward-orphan",
       "annotated": false,
       "scenarios": []
@@ -5062,6 +5067,7 @@
     "loggroup-kms-associate",
     "loggroup-never-expire-guard",
     "logs-delivery",
+    "logs-integration-companions",
     "logs-loggroup-fix-forward-orphan",
     "logs-resource-policy-drift-order",
     "lost-child-after-failed-deploy",

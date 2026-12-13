@@ -493,6 +493,7 @@ async function deleteRemnantOnceSettled(
       try {
         return await this.delete(logicalId, physicalId, resourceType, undefined, {
           maskSecrets: mask,
+          remnantOfFailedCreate: true,
         });
       } catch (deleteError) {
         const delay = REMNANT_DELETE_RETRY_DELAYS_MS[attempt];

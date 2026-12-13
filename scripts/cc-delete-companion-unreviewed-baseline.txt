@@ -1,0 +1,108 @@
+# go-to-k/cdkd#8232: Cloud Control types whose ordinary delete may leave a
+# resource the service created on the user's behalf
+# (scripts/cc-delete-companion-population.ts: the create handler may create in
+# another service, and the delete handler holds no removal there) and that
+# nobody has measured yet. A RATCHET: it only shrinks.
+# Measure a type's Cloud Control delete on AWS (what the create made, what the
+# delete leaves), then either add a DELETE_COMPANION_ROWS row or, when nothing
+# is left, a DELETE_LEAVES_NOTHING entry
+# (src/provisioning/cloud-control/delete-companions.ts); remove its line here
+# either way. A type new to the schema capture fails the test until decided.
+AWS::APS::Scraper
+AWS::AWSExternalAnthropic::Workspace
+AWS::Amplify::App
+AWS::Amplify::Branch
+AWS::AmplifyGen3::App
+AWS::AmplifyGen3::Environment
+AWS::AppFlow::ConnectorProfile
+AWS::AppFlow::Flow
+AWS::AppRunner::Service
+AWS::ApplicationSignals::Discovery
+AWS::Athena::DataCatalog
+AWS::Athena::SystemTables
+AWS::AutoScalingPlans::ScalingPlan
+AWS::B2BI::Capability
+AWS::BedrockAgentCore::Evaluator
+AWS::BedrockAgentCore::Gateway
+AWS::BedrockAgentCore::GatewayTarget
+AWS::BedrockAgentCore::Harness
+AWS::BedrockAgentCore::OAuth2CredentialProvider
+AWS::BedrockAgentCore::Runtime
+AWS::BedrockMantle::Project
+AWS::CleanRooms::Membership
+AWS::CodeGuruProfiler::ProfilingGroup
+AWS::Connect::Instance
+AWS::DAX::Cluster
+AWS::DMS::EventSubscription
+AWS::DRS::ReplicationConfigurationTemplate
+AWS::Deadline::Fleet
+AWS::Deadline::Queue
+AWS::DevOpsAgent::PrivateConnection
+AWS::DevOpsGuru::NotificationChannel
+AWS::DynamoDB::Table
+AWS::EC2::Instance
+AWS::EC2::NetworkInsightsAccessScope
+AWS::EC2::NetworkInsightsAccessScopeAnalysis
+AWS::EC2::NetworkInsightsAnalysis
+AWS::EC2::VPCEndpoint
+AWS::EC2::VPNConnection
+AWS::EMR::StudioSessionMapping
+AWS::EMRServerless::Application
+AWS::ElastiCache::CacheCluster
+AWS::ElastiCache::ReplicationGroup
+AWS::ElastiCache::ServerlessCache
+AWS::ElasticBeanstalk::Application
+AWS::ElasticBeanstalk::ConfigurationTemplate
+AWS::ElasticLoadBalancing::LoadBalancer
+AWS::ElasticLoadBalancingProxy::CertificateAssociation
+AWS::Events::Connection
+AWS::FSx::FileCache
+AWS::GameLift::GameSessionQueue
+AWS::Glue::Table
+AWS::ImageBuilder::DistributionConfiguration
+AWS::ImageBuilder::InfrastructureConfiguration
+AWS::IoTFleetWise::Vehicle
+AWS::KafkaConnect::Connector
+AWS::LaunchWizard::Deployment
+AWS::Lex::Bot
+AWS::LicenseManager::ReportGenerator
+AWS::M2::Environment
+AWS::MGN::ReplicationConfigurationTemplate
+AWS::MSK::Channel
+AWS::MSK::Cluster
+AWS::MSK::Replicator
+AWS::MWAA::Environment
+AWS::MWAAServerless::Workflow
+AWS::MediaConnect::DestinationEndpoint
+AWS::MediaConnect::RouterInput
+AWS::MediaConnect::RouterOutput
+AWS::MediaConnect::SourceEndpoint
+AWS::NetworkManager::TransitGatewayPeering
+AWS::NetworkMonitor::Probe
+AWS::NetworkSecurityManager::Rule
+AWS::ODB::OdbNetwork
+AWS::ObservabilityAdmin::S3TableIntegration
+AWS::PCS::Cluster
+AWS::PCS::Queue
+AWS::RDS::CustomDBEngineVersion
+AWS::RDS::DBCluster
+AWS::RDS::DBInstance
+AWS::RDS::Integration
+AWS::Redshift::Cluster
+AWS::RedshiftServerless::ExpressConfiguration
+AWS::Route53Resolver::ResolverQueryLoggingConfig
+AWS::S3::Bucket
+AWS::S3::StorageLens
+AWS::SCN::Instance
+AWS::SageMaker::FeatureGroup
+AWS::SecurityAgent::PrivateConnection
+AWS::SecurityLake::AwsLogSource
+AWS::SecurityLake::SubscriberNotification
+AWS::ServiceDiscovery::PrivateDnsNamespace
+AWS::ServiceDiscovery::PublicDnsNamespace
+AWS::Timestream::InfluxDBCluster
+AWS::Timestream::InfluxDBInstance
+AWS::Transfer::Connector
+AWS::WorkSpaces::Directory
+AWS::WorkSpacesWeb::Portal
+AWS::XRay::TransactionSearchConfig

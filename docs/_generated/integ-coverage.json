@@ -8214,6 +8214,7 @@
         "local-start-web-function",
         "local-start-web-function-from-state",
         "log-pipeline",
+        "logs-integration-companions",
         "macro-expansion",
         "migrate-from-cfn",
         "multi-resource",
@@ -8646,6 +8647,9 @@
           "literal"
         ],
         "log-pipeline": [
+          "l2"
+        ],
+        "logs-integration-companions": [
           "l2"
         ],
         "macro-expansion": [
@@ -14042,6 +14046,7 @@
     "AWS::Lightsail::Disk",
     "AWS::Lightsail::Instance",
     "AWS::Location::APIKey",
+    "AWS::Logs::Integration",
     "AWS::Logs::LogStream",
     "AWS::Logs::MetricFilter",
     "AWS::Logs::ResourcePolicy",
