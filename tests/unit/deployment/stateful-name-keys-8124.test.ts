@@ -191,6 +191,36 @@ describe('the holder proof decides a measured type on both directions', () => {
       holderVia: CC,
     });
     expect(bare.holds).toBe(false);
+    // An unscoped row was measured region-wide (#8246): renaming another
+    // name-shaped create-only property (a snapshot's source, say) still leaves
+    // the name with this holder, on both directions.
+    if (scope === undefined) {
+      const others = (CREATE_ONLY[type] ?? [])
+        .filter((p) => p.length === 1 && p[0] !== property && /(Name|Identifier)$/.test(p[0]!))
+        .map((p) => p[0]!);
+      for (const other of others) {
+        const args = {
+          requested: { [property]: name, [other]: 'parent-b' },
+          recorded: { [property]: name, [other]: 'parent-a' },
+          observed: { [property]: name, [other]: 'parent-a' },
+          physicalId: name,
+          createdVia: CC,
+          holderVia: CC,
+        };
+        expect(
+          replacementOldHoldsSentName({ createType: type, holderType: type, ...args }),
+          other
+        ).toEqual({ holds: true });
+        expect(
+          reverseReplacementNewHoldsName({
+            oldResourceType: type,
+            newResourceType: type,
+            ...args,
+          }),
+          other
+        ).toEqual({ holds: true });
+      }
+    }
     // A scoped name under another parent is never this holder's.
     if (scope !== undefined) {
       const moved = replacementOldHoldsSentName({
